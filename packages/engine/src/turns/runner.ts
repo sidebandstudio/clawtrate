@@ -203,6 +203,13 @@ export interface TurnRunnerOptions {
   machines?: Pick<MachineHub, "adapter" | "linked">;
 }
 
+/**
+ * Where a task's conversation was made, as the record keeps it with its id: the subscription, and
+ * for one on a machine bots work on, that machine. A conversation goes on only where it was made.
+ */
+const madeOn = (subscription: string, machine: string | undefined): string =>
+  machine === undefined ? subscription : `${subscription}@${machine}`;
+
 /** Why a turn bound to a machine doesn't run: it was queued with no subscription to run on there. */
 export const NO_SUBSCRIPTION_THERE =
   "This message was sent with no subscription chosen to run on that machine.";
@@ -794,7 +801,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     commitAs(taskId, key, "turn.session", {
       taskId,
       agentSessionId: id,
-      subscriptionId: held.subscription,
+      subscriptionId: madeOn(held.subscription, held.machine),
       // The folder this session was opened in, kept with the id only while it is still the one
       // confirmed (the decider's check). It goes no further than this engine's own command.
       home: held.home,
@@ -964,7 +971,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A conversation made under one home cannot be carried on under another, nor in another folder.
     const moved =
       earlier !== null &&
-      (saved.subscription !== subscription ||
+      (saved.subscription !== madeOn(subscription, machine) ||
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     if (machine === undefined) linkFor(turn, task.botId);

@@ -41,7 +41,7 @@ import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
 import { prepareHome } from "./home.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import { Refusal } from "./refusal.ts";
-import { PING_INTERVAL_MS } from "./server.ts";
+import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
 import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
 import { engineCard } from "./tools/message-bot.ts";
 import { ENGINE_PROTOCOL, isDeviceName } from "./wire/frames.ts";
@@ -130,6 +130,25 @@ export const NO_SUCH_SUBSCRIPTION =
   "This computer runs a bot only on its own sign-in of the bot's agent.";
 /** What the home is told of a frame of its that isn't one this computer takes. */
 const REFUSED = "This computer didn't take that.";
+/** What the home is told of a session that failed to open for a reason of the program's own. */
+export const COULD_NOT_START = "This computer couldn't start the bot's program.";
+/** ...and of a turn, a steer or an answer its program wouldn't take. */
+export const PROGRAM_REFUSED = "The bot's program on this computer didn't take that.";
+/** At most this many sessions run here for the home, on one link and in all. */
+export const MAX_SESSIONS = 16;
+export const TOO_MANY_SESSIONS = `This computer runs at most ${MAX_SESSIONS} of the home's sessions at once.`;
+/** The conversations this computer's own sessions reported, by bot: the only ones it resumes. */
+export const CONVERSATIONS_FILE = "conversations.json";
+/** Each bot's newest this many are kept. */
+const CONVERSATIONS_KEPT = 64;
+/** How a value the agent's program was told to hide shows in what goes home. */
+const HIDDEN = "[hidden]";
+
+/**
+ * A refusal in this file's own words, which the home may be told. Anything else, such as a
+ * program's error naming a path here, reaches the home only as a fixed line.
+ */
+class Said extends Error {}
 /** A frame to the home stays within what the home takes from a socket. */
 const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
 
@@ -152,22 +171,51 @@ const isNames = (value: unknown): value is { id: string; name: string }[] =>
   Array.isArray(value) &&
   value.every((each) => isObject(each) && isText(each.id) && isText(each.name));
 
+/** The conversations this computer's sessions reported for each bot; none when unreadable. */
+function reportedConversations(home: string): Record<string, string[]> {
+  try {
+    return (
+      readKept<Record<string, string[]>>(join(home, CONVERSATIONS_FILE), (kept) =>
+        Object.values(kept).every((ids) => Array.isArray(ids) && ids.every(isText)),
+      ) ?? {}
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** Keeps `id` as a conversation a session here reported for `botId`. */
+function keepConversation(home: string, botId: string, id: string): void {
+  try {
+    locked(home, () => {
+      const kept = reportedConversations(home);
+      const ids = [...(kept[botId] ?? []).filter((each) => each !== id), id];
+      writeKept(join(home, CONVERSATIONS_FILE), {
+        ...kept,
+        [botId]: ids.slice(-CONVERSATIONS_KEPT),
+      });
+    });
+  } catch {
+    // Busy or unwritable: that conversation starts afresh next time instead.
+  }
+}
+
 const linksOf = (value: unknown): TurnLink[] => {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new Error(REFUSED);
+  if (!Array.isArray(value)) throw new Said(REFUSED);
   return value.map((link) => {
-    if (!isObject(link) || !isText(link.taskId) || !isText(link.name)) throw new Error(REFUSED);
+    if (!isObject(link) || !isText(link.taskId) || !isText(link.name)) throw new Said(REFUSED);
     return { taskId: link.taskId, name: link.name };
   });
 };
 
 const choiceOf = (value: unknown): TurnChoice => {
-  if (!isObject(value) || typeof value.fast !== "boolean") throw new Error(REFUSED);
+  if (!isObject(value) || typeof value.fast !== "boolean") throw new Said(REFUSED);
   const choice: { -readonly [K in keyof TurnChoice]: TurnChoice[K] } = { fast: value.fast };
   for (const key of ["model", "effort", "fastTier"] as const) {
     const given = value[key];
     if (given === undefined) continue;
-    if (!isText(given)) throw new Error(REFUSED);
+    if (!isText(given)) throw new Said(REFUSED);
     choice[key] = given;
   }
   return choice;
@@ -178,11 +226,11 @@ const choiceOf = (value: unknown): TurnChoice => {
  * never one here.
  */
 function turnInputOf(value: unknown): TurnInput {
-  if (!isObject(value) || !isText(value.turnId) || !isText(value.text)) throw new Error(REFUSED);
-  if (!Array.isArray(value.files) || value.files.length > 0) throw new Error(REFUSED);
+  if (!isObject(value) || !isText(value.turnId) || !isText(value.text)) throw new Said(REFUSED);
+  if (!Array.isArray(value.files) || value.files.length > 0) throw new Said(REFUSED);
   const { context, command, choice } = value;
-  if (!(context === undefined || isText(context))) throw new Error(REFUSED);
-  if (!(command === undefined || typeof command === "boolean")) throw new Error(REFUSED);
+  if (!(context === undefined || isText(context))) throw new Said(REFUSED);
+  if (!(command === undefined || typeof command === "boolean")) throw new Said(REFUSED);
   const links = linksOf(value.links);
   return {
     turnId: value.turnId,
@@ -196,19 +244,18 @@ function turnInputOf(value: unknown): TurnInput {
 }
 
 function steerInputOf(value: unknown): SteerInput {
-  if (!isObject(value) || !isText(value.text) || value.files !== undefined)
-    throw new Error(REFUSED);
+  if (!isObject(value) || !isText(value.text) || value.files !== undefined) throw new Said(REFUSED);
   const links = linksOf(value.links);
   return { text: value.text, ...(links.length > 0 && { links }) };
 }
 
 function responseOf(value: unknown): { requestId: string; answer: RequestAnswer } {
   const answer = isObject(value) ? value.answer : undefined;
-  if (!isObject(value) || !isText(value.requestId) || !isObject(answer)) throw new Error(REFUSED);
+  if (!isObject(value) || !isText(value.requestId) || !isObject(answer)) throw new Said(REFUSED);
   if (isText(answer.optionId))
     return { requestId: value.requestId, answer: { optionId: answer.optionId } };
   if (isText(answer.text)) return { requestId: value.requestId, answer: { text: answer.text } };
-  throw new Error(REFUSED);
+  throw new Said(REFUSED);
 }
 
 const realFolder = (folder: string): string | undefined => {
@@ -385,6 +432,7 @@ export function stricter(
 function socketTo(address: string, pin: string | undefined): WebSocket {
   const socket = new WebSocket(socketUrl(address, pin), {
     handshakeTimeout: DIAL_MS,
+    maxPayload: HARD_FRAME_BYTES,
     ...(pin !== undefined && { rejectUnauthorized: false }),
   });
   // Every failure also closes the socket, which is where each is handled.
@@ -693,7 +741,7 @@ export function startWork(options: WorkOptions): Work {
     const opened = new Map<string, Serving>();
     const toolCalls = new Map<string, (answer: ToolAnswer) => void>();
     let ended = false;
-    const answer = (id: string, run: () => Promise<object | undefined>): void =>
+    const answer = (id: string, run: () => Promise<object | undefined>, otherwise: string): void =>
       void run().then(
         (value) => send({ kind: "answer", id, ok: true, ...(value && { value }) }),
         (error: unknown) =>
@@ -701,7 +749,7 @@ export function startWork(options: WorkOptions): Work {
             kind: "answer",
             id,
             ok: false,
-            reason: error instanceof Error ? error.message : REFUSED,
+            reason: error instanceof Said ? error.message : otherwise,
           }),
       );
     const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>
@@ -715,38 +763,41 @@ export function startWork(options: WorkOptions): Work {
     const openFor = async (sid: string, body: Record<string, unknown>) => {
       const { botId, agent, subscription, instructions, names } = body;
       if (opened.has(sid) || !isText(botId) || !isText(agent) || !isText(subscription)) {
-        throw new Error(REFUSED);
+        throw new Said(REFUSED);
       }
+      if (opened.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       if (!isText(instructions) || !(names === undefined || isNames(names))) {
-        throw new Error(REFUSED);
+        throw new Said(REFUSED);
       }
       const asked: WorkSessionAsked = { botId, agent, subscription, instructions };
       for (const key of ["resumeSessionId", "model", "effort", "mode"] as const) {
         const value = body[key];
         if (value === undefined) continue;
-        if (!isText(value)) throw new Error(REFUSED);
+        if (!isText(value)) throw new Said(REFUSED);
         asked[key] = value;
       }
       if (body.fast !== undefined) {
-        if (typeof body.fast !== "boolean") throw new Error(REFUSED);
+        if (typeof body.fast !== "boolean") throw new Said(REFUSED);
         asked.fast = body.fast;
       }
       if (body.permissionMode !== undefined) {
-        if (!isMode(body.permissionMode)) throw new Error(REFUSED);
+        if (!isMode(body.permissionMode)) throw new Said(REFUSED);
         asked.permissionMode = body.permissionMode;
       }
+      // Its id is taken before anything waits, so a second open with it is refused.
       const held: Serving = { turnId: undefined };
-      // The engine's tools only when the home gave the session them, through a proxy made here.
-      const proxy =
-        names === undefined
-          ? undefined
-          : await startToolProxy(
-              (request) => forward(sid, request),
-              () => held.turnId,
-            );
+      opened.set(sid, held);
+      let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
       let made: Awaited<ReturnType<Work["open"]>>;
       try {
-        if (ended) throw new Error(REFUSED);
+        // The engine's tools only when the home gave the session them, through a proxy made here.
+        if (names !== undefined) {
+          proxy = await startToolProxy(
+            (request) => forward(sid, request),
+            () => held.turnId,
+          );
+        }
+        if (ended) throw new Said(REFUSED);
         made = await work.open(
           asked,
           proxy && {
@@ -757,19 +808,25 @@ export function startWork(options: WorkOptions): Work {
         );
       } catch (error) {
         proxy?.close();
+        opened.delete(sid);
         throw error;
       }
       const { session, folder } = made;
       held.session = session;
-      opened.set(sid, held);
       const folders = [folder, realFolder(folder)];
+      const secret = proxy?.server.bearerToken;
+      // Hidden here too, whatever the program does with it: the secret never goes home.
+      const hide = (event: AgentEvent): AgentEvent =>
+        secret === undefined
+          ? event
+          : (JSON.parse(JSON.stringify(event).replaceAll(secret, HIDDEN)) as AgentEvent);
       session.subscribe((event) => {
         if (event.type === "turn_ended" && event.turnId === held.turnId) held.turnId = undefined;
         if (event.type === "session" && event.status === "closed") {
           proxy?.close();
           opened.delete(sid);
         }
-        sendEvent(sid, outward(event, folders));
+        sendEvent(sid, hide(outward(event, folders)));
       });
       // The link ended while it opened.
       if (ended) void session.close().catch(() => {});
@@ -794,10 +851,10 @@ export function startWork(options: WorkOptions): Work {
 
     const callFor = async (held: Serving, call: unknown, input: unknown) => {
       const { session } = held;
-      if (session === undefined) throw new Error(REFUSED);
+      if (session === undefined) throw new Said(REFUSED);
       // A turn, a steer or an answer only while this computer lets the home run bots here.
       const working = call === "interrupt" || call === "close" || now()?.on === true;
-      if (!working) throw new Error(SWITCH_OFF);
+      if (!working) throw new Said(SWITCH_OFF);
       switch (call) {
         case "start": {
           const turn = turnInputOf(input);
@@ -819,7 +876,7 @@ export function startWork(options: WorkOptions): Work {
         case "close":
           return session.close();
         default:
-          throw new Error(REFUSED);
+          throw new Said(REFUSED);
       }
     };
 
@@ -840,14 +897,18 @@ export function startWork(options: WorkOptions): Work {
           });
         }
         if (!isText(id) || !isText(sid)) return;
-        if (kind === "open") return answer(id, () => openFor(sid, body));
+        if (kind === "open") return answer(id, () => openFor(sid, body), COULD_NOT_START);
         if (kind === "call") {
           const held = opened.get(sid);
-          return answer(id, async () => {
-            if (held === undefined) throw new Error(REFUSED);
-            await callFor(held, body.call, body.input);
-            return undefined;
-          });
+          return answer(
+            id,
+            async () => {
+              if (held === undefined) throw new Said(REFUSED);
+              await callFor(held, body.call, body.input);
+              return undefined;
+            },
+            PROGRAM_REFUSED,
+          );
         }
       },
       close() {
@@ -1020,13 +1081,14 @@ export function startWork(options: WorkOptions): Work {
     done,
     async open(asked, own = {}) {
       const state = readWork(home);
-      if (state.home === undefined || state.home.leaving === true) throw new Error(NOT_JOINED);
-      if (!state.on) throw new Error(SWITCH_OFF);
+      if (state.home === undefined || state.home.leaving === true) throw new Said(NOT_JOINED);
+      if (!state.on) throw new Said(SWITCH_OFF);
       if (!BOT_FOLDER.test(asked.botId) || isWindowsDevice(asked.botId)) {
-        throw new Error("That is not a bot's id.");
+        throw new Said("That is not a bot's id.");
       }
       const adapter = agents.get(asked.agent);
-      if (adapter === undefined) throw new Error(`No agent "${asked.agent}" is set up here.`);
+      if (adapter === undefined) throw new Said(`No agent "${asked.agent}" is set up here.`);
+      if (sessions.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       const cwd = walk(botsRoot, [asked.botId], true)!.at(-1)!.path;
       const most = stricter(asked.permissionMode, state.limit);
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
@@ -1034,18 +1096,22 @@ export function startWork(options: WorkOptions): Work {
       const permissionMode =
         most && MODES.slice(0, MODES.indexOf(most) + 1).findLast((mode) => offered.includes(mode));
       if (most !== undefined && permissionMode === undefined) {
-        throw new Error(`"${asked.agent}" here offers no mode within ${most}.`);
+        throw new Said(`"${asked.agent}" here offers no mode within ${most}.`);
       }
       const { subscription, resumeSessionId, model, effort, mode, fast } = asked;
       if (subscription !== undefined && subscription !== asked.agent) {
-        throw new Error(NO_SUCH_SUBSCRIPTION);
+        throw new Said(NO_SUCH_SUBSCRIPTION);
       }
+      // Only a conversation a session here reported for this bot: the home names none of its own.
+      const resumes =
+        resumeSessionId !== undefined &&
+        reportedConversations(home)[asked.botId]?.includes(resumeSessionId) === true;
       const session = await adapter.openSession({
         cwd,
         instructions: asked.instructions,
         env: { ...env },
         ...(permissionMode && { permissionMode }),
-        ...(resumeSessionId !== undefined && { resumeSessionId }),
+        ...(resumes && { resumeSessionId }),
         ...(model !== undefined && { model }),
         ...(effort !== undefined && { effort }),
         ...(mode !== undefined && { mode }),
@@ -1061,11 +1127,16 @@ export function startWork(options: WorkOptions): Work {
         still.home.leaving
       ) {
         await session.close();
-        throw new Error(SWITCH_OFF);
+        throw new Said(SWITCH_OFF);
       }
       sessions.add(session);
+      let reported: string | undefined;
       session.subscribe((event) => {
-        if (event.type === "session" && event.status === "closed") sessions.delete(session);
+        if (event.type !== "session") return;
+        if (event.status === "closed") sessions.delete(session);
+        const id = event.agentSessionId;
+        if (id !== undefined && id !== reported)
+          keepConversation(home, asked.botId, (reported = id));
       });
       const limited = permissionMode !== asked.permissionMode;
       return { session, ...(permissionMode && { permissionMode }), limited, folder: cwd };

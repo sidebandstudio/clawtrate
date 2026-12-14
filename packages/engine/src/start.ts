@@ -3,6 +3,7 @@ import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import { isClosedTo } from "./bots/bot.ts";
 import { linkBotSkills } from "./bots/index.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -323,7 +324,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const { setUp } = options;
     // Turns on the machines bots work on, over each one's socket.
     const machines = createMachineHub({
-      names: () => held.shell().bots.map(({ id, name }) => ({ id, name })),
+      // The bots it is told of (situation.ts), so its cards name no bot it can't message.
+      names: (botId) =>
+        held
+          .shell()
+          .bots.filter(
+            (bot) =>
+              bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
+          )
+          .map(({ id, name }) => ({ id, name })),
     });
     programs = createAgentWork({
       record,

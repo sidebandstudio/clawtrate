@@ -55,7 +55,7 @@ export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
 export const MAX_HELLO_BYTES = 4096;
 /** After `hello`, past this `ws` closes the socket (1009) unread; between the two it is refused. */
-const HARD_FRAME_BYTES = 4 * MAX_CLIENT_FRAME_BYTES;
+export const HARD_FRAME_BYTES = 4 * MAX_CLIENT_FRAME_BYTES;
 /** The owner's secret is at least this long. */
 export const MIN_SECRET_CHARS = 32;
 /** And has at least this many different characters. */
