@@ -15,6 +15,7 @@ import type {
   TurnStatus,
   WorkItem,
 } from "../types.ts";
+import type { TaskChange } from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
 
@@ -52,9 +53,12 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
  * turn, as the handoff made by this very turn's call bound it.
  */
-export const ITEMS = `SELECT items.*, (SELECT turn_id FROM handoffs
-    WHERE handoffs.task_id = items.started_task_id AND handoffs.source_turn_id = items.turn_id)
-  AS started_turn_id FROM items`;
+export const ITEMS = `SELECT items.*, (SELECT json_object(
+    'turnId', h.turn_id, 'botId', CASE WHEN h.tool = 'message_bot' THEN h.bot_id END,
+    'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END)
+    FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
+    WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
+  AS handoff FROM items`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -119,6 +123,15 @@ const toHandoff = (row: Row): Handoff => ({
   stop: orNull(row.stop, String) as HandoffStop | null,
 });
 
+function destination(row: Row): Partial<WorkItem> {
+  if (row.handoff == null) return {};
+  const { turnId, botId, state } = JSON.parse(String(row.handoff));
+  return {
+    ...(turnId === null ? {} : { startedTurnId: turnId }),
+    ...(botId === null ? {} : { messagedBotId: botId, targetState: state }),
+  };
+}
+
 /** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
   id: String(row.id),
@@ -130,9 +143,12 @@ export const toItem = (row: Row): WorkItem => ({
   detail: JSON.parse(String(row.detail_json)) as unknown,
   ordinal: Number(row.ordinal),
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
-  ...(row.started_turn_id == null ? {} : { startedTurnId: String(row.started_turn_id) }),
+  ...destination(row),
   ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
   ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
+  ...(row.changes_json == null
+    ? {}
+    : { changes: JSON.parse(String(row.changes_json)) as TaskChange[] }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -473,14 +489,15 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     const turnId = value(event, "turnId");
     db.prepare(
       `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
-         ordinal, started_task_id, started_at, ended_at)
+         ordinal, started_task_id, started_at, ended_at, changes_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?)
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?, ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
          title = excluded.title, detail_json = excluded.detail_json,
          input_json = COALESCE(excluded.input_json, items.input_json),
          started_task_id = COALESCE(excluded.started_task_id, started_task_id),
-         ended_at = COALESCE(items.ended_at, excluded.ended_at)`,
+         ended_at = COALESCE(items.ended_at, excluded.ended_at),
+         changes_json = COALESCE(excluded.changes_json, items.changes_json)`,
     ).run(
       turnId,
       value(event, "itemId"),
@@ -499,6 +516,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       // An item first reported already done was never seen start: it has an end and no start.
       event.payload.status === "running" ? event.occurredAt : null,
       event.payload.status === "running" ? null : event.occurredAt,
+      event.payload.changes === undefined ? null : JSON.stringify(event.payload.changes),
     );
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
@@ -541,6 +559,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE turn_id = ? AND id = ? AND status IN ('open', 'answered')`,
     ).run(value(event, "turnId"), value(event, "requestId"));
   },
+  // The target task's own event projects its state. This copy reaches the sender's followers.
+  "handoff.target": () => {},
   /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
   "handoff.stop"(db, event) {
     const changed = db

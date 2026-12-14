@@ -818,6 +818,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     sql: "ALTER TABLE messages ADD COLUMN calls_before INTEGER;",
   },
   {
+    version: 43,
+    // A file-change work item's files as its last event carried them, which its step names; null
+    // for any other item, and for one from before.
+    sql: `
+      ALTER TABLE items ADD COLUMN changes_json TEXT;
+    `,
+  },
+  {
     version: 44,
     // The machine bots work on that a bot works on, by that machine's session id; null for this
     // engine's own computer. A bot's subscription stays the one it runs on here. Whether the person

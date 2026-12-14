@@ -447,7 +447,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           reaching.delete(wait);
           wait.done();
         }
-        const { gatewayId, target, connectedAt } = store.get().connection;
+        const before = store.get();
+        const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
         const fold = () =>
           update((state) =>
@@ -470,6 +471,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           shellRead = false;
           fold();
         } else asNews(fold);
+        const after = store.get();
+        if (before.bots !== after.bots || before.tasksByBot !== after.tasksByBot) {
+          // From each started task, card or not: an older engine names no recipient, so only
+          // the bot that lists the task makes it a Messaged card.
+          for (const [taskId, record] of records) {
+            const changed = record.items.some(({ startedTaskId: targetId, messagedBotId }) => {
+              if (targetId === undefined) return false;
+              const lister = (state: ClawtrateState) =>
+                Object.keys(state.tasksByBot).find((id) =>
+                  state.tasksByBot[id]!.some((task) => task.key === targetId),
+                );
+              const botId = messagedBotId ?? lister(after);
+              const name = (state: ClawtrateState) =>
+                state.bots.find((bot) => bot.id === botId)?.name;
+              return name(before) !== name(after) || lister(before) !== lister(after);
+            });
+            if (changed) show(taskId);
+          }
+        }
         pictures.follow(frame.bots);
         for (const listener of [...shellListeners]) listener();
         return;

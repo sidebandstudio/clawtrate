@@ -543,7 +543,12 @@ export const STEP: Bound = flagged<Step>()({
     created: FLAG,
   }),
   // Ids, never cut: a cut one would name another bot, task or turn.
-  messaged: object<NonNullable<Step["messaged"]>>()({ botId: ID, taskId: ID, turnId: ID }),
+  messaged: object<NonNullable<Step["messaged"]>>()({
+    botId: ID,
+    taskId: ID,
+    turnId: ID,
+    unavailable: ENUM,
+  }),
   startedTask: ID,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });

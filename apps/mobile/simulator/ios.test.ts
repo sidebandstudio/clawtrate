@@ -4679,8 +4679,8 @@ describe("the iOS app", () => {
         await steps("sample-home-after-send", [
           ...backToBots(),
           waitFor({ id: "home" }),
-          see({ id: "bot-preview-pip", text: lit(SAMPLE_REPLY) }),
-          see({ id: "bot-preview-otto", text: lit(SAMPLE_REPLY) }),
+          see({ id: "recent-preview-agent:pip:sample-\\d+-errands", text: lit(SAMPLE_REPLY) }),
+          see({ id: "recent-preview-agent:otto:sample-\\d+-main", text: lit(SAMPLE_REPLY) }),
         ]);
         const homeAfter = await layout();
         expect(homeAfter.get("bot-pip")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-otto")![0]!.y1);

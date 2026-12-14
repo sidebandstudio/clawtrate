@@ -25,6 +25,24 @@ export const SINCE = "clawtrate.drafts-per-engine-since";
 /** Its value once adoption has ended on this device: earlier than any kept view. */
 const CLOSED = "1";
 
+/**
+ * Where a chat's drafts are kept. On the engine: the engine by its verified id, or the one its kept
+ * view names before the welcome, never its address, so another engine at the same address never
+ * sees them and the same engine at a new address still does (#2559); none while no engine is
+ * known. On a gateway: its address.
+ */
+export function draftScopeOf(connection: {
+  engine?: true;
+  gatewayId: string | null;
+  gatewayUrl: string | null;
+  saved?: { url: string | null; engineId?: string | null };
+}): string | null {
+  const { saved } = connection;
+  if (connection.engine !== true) return connection.gatewayUrl ?? saved?.url ?? null;
+  const engineId = connection.gatewayId ?? saved?.engineId;
+  return engineId ? `engine:${engineId}` : null;
+}
+
 /** When drafts were first kept per engine here, written the first time it is asked. */
 export function perEngineSince(storage: DraftStorage, now: number): number {
   const kept = Number(storage.getItem(SINCE));

@@ -184,7 +184,7 @@ function Screens({
   const layout = panes(shape);
   const split = layout.kind === "split";
   const [route, setRoute] = useState<Route>(HOME);
-  const workFirst = !!engine && !sample && !split;
+  const workFirst = !!engine;
   const [places] = useState(() => new Map<string, ReadingPlace>());
   const [visits, setVisits] = useState<string[]>([]);
   const visit = useTaskVisit(route);
