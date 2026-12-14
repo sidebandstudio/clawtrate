@@ -235,6 +235,11 @@
   animation: loading-lift 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 
+.loading-bots[data-stage="stopped"] .loading-crew > .creature,
+.loading-bots[data-stage="unreached"] .loading-crew > .creature {
+  animation: none;
+}
+
 .loading-crew > .creature:nth-child(1) {
   margin: 0 -5px 12px 0;
 }
@@ -281,6 +286,13 @@
 
 .loading-bots > .button {
   margin-top: 18px;
+}
+
+/* The line to run once, under the words that ask for it. */
+.loading-code {
+  width: min(420px, 100%);
+  margin-top: 14px;
+  text-align: left;
 }
 
 @keyframes loading-lift {

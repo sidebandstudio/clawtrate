@@ -219,14 +219,16 @@ test("a dropped engine keeps the shell and shows one status strip, then the engi
   try {
     const strip = page.getByTestId("status-strip");
     await expect(strip).toHaveCount(1);
-    await expect(strip).toContainText(/Reconnecting/);
+    await expect(strip).toContainText(/onnecting to /);
     await expect(said(page, HELLO)).toHaveCount(1);
     // The strip floats; nothing moves.
     expect(await page.locator(".rail").boundingBox()).toEqual(before);
   } finally {
     await own.back();
   }
-  await expect(page.getByTestId("status-strip").filter({ hasText: /Reconnecting/ })).toHaveCount(0);
+  await expect(page.getByTestId("status-strip").filter({ hasText: /onnecting to / })).toHaveCount(
+    0,
+  );
   await send(page, "Say hello again");
   await expect(said(page, HELLO)).toHaveCount(2);
 });
@@ -470,7 +472,7 @@ test("the status strip is centred on the conversation beside a docked Work pane"
   await own.drop();
   try {
     const strip = page.getByTestId("status-strip");
-    await expect(strip).toContainText(/Reconnecting/);
+    await expect(strip).toContainText(/onnecting to /);
     const s = (await strip.boundingBox())!;
     const c = (await page.locator(".conversation").boundingBox())!;
     expect(Math.abs(s.x + s.width / 2 - (c.x + c.width / 2))).toBeLessThanOrEqual(1);
@@ -481,7 +483,9 @@ test("the status strip is centred on the conversation beside a docked Work pane"
   } finally {
     await own.back();
   }
-  await expect(page.getByTestId("status-strip").filter({ hasText: /Reconnecting/ })).toHaveCount(0);
+  await expect(page.getByTestId("status-strip").filter({ hasText: /onnecting to / })).toHaveCount(
+    0,
+  );
 });
 
 test("F-017 F-020: a turn started on the engine shows its bot working, then not once the reply has come", async ({
@@ -663,7 +667,7 @@ test("F-528 F-529 F-530: by default a turn shows no card: the status line names 
   await expect(run.locator("details.card.action")).toBeHidden();
   await run.locator(":scope > summary").click();
   await expect(run.locator("details.card.action > summary")).toHaveAccessibleName(
-    "Ran a command, call made",
+    /^Ran a command, (done|\S+ seconds)$/,
   );
 });
 
@@ -682,7 +686,7 @@ test("F-488 F-090: a turn of 42 actions shows all 42, live and after the page re
     // Every action, none dropped at a bound: one fold of all 42 commands.
     await expect(run.locator("details.card.action > summary")).toHaveCount(1);
     await expect(run.locator("details.card.action > summary")).toHaveAccessibleName(
-      "Commands · 42 calls, 42 calls made",
+      "Commands · 42 calls, done",
     );
     await expect(run.locator("details.card.action[data-fold]")).toHaveAttribute("data-fold", "42");
   };
@@ -1369,7 +1373,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(said(page, SAID.readTask)).toBeVisible();
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Call to clawtrate: read task, call made/,
+    /^Call to clawtrate: read task, (done|\S+ seconds)/,
   );
   expect(
     await recorded(key, (state) =>

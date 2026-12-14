@@ -30,7 +30,7 @@ import {
   createBotResolver,
   createNamer,
   createTurnRunner,
-  FRESH_CONVERSATION_LINE,
+  carriedOnLine,
   Live,
   SESSION_IDLE_MS,
   homeChangedLine,
@@ -852,7 +852,8 @@ describe("a bot behind a subscription", () => {
       agentSessionId: "session-3",
       agentSubscription: work.id,
     });
-    expect(e.lines(taskId).map((line) => line.text)).toEqual([FRESH_CONVERSATION_LINE]);
+    // What was said before went with it.
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([carriedOnLine("codex")]);
 
     commit(e.record, "bot.update", { botId, subscription: null });
     await e.turn(taskId);
@@ -860,8 +861,8 @@ describe("a bot behind a subscription", () => {
     expect(e.opened[3]).not.toHaveProperty("resumeSessionId");
     expect(e.opened[3]).not.toHaveProperty("home");
     expect(e.lines(taskId).map((line) => line.text)).toEqual([
-      FRESH_CONVERSATION_LINE,
-      FRESH_CONVERSATION_LINE,
+      carriedOnLine("codex"),
+      carriedOnLine("codex"),
     ]);
   });
 
@@ -884,7 +885,7 @@ describe("a bot behind a subscription", () => {
     expect(e.opened[1]).toMatchObject({ home: other.home });
     expect(e.opened[1]).not.toHaveProperty("resumeSessionId");
     expect(e.record.snapshot(taskId).task).toMatchObject({ agentSubscription: other.id });
-    expect(e.lines(taskId).map((line) => line.text)).toEqual([FRESH_CONVERSATION_LINE]);
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([carriedOnLine("codex")]);
   });
 });
 
@@ -998,9 +999,10 @@ describe("migration 34", () => {
     const path = recordPath();
     testRecord(path).close();
     const db = new DatabaseSync(path);
-    // The turns' table as schema 33 had it.
+    // The turns' table as schema 33 had it, once the later migrations are undone.
     db.exec(`
       PRAGMA foreign_keys = OFF;
+      ${BEFORE_MADE_HOME}
       DROP TABLE turns;
       CREATE TABLE turns (
         id TEXT PRIMARY KEY,
@@ -1031,7 +1033,6 @@ describe("migration 34", () => {
           ('u2', 't1', 'm2', 'stopped', 0, 1, 5, 6, 7, NULL, NULL, NULL, 'limit', NULL),
           ('u3', 't1', 'm3', 'failed', 0, 0, 8, 9, 10, 'model-refused', 'No.', NULL, NULL, 'x');
       ALTER TABLE bots DROP COLUMN model_subscription;
-      ${BEFORE_MADE_HOME}
       UPDATE meta SET value = '33' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
@@ -1041,8 +1042,13 @@ describe("migration 34", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      // Migration 35's column, at its default, comes with them.
-      before.map((row) => ({ ...row, subscription_id: null, failure_choice: null })),
+      // Migration 35's and 45's columns, at their defaults, come with them.
+      before.map((row) => ({
+        ...row,
+        subscription_id: null,
+        failure_choice: null,
+        works_on: null,
+      })),
     );
     after
       .prepare(
@@ -1292,8 +1298,8 @@ describe("migration 11", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
-    // Migration 15's, 18's, 21's, 24's and 28's columns, at their defaults, come with the rest,
-    // and 25's count, 1 for a bot with a picture.
+    // Migration 15's, 18's, 21's, 24's, 28's and 45's columns, at their defaults, come with the
+    // rest, and 25's count, 1 for a bot with a picture.
     const commands = {
       commands_json: null,
       commands_at: null,
@@ -1303,6 +1309,8 @@ describe("migration 11", () => {
       label: null,
       closed_to_json: null,
       model_subscription: null,
+      works_on: null,
+      subscription_chosen: 1,
     };
     expect(rows).toEqual(
       before.map((row) => ({

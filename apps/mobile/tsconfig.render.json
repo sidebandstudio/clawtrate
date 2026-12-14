@@ -3,7 +3,6 @@
   // Native's types change Node's globals, so they stay out of tsconfig.node.json (#1144).
   "extends": "./tsconfig.json",
   "include": [
-    "test/gateway-event.test.ts",
     "test/settings.test.ts",
     "test/chat-header.test.ts",
     "test/task-and-chat.test.ts",
@@ -14,8 +13,10 @@
     "test/first-bot.test.ts",
     "test/search-screen.test.ts",
     "test/screen-frame.test.ts",
+    "test/sheet-header.test.ts",
     "test/name-value-row.test.ts",
     "test/routines.test.ts",
+    "test/routine-editor.test.ts",
     "test/bot-profile.test.ts",
     "test/fast-mode.test.ts",
     "test/profile-identity.test.ts",

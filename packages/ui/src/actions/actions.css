@@ -42,6 +42,11 @@
   transform: rotate(90deg);
 }
 
+/* The sentence and the detail are grid cells of the line, except in a narrow command card. */
+.action-line {
+  display: contents;
+}
+
 .action-sentence {
   display: flex;
   align-items: center;
@@ -108,13 +113,13 @@
 }
 
 /* Opened, the detail is whole: Readable leaves out a command the line shows (rule 16). */
-.action[open] > summary > .action-detail,
+.action[open] > summary .action-detail,
 .step[open] > summary > .step-detail {
   white-space: normal;
   user-select: text;
 }
 
-.action[open] > summary > .action-detail > span:first-child,
+.action[open] > summary .action-detail > span:first-child,
 .step[open] > summary > .step-detail > span {
   overflow-wrap: anywhere;
 }
@@ -187,8 +192,8 @@
   border-bottom-right-radius: 6px;
 }
 
-.msg + :is(.action, .messaged),
-:is(.action, .messaged) + .msg {
+.msg + :is(.action, .messaged, .peer-line),
+:is(.action, .messaged, .peer-line) + .msg {
   margin-top: 8px;
 }
 
@@ -630,6 +635,43 @@
 
   .action-detail:empty {
     display: none;
+  }
+
+  /* A command is one run of text in one typeface, "Ran cat AGENTS.md", not its program over
+     the rest: it wraps over at most two lines and ends with an ellipsis, and opened, it is whole. */
+  .action[data-command] .action-line {
+    display: -webkit-box;
+    grid-column: 1;
+    grid-row: 1;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.45;
+  }
+
+  .action[data-command] :is(.action-sentence, .action-detail) {
+    display: inline;
+    margin: 0;
+    font-size: inherit;
+    white-space: normal;
+  }
+
+  .action[data-command] :is(.action-object, .action-detail .mono) {
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    color: var(--text);
+  }
+
+  .action:is([data-status="failed"], [data-status="blocked"])[data-command]
+    :is(.action-object, .action-detail .mono) {
+    color: var(--danger);
+  }
+
+  .action[open][data-command] .action-line {
+    display: block;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .action:not([data-fold]) > .action-body > .step-body {

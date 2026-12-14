@@ -35,7 +35,6 @@ import {
   callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
-  tasksUnderBot,
   LIVE_UPDATES_NOT_STARTED,
   type ActionCall,
   type Bot,
@@ -96,7 +95,7 @@ import {
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
-import { Composer } from "../components/Composer.tsx";
+import { Composer, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useReduceMotion } from "../components/motion.ts";
@@ -107,7 +106,7 @@ import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
 import { BotLine } from "../components/BotLine.tsx";
-import { GatewayEvent } from "../components/GatewayEvent.tsx";
+import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
 import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -140,7 +139,12 @@ import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { chatBarActions, type Sidebar } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { chatMenuRows, type MenuActions, type ChatMenuChoice } from "../presentation/chat-menu.ts";
+import {
+  chatMenuRows,
+  otherTaskCount,
+  type MenuActions,
+  type ChatMenuChoice,
+} from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
@@ -247,8 +251,6 @@ function redactRow(
     };
   if (row.kind === "files")
     return { ...row, files: row.files.map((file) => ({ ...file, name: redact(file.name) })) };
-  if (row.kind === "event" && row.eventText !== undefined)
-    return { ...row, text: redact(row.text), eventText: redact(row.eventText) };
   if (row.kind === "running") return { ...row, text: redact(row.text), name: redact(row.name) };
   if (row.kind === "engine-line")
     return {
@@ -762,15 +764,7 @@ function RowView({
     case "bot-line":
       return <BotLine line={row.line} maker={row.maker} />;
     case "event":
-      return (
-        <GatewayEvent
-          line={row.text}
-          text={row.eventText}
-          onDisclosureChange={(open, toggleY) =>
-            onEventDisclosureChange?.(rowKey(row), open, toggleY)
-          }
-        />
-      );
+      return <SystemLine line={row.text} />;
     case "running":
       return line ? <StatusLine line={row} bot={line.bot} onScreen={line.onScreen} /> : null;
   }
@@ -967,6 +961,8 @@ export function Chat({
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
   const hasComposer = writes || runtime.sample !== undefined;
+  // The composer's notice, kept while it is gone with the connection.
+  const [composerNotice, keepComposerNotice] = useState<ComposerNotice | null>(null);
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   const savedPlace = resume && !at && !arrive ? places?.get(task.key) : undefined;
@@ -1976,7 +1972,7 @@ export function Chat({
   };
 
   const listed = state.tasksByBot[bot.id] ?? [];
-  const taskCount = onTasks && !obscured ? tasksUnderBot(listed).length : null;
+  const taskCount = onTasks && !obscured ? otherTaskCount(bot.id, listed, task.key) : null;
   const vertical = useVerticalBar(!covered);
   useEffect(() => {
     if (!focusMore) return;
@@ -2386,6 +2382,8 @@ export function Chat({
               )
             }
             fieldLines={tightChat ? 1 : undefined}
+            notice={composerNotice}
+            onNotice={keepComposerNotice}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
               toEnd();

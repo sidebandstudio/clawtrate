@@ -23,7 +23,7 @@ import {
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome as homeChecked, homeChangedLine } from "../subscriptions/record.ts";
-import { guardMark, type Situation, type Told } from "../situation.ts";
+import { guardMark, usableTimeZone, type Situation, type Told } from "../situation.ts";
 import type {
   CommitResult,
   FailureKind,
@@ -37,6 +37,7 @@ import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../wor
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
+  AGENT_NAMES,
   CHOICE_NEEDED_LINE,
   ITEM_INPUT_MAX_BYTES,
   LINE_TOOL_SERVER_CHARS,
@@ -49,6 +50,7 @@ import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
+import { taskHandoff } from "./handoff.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -65,8 +67,13 @@ export const SESSION_OPEN_WAIT_MS = 10_000;
 export const TURN_LIMIT_CHECK_MS = 5000;
 /** While a reply streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
+/** A task's line when its agent's conversation could not go on and nothing could be carried over. */
 export const FRESH_CONVERSATION_LINE =
   "The earlier conversation could not be continued, so this one starts fresh.";
+const agentNames: Readonly<Record<string, string | undefined>> = AGENT_NAMES;
+/** A task's line when its agent's new conversation was handed the conversation so far. */
+export const carriedOnLine = (agent: string): string =>
+  `Continued on ${agentNames[agent] ?? agent} with the conversation so far.`;
 /** The most a failed turn keeps of the words of its failure, on one line. */
 export const FAILURE_TEXT_MAX_CHARS = 300;
 /** A path on this computer or another: from a root, a drive or a home folder, to its end. */
@@ -405,6 +412,14 @@ interface Held {
   readonly subscription: string;
   /** Opened fresh because its task's conversation was made under another subscription. */
   moved: boolean;
+  /** Its conversation is new: no stored one was asked for. */
+  fresh: boolean;
+  /** The program said the conversation it was asked to resume is gone, and started a new one. */
+  gone: boolean;
+  /** The task's conversation so far, for its first turn; none once given, or when nothing was said. */
+  history?: string | undefined;
+  /** It was opened with the conversation so far to hand over. */
+  readonly carries: boolean;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
   /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
@@ -499,6 +514,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
+  /** The zone a handoff's times are told in, the situation's: checked once. */
+  const timeZone = usableTimeZone(
+    clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
   /**
    * Each session being opened, until it is open (or, after a close began or its task was deleted,
    * closed again).
@@ -793,6 +812,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn?.session === held) finish(turn, "failed", { kind: "process_ended" });
       return;
     }
+    // Claude Code says it with no id, the new conversation's id following.
+    if (event.conversationGone === true) held.gone = true;
     const id = event.agentSessionId;
     if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
@@ -820,11 +841,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
     });
-    if (!again && (event.conversationGone || held.moved)) {
+    // A new conversation where one was before: the task says whether what was said went with it.
+    if (!again && (held.gone || held.moved || (held.fresh && held.carries))) {
       held.moved = false;
+      held.gone = false;
+      held.fresh = false;
       commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
         taskId,
-        text: FRESH_CONVERSATION_LINE,
+        text: held.carries ? carriedOnLine(held.agent) : FRESH_CONVERSATION_LINE,
       });
     }
   };
@@ -946,6 +970,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const sessionFor = async (
     task: Task,
     messages: readonly Message[],
+    messageId: string,
     bot: BotSetup,
     adapter: AgentAdapter,
     choice: TurnChoice,
@@ -995,6 +1020,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // The token is made here and lives only as long as this session.
     const granted = tools?.grant(task.botId, task.id);
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
+    // What was said before this turn's message, for a conversation that turns out new. A resumed
+    // one holds it already, and its agent gives the program none of it.
+    const history = taskHandoff(record, {
+      taskId: task.id,
+      before: messageId,
+      timeZone,
+      readTask: granted !== undefined,
+    });
     const opened = adapter.openSession({
       cwd: bot.folder,
       instructions: start?.text ?? ownAndRules.join("\n"),
@@ -1036,6 +1069,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           realFolder: realFolderOf(bot.folder),
           subscription,
           moved,
+          fresh: resume === null,
+          gone: false,
+          history,
+          carries: history !== undefined,
           sessionId,
           choice,
           unnamed: randomUUID(),
@@ -1057,7 +1094,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (replaced && !gone()) {
       if (reopened) throw new LineError(SETTINGS_CHANGED_LINE);
       checkHome(turn, bot);
-      return sessionFor(task, messages, bot, adapter, choice, turn, true);
+      return sessionFor(task, messages, messageId, bot, adapter, choice, turn, true);
     }
     // Its task was deleted: the delete ended the turn.
     if (held === undefined || gone()) throw new Error("This task was deleted.");
@@ -1070,6 +1107,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
+    // Sent for a machine bots work on: it runs there or nowhere, so here it stays queued.
+    if (queued?.worksOn !== undefined) return;
     // The bot as resolved, and the record as it was when resolving began: when any setting it runs
     // on changed meanwhile, it is resolved again, at most `RESOLVE_TRIES` times, then the turn fails
     // and nothing starts. From here to its begin nothing waits, so the turn runs on one set of
@@ -1141,7 +1180,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     watchLimits();
     try {
       checkHome(turn, bot);
-      const opened = await sessionFor(task, messages, bot, adapter, choice, turn);
+      const opened = await sessionFor(task, messages, message.id, bot, adapter, choice, turn);
       // None opened: the turn was stopped, or its task deleted, which ended it, before the open.
       if (opened === undefined) return finish(turn, "stopped");
       const held = (turn.session = opened);
@@ -1199,10 +1238,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         files: given(turn, message),
         ...(links.length > 0 && { links }),
         ...(note === undefined ? {} : { context: note.context }),
+        // A command's turn gives the program its words first, so the next turn hands it over.
+        ...(held.history !== undefined && !command && { history: held.history }),
         ...(command && { command }),
         choice,
       });
       held.choice = choice;
+      if (!command) held.history = undefined;
     } catch (error) {
       if (!(error instanceof EngineClosingError)) return failed(turn, error);
       finish(turn, "stopped");

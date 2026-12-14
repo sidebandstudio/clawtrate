@@ -70,7 +70,12 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
           isOtherComputerCommand(command)
             ? answerOtherComputerCommand(command, machines, () => true)
             : isMachineCommand(command)
-              ? answerMachineCommand(command, machines, () => true)
+              ? answerMachineCommand(
+                  command,
+                  machines,
+                  () => true,
+                  async () => {},
+                )
               : session.apply(command),
         openTasks: () => session.openTasks(),
         computerViewer: () => session.computerViewer(),

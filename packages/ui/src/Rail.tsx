@@ -100,6 +100,8 @@ import {
   linkOffered,
   markWords,
   neighbour,
+  pinWords,
+  sortTasksPinnedFirst,
   stopAndArchiveQuestion,
   TASK_FAILED,
   TASK_MENU_WORDS,
@@ -107,7 +109,7 @@ import {
   taskMenuItems,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
-import { loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
+import { footWords, loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
 
@@ -372,17 +374,20 @@ function TaskRows({
 }) {
   const currentKey = selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(bot.id);
-  const rows = [
-    ...tasks.map((task) => ({ key: task.key, at: task.updatedAt, pinned: task.pinned, task })),
+  const rows = sortTasksPinnedFirst([
+    ...tasks.map((task) => ({
+      key: task.key,
+      updatedAt: task.updatedAt,
+      pinned: task.pinned,
+      task,
+    })),
     ...routineRuns.map((routine) => ({
       key: `routine:${routine.id}`,
-      at: routine.runningAt ?? routine.lastRunAt,
+      updatedAt: routine.runningAt ?? routine.lastRunAt,
       pinned: false,
       routine,
     })),
-  ].sort(
-    (a, b) => Number(b.pinned === true) - Number(a.pinned === true) || (b.at ?? 0) - (a.at ?? 0),
-  );
+  ]);
   const showTip = (element: HTMLElement, text: string) => {
     const title = element.querySelector(".task-title");
     if (!title || title.scrollWidth <= title.clientWidth) return onTip(null);
@@ -787,13 +792,18 @@ export function Rail({
   const words = presenceWords(connection, catchingUp, updating);
   // The other machine's bots loading: the foot says the wait's stage, as its cover does.
   const wait = useWait(connection);
-  // The view kept of it, shown while it answers: syncing, with when it was last confirmed.
+  // The view kept of it, shown while it answers: syncing, with when it was last confirmed. While
+  // the engine is away, the strip's own words.
   const { saved } = connection;
-  const loading = saved
-    ? OTHER_WORDS.syncing
-    : connection.otherComputer?.current
-      ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
-      : null;
+  // Once nothing tries, the kept view isn't syncing: not connected, as without it.
+  const stopped = wait.stage === "unreached" || wait.stage === "stopped";
+  const loading =
+    footWords(connection, wait.stage) ??
+    (saved && (connection.status === "connected" || !stopped)
+      ? OTHER_WORDS.syncing
+      : connection.otherComputer?.current
+        ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+        : null);
   const lastSynced = saved ? OTHER_WORDS.lastSynced(saved.at) : null;
   // On the engine, the computer the bots run on and whether it runs, as Settings says them: no
   // address, which is only this window's way to it. A paired app is told the computer's name.
@@ -804,8 +814,12 @@ export function Rail({
           loading ??
           (connection.status === "connected"
             ? "Running"
-            : // Another computer that let this one go: not connected, rather than the gateway's words.
-              connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED"
+            : // Another computer that let this one go, could not restart, or that the host
+              // stopped trying: not connected.
+              connection.otherComputer?.current &&
+                (connection.status === "error" ||
+                  connection.wait?.stopped ||
+                  connection.wait?.gaveUp)
               ? "Not connected"
               : connection.status === "error" && !updating
                 ? `Can't reach ${machineName(connection)}`
@@ -2116,18 +2130,21 @@ export function Rail({
         ? [
             {
               kind: "item" as const,
-              label: task.pinned ? TASK_MENU_WORDS.unpin : TASK_MENU_WORDS.pin,
+              label: pinWords(task.pinned === true),
               icon: <PinIcon />,
               onSelect: () => {
                 close();
-                void runner.run(task.pinned ? "unpin it" : "pin it", async () => {
+                const pinned = !task.pinned;
+                void runner.run(TASK_FAILED.pin(pinned), async () => {
                   await bridge.invoke({
                     type: "pinTask",
                     key: task.key,
-                    pinned: !task.pinned,
+                    pinned,
                     stamp: await screenStamp(bridge, listedOn()),
                   });
-                  setAnnouncement(`${task.pinned ? "Unpinned" : "Pinned"} ${task.title}.`);
+                  setAnnouncement(
+                    pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title),
+                  );
                   setFocusTask({ key: task.key, bot: bot.id });
                 });
               },
@@ -2231,7 +2248,8 @@ export function Rail({
   ];
 
   const gatewayName = engineAt
-    ? `${gateway}, ${engineAt.state.replace("…", "").toLowerCase()}.${lastSynced ? ` ${lastSynced}.` : ""}`
+    ? // The state as it reads in a sentence: its first word, never a machine's name, lowercased.
+      `${gateway}, ${engineAt.state.replace("…", "").replace(/^\S/, (first) => first.toLowerCase())}.${lastSynced ? ` ${lastSynced}.` : ""}`
     : `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
 
   const onContextMenu = (bot: Bot) => (event: MouseEvent<HTMLButtonElement>) => {

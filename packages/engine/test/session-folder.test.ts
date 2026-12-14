@@ -21,6 +21,7 @@ import {
   createBotResolver,
   createTurnRunner,
   EVENT_RETENTION_MS,
+  carriedOnLine,
   FRESH_CONVERSATION_LINE,
   Live,
   type EngineRecord,
@@ -262,11 +263,14 @@ function engine(stand = agent()) {
     record = testRecord(path, { newId: randomUUID });
     start();
   };
+  /** The lines that say a new conversation began: with what was said before, or, with none, fresh. */
   const lines = (taskId: string) =>
     record
       .snapshot(taskId)
       .messages.filter(
-        (message) => message.role === "system" && message.text === FRESH_CONVERSATION_LINE,
+        (message) =>
+          message.role === "system" &&
+          (message.text === FRESH_CONVERSATION_LINE || message.text === carriedOnLine("codex")),
       );
   return {
     stand,
@@ -616,15 +620,13 @@ describe("the migration that keeps a conversation's folder", () => {
     await e.turn(taskId);
     const kept = e.saved(taskId);
     let turnHomes = 0;
-    // The record as the migration before this one left it, built by the newest rollback link.
+    // The record as the migration before this one left it, with the later one undone too.
     await e.reopen((db) => {
       turnHomes = Number(
         (db.prepare("SELECT count(*) AS n FROM turn_homes").get() as { n: number }).n,
       );
       db.exec(BEFORE_AGENT_HOME);
-      db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(
-        String(SCHEMA_VERSION - 1),
-      );
+      db.prepare("UPDATE meta SET value = '43' WHERE key = 'schema_version'").run();
     });
     const db = new DatabaseSync(e.path, { readOnly: true });
     try {

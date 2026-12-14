@@ -250,6 +250,12 @@ export interface TurnInput {
   /** The application's note for this turn, not the person's words: it reaches the agent ahead of them. */
   readonly context?: string;
   /**
+   * The task's conversation so far, from the application's record, given with a session's first
+   * turn. It reaches the program ahead of the note only when the session's conversation is new: one
+   * that goes on from the conversation it was asked to resume already holds it.
+   */
+  readonly history?: string;
+  /**
    * The person's words run one of the commands the program offers by name: they reach it first, as
    * written, and the files and tasks named with them after.
    */

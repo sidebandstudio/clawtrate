@@ -61,6 +61,14 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["vitest.config.ts"],
   },
   {
+    step: "vitest run ./packages/engine/test/windows-attachments.test.ts",
+    // The engine's and agents' suites are under packages/, and are walked into the packages they
+    // import; the files they import from test/ are named here too, with the run's global setup.
+    // The engine and agents they run are in WINDOWS_PATHS whole; the desktop app's suites are
+    // walked up to packages/.
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
     // Tests under packages/: the walk goes into the packages they import, and on to the helpers
     // they load from outside them. The run's own temporary folder is vitest.config.ts's
     // globalSetup, which no import names, and each test's is named here too.
@@ -138,8 +146,12 @@ describe("the windows job's gate", () => {
         expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
         return found;
       });
-      const packages = tests.some((test) => test.startsWith("packages/"));
-      for (const file of reached([...tests, ...files], { packages }))
+      // A step's suites under packages/ are walked into the packages they import, with what the
+      // step uses; its other suites, such as the desktop app's, stop at packages/.
+      const inPackages = tests.filter((test) => test.startsWith("packages/"));
+      const outside = tests.filter((test) => !test.startsWith("packages/"));
+      const packages = inPackages.length > 0;
+      for (const file of [...reached([...inPackages, ...files], { packages }), ...reached(outside)])
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
     expect([...missing], "files the windows job uses that WINDOWS_PATHS leaves out").toEqual([]);

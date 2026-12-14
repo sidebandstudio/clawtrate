@@ -33,6 +33,7 @@ import {
   type RunState,
 } from "./presentation/summary.ts";
 import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
+import { sortTasksPinnedFirst } from "../../../packages/ui/src/task-menu.ts";
 import { listedThreads } from "../../../packages/ui/src/thread-links.ts";
 
 export type BotRow = {
@@ -120,7 +121,7 @@ export function botRow(
   const time = botTime(tasks, summary, now);
   const spoken = unknown
     ? [bot.name, bot.theme].filter(Boolean).join(", ")
-    : botLabel(bot, tasksUnderBot(tasks).length, summary, {
+    : botLabel(bot, tasks.length, summary, {
         primary: bot.isDefault,
         label: bot.theme,
       });
@@ -225,12 +226,24 @@ export function keptAfterOpening(
   return kept === botId || leftOut ? botId : null;
 }
 
-/** On the unfolded Duo the bot's own row comes before its tasks. */
+/** On the unfolded Duo the bot's own row comes before its tasks; pinned tasks come first. */
 export function tasksForBotList(bot: Bot, tasks: readonly Task[], includeMain: boolean): Task[] {
-  const listed = tasksUnderBot(tasks);
+  const listed = sortTasksPinnedFirst(tasksUnderBot(tasks));
   return includeMain
     ? [{ ...botMainConversation(bot.id, tasks), title: bot.name, pinned: false }, ...listed]
     : listed;
+}
+
+export const PROFILE_TASKS = 5;
+
+/** A profile's first rows of a bot's tasks, and whether there are more; null until they are read. */
+export function profileTasks(
+  bot: Bot,
+  tasks: readonly Task[] | undefined,
+): { shown: Task[]; more: boolean } | null {
+  if (tasks === undefined) return null;
+  const all = tasksForBotList(bot, tasks, true);
+  return { shown: all.slice(0, PROFILE_TASKS), more: all.length > PROFILE_TASKS };
 }
 
 export type TaskRow = {

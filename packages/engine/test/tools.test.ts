@@ -635,8 +635,10 @@ describe("tools for agents", () => {
       messages: [{ role: "person", text: "Write the notes" }],
     });
     expect((await call("read_task", { task_id: mine.taskId })).error).toBe(false);
+    // With no id, the task the call comes from.
+    expect(JSON.parse((await call("read_task", {})).text)).toMatchObject({ id: mine.taskId });
     expect(await call("read_task", { task_id: other.taskId })).toEqual({
-      text: "That is not a task of yours or one you started.",
+      text: "That is not a task of yours or one you started. Leave task_id out to read the task you are in.",
       error: true,
     });
   });
@@ -1618,7 +1620,10 @@ describe("tools for agents", () => {
     const mine = await e.working("ada");
     return { e, linked, unlinked, mine, ...(await e.client(mine.token)) };
   };
-  const NOT_YOURS = { text: "That is not a task of yours or one you started.", error: true };
+  const NOT_YOURS = {
+    text: "That is not a task of yours or one you started. Leave task_id out to read the task you are in.",
+    error: true,
+  };
 
   it("reads a task a person linked in a message of this task, from this task alone", async () => {
     const { e, linked, unlinked, mine, call } = await linking();

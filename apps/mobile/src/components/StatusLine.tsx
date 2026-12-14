@@ -191,7 +191,7 @@ export function StatusLine({
     <View
       testID="running"
       accessible
-      accessibilityLabel={statusLineName(named, view, false)}
+      accessibilityLabel={line.label ?? statusLineName(named, view, false)}
       style={style}
     >
       {parts}

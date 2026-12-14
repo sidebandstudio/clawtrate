@@ -2,10 +2,9 @@
 // (F-227).
 
 import type { ConnectionState } from "@clawtrate/core";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { machineName } from "../../../../packages/ui/src/format.ts";
 import { tailscaleAddress } from "../../../../packages/ui/src/tailscale.ts";
-import { ENGINE_CONNECT_WORDS, failureTitle, pairingGateway } from "./connect-words.ts";
+import { ENGINE_CONNECT_WORDS, failureTitle } from "./connect-words.ts";
 
 export const GATEWAY_APPEARANCE = {
   connected: { label: "Connected", dot: "connected" },
@@ -96,8 +95,6 @@ export const SETTINGS_WORDS = {
   noScopes: "None while not connected",
   noneGranted: "None granted",
   reconnect: "Reconnect",
-  disconnect: "Disconnect",
-  useAnother: "Use another gateway",
   conversation: "Home and chats",
   channelChats: "Show external channel chats",
   gatewayBot: "Show the gateway's own bot",
@@ -214,10 +211,4 @@ export function addressWords(url: string | null): string {
   } catch {
     return url.replace(/[?#].*$/, "").replace(/\/\/[^/@]*@/, "//");
   }
-}
-
-/** The pairing note, once the gateway has confirmed the pairing: what it keeps, and the access held. */
-export function pairingNote(connection: ConnectionState): string | null {
-  if (!connection.paired || connection.gatewayUrl === null) return null;
-  return `${pairingGateway(connection)} keeps this device's pairing while it is disconnected. This device ${canWrite(connection) ? "can read and send" : "can read"}.`;
 }

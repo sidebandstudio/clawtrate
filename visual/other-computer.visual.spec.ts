@@ -1,8 +1,8 @@
 // Bots on another computer, each panel of its design, dark, at 1440 and at phone width: the sheet
 // from Settings › Machines' Add a machine, with a link pasted and with "Where do I get one?"
 // unfolded, the other computer's page with a phone's code, the window while its bots load (opening,
-// slow, connected, a long wait with Try now, trying again) or once none were read, and once it let
-// this Mac go. The host is the desktop app on its engine (`?other=`, the fixture's
+// slow, connected, a new wait after Try again), once the host gave up on it, or once none were
+// read, and once it let this Mac go. The host is the desktop app on its engine (`?other=`, the fixture's
 // `other-computer.ts`); every address and code is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
@@ -143,7 +143,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Loading your bots",
         "Connecting to studio…",
-        "Connecting…",
+        "Connecting to studio…",
       );
       await expect(screen.getByRole("button")).toHaveCount(0);
       await picture(page, `other-computer-loading-opening-dark-${size.name}.png`);
@@ -155,7 +155,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Loading your bots",
         "Still connecting to studio…",
-        "Connecting…",
+        "Still connecting to studio…",
       );
       await expect(screen.getByRole("button")).toHaveCount(0);
       await picture(page, `other-computer-loading-slow-dark-${size.name}.png`);
@@ -168,34 +168,101 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-loading-connected-dark-${size.name}.png`);
     });
 
-    test("F-150: a long wait with failed tries says what to check, and Try now says it tries again", async ({
+    test("F-150: a long wait with failed tries stays a calm wait while the host still tries", async ({
       page,
     }) => {
-      await open(page, { status: "reconnecting", wait: wait(3 * 60_000, 2) }, false);
+      await open(page, { status: "reconnecting", wait: wait(3 * 60_000, 5) }, false);
       const screen = await loading(
         page,
+        "Loading your bots",
         "Still connecting to studio…",
-        "Check that the machine is online.",
-        "Reconnecting…",
+        "Still connecting to studio…",
       );
+      await expect(screen.getByRole("button")).toHaveCount(0);
+    });
+
+    test("F-150: once the host gave up: it can't reach it, what to check, and Try again", async ({
+      page,
+    }) => {
+      await open(
+        page,
+        { status: "reconnecting", wait: { ...wait(70_000, 4), gaveUp: { why: "unreachable" } } },
+        false,
+      );
+      const screen = page.getByTestId("other-screen");
+      await expect(screen.getByRole("status")).toHaveText(
+        "Can't reach studio.Check that the machine is online.",
+      );
+      await expect(screen.getByRole("heading")).toHaveText("Can't reach studio.");
       // One thing to do, which takes no focus; no way back to an empty Mac here.
-      await expect(screen.getByRole("button")).toHaveText(["Try now"]);
+      await expect(screen.getByRole("button")).toHaveText(["Try again"]);
+      await expect(screen.locator(":focus")).toHaveCount(0);
       // The bots are there, out of sight: the rail says nothing of them.
       await expect(page.getByTestId("bot-list")).not.toContainText("No bots");
       const foot = page.getByRole("button", { name: "studio" });
-      await expect(foot).toContainText("Reconnecting…");
-      await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "busy");
+      await expect(foot).toContainText("Not connected");
       await picture(page, `other-computer-cant-reach-dark-${size.name}.png`);
-      // The try under way is held, to look at it.
+      // Try again: a new wait, from the press, held to look at it.
       await page.evaluate(() =>
         (window as unknown as { clawtrateFixture: { hold(): void } }).clawtrateFixture.hold(),
       );
-      await screen.getByRole("button", { name: "Try now" }).click();
-      await expect(screen.getByRole("status")).toHaveText("Loading your botsTrying studio again…");
-      await expect(screen.getByRole("heading")).toHaveText("Loading your bots");
+      await screen.getByRole("button", { name: "Try again" }).click();
+      await expect(screen.getByRole("status")).toHaveText("Loading your botsConnecting to studio…");
       await expect(screen.getByRole("button")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "studio" })).toContainText("Reconnecting…");
+      await expect(page.getByRole("button", { name: "studio" })).toContainText(
+        "Connecting to studio…",
+      );
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
+    });
+
+    test("F-150: the host stopped at once over SSH: the host to accept once, with Copy", async ({
+      page,
+    }) => {
+      await open(
+        page,
+        {
+          status: "reconnecting",
+          wait: { ...wait(2_000, 1), gaveUp: { why: "host-unknown", runOnce: "ssh studio" } },
+        },
+        false,
+      );
+      const screen = page.getByTestId("other-screen");
+      await expect(screen.getByRole("heading")).toHaveText(
+        "studio isn't one of your known SSH hosts yet.",
+      );
+      await expect(screen.locator(".command code")).toHaveText("ssh studio");
+      await expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
+      await expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `other-computer-host-unknown-dark-${size.name}.png`);
+    });
+
+    test("F-150: when Try now cannot start a fresh connection, it says to remove and add it again", async ({
+      page,
+    }) => {
+      await open(
+        page,
+        {
+          status: "error",
+          error: { code: "MALFORMED", message: "", hint: null },
+          retryAt: null,
+          wait: { ...wait(0, 0), stopped: true },
+        },
+        false,
+      );
+      const screen = await loading(
+        page,
+        "Couldn't connect to studio.",
+        "Remove it and add it again with a new setup code.",
+        "Not connected",
+      );
+      await expect(screen.getByRole("button")).toHaveText(["Open machine settings"]);
+      await picture(page, `other-computer-stopped-dark-${size.name}.png`);
+      await screen.getByRole("button", { name: "Open machine settings" }).click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByTestId("machine-page")).toBeVisible();
+      await expect(
+        settings.getByRole("button", { name: "Remove studio from this Mac…" }),
+      ).toBeVisible();
     });
 
     test("F-150: an open chat stays through a later reconnect: no cover over it", async ({

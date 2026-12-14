@@ -9,11 +9,11 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
-import type { ClawtrateState } from "@clawtrate/core";
+import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
@@ -137,10 +137,14 @@ async function seedOther(owner: EngineClient) {
 }
 
 /** The app's runtime over this Mac's, with the sockets it dialled. */
+/** How often the other computer is tried quietly once its client gave up, here. */
+const QUIET_MS = 400;
+
 async function app(
   local: Awaited<ReturnType<typeof thisMac>>,
   store: ComputerStore,
   now?: () => number,
+  openSocket?: (url: string, index: number) => EngineSocket,
 ) {
   const dialled: string[] = [];
   const runtime = await withOtherComputer({
@@ -148,14 +152,51 @@ async function app(
     store,
     open: (url) => {
       dialled.push(url);
-      return new WebSocket(url) as unknown as EngineSocket;
+      return openSocket
+        ? openSocket(url, dialled.length)
+        : (new WebSocket(url) as unknown as EngineSocket);
     },
     deviceName: "Studio Mac",
     ...(now ? { now } : {}),
     revokeWaitMs: 2_000,
+    quietRetryMs: QUIET_MS,
   });
   onTestFinished(() => runtime.client.stop());
   return { runtime, dialled };
+}
+
+/** A socket that opens, receives hello, and immediately answers with a refusal frame. */
+function refusingSocket(reason: "malformed" | "credential" | "revoked" | "protocol"): EngineSocket {
+  const socket: {
+    readyState: number;
+    onopen: (() => void) | null;
+    onmessage: ((event: { data: string }) => void) | null;
+    onclose: (() => void) | null;
+    onerror: (() => void) | null;
+    send(): void;
+    close(): void;
+  } = {
+    readyState: 0,
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+    send() {
+      queueMicrotask(() => {
+        socket.onmessage?.({ data: JSON.stringify({ t: "refused", reason }) });
+        socket.readyState = 3;
+        socket.onclose?.();
+      });
+    },
+    close() {
+      socket.readyState = 3;
+    },
+  };
+  queueMicrotask(() => {
+    socket.readyState = 1;
+    socket.onopen?.();
+  });
+  return socket as unknown as EngineSocket;
 }
 
 const connectedTo = (runtime: OtherComputerRuntime, name: string) =>
@@ -312,6 +353,180 @@ describe("bots on another computer", () => {
     expect(back.host).toBe(other.host);
     await connectedTo(runtime, "studio");
     expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  /** The app on the other computer with its bots read, then that computer gone, on `clock`. */
+  async function goneAway(clock: { at: number }) {
+    const local = await thisMac();
+    const other = await otherComputer();
+    await seedOther(other.owner);
+    const made = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      () => clock.at,
+    );
+    const session = made.runtime.session({});
+    onTestFinished(() => session.dispose());
+    expect(await made.runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(made.runtime, "studio");
+    await until(made.runtime.client.store, (state) => state.bots.length === 1);
+    await other.owner.stop();
+    await other.engine.close();
+    const since = clock.at;
+    await until(made.runtime.client.store, (state) => state.connection.wait?.failed === 1);
+    // A try that fails a minute and a half in: it keeps trying, in the same wait.
+    clock.at += 90_000;
+    await until(made.runtime.client.store, (state) => state.connection.wait?.failed === 2);
+    expect(made.runtime.client.state.connection.wait).toEqual({ since, failed: 2 });
+    // The next try that fails, five minutes in, is the last by itself.
+    clock.at = since + GIVE_UP_MS;
+    const gaveUp = await until(
+      made.runtime.client.store,
+      (state) => state.connection.wait?.gaveUp !== undefined && state.connection,
+    );
+    expect(gaveUp.wait).toEqual({ since, failed: 3, gaveUp: { why: "unreachable" } });
+    await until(made.runtime.client.store, (state) => state.connection.status === "disconnected");
+    return { ...made, other, session };
+  }
+
+  it("keeps trying through a drop of a minute or two; once it gave up, still tries quietly, and the card goes once a try gets in", async () => {
+    const clock = { at: 1_000_000 };
+    const { runtime, dialled, other } = await goneAway(clock);
+    // A quiet try that fails: the card stays through it, and its bots stay.
+    const shown: ClawtrateState["connection"][] = [];
+    const unsubscribe = runtime.client.store.subscribe(() =>
+      shown.push(runtime.client.state.connection),
+    );
+    const tries = dialled.length;
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 4);
+    unsubscribe();
+    expect(dialled.length).toBeGreaterThan(tries);
+    for (const each of shown) expect(each.wait?.gaveUp).toEqual({ why: "unreachable" });
+    expect(runtime.client.state.bots.map((bot) => bot.name)).toEqual(["Ada"]);
+    // Back: the next quiet try gets in, with no press, and the card goes.
+    await otherComputer(other.home, other.engine.port);
+    await connectedTo(runtime, "studio");
+    expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  it("once it gave up, Try now starts a new wait at once, which connects once it is back", async () => {
+    const clock = { at: 1_000_000 };
+    const { runtime, other, session } = await goneAway(clock);
+    clock.at += 60_000;
+    await session.apply({ type: "retry" });
+    const fresh = await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.since === clock.at && state.connection,
+    );
+    expect(fresh.wait?.gaveUp).toBeUndefined();
+    await otherComputer(other.home, other.engine.port);
+    await connectedTo(runtime, "studio");
+    expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  it("F-150: Try now starts a fresh connection when the client stopped with no address", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    await seedOther(other.owner);
+    const path = join(tempDir("kept-"), "other");
+    const box = fakeBox();
+    const first = await app(local, sealedComputerStore(path, box));
+    expect(await first.runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(first.runtime, "studio");
+    first.runtime.client.stop();
+
+    // Launch with saved details: the first hello is refused as malformed so the client stops
+    // with status "error" and clears its address.
+    const { runtime, dialled } = await app(
+      local,
+      sealedComputerStore(path, box),
+      undefined,
+      (url, index) =>
+        index === 1 ? refusingSocket("malformed") : (new WebSocket(url) as unknown as EngineSocket),
+    );
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    await until(
+      runtime.client.store,
+      (state) =>
+        state.connection.status === "error" && state.connection.error?.code === "MALFORMED",
+    );
+    expect(runtime.client.state.connection.wait?.stopped).toBeUndefined();
+    expect(dialled).toHaveLength(1);
+
+    // Try now starts a fresh connection from the saved details and moves open sessions onto it.
+    await session.apply({ type: "retry" });
+    await connectedTo(runtime, "studio");
+    expect(dialled).toEqual([`ws://${other.host}/ws`, `ws://${other.host}/ws`]);
+    await until(
+      runtime.client.store,
+      (state) => state.bots.length === 1 && state.bots[0]!.name === "Ada",
+    );
+    expect(runtime.client.state.connection.wait).toBeUndefined();
+    await session.apply({
+      type: "createBot",
+      name: "Bea",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Checks the post.",
+      stamp: stampOf(runtime.client.state),
+    });
+    await until(other.owner.store, (state) => state.bots.length === 2);
+  });
+
+  it("F-150: Try now marks the wait stopped when a fresh start is impossible (saved details gone or refused for good)", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const path = join(tempDir("kept-"), "other");
+    const box = fakeBox();
+    const first = await app(local, sealedComputerStore(path, box));
+    expect(await first.runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(first.runtime, "studio");
+    first.runtime.client.stop();
+
+    // Case 1: saved details are gone when Try now runs.
+    const gone = await app(local, sealedComputerStore(path, box), undefined, () =>
+      refusingSocket("malformed"),
+    );
+    const goneSession = gone.runtime.session({});
+    onTestFinished(() => goneSession.dispose());
+    await until(
+      gone.runtime.client.store,
+      (state) =>
+        state.connection.status === "error" && state.connection.error?.code === "MALFORMED",
+    );
+    await rm(path);
+    await goneSession.apply({ type: "retry" });
+    expect(gone.dialled).toHaveLength(1);
+    expect(gone.runtime.client.state.connection.wait?.stopped).toBe(true);
+
+    // Case 2: saved details exist, but the engine refuses the fresh connection for good.
+    const secondPath = join(tempDir("kept-"), "other");
+    const secondFirst = await app(local, sealedComputerStore(secondPath, box));
+    expect(await secondFirst.runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(secondFirst.runtime, "studio");
+    secondFirst.runtime.client.stop();
+
+    const refused = await app(local, sealedComputerStore(secondPath, box), undefined, () =>
+      refusingSocket("malformed"),
+    );
+    const refusedSession = refused.runtime.session({});
+    onTestFinished(() => refusedSession.dispose());
+    await until(
+      refused.runtime.client.store,
+      (state) =>
+        state.connection.status === "error" && state.connection.error?.code === "MALFORMED",
+    );
+    expect(refused.runtime.client.state.connection.wait?.stopped).toBeUndefined();
+    await refusedSession.apply({ type: "retry" });
+    await until(refused.runtime.client.store, (state) => state.connection.wait?.stopped === true);
+    expect(refused.dialled).toHaveLength(2);
+    // Once stopped, further presses do not loop.
+    await refusedSession.apply({ type: "retry" });
+    expect(refused.dialled).toHaveLength(2);
   });
 
   it("says this Mac is no longer let in when the other engine revokes it, and the way back drops it", async () => {

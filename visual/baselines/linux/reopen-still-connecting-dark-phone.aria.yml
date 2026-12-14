@@ -1,5 +1,9 @@
 - status
 - region "Conversation":
+  - status "Can't reach studio · Check that the machine is online.":
+    - strong: Can't reach studio
+    - text: · Check that the machine is online.
+    - button "Try again"
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Syncing…
   - button "Show work panel"
@@ -60,9 +64,6 @@
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
-  - status:
-    - text: Still connecting to studio…
-    - button "Try now"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]

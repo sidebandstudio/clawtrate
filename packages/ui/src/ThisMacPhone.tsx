@@ -1,8 +1,8 @@
-// Connect a phone on this computer's own engine, over the same Wi-Fi: Settings › Computer's row,
-// the sheet that turns the Wi-Fi on (panel 4, rewritten for the same Wi-Fi) and shows its code
-// (`PhoneCodeSheet`), and the Sharing card with Turn off sharing… (panels 5 and 6). The host turns
-// it on, makes the code and turns sharing off; the code is in this sheet's state alone while it is
-// open, and its pin only inside its link.
+// Connect a phone on this computer's own engine, over the same Wi-Fi: the phone row on this
+// Mac's page in Settings › Machines, the sheet that turns the Wi-Fi on (panel 4, rewritten for the
+// same Wi-Fi) and shows its code (`PhoneCodeSheet`), and the Sharing card with Turn off sharing…
+// (panels 5 and 6). The host turns it on, makes the code and turns sharing off; the code is in
+// this sheet's state alone while it is open, and its pin only inside its link.
 
 import type { ConnectionState, HostInfo, PhoneWifiCode } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -182,8 +182,9 @@ function useWifiCode() {
 }
 
 /**
- * Settings › Computer: Connect a phone. With the Wi-Fi listening its button makes the code, then
- * opens the sheet on it; else the sheet opens on the Wi-Fi to turn on, or on why it doesn't listen.
+ * Settings › Machines, this Mac's page: Connect a phone. With the Wi-Fi listening its button makes
+ * the code, then opens the sheet on it; else the sheet opens on the Wi-Fi to turn on, or on why it
+ * doesn't listen.
  */
 export function ThisMacPhoneCards({
   connection,
@@ -263,8 +264,9 @@ export function PhoneRow({
 }
 
 /**
- * Settings › Computer, last: Sharing while the Wi-Fi is on, each way in its own line. On and not
- * listening, the Wi-Fi's line says so in grey, with why when the engine says it.
+ * Settings › Machines, this Mac's page, under Connect a phone: Sharing while the Wi-Fi is on, each
+ * way in its own line. On and not listening, the Wi-Fi's line says so in grey, with why when the
+ * engine says it.
  */
 export function ThisMacSharing({ connection }: { connection: ConnectionState }) {
   const bridge = useBridge();

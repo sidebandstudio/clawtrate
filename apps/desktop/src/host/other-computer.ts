@@ -5,6 +5,8 @@
 
 import {
   createStore,
+  GIVE_UP_MS,
+  QUIET_RETRY_MS,
   type BridgePolicy,
   type BridgeSession,
   type ClawtrateState,
@@ -19,6 +21,7 @@ import type { SecretBox } from "@clawtrate/core/node";
 import {
   computerOf,
   createEngineClient,
+  DEVICE_NAME_INVALID,
   DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
   engineLink,
@@ -138,6 +141,10 @@ export type OtherComputerOptions = {
   now?: () => number;
   joinWaitMs?: number;
   revokeWaitMs?: number;
+  /** How long its client keeps reconnecting while its tries fail; `GIVE_UP_MS` unless a test shortens it. */
+  giveUpMs?: number;
+  /** How often its client tries quietly once it gave up; `QUIET_RETRY_MS` unless a test shortens it. */
+  quietRetryMs?: number;
 };
 
 /** The runtime the windows use, and what only the host's own page may ask of it. */
@@ -169,6 +176,10 @@ export async function withOtherComputer(
   const now = options.now ?? Date.now;
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
+  const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
+  const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
+  /** The next quiet try, once the client gave up. */
+  let quiet: ReturnType<typeof setTimeout> | undefined;
   const localClient = local.client as EngineClient;
   let kept = await kept$.load();
   let remote: EngineClient | null = null;
@@ -191,6 +202,15 @@ export async function withOtherComputer(
    */
   let wait: MachineWait | null = null;
   let triedAt: number | null = null;
+  /** Whether a Try now restart is under way, and whether the current client came from one. */
+  let retrying = false;
+  let freshTried = false;
+
+  const permanentRefusal = (code: string | undefined) =>
+    code === DEVICE_SESSION_ENDED ||
+    code === PAIR_CODE_REFUSED ||
+    code === DEVICE_NAME_INVALID ||
+    code === "AUTH_TOKEN_MISMATCH";
 
   const deviceClient = (device: PairedDevice) =>
     createEngineClient({ device, open, fileLimits: ENGINE_SEND_LIMITS });
@@ -218,6 +238,7 @@ export async function withOtherComputer(
   const follow = () => {
     unfollow();
     const client = current();
+    if (client === remote) waited(client.state.connection);
     unfollow = client.store.subscribe(() => {
       if (client === remote) waited(client.state.connection);
       const named = client === remote ? client.state.connection.gatewayName : null;
@@ -233,23 +254,56 @@ export async function withOtherComputer(
   /** Each window's session, moved to the client in use on a switch. */
   const sessions = new Set<{ inner: BridgeSession; policy: BridgePolicy }>();
   const sessionOf = (policy: BridgePolicy) =>
-    current() === localClient ? local.session(policy) : windowSession(current(), policy, true);
-  const switched = () => {
+    current() === localClient
+      ? local.session(policy)
+      : windowSession(current(), policy, false, retryRemote);
+  /** `reopen`: a fresh client for the same computer, where each window's open tasks are followed again. */
+  const switched = (reopen = false) => {
     for (const held of sessions) {
+      const open = reopen ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
       held.inner = sessionOf(held.policy);
+      for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     follow();
   };
 
   /**
    * Each try by itself that failed is a new time for the next one (`retryAt`): the first after a
-   * connection is a drop, which starts a wait of its own, and each later one a failed try.
+   * connection is a drop, which starts a wait of its own, and each later one a failed try. A try
+   * that failed `giveUpMs` or more into the wait is the last by itself: the client then tries only
+   * quietly, every `quietRetryMs`, and the card stays until one gets in.
    */
-  const waited = ({ status, retryAt }: ClawtrateState["connection"]) => {
-    if (status === "connected") wait = null;
-    else if (status === "reconnecting" && retryAt !== null && retryAt !== triedAt)
+  const waited = ({ status, retryAt, error }: ClawtrateState["connection"]) => {
+    if (status === "connected") {
+      wait = null;
+      freshTried = false;
+    } else if (status === "reconnecting" && retryAt !== null && retryAt !== triedAt) {
       wait = wait === null ? { since: now(), failed: 0 } : { ...wait, failed: wait.failed + 1 };
+      if (wait.failed > 0 && now() - wait.since >= giveUpMs) {
+        wait = { ...wait, gaveUp: { why: "unreachable" } };
+        // Outside the client's own update: its next try is called off, its address kept, and a
+        // quiet one set.
+        const client = remote;
+        queueMicrotask(() => {
+          if (remote !== client || !wait?.gaveUp || client === null) return;
+          client.pause();
+          clearTimeout(quiet);
+          quiet = setTimeout(() => {
+            if (remote === client && wait?.gaveUp) client.retry();
+          }, quietRetryMs);
+        });
+      }
+    } else if (status === "error") {
+      const code = error?.code;
+      // A fresh connection started by Try now was refused again (not an ended session or another
+      // version, which have their own screens): say what to do instead of looping on Try now.
+      const stopped = freshTried && code !== DEVICE_SESSION_ENDED && code !== "PROTOCOL_MISMATCH";
+      wait = {
+        ...(wait ?? { since: now(), failed: 0 }),
+        ...(stopped ? { stopped: true as const } : {}),
+      };
+    }
     triedAt = retryAt;
   };
   const startRemote = (device: PairedDevice, host: string) => {
@@ -259,6 +313,58 @@ export async function withOtherComputer(
     wait = { since: now(), failed: 0 };
     triedAt = null;
     void remote.connect({ url: engineUrl(host) });
+  };
+  const markStopped = () => {
+    wait = { ...(wait ?? { since: now(), failed: 0 }), stopped: true };
+    refresh();
+  };
+  /**
+   * Try now: a client that still holds its address dials again on its own; one that stopped
+   * (`address === null`) starts a fresh connection from its saved details, the same way launch
+   * does, or says what to do when a fresh start is impossible.
+   */
+  const retryRemote = async () => {
+    if (retrying || wait?.stopped || !kept?.current || remote === null) return;
+    retrying = true;
+    try {
+      const client = remote;
+      const active = kept;
+      if ((await client.savedSettings()) !== null) {
+        if (remote !== client) return;
+        // After it gave up, Try now is a new wait.
+        if (wait?.gaveUp) {
+          wait = { since: now(), failed: 0 };
+          triedAt = null;
+        }
+        client.retry();
+        return;
+      }
+      if (remote !== client || kept !== active || !kept.current) return;
+      const code = client.state.connection.error?.code;
+      if (permanentRefusal(code)) {
+        if (code !== DEVICE_SESSION_ENDED) markStopped();
+        return;
+      }
+      const saved = await kept$.load().catch(() => null);
+      if (remote !== client || kept !== active || !kept.current) return;
+      if (
+        saved === null ||
+        !saved.current ||
+        saved.device.id !== active.device.id ||
+        saved.device.id.length === 0 ||
+        saved.device.token.length === 0 ||
+        savedEngineUrl(saved.host, true) === null
+      ) {
+        markStopped();
+        return;
+      }
+      kept = { ...saved, name: active.name ?? saved.name };
+      freshTried = true;
+      startRemote(kept.device, kept.host);
+      switched(true);
+    } finally {
+      retrying = false;
+    }
   };
   const keep = async (next: KeptComputer | null) => {
     kept = next;
@@ -385,6 +491,7 @@ export async function withOtherComputer(
     detach: () => local.detach(),
     async stop() {
       unfollow();
+      clearTimeout(quiet);
       remote?.stop();
       await local.stop();
     },
@@ -415,6 +522,7 @@ export async function withOtherComputer(
       remote = null;
       if (before) void revoke(before.client, before.id);
       await keep({ host: link.host, device: outcome, name: null, current: true });
+      freshTried = false;
       startRemote(outcome, link.host);
       switched();
       return { kind: "connected" };
@@ -426,11 +534,15 @@ export async function withOtherComputer(
         const ended = remote?.state.connection.error?.code === DEVICE_SESSION_ENDED;
         remote?.stop();
         remote = null;
+        wait = null;
+        triedAt = null;
+        freshTried = false;
         await keep(ended ? null : { ...kept, current: false });
         return switched();
       }
       if (kept === null || kept.current) return;
       await keep({ ...kept, current: true });
+      freshTried = false;
       startRemote(kept.device, kept.host);
       switched();
     },
@@ -440,6 +552,9 @@ export async function withOtherComputer(
       const client = remote ?? deviceClient(device);
       if (remote === null) void client.connect({ url: engineUrl(host) });
       remote = null;
+      wait = null;
+      triedAt = null;
+      freshTried = false;
       // What this app keeps goes first, whatever else happens.
       await keep(null);
       switched();
