@@ -151,8 +151,10 @@ export type EngineHostRuntime = {
   ): { size: number; pieces(): AsyncGenerator<Uint8Array> };
   /**
    * The engine listens again, after its process restarted: the client goes there now, with the
-   * secret of its new start, and is let in only by that engine. Rejects, the client let go, when
-   * another engine answers, the engine refuses it or the socket closes first.
+   * secret of its new start, and is let in only by that engine. Rejects when another engine
+   * answers, the engine refuses it, or the socket goes first (it closes, or the engine stays
+   * silent): the client is let go for the first two, and at start; brought back to its engine, a
+   * socket that went first leaves it waiting, with what it holds, as a drop does.
    */
   reattach(engine: { port: number; ownerSecret: string; engineId: string }): Promise<void>;
   /** The engine is down: the client lets go and dials nothing until `reattach`. */
