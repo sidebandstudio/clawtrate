@@ -36,6 +36,7 @@ export interface MachineHub {
   link(machineId: string, send: (body: Payload) => void): MachineLink;
   /** The runner's: the machine's agent, while the machine is linked; undefined while it isn't. */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
+  linked(machineId: string): boolean;
 }
 
 /** Why a turn with files doesn't run on a machine (#2531 copies them there). */
@@ -365,6 +366,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         },
       };
     },
+    linked: (machineId) => links.has(machineId),
     adapter(machineId, asked) {
       const link = links.get(machineId);
       if (link === undefined) return undefined;

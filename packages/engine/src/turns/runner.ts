@@ -200,7 +200,7 @@ export interface TurnRunnerOptions {
    */
   skills?: BotSkills;
   /** Runs a turn bound to a machine bots work on there; without it such a turn stays queued. */
-  machines?: Pick<MachineHub, "adapter">;
+  machines?: Pick<MachineHub, "adapter" | "linked">;
 }
 
 /** Why a turn bound to a machine doesn't run: it was queued with no subscription to run on there. */
@@ -1052,6 +1052,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
     // for, never one chosen here.
     const machine = queued?.worksOn;
+    // While that machine isn't linked, the turn stays queued.
+    if (machine !== undefined && machines?.linked(machine) !== true) return;
     // The bot as resolved, and the record as it was when resolving began: when any setting it runs
     // on changed meanwhile, it is resolved again, at most `RESOLVE_TRIES` times, then the turn fails
     // and nothing starts. From here to its begin nothing waits, so the turn runs on one set of
@@ -1096,7 +1098,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return finish(turn, "failed", { kind: "other" }, NO_SUBSCRIPTION_THERE);
       }
       adapter = machines?.adapter(machine, { botId: task.botId, agent: bot.agent, subscription: bound });
-      // While that machine isn't linked, the turn stays queued.
       if (adapter === undefined) return;
       // Its subscription's sign-in is that machine's: nothing of one here goes with it.
       const { home: _home, ...there } = bot;

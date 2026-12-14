@@ -749,8 +749,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         devices.revoke(deviceId, true);
         return;
       case "work":
-        if (connection.work === undefined) return refuse(connection, "credential");
-        return connection.work.receive(frame.body);
+        if (!scopes.includes("work")) return refuse(connection, "credential");
+        return connection.work?.receive(frame.body);
     }
   };
 
