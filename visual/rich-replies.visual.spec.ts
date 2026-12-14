@@ -124,28 +124,18 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       await expect(frame.contentFrame().getByText("North ridge", { exact: true })).toBeVisible();
       await expect(page).toHaveScreenshot(`rich-reply-dark-${size.name}.png`);
     });
-    test("F-115: a draft shared as a path", async ({ page }) => {
+    test("F-115: a path the engine didn't hand is the bot's words alone, with no card and nothing to press", async ({
+      page,
+    }) => {
       await reply(page, missing);
-      const ask = page.getByRole("button", { name: "Ask for file" });
-      await expect(ask).toBeVisible();
+      const answer = page.locator('[data-item="answer"]');
+      await expect(answer.getByText("Open the Word draft", { exact: true })).toBeVisible();
+      await expect(answer.getByRole("link")).toHaveCount(0);
+      await expect(answer.getByRole("button", { name: /Word draft|trail-report/ })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Ask for file" })).toHaveCount(0);
+      await expect(answer).not.toContainText("Path only");
+      await expect(answer).not.toContainText("trail-report.docx");
       await expect(page).toHaveScreenshot(`rich-path-dark-${size.name}.png`);
-      const field = page.getByTestId("composer-input");
-      await field.fill("Keep the second paragraph.");
-      await ask.click();
-      await expect(field).toBeFocused();
-      const request =
-        "Keep the second paragraph.\n\nPlease attach the original file “trail-report.docx” here, including its comments.";
-      await expect(field).toHaveValue(request);
-      await ask.click();
-      await expect(field).toHaveValue(request);
-      await expect(page.locator('[data-role="user"].turn')).toHaveCount(1);
-      const commands = await page.evaluate(() =>
-        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.map(
-          (command) => command.type,
-        ),
-      );
-      expect(commands).not.toContain("sendMessage");
-      expect(commands).not.toContain("readChatFile");
     });
   });
 }
@@ -449,25 +439,15 @@ test.describe("Using rich replies", () => {
         };
       });
     }, TASK);
-    await expect(page.getByTestId("reply-path")).toHaveCount(3);
-    await expect(page.getByText("File unavailable in this task")).toHaveCount(2);
+    // The other three are words alone: no card, no button, nothing that reads a path.
+    for (const words of ["wrong machine", "wrong task", "old draft"])
+      await expect(page.getByText(words, { exact: true })).toBeVisible();
+    await expect(page.getByText("File unavailable in this task")).toHaveCount(0);
     const open = page.locator("button.reply-file-link");
+    await expect(open).toHaveCount(1);
     await expect(open).toHaveAccessibleName("trail-report.docx");
     await open.click();
     await expect(page.getByTestId("artifact-reader")).toHaveAttribute("data-body", "docx");
     await expect(page.getByRole("heading", { name: "Trail maintenance report" })).toBeVisible();
-  });
-
-  test("F-115: a read-only conversation never offers to ask for a file", async ({ page }) => {
-    await reply(page, missing);
-    await page.evaluate(() => {
-      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-      clawtrateFixture.setState((state) => ({
-        ...state,
-        connection: { ...state.connection, canWrite: false },
-      }));
-    });
-    await expect(page.getByTestId("reply-path")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Ask for file" })).toHaveCount(0);
   });
 });

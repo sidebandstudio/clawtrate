@@ -134,7 +134,7 @@ import {
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
-import { ReplyFiles, type RequestFile } from "./ReplyFiles.tsx";
+import { ReplyFiles } from "./ReplyFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -1681,7 +1681,6 @@ export function Conversation({
     return host;
   });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const requestFile = useRef<RequestFile>(null);
   const addDraft = useRef<AddDraft>(null);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
@@ -2177,12 +2176,7 @@ export function Conversation({
         status={transcript?.status}
         wrap={setTranscriptWrap}
       >
-        <ReplyFiles
-          taskKey={task.key}
-          transcript={transcript}
-          connection={connection}
-          ask={interactive && online && current && !held && !info.readOnly ? requestFile : null}
-        >
+        <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           {body}
         </ReplyFiles>
       </TaskTranscript>
@@ -2344,7 +2338,6 @@ export function Conversation({
               }}
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
-              requestFile={requestFile}
               addDraft={addDraft}
               holding={held}
             />,
