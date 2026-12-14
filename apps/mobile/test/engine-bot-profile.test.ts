@@ -205,6 +205,13 @@ describe("a bot's profile on the engine", () => {
       await waitFor(() => chosen.client.state.bots[0]?.permissions === (on ? "ask" : "full"));
       expect(toggle().props.value).toBe(on);
     }
+    act(() => {
+      chosen.client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canAdmin: false },
+      }));
+    });
+    expect(toggle().props.disabled).toBe(true);
   });
 
   it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {
