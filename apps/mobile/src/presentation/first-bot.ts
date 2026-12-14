@@ -1,5 +1,12 @@
-import { sameStamp, STARTER_BOTS, type ClawtrateState, type StarterBotId } from "@clawtrate/core";
-import { useRef, useState } from "react";
+import {
+  reviewOf,
+  sameStamp,
+  STARTER_BOTS,
+  type ClawtrateState,
+  type StarterBotId,
+} from "@clawtrate/core";
+import { accountIdOf, OutcomeUnknownError } from "@clawtrate/engine-client";
+import { useEffect, useRef, useState } from "react";
 import {
   starterCommand,
   withStarter,
@@ -27,7 +34,26 @@ import {
 export const FIRST_DRAFT = "first-bot";
 const initial = { name: FIRST_BOT_NAME, picture: STARTER, account: null as string | null };
 type Offer = { botId: string; agent: string; use: StarterUse };
-type Row = { at: "creating" | "added" } | { at: "failed"; reason: string };
+type Attempt = {
+  name: string;
+  text: string;
+  agent: string;
+  use: StarterUse;
+  botId?: string | undefined;
+};
+type Row =
+  | { at: "creating" | "added" }
+  | {
+      at: "failed";
+      reason: string;
+      botId: string | undefined;
+      uncertain?: boolean;
+      confirm?: boolean;
+    };
+
+function reserved(error: unknown): string | undefined {
+  if (error instanceof Error && "made" in error && Array.isArray(error.made)) return error.made[0];
+}
 
 function canMake(state: ClawtrateState) {
   const { connection, discovery } = state;
@@ -42,18 +68,166 @@ function canMake(state: ClawtrateState) {
 
 // The screen can unmount while the phone folds or the engine publishes the new bot.
 export function useFirstBot(state: ClawtrateState, created: (id: string, ask: PhoneAsk) => void) {
-  const { client, send, drafts, redact, sample } = useRuntime();
+  const { client, send, drafts, redact, sample, work } = useRuntime();
   const [draft, setDraft] = useState(initial);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [ticked, setTicked] = useState<StarterBotId[]>([]);
-  const [rows, setRows] = useState<Partial<Record<StarterBotId, Row>>>({});
+  const [progress, setProgress] = useState<Partial<Record<StarterBotId, Row>>>({});
+  const interrupted = useRef<Attempt | null>(null);
   const pending = useRef(false);
   const shown = !sample && canMake(state);
   const { connection, accounts } = state;
   const key = "clawtrate.starters." + connection.gatewayId;
+
+  function openChat(attempt: Attempt, botId: string, automatic: boolean) {
+    const { text, agent, use } = attempt;
+    created(botId, {
+      botId,
+      stamp: use.stamp,
+      text,
+      state: automatic ? "send" : "unasked",
+      firstMessage: true,
+    });
+    const field = drafts.place(connection, FIRST_DRAFT).key;
+    if (drafts.get(field) === text) drafts.set(field, "");
+    setDraft(initial);
+    setProblem(null);
+    if (READS_STORE.get(key) !== "dismissed") {
+      setTicked([]);
+      setProgress({});
+      setOffer({ botId, agent, use });
+    }
+  }
+  useEffect(() => {
+    const attempt = interrupted.current;
+    if (!attempt || working || !sameStamp(attempt.use.stamp, connection)) return;
+    const now = client.store.get();
+    if (
+      !botListStamp(now.connection, now.discovery) ||
+      !sameStamp(attempt.use.stamp, now.connection)
+    )
+      return;
+    if (drafts.get(drafts.place(connection, FIRST_DRAFT).key) !== attempt.text) {
+      interrupted.current = null;
+      return;
+    }
+    // Without a receipt, a matching name and subscription can only offer a manual Retry.
+    const listed = now.bots.find((each) =>
+      attempt.botId ? each.id === attempt.botId : each.name === attempt.name,
+    );
+    if (!listed) return;
+    const found = work?.bot(listed.id);
+    if (!found || found.status !== "ready") return;
+    if (
+      !attempt.botId &&
+      accountIdOf({ agent: found.agent, id: found.subscription }) !== attempt.use.account
+    )
+      return;
+    interrupted.current = null;
+    openChat(attempt, listed.id, false);
+  });
   const bot = offer && state.bots.find((each) => each.id === offer.botId);
+  const rows = { ...progress };
+  function existing(now: ClawtrateState, name: string, botId?: string) {
+    const listed = now.bots.find(
+      (each) => each.id !== offer?.botId && each.name.toLowerCase() === name.toLowerCase(),
+    );
+    return listed ? work?.bot(listed.id) : botId ? work?.bot(botId) : undefined;
+  }
+  if (shown && offer && sameStamp(offer.use.stamp, connection)) {
+    for (const { id, name } of STARTER_BOTS) {
+      const row = rows[id];
+      if (row?.at !== "failed") continue;
+      const found = existing(state, name, row.botId);
+      if (found?.status === "ready") rows[id] = { at: "added" };
+      else if (found?.status === "creating") rows[id] = { at: "creating" };
+      else if (
+        found?.status === "failed" &&
+        found.name === name &&
+        (found.id === row.botId ||
+          (row.uncertain &&
+            accountIdOf({ agent: found.agent, id: found.subscription }) === offer.use.account))
+      )
+        rows[id] = { ...row, botId: found.id, confirm: true };
+    }
+  }
+  const add = async (
+    capture: (id: StarterBotId) => Promise<string>,
+    retry?: StarterBotId,
+    typed = "",
+  ) => {
+    if (pending.current || !shown || !offer || !sameStamp(offer.use.stamp, shown)) return;
+    const currentStamp = () => {
+      const now = client.store.get();
+      if (!canMake(now) || !now.bots.some((each) => each.id === offer.botId))
+        throw new Error("Can't add bots now.");
+      return editStamp(now, shown);
+    };
+    pending.current = true;
+    setWorking(true);
+    for (const id of retry ? [retry] : ticked) {
+      const row = rows[id];
+      if (retry ? row?.at !== "failed" : row) continue;
+      const starter = STARTER_BOTS.find((each) => each.id === id)!;
+      let botId = row?.at === "failed" ? row.botId : undefined;
+      setProgress((before) => ({ ...before, [id]: { at: "creating" } }));
+      try {
+        const avatar = await drawBotPicture(starter.picture, () => capture(id));
+        let stamp = currentStamp();
+        const found = existing(client.store.get(), starter.name, botId);
+        if (found?.status === "ready") {
+          setProgress((before) => ({ ...before, [id]: { at: "added" } }));
+          continue;
+        }
+        if (found && found.status !== "removed") {
+          if (
+            !botId ||
+            found.id !== botId ||
+            found.status !== "failed" ||
+            found.name !== starter.name ||
+            typed.trim() !== starter.name
+          )
+            throw new Error("Can't replace this bot.");
+          const read = await send({ type: "readBotDelete", botId });
+          if (
+            work?.bot(botId)?.status !== "failed" ||
+            read.name !== starter.name ||
+            read.createdAt !== found.createdAt
+          )
+            throw new Error("This bot has changed.");
+          const removed = await send({
+            type: "deleteBot",
+            botId,
+            stamp: currentStamp(),
+            reviewed: reviewOf(read),
+            typed,
+            deleteFiles: false,
+          });
+          if (removed.kind !== "answered") throw new Error("Couldn't remove the failed setup.");
+          stamp = currentStamp();
+        }
+        botId = undefined;
+        await send(starterCommand(starter, { ...offer.use, stamp }, avatar));
+        setProgress((before) => ({ ...before, [id]: { at: "added" } }));
+      } catch (error) {
+        const reason = redact(error instanceof Error ? error.message : String(error));
+        const failedId = botId ?? reserved(error);
+        setProgress((before) => ({
+          ...before,
+          [id]: {
+            at: "failed",
+            reason,
+            botId: failedId,
+            uncertain: !failedId && error instanceof OutcomeUnknownError,
+          },
+        }));
+      }
+    }
+    pending.current = false;
+    setWorking(false);
+  };
   const starters =
     shown && offer && bot && sameStamp(offer.use.stamp, connection)
       ? {
@@ -68,30 +242,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
             READS_STORE.set(key, "dismissed");
             setOffer(null);
           },
-          add: async (capture: (id: StarterBotId) => Promise<string>, retry?: StarterBotId) => {
-            if (pending.current) return;
-            pending.current = true;
-            setWorking(true);
-            for (const id of retry ? [retry] : ticked) {
-              if (retry ? rows[id]?.at !== "failed" : rows[id]) continue;
-              const starter = STARTER_BOTS.find((each) => each.id === id)!;
-              setRows((before) => ({ ...before, [id]: { at: "creating" } }));
-              try {
-                const avatar = await drawBotPicture(starter.picture, () => capture(id));
-                const now = client.store.get();
-                if (!canMake(now) || !now.bots.some((each) => each.id === offer.botId))
-                  throw new Error("Can't add bots now.");
-                const stamp = editStamp(now, shown);
-                await send(starterCommand(starter, { ...offer.use, stamp }, avatar));
-                setRows((before) => ({ ...before, [id]: { at: "added" } }));
-              } catch (error) {
-                const reason = redact(error instanceof Error ? error.message : String(error));
-                setRows((before) => ({ ...before, [id]: { at: "failed", reason } }));
-              }
-            }
-            pending.current = false;
-            setWorking(false);
-          },
+          add,
         }
       : null;
   if (!shown || state.bots.length) return { first: null, starters };
@@ -120,6 +271,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     pending.current = true;
     setWorking(true);
     setProblem(null);
+    let attempt: Attempt | undefined;
     try {
       let avatar: string | null;
       try {
@@ -132,18 +284,23 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       if (!canMake(now) || now.bots.length) return;
       const stamp = editStamp(now, shown);
       const use = { ...plan, account: choice.id, stamp };
+      attempt = { name, text, agent: uncheckedAgent(choice), use };
       const { botId } = await send({ type: "createBot", name, avatar, ...use });
-      if (!sameStamp(stamp, client.store.get().connection)) return;
-      created(botId, { botId, stamp, text, state: "send", firstMessage: true });
-      const field = drafts.place(connection, FIRST_DRAFT).key;
-      if (drafts.get(field) === text) drafts.set(field, "");
-      setDraft(initial);
-      if (READS_STORE.get(key) !== "dismissed") {
-        setTicked([]);
-        setRows({});
-        setOffer({ botId, agent: uncheckedAgent(choice), use });
+      const latest = client.store.get();
+      if (
+        !sameStamp(stamp, latest.connection) ||
+        !canMake(latest) ||
+        !latest.bots.some((each) => each.id === botId)
+      ) {
+        interrupted.current = { ...attempt, botId };
+        return;
       }
-    } catch {
+      interrupted.current = null;
+      openChat(attempt, botId, true);
+    } catch (error) {
+      const botId = reserved(error);
+      if (attempt && (botId || error instanceof OutcomeUnknownError))
+        interrupted.current = { ...attempt, botId };
       setProblem("create");
     } finally {
       pending.current = false;

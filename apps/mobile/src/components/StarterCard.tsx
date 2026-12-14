@@ -1,16 +1,17 @@
 import { STARTER_BOTS, type StarterBotId } from "@clawtrate/core";
-import { useRef } from "react";
-import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useRef, useState } from "react";
+import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import type Svg from "react-native-svg";
 import { STARTERS_HEADING } from "../../../../packages/ui/src/bots/starter-make.ts";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
-import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { capturePicture, PictureForCapture } from "./CreaturePicker.tsx";
 import { CheckIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["starters"]> }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
+  const [typed, setTyped] = useState<Partial<Record<StarterBotId, string>>>({});
   const stack = stacked(useWindowDimensions().fontScale);
   const pictures = useRef(new Map<StarterBotId, Svg>());
   const capture = (id: StarterBotId) => capturePicture(pictures.current.get(id) ?? null);
@@ -112,13 +113,40 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
             {row?.at === "failed" && (
               <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
                 <Txt accessibilityRole="alert" color="text-muted" size={S["text-sm"]}>
-                  {row.reason}
+                  {row.confirm
+                    ? `Type ${name} to remove its failed setup and try again.`
+                    : row.reason}
                 </Txt>
+                {row.confirm && (
+                  <TextInput
+                    testID={`starter-confirm-${id}`}
+                    accessibilityLabel={`Type ${name} to confirm removal`}
+                    value={typed[id] ?? ""}
+                    onChangeText={(value) => setTyped((before) => ({ ...before, [id]: value }))}
+                    editable={!working}
+                    autoCorrect={false}
+                    keyboardAppearance={scheme}
+                    style={{
+                      alignSelf: "stretch",
+                      minHeight: S["tap-min"],
+                      paddingHorizontal: S["space-3"],
+                      backgroundColor: c["bg-inset"],
+                      borderRadius: S["radius-sm"],
+                      color: c.text,
+                      fontFamily: FONTS.regular,
+                      fontSize: TOUCH.bodyText,
+                    }}
+                  />
+                )}
                 <Button
+                  testID={`starter-retry-${id}`}
                   label="Try again"
                   spoken={`Try again to add ${name}`}
-                  disabled={working}
-                  onPress={() => void add(capture, id)}
+                  disabled={working || (!!row.confirm && typed[id]?.trim() !== name)}
+                  onPress={() => {
+                    void add(capture, id, typed[id]);
+                    setTyped((before) => ({ ...before, [id]: "" }));
+                  }}
                 />
               </View>
             )}

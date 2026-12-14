@@ -9,6 +9,7 @@ import {
   type ClawtrateState,
   type GatewayAccount,
 } from "@clawtrate/core";
+import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -106,7 +107,34 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
   const key = drafts.place(state.connection, "first-bot").key;
 
   const read = () => state;
+  const failed = new Set<string>();
+  const bot = (id: string) => {
+    const listed = state.bots.find((each) => each.id === id);
+    return (
+      listed && {
+        ...listed,
+        agent: "codex",
+        subscription: "plan",
+        createdAt: 1,
+        status: failed.has(id) ? "failed" : "ready",
+      }
+    );
+  };
   const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "readBotDelete")
+      return {
+        botId: command.botId,
+        name: bot(command.botId)?.name,
+        createdAt: 1,
+        listed: true,
+        sharedWith: [],
+        stamp,
+      };
+    if (command.type === "deleteBot") {
+      state = { ...state, bots: state.bots.filter((each) => each.id !== command.botId) };
+      failed.delete(command.botId);
+      return { kind: "answered" };
+    }
     if (command.type === "createBot") {
       const botId = command.name.toLowerCase();
       state = {
@@ -118,6 +146,7 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
     return { messageId: "sent" };
   });
   runtime.mockReturnValue({
+    work: { bot },
     client: { store: { get: read, subscribe: () => () => {} } },
     attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
       read: async () => "",
@@ -155,6 +184,7 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
     },
     send,
     host,
+    failed,
     press,
     read,
     redraw,
@@ -264,6 +294,42 @@ it("F-005 F-052: a refused create keeps the message and offers Send again", asyn
   expect(p.ask()?.state).toBe("send");
 });
 
+it.each([["juniper"], [undefined]])(
+  "F-005: a lost create reply with ID %s offers the draft once in the reconnected chat",
+  async (id) => {
+    const p = await phone();
+    const { connection, discovery } = p.read();
+    p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, id ? [id] : undefined));
+    await p.submit();
+    expect(p.words()).toBe(text);
+    await p.revise({
+      connection: { ...connection, status: "disconnected" },
+      bots: mapAgents({ agents: [{ id: "juniper", name: "Juniper" }] }),
+    });
+    expect(p.ask()).toBeNull();
+    await p.revise({ connection: { ...connection, connectedAt: 4 } });
+    expect(p.words()).toBe(text);
+    await p.revise({
+      discovery: { ...discovery, botsRead: { ...discovery.botsRead!, connectedAt: 4 } },
+    });
+    expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+    expect(p.words()).toBe("");
+    await p.ask()!.ask();
+    await p.redraw();
+    expect(p.ask()).toBeNull();
+    expect(p.send.mock.calls.filter(([cmd]) => cmd.type === "sendSetupMessage")).toHaveLength(1);
+  },
+);
+
+it("F-005: a bot with the same name but a different reserved ID cannot take the message", async () => {
+  const p = await phone();
+  p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, ["juniper-2"]));
+  await p.submit();
+  await p.revise({ bots: mapAgents({ agents: [{ id: "juniper", name: "Juniper" }] }) });
+  expect(p.ask()).toBeNull();
+  expect(p.words()).toBe(text);
+});
+
 it("F-005: one Send makes the bot once, then a refusal leaves the person's message in its chat for Retry", async () => {
   const p = await phone();
   p.send.mockClear();
@@ -327,6 +393,54 @@ it("F-714: starters begin unticked, run in order on the first subscription, and 
     ),
   );
 });
+
+it("F-714: a starter that finished after losing the reply is Added without another create", async () => {
+  const p = await phone();
+  await p.submit();
+  await p.press("starter-scout");
+  p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, ["scout-2"]));
+  await act(async () => p.flow.starters!.add(p.capture));
+  p.send.mockClear();
+  await p.revise({
+    bots: [...p.read().bots, ...mapAgents({ agents: [{ id: "scout-2", name: "Scout" }] })],
+  });
+  expect(p.flow.starters!.rows.scout?.at).toBe("added");
+  expect(p.send).not.toHaveBeenCalled();
+});
+
+it.each(["failed", "unconfirmed"])(
+  "F-714: retry requires confirmation before replacing a %s starter reservation",
+  async (outcome) => {
+    const p = await phone();
+    await p.submit();
+    await p.press("starter-scout");
+    p.send.mockRejectedValueOnce(
+      outcome === "failed"
+        ? Object.assign(new Error("The bot was not made."), { made: ["scout-2"] })
+        : new OutcomeUnknownError(),
+    );
+    await act(async () => p.flow.starters!.add(p.capture));
+    p.failed.add("scout-2");
+    await p.revise({
+      bots: [...p.read().bots, ...mapAgents({ agents: [{ id: "scout-2", name: "Scout" }] })],
+    });
+    p.send.mockClear();
+    expect(p.host("starter-retry-scout").props.disabled).toBe(true);
+    await act(async () => p.host("starter-confirm-scout").props.onChangeText("Scout"));
+    await p.press("starter-retry-scout");
+    expect(p.send.mock.calls.map(([cmd]) => cmd.type)).toEqual([
+      "readBotDelete",
+      "deleteBot",
+      "createBot",
+    ]);
+    expect(p.send.mock.calls[1]![0]).toMatchObject({
+      botId: "scout-2",
+      deleteFiles: false,
+      typed: "Scout",
+    });
+    expect(p.flow.starters!.rows.scout?.at).toBe("added");
+  },
+);
 
 it("F-714: Not now stays on this phone for this machine alone", async () => {
   const p = await phone(["codex"], "studio");
