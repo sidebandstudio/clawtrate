@@ -175,7 +175,10 @@ export async function checkCreaturePreview() {
   await steps("creature-open", [
     tap({ id: "new-bot-open" }),
     still,
-    "hideKeyboard",
+    // Name opens focused; the job field's Done puts the keyboard away.
+    tap({ id: "new-bot-job" }),
+    { pressKey: "Enter" },
+    still,
     see({ id: "new-bot-picture", text: "Change picture.*" }),
     notSee(option("clawling")),
   ]);
