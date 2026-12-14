@@ -1,17 +1,18 @@
 // A bot's task list beside a task's chat on iPhone Duo unfolded (#53, #54, #57), rendered: the
 // real list with its task actions and the real chat, with a bot's message and a question card,
-// over one core client and bridge session, against the in-memory gateway, as held-tasks.test.ts
-// and questions-with-actions.test.ts draw each. A confirmed delete closes the chat, puts its
+// drawn from core's state (fixtures/plain-state.ts), the phone's commands answered as core
+// answers them. A confirmed delete closes the chat, puts its
 // message sheet away and takes the question's answer so far; one that isn't confirmed keeps them.
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
 
 import {
   AttachmentStore,
-  createBridgeSession,
   gatewayStamp,
+  threadLinkMarkdown,
   type BridgeCommand,
-  type ClawtrateClient,
+  type QuestionCard,
+  type TaskContext,
 } from "@clawtrate/core";
 import {
   createElement,
@@ -23,30 +24,25 @@ import {
 } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import {
-  deferred,
-  GatewayError,
-  memoryStorage,
-  until,
-} from "../../../packages/core/test/fake-gateway.ts";
+import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
+import { run, said, task, transcript } from "./fixtures/run-model.ts";
+import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
 import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
+import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
+import { Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
-import { Chat } from "../src/screens/Chat.tsx";
+import { Chat, NoChat } from "../src/screens/Chat.tsx";
+import { ThreadLinksContext } from "../src/thread-links.ts";
+import { homeThreadList, openHomeThread } from "../src/lists.ts";
 import { dismissSheet, showSheet } from "../src/system-sheet.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -66,16 +62,24 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     Modal: "Modal",
+    PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
+    StyleSheet: { absoluteFill: { position: "absolute", top: 0, left: 0, bottom: 0, right: 0 } },
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: {
+      dismiss: () => {},
+      addListener: () => ({ remove: () => {} }),
+      metrics: () => undefined,
+    },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 720, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
@@ -89,6 +93,7 @@ vi.mock("react-native", async () => {
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
@@ -111,7 +116,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts, held-tasks.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts, held-tasks.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -124,37 +129,58 @@ vi.mock("../src/host/index.ts", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const KEY = "agent:otto:disk-space";
 const SECRET = "device-token-7f3a9c2e";
 const BACKUPS = "agent:otto:backups";
+const HIDDEN = "agent:main:routing";
+const LINK_GATEWAY = "a".repeat(64);
 const RUN = "run-q";
 const ASKED = askUserQuestionId(RUN, "call_ask");
 const BOT_TEXT = "Saturday looks dry.";
+/** The bot's words, said outside any run. */
+const botSaid = (id: string, text: string) =>
+  said("assistant", id, [{ kind: "text", text, messageId: id.split(":")[0]! }], {
+    messageId: id.split(":")[0]!,
+    runless: true,
+  });
 const HISTORY = [
-  { role: "user", content: "Plan Saturday", __openclaw: { id: "u1", seq: 1 } },
-  {
-    role: "assistant",
-    content: [{ type: "text", text: BOT_TEXT }],
-    __openclaw: { id: "b1", seq: 2 },
-  },
+  said("user", "u1:0", "Plan Saturday", { messageId: "u1" }),
+  botSaid("b1:1", BOT_TEXT),
 ];
-const record = {
+/** The page before `HISTORY`. */
+const EARLIER = [
+  said("user", "u0:0", "Pack the tent", { messageId: "u0", timestamp: 1 }),
+  botSaid("b0:1", "Tent packed."),
+];
+/** The question the run asks, as core keeps it. */
+const QUESTION: QuestionCard = {
   id: ASKED,
+  runId: RUN,
+  status: "pending",
   questions: [
     {
-      questionId: "route",
+      id: "route",
       header: "Route",
       question: "Which route should I plan for Saturday?",
-      options: [{ label: "Lake loop" }, { label: "Ridge trail" }],
-      isOther: true,
+      options: [
+        { index: 0, label: "Lake loop", description: null, value: null },
+        { index: 1, label: "Ridge trail", description: null, value: null },
+      ],
+      optionsOmitted: 0,
+      multiSelect: false,
+      allowsOther: true,
     },
   ],
-  agentId: "otto",
-  sessionKey: KEY,
-  runId: RUN,
-  createdAtMs: 1,
-  expiresAtMs: 9_000_000_000_000,
-  status: "pending",
-};
+  createdAt: 1,
+  expiresAt: 9_000_000_000_000,
+  answers: null,
+  submitting: false,
+  error: null,
+  raw: null,
+  ordinary: true,
+  sent: null,
+  settledBy: [],
+} as unknown as QuestionCard;
 
 beforeEach(() => {
   native.sheets = [];
@@ -163,6 +189,7 @@ beforeEach(() => {
   native.copied = [];
   native.announced = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
 });
 const shown: ReactTestRenderer[] = [];
 afterEach(async () => {
@@ -172,84 +199,125 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-type Row = Record<string, unknown> & { key: string };
-
 /**
- * Otto's two tasks, the first with its history, and with `question` a question its run asks, which
- * the gateway's Stop ends; the gateway keeps the rows as held-tasks.test.ts's does, and deletes
- * only when `deleted` lets it.
+ * Otto's two tasks, the first with its history, and with `question` a question its run asks; the
+ * phone's commands answered here as core answers them: Delete archives the task, which leaves its
+ * list, then deletes it, each step once the test lets it go or refuses it; Archive takes the task
+ * from its list; the page before the history comes once `earlier` settles.
  */
 async function phone(
   options: {
     question?: boolean;
+    empty?: boolean;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
+    links?: { sent: string; reply: string };
+    /** The task has a page before its latest, given once this settles. */
+    earlier?: Promise<void>;
   } = {},
 ) {
   const deleted = options.deleted ?? (async () => {});
   const archived = options.archived ?? (async () => {});
-  const gateway = grantingGateway();
-  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-a" });
-  const rows = new Map<string, Row>([
-    [KEY, { key: KEY, agentId: "otto", sessionId: "s-disk", label: "Saturday", updatedAt: 20 }],
-    [BACKUPS, { key: BACKUPS, agentId: "otto", sessionId: "s-b", label: "Backups", updatedAt: 10 }],
-  ]);
-  const listed = () => [...rows.values()].filter((row) => row.archived !== true);
-  gateway.handlers["agents.list"] = () => ({
-    defaultId: "main",
-    agents: [
-      { id: "main", identity: { name: "Juniper" } },
-      { id: "otto", identity: { name: "Otto" } },
-    ],
+  const stamp = { gatewayId: options.links ? LINK_GATEWAY : "gateway-a", target: 1 };
+  const read = { ...stamp, connectedAt: 1 };
+  const base = connected();
+  const items = options.links
+    ? [
+        said("user", "u1:0", options.links.sent, { messageId: "u1" }),
+        botSaid("b1:1", options.links.reply),
+      ]
+    : options.empty
+      ? []
+      : HISTORY;
+  const client = plainClient({
+    ...base,
+    connection: { ...base.connection, ...stamp },
+    discovery: { ...base.discovery, status: "ready", tasksRead: read, botsRead: read },
+    bots: [plainBot("main", "Juniper", { isDefault: true }), plainBot("otto", "Otto")],
+    tasksByBot: {
+      otto: [
+        task({
+          key: KEY,
+          botId: "otto",
+          sessionId: "s-disk",
+          title: "Saturday",
+          updatedAt: 20,
+          ...(options.question
+            ? { status: "waiting", waitingFor: "question", waitingSince: 1 }
+            : {}),
+        }),
+        task({ key: BACKUPS, botId: "otto", sessionId: "s-b", title: "Backups", updatedAt: 10 }),
+      ],
+      ...(options.links && {
+        main: [
+          task({
+            key: HIDDEN,
+            botId: "main",
+            sessionId: "s-hidden",
+            title: "Routing",
+            updatedAt: 5,
+          }),
+        ],
+      }),
+    },
+    transcripts: {
+      [KEY]: transcript(KEY, items, {
+        hasMore: options.earlier !== undefined,
+        ...(options.question && {
+          runs: [run(RUN, { state: "waiting" })],
+          live: { runId: RUN, text: "" },
+          questions: [QUESTION],
+        }),
+      }),
+    },
   });
-  gateway.handlers["sessions.subscribe"] = () => ({
-    subscribed: true,
-    list: { sessions: listed(), hasMore: false },
-  });
-  gateway.handlers["sessions.list"] = () => ({ sessions: listed(), hasMore: false });
-  gateway.handlers["sessions.describe"] = (params) => ({
-    session: rows.get((params as { key: string }).key) ?? null,
-  });
-  gateway.handlers["sessions.patch"] = async (params) => {
-    const asked = params as { key: string; archived?: boolean };
-    if (asked.archived === true) await archived();
-    const next = { ...rows.get(asked.key)!, ...asked };
-    rows.set(asked.key, next);
-    gateway.emit("sessions.changed", { ...next, sessionKey: asked.key });
-    return { ok: true };
+  /** Every command the screens sent, in order. */
+  const sent: BridgeCommand[] = [];
+  /** The task leaves its bot's list. */
+  const leave = (key: string) =>
+    client.store.update((now) => ({
+      ...now,
+      tasksByBot: {
+        ...now.tasksByBot,
+        otto: now.tasksByBot.otto!.filter((each) => each.key !== key),
+      },
+    }));
+  const send = async (command: BridgeCommand): Promise<unknown> => {
+    sent.push(command);
+    switch (command.type) {
+      case "deleteTask":
+        await archived();
+        leave(command.key);
+        await deleted();
+        return {};
+      case "archiveTask":
+        leave(command.key);
+        return { stoppedRun: null };
+      case "loadEarlier":
+        await options.earlier;
+        client.transcript(KEY, (now) => ({
+          ...now,
+          items: client.state.connection.engine
+            ? [...EARLIER, ...now.items]
+            : [...EARLIER, ...now.items].map((item, i) => ({
+                ...item,
+                id: `${item.messageId}:${i}`,
+              })),
+          hasMore: false,
+        }));
+        return {};
+      default:
+        return undefined;
+    }
   };
-  gateway.handlers["sessions.delete"] = async (params) => {
-    await deleted();
-    const { key } = params as { key: string };
-    rows.delete(key);
-    gateway.emit("sessions.changed", { sessionKey: key, agentId: "otto", reason: "deleted" });
-    return { ok: true };
+  return {
+    client: Object.assign(client, { send }),
+    /** The commands of `type` sent, in order. */
+    sent: (type: BridgeCommand["type"]) => sent.filter((each) => each.type === type),
   };
-  gateway.handlers["chat.history"] = () => ({ messages: HISTORY, hasMore: false });
-  gateway.handlers["question.list"] = () => ({ questions: options.question ? [record] : [] });
-  gateway.handlers["chat.abort"] = (params) => {
-    const { runId } = params as { runId?: string };
-    if (runId === RUN)
-      setTimeout(() =>
-        gateway.emit("agent", agentEvent(RUN, 9, "lifecycle", { phase: "end", aborted: true })),
-      );
-    return { ok: true, aborted: true, runIds: runId ? [runId] : [] };
-  };
-  const opened = await openTask({ gateway, key: KEY });
-  const { client } = opened;
-  if (options.question) {
-    gateway.emit("agent", agentEvent(RUN, 1, "lifecycle", { phase: "start" }));
-    gateway.emit("question.requested", record);
-  }
-  await until(
-    () =>
-      (!options.question || opened.transcript().questions[0]?.status === "pending") &&
-      client.state.connection.gatewayId === "gateway-a" &&
-      (client.state.tasksByBot.otto?.length ?? 0) === 2,
-  );
-  return { client, gateway, rows };
 }
+type PhoneClient = Awaited<ReturnType<typeof phone>>["client"];
 
 const scroll = {
   scrollTo: vi.fn(),
@@ -276,11 +344,10 @@ type Drawn = {
 
 /** The list and, beside it, the open task's chat, which goes when the list says its task went. */
 async function draw(
-  client: ClawtrateClient,
+  client: PhoneClient,
   setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
 ): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "file" });
-  const session = createBridgeSession(client, { attachments: store });
   // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
   // app deletes is noted.
   const picks = {
@@ -305,7 +372,7 @@ async function draw(
   } as unknown as Pickers;
   const runtime = {
     client,
-    send: (command: BridgeCommand) => session.apply(command),
+    send: client.send,
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
@@ -317,6 +384,7 @@ async function draw(
   function Live() {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     const [openKey, setOpenKey] = useState<string | null>(KEY);
+    const selectTask = (_: string, key: string) => setOpenKey(key);
     close = () => setOpenKey(null);
     const bot = state.bots.find((each) => each.id === "otto")!;
     const task = state.tasksByBot.otto?.find((each) => each.key === openKey);
@@ -331,20 +399,29 @@ async function draw(
         openKey,
         onBack: () => {},
         onProfile: () => {},
-        onOpenTask: () => {},
+        onOpenTask: (key) => selectTask(bot.id, key),
         onTaskGone: (key: string) => setOpenKey((now) => (now === key ? null : now)),
       }),
       task &&
-        createElement(Chat, {
-          setupAsk,
-          key: task.key,
-          state,
-          bot,
-          task,
-          now: 0,
-          onBack: () => {},
-          onRead: () => {},
-        }),
+        createElement(
+          ThreadLinksContext.Provider,
+          {
+            value: {
+              ...homeThreadList(state, null),
+              open: (link) => openHomeThread(client.store.get(), null, link, selectTask),
+            },
+          },
+          createElement(Chat, {
+            setupAsk,
+            key: task.key,
+            state,
+            bot,
+            task,
+            now: 0,
+            onBack: () => {},
+            onRead: () => {},
+          }),
+        ),
     );
   }
   let renderer!: ReactTestRenderer;
@@ -364,6 +441,45 @@ async function draw(
 
 const all = (drawn: Drawn, id: string) =>
   drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+it("F-553: names and centers the empty chat pane in both appearances", async () => {
+  for (const scheme of ["dark", "light"] as const) {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(ThemeContext.Provider, { value: themeFor(scheme) }, createElement(NoChat)),
+      );
+    });
+    shown.push(renderer);
+    const pane = renderer.root.find(
+      (node) => String(node.type) === "View" && node.props.testID === "no-chat",
+    );
+    expect(pane.props.style).toMatchObject({ alignItems: "center", justifyContent: "center" });
+    expect(
+      pane.findAll((node) => String(node.type) === "Text").map((line) => line.children),
+    ).toEqual([["Pick a task or start one"]]);
+  }
+});
+
+it("F-667: a task row gives its timestamp room and truncates the title at the end", async () => {
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(TaskTitleRow, {
+        name: createElement(Txt, { testID: "name" }, "A long task title"),
+        time: createElement(Txt, { testID: "time" }, "2:13 PM"),
+        gap: 8,
+      }),
+    );
+  });
+  shown.push(renderer);
+  const text = (id: string) =>
+    renderer.root.find((node) => String(node.type) === "Text" && node.props.testID === id);
+  expect(text("name").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
+  expect(text("time").props.style.flat(Infinity)).toContainEqual({ flexShrink: 0 });
+  expect(text("time").children).toEqual(["2:13 PM"]);
+});
+
 const one = (drawn: Drawn, id: string) => {
   const found = all(drawn, id);
   expect(found, id).toHaveLength(1);
@@ -381,10 +497,384 @@ const choose = (sheet: Sheet, words: string) =>
 const answer = (words: string) =>
   act(async () => native.alerts.at(-1)!.buttons.find((each) => each.text === words)!.onPress!());
 /** The question card's answer so far, where the chat's draft is kept. */
-const entryOf = (drawn: Drawn, client: ClawtrateClient) =>
+const entryOf = (drawn: Drawn, client: PhoneClient) =>
   drawn.runtime.questions.get(
     questionKey(draftKey(gatewayStamp(client.state.connection), KEY), ASKED),
   );
+
+it("F-671: chips in both messages open through task selection and unavailable threads stay put", async () => {
+  const written = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: BACKUPS }, "Old name")!;
+  const gone = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: "agent:otto:old" }, "Old plans")!;
+  const hidden = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: HIDDEN }, "Routing")!;
+  const elsewhere = threadLinkMarkdown({ gateway: "b".repeat(64), key: KEY }, "Travel")!;
+  const { client } = await phone({
+    links: {
+      sent: `Read ${written} first.`,
+      reply: `${written}\n\n${gone}\n\n${hidden}\n\n${elsewhere}\n\n[Web](https://example.com)\n\n${BACKUPS}`,
+    },
+  });
+  try {
+    const drawn = await draw(client);
+    expect(client.state.tasksByBot.main?.some((task) => task.key === HIDDEN)).toBe(true);
+    const open = all(drawn, "thread-link-open");
+    expect(open.map((chip) => chip.props.accessibilityLabel)).toEqual(["Backups", "Backups"]);
+    for (const chip of open)
+      expect(chip.props).toMatchObject({ accessible: true, accessibilityRole: "link" });
+    const unavailable = [...all(drawn, "thread-link-gone"), one(drawn, "thread-link-elsewhere")];
+    expect(unavailable.map((chip) => chip.props.accessibilityLabel)).toEqual([
+      "Old plans, No longer available",
+      "Routing, No longer available",
+      "Travel, On another gateway",
+    ]);
+    for (const chip of unavailable) expect(chip.props.onPress).toBeUndefined();
+    const selected = (key: string) => one(drawn, `task-${key}`).props.accessibilityState.selected;
+    expect(selected(KEY)).toBe(true);
+    await act(async () => open[0]!.props.onPress({ nativeEvent: {} }));
+    expect(selected(BACKUPS)).toBe(true);
+    await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
+    expect(selected(KEY)).toBe(true);
+  } finally {
+    client.stop();
+  }
+});
+
+it.each([true, false])(
+  "F-071: Jump to latest appears only with messages (empty=%s)",
+  async (empty) => {
+    const { client } = await phone({ empty });
+    try {
+      const drawn = await draw(client);
+      const transcript = () => one(drawn, "transcript");
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 280 } } });
+        transcript().props.onContentSizeChange(390, 540);
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: 0 },
+            contentSize: { height: 540 },
+            layoutMeasurement: { height: 280 },
+          },
+        });
+      });
+      expect(all(drawn, "jump-to-latest")).toHaveLength(empty ? 0 : 1);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
+it.each([true, false])(
+  "F-646: an empty task shows its creature large, and a task with messages a compact header (empty=%s)",
+  async (empty) => {
+    const { client } = await phone({ empty });
+    try {
+      const drawn = await draw(client);
+      expect(all(drawn, "chat-header-overlay")).toHaveLength(empty ? 1 : 0);
+      expect(all(drawn, "chat-header-compact")).toHaveLength(empty ? 0 : 1);
+      const face = one(drawn, "chat-face").find((node) => String(node.type) === "Avatar");
+      expect(face.props.size).toBe(empty ? 76 : 20);
+      expect(one(drawn, "task-line").props.numberOfLines).toBe(empty ? 2 : 1);
+      // The compact header's own padding parts it from the transcript.
+      expect(one(drawn, "transcript").props.contentContainerStyle.paddingTop).toBe(empty ? 8 : 0);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
+it("F-694: a task that isn't its bot's main conversation opens at its latest message, its name in view", async () => {
+  const { client } = await phone();
+  try {
+    const task = client.state.tasksByBot.otto!.find((each) => each.key === KEY)!;
+    expect(task.isMain).not.toBe(true);
+    const drawn = await draw(client);
+    // The transcript's start scrolls away, so the task is named in the header, which stays.
+    expect(one(drawn, "task-line").props.children).toBe(task.title);
+    const transcript = () => one(drawn, "transcript");
+    scroll.scrollToEnd.mockClear();
+    await act(async () => {
+      transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 280 } } });
+      transcript().props.onContentSizeChange(390, 1540);
+    });
+    expect(scroll.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
+describe("#2284: a task with history before its latest page", () => {
+  const words = (client: PhoneClient) =>
+    client.state.transcripts[KEY]!.items.map((item) =>
+      item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
+    );
+
+  it.each([
+    { change: "a new reply", offset: 0, height: 1900, expected: 240 },
+    { change: "a new reply with the loading line", offset: 0, height: 1680, expected: 20 },
+    { change: "a growing live reply", offset: 300, height: 1860, expected: 540 },
+    { change: "a fling", offset: 300, height: 1780, expected: 410 },
+  ])(
+    "F-694: keeps the reader's row when reading earlier messages during $change",
+    async ({ change, offset, height, expected }) => {
+      const page = Promise.withResolvers<void>();
+      const { client, sent } = await phone({ earlier: page.promise });
+      try {
+        const live = change === "a growing live reply";
+        const loading = change === "a new reply with the loading line";
+        const fling = change === "a fling";
+        // The engine keeps message ids. Also exercise a gateway renumbering the live chat.
+        if (!live)
+          client.store.update((now) => ({
+            ...now,
+            connection: { ...now.connection, engine: true },
+          }));
+        client.transcript(KEY, (now) => ({
+          ...now,
+          items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
+          ...(live && { runs: [run(RUN, { text: "Still checking" })] }),
+        }));
+        const drawn = await draw(client);
+        const view = one(drawn, "transcript");
+        expect(view.props.maintainVisibleContentPosition).toBeUndefined();
+        const append = () =>
+          client.transcript(KEY, (now) => ({
+            ...now,
+            items: [...now.items, botSaid("b2:2", "Bring a coat.")],
+          }));
+        const frames: ((time: number) => void)[] = [];
+        vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) =>
+          frames.push(callback),
+        );
+        const frame = () => {
+          for (const callback of frames.splice(0)) callback(0);
+        };
+        // The first stamp disappears on prepend. Each message takes 120 points.
+        const layout = () => {
+          let y = 0;
+          for (const row of view.children as ReactTestInstance[]) {
+            const height =
+              row.props.testID === "transcript-start"
+                ? 8
+                : row.props.testID === "earlier-loading"
+                  ? 20
+                  : row.findAllByProps({ testID: "stamp" }).length
+                    ? 60
+                    : 120;
+            row.props.onLayout?.({ nativeEvent: { layout: { y, height } } });
+            y += height;
+          }
+        };
+        await act(async () => {
+          view.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+          layout();
+          view.props.onContentSizeChange(390, 1540);
+          frame();
+        });
+        scroll.scrollTo.mockClear();
+        scroll.scrollToEnd.mockClear();
+        await act(async () => {
+          view.props.onScrollBeginDrag();
+          view.props.onScroll({
+            nativeEvent: {
+              contentOffset: { y: offset },
+              contentSize: { height: 1540 },
+              layoutMeasurement: { height: 700 },
+            },
+          });
+          view.props.onScrollEndDrag({ nativeEvent: { contentOffset: { y: offset } } });
+          if (fling) view.props.onMomentumScrollBegin();
+          if (loading) append();
+        });
+        expect(sent("loadEarlier")).toHaveLength(1);
+        expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
+        expect(all(drawn, "earlier-note")).toHaveLength(0);
+        if (!loading) {
+          await act(async () => {
+            if (live)
+              client.transcript(KEY, (now) => ({
+                ...now,
+                runs: [run(RUN, { text: "Still checking the weather for the weekend." })],
+              }));
+            else if (change === "a new reply") append();
+            page.resolve();
+            await page.promise;
+          });
+          expect(words(client)[0]).toBe("Pack the tent");
+          expect(all(drawn, "earlier-loading")).toHaveLength(0);
+          expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
+        }
+        await act(async () => {
+          if (live) layout();
+          view.props.onContentSizeChange(390, height);
+          if (!live) layout();
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+          frame();
+        });
+        if (fling) {
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+          await act(async () => {
+            view.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 170 } } });
+            frame();
+          });
+        }
+        expect(scroll.scrollTo.mock.calls).toEqual([[{ y: expected, animated: false }]]);
+        expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+        expect(sent("loadEarlier")).toHaveLength(1);
+        if (loading) {
+          // As on the Simulator, scroll back to the very top while the loading line is visible.
+          await act(async () => {
+            view.props.onScroll({
+              nativeEvent: {
+                contentOffset: { y: 0 },
+                contentSize: { height },
+                layoutMeasurement: { height: 700 },
+              },
+            });
+            page.resolve();
+            await page.promise;
+          });
+          await act(async () => {
+            layout();
+            view.props.onContentSizeChange(390, height + 220);
+            frame();
+          });
+          expect(scroll.scrollTo).toHaveBeenCalledTimes(2);
+          expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 220, animated: false });
+        }
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("reads it with no scroll when the end the task opens at is near the top", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client, sent } = await phone({ earlier: page.promise });
+    try {
+      const drawn = await draw(client);
+      const transcript = () => one(drawn, "transcript");
+      // A first page a little taller than the chat: at its end, the top is within reach.
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        transcript().props.onContentSizeChange(390, 900);
+      });
+      expect(sent("loadEarlier")).toHaveLength(1);
+      expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
+      page.resolve();
+      await settle(() => words(client)[0] === "Pack the tent");
+      scroll.scrollToEnd.mockClear();
+      await act(async () => transcript().props.onContentSizeChange(390, 1160));
+      // The reader never left the end, so the page above leaves them there.
+      expect(scroll.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+      expect(sent("loadEarlier")).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("waits until the reader nears the top when it isn't in view", async () => {
+    const page = Promise.withResolvers<void>();
+    page.resolve();
+    const { client, sent } = await phone({ earlier: page.promise });
+    try {
+      const drawn = await draw(client);
+      const transcript = () => one(drawn, "transcript");
+      const at = (y: number) =>
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 1540 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        at(840);
+        transcript().props.onContentSizeChange(390, 1540);
+      });
+      expect(sent("loadEarlier")).toHaveLength(0);
+      await act(async () => at(500));
+      expect(sent("loadEarlier")).toHaveLength(0);
+      await act(async () => at(300));
+      await settle(() => words(client)[0] === "Pack the tent");
+      expect(sent("loadEarlier")).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+it("F-646 MENU: a choice for a replaced session does not open Task details", async () => {
+  const { client } = await phone();
+  try {
+    const drawn = await draw(client);
+    const offer = one(drawn, "chat-more").props.menu.offer;
+    // The key's session is replaced.
+    await act(async () =>
+      client.task("otto", KEY, (task) => ({ ...task, sessionId: "replacement", updatedAt: 21 })),
+    );
+    const more = one(drawn, "chat-more");
+    const chooseDetails = (offer: number) =>
+      act(async () => more.props.onChoose({ nativeEvent: { id: "details", offer } }));
+    await chooseDetails(offer);
+    expect(native.alerts.at(-1)?.title).toContain("This task changed");
+    expect(all(drawn, "task-info")).toHaveLength(0);
+    await chooseDetails(more.props.menu.offer);
+    expect(all(drawn, "task-info")).toHaveLength(1);
+  } finally {
+    client.stop();
+  }
+});
+
+it("F-059: Task details shows only the task's own context count and follows later runs", async () => {
+  const { client } = await phone();
+  try {
+    const drawn = await draw(client);
+    /** The task's context after a run: tokens used of its window, or none known. */
+    const report = (key: string, updatedAt: number, context?: TaskContext) =>
+      act(async () =>
+        client.task("otto", key, (task) => {
+          const { context: _was, ...rest } = task;
+          return { ...rest, updatedAt, ...(context && { context }) };
+        }),
+      );
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    const openDetails = async () => {
+      const more = one(drawn, "chat-more");
+      await act(async () =>
+        more.props.onChoose({ nativeEvent: { id: "details", offer: more.props.menu.offer } }),
+      );
+    };
+    await openDetails();
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    await report(KEY, 21);
+    // Another task's count isn't this one's.
+    await report(BACKUPS, 22, { used: 400, window: 32_000, fresh: true });
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    const window = (128_000).toLocaleString();
+    await report(KEY, 24, { used: 0, window: 128_000, fresh: true });
+    expect(one(drawn, "task-context").children).toEqual([
+      `${(0).toLocaleString()} of ${window} tokens`,
+    ]);
+    await report(KEY, 25, { used: 1_234, window: 128_000, fresh: true });
+    expect(one(drawn, "task-context").children).toEqual([
+      `${(1_234).toLocaleString()} of ${window} tokens`,
+    ]);
+    // A count from before the latest run is about that much.
+    await report(KEY, 26, { used: 2_345, window: 128_000, fresh: false });
+    expect(one(drawn, "task-context").children).toEqual([
+      `about ${(2_345).toLocaleString()} of ${window} tokens`,
+    ]);
+    await act(async () => one(drawn, `task-${BACKUPS}`).props.onPress({ nativeEvent: {} }));
+    await openDetails();
+    expect(one(drawn, "task-context").children).toEqual([
+      `${(400).toLocaleString()} of ${(32_000).toLocaleString()} tokens`,
+    ]);
+  } finally {
+    await act(async () => client.stop());
+  }
+});
 
 it("F-627: the setup button can be pressed beside the bot's existing reply", async () => {
   const { client } = await phone();
@@ -405,13 +895,13 @@ it("F-627: the setup button can be pressed beside the bot's existing reply", asy
 describe("a task deleted while its chat is open beside the list", () => {
   it("F-278: the chat goes once the list no longer has the task, its message sheet with it, and a late choice on that sheet does nothing", async () => {
     const step = deferred<void>();
-    const { client, gateway } = await phone({ archived: () => step.promise });
+    const { client, sent } = await phone({ archived: () => step.promise });
     const drawn = await draw(client);
     // Delete from the list; while its first step is on its way, a message's sheet opens.
     await hold(one(drawn, `task-${KEY}`));
     await choose(native.sheets.at(-1)!, "Delete…");
     await answer("Delete");
-    await settle(() => gateway.calls("sessions.patch").length === 1);
+    await settle(() => sent("deleteTask").length === 1);
     await hold(one(drawn, "turn-bot"));
     const messageSheet = native.sheets.at(-1)!;
     expect(messageSheet.options.options).toContain("Copy");
@@ -420,7 +910,7 @@ describe("a task deleted while its chat is open beside the list", () => {
     step.resolve();
     await settle(() => all(drawn, "transcript").length === 0);
     expect(native.dismissed).toBe(1);
-    await settle(() => gateway.calls("sessions.delete").length === 1);
+    await settle(() => native.announced.includes("Deleted Saturday."));
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
     client.stop();
@@ -429,7 +919,7 @@ describe("a task deleted while its chat is open beside the list", () => {
   it("F-278: a delete the gateway refuses keeps the chat", async () => {
     const { client } = await phone({
       archived: async () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "not now" });
+        throw new Error("not now");
       },
     });
     const drawn = await draw(client);
@@ -446,7 +936,7 @@ describe("a task deleted while its chat is open beside the list", () => {
     const { client } = await phone({
       question: true,
       archived: async () => {
-        if (refuse) throw new GatewayError({ code: "UNAVAILABLE", message: "not now" });
+        if (refuse) throw new Error("not now");
       },
     });
     const drawn = await draw(client);
@@ -475,7 +965,7 @@ describe("a task deleted while its chat is open beside the list", () => {
 
 describe("the list's sheet and the chat's share the system's one sheet", () => {
   it("a newer sheet takes the older one's place, and the chat putting its own away never closes the list's", async () => {
-    const { client, gateway } = await phone();
+    const { client, sent } = await phone();
     const drawn = await draw(client);
     // The chat's sheet, then the list's in its place.
     await hold(one(drawn, "turn-bot"));
@@ -490,10 +980,8 @@ describe("the list's sheet and the chat's share the system's one sheet", () => {
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
     await choose(taskSheet, "Archive");
-    await settle(() => gateway.calls("sessions.patch").length === 1);
-    expect(gateway.calls("sessions.patch")).toEqual([
-      { key: BACKUPS, archived: true, expectedSessionId: "s-b" },
-    ]);
+    await settle(() => sent("archiveTask").length === 1);
+    expect(sent("archiveTask")).toMatchObject([{ key: BACKUPS }]);
     client.stop();
   });
 
@@ -568,7 +1056,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
   it("F-278: a delete the gateway refuses keeps the chosen files", async () => {
     const { client } = await phone({
       archived: async () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "not now" });
+        throw new Error("not now");
       },
     });
     const drawn = await draw(client);
@@ -585,7 +1073,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
   });
 
   it("\"+\"'s sheet shares the one sheet: the list's takes its place, and leaving the chat doesn't close the list's", async () => {
-    const { client, gateway } = await phone();
+    const { client, sent } = await phone();
     const drawn = await draw(client);
     await act(async () => one(drawn, "attach").props.onPress({ nativeEvent: {} }));
     const plus = native.sheets.at(-1)!;
@@ -598,7 +1086,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
     await act(async () => plus.choose(2));
     expect(drawn.picks.opened).toBe(0);
     await choose(taskSheet, "Archive");
-    await settle(() => gateway.calls("sessions.patch").length === 1);
+    await settle(() => sent("archiveTask").length === 1);
     client.stop();
   });
 

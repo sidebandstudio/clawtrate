@@ -190,6 +190,13 @@ export function bringBack(place: QuotePlace, quotes: readonly Quote[]): void {
   );
 }
 
+/** Every passage waiting in this window, in every place. */
+export function heldQuoteCount(): number {
+  let count = 0;
+  for (const entry of held.values()) count += entry.quotes.length;
+  return count;
+}
+
 /** Told of every change; `added` is the place a passage was just added to. */
 export function onQuotes(listener: (added: QuotePlace | null) => void): () => void {
   listeners.add(listener);

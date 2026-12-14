@@ -2,16 +2,10 @@
 // only while the viewer isn't up, as a person taps again when a tap doesn't take. A tap there with
 // the viewer up lands on its backdrop and closes it. On the Simulator the first tap almost always
 // opens it, so the taps after it are proven here, against a stand-in for the Maestro commands the
-// steps use, and so are the run's report of which tap opened it and the failure's message.
+// steps use, and so is the run's report of which tap opened it.
 
 import { describe, expect, it } from "vitest";
-import {
-  presentationLines,
-  tapsTaken,
-  tapUntilShown,
-  viewerFailure,
-  type Step,
-} from "../simulator/harness.ts";
+import { tapsTaken, tapUntilShown, type Step } from "../simulator/harness.ts";
 
 const PICTURE = { id: "sent-picture", text: "Your picture: shot\\.png" };
 const VIEWER = { id: "picture-viewer" };
@@ -122,16 +116,7 @@ describe("F-557: the check opens the picture viewer as a person does", () => {
   it("F-557: a viewer that never opens fails the steps after three taps, with the count in the failure", async () => {
     const ran = run(open, Infinity);
     expect(ran).toMatchObject({ passed: false, up: false, taps: 3, tapsWhileUp: 0, waits: 3 });
-    const thrown = await viewerFailure(ran.error, open, () => "");
-    expect(thrown.cause).toBe(ran.error);
-    expect(thrown.message.split("\n").slice(-3)).toEqual([
-      "Taps on the picture: 3 of 3",
-      "The app's lines about presentation since the first tap:",
-      "(no presentation lines)",
-    ]);
-    expect(thrown.message).toContain(
-      `Assert that id: ${VIEWER.id} is visible... FAILED\nTaps on the picture: 3 of 3`,
-    );
+    expect(ran.error?.message).toContain(`Assert that id: ${VIEWER.id} is visible... FAILED`);
   });
 
   it("F-557: the picture is never tapped while the viewer is up, even when it comes up late", () => {
@@ -140,94 +125,5 @@ describe("F-557: the check opens the picture viewer as a person does", () => {
         expect(run(open, opensOn, { late })).toMatchObject({ taps: opensOn, tapsWhileUp: 0 });
     // Up late after the first tap: the taps after it are skipped, and the viewer stays up.
     expect(run(open, 1, { late: true })).toMatchObject({ passed: true, up: true, waits: 1 });
-  });
-});
-
-describe("F-557: what explains a viewer that didn't open", () => {
-  const open = tapUntilShown(PICTURE, VIEWER, LABEL);
-  const at = "2026-11-28 10:00:00.123 Df Clawtrate[4021:7f1a] [com.apple.UIKit:ViewController]";
-  const VC = "<RCTModalHostViewController: 0x10a8b2c00>";
-  const ROOT = "<UIViewController: 0x10a812e00>";
-  const PRESENTING = `Attempt to present ${VC} on ${ROOT} (from ${ROOT}) while a presentation is in progress.`;
-  const ALREADY = `Attempt to present ${VC} on ${ROOT} (from ${ROOT}) which is already presenting <UIActivityViewController: 0x10b0f3a00>.`;
-  const failed = () => run(open, Infinity).error!;
-
-  it("F-557: keeps only UIKit's records about presenting a screen, and nothing that could hold a path or a token", () => {
-    const log = [
-      `${at} ${PRESENTING}`,
-      `${at} ${ALREADY}`,
-      `Warning: Attempt to dismiss from view controller ${ROOT} while a presentation or dismiss is in progress!`,
-      `${at} Attempt to present <private> on <private> whose view is not in the window hierarchy.`,
-      `${at} Presenting view controllers on detached view controllers is discouraged ${VC}.`,
-      // Lines about presentation that hold anything else, and lines about something else.
-      `${at} Attempt to present ${VC} on ${ROOT} from /private/var/mobile/Containers/Data`,
-      `${at} Attempt to present ${VC} on ${ROOT} for agent:pip:main`,
-      `${at} Attempt to present ${VC} on ${ROOT} with Bearer tok-4f1c9a`,
-      `${at} Attempt to present <RCTModalHostViewController: /tmp/x> on ${ROOT}.`,
-      `${at} Attempt to present ${VC} on ${ROOT} at https://gateway.example/?mediaTicket=abc`,
-      `${at} Attempt to present ${VC} on ${ROOT} ${"which is already presenting ".repeat(20)}`,
-      `${at} [core] a presentation is in progress for agent:pip:main`,
-      `${at} [picture] reason=too-slow`,
-    ].join("\n");
-    expect(presentationLines(log)).toEqual([
-      PRESENTING,
-      ALREADY,
-      `Warning: Attempt to dismiss from view controller ${ROOT} while a presentation or dismiss is in progress!`,
-      "Attempt to present <private> on <private> whose view is not in the window hierarchy.",
-      `Presenting view controllers on detached view controllers is discouraged ${VC}.`,
-    ]);
-    expect(presentationLines("")).toEqual([]);
-  });
-
-  it("F-557: the failure holds Maestro's failure, the tap count and the app's lines about presentation", async () => {
-    const maestro = failed();
-    const thrown = await viewerFailure(maestro, open, () => `${at} ${PRESENTING}\n${at} [core] up`);
-    expect(thrown.cause).toBe(maestro);
-    expect(thrown.message).toBe(
-      [
-        maestro.message,
-        "Taps on the picture: 3 of 3",
-        "The app's lines about presentation since the first tap:",
-        PRESENTING,
-      ].join("\n"),
-    );
-  });
-
-  it("F-557: at most ten lines about presentation are held, and how many more there were", async () => {
-    const log = Array.from({ length: 13 }, () => `${at} ${PRESENTING}`).join("\n");
-    const thrown = await viewerFailure(failed(), open, () => log);
-    const lines = thrown.message.split("\n");
-    expect(lines.filter((line) => line === PRESENTING)).toHaveLength(10);
-    expect(lines.at(-1)).toBe("(and 3 more)");
-  });
-
-  it(
-    "F-557: an app log that can't be read, or doesn't answer, is noted, and Maestro's failure and the count stand",
-    { timeout: 2_000 },
-    async () => {
-      for (const [log, note] of [
-        [
-          () => {
-            throw new Error("log show: /private/var/mobile");
-          },
-          "(the app's log couldn't be read: it threw)",
-        ],
-        [() => new Promise<never>(() => {}), "(the app's log couldn't be read: it timed out)"],
-      ] as const) {
-        const maestro = failed();
-        const thrown = await viewerFailure(maestro, open, log, 50);
-        expect(thrown.message.split("\n").slice(-3)).toEqual([
-          "Taps on the picture: 3 of 3",
-          "The app's lines about presentation since the first tap:",
-          note,
-        ]);
-        expect(thrown.message).not.toContain("/private/var/mobile");
-      }
-    },
-  );
-
-  it("F-557: output that doesn't tell how many taps ran says so, not a guess", async () => {
-    const thrown = await viewerFailure(new Error("Steps failed"), open, () => "");
-    expect(thrown.message.split("\n")[1]).toBe("Taps on the picture: Maestro's output didn't say");
   });
 });

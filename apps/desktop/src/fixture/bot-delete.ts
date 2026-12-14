@@ -26,6 +26,9 @@
 //            A confirmation whose review isn't the bot as the gateway has it sends nothing.
 //            kept-moved: asked to keep the folders, the gateway moves one anyway, as it does
 //            when it finishes an earlier delete's journal. Nothing is ever sent again.
+//            pending: the bot leaves the settings and the gateway couldn't finish removing its
+//            stored conversations (OpenClaw 2026.11's refusal); Finish removing is refused the
+//            same way. pendingonce: as pending, and Finish removing ends it.
 
 import {
   confirmMatches,
@@ -58,6 +61,10 @@ export function botDeleteParams(params: URLSearchParams): BotDeleteParams {
     result: params.get("delresult"),
   };
 }
+
+/** The gateway's own words for an unfinished cleanup, as the dialog's "i" shows them: made up, home shortened. */
+const pendingDetail = (botId: string) =>
+  `Agent "${botId}" was removed from configuration, but deletion cleanup is still pending: session-store cleanup failed; ~/.openclaw/agents/${botId}/agent/sessions.sqlite: purge session entries: settlement is unknown. Resolve the cleanup failure, then retry agents.delete.`;
 
 export const NO_BOT_DELETE_PARAMS: BotDeleteParams = { shared: false, read: null, result: null };
 
@@ -143,6 +150,25 @@ export function botDeleteCommands(params: BotDeleteParams) {
         return Promise.reject(new Error("The gateway didn't answer in time."));
       return Promise.resolve(facts(get(), command.botId));
     }
+    // Finish removing (#1648): refused again for `pending`, ended for `pendingonce`.
+    if (
+      command.type === "finishBotDelete" &&
+      (params.result === "pending" || params.result === "pendingonce")
+    )
+      return later((): BotDeleteOutcome =>
+        params.result === "pendingonce"
+          ? { kind: "finished", nothingLeft: false }
+          : {
+              kind: "unfinished",
+              deleteFiles: false,
+              again: true,
+              conversations: true,
+              failed: [],
+              failedOmitted: 0,
+              detail: pendingDetail(command.botId),
+              listed: false,
+            },
+      );
     if (command.type !== "deleteBot") return null;
     const state = get();
     if (!state.connection.canAdmin)
@@ -225,6 +251,17 @@ export function botDeleteCommands(params: BotDeleteParams) {
           listed: true,
         };
       remove(command.botId);
+      if (params.result === "pending" || params.result === "pendingonce")
+        return {
+          kind: "unfinished",
+          deleteFiles,
+          again: false,
+          conversations: true,
+          failed: [],
+          failedOmitted: 0,
+          detail: pendingDetail(command.botId),
+          listed: false,
+        };
       if (params.result === "unconfirmed") {
         return {
           kind: "unconfirmed",

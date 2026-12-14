@@ -8,6 +8,7 @@ import {
   type ComponentRef,
 } from "react";
 import { AccessibilityInfo, Image, Pressable, View } from "react-native";
+import type { Attachment } from "../task-files.ts";
 import { readBotFile, saveBotFile } from "../bot-files.ts";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
@@ -22,7 +23,10 @@ import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { splitBotFiles, type BotAttachment } from "../transcript.ts";
+import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
+import { LookedAtPictures } from "./LookedAtPictures.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 function BotFile({
@@ -32,6 +36,7 @@ function BotFile({
   canLoad,
   onScreen,
   fill,
+  onOpen,
 }: {
   taskKey: string;
   file: ChatFile;
@@ -39,8 +44,9 @@ function BotFile({
   canLoad: boolean;
   onScreen: boolean;
   fill: boolean;
+  onOpen?: ((file: Attachment) => void) | undefined;
 }) {
-  const { send, client, shareFile, previews, redact } = useRuntime();
+  const { send, client, shareFile, previews, redact, engine } = useRuntime();
   const { c } = useTheme();
   const [phase, setPhase] = useState<BotFilePhase>({ status: "ready" });
   // A row that has left the screen reads nothing more and opens no sheet. It is marked gone in
@@ -56,7 +62,7 @@ function BotFile({
   const [previewReading, setPreviewReading] = useState(false);
   const opener = useRef<ComponentRef<typeof Pressable>>(null);
   const [previewError, setPreviewError] = useState<{ note: string; retry: boolean } | null>(null);
-  const view = botFileView(file, phase, canLoad);
+  const view = botFileView(file, phase, canLoad, engine);
   const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
 
   const { artifactId, name } = file;
@@ -86,6 +92,16 @@ function BotFile({
 
   const preview = () => {
     if (!canRead || artifactId === null || view.busy || activePreview.current) return;
+    if (onOpen)
+      return onOpen({
+        source: "attachment",
+        artifactId,
+        drawnOn,
+        name,
+        size: file.sizeBytes,
+        mimeType: file.mimeType,
+        ...(file.sentAt === undefined ? {} : { sentAt: file.sentAt }),
+      });
     const row = viewer.current;
     const shown = createViewer();
     activePreview.current = shown;
@@ -259,9 +275,10 @@ export function BotFiles({
   canLoad,
   onScreen,
   fill = false,
+  onOpen,
 }: {
   taskKey: string;
-  files: readonly ChatFile[];
+  files: readonly BotAttachment[];
   /** Where the history these rows come from was read: Save reads only from that gateway. */
   drawnOn: ShownStamp;
   /** The connection can load files from the gateway (`canLoadFiles`). */
@@ -269,23 +286,54 @@ export function BotFiles({
   onScreen: boolean;
   /** Each row takes the full width, as in a list of files, not under a message. */
   fill?: boolean;
+  onOpen?: ((file: Attachment) => void) | undefined;
 }) {
+  const { shown, lookedAt } = fill ? { shown: files, lookedAt: [] } : splitBotFiles(files);
+  const pictureKey = JSON.stringify([
+    taskKey,
+    drawnOn.target,
+    drawnOn.connectedAt,
+    drawnOn.gatewayId,
+    canLoad,
+  ]);
   return (
     <View
       testID="bot-files"
       style={{ alignSelf: "stretch", alignItems: fill ? "stretch" : "flex-start", gap: 6 }}
     >
-      {files.map((file, index) => (
-        <BotFile
-          key={`${file.artifactId ?? "none"}:${index}`}
+      {shown.map((file, index) =>
+        !fill && file.picture ? (
+          <BotPicture
+            key={`${pictureKey}:${file.artifactId}`}
+            taskKey={taskKey}
+            picture={file.picture}
+            drawnOn={drawnOn}
+            canLoad={canLoad}
+            onScreen={onScreen}
+          />
+        ) : (
+          <BotFile
+            key={`${file.artifactId ?? "none"}:${index}`}
+            taskKey={taskKey}
+            file={file}
+            drawnOn={drawnOn}
+            canLoad={canLoad}
+            onScreen={onScreen}
+            fill={fill}
+            onOpen={onOpen}
+          />
+        ),
+      )}
+      {lookedAt.length > 0 && (
+        <LookedAtPictures
+          key={pictureKey}
           taskKey={taskKey}
-          file={file}
+          pictures={lookedAt}
           drawnOn={drawnOn}
           canLoad={canLoad}
           onScreen={onScreen}
-          fill={fill}
         />
-      ))}
+      )}
     </View>
   );
 }

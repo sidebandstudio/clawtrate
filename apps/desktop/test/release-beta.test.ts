@@ -44,18 +44,20 @@ const realFs = await vi.importActual<typeof Fs>("node:fs");
 import {
   buildEnvironment,
   main,
-  nextRun,
+  nextBeta,
   NOTARY_PROFILE,
   p12Bytes,
   p8Text,
   LOCKS_FOLDER,
-  prepare,
+  prepare as preparing,
   releaseStateFolder,
   publish,
   takeReleaseLock,
   readSecrets,
   readSignature,
+  releaseFiles,
   releaseNotes,
+  requireNewest,
   run,
   SECRET_NAMES,
   SECURITY,
@@ -71,7 +73,15 @@ import {
   type Run,
   type RunResult,
   type Secrets,
+  type StartBuild,
 } from "../packaging/release-beta.ts";
+import {
+  enginePackageText,
+  engineFeedText,
+  standInEngine,
+  tarballBytes,
+  type Packed,
+} from "./fixtures/engine-stand-in.ts";
 import { signingPlan, signingProblems } from "../packaging/signing.ts";
 import { parseFeed } from "../src/main/update/feed.ts";
 import {
@@ -112,6 +122,23 @@ const IDENTITY = "0123456789ABCDEF0123456789ABCDEF01234567";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const ok = (stdout = "", stderr = ""): RunResult => ({ status: 0, stdout, stderr });
 const fail = (stderr = "", stdout = ""): RunResult => ({ status: 1, stdout, stderr });
+
+/** What each engine packaging was given, and the release locks held as it started. */
+let packed: Array<Packed & { locks: string[] }> = [];
+beforeEach(() => {
+  packed = [];
+});
+/** `prepare`, packaging the engine through the stand-in (fixtures/engine-stand-in.ts). */
+const prepare = (runner: Run, now: Date, places?: Places, start?: StartBuild) =>
+  preparing(
+    runner,
+    now,
+    places,
+    start,
+    standInEngine(TEAM, (seen) =>
+      packed.push({ ...seen, locks: lockFiles(dirname(seen.session.folder)) }),
+    ),
+  );
 
 /** The vault answers as `fleet secret get` does: the value and a newline. */
 function vault(secrets: Partial<Secrets>): Run {
@@ -459,22 +486,45 @@ describe("the build's environment", () => {
 });
 
 describe("versions", () => {
-  it("takes the next run number of the day that no tag has used", () => {
-    expect(nextRun([], "0.1.1", "20261120")).toBe(1);
-    expect(
-      nextRun(
-        ["v0.1.1-beta.20261120.1", "v0.1.1-beta.20261120.3", "v0.1.1-beta.20261119.9", "v0.1.0"],
-        "0.1.1",
-        "20261120",
-      ),
-    ).toBe(4);
+  const DATED = ["v0.1.1-beta.20261211.5", "v0.1.1-beta.20261211.4", "v0.1.0"];
+
+  it("starts X.Y at X.Y.0 when no tag of it exists, whatever the checked-in last number", () => {
+    expect(nextBeta("0.2.0", [])).toBe("0.2.0");
+    expect(nextBeta("0.2.0", DATED)).toBe("0.2.0");
+    expect(nextBeta("0.2.7", DATED)).toBe("0.2.0");
+    expect(nextBeta("0.3.0", [...DATED, "v0.2.4"])).toBe("0.3.0");
   });
 
-  it("counts only whole beta tags, not one whose run Number() would still read", () => {
-    expect(nextRun(["v0.1.1-beta.20261120.1e12"], "0.1.1", "20261120")).toBe(1);
-    expect(
-      nextRun(["v0.1.1-beta.20261120.1e12", "v0.1.1-beta.20261120.3"], "0.1.1", "20261120"),
-    ).toBe(4);
+  it("takes one more than the highest last number of X.Y, compared as numbers", () => {
+    expect(nextBeta("0.2.0", [...DATED, "v0.2.0"])).toBe("0.2.1");
+    expect(nextBeta("0.2.0", ["v0.2.9", "v0.2.0", "v0.2.1"])).toBe("0.2.10");
+    expect(nextBeta("0.2.0", ["v0.2.10", "v0.2.9"])).toBe("0.2.11");
+    // A dated tag of X.Y counts too, so the next is newer than it.
+    expect(nextBeta("0.2.0", ["v0.2.3-beta.20261201.1"])).toBe("0.2.4");
+  });
+
+  it("counts only whole version tags", () => {
+    expect(nextBeta("0.2.0", ["v0.2.1e12", "0.2.5", "v0.2.01", "v0.2.3x", "plugins-v0.2.4"])).toBe(
+      "0.2.0",
+    );
+  });
+
+  it("refuses a checked-in version that is not three numbers", () => {
+    expect(() => nextBeta("0.2.0-beta.20261211.1", [])).toThrow(Stop);
+    expect(() => nextBeta("0.2", [])).toThrow(Stop);
+  });
+
+  it("refuses a dated version once a three-numbered tag exists, and an older or equal one", () => {
+    expect(() => requireNewest("0.1.1-beta.20261212.1", DATED)).not.toThrow();
+    expect(() => requireNewest("0.2.1-beta.20261212.1", [...DATED, "v0.2.0"])).toThrow(
+      "0.2.1-beta.20261212.1 is dated, but v0.2.0 exists: betas have three numbers from then on.",
+    );
+    expect(() => requireNewest("0.1.1-beta.20261212.1", [...DATED, "v0.2.0"])).toThrow(Stop);
+    expect(() => requireNewest("0.2.0", DATED)).not.toThrow();
+    expect(() => requireNewest("0.2.1", [...DATED, "v0.2.0"])).not.toThrow();
+    expect(() => requireNewest("0.2.0", [...DATED, "v0.2.0"])).toThrow(
+      "0.2.0 is not newer than v0.2.0.",
+    );
   });
 });
 
@@ -502,7 +552,7 @@ function macTools(version: () => string, overrides: Record<string, RunResult> = 
 describe("checking an app as it ships", () => {
   const root = mkdtempSync(join(tmpdir(), "clawtrate-verify-"));
   const app = join(root, "verify-mac-arm64", "Clawtrate.app");
-  beforeAll(() => carryInto(app));
+  beforeAll(() => placeAsar(app));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
   const expected = { version: "0.1.1-beta.20261120.1", arch: "arm64" as const };
   const tools = (overrides: Record<string, RunResult> = {}) =>
@@ -559,48 +609,6 @@ describe("checking an app as it ships", () => {
     expect(() => verifyApp(tools({ [tool]: answer }), app, expected)).toThrow(`${check} failed.`);
   });
 
-  it("refuses an app that doesn't carry its plugins as its list names them", async () => {
-    const without = join(root, "without", "verify-mac-arm64", "Clawtrate.app");
-    const cases: [string, () => Promise<void> | void, string][] = [
-      [
-        "no list",
-        async () => carryInto(without, await compiledAsar([BETA_FEED_URL], null)),
-        "the carried plugins' list in app.asar failed.",
-      ],
-      [
-        "an empty list",
-        async () => carryInto(without, await compiledAsar([BETA_FEED_URL], { plugins: [] })),
-        "a carried plugin in app.asar's list failed.",
-      ],
-      [
-        "no tarball",
-        () => carryInto(without, BUILT_ASAR, null),
-        `the carried plugin ${CARRIED_FILE} with its integrity failed.`,
-      ],
-      [
-        "other bytes",
-        () => carryInto(without, BUILT_ASAR, Buffer.from("other bytes")),
-        `the carried plugin ${CARRIED_FILE} with its integrity failed.`,
-      ],
-      [
-        "a file outside the plugins folder",
-        async () =>
-          carryInto(
-            without,
-            await compiledAsar([BETA_FEED_URL], {
-              plugins: [{ ...CARRIED_LIST.plugins[0], file: `../plugins/${CARRIED_FILE}` }],
-            }),
-          ),
-        `the carried plugin ../plugins/${CARRIED_FILE} with its integrity failed.`,
-      ],
-    ];
-    for (const [what, make, check] of cases) {
-      rmSync(join(root, "without"), { recursive: true, force: true });
-      await make();
-      expect(() => verifyApp(tools(), without, expected), what).toThrow(check);
-    }
-  });
-
   it("refuses another bundle id or version", () => {
     expect(() =>
       verifyApp(
@@ -612,54 +620,40 @@ describe("checking an app as it ships", () => {
   });
 });
 
-/** The tarball a stand-in app carries, and its list entry, as carried-plugins.ts writes them. */
-const CARRIED_FILE = "clawtrate-clawtrate-voice-0.1.0.tgz";
-const CARRIED_BYTES = Buffer.from("a stand-in tarball");
-const CARRIED_LIST = {
-  plugins: [
-    {
-      packageName: "@clawtrate/clawtrate-voice",
-      version: "0.1.0",
-      pluginId: "clawtrate-voice",
-      integrity: `sha512-${createHash("sha512").update(CARRIED_BYTES).digest("base64")}`,
-      file: CARRIED_FILE,
-    },
-  ],
-};
-
-/**
- * An app.asar whose main bundle holds each of `feeds` as its own string literal, as a build
- * does, with the list of the plugins it carries (`list`, or none when null).
- */
-async function compiledAsar(feeds: string[], list: unknown = CARRIED_LIST): Promise<string> {
+/** An app.asar whose main bundle holds each of `feeds` as its own string literal, as a build does. */
+async function compiledAsar(feeds: string[]): Promise<string> {
   const dir = tempDir("clawtrate-asar-");
   mkdirSync(join(dir, "app", "out", "main"), { recursive: true });
   writeFileSync(
     join(dir, "app", "out", "main", "index.js"),
     feeds.map((feed, index) => `const FEED_${index} = ${JSON.stringify(feed)};\n`).join(""),
   );
-  if (list !== null) {
-    mkdirSync(join(dir, "app", "out", "plugins"), { recursive: true });
-    writeFileSync(join(dir, "app", "out", "plugins", "plugins.json"), JSON.stringify(list));
-  }
   await createPackage(join(dir, "app"), join(dir, "app.asar"));
   return join(dir, "app.asar");
 }
-const BUILT_ASAR = await compiledAsar([BETA_FEED_URL]);
+const BUILT_ASAR = await compiledAsar([BETA_FEED_URL, enginePackageText("0.2.0")]);
 
-/** Puts `asar` and the carried tarball (`tarball`, or none when null) into `app`'s resources. */
-function carryInto(app: string, asar = BUILT_ASAR, tarball: Buffer | null = CARRIED_BYTES) {
+/** Puts `asar` into `app`'s resources. */
+function placeAsar(app: string, asar = BUILT_ASAR) {
   const resources = join(app, "Contents", "Resources");
-  mkdirSync(join(resources, "plugins"), { recursive: true });
+  mkdirSync(resources, { recursive: true });
   copyFileSync(asar, join(resources, "app.asar"));
-  if (tarball) writeFileSync(join(resources, "plugins", CARRIED_FILE), tarball);
 }
 
-/** The beta these tests prepare: the remote has run 1 of the day. */
-const VERSION = "0.1.1-beta.20261120.2";
+/** The beta these tests prepare: the first of 0.2, after the dated betas the remote has. */
+const VERSION = "0.2.0";
 const TAG = `v${VERSION}`;
 const NOW = new Date("2026-11-20T18:00:00Z");
 const ZIPS = [`Clawtrate-${VERSION}-mac-arm64.zip`, `Clawtrate-${VERSION}-mac-x64.zip`];
+/** The engine's files the release carries, as engine-package.ts names them. */
+const ENGINE_FILES = [
+  ...["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"].map(
+    (target) => `clawtrate-engine-${VERSION}-${target}.tar.gz`,
+  ),
+  "engine-feed.json",
+  "engine-feed.json.sig",
+  "engine-SHA256SUMS",
+];
 const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
 /** A run's own folders: the staging folder, the app and the temporary folder. */
@@ -668,7 +662,7 @@ function places(): Places & { root: string } {
   const appDir = join(root, "app");
   mkdirSync(appDir, { recursive: true });
   mkdirSync(join(root, "state"), { mode: 0o700 });
-  writeFileSync(join(appDir, "package.json"), JSON.stringify({ version: "0.1.0" }));
+  writeFileSync(join(appDir, "package.json"), JSON.stringify({ version: "0.2.0" }));
   return { root, appDir, staging: join(root, "staging"), state: join(root, "state") };
 }
 
@@ -709,7 +703,7 @@ function tools(
     if (basename(command) === "check-zip") return overrides["check-zip"] ?? ok("ok\n");
     if (command === "ditto" && overrides[`ditto ${args[0]}`]) return overrides[`ditto ${args[0]}`]!;
     if (command === "ditto") {
-      if (args[0] === "-x") carryInto(join(args.at(-1)!, "Clawtrate.app"), asar);
+      if (args[0] === "-x") placeAsar(join(args.at(-1)!, "Clawtrate.app"), asar);
       return ok();
     }
     return mac(command, args, options);
@@ -753,13 +747,9 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
     const { runner, calls, seen } = tools(builds(place.appDir));
     await prepare(runner, NOW, place);
     const out = join(place.staging, VERSION);
-    expect(readdirSync(out).sort()).toEqual([
-      ...ZIPS,
-      "feed.json",
-      "latest-mac.json",
-      "notes.md",
-      "release.json",
-    ]);
+    expect(readdirSync(out).sort()).toEqual(
+      [...ZIPS, "feed.json", "latest-mac.json", ...ENGINE_FILES, "notes.md", "release.json"].sort(),
+    );
     // The signing folder is gone, and so is dist.
     expect(readdirSync(place.state).filter((name) => name !== LOCKS_FOLDER)).toEqual([]);
     expect(existsSync(join(place.appDir, "dist"))).toBe(false);
@@ -770,8 +760,8 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
     expect(basename(keychain)).toBe("release.keychain-db");
     expect(seen.env!.CSC_NAME).toBe(IDENTITY);
     // Neither raw credential file exists when the build starts.
-    // No credential: the run's pid and the search list it put back afterwards.
-    expect(seen.signingFiles).toEqual(["pid", "search-list.json"]);
+    // No credential: the run's pid, the search list it put back afterwards, and the engine.
+    expect(seen.signingFiles).toEqual(["engine", "pid", "search-list.json"]);
     // No process saw a secret in its arguments or environment.
     for (const call of calls) {
       const outside = JSON.stringify([call.args, call.env ?? {}]);
@@ -816,6 +806,86 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
     for (const secret of SECRET_TEXTS) expect(everything).not.toContain(secret);
   });
 
+  it("packages the engine once, with the run's own lock and keychain, and builds the app to carry it", async () => {
+    const { runner, calls, seen } = tools(builds(place.appDir));
+    await prepare(runner, NOW, place);
+    expect(packed).toHaveLength(1);
+    const [engine] = packed;
+    const keychain = seen.env!.CSC_KEYCHAIN!;
+    // Under the run's one lock, with the keychain the app is signed with, made once.
+    expect(engine!.locks).toHaveLength(1);
+    expect(engine!.locks[0]).toMatch(new RegExp(`^release-${process.pid}-`));
+    expect(engine!.session.signing).toEqual({ keychain, identity: IDENTITY, teamId: TEAM });
+    expect(engine!.session.folder).toBe(dirname(keychain));
+    expect(engine!.runner).toBe(runner);
+    expect(engine!.version).toBe(VERSION);
+    const made = calls.filter(
+      (call) => call.command === SECURITY && call.input?.startsWith("create-keychain"),
+    );
+    expect(made).toHaveLength(1);
+    // In the private signing folder, so the build starts from an empty version folder.
+    expect(dirname(engine!.out)).toBe(dirname(keychain));
+    expect(seen.env).toMatchObject({
+      CLAWTRATE_ENGINE_VERSION: VERSION,
+      CLAWTRATE_ENGINE_TEAM_ID: TEAM,
+      CLAWTRATE_ENGINE_FEED: join(engine!.out, "engine-feed.json"),
+    });
+  });
+
+  it("stages the engine's files and lists them in release.json beside the Mac files", async () => {
+    await prepare(tools(builds(place.appDir)).runner, NOW, place);
+    const out = join(place.staging, VERSION);
+    const plan = JSON.parse(readFileSync(join(out, "release.json"), "utf8")) as {
+      files: Array<{ name: string; size: number; sha512: string; sha256: string }>;
+    };
+    expect(plan.files.map((file) => file.name)).toEqual([
+      ...ZIPS,
+      "feed.json",
+      "latest-mac.json",
+      ...ENGINE_FILES,
+    ]);
+    expect(readFileSync(join(out, "engine-feed.json"), "utf8")).toBe(engineFeedText(VERSION));
+    for (const file of plan.files.slice(4)) {
+      const bytes = readFileSync(join(out, file.name));
+      expect(file).toEqual({
+        name: file.name,
+        size: bytes.length,
+        sha512: createHash("sha512").update(bytes).digest("base64"),
+        sha256: sha256(bytes),
+      });
+    }
+    const linux = plan.files.find((file) => file.name === ENGINE_FILES[2])!;
+    expect(linux.sha256).toBe(sha256(tarballBytes("linux-x64")));
+    // The Mac files are as they were: the notes name the zips alone.
+    expect(readFileSync(join(out, "notes.md"), "utf8")).not.toContain("clawtrate-engine");
+  });
+
+  it("stages nothing from an app built without this release's engine package", async () => {
+    for (const asar of [
+      await compiledAsar([BETA_FEED_URL]),
+      await compiledAsar([BETA_FEED_URL, enginePackageText("0.1.1-beta.20261120.1")]),
+    ]) {
+      const { runner } = tools(builds(place.appDir), {}, asar);
+      const text = await stopped(() => prepare(runner, NOW, place));
+      expect(text).toMatch(/Clawtrate\.app is not built with this release's engine package\.$/);
+      expect(existsSync(join(place.staging, VERSION))).toBe(false);
+    }
+  });
+
+  it("builds nothing when the engine's feed is not this release's", async () => {
+    const { runner, calls } = tools(builds(place.appDir));
+    const other = standInEngine(TEAM);
+    const wrong: typeof other = async (run, version, out, session) => {
+      const made = await other(run, version, out, session);
+      writeFileSync(join(out, "engine-feed.json"), engineFeedText("0.1.1-beta.20261120.1"));
+      return made;
+    };
+    const text = await stopped(() => preparing(runner, NOW, place, undefined, wrong));
+    expect(text).toContain("The engine's feed is not this release's");
+    expect(calls.some((call) => call.command === process.execPath)).toBe(false);
+    expect(readdirSync(place.state).filter((name) => name !== LOCKS_FOLDER)).toEqual([]);
+  });
+
   const unread = `is not built to read ${BETA_FEED_URL} alone.`;
   it.each<[string, () => Promise<string>, string]>([
     ["the legacy feed address", () => compiledAsar([LEGACY_BETA_FEED_URL]), unread],
@@ -829,12 +899,8 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       "no main bundle",
       async () => {
         const dir = tempDir("clawtrate-asar-");
-        mkdirSync(join(dir, "app", "out", "plugins"), { recursive: true });
+        mkdirSync(join(dir, "app"), { recursive: true });
         writeFileSync(join(dir, "app", "package.json"), "{}");
-        writeFileSync(
-          join(dir, "app", "out", "plugins", "plugins.json"),
-          JSON.stringify(CARRIED_LIST),
-        );
         await createPackage(join(dir, "app"), join(dir, "app.asar"));
         return join(dir, "app.asar");
       },
@@ -1092,16 +1158,16 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
   it.each(["mac-arm64", "mac-x64"])(
     "stops before staging anything when the %s zip fails the ZIP check, and exits 1",
     async (key) => {
+      // As the release job runs it: the next beta, whose engine package its apps carry.
       const { runner, calls } = tools(builds(place.appDir));
       const checking: Run = (command, args, options) =>
         basename(command) === "check-zip" && args[0]!.endsWith(`-${key}.zip`)
           ? (calls.push({ command, args }), fail("", "an archive comment\n"))
           : runner(command, args, options);
-      // As the release job runs it, on today's date.
-      expect(await main([], checking, "darwin", place)).toBe(1);
+      expect(await main([], checking, "darwin", place, standInEngine(TEAM))).toBe(1);
       expect(output.at(-1)).toMatch(
         new RegExp(
-          `^Clawtrate-[0-9.]+-beta\\.[0-9.]+-${key}\\.zip would be refused by the Mac updater's ZIP check: an archive comment\\. Nothing was published\\.$`,
+          `^Clawtrate-${VERSION.replaceAll(".", "\\.")}-${key}\\.zip would be refused by the Mac updater's ZIP check: an archive comment\\. Nothing was published\\.$`,
         ),
       );
       // Nothing staged for publishing to take.
@@ -1310,7 +1376,7 @@ describe("what publishing accepts as the prepared release", () => {
     [
       "the Intel zip is missing",
       () => rmSync(join(dir, ZIPS[1]!)),
-      `must hold exactly ${[...ZIPS, "feed.json", "latest-mac.json", "notes.md", "release.json"].sort().join(", ")}`,
+      `must hold exactly ${[...ZIPS, "feed.json", "latest-mac.json", ...ENGINE_FILES, "notes.md", "release.json"].sort().join(", ")}`,
     ],
     [
       "the folder holds another file",
@@ -1335,6 +1401,16 @@ describe("what publishing accepts as the prepared release", () => {
       "a zip changed",
       () => writeFileSync(join(dir, ZIPS[1]!), "zip of something else"),
       `${ZIPS[1]} changed since it was prepared.`,
+    ],
+    [
+      "an engine tarball changed",
+      () => writeFileSync(join(dir, ENGINE_FILES[2]!), "another engine"),
+      `${ENGINE_FILES[2]} changed since it was prepared.`,
+    ],
+    [
+      "an engine tarball was replaced, its record with it",
+      () => edit(dir, ENGINE_FILES[2]!, () => "another engine"),
+      `The engine's feed does not name ${ENGINE_FILES[2]} as prepared.`,
     ],
     [
       "latest-mac.json names another team, recorded again",
@@ -1398,6 +1474,7 @@ describe("what publishing accepts as the prepared release", () => {
     const feed = {
       ...makeFeed({
         version: VERSION,
+        track: "nightly",
         releaseDate: plan.releaseDate,
         folder: releaseFolder(TAG),
         dir,
@@ -1425,14 +1502,19 @@ describe("what publishing accepts as the prepared release", () => {
     )}\n`;
     writeFileSync(join(dir, "feed.json"), feedText);
     writeFileSync(join(dir, "latest-mac.json"), latestText);
-    writeFileSync(join(dir, "notes.md"), releaseNotes(VERSION, COMMIT, zips));
+    writeFileSync(join(dir, "notes.md"), releaseNotes(VERSION, COMMIT, plan.releaseDate, zips));
     const file = (name: string, text: string) => ({
       name,
       size: Buffer.byteLength(text),
       sha256: sha256(text),
       sha512: createHash("sha512").update(text).digest("base64"),
     });
-    plan.files = [...zips, file("feed.json", feedText), file("latest-mac.json", latestText)];
+    plan.files = [
+      ...zips,
+      file("feed.json", feedText),
+      file("latest-mac.json", latestText),
+      ...plan.files.slice(4),
+    ];
     writeFileSync(join(dir, "release.json"), `${JSON.stringify(plan, null, 2)}\n`);
     // Consistent with itself: only the printed digest tells it apart.
     const forged = sha256(readFileSync(join(dir, "release.json")));
@@ -1541,7 +1623,7 @@ describe("publishing", () => {
     dir = join(place.staging, VERSION);
     record = sha256(readFileSync(join(dir, "release.json")));
     const files = Object.fromEntries(
-      [...ZIPS, "feed.json", "latest-mac.json"].map((name) => [
+      releaseFiles(VERSION).map((name) => [
         `${releaseFolder(TAG)}${name}`,
         () => new Response(readFileSync(join(dir, name))),
       ]),
@@ -1558,24 +1640,27 @@ describe("publishing", () => {
 
   it("publishes a draft whose every file GitHub reports by the prepared digest", async () => {
     const hub = github(dir);
-    await publish(hub.runner, VERSION, record, net, place.staging);
+    await publish(hub.runner, VERSION, record, net, place.staging, null);
     expect(published(hub.calls)).toBe(true);
     expect(output).toContain(
       "GitHub has no earlier beta: this is the first, so there is no signer to match.",
     );
     expect(output).toContain(
-      `The draft ${TAG} holds the 4 prepared files, by digest, and the checked notes.`,
+      `The draft ${TAG} holds the 11 prepared files, by digest, and the checked notes.`,
     );
     expect(output).toContain(`The Beta feed offers ${VERSION}.`);
     // The notes go as the checked text, not as a file read again later.
     const create = hub.calls.find((call) => call[1] === "release" && call[2] === "create")!;
     expect(create).not.toContain("--notes-file");
     expect(create[create.indexOf("--notes") + 1]).toBe(readFileSync(join(dir, "notes.md"), "utf8"));
+    // Beta is the channel, beside the number: a prerelease titled with the short form.
+    expect(create[create.indexOf("--title") + 1]).toBe("Clawtrate 0.2.0 Beta");
+    expect(create).toContain("--prerelease");
   });
 
   it("checks both staged zips with the update helper's ZIP check before anything reaches GitHub", async () => {
     const hub = github(dir);
-    await publish(hub.runner, VERSION, record, net, place.staging);
+    await publish(hub.runner, VERSION, record, net, place.staging, null);
     const checks = hub.calls.flatMap((call, index) =>
       basename(call[0]!) === "check-zip" ? [index] : [],
     );
@@ -1594,7 +1679,7 @@ describe("publishing", () => {
       }
       return hub.runner(command, args, options);
     };
-    expect(await stopped(() => publish(refusing, VERSION, record, net, place.staging))).toBe(
+    expect(await stopped(() => publish(refusing, VERSION, record, net, place.staging, null))).toBe(
       `${ZIPS[1]} would be refused by the Mac updater's ZIP check: an archive comment. Nothing was published.`,
     );
     expect(hub.calls.some((call) => call[0] === "gh")).toBe(false);
@@ -1617,7 +1702,7 @@ describe("publishing", () => {
         return new Response(published);
       },
     };
-    await publish(hub.runner, VERSION, record, editing, place.staging);
+    await publish(hub.runner, VERSION, record, editing, place.staging, null);
     expect(output).toContain(`The Beta feed offers ${VERSION}.`);
     expect(output).toContain(`The legacy Beta feed offers ${VERSION}.`);
   });
@@ -1626,7 +1711,7 @@ describe("publishing", () => {
   const serving = (pages: Record<string, () => Response>) =>
     site({
       ...Object.fromEntries(
-        [...ZIPS, "feed.json", "latest-mac.json"].map((name) => [
+        releaseFiles(VERSION).map((name) => [
           `${releaseFolder(TAG)}${name}`,
           () => new Response(readFileSync(join(dir, name))),
         ]),
@@ -1674,7 +1759,9 @@ describe("publishing", () => {
     };
     const hub = github(dir, { earlier: [previous], teams: { 7: TEAM } });
     expect(
-      await stopped(() => publish(hub.runner, VERSION, record, serving(pages), place.staging)),
+      await stopped(() =>
+        publish(hub.runner, VERSION, record, serving(pages), place.staging, null),
+      ),
     ).toBe(message);
     expect(hub.calls.some((call) => call[1] === "release")).toBe(false);
   });
@@ -1692,6 +1779,7 @@ describe("publishing", () => {
         return serving({ [BETA_FEED_URL]: later, [LEGACY_BETA_FEED_URL]: later });
       })(),
       place.staging,
+      null,
     );
     expect(output.slice(-2)).toEqual([
       `The Beta feed offers ${VERSION}.`,
@@ -1708,7 +1796,7 @@ describe("publishing", () => {
         ++legacyReads === 1 ? new Response(readFileSync(join(dir, "feed.json"))) : olderFeed(),
     });
     expect(
-      await stopped(() => publish(github(dir).runner, VERSION, record, net, place.staging)),
+      await stopped(() => publish(github(dir).runner, VERSION, record, net, place.staging, null)),
     ).toBe(
       `The site does not serve what ${BETA_FEED_URL} serves at ${LEGACY_BETA_FEED_URL} yet (it offers ${older}). Look at the Site workflow's run on main, then check it.`,
     );
@@ -1740,7 +1828,7 @@ describe("publishing", () => {
     const serve = (legacy: string) =>
       site({
         ...Object.fromEntries(
-          [...ZIPS, "feed.json", "latest-mac.json"].map((name) => [
+          releaseFiles(VERSION).map((name) => [
             `${releaseFolder(TAG)}${name}`,
             () => new Response(readFileSync(join(dir, name))),
           ]),
@@ -1814,7 +1902,7 @@ describe("publishing", () => {
         hub.releases.at(-1)!.body = "Clawtrate, with other instructions.";
       return result;
     };
-    expect(await stopped(() => publish(changing, VERSION, record, net, place.staging))).toBe(
+    expect(await stopped(() => publish(changing, VERSION, record, net, place.staging, null))).toBe(
       "The draft's notes are not the checked notes. It was left a draft: delete it and publish again.",
     );
     expect(published(hub.calls)).toBe(false);
@@ -1825,7 +1913,7 @@ describe("publishing", () => {
 
   it("starts the Site workflow on main once GitHub lists the release public, never before", async () => {
     const hub = github(dir);
-    await publish(hub.runner, VERSION, record, net, place.staging);
+    await publish(hub.runner, VERSION, record, net, place.staging, null);
     const lines = hub.calls.map((call) => call.join(" "));
     const flip = lines.findIndex((line) => line.includes("--draft=false"));
     const readBack = lines.findIndex(
@@ -1842,20 +1930,22 @@ describe("publishing", () => {
     const ignored = github(dir);
     const stays: Run = (command, args, options) =>
       args.includes("--draft=false") ? ok() : ignored.runner(command, args, options);
-    await stopped(() => publish(stays, VERSION, record, net, place.staging));
+    await stopped(() => publish(stays, VERSION, record, net, place.staging, null));
     expect(dispatched(ignored.calls)).toEqual([]);
 
     // A draft left unpublished, by a digest that does not match: nothing is dispatched.
     const mismatch = github(dir);
     mismatch.digests[ZIPS[0]!] = `sha256:${sha256("other bytes")}`;
-    await stopped(() => publish(mismatch.runner, VERSION, record, net, place.staging));
+    await stopped(() => publish(mismatch.runner, VERSION, record, net, place.staging, null));
     expect(dispatched(mismatch.calls)).toEqual([]);
   });
 
   it("stops, naming the command to run by hand, when the Site workflow cannot be started", async () => {
     const hub = github(dir);
     hub.answers[DISPATCH] = fail("HTTP 403");
-    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toBe(
+    expect(
+      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+    ).toBe(
       `Could not start the Site workflow. Start it on main (gh workflow run site.yml --repo sidebandstudio/clawtrate --ref main) signed in with Actions write access, which starting a workflow needs, then check ${BETA_FEED_URL}.`,
     );
   });
@@ -1870,14 +1960,14 @@ describe("publishing", () => {
       }
       return refused.runner(command, args, options);
     };
-    await publish(publishing, VERSION, record, net, place.staging);
+    await publish(publishing, VERSION, record, net, place.staging, null);
     expect(output).toContain(`Publishing reported a failure, but GitHub lists ${TAG} as public.`);
 
     // The command succeeds, but the release is still a draft.
     const ignored = github(dir);
     const stays: Run = (command, args, options) =>
       args.includes("--draft=false") ? ok() : ignored.runner(command, args, options);
-    expect(await stopped(() => publish(stays, VERSION, record, net, place.staging))).toBe(
+    expect(await stopped(() => publish(stays, VERSION, record, net, place.staging, null))).toBe(
       `GitHub lists ${TAG} as a draft although it accepted publishing it. It was not published.`,
     );
 
@@ -1889,7 +1979,7 @@ describe("publishing", () => {
       if (flipped && args[0] === "api" && args[1]!.endsWith("/releases")) return fail("HTTP 503");
       return unread.runner(command, args, options);
     };
-    expect(await stopped(() => publish(blind, VERSION, record, net, place.staging))).toBe(
+    expect(await stopped(() => publish(blind, VERSION, record, net, place.staging, null))).toBe(
       `GitHub accepted publishing ${TAG}, and the release could not be read back: whether it is public is unconfirmed. Check it on GitHub.`,
     );
   });
@@ -1897,7 +1987,9 @@ describe("publishing", () => {
   it("refuses when GitHub cannot compare the commit with main, before creating anything", async () => {
     const hub = github(dir);
     hub.answers["gh api repos/sidebandstudio/clawtrate/compare/"] = fail("Not Found");
-    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toBe(
+    expect(
+      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+    ).toBe(
       `Could not compare ${COMMIT} with sidebandstudio/clawtrate's main on GitHub. Nothing was published.`,
     );
     expect(hub.calls.some((call) => call[1] === "release")).toBe(false);
@@ -1910,7 +2002,9 @@ describe("publishing", () => {
       // A fork or a stale origin/main would call it merged.
       hub.answers["git"] = ok();
       hub.answers["gh api repos/sidebandstudio/clawtrate/compare/"] = ok(`${status}\n`);
-      expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toBe(
+      expect(
+        await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+      ).toBe(
         `${COMMIT} is not on sidebandstudio/clawtrate's main (${status}). Publish only a commit that has merged.`,
       );
       expect(hub.calls.some((call) => call[0] === "git")).toBe(false);
@@ -1922,15 +2016,17 @@ describe("publishing", () => {
     const hub = github(dir);
     hub.answers["gh api repos/sidebandstudio/clawtrate/compare/"] = ok("identical\n");
     hub.answers["gh release create"] = fail("stop here");
-    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toContain(
-      "Creating the draft release failed.",
-    );
+    expect(
+      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+    ).toContain("Creating the draft release failed.");
   });
 
   it("leaves the draft unpublished when GitHub's digest of a file is not the prepared one", async () => {
     const hub = github(dir);
     hub.digests[ZIPS[1]!] = `sha256:${sha256("same size, other bytes")}`;
-    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toBe(
+    expect(
+      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+    ).toBe(
       `GitHub's digest of the draft's ${ZIPS[1]} is not the prepared file's. It was left a draft: delete it and publish again.`,
     );
     expect(published(hub.calls)).toBe(false);
@@ -1939,9 +2035,9 @@ describe("publishing", () => {
   it("leaves the draft unpublished when GitHub reports no digest", async () => {
     const hub = github(dir);
     hub.digests[ZIPS[0]!] = "";
-    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toContain(
-      `GitHub reports no digest for the draft's ${ZIPS[0]}.`,
-    );
+    expect(
+      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+    ).toContain(`GitHub reports no digest for the draft's ${ZIPS[0]}.`);
     expect(published(hub.calls)).toBe(false);
   });
 
@@ -1953,9 +2049,9 @@ describe("publishing", () => {
       if (args[0] === "release" && args[1] === "create") hub.releases.at(-1)!.assets.pop();
       return result;
     };
-    expect(await stopped(() => publish(dropping, VERSION, record, net, place.staging))).toContain(
-      `The draft holds ${[...ZIPS, "feed.json"].sort().join(", ")}, not`,
-    );
+    expect(
+      await stopped(() => publish(dropping, VERSION, record, net, place.staging, null)),
+    ).toContain(`The draft holds ${releaseFiles(VERSION).slice(0, -1).sort().join(", ")}, not`);
     expect(published(hub.calls)).toBe(false);
   });
 
@@ -1986,7 +2082,9 @@ describe("publishing", () => {
         earlier: [{ ...earlier("v0.1.1-beta.20261119.1"), assets }],
         teams: { 7: TEAM, 8: TEAM },
       });
-      expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toBe(
+      expect(
+        await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+      ).toBe(
         "v0.1.1-beta.20261119.1 has no single uploaded latest-mac.json, so its signer is unknown. Nothing was published.",
       );
       expect(hub.calls.some((call) => call[1] === "release")).toBe(false);
@@ -1999,7 +2097,9 @@ describe("publishing", () => {
         earlier: [earlier("v0.1.1-beta.20261119.1", draft)],
         teams: { 7: "OTHERTEAM1" },
       });
-      expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toBe(
+      expect(
+        await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+      ).toBe(
         `v0.1.1-beta.20261119.1 is signed by team OTHERTEAM1, this beta by ${TEAM}. Nothing was published.`,
       );
       expect(hub.calls.some((call) => call[1] === "release")).toBe(false);
@@ -2008,19 +2108,37 @@ describe("publishing", () => {
 
   it("refuses when an earlier beta's team cannot be read, rather than treat it as the first", async () => {
     const hub = github(dir, { earlier: [earlier("v0.1.1-beta.20261119.1")], teams: {} });
-    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place.staging))).toBe(
-      "Could not read the team of v0.1.1-beta.20261119.1 from GitHub. Nothing was published.",
-    );
+    expect(
+      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
+    ).toBe("Could not read the team of v0.1.1-beta.20261119.1 from GitHub. Nothing was published.");
     const offline = github(dir);
     offline.answers["gh api repos/sidebandstudio/clawtrate/releases"] = fail("HTTP 503");
-    expect(await stopped(() => publish(offline.runner, VERSION, record, net, place.staging))).toBe(
-      "Could not read the repository's releases from GitHub.",
+    expect(
+      await stopped(() => publish(offline.runner, VERSION, record, net, place.staging, null)),
+    ).toBe("Could not read the repository's releases from GitHub.");
+  });
+
+  it("takes a Stable release, neither a prerelease nor a draft, for no earlier beta", async () => {
+    const stable = { ...earlier("v0.1.9"), prerelease: false, assets: [] };
+    const hub = github(dir, { earlier: [stable] });
+    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    expect(output).toContain(
+      "GitHub has no earlier beta: this is the first, so there is no signer to match.",
+    );
+  });
+
+  it("takes a Stable release saved as a draft for no earlier beta", async () => {
+    const stable = { ...earlier("v0.1.9", true), prerelease: false, assets: [] };
+    const hub = github(dir, { earlier: [stable] });
+    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    expect(output).toContain(
+      "GitHub has no earlier beta: this is the first, so there is no signer to match.",
     );
   });
 
   it("accepts the signer of every earlier beta when it is this one", async () => {
     const hub = github(dir, { earlier: [earlier("v0.1.1-beta.20261119.1")], teams: { 7: TEAM } });
-    await publish(hub.runner, VERSION, record, net, place.staging);
+    await publish(hub.runner, VERSION, record, net, place.staging, null);
     expect(output).toContain(`Signed by team ${TEAM}, as every earlier beta (1).`);
   });
 });
@@ -2085,6 +2203,36 @@ describe("withdrawing", () => {
     expect(made.calls).toEqual([]);
   });
 
+  it("never turns a Stable release, one that isn't a prerelease, into a draft", async () => {
+    const made = github("/nowhere", { earlier: [{ ...row(VERSION, false), prerelease: false }] });
+    expect(
+      await stopped(() =>
+        withdraw(
+          made.runner,
+          VERSION,
+          serving(() => new Response("")),
+          null,
+        ),
+      ),
+    ).toBe(`v${VERSION} is not a prerelease, so it is not a beta. Nothing was changed.`);
+    expect(made.calls.some((call) => call.includes("edit"))).toBe(false);
+  });
+
+  it("stops before any change for a version GitHub doesn't list", async () => {
+    const made = github("/nowhere", { earlier: [row(older, false)] });
+    expect(
+      await stopped(() =>
+        withdraw(
+          made.runner,
+          VERSION,
+          serving(() => new Response("")),
+          null,
+        ),
+      ),
+    ).toBe(`GitHub doesn't list v${VERSION}. Nothing was changed.`);
+    expect(made.calls.some((call) => call.includes("edit"))).toBe(false);
+  });
+
   it("F-559: after a withdrawal, the pinned legacy feed must still be the pinned beta's", async () => {
     const pinnedFeed = () => new Response(feed(older));
     await withdraw(
@@ -2126,7 +2274,7 @@ describe("withdrawing", () => {
       events.push("read");
       return new Response("", { status: 404 });
     });
-    await withdraw(runner, VERSION, { ...net, pollMs: 1 });
+    await withdraw(runner, VERSION, { ...net, pollMs: 1 }, null);
     // One read of each feed address.
     expect(events).toEqual(["list", "list", "read", "read"]);
   });
@@ -2145,7 +2293,7 @@ describe("withdrawing", () => {
       return ok(budgets.length === 1 ? "123" : "");
     };
     expect(
-      await stopped(() => withdraw(runner, VERSION, { ...serving(read), pollMs: 1 })),
+      await stopped(() => withdraw(runner, VERSION, { ...serving(read), pollMs: 1 }, null)),
     ).toContain("Could not confirm in time whether the Site workflow's runs on main finished");
     expect(budgets).toEqual([1_000, 600]);
     expect(read).not.toHaveBeenCalled();
@@ -2163,7 +2311,7 @@ describe("withdrawing", () => {
       return ok("123");
     };
     const net = serving(() => new Response(feed(newer)));
-    await withdraw(runner, VERSION, { ...net, pollMs: 1 });
+    await withdraw(runner, VERSION, { ...net, pollMs: 1 }, null);
     expect(output.slice(-2)).toEqual([
       `The Beta feed offers ${newer}.`,
       `The legacy Beta feed offers ${newer}.`,
@@ -2175,7 +2323,7 @@ describe("withdrawing", () => {
     const runner: Run = (command, args, options) =>
       args.includes(siteRuns) ? ok("123") : made.runner(command, args, options);
     const read = vi.fn(() => new Response("", { status: 404 }));
-    expect(await stopped(() => withdraw(runner, VERSION, serving(read)))).toContain(
+    expect(await stopped(() => withdraw(runner, VERSION, serving(read), null))).toContain(
       "have not finished",
     );
     expect(read).not.toHaveBeenCalled();
@@ -2188,7 +2336,7 @@ describe("withdrawing", () => {
       now += 1_001;
       return new Response("", { status: 404 });
     });
-    expect(await stopped(() => withdraw(hub(false).runner, VERSION, net))).toContain(
+    expect(await stopped(() => withdraw(hub(false).runner, VERSION, net, null))).toContain(
       "no answer in time",
     );
   });
@@ -2198,6 +2346,7 @@ describe("withdrawing", () => {
       hub(true).runner,
       VERSION,
       serving(() => new Response(feed(older))),
+      null,
     );
     expect(output).toEqual([
       `GitHub lists ${TAG} as a draft. Its download addresses can still answer from caches for a while.`,
@@ -2214,6 +2363,7 @@ describe("withdrawing", () => {
       made.runner,
       VERSION,
       serving(() => new Response(feed(older))),
+      null,
     );
     const lines = made.calls.map((call) => call.join(" "));
     const edit = lines.findIndex((line) => line.startsWith("gh release edit"));
@@ -2235,6 +2385,7 @@ describe("withdrawing", () => {
         stays.runner,
         VERSION,
         serving(() => new Response(feed(older))),
+        null,
       ),
     );
     expect(stays.calls.some((call) => call[1] === "workflow")).toBe(false);
@@ -2245,6 +2396,7 @@ describe("withdrawing", () => {
       hub(false).runner,
       VERSION,
       serving(() => new Response("", { status: 404 })),
+      null,
     );
     expect(output.slice(-2)).toEqual([
       "The site serves no Beta feed, and GitHub lists no published beta.",
@@ -2256,6 +2408,7 @@ describe("withdrawing", () => {
           hub(true).runner,
           VERSION,
           serving(() => new Response("", { status: 404 })),
+          null,
         ),
       ),
     ).toBe(
@@ -2268,7 +2421,7 @@ describe("withdrawing", () => {
     ["no connection", () => Promise.reject(new TypeError("fetch failed")), "no connection"],
     ["a body that is not a feed", () => new Response("<html>"), "not a Beta feed"],
   ])("reports %s as inconclusive, never as no beta", async (_name, answer, reason) => {
-    const text = await stopped(() => withdraw(hub(false).runner, VERSION, serving(answer)));
+    const text = await stopped(() => withdraw(hub(false).runner, VERSION, serving(answer), null));
     expect(text).toContain(`Could not tell what the site serves (${reason}`);
     expect(output.join("\n")).not.toContain("no published beta");
   });
@@ -2283,7 +2436,7 @@ describe("withdrawing", () => {
       waitMs: 1_000,
       pollMs: 2_000,
     };
-    expect(await stopped(() => withdraw(hub(false).runner, VERSION, hanging))).toBe(
+    expect(await stopped(() => withdraw(hub(false).runner, VERSION, hanging, null))).toBe(
       `Could not tell what the site serves (no answer in time). Check ${BETA_FEED_URL} yourself.`,
     );
   });
@@ -2304,7 +2457,7 @@ describe("withdrawing", () => {
       pollMs: 50,
     };
     const started = Date.now();
-    expect(await stopped(() => withdraw(hub(false).runner, VERSION, slowAfterFirst))).toBe(
+    expect(await stopped(() => withdraw(hub(false).runner, VERSION, slowAfterFirst, null))).toBe(
       `Could not tell what the site serves (no answer in time). Check ${BETA_FEED_URL} yourself.`,
     );
     expect(reads).toBe(2);
@@ -2318,6 +2471,7 @@ describe("withdrawing", () => {
           hub(true).runner,
           VERSION,
           serving(() => new Response(feed(VERSION))),
+          null,
         ),
       ),
     ).toBe(`The site still offers ${VERSION}. Run the Site workflow on main and run this again.`);
@@ -2330,6 +2484,7 @@ describe("withdrawing", () => {
           hub(true).runner,
           VERSION,
           serving(() => new Response(feed("0.1.1-beta.20261118.1"))),
+          null,
         ),
       ),
     ).toBe(
@@ -2341,6 +2496,7 @@ describe("withdrawing", () => {
           hub(false).runner,
           VERSION,
           serving(() => new Response(feed(older))),
+          null,
         ),
       ),
     ).toBe(
@@ -2356,6 +2512,7 @@ describe("withdrawing", () => {
           hub(true).runner,
           VERSION,
           serving(() => new Response(feed(older, ["mac-arm64"]))),
+          null,
         ),
       ),
     ).toBe(
@@ -2372,6 +2529,7 @@ describe("withdrawing", () => {
           made.runner,
           VERSION,
           serving(() => new Response(feed(older))),
+          null,
         ),
       ),
     ).toBe(
@@ -2386,6 +2544,7 @@ describe("withdrawing", () => {
           hub(false).runner,
           VERSION,
           serving(() => new Response(feed(VERSION))),
+          null,
         ),
       ),
     ).toBe(
@@ -2402,7 +2561,7 @@ describe("withdrawing", () => {
       },
       asked,
     );
-    expect(await stopped(() => withdraw(hub(false).runner, VERSION, moved))).toBe(
+    expect(await stopped(() => withdraw(hub(false).runner, VERSION, moved, null))).toBe(
       `Could not tell what the site serves (a redirect (HTTP 302)). Check ${BETA_FEED_URL} yourself.`,
     );
     expect(asked.length).toBeGreaterThan(0);
@@ -2423,6 +2582,7 @@ describe("withdrawing", () => {
           blind,
           VERSION,
           serving(() => new Response(feed(older))),
+          null,
         ),
       ),
     ).toBe(
@@ -2439,6 +2599,7 @@ describe("withdrawing", () => {
           made.runner,
           VERSION,
           serving(() => new Response(feed(older))),
+          null,
         ),
       ),
     ).toBe(`GitHub still lists ${TAG} as published although it accepted the change.`);
@@ -2482,6 +2643,7 @@ describe("stopping a release while it builds", () => {
       [
         `import { readFileSync, writeFileSync } from "node:fs";`,
         `import { prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
+        `import { standInEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
         `const secrets = JSON.parse(readFileSync(${JSON.stringify(secrets)}, "utf8"));`,
         `const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });`,
         `const list = ${JSON.stringify(list)};`,
@@ -2495,7 +2657,7 @@ describe("stopping a release while it builds", () => {
         `  return ok();`,
         `};`,
         `const build = (_command, args, options) => startBuild(process.execPath, ["-e", ${JSON.stringify(sleeper)}, ${JSON.stringify(pids)}, options.env.CLAWTRATE_PACKAGE_OUTPUT, args[1]], options);`,
-        `await prepare(runner, new Date(${JSON.stringify(NOW.toISOString())}), ${JSON.stringify({ staging: place.staging, appDir: place.appDir, state: place.state })}, build);`,
+        `await prepare(runner, new Date(${JSON.stringify(NOW.toISOString())}), ${JSON.stringify({ staging: place.staging, appDir: place.appDir, state: place.state })}, build, standInEngine(${JSON.stringify(TEAM)}));`,
       ].join("\n"),
     );
     const release = spawn(process.execPath, [script], { stdio: "ignore" });
@@ -2538,21 +2700,30 @@ describe("stopping a release while it builds", () => {
 });
 
 describe("the beta's release notes", () => {
-  it("say how OpenClaw is set up or found, then what comes after connecting, each its own paragraph before the digests", () => {
-    const notes = releaseNotes("0.2.0-beta.1", "0123456789abcdef", [
-      { name: "Clawtrate-0.2.0-beta.1-mac-arm64.zip", sha256: "a".repeat(64) },
+  it("say where to install it, then the digests, and nothing about setting up or connecting to a gateway", () => {
+    const notes = releaseNotes("0.2.0", "0123456789abcdef", "2026-12-11T13:20:25.000Z", [
+      { name: "Clawtrate-0.2.0-mac-arm64.zip", sha256: "a".repeat(64) },
     ]);
+    // The build's date and commit stay for support, now that the version carries no date.
+    expect(notes.split("\n")[0]).toBe(
+      "Clawtrate 0.2.0, a beta for macOS, built from 0123456789abcdef on 2026-12-11 13:20 UTC.",
+    );
     const lines = notes.split("\n");
-    const start = lines.indexOf("SHA-256:") - 4;
-    expect(lines.slice(start, start + 5)).toEqual([
-      'If OpenClaw is not on your Mac, choose "Set up OpenClaw here" and confirm once when asked. Clawtrate downloads and installs OpenClaw for your account, starts it, and connects in two to four minutes with nothing to type. If OpenClaw is already running on your Mac, Clawtrate finds it and connects with one click. For OpenClaw on another computer, enter that gateway\'s address and token under "Advanced".',
-      "",
-      'Once connected, "Connect an account" opens if needed so you can pick a provider and sign in. Choose an account if you have several, then keep or change the suggested bot name. "Create bot" sends one real request through your account to test it before opening the first conversation.',
+    const start = lines.indexOf("SHA-256:") - 3;
+    expect(lines.slice(start, start + 4)).toEqual([
+      "Install it from https://clawtrate.dev, or choose Check for Updates in a beta already installed.",
+      "Apple silicon takes the arm64 zip and Intel Macs the x64 zip. Both are signed with a Developer ID and notarized by Apple.",
       "",
       "SHA-256:",
     ]);
     expect(lines[start - 1]).toBe("");
-    expect(notes).not.toContain("doesn't connect to it by itself");
+    for (const gone of [
+      "Set up OpenClaw here",
+      "Connect an account",
+      "gateway",
+      "doesn't connect to it by itself",
+    ])
+      expect(notes).not.toContain(gone);
   });
 });
 

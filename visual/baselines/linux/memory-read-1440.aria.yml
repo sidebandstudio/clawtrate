@@ -29,9 +29,9 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -92,15 +92,14 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
   - status
 - complementary "Work":
   - separator "Work pane width"
@@ -111,7 +110,6 @@
   - tablist "Work":
     - tab "Details"
     - tab "Files"
-    - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Back to settings"

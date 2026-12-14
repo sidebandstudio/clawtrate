@@ -228,20 +228,26 @@ test.describe("reader steps behaviour", () => {
     await expect(steps(page)).toHaveCount(0);
   });
 
-  test("F-633: the whole window stays the whole window through a move; Escape and Back work as before", async ({
+  test("F-633: the whole window stays the whole window through a move, by the pill's menu or the keys; Escape and Back work as before", async ({
     page,
   }) => {
     await open(page);
     await show(page, "disk-report.md");
     await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
     await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
-    await next(page).click();
-    await expect(heading(page)).toHaveText("disk_sizes.py");
+    const pill = page.getByTestId("reading-pill");
+    await expect(pill).toHaveAttribute("title", "disk-report.md");
+    // In the reading view the steps are in the title pill's menu, with their keys.
+    await pill.click();
+    await page.getByRole("menuitem", { name: /^Next file/ }).click();
+    await expect(pill).toHaveAttribute("title", "disk_sizes.py");
     await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
-    await expect(
-      reader(page).getByRole("button", { name: "Show beside the conversation" }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await expect(next(page)).toBeFocused();
+    await expect(reader(page).locator(".reader-body")).toBeFocused();
+    await page.keyboard.press("Alt+ControlOrMeta+ArrowLeft");
+    await expect(pill).toHaveAttribute("title", "disk-report.md");
+    await page.keyboard.press("Alt+ControlOrMeta+ArrowRight");
+    await expect(pill).toHaveAttribute("title", "disk_sizes.py");
+    await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
     // Escape gives the window back; the next Escape goes Back to the task's files.
     await page.keyboard.press("Escape");
     await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");

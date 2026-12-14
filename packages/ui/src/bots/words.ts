@@ -21,6 +21,13 @@ import {
 
 export { providerName };
 
+export const FIRST_BOT_NAME = "Juniper";
+
+export const ASK_FIRST_LABEL = "Ask before changes";
+
+export const askFirstLine = (name: string): string =>
+  `${name} asks you before it changes anything or runs a command that changes something.`;
+
 /**
  * An account's name. Labels reach admin connections only; below admin an
  * account is its provider and its id on the gateway, which is what tells two
@@ -31,9 +38,24 @@ export function accountName(
   account: GatewayAccount,
   accounts: Pick<AccountsState, "labels" | "accounts">,
 ): string {
+  // An account the engine names in its own words goes by them everywhere.
+  if (account.title !== undefined) return account.title;
   const provider = providerName(account.provider);
   const { label, id } = accountParts(account, accounts);
   return `${provider}${label ? ` · ${label}` : ""}${id ? ` ${id}` : ""}`;
+}
+
+/**
+ * An account's name inside a sentence. The engine's own title for a plan starts lower-case there,
+ * "finishes on your ChatGPT plan"; a name the person gave keeps its own.
+ */
+export function accountInSentence(
+  account: GatewayAccount,
+  accounts: Pick<AccountsState, "labels" | "accounts">,
+): string {
+  const name = accountName(account, accounts);
+  const plan = account.title !== undefined && account.title !== account.label;
+  return plan ? name.charAt(0).toLowerCase() + name.slice(1) : name;
 }
 
 /**
@@ -84,17 +106,43 @@ export function howMade(account: GatewayAccount): string {
 }
 
 const DAY = 86_400_000;
+const CONNECTED = "Connected";
+
+/** A subscription row's own words on Providers. */
+export const PROVIDER_ROW_WORDS = {
+  /** A named one no look of its own folder has finished on yet: nothing is known either way. */
+  notCheckedYet: "Not checked yet",
+  /** A named one's own folder is confirmed signed out: "Signed out", or "Signed out · 1 bot". */
+  signedOut: "Signed out",
+  /** A named one's own program couldn't be reached, so its sign-out isn't confirmed. */
+  unreachable: "Clawtrate can’t reach this sign-in.",
+  /** A named one's own look finished, and nothing it gave says whether it is signed in. */
+  unknown: "Sign-in status unknown",
+  /** "Used up until 4:20 PM": its usage limit's reset, while still ahead. */
+  usedUpUntil: (time: string) => `Used up until ${time}`,
+  /** Its agent gave no time the limit resets. */
+  usedUpForNow: "Used up for now",
+};
 
 /**
  * The state word for an account, as the gateway's status gives it (section
  * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing`; an expiry
- * only for a kind the gateway cannot renew by itself (a `token`).
+ * only for a kind the gateway cannot renew by itself (a `token`). A sign-in
+ * that still works has no tone, its expiry plain words: amber only once it has
+ * run out. On the engine (`computer`, the one its bots run on), an agent that
+ * couldn't be checked says so, and one whose program isn't there says where.
  */
 export function stateWord(
   account: GatewayAccount,
   now: number,
+  computer?: string,
 ): { tone: "warn" | "danger" | null; word: string } {
-  if (account.status === "missing") return { tone: "warn", word: "Needs sign-in" };
+  if (computer !== undefined && account.status === "unchecked")
+    return { tone: "warn", word: uncheckedLine(account) };
+  if (computer !== undefined && account.status === "not-found")
+    return { tone: "warn", word: `Not on ${computer}` };
+  if (account.status === "missing" || account.status === "not-found")
+    return { tone: "warn", word: "Needs sign-in" };
   if (account.type === "token" && account.status === "expired")
     return { tone: "danger", word: "Expired" };
   if (account.type === "token" && account.status === "expiring") {
@@ -102,11 +150,62 @@ export function stateWord(
       ? Math.max(1, Math.round((account.expiresAt - now) / DAY))
       : null;
     return {
-      tone: "warn",
+      tone: null,
       word: days ? `Expires in ${days} day${days === 1 ? "" : "s"}` : "Expires soon",
     };
   }
-  return { tone: null, word: "Connected" };
+  return { tone: null, word: CONNECTED };
+}
+
+/**
+ * On the engine, an account whose agent's program couldn't be looked at: nothing is known of it,
+ * so nothing is offered but to look again.
+ */
+export function uncheckedLine(account: GatewayAccount): string {
+  return `Couldn't check ${uncheckedAgent(account)}.`;
+}
+
+/** The agent an engine's account runs through, as a person reads it. */
+export const uncheckedAgent = (account: GatewayAccount): string =>
+  ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
+
+/**
+ * On the engine, why an account can't answer: its agent's program isn't on `computer` (the one
+ * its bots run on), isn't signed in, or couldn't be checked. Null for one that can.
+ */
+export function engineState(account: GatewayAccount, computer: string): string | null {
+  if (account.status === "unchecked") return uncheckedLine(account);
+  if (account.status === "not-found") return `Not on ${computer}`;
+  if (account.status === "missing") return "Not signed in";
+  return null;
+}
+
+/** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
+export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
+  codex: "Codex",
+  claude: "Claude Code",
+};
+
+/**
+ * On the engine, the line under Create while it is off for want of an account that can answer:
+ * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise.
+ */
+export function engineCreateLine(
+  chosen: GatewayAccount | null,
+  anyReady: boolean,
+  computer: string,
+): string | null {
+  if (chosen === null)
+    return anyReady
+      ? "Choose what this bot runs on."
+      : `Neither Claude Code nor Codex is ready on ${computer} yet.`;
+  const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
+  if (chosen.status === "missing")
+    return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
+  if (chosen.status === "not-found")
+    return `${agent} isn't on ${computer}, so it can't run this bot.`;
+  if (chosen.status === "unchecked") return uncheckedLine(chosen);
+  return null;
 }
 
 /** How old a lock's evidence is, against the connection it is shown on. */
@@ -166,7 +265,11 @@ export function accountLine(
   accounts: AccountsState,
   bots: readonly Bot[],
   now: number,
-): { kind: string; state: { tone: "warn" | "danger"; word: string } | null; users: string } {
+): {
+  kind: string;
+  state: { tone: "warn" | "danger" | null; word: string } | null;
+  users: string;
+} {
   const { tone, word } = stateWord(account, now);
   const keeper = account.keptBy ? bots.find((bot) => bot.id === account.keptBy) : null;
   const users = accounts.bindings
@@ -174,7 +277,8 @@ export function accountLine(
     .flatMap((binding) => bots.filter((bot) => bot.id === binding.botId).map((bot) => bot.name));
   return {
     kind: kindWord(account),
-    state: tone ? { tone, word } : null,
+    // A state other than connected: with its tone, or plain words for an expiry still to come.
+    state: tone || word !== CONNECTED ? { tone, word } : null,
     users: account.keptBy
       ? `Only ${keeper?.name ?? account.keptBy} can use it`
       : users.length > 0
@@ -229,6 +333,8 @@ export function bindingWord(binding: BotBinding, age: EvidenceAge): string {
       return "Gateway chooses";
     case "default-model":
       return "Gateway's default model";
+    case "waiting":
+      return "Waiting to apply";
     case "bound":
       return "Bound";
   }
@@ -423,6 +529,9 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
   return levels[Math.floor((levels.length - 1) / 2)]!;
 }
 
+/** Under an agent's default in a model menu, the model it runs now: "GPT A today". */
+export const todayNote = (name: string): string => `${name} today`;
+
 /** A level as shown: "Low". */
 export function levelWord(level: string | null): string {
   if (!level) return "Not offered";
@@ -460,4 +569,25 @@ export function firstNewBotAccount(
 ): string | null {
   const named = defaultAccount(accounts);
   return named && shared.some((account) => account.id === named) ? named : null;
+}
+
+/**
+ * New bot on the engine, where it can't make a bot yet: the link to the engine dropped, this
+ * device may not make bots, or the agents are still being looked for. `computer` is where the
+ * bots run as the engine named it ("this Mac", or the computer's name for a paired app).
+ */
+export function engineWaitLine(
+  why: "reconnecting" | "no-manage" | "looking",
+  computer: string | undefined,
+  platform: string | null,
+): string {
+  const where = computer ?? "this computer";
+  if (why === "looking") return "Looking for Claude Code and Codex…";
+  if (why === "reconnecting")
+    return where.startsWith("this ")
+      ? "Reconnecting. This carries on by itself."
+      : `Reconnecting to ${where}. This carries on by itself.`;
+  const device =
+    platform === "macOS" ? "This Mac" : platform === "Windows" ? "This PC" : "This device";
+  return `${device} can't make bots on ${where}. To change that, add it again there with a new setup code.`;
 }

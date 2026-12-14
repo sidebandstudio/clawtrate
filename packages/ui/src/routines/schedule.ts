@@ -255,10 +255,14 @@ export function scheduleWords(schedule: RoutineSchedule): { text: string; writte
 }
 
 /** The zone as a row says it: ", New York", ", gateway's time", "" for a repeating schedule. */
-export function zoneWords(schedule: RoutineSchedule): string {
+export function zoneWords(
+  schedule: RoutineSchedule,
+  /** On the engine, the machine whose time a zone-less schedule runs in. */
+  on?: string,
+): string {
   if (schedule.kind === "every" || schedule.kind === "other") return "";
   const tz = routineZone(schedule);
-  return tz ? zoneCity(tz) : "gateway's time";
+  return tz ? zoneCity(tz) : `${on ?? "gateway"}'s time`;
 }
 
 /** Whether occurrences can be computed from the schedule, beyond the next run. */
@@ -268,17 +272,6 @@ export function computable(routine: Routine): boolean {
   if (schedule.kind === "every" || schedule.kind === "at") return true;
   // A cron schedule with no zone runs in the gateway host's zone, which a client cannot read.
   return schedule.kind === "cron" && schedule.tz !== null && parseCron(schedule.expr!) !== null;
-}
-
-/**
- * What starts a routine, as far as the gateway says (automation.md section 6):
- * its schedule, a check or spacing set on it, or a trigger of another kind.
- */
-export function triggerWords(routine: Routine): string {
-  if (routine.schedule.kind === "other")
-    return `The gateway's "${routine.schedule.name}" trigger, not a clock schedule.`;
-  if (routine.gated) return "Its schedule, then a check or spacing set on it.";
-  return "Its schedule only.";
 }
 
 /** Runs more than four times a day: drawn as one band per day, not as chips. */
@@ -375,8 +368,19 @@ function scheduled(
 export const runKey = (jobId: string, runId: string | null, runAt: number) =>
   runId === null ? `${jobId}:at:${runAt}` : `${jobId}:run:${runId}`;
 
+/** A run on the engine that sent its message, by how its turn went (`RoutineRun.turn`). */
+export const ENGINE_RUN = {
+  started: "Started",
+  running: "Running",
+  done: "Done",
+  stopped: "Stopped",
+} as const;
+
 /** "Succeeded · 2.6 s · 600 tokens", "Failed: …", and so on (automation.md section 6). */
-export function runOutcome(run: RoutineRun): { text: string; mark: "failed" | "stopped" | null } {
+export function runOutcome(
+  run: RoutineRun,
+  engine = false,
+): { text: string; mark: "failed" | "stopped" | null } {
   if (run.status === "error")
     return { text: `Failed: ${(run.error ?? "no reason given").split("\n")[0]}`, mark: "failed" };
   if (run.status === "skipped")
@@ -384,6 +388,8 @@ export function runOutcome(run: RoutineRun): { text: string; mark: "failed" | "s
       text: run.error ? `Skipped: ${run.error.split("\n")[0]}` : "Skipped",
       mark: "stopped",
     };
+  // On the engine, how the turn the run started went, while it is kept; else that it started.
+  if (engine && run.status === "ok") return { text: ENGINE_RUN[run.turn ?? "started"], mark: null };
   if (run.status === "ok" && run.completion === "failed")
     return {
       text: `Ran, but its result wasn't delivered${run.error ? `: ${run.error.split("\n")[0]}` : ""}`,

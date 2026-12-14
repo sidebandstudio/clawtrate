@@ -775,6 +775,7 @@ describe("F-588: Refresh, the engine alone", () => {
       randomId: () => "id",
       log: () => {},
       readAgain: (read) => read(),
+      supersededAgain: (read) => read(),
     });
     return {
       engine,

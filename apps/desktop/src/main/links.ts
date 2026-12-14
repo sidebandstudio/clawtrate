@@ -6,6 +6,7 @@
 // the raw link.
 
 import { CHAT_LINK_SCHEME, deliverChatLink, type ChatLinkDelivery } from "@clawtrate/core";
+import { engineLink, isEngineLink, parseEngineLink } from "@clawtrate/engine-client";
 
 /**
  * The link a launch was given, or null: what follows the first `--`, when it starts
@@ -48,7 +49,13 @@ export class LinkInbox {
   }
 
   receive(raw: string): void {
-    this.held = deliverChatLink(this.next++, raw);
+    // Another computer's setup link goes to the window only as the host writes it again.
+    const pair = isEngineLink(raw) ? parseEngineLink(raw) : null;
+    const id = this.next++;
+    this.held =
+      pair === null
+        ? deliverChatLink(id, raw)
+        : { id, status: "pair", link: engineLink(pair.host, pair.code) };
     this.arrived();
   }
 

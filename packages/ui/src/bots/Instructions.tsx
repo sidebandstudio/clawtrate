@@ -3,10 +3,12 @@
 // writes each changed file on its own, held to the hash it was read with, and each file says what
 // its own read-back showed. A file changed elsewhere is shown, never overwritten unless the person
 // chooses "Save mine over it". What the person typed stays, by gateway and bot, while Clawtrate is
-// open, until it is saved or they choose to drop it: leaving the page asks nothing. A file is text
-// a bot and a person wrote: it is only drawn as text.
+// open, until it is saved or they choose to drop it: leaving the page asks nothing. A personality
+// preview reads the draft. Only its source field can change it.
 
 import {
+  instructionContent,
+  isJobDocument,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
@@ -16,11 +18,13 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { Personality } from "./Personality.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
-import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
-import { clock } from "./words.ts";
+import { GrantedBar, Note, useGranted } from "./parts.tsx";
+import { clock, ENGINE_AGENT_NAMES } from "./words.ts";
+import { atStart, engineMachine } from "../format.ts";
 
 /** What each file is called on screen: what it is, never its file name (that is in the "i" alone). */
 export const FILE_TITLE: Record<InstructionFile, string> = {
@@ -37,8 +41,14 @@ export const instructionsSummary = (reads: readonly InstructionRead[]) =>
   reads.map((read) => `${FILE_TITLE[read.name]}, ${linesWord(read)}`).join(" · ");
 
 /** What the page's "i" says. */
-export const instructionsAbout = (bot: string) =>
-  `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md), as the gateway has them. The gateway decides when it loads these files and how much of them it includes. Memory is separate, under Memory.`;
+export const instructionsAbout = (
+  bot: string,
+  /** On the engine, the agent the bot runs on: it reads the files, not a gateway. */
+  agent?: string,
+) =>
+  agent === undefined
+    ? `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md), as the gateway has them. The gateway decides when it loads these files and how much of them it includes. Memory is separate, under Memory.`
+    : `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md). ${agent} decides when it reads these files and how much of them it uses. Memory is separate, under Memory.`;
 
 /** A file's draft: the text typed, and the read it was typed over. */
 type Draft = { text: string; base: InstructionRead };
@@ -138,6 +148,7 @@ export function BotInstructions({
   visible,
   announce,
   onBack,
+  personalityFirst = false,
 }: {
   botId: string;
   name: string;
@@ -146,11 +157,18 @@ export function BotInstructions({
   visible: boolean;
   announce: (text: string) => void;
   onBack: () => void;
+  personalityFirst?: boolean;
 }) {
+  const [preview, setPreview] = useState(personalityFirst);
   const bridge = useBridge();
   const title = useRef<HTMLHeadingElement>(null);
   const state = useClawtrateState();
   const online = connection.status === "connected";
+  // On the engine, the machine the bot lives on and the agent it runs on, named where the gateway was.
+  const on = engineMachine(connection);
+  const provider = state.accounts.bindings.find((each) => each.botId === botId)?.provider;
+  const agent =
+    on === undefined ? undefined : ((provider && ENGINE_AGENT_NAMES[provider]) ?? "Its agent");
   // Where the page was read: the bot list's own read (below, which one). Every read and save goes
   // there only, and a save checks at its press that the bot list shown is still that read
   // (`editStamp`). With none, nothing is offered.
@@ -243,7 +261,7 @@ export function BotInstructions({
         type: "writeBotInstruction",
         botId,
         name: file,
-        content: base.guide + text,
+        content: instructionContent(base, text),
         expectedHash: base.hash,
         stamp: at,
       });
@@ -266,7 +284,7 @@ export function BotInstructions({
         ...current,
         [file]: { kind: "changed", now: result.file, again },
       }));
-      announce(`${FILE_TITLE[file]}: changed on the gateway`);
+      announce(`${FILE_TITLE[file]}: changed on ${on ?? "the gateway"}`);
       return false;
     }
     setOutcomes((current) => ({ ...current, [file]: { kind: "unknown", error: result.error } }));
@@ -301,7 +319,13 @@ export function BotInstructions({
       const now = files.find((each) => each.name === file)!;
       const draft = drafts[file];
       setReads(files);
-      if (draft && now.text === draft.text && now.guide === draft.base.guide) {
+      // The file holds what Save sent: Clawtrate's section as read, then the person's text. A file
+      // too long to edit is read only in part, so it never confirms a save.
+      if (
+        draft &&
+        !now.tooLong &&
+        instructionContent(now, now.text) === instructionContent(draft.base, draft.text)
+      ) {
         setDraft(file, { text: now.text, base: now });
         setOutcomes((current) => ({ ...current, [file]: { kind: "written", at: Date.now() } }));
       } else if (draft && now.hash !== draft.base.hash) {
@@ -320,16 +344,40 @@ export function BotInstructions({
     const draft = draftOf(read);
     const outcome = outcomes[read.name];
     const id = `instructions-${read.name.replace(".", "-")}`;
+    const document =
+      connection.engine &&
+      read.name === "SOUL.md" &&
+      !read.tooLong &&
+      (personalityFirst || isJobDocument(read.text.replace(/\n$/, "")));
     return (
       <section
         key={read.name}
         className="instructions-file"
         data-testid={`instructions-${read.name}`}
       >
-        <label htmlFor={id} className="b-group">
-          {FILE_TITLE[read.name]}
-        </label>
-        {read.tooLong ? (
+        {document ? (
+          <div className="instructions-preview-head">
+            <span className="b-group" id={id + "-title"}>
+              {FILE_TITLE[read.name]}
+            </span>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-controls={id}
+              onClick={() => setPreview(!preview)}
+            >
+              {preview ? "Source" : "Preview"}
+            </button>
+          </div>
+        ) : (
+          <label htmlFor={id} className="b-group">
+            {FILE_TITLE[read.name]}
+          </label>
+        )}
+        {document && preview ? (
+          <Personality text={draft.text} id={id} />
+        ) : read.tooLong ? (
           <>
             <p className="b-hint">{FILE_TITLE[read.name]} is too long to edit here.</p>
             <pre className="instructions-text" id={id}>
@@ -340,6 +388,7 @@ export function BotInstructions({
           <textarea
             id={id}
             className="input instructions-text"
+            aria-labelledby={document ? id + "-title" : undefined}
             value={draft.text}
             readOnly={saving}
             rows={Math.min(Math.max(draft.text.split("\n").length + 1, 4), 18)}
@@ -384,13 +433,15 @@ export function BotInstructions({
         )}
         {outcome?.kind === "changed" && (
           <>
-            <p className="b-hint">{FILE_TITLE[read.name]}: changed on the gateway</p>
+            <p className="b-hint">
+              {FILE_TITLE[read.name]}: changed on {on ?? "the gateway"}
+            </p>
             <Note tone="warn" testId={`instructions-changed-${read.name}`}>
               <b>
-                {FILE_TITLE[read.name]} changed on the gateway{" "}
+                {FILE_TITLE[read.name]} changed on {on ?? "the gateway"}{" "}
                 {outcome.again ? "again." : "while you were editing."}
               </b>{" "}
-              Your text is kept here. The gateway now has:
+              Your text is kept here. {on === undefined ? "The gateway" : atStart(on)} now has:
               <pre className="instructions-text">{outcome.now.missing ? "" : outcome.now.text}</pre>
               <span className="b-actions">
                 <button
@@ -418,7 +469,7 @@ export function BotInstructions({
                     setOutcomes((current) => ({ ...current, [read.name]: undefined }));
                   }}
                 >
-                  Use the gateway's
+                  {on === undefined ? "Use the gateway's" : `Use ${on}'s`}
                 </button>
               </span>
             </Note>
@@ -446,18 +497,13 @@ export function BotInstructions({
         <InfoTip id="instructions-about" about={`${name}'s instructions`} />
       </div>
       <InfoCard id="instructions-about">
-        {instructionsAbout(name)}
+        {instructionsAbout(name, agent)}
         {needsAdmin ? ` Changing ${name}'s instructions needs admin access.` : ""}
       </InfoCard>
-      {needsAdmin && !granted && (
-        <AdminBar
-          connection={connection}
-          info={info}
-          need={`Changing ${name}'s instructions needs admin access.`}
-        />
-      )}
       {granted && <GrantedBar />}
-      {!online && <p className="b-hint">Connect to the gateway to read the instructions.</p>}
+      {!online && (
+        <p className="b-hint">Connect to {on ?? "the gateway"} to read the instructions.</p>
+      )}
       {online && !reads && !readError && <p role="status">Loading instructions…</p>}
       {readError && !reads && (
         <p role="alert">
@@ -467,7 +513,7 @@ export function BotInstructions({
           </button>
         </p>
       )}
-      {reads && reads.map(field)}
+      {reads && (personalityFirst ? [...reads].reverse() : reads).map(field)}
       {reads && canEdit && (
         <div className="b-actions">
           {changed.length > 0 && (

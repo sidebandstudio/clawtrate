@@ -1,0 +1,41 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Clawtrate now runs your bots itself":
+  - heading "Clawtrate now runs your bots itself" [level=2]
+  - paragraph:
+    - text: Bring your bots over with their chats. Your OpenClaw stays as it is.
+    - button "About Clawtrate now runs your bots itself"
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Not on this Mac.
+      - button "Set up"
+  - heading "Bring your bots over" [level=3]
+  - paragraph: Found 4 in OpenClaw on this Mac
+  - paragraph: Copies them here. Nothing changes where they are now.
+  - button "Bring them over"
+  - button "Make a new bot"
+- status

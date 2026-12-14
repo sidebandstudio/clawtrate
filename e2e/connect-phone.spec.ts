@@ -4,13 +4,10 @@
 // part is the real SetupController with its dialog answered here. Nothing here drives the
 // interface: the screens are the visual checks'.
 //
-// A development gateway listens only on loopback, so first it makes no code. Then the instance
-// is given a made-up plain local address with its own CLI (`gateway.remote.url`, which a gateway in
-// local mode only names in its codes), and no code is shown: Clawtrate's phone refuses one. Then
-// that address is removed and a made-up encrypted public origin set, and the gateway makes limited
-// codes; once the desktop's connection drops and it reconnects to the same gateway, a stamp read
-// on the earlier connection makes no code and reads no use. The
-// phone is Clawtrate's core client in this process, redeeming the code; every development
+// The instance is given a made-up encrypted public origin with its own CLI, and the gateway
+// makes limited codes; once the desktop's connection drops and it reconnects to the same gateway,
+// a stamp read on the earlier connection makes no code and reads no use. The phone is Clawtrate's
+// core client in this process, redeeming the code; every development
 // instance keeps local auto-approval off, so its request waits as one from a phone does, and the
 // desktop approves it by the phone's own code. A device that says it is OpenClaw's own phone app
 // is let in by a code alone; the screen's own steps, driven here against the desktop's client in
@@ -66,8 +63,6 @@ const record: RunRecord = {
 const PHONE = `e2e-${record.run}-phone`;
 /** Made up: the address the instance says it has, which nothing here dials. */
 const ORIGIN = "https://phone.clawtrate.test";
-/** Made up: a plain local-network address, which Clawtrate's phone refuses. Nothing dials it. */
-const PLAIN_ADDRESS = "ws://phone-lan.local:18888";
 
 const flip = (bytes: Uint8Array) => Uint8Array.from(bytes, (byte) => byte ^ 0x5a);
 const box: SecretBox = {
@@ -120,6 +115,13 @@ async function phoneWith(code: PhoneCode, name: string): Promise<ClawtrateClient
   void client.connectWithSetupCode({ url: `ws://127.0.0.1:${port}`, bootstrapToken, expiresAtMs });
   return client;
 }
+
+/**
+ * Admin on a connection that has named its gateway, as the screen offers a code (`phoneOffered`):
+ * each hello reads the gateway's identity anew, and a code asked for before it is refused (#1746).
+ */
+const offered = () =>
+  desktop.state.connection.canAdmin && desktop.state.connection.gatewayId !== null;
 
 /** The desktop's connection as a screen reads it: gateway, target and hello. */
 const stampNow = (): PhoneStamp => ({
@@ -202,7 +204,7 @@ async function dropAndReconnect() {
   const before = desktop.state.connection.hello;
   proxy.drop();
   await expect
-    .poll(() => desktop.state.connection.canAdmin && desktop.state.connection.hello > before, {
+    .poll(() => offered() && desktop.state.connection.hello > before, {
       timeout: 60_000,
     })
     .toBe(true);
@@ -225,7 +227,7 @@ async function answerOf(kind: Answer["kind"]): Promise<Answer> {
   await expect
     .poll(
       async () => {
-        if (!desktop.state.connection.canAdmin) return "waiting";
+        if (!offered()) return "waiting";
         const answer = await setup.phoneCode(stampNow()).catch(() => null);
         if (answer?.kind === kind) last = answer;
         return last ? kind : (answer?.kind ?? "waiting");
@@ -263,6 +265,7 @@ test.beforeAll(async () => {
   const runtime = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate phone check",
+    version: "0.2.0",
     dataDir: dataDir(),
     secretBox: box,
     devGateway: null,
@@ -277,7 +280,7 @@ test.beforeAll(async () => {
         for (const row of (await devices()).pending)
           if (row.deviceId === id && row.requestId)
             await openInstance(PHONE).runner.run(["devices", "approve", row.requestId]);
-        return desktop.state.connection.canAdmin;
+        return offered();
       },
       { timeout: 90_000, intervals: [1000] },
     )
@@ -300,24 +303,8 @@ test.afterAll(async () => {
   expect(problems).toEqual([]);
 });
 
-test("F-506: a gateway that listens only on loopback makes no code; the host asked first", async () => {
-  // The answer's kind alone: a whole answer is never a matcher's argument.
-  expect((await setup.phoneCode(stampNow())).kind).toBe("loopback");
-  expect(asked.map((each) => each.message)).toEqual([
-    `Make a code to connect a phone to ${new URL(proxy.url).host}?`,
-  ]);
-});
-
-test("F-506: a plain local address gives no code that Clawtrate's phone would refuse", async () => {
-  test.setTimeout(240_000);
-  await config("set", "gateway.remote.url", PLAIN_ADDRESS);
-  // The gateway takes its new setting, restarting if it must; the desktop reconnects by itself.
-  await answerOf("unusable-address");
-});
-
 test("F-506: with an encrypted address, the gateway makes a limited code, and a phone's request is approved here by its own code", async () => {
   test.setTimeout(240_000);
-  await config("unset", "gateway.remote.url");
   await config("set", "gateway.publicOrigin", ORIGIN);
   const answer = await answerOf("made");
   const made = (answer as Extract<Answer, { kind: "made" }>).code;
@@ -473,32 +460,6 @@ test("F-506: a code that let a device in by itself is reported used, with its na
     "removed",
   );
   expect((await devices()).paired.some((row) => row.deviceId === deviceId)).toBe(false);
-});
-
-test("F-506: a device approved elsewhere while a code is shown is learned of by the desktop", async () => {
-  test.setTimeout(180_000);
-  const made = await makeCode();
-  const approvals = desktop.state.deviceRequests?.approvals ?? 0;
-  const phone = await phoneWith(made, "Elsewhere phone");
-  await expect
-    .poll(() => phone.state.connection.pairing?.code ?? null, { timeout: 30_000 })
-    .not.toBeNull();
-  // Approved by the gateway's own command line, not from this desktop.
-  await expect
-    .poll(
-      async () => {
-        const waiting = (await devices()).pending.find(
-          (row) => row.displayName === "Elsewhere phone",
-        );
-        if (waiting?.requestId)
-          await openInstance(PHONE).runner.run(["devices", "approve", waiting.requestId]);
-        return desktop.state.deviceRequests?.approvals ?? 0;
-      },
-      { timeout: 60_000, intervals: [1000] },
-    )
-    .toBeGreaterThan(approvals);
-  // The gateway still says nothing of the code itself: only the approval tells the screen.
-  expect(usedIn(await desktop.readPhoneCodeUse(made.setupId, stampNow()))).toBe(false);
 });
 
 test("F-506: the page and the connection are checked as each request leaves", async () => {

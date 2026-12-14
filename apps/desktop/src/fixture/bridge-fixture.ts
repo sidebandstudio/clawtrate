@@ -2,8 +2,11 @@
 // implements the same ClawtrateBridge the desktop and web hosts do, holds
 // everything in memory, and never opens a socket or makes a request.
 
+import { otherComputerAnswer } from "./other-computer.ts";
+import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
+import { claudeCodeFixture } from "./claude-code.ts";
 import { fixtureRoutines, routineCommands, type RoutineParams } from "./routines.ts";
 import {
   applyApprovalResolved,
@@ -17,7 +20,6 @@ import {
   defaultApprovalInstructions,
   FULL_SCOPES,
   INTERACTIVE_SCOPES,
-  INSTALL_OPENCLAW_VERSION,
   SETUP_TOKEN_METHOD,
   initialState,
   MAX_RAW_ENTRY_CHARS,
@@ -32,6 +34,9 @@ import {
   type ApprovalCard,
   type BridgeCommand,
   type BridgeResultFor,
+  type ClaudeCodeCheck,
+  type ClaudeCodeMade,
+  type ClaudeCodeMove,
   type ClawtrateBridge,
   noDesktopUpdates,
   HostReplyLost,
@@ -44,8 +49,8 @@ import {
   type HostInfo,
   type PhoneCodeAnswer,
   type PhoneCodeRead,
+  type PairedDevicesRead,
   type PhoneCodeRemoval,
-  type SetupCodeRead,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -56,6 +61,15 @@ import {
   cleanJob,
   NEEDS_A_JOB,
   sameStamp,
+  helpChecks,
+  initialSetupState,
+  notRunCause,
+  type BotFacts,
+  type ConnectAttempt,
+  repairOutcome,
+  type HelpRead,
+  type SetupState,
+  initialComputerState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -95,7 +109,7 @@ import {
   type LiveScene,
 } from "./live.ts";
 import { emptyTranscript, isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
-import { ACTION_SCENES, actionScene, isActionScene } from "./actions.ts";
+import { ACTION_SCENES, actionScene, earlierLoaded, isActionScene } from "./actions.ts";
 import {
   isPictureScene,
   PICTURE_SCENES,
@@ -120,18 +134,8 @@ import {
   withComputerRuns,
   type ComputerParams,
 } from "./computer.ts";
-import {
-  isSetupState,
-  REFUSED_RECONNECT,
-  setupCommand,
-  setupInfo,
-  SETUP_STATES,
-  SETUP_STEPS,
-} from "./setup.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
-import { voiceCommands, type VoiceParams } from "./voice.ts";
-import { guidesCommands } from "./guides.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -194,10 +198,14 @@ export const SCENES = [
   "disconnected",
   "offline-unreachable",
   "offline-down",
+  "help-refused",
+  "help-attempts",
   "connect-full",
   "pairing-full",
   "access-narrowed",
   "access-offer",
+  "access-plain",
+  "access-plain-tailscale",
   "pairing-code",
   "device-request",
   "device-more",
@@ -356,11 +364,46 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
 /** The view the fixture's own page is; tests name any other view with `sendFrom`. */
 const PAGE_VIEW = "page";
 
+/**
+ * A remote gateway refusing this device's token (#1756, F-677), its words with an address and an
+ * email in them, as the client keeps a refusal's words: credentials out, addresses as said.
+ * Everything here is made up, on documentation-only addresses.
+ */
+const REFUSED_URL = "wss://openclaw.example.com";
+const REFUSED = {
+  code: "AUTH_DEVICE_TOKEN_MISMATCH",
+  message: `unauthorized: device token mismatch from ${["192", "0", "2", "44"].join(".")} for operator ${["pip", "example.com"].join("@")}`,
+  hint: "Pair this device again from the gateway.",
+};
+
 const UNREACHABLE = {
   code: "UNREACHABLE",
   message: "Nothing answered at 127.0.0.1:18789.",
   hint: "Check that the gateway is running and that the address is right.",
 };
+
+/**
+ * The failed attempts the client keeps, as `help-attempts` (F-688) has them: a
+ * forward that stopped today, after a rejected pairing, a timeout and a refused token.
+ */
+const helpAttempts = (now: number): ConnectAttempt[] => [
+  { at: now - 60_000, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: 1006 },
+  {
+    at: now - 3 * 60_000,
+    stage: "asked",
+    kind: "refused",
+    code: "PAIRING_REJECTED",
+    close: 1000,
+  },
+  { at: now - 26 * 3_600_000, stage: "open", kind: "no-answer", code: null, close: 1008 },
+  {
+    at: now - 74 * 3_600_000,
+    stage: "asked",
+    kind: "credentials",
+    code: "AUTH_DEVICE_TOKEN_MISMATCH",
+    close: 1000,
+  },
+];
 
 const withConnection = (state: ClawtrateState, change: Partial<ConnectionState>) => ({
   ...state,
@@ -480,6 +523,20 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     case "access-narrowed":
       return {
         initial: withConnection(base, { gatewayUrl: "wss://gateway.example", fullPairing: true }),
+        steps: [],
+      };
+    // Read-only at a plain ws:// address to another computer, where this device asked for read
+    // (#1880): a LAN name, or a Tailscale address, where the way to full control is shown too.
+    case "access-plain":
+    case "access-plain-tailscale":
+      return {
+        initial: withConnection(base, {
+          gatewayUrl:
+            name === "access-plain"
+              ? "ws://openclaw-box.lan:18789"
+              : "ws://openclaw-box.tail1234.ts.net:18789",
+          requestedScopes: ["operator.read"],
+        }),
         steps: [],
       };
     // A device paired read-only before full control, offered it once (§6).
@@ -777,6 +834,24 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
         steps: [],
       };
+    case "help-attempts":
+      // Greeted ten minutes ago, before the attempts that failed since (`helpAttempts`).
+      return {
+        initial: withConnection(reconnecting(base), {
+          error: UNREACHABLE,
+          connectedAt: now - 10 * 60_000,
+        }),
+        steps: [],
+      };
+    case "help-refused":
+      return {
+        initial: withConnection(reconnecting(base), {
+          gatewayUrl: REFUSED_URL,
+          serverVersion: "2026.11.13",
+          error: REFUSED,
+        }),
+        steps: [],
+      };
     case "task-states":
       return { initial: { ...base, tasksByBot: withTaskStates(base.tasksByBot) }, steps: [] };
     default:
@@ -843,12 +918,10 @@ function answerStrings(
 
 export function createFixtureBridge(
   name: SceneName,
-  /** `setup`: the desktop's first screen and a state of setup (`setup.ts`), over the connect scene. */
   options: {
     desktopUpdates?: ClawtrateBridge["desktopUpdates"];
     files?: FileParams;
     accounts?: AccountParams;
-    setup?: string | null;
     routines?: RoutineParams;
     usage?: UsageParams;
     /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
@@ -859,9 +932,6 @@ export function createFixtureBridge(
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
-    voice?: VoiceParams;
-    /** The bots' guides (guides.ts): `guides=` in the address. */
-    guides?: string | null;
     /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
     fullPairing?: boolean;
     /**
@@ -884,12 +954,12 @@ export function createFixtureBridge(
      * elsewhere; `unreadable`: a code whose use can't be read.
      */
     phone?: string | null;
-    /**
-     * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
-     * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
-     * code whose Connect the gateway refuses.
-     */
-    code?: string | null;
+    /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
+    other?: string | null;
+    /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
+    engine?: boolean;
+    /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
+    wifi?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -907,6 +977,23 @@ export function createFixtureBridge(
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
+  /** With `claudelate=1`: the held check of Claude Code answers now; and every one held since. */
+  answerClaudeCheck(): void;
+  /** From now on, every check of Claude Code waits for `answerClaudeCheck()`. */
+  holdClaudeChecks(): void;
+  /** How many checks of Claude Code are held now. */
+  claudeChecksHeld(): number;
+  /** Claude Code's sign-in waiting ends so; `found` signs it in to the plan first. */
+  endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
+  /** Ends the install under way (#1657): found, Claude Code is there and signed out. */
+  endClaudeSetUp(ended: "found" | "failed"): void;
+  /** The next read of the install's state fails, as one the host couldn't answer. */
+  failClaudeSetUpRead(): void;
+  /** The gateway can't be proven on this Mac now (F-681), or it is again (the plan found). */
+  setClaudeElsewhere(on: boolean): void;
+  claudeSetUps(): number;
+  /** How many sign-ins of Claude Code the host started, and whether one waits. */
+  claudeSignIns(): { started: number; waiting: boolean };
   /** Every command the interface sent, for tests that check what was asked of the host. */
   sent: BridgeCommand[];
   /** The task of every history read, in order. */
@@ -957,40 +1044,29 @@ export function createFixtureBridge(
   openedPictures: SavedFile[];
 } {
   const now = Date.now();
-  const setupName = isSetupState(options.setup ?? null) ? options.setup! : null;
-  const { initial: sceneInitial, steps: sceneSteps } = scene(setupName ? "connect" : name, now);
-  const steps = [
-    ...sceneSteps,
-    // The host's result for the scene's own look at start: applied only while that look is still
-    // the one shown, never over a look or Connect the person started since.
-    ...(setupName ? (SETUP_STEPS[setupName] ?? []) : []).map(({ after, setup }) => ({
-      after,
-      change: (state: ClawtrateState) =>
-        state.setup === SETUP_STATES[setupName!] ? { ...state, setup } : state,
-    })),
-  ];
-  // The `local-refused` scenes: a gateway saved through This computer, whose reconnect was
-  // refused, with the app behind it (`-bots`) or nothing kept.
-  const refused = setupName?.startsWith("local-refused") === true;
-  const refusedToken = setupName === "local-refused-token";
-  const base = setupName === "local-refused-bots" ? loaded(now) : sceneInitial;
-  const initial = setupName
-    ? {
-        ...(refused
-          ? withConnection(base, {
-              ...REFUSED_RECONNECT,
-              gatewayUrl: refusedToken ? "wss://remote.example.test" : GATEWAY_URL,
-            })
-          : base),
-        setup: SETUP_STATES[setupName]!,
-      }
-    : sceneInitial;
+  const { initial, steps } = scene(name, now);
   // The Work pane's Files scenes add the disk task's file runs, and answer the file commands.
   const fileParams = options.files ?? { state: null, checkout: false, failFirstOpen: false };
   const fileAnswer = fileAnswers(now, fileParams);
   const pictureAnswer = pictureAnswers(name);
   const sentPictureAnswer = sentPictureAnswers(name);
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
+  // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
+  const claudeCode = claudeCodeFixture(accountParams.claude);
+  // `claudelate=1`: the first check of Claude Code waits for `answerClaudeCheck()`; with
+  // `holdClaudeChecks()`, every one after that too, until it is called.
+  let answerClaudeCheck = () => {};
+  let claudeLate: Promise<void> | null = null;
+  const holdClaudeChecks = () =>
+    void (claudeLate = new Promise<void>(
+      (done) =>
+        (answerClaudeCheck = () => {
+          claudeLate = null;
+          done();
+        }),
+    ));
+  if (accountParams.claudelate) holdClaudeChecks();
+  let claudeHeld = 0;
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
   /** A task of Wren's, for `newbot=written`: someone wrote to it. */
@@ -1015,6 +1091,7 @@ export function createFixtureBridge(
   };
   // Each bot's job as New bot or Settings wrote it, by bot id (a plain record: replaced whole).
   let jobs: Record<string, string> = {};
+  let jobReads = 0;
   let state =
     fileParams.state === null
       ? initial
@@ -1136,6 +1213,8 @@ export function createFixtureBridge(
   // Juniper's research run that uses the browser, and the engine answered by a scripted plugin.
   const computerParams = options.computer ?? {
     mode: null,
+    desktop: null,
+    thisMac: null,
     firstWatch: false,
     takeRace: false,
     readOnly: false,
@@ -1179,6 +1258,8 @@ export function createFixtureBridge(
     }
     return transcripts ? { ...source, transcripts } : source;
   };
+  // Last, over what the scene and its access set: this Mac's engine, as its owner.
+  if (options.wifi) state = onThisMac(state, options.wifi);
   let snapshot = pageState(state);
   let holdSnapshots = false;
   let snapshotPending = false;
@@ -1205,6 +1286,16 @@ export function createFixtureBridge(
   };
   const computer =
     computerParams.mode !== null ? computerFixture(computerParams, now, () => state, set) : null;
+  // This Mac's state (`&thismac=`) in any scene, first-run setup's too: the computer fixture
+  // writes it itself where it runs.
+  if (computer === null && computerParams.thisMac)
+    state = {
+      ...state,
+      computer: {
+        ...(state.computer ?? initialComputerState),
+        thisMac: { status: computerParams.thisMac, bot: null },
+      },
+    };
   // A scene's later steps are timed from when the interface first listens, after it has drawn
   // the first state: timed from here, a slow machine could draw its first frame after them,
   // and never show the state the scene starts from.
@@ -1248,8 +1339,11 @@ export function createFixtureBridge(
   const approval = (key: string, id: string): ApprovalCard | undefined =>
     state.transcripts[key]?.approvals.find((each) => each.id === id);
 
-  // Files are named and counted, never kept.
-  const files = new Map<string, { fileName: string; mimeType: string; sizeBytes: number }>();
+  const files = new Map<
+    string,
+    { fileName: string; mimeType: string; sizeBytes: number; bytes?: Uint8Array }
+  >();
+  let nextFileId = 0;
   // The rail's task actions, answered as the engine would.
   const railRefused = new Set<string>();
   // Rail commands whose answers wait for the test to let them go (`holdRail`, `releaseRail`).
@@ -1261,13 +1355,6 @@ export function createFixtureBridge(
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
-  const voice = voiceCommands(
-    options.voice ?? { voice: null, save: null },
-    () => state.connection.canWrite,
-    () => gatewayStamp(state.connection),
-    now,
-  );
-  const guides = guidesCommands(options.guides ?? null, () => gatewayStamp(state.connection));
   const routineCommand = routineCommands(now, routineParams);
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
@@ -1285,17 +1372,10 @@ export function createFixtureBridge(
       sent.push(command);
       return checkIn;
     }
-    if (command.type === "readBotVoice" || command.type === "setBotVoice") {
-      sent.push(command);
-      return voice(command);
-    }
-    if (command.type === "readBotGuides") {
-      sent.push(command);
-      return guides();
-    }
     // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
     if (command.type === "readBotJob") {
       sent.push(command);
+      if (jobReads++ < accountParams.jobfail) throw new Error("The bot's job couldn't be read.");
       return {
         job:
           jobs[command.botId] ??
@@ -1337,6 +1417,64 @@ export function createFixtureBridge(
       });
       return;
     }
+    // A bot made on the plan (#1657): only while the check finds the plan, made as New bot makes
+    // one, then moved as any bot, as the desktop host does.
+    if (command.type === "createClaudeCodeBot") {
+      sent.push(command);
+      const found = claudeCode({ type: "checkClaudeCode" }, state) as ClaudeCodeCheck;
+      // Where the host can't check (F-681), nothing is checked first.
+      if (found.status !== "plan" && found.status !== "elsewhere")
+        throw new Error(
+          "Claude Code on this Mac isn't signed in to a Claude plan now, so no bot was made. Check again.",
+        );
+      const made = (await apply(
+        {
+          type: "createBot",
+          name: command.name,
+          avatar: command.avatar,
+          account: null,
+          provider: "anthropic",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          ...(command.job === undefined ? {} : { job: command.job }),
+          stamp: command.stamp,
+        },
+        view,
+      )) as Pick<ClaudeCodeMade, "botId" | "missing">;
+      // The engine's record of the creation says it was made on the plan, as the host's does.
+      const creation = state.accounts.creation;
+      if (creation?.botId === made.botId)
+        set({ ...state, accounts: { ...state.accounts, creation: { ...creation, onPlan: true } } });
+      if (made.missing.length > 0) return { ...made, move: null, notMoved: null };
+      const move = claudeCode(
+        {
+          type: "useClaudeCode",
+          botId: made.botId,
+          stamp: gatewayStamp(state.connection),
+          shown: command.shown,
+        },
+        state,
+      ) as ClaudeCodeMove;
+      return { ...made, move, notMoved: null } satisfies ClaudeCodeMade;
+    }
+    // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
+    let claude: unknown;
+    if (command.type === "checkClaudeCode" && claudeLate) {
+      claudeHeld++;
+      await claudeLate;
+      claudeHeld--;
+    }
+    try {
+      claude = claudeCode(command, state);
+    } catch (error) {
+      // Refused, as the host refuses: still a command the page sent.
+      sent.push(command);
+      throw error;
+    }
+    if (claude !== undefined) {
+      sent.push(command);
+      return claude;
+    }
     // New bot's first message: sent as any message is, on the gateway New bot was read on.
     if (command.type === "sendSetupMessage") {
       sent.push(command);
@@ -1345,6 +1483,7 @@ export function createFixtureBridge(
         !sameStamp(command.stamp, gatewayStamp(state.connection))
       )
         throw new Error("This change was made for another gateway, so nothing was sent.");
+      if (accountParams.firstmsg === "waits") return new Promise<never>(() => {});
       return apply({
         type: "sendMessage",
         key: command.key,
@@ -1462,8 +1601,11 @@ export function createFixtureBridge(
     const live = liveCommand(command, () => state, setAnswer, files, deferred);
     sent.push(command);
     if (live) return live;
+    // What there is to bring over: no homes, as an engine with no OpenClaw or Hermes answers. A
+    // scene with some answers it itself.
+    if (command.type === "importHomes") return [];
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
-    if (command.type === "readChatPicture") return pictureAnswer();
+    if (command.type === "readChatPicture") return pictureAnswer(command.artifactId);
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
@@ -1526,10 +1668,26 @@ export function createFixtureBridge(
           return e.release(v, command.answer ? { answer: command.answer } : {});
         case "computerCheck":
           return e.check(v);
-        case "computerDismiss":
-          return e.dismiss(v);
         case "computerStopTask":
           return e.stopTask(v);
+      }
+    }
+    if (computer && command.type.startsWith("desktop")) {
+      const e = computer.engine;
+      const v = FIXTURE_VIEWER;
+      switch (command.type) {
+        case "desktopRetry":
+          return e.desktopRetry(v);
+        case "desktopSetUp":
+          return e.desktopSetUp(v);
+        case "desktopSignIn":
+          return e.desktopSignIn(v, { username: command.username, password: command.password });
+        case "desktopControl":
+          return e.desktopControl(v, command.control);
+        case "desktopRead":
+          return e.desktopRead(v, command.n);
+        case "desktopWrite":
+          return e.desktopWrite(v, command.n, command.data);
       }
     }
     if (command.type === "readMachine") {
@@ -1544,46 +1702,6 @@ export function createFixtureBridge(
       command.type === "setupConnect"
     )
       target += 1;
-    if (
-      setupCommand(
-        command,
-        () => state,
-        set,
-        () => {
-          const at = Date.now();
-          if (command.type !== "setupInstall") return loaded(at);
-          // As a fresh install answers once its bots are read: only `main`, full control, and
-          // no account saved yet (onboarding skipped sign-in), the accounts read on this hello.
-          // On the fixture's target as it is now, so the account read's stamp matches it.
-          const installed = withConnection(scene("first-bot", at).initial, {
-            target,
-            scopes: [...FULL_SCOPES],
-            requestedScopes: [...FULL_SCOPES],
-            canWrite: true,
-            canAnswer: true,
-            canApprove: true,
-            canAdmin: true,
-            fullPairing: true,
-            serverVersion: INSTALL_OPENCLAW_VERSION,
-          });
-          return {
-            ...installed,
-            accounts: {
-              ...fixtureAccounts(at, { ...accountParams, accounts: "none" }),
-              modelsStatus: "ready",
-              readOn: {
-                ...gatewayStamp(installed.connection),
-                connectedAt: installed.connection.connectedAt,
-              },
-            },
-          };
-        },
-        (ms, run) => deferred(run, ms),
-        setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
-        options.code === "refused" ? "refused" : "connected",
-      )
-    )
-      return;
     switch (command.type) {
       case "connect":
       case "connectDevGateway":
@@ -1601,6 +1719,123 @@ export function createFixtureBridge(
         return;
       case "suspend":
         set(withConnection(state, { status: "disconnected", retryAt: null, error: null }));
+        return;
+      // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
+      // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      case "helpReadAgain":
+      case "helpCheck":
+      case "helpRepair": {
+        if (command.type === "helpReadAgain") {
+          if (!state.help) return;
+          // As core's Read again does: the accounts are read again first, then the checks.
+          await apply({ type: "refreshAccounts" }, view);
+          if (!state.help) return;
+        }
+        const origin = state.help?.origin ?? {
+          gatewayId: state.connection.gatewayId,
+          target: state.connection.target,
+        };
+        const read: HelpRead =
+          state.connection.status === "connected"
+            ? { kind: "answered", gatewayId: state.connection.gatewayId }
+            : { kind: "not-sent" };
+        // This computer as a made-up last look found it: stopped while the gateway is down and
+        // nothing announced a restart, running otherwise. A setup scene's own state wins.
+        const stopped =
+          state.connection.status !== "connected" && state.connection.restart === null;
+        const setup: SetupState = state.setup ?? {
+          ...initialSetupState,
+          look: {
+            outcome: stopped ? "stopped" : "running",
+            reason: null,
+            version: "2026.10.6",
+            profile: "clawtrate",
+            listens: "loopback",
+            service: stopped ? "launchagent-stopped" : "launchagent",
+            port: 18789,
+            authMode: null,
+            access: "paired",
+            others: [],
+          },
+        };
+        // The bot's failure it was opened from, read from this fixture's made-up state as the
+        // client reads its own (`ClawtrateClient.botFacts`).
+        const subject =
+          state.help?.subject ?? (command.type === "helpCheck" ? (command.subject ?? null) : null);
+        const run = subject?.run
+          ? state.transcripts[subject.run.key]?.runs.find((each) => each.id === subject.run!.runId)
+          : undefined;
+        const routine = subject?.routine
+          ? state.routines.routines.find((each) => each.id === subject.routine)
+          : undefined;
+        const bot: BotFacts | undefined =
+          subject && !subject.desktop
+            ? {
+                botId: subject.botId,
+                accounts: state.accounts,
+                attempt:
+                  subject.run && run
+                    ? {
+                        state:
+                          run.state === "completed" ||
+                          run.state === "failed" ||
+                          run.state === "stopped"
+                            ? run.state
+                            : "running",
+                        beforeReply: run.error?.beforeReply === true,
+                        cause:
+                          run.state === "failed"
+                            ? (notRunCause(run.error?.message)?.kind ?? null)
+                            : null,
+                        reason: run.error?.reason ?? null,
+                        timedOut: Boolean(run.ending?.timeoutPhase),
+                        words: run.state === "failed" ? (run.error?.message ?? null) : null,
+                      }
+                    : null,
+                ...(subject.routine
+                  ? {
+                      routine: routine
+                        ? { status: routine.lastStatus, error: routine.lastError }
+                        : null,
+                    }
+                  : {}),
+              }
+            : undefined;
+        const attempts = name === "help-attempts" ? helpAttempts(now) : [];
+        // Opened from a refused attempt at a screen (#1780): a made-up gateway with no machine
+        // that offers screen control and no desktop of its own.
+        const input = {
+          connection: state.connection,
+          origin,
+          read,
+          setup,
+          lastConnectFailure: attempts[0]?.kind ?? null,
+          ...(bot ? { bot } : {}),
+          ...(subject?.desktop
+            ? {
+                desktop: {
+                  nodes: { connected: 0, away: 0 },
+                  own: { configured: false, available: false, error: null },
+                },
+              }
+            : {}),
+        };
+        set({
+          ...state,
+          help: {
+            status: "ready",
+            origin,
+            checks: helpChecks(input),
+            repair: command.type === "helpRepair" ? repairOutcome(input) : null,
+            checkedAt: Date.now(),
+            subject,
+            attempts,
+          },
+        });
+        return;
+      }
+      case "helpClose":
+        set({ ...state, help: null });
         return;
       case "retry": {
         const { status } = state.connection;
@@ -1643,12 +1878,28 @@ export function createFixtureBridge(
         // The gateway's answer to the attempt is a delayed answer a test can hold.
         if (name === "offline-down") {
           await new Promise<void>((resolve) => deferred(resolve, 300));
-          set(withConnection(state, { retryAt: Date.now() + 4000, error: UNREACHABLE }));
+          set(
+            withConnection(state, {
+              status: "reconnecting",
+              retryAt: Date.now() + 4000,
+              error: UNREACHABLE,
+            }),
+          );
           return;
         }
         await new Promise<void>((resolve) => deferred(resolve, 300));
         set(catchingUp(state));
         setTimeout(() => set(caughtUp(state)), 700);
+        return;
+      }
+      case "loadEarlier": {
+        // The page before what is shown (#1670): a scene that has one shows it after a moment,
+        // which a test can hold.
+        sent.push({ ...command });
+        const loaded = earlierLoaded(name, state, now);
+        if (!loaded) return;
+        await new Promise<void>((resolve) => deferred(resolve, 300));
+        set(loaded);
         return;
       }
       case "reloadSession":
@@ -2028,6 +2279,26 @@ export function createFixtureBridge(
       sent.push({ ...command });
       return taskModel;
     }
+    const wifi = options.wifi
+      ? phoneWifiAnswer(
+          command,
+          options.wifi,
+          () => state,
+          set,
+          (ms, run) => deferred(run, ms),
+        )
+      : undefined;
+    if (wifi) {
+      sent.push({ ...command });
+      return (await wifi.value) as BridgeResultFor<C>;
+    }
+    const other = options.other
+      ? otherComputerAnswer(command, options.other, () => state, set)
+      : undefined;
+    if (other) {
+      sent.push({ ...command });
+      return other.value as BridgeResultFor<C>;
+    }
     switch (command.type) {
       case "makePhoneCode": {
         sent.push({ ...command });
@@ -2106,26 +2377,6 @@ export function createFixtureBridge(
               : { kind: "read", use: { used: false } };
         return read as unknown as BridgeResultFor<C>;
       }
-      case "setupReadCode": {
-        // Recorded without its text: what was pasted is kept nowhere.
-        sent.push({ type: "setupReadCode", text: "" });
-        const kind = options.code;
-        const read: SetupCodeRead =
-          kind === "cleartext" ||
-          kind === "unsafe-address" ||
-          kind === "expired" ||
-          kind === "invalid" ||
-          kind === "full-access"
-            ? { kind }
-            : {
-                kind: "ready",
-                // `port`: a code whose address has a port other than 443.
-                host: kind === "port" ? "gateway.example:8443" : "gateway.example",
-                expiresAtMs: Date.now() + 600_000,
-                readId: "fixture-read",
-              };
-        return read as BridgeResultFor<C>;
-      }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
@@ -2181,6 +2432,31 @@ export function createFixtureBridge(
         const removal: PhoneCodeRemoval = { kind: "removed" };
         return removal as unknown as BridgeResultFor<C>;
       }
+      // Paired devices: one phone, connected. A scene with its own list answers these itself.
+      case "pairedDevices": {
+        sent.push({ ...command });
+        const now = Date.now();
+        const read: PairedDevicesRead = {
+          kind: "listed",
+          stamp: { gatewayId: "fixture-engine", target: 0, hello: 1, list: 1 },
+          devices: [
+            {
+              id: "device-iphone",
+              name: "iPhone",
+              createdAt: now - 3 * 86_400_000,
+              lastSeenAt: now,
+              connected: true,
+            },
+          ],
+          self: null,
+        };
+        return read as unknown as BridgeResultFor<C>;
+      }
+      case "pairedDeviceRename":
+      case "pairedDeviceRemove": {
+        sent.push({ ...command });
+        return { kind: "done" } as unknown as BridgeResultFor<C>;
+      }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).
         return (await apply(command)) as BridgeResultFor<C>;
@@ -2189,23 +2465,27 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: options.phone
-      ? {
-          ...FIXTURE_INFO,
-          kind: "desktop",
-          setup: { look: true, pair: true, platform: "darwin", phone: true },
-        }
-      : setupName
-        ? setupInfo(FIXTURE_INFO, setupName)
-        : name === "access-pinned"
-          ? { ...FIXTURE_INFO, readOnly: true }
-          : name === "connect-full" ||
-              name === "pairing-full" ||
-              name === "access-narrowed" ||
-              name === "access-offer" ||
-              options.fullPairing
-            ? { ...FIXTURE_INFO, fullControl: true }
-            : FIXTURE_INFO,
+    info: options.engine
+      ? { ...FIXTURE_INFO, kind: "desktop", engine: true }
+      : options.other || options.wifi
+        ? { ...FIXTURE_INFO, kind: "desktop" }
+        : options.phone
+          ? {
+              ...FIXTURE_INFO,
+              kind: "desktop",
+              setup: { look: true, pair: true, platform: "darwin", phone: true },
+            }
+          : name === "access-pinned"
+            ? { ...FIXTURE_INFO, readOnly: true }
+            : name === "connect-full" ||
+                name === "pairing-full" ||
+                name === "access-narrowed" ||
+                name === "access-offer" ||
+                name === "access-plain" ||
+                name === "access-plain-tailscale" ||
+                options.fullPairing
+              ? { ...FIXTURE_INFO, fullControl: true }
+              : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
@@ -2238,15 +2518,24 @@ export function createFixtureBridge(
     openedPictures,
     attach: async (file) => {
       const info = {
-        id: `file-${files.size + 1}`,
+        id: `file-${++nextFileId}`,
         fileName: file.name,
         mimeType: file.type,
         sizeBytes: file.data.byteLength,
       };
-      files.set(info.id, info);
+      files.set(info.id, { ...info, bytes: new Uint8Array(file.data.slice(0)) });
       return info;
     },
     setState: (change) => set(change(state)),
+    answerClaudeCheck: () => answerClaudeCheck(),
+    holdClaudeChecks,
+    claudeChecksHeld: () => claudeHeld,
+    endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
+    claudeSignIns: () => claudeCode.signIns(),
+    endClaudeSetUp: (ended) => claudeCode.endSetUp(ended),
+    failClaudeSetUpRead: () => claudeCode.failSetUpRead(),
+    setClaudeElsewhere: (on) => claudeCode.setElsewhere(on),
+    claudeSetUps: () => claudeCode.setUps(),
     sent,
     reads,
     holds: (key) => holds.get(key)?.size ?? 0,

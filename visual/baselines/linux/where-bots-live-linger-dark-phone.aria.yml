@@ -1,0 +1,31 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use homelab to work with them.
+  - button "Connect"
+  - status
+- dialog "Where your bots live":
+  - heading "Where your bots live" [level=2]
+  - text: homelab
+  - paragraph: homelab is ready
+  - paragraph: "Your bots there stop when you sign out of homelab, and homelab didn't let Clawtrate change that. To keep them running, run this once on homelab:"
+  - code: sudo loginctl enable-linger sam
+  - button "Copy"
+  - heading "What your bots run on" [level=3]
+  - text: On homelab
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Not signed in
+      - button "Sign in"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Your ChatGPT plan. Not on homelab.
+      - button "Set up"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status

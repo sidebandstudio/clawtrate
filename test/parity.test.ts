@@ -17,7 +17,7 @@ import {
 } from "./parity.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-// Five listings in parallel (Vitest once at the root, the Simulator suite, and three Playwright
+// Six listings in parallel (Vitest once at the root, the Simulator suite, and four Playwright
 // configs). Collecting all ~250 Vitest files takes ~10 s idle and ~97 s at load ~110, so give
 // it room for heavier queues without racing a real assertion failure.
 const LISTING = 240_000;
@@ -30,6 +30,7 @@ describe("the parity table", () => {
       expect(rows.length).toBeGreaterThan(400);
       const configs = [
         "playwright.config.ts",
+        "playwright.engine.config.ts",
         "playwright.visual.config.ts",
         "playwright.updates.config.ts",
       ];
@@ -53,7 +54,16 @@ describe("the parity table", () => {
       expect(ios.length).toBeGreaterThan(5);
       expect(parityProblems(rows, new Set(checkIds(desktop)), new Set(checkIds(ios)))).toEqual([]);
       // No file that names a row skips any of its checks. The guard's own tests are exempt.
-      const files = ["e2e", "e2e-updates", "visual", "test", "packages", "apps", "tools"]
+      const files = [
+        "e2e",
+        "e2e-engine",
+        "e2e-updates",
+        "visual",
+        "test",
+        "packages",
+        "apps",
+        "tools",
+      ]
         .flatMap((dir) => testFiles(join(ROOT, dir)))
         .map((path) => relative(ROOT, path))
         .filter((path) => !path.startsWith("test/parity"));
@@ -103,11 +113,18 @@ describe("the parity table", () => {
         "|---|---|---|---|---|---|---|",
         "| F-001 | Onboarding (§1) | both | a | b | c | desktop done |",
         "| F-012 | Sidebar (§2) | desktop | a | b | c | todo |",
+        "| F-013 | Sidebar (§2) | desktop | a \\| b | retired: removed in #2; x | c \\| d | retired |",
       ].join("\n"),
     );
     expect(rows).toEqual([
-      { id: "F-001", platform: "both", status: "desktop done" },
-      { id: "F-012", platform: "desktop", status: "todo" },
+      { id: "F-001", platform: "both", status: "desktop done", target: "b" },
+      { id: "F-012", platform: "desktop", status: "todo", target: "b" },
+      {
+        id: "F-013",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #2; x",
+      },
     ]);
   });
 
@@ -120,6 +137,25 @@ describe("the parity table", () => {
       ["shows F-099 in the middle"],
     ];
     expect(checkIds(checks)).toEqual(["F-013", "F-015", "F-002", "F-003", "F-020", "F-471"]);
+  });
+
+  it('reads the ids right after a leading "on the engine: ", and after no other words', () => {
+    const checks: CheckPath[] = [
+      ["on the engine: F-665 F-622: notices in view"],
+      ["on the engine: F-058, F-095: replies"],
+      ["on iPhone: F-001: a run"],
+      ["On the engine: F-002: case"],
+      ["on the engine F-003: no colon"],
+      ["x on the engine: F-004: not leading"],
+    ];
+    expect(checkIds(checks)).toEqual(["F-665", "F-622", "F-058", "F-095"]);
+    const engine = 'test("on the engine: F-005: a run", () => {\n  test.skip(true);\n});';
+    expect(skipProblems("ios.test.ts", engine)).toEqual([
+      "ios.test.ts:2: test.skip in a file whose checks name parity rows",
+    ]);
+    expect(
+      skipProblems("x.test.ts", 'test("on iPhone: F-006: a run", () => { test.skip(true); });'),
+    ).toEqual([]);
   });
 
   it("reads Vitest's and Playwright's listings, and leaves out what Playwright will skip", () => {
@@ -214,6 +250,120 @@ describe("the parity table", () => {
         isIosCheck,
       ),
     ).toEqual([["F-001: a"]]);
+  });
+
+  it("keeps a retired row only with its removal, what went away, and a live successor or a dated decision", () => {
+    const rows = [
+      { id: "F-001", platform: "both", status: "done", target: "same" },
+      { id: "F-002", platform: "desktop", status: "done", target: "same" },
+      { id: "F-003", platform: "both", status: "desktop done", target: "same" },
+      { id: "F-004", platform: "both", status: "todo", target: "same" },
+      { id: "F-005", platform: "iOS", status: "done", target: "same" },
+      // Well formed: a successor on both platforms, one on the desktop, and a decision.
+      {
+        id: "F-010",
+        platform: "both",
+        status: "retired",
+        target: "retired: removed in #10; the old chooser; successor F-001",
+      },
+      {
+        id: "F-011",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; the address form; successor F-002",
+      },
+      {
+        id: "F-012",
+        platform: "iOS",
+        status: "retired",
+        target:
+          "retired: removed in #10; the event line; no successor, decided by lead on 2026-12-13",
+      },
+      // Each of these breaks the rule once.
+      { id: "F-020", platform: "desktop", status: "retired", target: "same" },
+      {
+        id: "F-021",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; itself; successor F-021",
+      },
+      {
+        id: "F-022",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; a chain; successor F-010",
+      },
+      {
+        id: "F-023",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; no check; successor F-004",
+      },
+      {
+        id: "F-024",
+        platform: "both",
+        status: "retired",
+        target: "retired: removed in #10; half done; successor F-003",
+      },
+      {
+        id: "F-025",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; iOS only; successor F-005",
+      },
+      {
+        id: "F-026",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10;  ; successor F-002",
+      },
+      {
+        id: "F-027",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; no date; no successor, decided by lead on 2026-13-40",
+      },
+      {
+        id: "F-028",
+        platform: "desktop",
+        status: "retired",
+        target:
+          "retired: removed in #10; an unknown role; no successor, decided by the team on 2026-12-13",
+      },
+      {
+        id: "F-029",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; a gap; successor F-099",
+      },
+      {
+        id: "F-030",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #0; zero; successor F-002",
+      },
+      {
+        id: "F-031",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; UI; successor F-002",
+      },
+    ];
+    const desktop = new Set(["F-001", "F-002", "F-003"]);
+    const ios = new Set(["F-001", "F-005"]);
+    expect(parityProblems(rows, desktop, ios)).toEqual([
+      'F-020: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"',
+      "F-021: retired, but names itself as its successor",
+      "F-022: retired, but its successor F-010 is retired too",
+      "F-023: retired, but its successor F-004 has no check (todo)",
+      "F-024: retired, but its successor F-003 has no iOS check",
+      "F-025: retired, but its successor F-005 has no desktop check",
+      "F-026: retired, but says nothing of what went away",
+      'F-027: retired, but "2026-13-40" is not a real date',
+      'F-028: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"',
+      "F-029: retired, but its successor F-099 is not a row",
+      'F-030: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"',
+    ]);
   });
 
   it("fails a done row without a check, a check for no row, and an unknown status", () => {

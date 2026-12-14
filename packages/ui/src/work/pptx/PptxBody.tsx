@@ -31,6 +31,7 @@ import type { Deck, Para, Shape, Slide } from "./pptx.ts";
 import {
   drawn,
   stripAfter,
+  THUMB_GAP,
   THUMB_WIDTH,
   thumbKey,
   thumbStep,
@@ -321,21 +322,39 @@ export function DeckStrip({
     setView((now) => (now.start === next.start && now.size === next.size ? now : next));
   };
   useLayoutEffect(measure);
-  const window = thumbWindow(view.start, view.size, step, shown);
+  const window = thumbWindow(view.start, view.size, step, shown, current);
   const buttonOf = (index: number) =>
     scrollRef.current?.querySelector<HTMLButtonElement>(`[data-thumb="${index}"]`) ?? null;
-  // The slide you are on stays in the strip's view, which scrolls by itself alone.
+  // The slide you are on stays in the strip's view, which scrolls by itself alone: by where its
+  // thumbnail is drawn, with a gap's room either side for its ring, in whole pixels so none of it
+  // is cut off.
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
-    if (!scroll) return;
-    const at = current * step;
-    const [start, size] = across
-      ? [scroll.scrollLeft, scroll.clientWidth]
-      : [scroll.scrollTop, scroll.clientHeight];
-    const to = at < start ? at : at + step > start + size ? at + step - size : null;
-    if (to === null) return;
-    if (across) scroll.scrollLeft = to;
-    else scroll.scrollTop = to;
+    const button = scroll?.querySelector<HTMLButtonElement>(`[data-thumb="${current}"]`);
+    if (!scroll || !button) return;
+    const view = scroll.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    // The thumbnail's two edges along the strip, from the start of what the strip shows.
+    const [from, to, size] = across
+      ? [
+          box.left - view.left - scroll.clientLeft,
+          box.right - view.left - scroll.clientLeft,
+          scroll.clientWidth,
+        ]
+      : [
+          box.top - view.top - scroll.clientTop,
+          box.bottom - view.top - scroll.clientTop,
+          scroll.clientHeight,
+        ];
+    const by =
+      from < THUMB_GAP
+        ? Math.floor(from - THUMB_GAP)
+        : to > size - THUMB_GAP
+          ? Math.ceil(to - size + THUMB_GAP)
+          : 0;
+    if (by === 0) return;
+    if (across) scroll.scrollLeft += by;
+    else scroll.scrollTop += by;
   }, [current, step, across]);
   useEffect(() => {
     if (focus === null) return;

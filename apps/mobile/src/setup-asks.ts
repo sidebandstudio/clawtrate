@@ -1,9 +1,20 @@
-import { botMainConversation, sameStamp, type ClawtrateState, type Task } from "@clawtrate/core";
+import {
+  botMainConversation,
+  randomId,
+  sameStamp,
+  unansweredSend,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
 import type { SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { botListStamp } from "../../../packages/ui/src/stamp.ts";
 import type { Runtime } from "./runtime.ts";
 
-type Pending = SetupAsk & {
+export type PhoneAsk = SetupAsk & { firstMessage?: true };
+
+type Pending = PhoneAsk & {
+  /** Every press sends under it, so a repeat of one that went is that message (`sendSetupMessage`). */
+  id: string;
   key: string | null;
   sessionId: string | null;
   messageId: string | null;
@@ -44,7 +55,7 @@ export function createSetupAsks(
 ) {
   const pending = new Map<string, Pending>();
   return {
-    created(botId: string, ask?: SetupAsk) {
+    created(botId: string, ask?: PhoneAsk) {
       const state = read();
       if (ask && (ask.botId !== botId || !sameStamp(ask.stamp, state.connection))) return;
       if (!ask || botListed(state, botId) === false) {
@@ -52,7 +63,13 @@ export function createSetupAsks(
         return;
       }
       // The gateway may list the main conversation after Create returns.
-      pending.set(ask.botId, { ...ask, key: null, sessionId: null, messageId: null });
+      pending.set(ask.botId, {
+        ...ask,
+        id: ask.id ?? randomId(),
+        key: null,
+        sessionId: null,
+        messageId: null,
+      });
       changed();
     },
     reconcile() {
@@ -84,6 +101,9 @@ export function createSetupAsks(
       const id = ask.messageId;
       return {
         state: ask.state,
+        ...(ask.firstMessage ? { firstMessage: ask.text } : {}),
+        // On the engine, a made bot's whole job, shown before the ask is pressed.
+        ...(ask.job !== undefined ? { job: ask.job } : {}),
         ask: async () => {
           const now = read();
           if (pending.get(task.botId) !== ask || !available(ask, now, key, sessionId) || !ask.stamp)
@@ -92,6 +112,7 @@ export function createSetupAsks(
           pending.set(task.botId, sending);
           changed();
           let messageId = id;
+          let unanswered = false;
           try {
             if (id) await send({ type: "retryMessage", key, messageId: id });
             else {
@@ -100,16 +121,20 @@ export function createSetupAsks(
                 key,
                 text: ask.text,
                 stamp: ask.stamp,
+                id: ask.id,
               });
               messageId = receipt.messageId;
             }
-          } catch {
-            // A bridge refusal leaves the same ask available for a press.
+          } catch (error) {
+            // A refusal leaves the same ask available for a press. One that went and whose answer
+            // was lost is in the chat or on its way there, as the composer's: never offered again.
+            unanswered = unansweredSend(error);
           } finally {
             if (pending.get(task.botId) === sending) {
               // Only a queued message belongs to the conversation where it was sent.
               const bound = messageId !== null ? sending : ask;
-              pending.set(task.botId, { ...bound, state: "unasked", messageId });
+              if (unanswered) pending.delete(task.botId);
+              else pending.set(task.botId, { ...bound, state: "unasked", messageId });
               changed();
             }
           }

@@ -15,7 +15,8 @@ import {
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
-import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { NotAvailable } from "@clawtrate/engine-client";
+import { deferred } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import {
   back,
@@ -25,6 +26,7 @@ import {
   type Route,
   type RoutinesRoute,
 } from "../src/navigation.ts";
+import { Name } from "../src/components/ui.tsx";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor, TOUCH } from "../src/theme/index.ts";
@@ -36,14 +38,21 @@ vi.mock("react-native", async () => ({
   View: "View",
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
+    announceForAccessibilityWithOptions: vi.fn(),
     isReduceMotionEnabled: async () => true,
   },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+  Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
+  Modal: "Modal",
   Text: "Text",
+  TextInput: "TextInput",
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   Switch: "Switch",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -55,6 +64,7 @@ vi.mock("../src/runtime.ts", () => ({
     client: { store: { get: () => latest } },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
+    ...(onEngine && { engine: true }),
   }),
 }));
 
@@ -107,6 +117,7 @@ function fixture(admin = false): ClawtrateState {
 }
 
 let latest: ClawtrateState;
+let onEngine = false;
 let view: ReactTestRenderer | undefined;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
 const onTask = vi.fn();
@@ -116,6 +127,7 @@ afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
   send.mockReset();
+  onEngine = false;
   onTask.mockReset();
   onRoutine.mockReset();
 });
@@ -167,6 +179,141 @@ const labels = (text: string) =>
   );
 const EMPTY = { runs: [], nextOffset: null };
 
+it("F-351: Run once now sends one stamped start and waits for the gateway's run on a paused routine", async () => {
+  const state = fixture(true);
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(state, paused.id);
+  const button = labels("Run once now")[0]!;
+  await act(async () => {
+    button.props.onPress({ nativeEvent: {} });
+    button.props.onPress({ nativeEvent: {} });
+  });
+  expect(send.mock.calls.filter(([c]) => c.type !== "readRoutineRuns")).toEqual([
+    [
+      {
+        type: "runRoutineNow",
+        id: paused.id,
+        listedOn: 3,
+        stamp: { gatewayId: "notes-gateway", target: 5 },
+      },
+    ],
+  ]);
+  expect(labels("Starting…")[0]?.props.accessibilityState).toMatchObject({ busy: true });
+  expect(tree()).not.toContain("Running once.");
+  await act(async () => pending.resolve({ status: "started", runId: "manual:notes:1:1" }));
+  expect(tree()).toContain("Queued");
+  expect(tree()).not.toContain("Running…");
+  const showRun = (runningAt: number | null, lastRunAt: number | null) =>
+    render(
+      {
+        ...state,
+        routines: { ...state.routines, routines: [{ ...paused, runningAt, lastRunAt }] },
+      },
+      paused.id,
+    );
+  await showRun(NOW, null);
+  expect(tree()).toContain("Running once. It stays paused.");
+  expect(tree()).not.toContain("Queued");
+  expect(switchNode().props.value).toBe(false);
+  send.mockResolvedValueOnce({ status: "already-running" });
+  await press(labels("Run once now")[0]!);
+  expect(tree()).toContain("It's already running.");
+  await showRun(null, NOW);
+  expect(tree()).not.toContain("Running once.");
+  expect(tree()).not.toContain("Queued");
+  expect(switchNode().props.value).toBe(false);
+});
+
+it("F-351: a queue reply arriving after a fast run leaves the confirmed result visible", async () => {
+  const state = fixture(true);
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(state);
+  await press(labels("Run now")[0]!);
+  send.mockResolvedValue({ runs: [run(NOW)], nextOffset: null });
+  await render({
+    ...state,
+    routines: { ...state.routines, routines: [{ ...active, lastRunAt: NOW, lastStatus: "ok" }] },
+  });
+  await act(async () => pending.resolve({ status: "started", runId: null }));
+  expect(tree()).toContain("Succeeded");
+  expect(tree()).not.toContain("Queued");
+  expect(labels("Run now")).toHaveLength(1);
+});
+
+it("F-351: Run now offers another try after a refusal and keeps an unconfirmed start distinct", async () => {
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  for (const [result, note] of [
+    [{ status: "refused", error: secret }, `Couldn't start a run: ${REDACTED}`],
+    [{ status: "not-sent", reason: "admin" }, "Couldn't start a run: nothing was sent."],
+    [{ status: "unknown", error: secret }, `Not confirmed. ${REDACTED}`],
+  ] as const) {
+    send.mockResolvedValueOnce(result);
+    await press(labels("Run now")[0]!);
+    expect(tree()).toContain(note);
+    expect(tree()).not.toContain(secret);
+    expect(tree()).not.toContain("Running…");
+  }
+  const pending = deferred<unknown>();
+  send.mockReturnValueOnce(pending.promise);
+  await press(labels("Run now")[0]!);
+  await render({ ...state, connection: { ...state.connection, status: "disconnected" } });
+  await act(async () => pending.reject(new Error("Reply lost.")));
+  expect(tree()).toContain("Not confirmed. Reply lost.");
+  expect(labels("Run now")).toHaveLength(0);
+});
+
+it("F-351: a read-only, stale or moved routine cannot start and a late answer stays on its own connection", async () => {
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  await render(fixture(false));
+  expect(labels("Run now")).toHaveLength(0);
+  expect(tree()).toContain("Run history");
+  await render(state);
+  const start = labels("Run now")[0]!.props.onPress;
+  send.mockClear();
+  for (const patch of [
+    { canAdmin: false },
+    { gatewayId: "other" },
+    { target: 6 },
+    { connectedAt: NOW + 1 },
+    { status: "disconnected" as const },
+  ]) {
+    latest = { ...state, connection: { ...state.connection, ...patch } };
+    await act(async () => start({ nativeEvent: {} }));
+  }
+  for (const patch of [
+    { listedOn: 4 },
+    { routines: [] },
+    { routines: [{ ...active, botId: "other" }] },
+  ]) {
+    latest = { ...state, routines: { ...state.routines, ...patch } };
+    await act(async () => start({ nativeEvent: {} }));
+  }
+  expect(send).not.toHaveBeenCalled();
+  const capped = { ...state.routines, routines: [], omitted: 1, revision: 4 };
+  send.mockResolvedValueOnce({ routines: [active], omitted: 0 });
+  await render({ ...state, routines: capped });
+  latest = { ...state, routines: { ...capped, revision: 5 } };
+  await press(labels("Run now")[0]!);
+  expect(send.mock.calls.some(([c]) => c.type === "runRoutineNow")).toBe(false);
+  await render(state);
+  const pending = deferred<unknown>();
+  send.mockReturnValueOnce(pending.promise);
+  await press(labels("Run now")[0]!);
+  await render({ ...state, connection: { ...state.connection, gatewayId: "other" } });
+  await act(async () => pending.resolve({ status: "refused", error: "From earlier." }));
+  expect(tree()).not.toContain("From earlier.");
+  expect(labels("Run now")).toHaveLength(1);
+});
+
 it("F-252: a read-only bot task list offers Routines at touch size", async () => {
   const onRoutines = vi.fn();
   const state = { ...fixture(), tasksByBot: {} };
@@ -211,7 +358,8 @@ it("F-242: tapping the bot header opens its profile at the largest text size", a
   expect(header.props.accessibilityLabel).toBe("Notes");
   expect(header.props.accessibilityHint).toBe("Opens profile");
   expect(header.props.style({ pressed: false }).minHeight).toBe(TOUCH.taskRow);
-  expect(header.findByType(nativeType("Text")).props.numberOfLines).toBeUndefined();
+  // The name wraps, at its spaces only.
+  expect(header.findByType(Name).props.numberOfLines).toBeUndefined();
   await press(header);
   expect(onProfile).toHaveBeenCalledOnce();
 });
@@ -238,11 +386,17 @@ it("F-252: lists only this bot's routines in schedule order and reads each wrapp
     minHeight: TOUCH.taskRow,
     backgroundColor: DARK["bg-bubble"],
   });
+  // The name wraps at its spaces, each word a line of its own text; the other lines wrap freely.
+  const name = running.findByType(Name);
+  expect(name.props.numberOfLines).toBeUndefined();
+  const words = new Set(name.findAllByType(nativeType("Text")));
   expect(
     running
       .findAllByType(nativeType("Text"))
       .every(
-        (node) => node.props.numberOfLines === undefined && node.props.allowFontScaling !== false,
+        (node) =>
+          (words.has(node) || node.props.numberOfLines === undefined) &&
+          node.props.allowFontScaling !== false,
       ),
   ).toBe(true);
   expect(tree()).not.toMatch(/Animated|LayoutAnimation/);
@@ -280,6 +434,9 @@ it("F-252: shows loading, retries the list's scrubbed error, and names an empty 
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: "refreshRoutines" });
   await render({ ...state, routines }, null);
   expect(tree()).toContain("No routines yet");
+  expect(tree()).toContain(
+    "A routine runs one of your bots on a schedule: a morning summary, a weekly check.",
+  );
 });
 
 it("F-252: reads the bot's own capped list and says how many of its routines are omitted", async () => {
@@ -742,4 +899,129 @@ it("F-252: Active rejects a moved routine and an outdated capped bot read", asyn
   expect(send).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "setRoutineEnabled", id: active.id }),
   );
+});
+
+it("F-252: a long routine name wraps whole at its own size, while the Routines title fits one line", async () => {
+  const name =
+    "Every weekday at 9, read the support inbox and draft replies for anything marked urgent";
+  expect(name.length).toBeLessThanOrEqual(MAX_NAME_CHARS);
+  const state = fixture();
+  state.routines.routines = [{ ...active, name }];
+  send.mockResolvedValue(EMPTY);
+  const title = () =>
+    view!.root.find(
+      (node) =>
+        (node.type === nativeType("Text") || node.type === nativeType("View")) &&
+        node.props.testID === "routines-title",
+    );
+  const size = (node: ReactTestInstance) =>
+    [node.props.style].flat(2).reduce((at, style) => style?.fontSize ?? at, undefined);
+
+  await render(state);
+  // The name is one header that wraps at its spaces, each word at the name's own size.
+  expect(title().props).toMatchObject({ accessibilityRole: "header", accessibilityLabel: name });
+  const words = title().findAllByType(nativeType("Text"));
+  expect(words.map((word) => word.props.children).join(" ")).toBe(name);
+  for (const word of words) {
+    expect(word.props.adjustsFontSizeToFit).toBeUndefined();
+    expect(size(word)).toBe(TOUCH.bodyText);
+  }
+
+  await render(state, null);
+  expect(title().props.children).toBe("Routines");
+  expect(title().props.numberOfLines).toBe(1);
+  expect(title().props.adjustsFontSizeToFit).toBe(true);
+});
+
+it("on the engine, Routines and a routine's run history say in one quiet line they aren't available yet", async () => {
+  onEngine = true;
+  send.mockRejectedValue(new NotAvailable());
+  const never = { ...fixture(), routines: initialRoutinesState };
+  await render(never, null);
+  expect(send).toHaveBeenCalledWith({ type: "refreshRoutines" });
+  expect(tree()).toContain("Routines aren't available yet.");
+  expect(tree()).not.toContain("Loading routines");
+  expect(tree()).not.toContain("Try again");
+  // A read refused the same way, where the page would offer to try again.
+  await act(async () => view?.unmount());
+  view = undefined;
+  await render(fixture(), active.id);
+  expect(tree()).toContain("Run history isn't available yet.");
+  expect(tree()).not.toContain("Couldn't load runs.");
+  expect(tree()).not.toContain("Try again");
+});
+
+it("on the engine, a run that sent its message says it started, in no tone of its own", async () => {
+  onEngine = true;
+  send.mockResolvedValue({ runs: [run(NOW)], nextOffset: null });
+  await render(fixture(), active.id);
+  expect(tree()).toContain("Started");
+  expect(tree()).not.toContain("Succeeded");
+});
+
+const runReads = () =>
+  send.mock.calls.filter(([command]) => command.type === "readRoutineRuns").length;
+/** The fixture with the run's task at `status`. */
+const withTask = (status: "queued" | "running" | "done") => {
+  const state = fixture();
+  state.tasksByBot = { [bot.id]: [{ ...task, status }] } as ClawtrateState["tasksByBot"];
+  return state;
+};
+const runIn = (turn: "running" | "done") => ({
+  runs: [{ ...run(NOW), sessionKey: KEY, turn }],
+  nextOffset: null,
+});
+/** The runs as `runIn("running")`, until a loop's sixth read, which never answers: counted, not timed out. */
+const stillRunning = () =>
+  runReads() > 5 ? new Promise<never>(() => {}) : Promise.resolve(runIn("running"));
+
+it("on the engine, a run's row reads again once its task has finished, showing its last history meanwhile", async () => {
+  onEngine = true;
+  const again = deferred<unknown>();
+  send.mockResolvedValueOnce(runIn("running")).mockReturnValueOnce(again.promise);
+  await render(withTask("running"));
+  await render(withTask("running"));
+  expect(runReads()).toBe(1);
+  expect(tree()).toContain("Running");
+  // The run's turn ends: no new run, the routine reads as before, its task is done.
+  await render(withTask("done"));
+  expect(runReads()).toBe(2);
+  expect(tree()).toContain("Running");
+  expect(tree()).not.toContain("Loading runs");
+  await act(async () => again.resolve(runIn("done")));
+  expect(tree()).toContain("Done");
+  expect(tree()).not.toContain("Running");
+  await render(withTask("done"));
+  expect(runReads()).toBe(2);
+});
+
+it("on the engine, a queued task under a running run reads nothing again", async () => {
+  onEngine = true;
+  send.mockImplementation(stillRunning);
+  await render(withTask("queued"));
+  await render(withTask("queued"));
+  expect(runReads()).toBe(1);
+});
+
+it("on the engine, a run still running after its read again is read no more", async () => {
+  onEngine = true;
+  send.mockImplementation(stillRunning);
+  await render(withTask("done"));
+  for (let each = 0; each < 3; each += 1) await render(withTask("done"));
+  expect(runReads()).toBe(2);
+  expect(tree()).toContain("Running");
+});
+
+it("on a gateway, a run's task that has finished reads nothing again", async () => {
+  send.mockResolvedValue(runIn("running"));
+  await render(withTask("done"));
+  await render(withTask("done"));
+  expect(runReads()).toBe(1);
+});
+
+it("on a gateway, a failed read of the runs keeps its words and Try again", async () => {
+  send.mockRejectedValue(new Error("Read failed."));
+  await render(fixture(), active.id);
+  expect(tree()).toContain("Couldn't load runs. Read failed.");
+  expect(labels("Try again")).not.toHaveLength(0);
 });

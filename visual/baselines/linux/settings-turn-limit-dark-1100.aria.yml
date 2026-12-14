@@ -3,30 +3,29 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Conversation":
+    - paragraph: Clawtrate 0.1.0
+  - region "General":
     - button "Close settings"
-    - heading "Conversation" [level=3]
+    - heading "General" [level=3]
+    - heading "Conversation" [level=4]
+    - text: Show thinking
+    - button "About Show thinking"
+    - text: A bot's reasoning, when its model shares it.
+    - switch "Show thinking"
+    - text: Show commands
+    - button "About Show commands"
+    - text: Each action a bot takes, as its own card.
+    - switch "Show commands"
     - text: Turn time limit
     - button "About Turn time limit"
+    - text: Stops a turn started on this device when it runs this long.
     - spinbutton "Turn time limit minutes": "50"
-    - text: Bot voice
-    - button "About Bot voice"
-    - text: On, as the gateway reads it, by default.
-    - switch "Bot voice" [checked]
-    - term: Prompt hook permitted
-    - definition: "Yes"
-    - link "Where the guide doesn't reach":
-      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/plugins/clawtrate-voice/README.md#where-the-guide-doesnt-reach
-    - group: What the guide asks the bots to do
   - status
 - navigation "Bots":
   - button "Routines"
@@ -62,7 +61,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -125,6 +124,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du

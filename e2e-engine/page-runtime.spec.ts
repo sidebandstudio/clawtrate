@@ -1,0 +1,165 @@
+// Drive the production page shell with the engine's compiled bytes. No app
+// bridge, host APIs, test builds of React or bot program are involved here.
+import { test, expect, type Page } from "@playwright/test";
+import { pageRuntime } from "../packages/engine/pages/build.ts";
+import { compilePage } from "../packages/engine/src/tools/page.ts";
+
+async function mount(page: Page, input: { jsx: string } | { html: string }) {
+  const { frame, worker } = await pageRuntime();
+  const source = await compilePage(input, { botId: "example", botsRoot: "" });
+  await page.goto("data:text/html,<!doctype html><body>");
+  await page.evaluate(
+    ({ frame, worker, source }) => {
+      const child = document.createElement("iframe");
+      child.sandbox = "allow-scripts";
+      child.style.cssText = "border:0;width:100%;height:720px";
+      window.addEventListener("message", (event) => {
+        if (event.source !== child.contentWindow || !event.data?.clawtratePage) return;
+        if (event.data.listening)
+          child.contentWindow!.postMessage(
+            { openPage: true, source, runtime: worker, dark: false },
+            "*",
+          );
+        if (event.data.height) child.style.height = event.data.height + "px";
+        if (event.data.error) document.body.dataset.error = event.data.error;
+      });
+      child.srcdoc = frame;
+      document.body.append(child);
+    },
+    { frame, worker, source },
+  );
+  return page.frameLocator("iframe");
+}
+
+const prototype = `import React, {useState} from "react";
+const bookings = [
+  ["09:00", "Studio tour", "Mira Bell", "Booked"],
+  ["10:30", "Material review", "Jay Lee", "Pending"],
+  ["14:00", "Lighting test", "Mira Bell", "Booked"],
+];
+export default function Agenda(){
+  const [filter,setFilter]=useState<string>("All");
+  const [query,setQuery]=useState("");
+  const [selected,select]=useState<string|null>(null);
+  return <main>
+    <style>{\`
+      main{color:#24382d;background:#f7f6f2;border:1px solid #d7d9d2;border-radius:16px;padding:clamp(16px,4vw,36px)}
+      header,nav,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+      header{justify-content:space-between}
+      h1{font:normal 36px/1.1 Georgia,serif;letter-spacing:-1.4px;margin:0}
+      nav{gap:6px;margin:24px 0 16px}
+      button,input{border:none;border-radius:8px;padding:10px 14px;background:transparent}
+      input{border:1px solid #cdd0ca;min-width:0}
+      button[aria-pressed=true]{background:#234f45;color:white}
+      .row{border-top:1px solid #dcdfd9;width:100%;text-align:left;border-radius:0;padding:18px 0}
+      .row:hover{color:#12705b}
+      .row time{font:14px/1 monospace;color:#62685f}
+      .row span{margin-left:auto;font-size:14px;color:#505c54}
+      aside{border-left:3px solid #9ab0a1;padding:8px 12px}
+    \`}</style>
+    <header><h1>Studio bookings</h1><input aria-label="Find a guest" placeholder="Find a guest" value={query} onChange={e=>setQuery(e.target.value)}/></header>
+    <nav>{["All","Booked","Pending"].map(name=><button key={name} aria-pressed={filter===name} onClick={()=>{setFilter(name);select(null)}}>{name}</button>)}</nav>
+    {bookings.filter(([, ,person,status])=>(filter==="All"||filter===status)&&person.includes(query)).map(([time,title,person])=>
+      <button className="row" key={time} onClick={()=>select(title)}><time>{time}</time><b>{title}</b><span>{person}</span></button>
+    )}
+    {selected&&<aside>{selected} details</aside>}
+  </main>
+}`;
+test("F-065 a React product mock responds to text, detail and filter controls", async ({
+  page,
+}) => {
+  const app = await mount(page, { jsx: prototype });
+  await expect(app.getByRole("heading")).toHaveText("Studio bookings");
+  await expect(app.locator("time")).toHaveCount(3);
+  await app.getByRole("textbox").fill("Mira");
+  await expect(app.locator("time")).toHaveCount(2);
+  await app.getByText("Lighting test").click();
+  await expect(app.locator("aside")).toHaveText("Lighting test details");
+  await app.getByRole("textbox").clear();
+  await app.getByRole("button", { name: "Pending" }).click();
+  await expect(app.locator("time")).toHaveText(["10:30"]);
+  await expect(app.locator("aside")).toHaveCount(0);
+});
+
+test("F-065 the display accepts local canvas and refuses navigation, scripts in the display and network requests", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  await page.route("https://outside.example/**", (route) => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  const app = await mount(page, {
+    html: `<style>body{background:url(https://outside.example/b)}</style>
+    <img src="https://outside.example/i"><a href="https://outside.example/a">Link</a><iframe src="https://outside.example/f"></iframe>
+    <canvas width="30" height="20"></canvas><button onclick="window.bad=true">Paint</button><output></output>
+    <script>
+      const context=document.querySelector("canvas").getContext("2d");
+      context.fillStyle="#cc4400";context.fillRect(0,0,30,20);
+      fetch("https://outside.example/").catch(()=>{document.querySelector("output").textContent="offline"});
+    </script>`,
+  });
+  await expect(app.locator("output")).toHaveText("offline");
+  await expect(app.locator("iframe, [onclick], [href], [src], script")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      app.locator("canvas").evaluate((el) => {
+        const copy = document.createElement("canvas").getContext("2d")!;
+        copy.drawImage(el as HTMLCanvasElement, 0, 0);
+        return [...copy.getImageData(1, 1, 1, 1).data];
+      }),
+    )
+    .toEqual([204, 68, 0, 255]);
+  await app.getByText("Link").click();
+  expect(requests).toEqual([]);
+});
+
+test("F-065 the whole page grows and shrinks with its content and receives keyboard events", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<button>Open agenda</button>
+    <section style="height:1220px" hidden>Tomorrow</section>
+    <script>
+    const section=document.querySelector("section");
+    document.querySelector("button").addEventListener("click",()=>section.hidden=false);
+    window.addEventListener("keydown",e=>{if(e.key==="ArrowLeft")section.hidden=true});
+    </script>`,
+  });
+  const height = () => page.locator("iframe").evaluate((el) => el.clientHeight);
+  await expect(app.getByRole("button")).toBeVisible();
+  await expect.poll(height).toBeLessThan(120);
+  await app.getByRole("button").click();
+  await expect.poll(height).toBeGreaterThan(1220);
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(height).toBeLessThan(120);
+});
+
+test("F-065 full-height pages survive a suspended tab and keep their controls", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const app = await mount(page, {
+    html: `<main style="min-height:100vh"><button>Continue</button></main>
+      <script>
+        const button = document.querySelector("button");
+        button.addEventListener("click", () => { button.textContent = String(innerHeight); });
+      </script>`,
+  });
+  const button = app.getByRole("button");
+  await expect(button).toBeVisible();
+  await page.clock.fastForward("02:00");
+  await button.click();
+  await expect(button).toHaveText("720");
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+});
+
+test("F-065 a broken script reports a failure and the surrounding page still works", async ({
+  page,
+}) => {
+  await mount(page, { html: `<script>throw new Error("Cannot load deck")</script>` });
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-error",
+    /Cannot load deck|page stopped/i,
+  );
+});

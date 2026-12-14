@@ -711,7 +711,7 @@ describe("#794: what a change and its save may write, and what the foot may say"
     expect(ownedElsewhere("agents.defaults.timeoutSeconds")).toBeNull();
     expect(ownedElsewhere("plugins.entries.web-search.enabled")).toBeNull();
     expect(ownedElsewhere("gateway.port")).toBeNull();
-    expect(ownedElsewhere("agents.defaults.model")).toBe("Models");
+    expect(ownedElsewhere("agents.defaults.model")).toBe("Default model");
   });
 });
 
@@ -1139,14 +1139,14 @@ describe("#794 round 2: the engine's guards at Save", () => {
     await engine.change("gateway.port", 18800, { value: 18790, set: true });
     engineState(engine).update((current) => ({
       ...current,
-      // A setting Models writes, which this config doesn't hold yet.
+      // A setting Default model writes, which this config doesn't hold yet.
       staged: current.staged.map((each) => ({
         ...each,
         path: "agents.defaults.model",
         baseline: { value: null, set: false },
       })),
     }));
-    await expect(engine.save()).rejects.toThrow("This setting is changed in Models.");
+    await expect(engine.save()).rejects.toThrow("This setting is changed in Default model.");
     expect(patches).toBe(0);
     expect(state().staged).toHaveLength(1);
   });

@@ -27,9 +27,17 @@ import {
 } from "../../../../tools/dev-gateway/src/scripted-files.ts";
 import { OPEN_TASK } from "./data.ts";
 
+import { STUDY_PAGE } from "./study-page.ts";
 export { ROUTE_SCRIPT, TRAIL_PAGE };
 
-export const BOT_PAGE_SCENES = ["bot-pages", "page-fence", "page-frames", "page-heavy"] as const;
+export const BOT_PAGE_SCENES = [
+  "page-study",
+  "page-static",
+  "bot-pages",
+  "page-fence",
+  "page-frames",
+  "page-heavy",
+] as const;
 export type BotPageScene = (typeof BOT_PAGE_SCENES)[number];
 
 export const isBotPageScene = (value: string): value is BotPageScene =>
@@ -118,6 +126,12 @@ const FILES: Record<
   string,
   { name: string; mimeType: string; text: string | null; bytes?: Uint8Array }
 > = {
+  [id(40)]: {
+    name: "Saturn flashcards.html",
+    mimeType: "application/vnd.clawtrate.page",
+    text: STUDY_PAGE,
+  },
+  [id(41)]: { name: "Saturn flashcards.html", mimeType: "text/html", text: STUDY_PAGE },
   [id(1)]: { name: "ridge-loop.html", mimeType: "text/html", text: TRAIL_PAGE },
   [id(2)]: { name: "legs.json", mimeType: "application/json", text: ROUTE_SCRIPT },
   // Over the most a frame draws: its size is the gateway's, and nothing is read.
@@ -182,6 +196,17 @@ function rows(scene: BotPageScene, start: number) {
     model: "scripted/dev-1",
     __openclaw: meta(`row-${seq}`, `run-pages-${seq}`, seq),
   });
+  if (scene === "page-study" || scene === "page-static")
+    return [
+      ask(1, 0, "Help me study Saturn. Quiz me on the rings and moons."),
+      answer(2, 3, [
+        {
+          type: "text",
+          text: "Try these four cards. Choose Study again to put a question back in the deck.",
+        },
+        attachment(scene === "page-study" ? 40 : 41),
+      ]),
+    ];
   if (scene === "page-heavy")
     return [
       ask(1, 0, "Make two heavy pages."),
@@ -253,6 +278,16 @@ export function botPageScene(
   const transcript = base.transcripts[OPEN_TASK]!;
   return {
     ...base,
+    ...(scene === "page-static" || scene === "page-study"
+      ? {
+          tasksByBot: {
+            ...base.tasksByBot,
+            otto: (base.tasksByBot.otto ?? []).map((task) =>
+              task.key === OPEN_TASK ? { ...task, title: "Solar system study session" } : task,
+            ),
+          },
+        }
+      : {}),
     transcripts: {
       ...base.transcripts,
       [OPEN_TASK]: {

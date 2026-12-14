@@ -177,6 +177,7 @@ export const FORMS = {
   itsLimit: (seconds: number | null) => (seconds ? `its ${seconds}s limit` : "its time limit"),
   runLimit: "the run's time limit",
   wouldDo: (effect: string) => `would ${effect}`,
+  noScreenControl: "This gateway can't control its computer's screen yet",
   pagesAsked: (pages: string) => `pages ${pages}`,
   ofDone: (done: number, all: number) => `${done} of ${all} done`,
   exit: (code: number) => `exit ${code}`,
@@ -228,7 +229,6 @@ export const STATE_WORDS = {
   partial: "Partial",
   started: "Started",
   queued: "Queued",
-  callMade: "Call made",
   notConfirmed: "Not confirmed",
   noChange: "No change",
   notFound: "Not found",
@@ -266,7 +266,6 @@ export const SHORT_WORDS = {
   started: "started",
   queued: "queued",
   notConfirmed: "not confirmed",
-  callMade: "call made",
   noChange: "no change",
   partial: "partial",
 } as const;
@@ -420,9 +419,9 @@ export const RUN_LINE = {
   stopped: (after: string | null) => (after ? `Stopped after ${after}` : "Stopped"),
   failed: (after: string | null) => (after ? `Failed after ${after}` : "Failed"),
   failedCount: (n: number) => `${n} failed`,
-  /** The run line's record: the effort the task asks for, or that none is reported. */
-  effort: (level: string | null) => (level ? `requested effort ${level}` : "effort not reported"),
-  modelNotReported: "model not reported",
+  /** The run line's record: the model and the effort the task asks for, each only when reported. */
+  record: (model: string | null, effort: string | null) =>
+    [model, effort && `requested effort ${effort}`].filter(Boolean).join(" · "),
   actions: (n: number) => `${n} ${n === 1 ? "action" : "actions"}`,
   /** Of the run's actions, those kept here when some were not. */
   shown: (n: number) => `${n} shown`,

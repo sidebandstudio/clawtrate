@@ -313,7 +313,13 @@ export function skillNoteWords(notes: readonly Pick<SkillNote, "skills">[]): str
 export const isSkillNote = (item: TranscriptItem | undefined): boolean =>
   item?.skillNote !== undefined;
 
-/** The last item that is not a skill note: what "Jump to latest" goes by. */
-export function lastSaidItem(items: readonly TranscriptItem[]): TranscriptItem | undefined {
-  return items.findLast((item) => !isSkillNote(item));
+/**
+ * The last item that is not a skill note or hidden (such as a failed run's error row):
+ * what "Jump to latest" goes by.
+ */
+export function lastSaidItem(
+  items: readonly TranscriptItem[],
+  hidden?: ReadonlySet<string>,
+): TranscriptItem | undefined {
+  return items.findLast((item) => !isSkillNote(item) && !hidden?.has(item.id));
 }

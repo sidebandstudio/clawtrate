@@ -12,8 +12,8 @@ import {
   MAX_PENDING_APPROVALS_PER_TASK,
   MAX_RETAINED_ATTACHMENT_BYTES,
   MAX_TRACKED_TASKS,
-  type OutgoingAttachment,
 } from "../src/client.ts";
+import { type OutgoingAttachment } from "../src/attachments.ts";
 import {
   applyAgentEvent,
   emptyActivity,

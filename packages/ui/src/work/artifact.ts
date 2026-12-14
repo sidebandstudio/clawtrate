@@ -225,7 +225,12 @@ function kindOfName(name: string): Kind {
 function kindOfType(type: string): Kind | null {
   if (type === "application/pdf") return "pdf";
   if (type === "text/markdown" || type === "text/x-markdown") return "markdown";
-  if (type === "text/html" || type === "application/xhtml+xml") return "html";
+  if (
+    type === "application/vnd.clawtrate.page" ||
+    type === "text/html" ||
+    type === "application/xhtml+xml"
+  )
+    return "html";
   if (WORD_TYPES.has(type)) return "word";
   if (SHEET_TYPES.has(type)) return "sheet";
   if (DECK_TYPES.has(type)) return "deck";
@@ -431,47 +436,7 @@ export function previewOf(text: string, crlf: "as-lf" | "kept" = "as-lf"): Previ
   return { text: part.replace(crlf === "kept" ? /\r(?!\n)/g : /\r\n?/g, "\n"), cut };
 }
 
-/**
- * How deep a Markdown text nests at its deepest line: the quotation and list markers at a line's
- * start, one level each, and its indent before the first of them, a level for every two columns. Counted only
- * up to just past `MAX_MARKDOWN_NESTING`, so a line of thousands of markers costs no more.
- */
-export function nestingOf(text: string): number {
-  let deepest = 0;
-  let at = 0;
-  const ends = /\r\n|\r|\n/g;
-  while (at <= text.length && deepest <= MAX_MARKDOWN_NESTING) {
-    let columns = 0;
-    let markers = 0;
-    let index = at;
-    for (;;) {
-      const char = text[index];
-      // Only the indent before the first marker is a level; spaces between markers are not.
-      if (char === " ") columns += markers === 0 ? 1 : 0;
-      else if (char === "\t") columns += markers === 0 ? 4 : 0;
-      else if (char === ">") markers += 1;
-      else if (
-        (char === "-" || char === "*" || char === "+") &&
-        /[ \t]/.test(text[index + 1] ?? "")
-      )
-        markers += 1;
-      else if (char !== undefined && char >= "0" && char <= "9") {
-        const number = /^\d{1,9}[.)][ \t]/.exec(text.slice(index, index + 12));
-        if (!number) break;
-        markers += 1;
-        index += number[0].length - 2;
-      } else break;
-      if (markers + Math.floor(columns / 2) > MAX_MARKDOWN_NESTING) break;
-      index += 1;
-    }
-    deepest = Math.max(deepest, markers + Math.floor(columns / 2));
-    ends.lastIndex = at;
-    const end = ends.exec(text);
-    if (end === null) break;
-    at = end.index + end[0].length;
-  }
-  return deepest;
-}
+export { nestingOf } from "./markdown-nesting.ts";
 
 /** The highlighter's language for a file shown as code, or null for plain text. */
 export function languageOf(name: string, mimeType: string | null): string | null {

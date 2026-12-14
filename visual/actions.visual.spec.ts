@@ -81,7 +81,10 @@ async function atReadingLine(target: Locator) {
           await new Promise<void>((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           );
-          return Math.abs(scroller.scrollTop - desired());
+          // Near its end the transcript follows to the end (a scroll within a few pixels of it
+          // does): then the end is where the line rests, the same every time.
+          const end = scroller.scrollHeight - scroller.clientHeight;
+          return scroller.scrollTop >= end - 1 ? 0 : Math.abs(scroller.scrollTop - desired());
         }),
       { message: "place the opened summary at the reading line for the screenshot" },
     )
@@ -106,6 +109,30 @@ const BASELINES: Array<{ scene: string; rows: string; prepare?: (page: Page) => 
       const fold = cards(page).first();
       await line(fold).click();
       await fold.locator(".step").nth(1).locator(":scope > summary").click();
+      await atReadingLine(line(fold));
+    },
+  },
+  {
+    scene: "actions-short",
+    rows: "F-293",
+    prepare: async (page) => {
+      // The command open on Readable, its command said once, on the line.
+      const command = cards(page).nth(1);
+      await line(command).click();
+      await expect(command.getByRole("tabpanel")).toContainText("Runs on");
+      await atReadingLine(line(command));
+    },
+  },
+  {
+    scene: "actions-long",
+    rows: "F-293",
+    prepare: async (page) => {
+      // A fold of commands opened, its first row open: its command shows on its line, once.
+      const fold = cards(page).filter({ hasText: "Ran 5 commands" });
+      await line(fold).click();
+      const row = fold.locator(".fold-rows > li > .step").first();
+      await row.locator(":scope > summary").click();
+      await expect(row.getByRole("tabpanel")).toContainText("Runs on");
       await atReadingLine(line(fold));
     },
   },
@@ -183,7 +210,7 @@ test.describe("action cards", () => {
       "Edited house-log.md",
       "Saved to memory",
       'Searched memory for "boiler service"',
-      "Ran du",
+      "Ran du -sh /srv/media/*",
       "Looked at shared terminals",
       'Searched the web for "cold climate heat pump"',
       'Searched posts on X for "heat pump rebate"',
@@ -441,25 +468,21 @@ test.describe("action cards", () => {
     await expect(page.getByTestId("run-line").locator(".run-failed")).toHaveText("2 failed");
     await open(page, "actions-thought");
     await expect(page.getByTestId("run-line")).toHaveCount(0);
-    // Opened, the run line is the run's record, with its id to copy.
+    // Opened, the run line is the run's record, only what the gateway reported, with its id to copy.
     await open(page, "actions-short");
     await page.getByTestId("run-line").locator("summary").click();
-    await expect(page.getByTestId("run-line")).toContainText(
-      "scripted/dev-1 · effort not reported",
-    );
+    await expect(page.getByTestId("run-line")).toContainText("scripted/dev-1");
+    await expect(page.getByTestId("run-line")).not.toContainText("not reported");
     await expect(page.getByRole("button", { name: "Copy run id" })).toBeVisible();
     // The task's effort set later doesn't relabel it: a run this app never saw under way has no
-    // recorded effort, and says so (F-044).
+    // recorded effort, and the record leaves it out (F-044).
     await setState(
       page,
       `const tasks = Object.fromEntries(Object.entries(state.tasksByBot).map(([bot, list]) =>
          [bot, list.map((t) => t.key === "agent:otto:disk-space" ? { ...t, effort: "high" } : t)]));
        return { ...state, tasksByBot: tasks };`,
     );
-    await expect(page.getByTestId("run-line")).toContainText(
-      "scripted/dev-1 · effort not reported",
-    );
-    await expect(page.getByTestId("run-line")).not.toContainText("requested effort high");
+    await expect(page.getByTestId("run-line")).not.toContainText("effort");
   });
 
   test("F-090: a stopped run's line reads Stopped after, under the stop note", async ({ page }) => {
@@ -478,7 +501,7 @@ test.describe("action cards", () => {
     await open(page, "run-waiting");
     const waiting = cards(page).last();
     await expect(line(waiting)).toHaveAccessibleName(
-      /^Wants to run rm, rm -rf \/srv\/media\/cache\/thumbs, waiting for you$/,
+      /^Wants to run rm -rf \/srv\/media\/cache\/thumbs, waiting for you$/,
     );
     // The approval card follows it directly, ending the column.
     await expect(waiting.locator("xpath=following-sibling::*[1]")).toHaveAttribute(
@@ -505,7 +528,7 @@ test.describe("action cards", () => {
     const rows = commands.locator(".fold-rows .step > summary");
     // A non-zero exit is the command's answer, not a failure.
     await expect(rows.nth(0)).toHaveAccessibleName(
-      "Ran grep, grep -c transcode /etc/backup/exclude, exit 1, done",
+      "Ran grep -c transcode /etc/backup/exclude, exit 1, done",
     );
     await expect(rows.nth(1)).toHaveAccessibleName("Timed out: rsync, its 120s limit, timed out");
     await expect(line(cards(page).nth(2))).toHaveAccessibleName(
@@ -541,7 +564,9 @@ test.describe("action cards", () => {
          : step) }));
        return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
     );
-    await expect(line(cards(page).nth(1))).toHaveAccessibleName(/^Didn't run tail, .*, denied$/);
+    await expect(line(cards(page).nth(1))).toHaveAccessibleName(
+      /^Didn't run tail -n 2 .*, denied$/,
+    );
   });
 
   test("F-293: one card opens to its readable view, with Raw one step further; a fold lists its actions, each opening to its own", async ({
@@ -553,15 +578,30 @@ test.describe("action cards", () => {
     await line(command).click();
     await expect(command).toHaveAttribute("open", "");
     await expect(page.locator(".transcript details.card.action[open]")).toHaveCount(1);
-    // Readable first: the command, where it runs, its output and its exit code.
+    // Readable first: where it runs, its output and its exit code. The command is the line's, and
+    // isn't said again (rule 16).
     await expect(command.getByRole("tab", { name: "Readable" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect(command.getByRole("tabpanel")).toContainText(
-      "tail -n 2 logs/backup-2026-11-15.log",
+    await expect(line(command).locator(".action-object")).toHaveText("tail");
+    await expect(line(command).locator(".action-detail")).toHaveText(
+      "-n 2 logs/backup-2026-11-15.log",
     );
+    await expect(command.getByRole("tabpanel")).not.toContainText("-n 2 logs");
+    await expect(command.getByRole("tabpanel")).toContainText("Runs on");
     await expect(command.getByRole("tabpanel")).toContainText("Exit code");
+    // The line's command can be selected to copy it: the drag that selects it doesn't close the card.
+    const ran = line(command).locator(".action-detail .mono");
+    const at = (await ran.boundingBox())!;
+    await page.mouse.move(at.x + 1, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width + 4, at.y + at.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(command).toHaveAttribute("open", "");
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+      "-n 2 logs/backup-2026-11-15.log",
+    );
     // Nothing above it moved.
     expect((await cards(page).nth(0).boundingBox())!.y).toBe(before!.y);
     // A fold opens to one row per action, in the singular; a row opens to its own detail.
@@ -710,9 +750,7 @@ test.describe("action cards", () => {
     await open(page, "actions-running");
     const status = page.getByTestId("status-line");
     const running = cards(page).last();
-    await expect(line(running)).toHaveAccessibleName(
-      /^Running du, du -sh \/srv\/media\/\*, running$/,
-    );
+    await expect(line(running)).toHaveAccessibleName(/^Running du -sh \/srv\/media\/\*, running$/);
     await expect(status.getByTestId("status-phrase")).toHaveText("Running du");
     await expect(status).toHaveAttribute("title", "Running du");
     await expect(status).toHaveAccessibleName("Otto, working: Running du. Show the action.");
@@ -915,7 +953,7 @@ test.describe("action cards", () => {
        return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
     );
     const arrived = page.locator('.transcript details.card.action[data-call="call_new"]');
-    await expect(line(arrived)).toHaveAccessibleName(/^Running df, df -h \/srv, running$/);
+    await expect(line(arrived)).toHaveAccessibleName(/^Running df -h \/srv, running$/);
     await expect(arrived).toBeVisible();
     // That card then updates in view: its command finishes.
     await setState(
@@ -927,7 +965,7 @@ test.describe("action cards", () => {
              details: { status: "completed", exitCode: 0 } } : s) }));
        return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
     );
-    await expect(line(arrived)).toHaveAccessibleName(/^Ran df, df -h \/srv, /);
+    await expect(line(arrived)).toHaveAccessibleName(/^Ran df -h \/srv, /);
     await expect(arrived.locator(".action-verb")).toHaveText("Ran");
     await settle(page);
     // The opened card stays open, on Readable, and has not moved.
@@ -1146,6 +1184,66 @@ test.describe("action cards", () => {
     await expect(parts).toHaveCount(2);
     await expect(parts.nth(0)).toHaveAttribute("open", "");
     await expect(parts.nth(1).locator(".fold-rows .step").nth(1)).toHaveAttribute("open", "");
+  });
+
+  test("F-293: at phone width an opened row of a fold of commands shows its command under its title, and selecting it keeps the row open", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext(
+      contextFor(
+        SIZES.find((s) => s.phone)!,
+        "dark",
+      ),
+    );
+    const page = await context.newPage();
+    await open(page, "actions-long");
+    const fold = cards(page).filter({ hasText: "Ran 5 commands" });
+    await line(fold).click();
+    const row = fold.locator(".fold-rows > li > .step").first();
+    const detail = row.locator(":scope > summary > .step-detail");
+    // Closed, a row's detail has no room at this width.
+    await expect(detail).toBeHidden();
+    await row.locator(":scope > summary").click();
+    await expect(row).toHaveAttribute("open", "");
+    // Opened, it shows, and Readable doesn't say it again.
+    await expect(detail).toBeVisible();
+    const args = (await detail.textContent())!;
+    expect(args.length).toBeGreaterThan(0);
+    await expect(row.getByRole("tabpanel")).not.toContainText(args);
+    // Below its title, whole: nothing cut off at the side.
+    const title = (await row.locator(".step-title").boundingBox())!;
+    const at = (await detail.boundingBox())!;
+    expect(at.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+    expect(await detail.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    // A drag that selects it doesn't close the row.
+    const text = (await detail.locator(".mono").boundingBox())!;
+    await page.mouse.move(text.x + 1, text.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(text.x + text.width - 1, text.y + text.height - 6, { steps: 8 });
+    await page.mouse.up();
+    await expect(row).toHaveAttribute("open", "");
+    expect(await page.evaluate(() => window.getSelection()?.toString())).not.toBe("");
+    await context.close();
+  });
+
+  test("F-293: at phone width an opened failed row doesn't repeat its reason, which Readable says", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext(
+      contextFor(
+        SIZES.find((s) => s.phone)!,
+        "dark",
+      ),
+    );
+    const page = await context.newPage();
+    await open(page, "actions-failed");
+    const fold = cards(page).first();
+    await line(fold).click();
+    const row = fold.locator(".fold-rows > li > .step").nth(1);
+    await row.locator(":scope > summary").click();
+    await expect(row.getByRole("tabpanel")).toContainText("ENOENT: no such file or directory");
+    await expect(row.locator(":scope > summary > .step-detail")).toBeHidden();
+    await context.close();
   });
 
   test("F-430: at phone width the sentence wraps to at most two lines, the detail is below it, and the state word is whole", async ({

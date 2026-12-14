@@ -4,40 +4,40 @@
 // it waits for the whole read and offers a retry if only the start is available. Under Reduce Motion, and
 // until it is known to be off, the sheet fades in rather than sliding.
 
+import { taskLinkMarkdown, type Task } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
+import { useSheetAnimation } from "../components/motion.ts";
 import { CloseIcon } from "../components/icons.tsx";
-import { Button, lineHeight, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, lineHeight, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Put text on the clipboard, and say whether it went there, as the desktop's copy does. */
-export async function copyAndSay(text: string, success: string = W.copied): Promise<void> {
+export async function copyAndSay(text: string, success: string = W.copied): Promise<boolean> {
   const copied = await Clipboard.setStringAsync(text).catch(() => false);
   AccessibilityInfo.announceForAccessibilityWithOptions(copied ? success : W.notCopied, {
     queue: true,
   });
+  return copied;
 }
 
-/** Whether Reduce Motion is on; null until iOS has said. */
-function useReduceMotion(): boolean | null {
-  const [reduce, setReduce] = useState<boolean | null>(null);
-  useEffect(() => {
-    let open = true;
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduce);
-    void AccessibilityInfo.isReduceMotionEnabled().then(
-      (value) => open && setReduce(value),
-      () => {},
-    );
-    return () => {
-      open = false;
-      subscription.remove();
-    };
-  }, []);
-  return reduce;
+/** A task link goes to the clipboard only if it carries none of the credentials held here. */
+export async function copyTaskLink(
+  task: Pick<Task, "key" | "title">,
+  gatewayId: string | null,
+  redact: (text: string) => string,
+): Promise<void> {
+  const safe = redact(task.title) === task.title && redact(task.key) === task.key;
+  const link = safe ? taskLinkMarkdown(task, gatewayId) : null;
+  if (link && redact(link) === link) {
+    await copyAndSay(link, "Copied link");
+  } else {
+    AccessibilityInfo.announceForAccessibilityWithOptions(W.notCopied, { queue: true });
+  }
 }
 
 export function SelectText({
@@ -57,7 +57,7 @@ export function SelectText({
   onClose: () => void;
 }) {
   const { c, scheme } = useTheme();
-  const reduce = useReduceMotion();
+  const sheet = useSheetAnimation();
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const field = result && (
     <TextInput
@@ -80,27 +80,34 @@ export function SelectText({
   );
   return (
     <Modal
+      supportedOrientations={SHEET_TURNS}
       visible
-      animationType={reduce === false ? "slide" : "fade"}
+      animationType={sheet}
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            padding: S["space-4"],
-            gap: S["space-3"],
-          }}
-        >
-          <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
-            {W.select}
-          </Txt>
-          <RoundButton label={W.done} onPress={onClose} testID="select-text-done">
-            <CloseIcon color={c.text} />
-          </RoundButton>
-        </View>
+      <ScreenFrame
+        testID="select-text-frame"
+        top={false}
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        <ScreenScrollHeader bodyID="select-text">
+          <ClockRow
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              padding: S["space-4"],
+              gap: S["space-3"],
+            }}
+          >
+            <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
+              {W.select}
+            </Txt>
+            <RoundButton label={W.done} onPress={onClose} testID="select-text-done">
+              <CloseIcon color={c.text} />
+            </RoundButton>
+          </ClockRow>
+        </ScreenScrollHeader>
         {result === null ? (
           <Txt
             testID="select-reading"
@@ -181,7 +188,7 @@ export function SelectText({
             />
           </View>
         )}
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }

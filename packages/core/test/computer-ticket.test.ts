@@ -11,6 +11,14 @@ import type { WebSocketLike } from "../src/host.ts";
 import { grantingGateway, openTask } from "./client-harness.ts";
 import { helloOk, until } from "./fake-gateway.ts";
 
+/** A development instance's plugin: watching and taking control. */
+const PLUGIN_METHODS = [
+  "clawtrate-computer.tabs",
+  "clawtrate-computer.control.take",
+  "clawtrate-computer.control.release",
+  "clawtrate-computer.input",
+];
+
 // An invented ticket of the plugin's shape (48 hex), built here so no literal looks like a secret.
 const TICKET = "9c1d7e3a".repeat(6);
 const TYPED = "library-card-0042";
@@ -58,7 +66,7 @@ describe("the view's ticket (section 17; docs/decisions.md, The computer)", () =
         ok: true,
         payload: {
           ...helloOk(scopes, "device-token"),
-          features: { methods: ["clawtrate-computer.tabs"], events: [] },
+          features: { methods: PLUGIN_METHODS, events: [] },
         },
       };
     };

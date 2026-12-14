@@ -1,0 +1,22 @@
+{
+  "name": "@clawtrate/push-sender",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/handler.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "start": "node src/main.ts",
+    "stand-in": "node scripts/stand-in.ts"
+  },
+  "dependencies": {
+    "@clawtrate/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@clawtrate/agents": "workspace:*",
+    "@clawtrate/engine": "workspace:*",
+    "@types/node": "26.6.11"
+  }
+}

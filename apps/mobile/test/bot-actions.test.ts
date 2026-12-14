@@ -1,17 +1,9 @@
-import { FAST, openTask } from "../../../packages/core/test/client-harness.ts";
-import { until } from "../../../packages/core/test/fake-gateway.ts";
-import {
-  CONNECTION_CHANGED_AFTER_SEND,
-  applySidebarChange,
-  gatewayStamp,
-  INTERACTIVE_SCOPES,
-  READ_SCOPES,
-} from "@clawtrate/core";
+import { applySidebarChange } from "@clawtrate/core";
 import { forgetGateway } from "../src/gateway-actions.ts";
 // What a bot offers on Home on iPhone, apart from how it is drawn: where the arrangement lives,
 // the sheet and its words, a change shown while it goes to the gateway, this phone's own
 // arrangement per gateway, and when a touch is a swipe. held-bots.test.ts draws them over the
-// real client.
+// real client; a pin through a gateway's client is in bot-actions-gateway.test.ts.
 
 import {
   parseSidebar,
@@ -33,6 +25,7 @@ import {
   botSheet,
   changeFor,
   hiddenToggleWords,
+  homeSheetGateway,
   shownArrangement,
   spokenBotWords,
   stillPending,
@@ -96,6 +89,7 @@ describe("a held bot's choices and the sheet", () => {
       "new",
       "profile",
       "pin",
+      "section",
       "hide",
     ]);
     expect(botActions({ writes: true, editable: true, pinned: true, hidden: false })).toEqual([
@@ -158,7 +152,7 @@ describe("a held bot's choices and the sheet", () => {
   });
 
   it("F-244 F-399: a swiped row has Pin or Unpin, and Hide", () => {
-    expect(swipeActions(["new", "pin", "hide"])).toEqual(["pin", "hide"]);
+    expect(swipeActions(["new", "pin", "section", "hide"])).toEqual(["pin", "hide"]);
     expect(swipeActions(["new", "unpin", "hide"])).toEqual(["unpin", "hide"]);
     expect(swipeActions(["new", "profile"])).toEqual([]);
   });
@@ -339,6 +333,43 @@ describe("Home's arrangement", () => {
   });
 });
 
+describe("when a Home sheet closes on a gateway change", () => {
+  it("F-266 F-624: keeps the sheet across a same-gateway reconnect and on first connect", () => {
+    const first = homeSheetGateway({ gatewayId: null, target: 1 }, A);
+    expect(first).toEqual({ close: false, seen: A });
+
+    const unnamed = homeSheetGateway(first.seen, { gatewayId: null, target: 1 });
+    expect(unnamed).toEqual({ close: false, seen: A });
+
+    const returned = homeSheetGateway(unnamed.seen, A);
+    expect(returned).toEqual({ close: false, seen: A });
+  });
+
+  it("F-266 F-624: closes when another gateway answers or the target changes", () => {
+    const otherOnSameTarget: GatewayStamp = { gatewayId: "gateway-b", target: 1 };
+    expect(homeSheetGateway(A, otherOnSameTarget)).toEqual({
+      close: true,
+      seen: otherOnSameTarget,
+    });
+
+    const unnamed = homeSheetGateway(A, { gatewayId: null, target: 1 });
+    expect(homeSheetGateway(unnamed.seen, otherOnSameTarget)).toEqual({
+      close: true,
+      seen: otherOnSameTarget,
+    });
+
+    expect(homeSheetGateway(A, B)).toEqual({ close: true, seen: B });
+    expect(homeSheetGateway(A, { gatewayId: "gateway-a", target: 2 })).toEqual({
+      close: true,
+      seen: { gatewayId: "gateway-a", target: 2 },
+    });
+    expect(homeSheetGateway(A, { gatewayId: null, target: 2 })).toEqual({
+      close: true,
+      seen: { gatewayId: null, target: 2 },
+    });
+  });
+});
+
 describe("when a touch on a row is a swipe", () => {
   it("F-244 F-399: only once it goes far enough and mostly sideways, so a tap, a hold and Home's scrolling stay theirs", () => {
     expect(isSwipe(-(SWIPE_SLOP + 1), 0)).toBe(true);
@@ -363,46 +394,4 @@ describe("when a touch on a row is a swipe", () => {
     expect(endsOpen(30, 0, true, 168)).toBe(true);
     expect(endsOpen(100, 0, true, 168)).toBe(false);
   });
-});
-
-it("F-014: a sent pin with a lost answer is unconfirmed on the same connection", async () => {
-  const { client, gateway } = await openTask({ client: { ...FAST, requestTimeoutMs: 120 } });
-  gateway.handlers["users.prefs.get"] = () => ({ status: "ok", entries: {} });
-  gateway.handlers["users.prefs.set"] = () => new Promise(() => {});
-  try {
-    await until(() => client.state.connection.gatewayId !== null);
-    const stamp = gatewayStamp(client.state.connection);
-    await expect(
-      client.changeSidebar({ op: "pin", botId: "pip", pinned: true }, null, { stamp }),
-    ).rejects.toThrow(CONNECTION_CHANGED_AFTER_SEND);
-    expect(gateway.calls("users.prefs.set")).toHaveLength(1);
-    expect(gatewayStamp(client.state.connection)).toEqual(stamp);
-  } finally {
-    client.stop();
-  }
-});
-
-it("F-014: a pin is shown when getting write access first reconnects to the same gateway", async () => {
-  const { client, gateway } = await openTask({ held: READ_SCOPES });
-  gateway.handlers["users.prefs.get"] = () => ({ status: "ok", entries: {} });
-  gateway.handlers["users.prefs.set"] = () => ({ status: "ok" });
-  gateway.handlers["device.scopes.requestUpgrade"] = () => ({
-    requestId: "pin-upgrade",
-    status: "pending",
-  });
-  gateway.handlers["device.scopes.waitUpgrade"] = () => ({
-    requestId: "pin-upgrade",
-    status: "approved",
-    deviceToken: "token-W",
-    scopes: [...INTERACTIVE_SCOPES],
-  });
-  try {
-    await until(() => client.state.connection.gatewayId !== null);
-    const stamp = gatewayStamp(client.state.connection);
-    await client.changeSidebar({ op: "pin", botId: "pip", pinned: true }, null, { stamp });
-    expect(gateway.connects).toHaveLength(2);
-    expect(client.state.sidebar?.prefs?.pins).toEqual(["pip"]);
-  } finally {
-    client.stop();
-  }
 });

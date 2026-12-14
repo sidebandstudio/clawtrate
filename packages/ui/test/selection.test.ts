@@ -1,4 +1,4 @@
-import type { Bot, Task } from "@clawtrate/core";
+import { visibleTasks, type Bot, type Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   botLabel,
@@ -8,8 +8,8 @@ import {
   linkTarget,
   shownConversation,
   summarize,
+  TASK_CAP,
   taskState,
-  visibleTasks,
 } from "../src/selection.ts";
 
 const bot: Bot = {
@@ -82,7 +82,7 @@ describe("the rows under an unfolded bot", () => {
   const fourteen = Array.from({ length: 14 }, (_, i) => task(`t${i}`, 100 - i));
 
   it("shows six, always including the current task", () => {
-    expect(visibleTasks(fourteen, null, false).map((t) => t.key)).toEqual([
+    expect(visibleTasks(fourteen, null, false, TASK_CAP).map((t) => t.key)).toEqual([
       "t0",
       "t1",
       "t2",
@@ -90,7 +90,7 @@ describe("the rows under an unfolded bot", () => {
       "t4",
       "t5",
     ]);
-    expect(visibleTasks(fourteen, "t11", false).map((t) => t.key)).toEqual([
+    expect(visibleTasks(fourteen, "t11", false, TASK_CAP).map((t) => t.key)).toEqual([
       "t0",
       "t1",
       "t2",
@@ -101,7 +101,7 @@ describe("the rows under an unfolded bot", () => {
   });
 
   it("shows all when asked", () => {
-    expect(visibleTasks(fourteen, null, true)).toHaveLength(14);
+    expect(visibleTasks(fourteen, null, true, TASK_CAP)).toHaveLength(14);
   });
 });
 

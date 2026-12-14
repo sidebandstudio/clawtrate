@@ -1,0 +1,247 @@
+// Duplicate, Export and Import a bot through the session, against a real engine in this process.
+import { randomUUID } from "node:crypto";
+import type { AgentModel } from "@clawtrate/agents";
+import {
+  AttachmentStore,
+  validateAttachmentMeta,
+  writeBotFile,
+  type BotFile,
+  type BridgeSession,
+} from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { createEngineSession } from "../src/index.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const MODELS: AgentModel[] = [
+  { id: "gpt-a", name: "GPT A", isDefault: true, efforts: ["low", "high"], fast: false },
+];
+
+/** The host's store of what a window attached. */
+class HostStore extends AttachmentStore {
+  constructor() {
+    super({ newId: randomUUID, maxTotalBytes: 16 * 1024 * 1024 });
+  }
+  override check(meta: { fileName: unknown; mimeType: unknown }) {
+    return validateAttachmentMeta(meta.fileName, meta.mimeType);
+  }
+}
+
+async function setUp() {
+  const { address } = await engine([], {
+    look: async () => ({ found: true, signedIn: true, models: MODELS }),
+  });
+  const me = await peer(address);
+  await until(me.client, (state) => state.accounts.models.some((each) => each.id === "gpt-a"));
+  const store = new HostStore();
+  return { me, store, session: createEngineSession(me.client, { attachments: store }) };
+}
+
+const read = (me: Peer) => ({
+  ...stamp(me.client),
+  connectedAt: me.client.state.connection.connectedAt,
+});
+
+/** A bot's two files, its record's settings, and that the screens list it. */
+async function botNow(me: Peer, botId: string) {
+  await until(me.client, (state) => state.bots.some((each) => each.id === botId));
+  const files = await me.apply({ type: "readBotInstructions", botId, stamp: stamp(me.client) });
+  const { label, model, effort, agent } = me.client.bot(botId)!;
+  return { files: files.map((file) => [file.name, file.text]), label, model, effort, agent };
+}
+
+function attach(store: HostStore, file: BotFile): string {
+  const bytes = Buffer.from(writeBotFile(file));
+  return store.add({ fileName: "bot.json", mimeType: "application/json" }, bytes.byteLength, () =>
+    bytes.toString("base64"),
+  ).id;
+}
+
+const importOf = (session: BridgeSession, me: Peer, attachmentId: string, name: string) =>
+  session.apply({ type: "importBot", attachmentId, stamp: read(me), name, job: "" });
+
+const FILE: BotFile = {
+  writtenBy: "Clawtrate test",
+  name: "Wren",
+  label: null,
+  picture: null,
+  model: "codex/gpt-a",
+  effort: "high",
+  job: null,
+  instructions: { "AGENTS.md": "Be brief.\n", "SOUL.md": "Keeps the garden.\n" },
+};
+
+describe("a bot copied, exported and imported on the engine", () => {
+  it("duplicates a bot with its instructions, job and settings", async () => {
+    const { me } = await setUp();
+    const source = await bot(me, "Ada", "Helps with the garden.");
+    const at = stamp(me.client);
+    const agents = { type: "writeBotInstruction", botId: source, name: "AGENTS.md" } as const;
+    await me.apply({ ...agents, content: "Be brief.\n", expectedHash: null, stamp: at });
+    await me.apply({
+      type: "setBotLabel",
+      botId: source,
+      label: "Gardener",
+      seen: null,
+      stamp: at,
+    });
+    await me.apply({
+      type: "setBotModel",
+      botId: source,
+      model: "gpt-a",
+      effort: "low",
+      stamp: at,
+    });
+    await until(me.client, () => me.client.bot(source)?.effort === "low");
+
+    const copy = await me.apply({ type: "readBotCopy", botId: source });
+    expect(copy).toMatchObject({ listed: true, name: "Ada", job: "Helps with the garden." });
+    const outcome = await me.apply({
+      type: "duplicateBot",
+      botId: source,
+      stamp: copy.stamp,
+      name: "Ada copy",
+      copy: [],
+      job: "",
+    });
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    expect(outcome.plan.botId).not.toBe(source);
+    expect(await botNow(me, outcome.plan.botId)).toEqual(await botNow(me, source));
+    expect(me.client.bot(outcome.plan.botId)?.name).toBe("Ada copy");
+  });
+
+  it("imports what it exported as an equal bot", async () => {
+    const { me, store, session } = await setUp();
+    const source = await bot(me, "Ada", "Helps with the garden.");
+    const at = stamp(me.client);
+    const agents = { type: "writeBotInstruction", botId: source, name: "AGENTS.md" } as const;
+    await me.apply({ ...agents, content: "Be brief.\n", expectedHash: null, stamp: at });
+    await me.apply({
+      type: "setBotModel",
+      botId: source,
+      model: "gpt-a",
+      effort: "high",
+      stamp: at,
+    });
+    await until(me.client, () => me.client.bot(source)?.effort === "high");
+
+    const exported = await me.apply({ type: "readBotExport", botId: source });
+    expect(exported).toMatchObject({ name: "Ada", model: "codex/gpt-a", account: null });
+    const text = (name: "AGENTS.md" | "SOUL.md") => {
+      const file = exported.files[name];
+      if (file.state !== "present") throw new Error(`${name} is ${file.state}`);
+      return file.text;
+    };
+    const id = attach(store, {
+      ...FILE,
+      name: exported.name,
+      model: exported.model,
+      effort: exported.effort,
+      job: exported.job,
+      instructions: { "AGENTS.md": text("AGENTS.md"), "SOUL.md": text("SOUL.md") },
+    });
+    expect(
+      await session.apply({ type: "checkBotImport", model: "codex/gpt-a", effort: "high" }),
+    ).toEqual({
+      model: "listed",
+      effort: "offered",
+      defaultModel: "Codex's default",
+      today: "GPT A",
+    });
+    const outcome = await importOf(session, me, id, "Ada two");
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    expect(await botNow(me, outcome.plan.botId)).toEqual(await botNow(me, source));
+  });
+
+  it("refuses an AGENTS.md past the engine's 1 MiB before anything is made", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const before = me.client.state.bots.length;
+    const creates = () =>
+      me.sockets.flatMap((each) => each.sent).filter((frame) => frame.kind === "bot.create");
+    const sent = creates().length;
+    const big = "a".repeat(1024 * 1024 + 1);
+    const outcome = await importOf(
+      session,
+      me,
+      attach(store, { ...FILE, instructions: { "AGENTS.md": big } }),
+      "Wren",
+    );
+    expect(outcome).toEqual({
+      kind: "not-sent",
+      message:
+        "Clawtrate can't read this file. Its AGENTS.md is larger than 1 MB. Nothing in it was used.",
+    });
+    expect(creates()).toHaveLength(sent);
+    expect(me.client.state.bots).toHaveLength(before);
+  });
+
+  it("leaves out a model the agent doesn't list, and its effort with it", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const file = { ...FILE, model: "codex/gpt-z", effort: "high" };
+    expect(
+      await session.apply({ type: "checkBotImport", model: file.model, effort: file.effort }),
+    ).toEqual({
+      model: "unlisted",
+      effort: "refused",
+      defaultModel: "Codex's default",
+      today: "GPT A",
+    });
+    const outcome = await importOf(session, me, attach(store, file), "Wren");
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    const made = await botNow(me, outcome.plan.botId);
+    expect(made).toMatchObject({ agent: "codex", model: null, effort: null });
+    // The file's SOUL.md is the new bot's job.
+    expect(made.files).toEqual([
+      ["AGENTS.md", "Be brief.\n"],
+      ["SOUL.md", "Keeps the garden.\n"],
+    ]);
+  });
+
+  it("refuses, in its whole words, what the engine wouldn't take, before anything is made", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const before = me.client.state.bots.length;
+    const creates = () =>
+      me.sockets.flatMap((each) => each.sent).filter((frame) => frame.kind === "bot.create");
+    const sent = creates().length;
+    const GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    const big = "a".repeat(1024 * 1024 + 1);
+    // Each a byte on its own, two in a frame: within each file's bound, past the three together.
+    const quoted = '"'.repeat(1_000_000);
+    const refused = (reason: string) => ({
+      kind: "not-sent",
+      message: `Clawtrate can't read this file. ${reason} Nothing in it was used.`,
+    });
+    for (const [file, reason] of [
+      [
+        { ...FILE, instructions: { "AGENTS.md": "Be \u0007brief." } },
+        "Its AGENTS.md holds a character Clawtrate can't read.",
+      ],
+      [
+        { ...FILE, instructions: { "SOUL.md": "Keeps \uD800 the garden." } },
+        "Its SOUL.md holds a character Clawtrate can't read.",
+      ],
+      [{ ...FILE, instructions: { "SOUL.md": big } }, "Its SOUL.md is larger than 1 MB."],
+      [
+        { ...FILE, instructions: { "AGENTS.md": quoted, "SOUL.md": quoted } },
+        "Its picture and instructions are too large together.",
+      ],
+      [{ ...FILE, picture: GIF }, "Its picture isn't a PNG, JPEG or WebP image."],
+    ] as const) {
+      const outcome = await importOf(session, me, attach(store, file), "Wren");
+      expect(outcome, reason).toEqual(refused(reason));
+    }
+    expect(creates()).toHaveLength(sent);
+    expect(me.client.state.bots).toHaveLength(before);
+  });
+
+  it("imports a label longer than the engine keeps cut to its 40 characters", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const label = `${"Gardener ".repeat(5)}and more`;
+    const outcome = await importOf(session, me, attach(store, { ...FILE, label }), "Wren");
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    expect((await botNow(me, outcome.plan.botId)).label).toBe(label.slice(0, 40).trim());
+  });
+});

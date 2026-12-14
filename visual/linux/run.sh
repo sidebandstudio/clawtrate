@@ -2,7 +2,8 @@
 # `pnpm visual:linux [playwright arguments]` runs the screenshot tests as CI's visual-linux job
 # does: in the pinned Linux image (Dockerfile beside this file), against visual/baselines/linux/.
 # It needs Docker. The arguments go to `playwright test`, for example
-# `visual/shell.visual.spec.ts -g "phone"`. Results land in test-results/visual/.
+# `visual/shell.visual.spec.ts -g "phone"`. Results land in test-results/visual/;
+# with CLAWTRATE_VISUAL_PICTURES=capture the pictures land in test-results/visual/pictures/.
 #
 # The image runs on the computer's own architecture: arm64 on Apple silicon, amd64 on CI. Both
 # draw the baselines within the tests' tolerance (#392). CLAWTRATE_VISUAL_PLATFORM=linux/amd64
@@ -33,8 +34,12 @@ git ls-files -z --cached --others --exclude-standard -- ':!:visual/baselines' |
   done |
   tar --null -T - -cf - |
   docker run --rm -i --init --ipc=host ${platform:+--platform "$platform"} \
-    -e CI -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    -e CI -e CLAWTRATE_VISUAL_PICTURES -e CLAWTRATE_VISUAL_LIGHT -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -v "$root/visual/baselines/linux:/baselines" \
     -v "$root/test-results/visual:/results" \
     -v "${CLAWTRATE_VISUAL_STORE:-clawtrate-visual-pnpm-store}:/pnpm-store" \
-    "$image" clawtrate-visual "$@"
+    "$image" clawtrate-visual "$@" || status=$?
+if [ "${CLAWTRATE_VISUAL_PICTURES:-}" = capture ]; then
+  echo "Pictures: $root/test-results/visual/pictures/"
+fi
+exit "${status:-0}"

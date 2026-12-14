@@ -53,6 +53,8 @@ export function settlingRaw(
   settled: boolean,
   settledBy: readonly Settling[],
   sent: readonly Sent[],
+  /** On the engine, the machine the request was for. */
+  on?: string,
 ): { events: Array<[string, unknown]>; notes: string[] } {
   const events: Array<[string, unknown]> = [];
   const notes: string[] = [];
@@ -67,7 +69,9 @@ export function settlingRaw(
     else events.push([`What this app sent (${each.method})`, each.params]);
   }
   if (settled && settledBy.length === 0) {
-    notes.push("This app did not receive the gateway's record of how it was settled.");
+    notes.push(
+      `This app did not receive ${on === undefined ? "the gateway" : on}'s record of how it was settled.`,
+    );
   }
   if (settled && sent.length === 0) notes.push("This app sent nothing to settle it.");
   return { events, notes };

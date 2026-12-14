@@ -157,7 +157,7 @@ describe("the status strip (visual-language.md, section 11)", () => {
     const closed = render(false);
     // Named the same everywhere; its words show beside Retry, its chevron alone on a phone.
     expect(closed).toMatch(
-      /<button type="button" class="strip-detail-toggle" aria-label="Gateway&#x27;s message" aria-expanded="false" aria-controls="[^"]+"><span class="strip-long">Gateway&#x27;s message<\/span><svg[^>]*class="icon strip-short"/,
+      /<button type="button" class="button strip-detail-toggle" aria-label="Gateway&#x27;s message" aria-expanded="false" aria-controls="[^"]+"><span class="strip-long">Gateway&#x27;s message<\/span><svg[^>]*class="icon strip-short"/,
     );
     expect(closed).not.toContain("status-strip-detail");
     // The strip's own text, which its live region announces, holds none of the gateway's words.

@@ -1,7 +1,8 @@
 // What a message between bots says in a task's chat on iPhone (conversation.md, section 10;
 // F-119 to F-126, F-434, F-435, F-437 to F-440, F-469). A bot's `sessions_send` call is the
 // sender's Messaged card in the call's place, and the message that started a run in the
-// recipient's task is its "Message from" card; one no run started is a "Message from" line. The
+// recipient's task is its "Message from" card; one no run started is a "Message from" line. A
+// routine's message on the engine is the same row, as "Routine", with no sender (`routineView`). The
 // states are core's (`selectMessageCards`, forward only from the last selection) and every word is
 // the desktop's (`packages/ui/src/cards/model.ts`). "Open in <bot>" goes only to a task this
 // phone lists; otherwise the card says what the desktop's says of such a task. Every text the
@@ -12,6 +13,8 @@
 
 import {
   BOT_MESSAGE_TOOL,
+  GATEWAY_CUT_NOTE,
+  OVERSIZED_PLACEHOLDER,
   selectMessageCards,
   type ApprovalCard,
   type Bot,
@@ -22,6 +25,7 @@ import {
   type SelectedCards,
   type Step,
   type Transcript,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import {
   botFor,
@@ -29,6 +33,7 @@ import {
   botMessageKey,
   botMessageNote,
   clockOf,
+  conversationLine,
   firstLineOf,
   incomingRaw,
   LIVE_STATES,
@@ -41,9 +46,12 @@ import {
   recipientName,
   recipientPhrase,
   recipientTask,
+  ROUTINE,
+  routineMessage,
   senderOf,
   sentVerb,
 } from "../../../../packages/ui/src/cards/model.ts";
+import { cutWords, type CutRef } from "../../../../packages/ui/src/message-words.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
 import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { scrubText, type ShownRaw } from "./action-details.ts";
@@ -59,6 +67,7 @@ export const MESSAGED_WORDS = {
   copyRaw: "Copy raw",
   /** What the open card says when the call's record has no text. */
   noText: "The gateway's record of this call has no message text.",
+  noTextHere: "This call's record has no message text.",
 } as const;
 
 /**
@@ -155,8 +164,8 @@ export type OpenIn =
 export type MessagedView = {
   /** "Messaged" or "Message from". */
   verb: string;
-  /** The bot in the name slot: the recipient, or the sender on the receiving side. */
-  who: Bot;
+  /** The bot in the name slot: the recipient, or the sender on the receiving side; none for a routine. */
+  who: Bot | null;
   /** The message's first line, on the folded card; empty on a "Message from" line. */
   first: string;
   /** The state, with its mark and tone; none on a "Message from" line. */
@@ -169,6 +178,13 @@ export type MessagedView = {
   open: OpenIn | null;
   /** What "Copy message" copies. */
   message: string | null;
+  /**
+   * The one line the open card shows in place of the exchange: on the engine, which gave neither
+   * the message nor a reply, the conversation is in the recipient's task.
+   */
+  only?: string;
+  /** The history item to read when only the start of an incoming message is shown. */
+  cutIncomingItem?: string;
   raw: RawSource;
 };
 
@@ -239,6 +255,9 @@ export function messagedView(
   const error = card.error === null ? null : scrub(card.error, env, true);
   const first = firstLineOf(text);
   const shown = env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
+  // The engine's call (`Step.messaged`) gave neither the message nor a reply, as the desktop's card.
+  const engine = step?.messaged !== undefined;
+  const onlyTask = engine && text === null && card.reply === null;
   let back: CameBack;
   if (key === "working") {
     const at = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
@@ -270,23 +289,88 @@ export function messagedView(
     who: recipientBot,
     first,
     state: { mark, word: shown, tone },
-    spoken: `Messaged ${recipientBot.name}: ${first} ${shown}.`,
+    spoken: first
+      ? `Messaged ${recipientBot.name}: ${first} ${shown}.`
+      : `Messaged ${recipientBot.name}. ${shown}.`,
     sent: { who: sender, verb: sentVerb(key), at: clockOf(card.requestedAt), text },
     back,
     open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
     message: text,
+    ...(onlyTask ? { only: conversationLine(recipientBot.name, card.unavailable) } : {}),
     raw: {
       kind: "call",
       stepId: card.stepId,
       toolName: step?.toolName ?? BOT_MESSAGE_TOOL,
       startedAt: card.requestedAt,
       endedAt: card.endedAt,
-      ids: botMessageIds(card),
+      ids: botMessageIds(card, engine),
       error: step?.status === "failed" ? error : null,
       running: step ? step.status === "running" || step.status === "waiting" : false,
       truncated: step?.truncated ?? false,
     },
   };
+}
+
+function incomingBlocks(item: TranscriptItem, itemId: string) {
+  const row = itemId.slice(0, itemId.lastIndexOf(":"));
+  return item.blocks.flatMap((block) =>
+    block.kind === "text" &&
+    (item.role === "user"
+      ? item.messageId === row || (!item.messageId && item.id === itemId)
+      : block.messageId === row || (!block.messageId && item.id === itemId))
+      ? [block]
+      : [],
+  );
+}
+
+function incomingExcerpt(message: InterSessionMessage, item: TranscriptItem | undefined) {
+  const clipped = item
+    ? incomingBlocks(item, message.itemId).some((block) => block.clipped)
+    : false;
+  const text =
+    clipped && message.text.endsWith(GATEWAY_CUT_NOTE)
+      ? message.text.slice(0, -GATEWAY_CUT_NOTE.length)
+      : message.text;
+  return { text, clipped, cut: clipped || message.cut?.includes("text") === true };
+}
+
+type IncomingMessageRef = { role: "incoming"; text: string; cut: CutRef };
+
+/** The cut incoming message as a whole-history read can name it. */
+export function incomingMessageOf(
+  transcript: Transcript,
+  itemId: string,
+): IncomingMessageRef | null {
+  const message = transcript.interSession.find((each) => each.itemId === itemId);
+  const item = transcript.items.find((each) => each.id === itemId);
+  if (!message || !item) return null;
+  const shown = incomingExcerpt(message, item);
+  return shown.cut
+    ? {
+        role: "incoming",
+        text: shown.text,
+        cut: { itemId, clipped: shown.clipped },
+      }
+    : null;
+}
+
+/** Recover only the incoming row's words, using the same join as interSessionMessages. */
+export async function wholeIncomingText(
+  shown: IncomingMessageRef,
+  reads: {
+    read(itemId: string): Promise<TranscriptItem | null>;
+    readonly engine?: boolean | undefined;
+  },
+): Promise<string> {
+  const words = cutWords(reads.engine);
+  const item = await reads.read(shown.cut.itemId);
+  const blocks = item ? incomingBlocks(item, shown.cut.itemId) : [];
+  const text = blocks.map((block) => block.text).join("");
+  if (blocks.length === 0) throw new Error(words.gone);
+  if (blocks.some((block) => block.clipped)) throw new Error(words.gatewayCut);
+  if (!text.startsWith(shown.text) && !(shown.cut.clipped && shown.text === OVERSIZED_PLACEHOLDER))
+    throw new Error(words.gone);
+  return text;
 }
 
 /**
@@ -297,11 +381,14 @@ export function receivedView(
   message: InterSessionMessage,
   run: Run | undefined,
   env: MessagedEnv,
+  item?: TranscriptItem,
 ): MessagedView {
   const sender = senderOf(message, env.bots);
   const who = named(botFor(env.bots, sender.id, sender.name), env);
   const raw: RawSource = { kind: "incoming", content: incomingRaw(message, run) };
-  const text = scrub(message.text, env, message.cut?.includes("text"));
+  const shownMessage = incomingExcerpt(message, item);
+  const text = scrub(shownMessage.text, env, shownMessage.cut);
+  const cut = shownMessage.cut ? { cutIncomingItem: message.itemId } : {};
   if (!run)
     return {
       verb: MESSAGED_WORDS.from,
@@ -313,6 +400,7 @@ export function receivedView(
       back: null,
       open: null,
       message: text,
+      ...cut,
       raw,
     };
   const state = receivedState(run);
@@ -331,7 +419,7 @@ export function receivedView(
     spoken: `Message from ${who.name}: ${first} ${shown}.`,
     sent: { who, verb: "sent", at: clockOf(message.timestamp), text },
     back:
-      state === "working"
+      state === "queued" || state === "working"
         ? null
         : {
             kind: "note",
@@ -345,7 +433,28 @@ export function receivedView(
         ? openIn({ botId: sender.id, key: message.sourceSessionKey }, who.name, null, env)
         : null,
     message: text,
+    ...cut,
     raw,
+  };
+}
+
+/**
+ * A routine's message on the engine (`sender` `check-in`, #2474): the receiving row, with "Routine"
+ * in the place of "Message from <bot>", its words with no sender, and no avatar, as the desktop's
+ * (`ReceivedCardView`'s `routine`). It is never the person's.
+ */
+export function routineView(
+  item: TranscriptItem,
+  run: Run | undefined,
+  env: MessagedEnv,
+): MessagedView {
+  const view = receivedView(routineMessage(item), run, env, item);
+  return {
+    ...view,
+    verb: ROUTINE,
+    who: null,
+    spoken: view.state ? `${ROUTINE}: ${view.first} ${view.state.word}.` : ROUTINE,
+    sent: { who: null, verb: "", at: "", text: view.sent.text },
   };
 }
 

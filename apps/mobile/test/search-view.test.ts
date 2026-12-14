@@ -11,25 +11,12 @@ import {
   type MessageSearch,
   type Task,
   type Transcript,
-  mapHistory,
-  RawTable,
-  runsFromHistory,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { saidErrorRow } from "../../../packages/ui/src/live.ts";
-import {
-  dayAndTime,
-  openingOutcome,
-  type MessagesState,
-} from "../../../packages/ui/src/search/rules.ts";
+import { dayAndTime, type MessagesState } from "../../../packages/ui/src/search/rules.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import {
-  drawnHere,
-  searchView,
-  type SearchInput,
-  type SearchRow,
-} from "../src/presentation/search.ts";
+import { searchView, type SearchInput, type SearchRow } from "../src/presentation/search.ts";
 
 const SECRET = "device-token-7f3a9c2e";
 /** A credential with a run of white space in it, as a bootstrap token may be. */
@@ -144,6 +131,12 @@ describe("before anything is typed", () => {
 });
 
 describe("the groups", () => {
+  it("F-708: shows a task draft in Search without treating it as a message", () => {
+    const shown = view({ drafts: new Map([[DISK.key, { text: "Save the plan", at: NOW }]]) });
+    const row = rows(shown.groups[0]!)[0]!;
+    expect(row.second).toBe("Otto · Draft Save the plan");
+    expect(row.spoken).toContain("Draft Save the plan");
+  });
   it("come in section 5's order, and only those that found something", () => {
     const shown = view({ messages: done({ hits: [hit(1)] }) });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks", "messages"]);
@@ -201,10 +194,10 @@ describe("the rows", () => {
   it("show messages newest first, each with its task, sender and time, and its snippet as text", () => {
     const hits = [hit(3), hit(1), hit(2, { role: "user", snippet: "<em>Borrow</em>\n\n  this" })];
     const messages = view({ messages: done({ hits }) }).groups.find((g) => g.id === "messages")!;
-    expect(rows(messages).map((row) => [row.first, row.second])).toEqual([
-      [`Disk almost full on the media box · Otto · ${ago(1)}`, "disk 1"],
-      [`Disk almost full on the media box · User · ${ago(2)}`, "<em>Borrow</em> this"],
-      [`Disk almost full on the media box · Otto · ${ago(3)}`, "disk 3"],
+    expect(rows(messages).map((row) => [row.first, row.sender, row.time, row.second])).toEqual([
+      ["Disk almost full on the media box", "Otto", ago(1), "disk 1"],
+      ["Disk almost full on the media box", "User", ago(2), "<em>Borrow</em> this"],
+      ["Disk almost full on the media box", "Otto", ago(3), "disk 3"],
     ]);
   });
 
@@ -221,37 +214,6 @@ describe("the rows", () => {
       `Task Disk plan for Pip, Pip, ${ago(1)}`,
       `Message in Disk almost full on the media box, from a user, ${dayAndTime(NOW - 60_000)}: Clear the cache`,
     ]);
-  });
-
-  it("neither find nor open a failed run's error row, which its card says, as the chat draws it", () => {
-    const failed = [
-      { role: "user", content: "Check it", timestamp: 1, __openclaw: { id: "u-1", seq: 1 } },
-      {
-        role: "assistant",
-        content: "provider down, see https://status.example.com",
-        stopReason: "error",
-        errorMessage: "provider down, see https://status.example.com",
-        timestamp: 2,
-        __openclaw: { id: "a-2", seq: 2, runId: "run-a" },
-      },
-    ];
-    const transcript = {
-      ...history(DISK.key, "unused", ""),
-      items: mapHistory(failed),
-      runs: runsFromHistory(failed, null, { raw: new RawTable(), sessionKey: DISK.key, now: NOW }),
-    } as Transcript;
-    // The card says the row's words: the chat leaves the row to it, and so does search.
-    expect(saidErrorRow(transcript.runs[0]!)).toBe(
-      transcript.items.find((item) => item.messageId === "a-2")?.id,
-    );
-    const now = state({ transcripts: { [DISK.key]: transcript } });
-    const links = view({ query: "status", state: now }).groups.find((g) => g.id === "links");
-    expect(links).toBeUndefined();
-    const hit = { key: DISK.key, botId: "otto", messageId: "a-2", timestamp: 2 };
-    expect(
-      openingOutcome(now, (id) => id, { ...hit, sessionId: null, wasListed: true }, drawnHere)
-        ?.status,
-    ).not.toBe("open");
   });
 
   it("show a link's host, then its whole address, and a link that can't be handed over says why", () => {

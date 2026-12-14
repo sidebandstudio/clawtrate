@@ -1,14 +1,17 @@
 import {
+  AVATAR_ALL_COLOR_NAMES,
+  AVATAR_PARTS,
   botMainConversation,
   choiceFromPicture,
-  createBridgeSession,
   gatewayStamp,
+  jobDigest,
   firstChoice,
   initialAccountsState,
   initialState,
   mapAgents,
   NEEDS_A_JOB,
   setupMessage,
+  type AvatarChoice,
   type Bot,
   type BotCreationState,
   type BridgeCommand,
@@ -18,46 +21,65 @@ import {
 import { AccessibilityInfo } from "react-native";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSetupAsks } from "../src/setup-asks.ts";
-import {
-  grantingGateway,
-  openTask,
-  sentTexts,
-} from "../../../packages/core/test/client-harness.ts";
-import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
+import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { COLOR_WORDS } from "../../../packages/ui/src/bots/avatar-words.ts";
 import {
   accountPlan,
   drawBotPicture,
   newBotSetup,
+  NO_ACCOUNTS_POINTER,
+  READ_ACCOUNTS_AGAIN,
+  READING_ACCOUNTS,
+  randomLook,
+  STARTER,
   useNewBotDraft,
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { creaturePng } from "./fixtures/creature-png.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
+import { Creature } from "../src/components/Creature.tsx";
 import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
+const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: vi.fn(),
     sendAccessibilityEvent: vi.fn(),
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => false,
   },
-  KeyboardAvoidingView: "KeyboardAvoidingView",
+  Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+  Animated: {
+    View: "AnimatedView",
+    Value: class {
+      setValue() {}
+    },
+    timing: () => ({ start: () => {} }),
+  },
+  Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
   Modal: "Modal",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   Text: "Text",
   TextInput: "TextInput",
   View: "View",
-  useWindowDimensions: () => ({ scale: 3 }),
+  useWindowDimensions: () => dimensions,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: () => null }));
+vi.mock("../src/components/CreaturePicker.tsx", async (actual) => ({
+  ...(await actual()),
+  capturePicture: async () => (await import("./fixtures/creature-png.ts")).creaturePng,
+}));
 vi.mock("../src/components/icons.tsx", () => ({
   BackIcon: () => null,
   CheckIcon: () => null,
+  ChevronIcon: () => null,
   CloseIcon: () => null,
   EyeIcon: () => null,
 }));
@@ -80,8 +102,15 @@ const drawn: ReactTestRenderer[] = [];
 const JOB = "Keeps my reading list.";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// The look New bot starts from is random: each check starts from the first of every list.
+beforeEach(() => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+});
+
 afterEach(async () => {
   await act(async () => drawn.splice(0).forEach((renderer) => renderer.unmount()));
+  dimensions.fontScale = 1;
+  vi.restoreAllMocks();
 });
 
 describe("the account a new bot runs on", () => {
@@ -127,7 +156,11 @@ function setupState(): ClawtrateState {
   };
 }
 
-async function sheet(defaultModel: string, admin = true) {
+async function sheet(
+  defaultModel: string | null,
+  admin = true,
+  options?: { accounts?: GatewayAccount[]; labels?: boolean; engine?: true; simulator?: true },
+) {
   let state: ClawtrateState = {
     ...initialState,
     connection: {
@@ -138,14 +171,18 @@ async function sheet(defaultModel: string, admin = true) {
       gatewayUrl: "wss://gateway.example",
       canWrite: true,
       canAdmin: admin,
+      ...(options?.engine && { engine: true, computer: "Garden Mac" }),
     },
     accounts: {
       ...initialAccountsState,
       readOn: stamp,
       status: "ready",
       modelsStatus: "ready",
-      accounts: [account, { ...account, id: "openai:private", keptBy: "another-bot" }],
-      labels: true,
+      accounts: options?.accounts ?? [
+        account,
+        { ...account, id: "openai:private", keptBy: "another-bot" },
+      ],
+      labels: options?.labels ?? true,
       defaultModel,
       models: [
         {
@@ -164,15 +201,20 @@ async function sheet(defaultModel: string, admin = true) {
     botId: "test-bot",
     missing: [],
   });
-  const send = vi.fn(async (command: BridgeCommand) =>
-    command.type === "createBot" || command.type === "finishBot" ? creation : undefined,
-  );
+  let refreshResult: Promise<void> | null = null;
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "createBot" || command.type === "finishBot") return creation;
+    if (command.type === "refreshAccounts" && refreshResult) return refreshResult;
+    return undefined;
+  });
   const created = vi.fn();
   const focus = vi.fn();
   const runtime = {
     send,
     redact: (text: string) => text,
     client: { store: { get: () => state } },
+    ...(options?.engine ? { engine: true } : {}),
+    ...(options?.simulator && { simulator: true }),
   } as unknown as Runtime;
   function Screens() {
     const draftState = useNewBotDraft(state.connection.gatewayId);
@@ -204,6 +246,16 @@ async function sheet(defaultModel: string, admin = true) {
     send,
     created,
     focus,
+    /** The sheet's large creature: the picker's are still. */
+    face: () =>
+      renderer.root.find((node) => node.type === Creature && node.props.animate !== false).props,
+    picture: () =>
+      renderer.root.find((node) => node.type === Creature && node.props.animate !== false).props
+        .choice as AvatarChoice,
+    creatureOptions: () =>
+      renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
+      ),
     job: (text = JOB) => act(async () => host("new-bot-job").props.onChangeText(text)),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
@@ -236,10 +288,128 @@ async function sheet(defaultModel: string, admin = true) {
       state = { ...state, accounts: { ...state.accounts, creation: next } };
       return revise();
     },
+    setAccounts: (next: GatewayAccount[]) => {
+      state = { ...state, accounts: { ...state.accounts, accounts: next } };
+      return revise();
+    },
+    refreshResult: (next: Promise<void> | null) => {
+      refreshResult = next;
+    },
   };
 }
 
 describe("New bot on iPhone", () => {
+  it("F-035: a random look can be any creature, part and colour the picker offers", () => {
+    // A seeded Lehmer generator: the same thousand looks every run.
+    let seed = 1;
+    const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const looks = Array.from({ length: 1000 }, () => randomLook(next));
+    expect(randomLook(() => 0)).toEqual(firstChoice("clawling", AVATAR_ALL_COLOR_NAMES[0]!));
+    expect(new Set(looks.map((look) => look.color))).toEqual(new Set(AVATAR_ALL_COLOR_NAMES));
+    for (const [family, parts] of Object.entries<Record<string, readonly string[]>>(AVATAR_PARTS)) {
+      const ofFamily = looks.filter((look) => look.family === family);
+      expect(ofFamily.length).toBeGreaterThan(0);
+      for (const [part, values] of Object.entries(parts)) {
+        const seen = new Set(ofFamily.map((look) => look[part as keyof AvatarChoice]));
+        expect(seen, `${family} ${part}`).toEqual(new Set(values));
+      }
+      for (const look of ofFamily)
+        expect(Object.keys(look).sort()).toEqual([...Object.keys(parts), "family", "color"].sort());
+    }
+  });
+
+  it("F-035: New bot opens on a random look with its parts folded behind Change picture; the Simulator's opens on the starter", async () => {
+    vi.mocked(Math.random).mockReturnValue(0.7);
+    const ui = await sheet("openai/model");
+    expect(ui.picture()).toEqual(randomLook(() => 0.7));
+    expect(ui.picture()).not.toEqual(STARTER);
+    expect(ui.creatureOptions()).toHaveLength(0);
+    const toggle = () => ui.host("new-bot-picture").props;
+    expect(toggle()).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityLabel: "Change picture",
+      accessibilityState: { expanded: false },
+    });
+    await ui.press("new-bot-picture");
+    expect(toggle().accessibilityState).toEqual({ expanded: true });
+    expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
+    await ui.press("new-bot-picture");
+    expect(ui.creatureOptions()).toHaveLength(0);
+    const simulator = await sheet("openai/model", true, { simulator: true });
+    expect(simulator.picture()).toEqual(STARTER);
+  });
+
+  it("F-035: the parts chosen under Change picture stay when it folds and the sheet reopens, and Create sends them", async () => {
+    const ui = await sheet("openai/model");
+    await ui.press("new-bot-picture");
+    await ui.press("creature-shellfolk");
+    await ui.press("creature-shell-turret");
+    await ui.press("creature-teal");
+    const chosen: AvatarChoice = { family: "shellfolk", shell: "turret", color: "teal" };
+    await ui.press("new-bot-picture");
+    expect(ui.picture()).toEqual(chosen);
+    await ui.press("new-bot-close");
+    await ui.setOpen(false);
+    vi.mocked(Math.random).mockReturnValue(0.9);
+    await ui.setOpen(true);
+    expect(ui.picture()).toEqual(chosen);
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-gateway-choice");
+    await ui.press("new-bot-create");
+    const made = ui.send.mock.calls.find(([command]) => command.type === "createBot")![0];
+    expect(choiceFromPicture((made as { avatar: string }).avatar)).toEqual(chosen);
+  });
+
+  it("F-035: at accessibility text sizes New bot leaves the picker clear of the keyboard", async () => {
+    const standard = await sheet("openai/model");
+    expect(standard.host("new-bot-name").props.autoFocus).toBe(true);
+    dimensions.fontScale = 3;
+    const large = await sheet("openai/model");
+    expect(large.host("new-bot-name").props.autoFocus).toBe(false);
+  });
+
+  it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
+    const ui = await sheet("openai/model");
+    expect(ui.face()).toMatchObject({ size: 104, centred: true });
+    await ui.press("new-bot-picture");
+    const families = ["clawling", "shellfolk", "lantern"] as const;
+    expect(AVATAR_ALL_COLOR_NAMES).toHaveLength(14);
+    for (const family of families) {
+      let expected = firstChoice(family, ui.picture().color);
+      await ui.press(`creature-${family}`);
+      expect(ui.picture()).toEqual(expected);
+      const parts = Object.entries<readonly string[]>(AVATAR_PARTS[family]);
+      const ids = [
+        ...families,
+        ...parts.flatMap(([part, values]) => values.map((value) => `${part}-${value}`)),
+        ...AVATAR_ALL_COLOR_NAMES,
+      ];
+      expect(ui.creatureOptions().map((node) => node.props.testID)).toEqual(
+        ids.map((id) => `creature-${id}`),
+      );
+      const selected = (ids: readonly string[]) =>
+        ids.filter((id) => ui.host(`creature-${id}`).props.accessibilityState.checked);
+      expect(selected(families)).toEqual([family]);
+      for (const [part, values] of parts) {
+        for (const value of values) {
+          const id = `${part}-${value}`;
+          await ui.press(`creature-${id}`);
+          expected = { ...expected, [part]: value };
+          expect(ui.picture()).toEqual(expected);
+          expect(selected(values.map((v) => `${part}-${v}`))).toEqual([id]);
+        }
+      }
+      for (const color of AVATAR_ALL_COLOR_NAMES) {
+        expect(ui.host(`creature-${color}`).props.accessibilityLabel).toBe(COLOR_WORDS[color]);
+        await ui.press(`creature-${color}`);
+        expected = { ...expected, color };
+        expect(ui.picture()).toEqual(expected);
+        expect(selected(AVATAR_ALL_COLOR_NAMES)).toEqual([color]);
+      }
+    }
+    expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("createBot");
+  });
   it.each(["light", "dark"] as const)(
     "F-627: the job input uses the %s theme and a Done key",
     async (scheme) => {
@@ -285,57 +455,6 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain("new-bot-create");
     await ui.job();
     expect(ui.text()).not.toContain(NEEDS_A_JOB);
-  });
-
-  it("F-627: a refused setup retries the original outbox message once after creating another bot", async () => {
-    const task = botMainConversation("first", undefined);
-    const second = botMainConversation("second", undefined);
-    const server = grantingGateway();
-    server.handlers["agents.list"] = () => ({ agents: [{ id: task.botId }, { id: second.botId }] });
-    const { client, gateway, transcript } = await openTask({ key: task.key, gateway: server });
-    try {
-      const bridge = createBridgeSession(client);
-      await bridge.apply({ type: "openSession", key: task.key });
-      const asks = createSetupAsks(client.store.get, (command) => bridge.apply(command), vi.fn());
-      const current = gatewayStamp(client.state.connection);
-      asks.created(task.botId, newBotSetup(task.botId, JOB, current, true));
-      const first = asks.forTask(task, client.state)!;
-      expect(first.state).toBe("send");
-      gateway.handlers["chat.send"] = () => {
-        throw new GatewayError({ code: "INVALID_REQUEST", message: "Setup message refused" });
-      };
-      await Promise.all([first.ask(), first.ask()]);
-      await until(() => transcript().outbox[0]?.status === "failed");
-      asks.reconcile();
-      asks.created(second.botId, newBotSetup(second.botId, "Sorts books.", current, false));
-      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
-      const replacement = { ...task, key: "agent:first:replacement" };
-      expect(
-        asks.forTask(replacement, {
-          ...client.state,
-          tasksByBot: { ...client.state.tasksByBot, first: [replacement] },
-        }),
-      ).toBeNull();
-      const retry = asks.forTask(task, client.state)!;
-      expect(retry.state).toBe("unasked");
-      await first.ask();
-      expect(sentTexts(gateway)).toEqual([setupMessage(JOB)]);
-      const id = transcript().outbox[0]!.id;
-      gateway.handlers["chat.send"] = () => ({ runId: id, status: "started" });
-      await Promise.all([retry.ask(), retry.ask()]);
-      await until(() => transcript().outbox[0]?.status === "sent");
-      asks.reconcile();
-      await retry.ask();
-      expect(sentTexts(gateway)).toEqual([setupMessage(JOB), setupMessage(JOB)]);
-      expect(gateway.calls("chat.send")).toEqual([
-        expect.objectContaining({ idempotencyKey: id }),
-        expect.objectContaining({ idempotencyKey: id }),
-      ]);
-      expect(asks.forTask(task, client.state)).toBeNull();
-      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
-    } finally {
-      client.stop();
-    }
   });
 
   it.each([true, false])(
@@ -402,6 +521,7 @@ describe("New bot on iPhone", () => {
       key: listed.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 
@@ -438,6 +558,7 @@ describe("New bot on iPhone", () => {
       key: task.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 
@@ -469,18 +590,15 @@ describe("New bot on iPhone", () => {
       key: replacement.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 
   it("F-035 F-520: sends no untouched picture and embeds a chosen creature in a PNG", async () => {
-    // A 128 px PNG, as returned by the native capture callback.
-    const capture = vi.fn(
-      async () =>
-        "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAABSklEQVR4nO3SMQEAAAiAMPuX1hgebAk4mCVtvgP4ZYA4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0DcAa0TDvKxsgmiAAAAAElFTkSuQmCC",
-    );
+    const capture = vi.fn(async () => creaturePng);
     expect(await drawBotPicture(null, capture)).toBeNull();
     expect(capture).not.toHaveBeenCalled();
-    const choice = firstChoice("shellfolk", "pink");
+    const choice = firstChoice("shellfolk", "black");
     expect(choiceFromPicture(await drawBotPicture(choice, capture))).toEqual(choice);
   });
 
@@ -499,6 +617,69 @@ describe("New bot on iPhone", () => {
     }
   });
 
+  it("on the engine: the one account that can answer is chosen with no line, several ask to choose one, and the gateway's choice is gone", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.text()).not.toMatch(/Let the gateway choose|on your gateway|gateway's default/);
+      return ui;
+    };
+    const one = await opened([account]);
+    expect(one.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(one.text()).not.toContain("Choose an account");
+    const two = await opened([account, { ...account, id: "openai:home", label: "Home" }]);
+    expect(two.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+    expect(two.text()).toContain("Choose an account.");
+  });
+
+  it("on the engine at the accessibility sizes: the note to choose an account is left out, and a note that adds to the page's sentence stays", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      return ui;
+    };
+    const home = { ...account, id: "openai:home", label: "Home" };
+    const notHere = { ...home, status: "not-found" } as GatewayAccount;
+    // The largest standard size (23/17) keeps it; the first accessibility size (28/17) doesn't.
+    dimensions.fontScale = 23 / 17;
+    expect((await opened([account, home])).text()).toContain("Choose an account.");
+    dimensions.fontScale = 28 / 17;
+    expect((await opened([account, home])).text()).not.toContain("Choose an account");
+    expect(
+      (await opened([{ ...account, status: "missing" } as GatewayAccount, notHere])).text(),
+    ).toContain("Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.");
+  });
+
+  it("on the engine: only an account that can answer is chosen for you; with none that can, nothing is, Create stays off and the line says where to set one up", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      return ui;
+    };
+    const home = { ...account, id: "openai:home", label: "Home" };
+    const notHere = { ...home, status: "not-found" } as GatewayAccount;
+    // In either order: the account that can answer is chosen, not the first one.
+    for (const order of [
+      [account, notHere],
+      [notHere, account],
+    ]) {
+      const mixed = await opened(order);
+      expect(mixed.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+      expect(mixed.radio("OpenAI · Home").props.accessibilityState.checked).toBe(false);
+    }
+    for (const status of ["unchecked", "not-found", "missing"] as const) {
+      const none = await opened([{ ...account, status } as GatewayAccount, notHere]);
+      expect(none.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+      expect(none.host("new-bot-create").props.disabled).toBe(true);
+      expect(none.text()).toContain(
+        "Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.",
+      );
+    }
+  });
+
   it("F-472: chooses the shared account named by the gateway and sends its model and effort", async () => {
     const ui = await sheet("openai/model@openai:work");
     await ui.job();
@@ -509,7 +690,7 @@ describe("New bot on iPhone", () => {
     expect(ui.send).toHaveBeenCalledWith({
       type: "createBot",
       name: "",
-      avatar: null,
+      avatar: expect.stringMatching(/^data:image\/png;base64,/),
       job: JOB,
       account: account.id,
       provider: "openai",
@@ -521,6 +702,37 @@ describe("New bot on iPhone", () => {
       "test-bot",
       newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
     );
+  });
+
+  it.each([
+    ["a gateway", undefined],
+    ["the engine", true],
+  ] as const)("Create and set up's ask on %s", async (_, engine) => {
+    // A job past the most a bot's job keeps.
+    const long = `Keeps my reading list. ${"Notes every book. ".repeat(30)}`;
+    const ui = await sheet("openai/model", true, engine ? { engine } : undefined);
+    await ui.type("Test bot");
+    await ui.job(long);
+    await ui.press("new-bot-next");
+    // On the engine its one account is chosen already, and there is no gateway to choose.
+    if (!engine) await ui.press("new-bot-gateway-choice");
+    await ui.press("new-bot-create");
+    const [, ask] = ui.created.mock.lastCall!;
+    if (engine) {
+      // Its job is already the bot's own instructions: the ask doesn't repeat it.
+      expect(ask.text).toBe(MADE_SETUP_ASK);
+      expect(ask.text).not.toContain("Keeps my reading list.");
+    } else {
+      expect(ask.text).toBe(setupMessage(long));
+      const said = /^What you're for: (.*)\n\n/s.exec(ask.text)![1]!;
+      expect(Array.from(said)).toHaveLength(400);
+      expect(long.startsWith(said)).toBe(true);
+    }
+    expect(ask).toMatchObject({
+      botId: "test-bot",
+      stamp: { gatewayId: stamp.gatewayId, target: stamp.target },
+      state: "send",
+    });
   });
 
   it("F-034: the foot follows creating, the slow notice, failure and a successful retry", async () => {
@@ -609,6 +821,7 @@ describe("New bot on iPhone", () => {
   it("F-034 F-035: Back and reopening keep the draft. A successful Create clears it", async () => {
     const ui = await sheet("openai/model");
     await ui.type("Test bot");
+    await ui.press("new-bot-picture");
     await ui.press("creature-lantern");
     await ui.press("creature-pink");
     await ui.job();
@@ -619,6 +832,7 @@ describe("New bot on iPhone", () => {
     await ui.setOpen(false);
     await ui.setOpen(true);
     expect(ui.host("new-bot-name").props.value).toBe("Test bot");
+    await ui.press("new-bot-picture");
     expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
     expect(ui.host("creature-pink").props.accessibilityState.checked).toBe(true);
     await ui.job();
@@ -647,6 +861,43 @@ describe("New bot on iPhone", () => {
     await ui.press("new-bot-back");
     expect(ui.host("new-bot-name").props.value).toBe("Test bot");
   });
+
+  it("F-692: with no accounts, points to desktop Settings › Accounts and reads accounts again in place", async () => {
+    const ui = await sheet(null, true, { accounts: [] });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.text()).toContain("No accounts yet");
+    expect(ui.host("new-bot-no-accounts-pointer").props.children).toBe(NO_ACCOUNTS_POINTER);
+    expect(NO_ACCOUNTS_POINTER).toContain("Settings › Accounts");
+    expect(ui.host("new-bot-refresh-accounts").props.accessibilityLabel).toBe(READ_ACCOUNTS_AGAIN);
+    expect(ui.radio("Let the gateway choose").props.accessibilityLabel).toContain(
+      "No fixed account. The gateway picks an account for each run, as its account order allows.",
+    );
+
+    ui.send.mockClear();
+    const reading = Promise.withResolvers<void>();
+    ui.refreshResult(reading.promise);
+    await ui.press("new-bot-refresh-accounts");
+    expect(ui.send).toHaveBeenCalledExactlyOnceWith({ type: "refreshAccounts" });
+    expect(ui.host("new-bot-refresh-accounts").props.accessibilityLabel).toBe(READING_ACCOUNTS);
+    expect(ui.host("new-bot-refresh-accounts").props.accessibilityState).toEqual({
+      disabled: true,
+      busy: true,
+    });
+    // A second press while reading sends nothing more.
+    await ui.press("new-bot-refresh-accounts");
+    expect(ui.send).toHaveBeenCalledOnce();
+
+    ui.refreshResult(null);
+    await act(async () => reading.resolve());
+    expect(ui.host("new-bot-refresh-accounts").props.accessibilityLabel).toBe(READ_ACCOUNTS_AGAIN);
+
+    await ui.setAccounts([account]);
+    expect(ui.text()).not.toContain("No accounts yet");
+    expect(ui.text()).not.toContain(NO_ACCOUNTS_POINTER);
+    expect(ui.radio("OpenAI · Work").props.accessibilityLabel).not.toContain("openai:work");
+  });
 });
 
 it("F-627: the phone reads the job, requests admin, and saves in place on the read's stamp", async () => {
@@ -665,7 +916,11 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   const runtime = {
     send,
     redact: (text: string) => text,
-    client: { store: { get: () => ({ connection }) } },
+    client: {
+      store: {
+        get: () => ({ connection, discovery: { botsRead: stamp }, bots: [{ id: "test-bot" }] }),
+      },
+    },
   } as unknown as Runtime;
   const bot = { id: "test-bot", name: "Test bot" } as Bot;
   const element = () =>
@@ -684,6 +939,9 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   expect(load).toHaveBeenCalledOnce();
   expect(find("bot-job-value")[0]!.props.children).toBe(JOB);
   expect(find("bot-job-change")).toHaveLength(0);
+  expect(find("bot-job-access")[0]?.props.accessibilityLabel).toBe(
+    "Admin access needed. Creating a bot changes the gateway's settings.",
+  );
   await press("bot-job-access-ask");
   expect(send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
 
@@ -702,6 +960,7 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
     type: "setBotJob",
     botId: bot.id,
     job: "Keeps my notes.",
+    expected: jobDigest(JOB),
     stamp,
   });
   expect(find("bot-job-value")[0]!.props.children).toBe("Keeps my notes.");
@@ -724,7 +983,11 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     const runtime = {
       send,
       redact: (text: string) => text.replaceAll(secret, "••••"),
-      client: { store: { get: () => ({ connection }) } },
+      client: {
+        store: {
+          get: () => ({ connection, discovery: { botsRead: stamp }, bots: [{ id: "test-bot" }] }),
+        },
+      },
     } as unknown as Runtime;
     let renderer!: ReactTestRenderer;
     await act(async () => {
@@ -764,6 +1027,7 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     type: "setBotJob",
     botId: "test-bot",
     job: "Posts each morning.",
+    expected: jobDigest(`Posts with ${secret} each morning.`),
     stamp,
   });
   expect(JSON.stringify(send.mock.calls)).not.toContain("••••");

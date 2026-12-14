@@ -1,21 +1,28 @@
 import { Animated } from "react-native";
-import { createStore, initialState, type Bot, type Task } from "@clawtrate/core";
-import { createElement, useState, type ComponentProps } from "react";
+import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@clawtrate/core";
+import { createElement, useContext, useState, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDrafts } from "../src/drafts.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
+import { ThreadLinksContext } from "../src/thread-links.ts";
+import type { Tap } from "../src/host/push.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import { backOffset, endsBack, isBackSwipe } from "../src/presentation/swipe.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
 import type { Home } from "../src/screens/Home.tsx";
 import type { BotProfile } from "../src/screens/BotProfile.tsx";
 import type { BotTasks } from "../src/screens/BotTasks.tsx";
+import type { ConversationList } from "../src/screens/ConversationList.tsx";
 import type { Search } from "../src/screens/Search.tsx";
 import type { NewTask } from "../src/screens/NewTask.tsx";
 import type { Routines } from "../src/screens/Routines.tsx";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
+const drafts = createDrafts(memoryStorage());
+const work = { follow: vi.fn(), unfollow: vi.fn() };
 const client = { store: createStore(initialState) };
 
 const native = vi.hoisted(() => ({
@@ -25,6 +32,9 @@ const native = vi.hoisted(() => ({
   gateways: [] as { url: string }[],
   appChanged: null as ((status: string) => void) | null,
   cancelSetup: vi.fn(async () => {}),
+  /** The notification tap that launched the app, and the one listening for taps since. */
+  launchTap: null as Tap | null,
+  tapped: null as ((tap: Tap) => void) | null,
 }));
 
 vi.mock("react-native", async () => ({
@@ -53,12 +63,32 @@ vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
 vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: native.read }) }));
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
-  startRuntime: () => ({}),
+  shownRuntime: (() => {
+    const shown = {};
+    return { get: () => shown, subscribe: () => () => {} };
+  })(),
   useRuntime: (() => {
     const setupCodes = { cancel: native.cancelSetup };
+    const taps = {
+      launched: () => native.launchTap,
+      listen: (listener: (tap: Tap) => void) => {
+        native.tapped = listener;
+        return () => {
+          native.tapped = null;
+        };
+      },
+    };
     return () => ({
       client,
+      ...(client.store.get().connection.engine && {
+        engine: true,
+        drafts,
+        work,
+        redactExcerpt: (s: string) => s,
+        arrangements: { get: () => null },
+      }),
       setupCodes,
+      taps,
       gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
     });
   })(),
@@ -68,7 +98,6 @@ vi.mock("../src/window-shape.tsx", () => ({
   WindowShapeProvider: "WindowShapeProvider",
   useWindowShape: () => native.shape,
 }));
-vi.mock("../src/switcher-probe.ts", () => ({ useSwitcherProbe: () => {} }));
 vi.mock("../src/screens/Connect.tsx", () => ({
   Address: "Address",
   Pairing: "Pairing",
@@ -79,16 +108,37 @@ vi.mock("../src/screens/Connect.tsx", () => ({
 }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
 vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
+vi.mock("../src/components/BotCopy.tsx", async (load) => ({
+  ...(await load<object>()),
+  ImportSheet: "ImportSheet",
+}));
 vi.mock("../src/screens/Gateways.tsx", () => ({
   GatewayFeedback: "GatewayFeedback",
   GatewaysPage: "GatewaysPage",
   useGatewayStatus: () => ({ loading: false, problem: null }),
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
+vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/screens/Home.tsx", () => ({
-  Home: ({ onOpenBot, onNewBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
+  Home: ({
+    work,
+    firstBot,
+    besideChat,
+    selectedKey,
+    onOpenBeside,
+    onOpenBot,
+    onNewBot,
+    onSearch,
+    onNewTask,
+    onProfile,
+  }: ComponentProps<typeof Home>) =>
     createElement("Home", {
       onPress: () => onOpenBot("spruce"),
+      work,
+      firstBot,
+      besideChat,
+      selectedKey,
+      onOpenBeside,
       onNewBot,
       onSearch,
       onNew: () => onNewTask("spruce"),
@@ -111,6 +161,21 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
       onRoutines,
       onProfile,
       openKey,
+    }),
+}));
+vi.mock("../src/screens/ConversationList.tsx", () => ({
+  ConversationList: ({
+    selectedKey,
+    onOpen,
+    onBack,
+    onTaskGone,
+  }: ComponentProps<typeof ConversationList>) =>
+    createElement("ConversationList", {
+      selectedKey,
+      onBack,
+      onTaskGone,
+      onPress: () => onOpen({ key: first.key, botId: first.botId }),
+      onOpenMain: () => onOpen({ key: mainKey, botId: first.botId }),
     }),
 }));
 vi.mock("../src/screens/BotProfile.tsx", () => ({
@@ -140,8 +205,11 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onOpenTask,
     setupAsk,
     onTasks,
+    onInfo,
+    sidebar,
   }: ComponentProps<typeof Chat>) => {
     const [place] = useState(() => ({}));
+    const links = useContext(ThreadLinksContext);
     return createElement(
       SwipeBack,
       { ...backSwipe!, onBack: covered ? undefined : onBack, children: null },
@@ -151,6 +219,19 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         place,
         covered,
         onTasks,
+        onInfo: () => onInfo?.(gatewayStamp(client.store.get().connection)),
+        onFile: () =>
+          onInfo?.(gatewayStamp(client.store.get().connection), {
+            source: "attachment",
+            name: "Notes.md",
+            mimeType: "text/markdown",
+            size: 2,
+            artifactId: "notes",
+            drawnOn: { ...gatewayStamp(client.store.get().connection), connectedAt: 1 },
+          }),
+        sidebarHidden: sidebar?.hidden,
+        onToggleSidebar: sidebar?.toggle,
+        onTaskLink: links?.open,
         onPress: () => onOpenTask?.({ key: second.key, botId: second.botId, runId: null }),
       }),
     );
@@ -259,6 +340,199 @@ afterEach(async () => {
   native.reduce = true;
   native.gateways = [];
   native.cancelSetup.mockClear();
+  native.launchTap = null;
+});
+
+async function engineHome() {
+  client.store.set({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      engine: true,
+      status: "connected",
+      gatewayId: "garden",
+      canWrite: true,
+    },
+    discovery: { ...initialState.discovery, status: "ready" },
+    bots: [bot],
+    tasksByBot: { [bot.id]: [{ ...first, status: "waiting", waitingFor: "question" }, second] },
+  });
+  return draw();
+}
+const duo: WindowShape = {
+  width: 800,
+  height: 850,
+  sizeClass: "regular",
+  hasHinge: true,
+  verticalBarEdge: "none",
+  safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
+  regions: [],
+};
+
+it("F-005: unfolding keeps the first bot form in Home beside the empty chat", async () => {
+  const stamp = { gatewayId: "garden", target: 1, connectedAt: 2 };
+  client.store.set({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...stamp,
+      engine: true,
+      status: "connected",
+      canWrite: true,
+      canAdmin: true,
+    },
+    discovery: { ...initialState.discovery, status: "ready", botsRead: stamp, tasksRead: stamp },
+  });
+  const renderer = await draw();
+  const home = () => host(renderer.root, "Home")[0]!.props;
+  await act(async () => home().firstBot.first.patch({ name: "Spruce" }));
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(home().besideChat).toBe(true);
+  expect(home().firstBot.first.name).toBe("Spruce");
+  expect(host(renderer.root, "NoChat")).toHaveLength(1);
+});
+
+it("F-553: opening a task on the open Duo keeps Home beside the chat", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  const home = () => host(root, "Home")[0]!.props.work;
+  await act(async () => home().open(home().all.find((row: Task) => row.key === first.key)));
+  expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+  expect(host(root, "Home")).toHaveLength(1);
+  expect(host(root, "ConversationList")).toHaveLength(0);
+  expect(host(root, "Home")[0]!.props.selectedKey).toBe(first.key);
+  await act(async () => home().open(home().recent[0]));
+  expect(host(root, "Chat")[0]!.props.name).toBe(second.key);
+  expect(host(root, "Home")[0]!.props.selectedKey).toBe(second.key);
+});
+
+it("F-553: selecting a result after unfolding Search opens it beside Home", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  await press(host(root, "Home")[0]!, "onSearch");
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  await press(host(root, "Search")[0]!);
+  expect(host(root, "Home")[0]?.props.selectedKey).toBe(first.key);
+  expect(host(root, "Chat")[0]?.props.name).toBe(first.key);
+});
+
+it("F-555: folding and rotating keep the chat and restore the left stack in order", async () => {
+  native.shape = duo;
+  const renderer = await engineHome();
+  const { root } = renderer;
+  const chat = () => host(root, "Chat")[0]!;
+  const change = async (shape: WindowShape) => {
+    native.shape = shape;
+    await act(async () => renderer.update(createElement(App, {})));
+  };
+  await press(host(root, "Home")[0]!);
+  await act(async () => host(root, "Home")[0]!.props.work.toggle());
+  await press(host(root, "ConversationList")[0]!);
+  expect(chat().props.name).toBe(first.key);
+  const place = chat().props.place;
+  await press(chat(), "onTasks");
+  expect(host(root, "BotTasks")[0]!.props.openKey).toBe(first.key);
+  await press(chat(), "onToggleSidebar");
+  expect(chat().props.sidebarHidden).toBe(true);
+  await press(chat(), "onInfo");
+  expect(chat().props.sidebarHidden).toBe(false);
+  const info = host(root, "TaskInfo")[0]!;
+  expect(info.props.task.key).toBe(first.key);
+  await press(chat(), "onFile");
+  const file = host(root, "TaskInfo")[1]!;
+  expect(file.props.attachment.name).toBe("Notes.md");
+  const visible = () => {
+    for (let node = file.parent; node; node = node.parent)
+      if (node.props.accessibilityElementsHidden) return false;
+    return true;
+  };
+  expect(visible()).toBe(true);
+  await change({ ...duo, sizeClass: "compact", width: 466 });
+  expect(visible()).toBe(false);
+  expect(chat().props.sidebarHidden).toBeUndefined();
+  expect(chat().props.place).toBe(place);
+  await change({
+    ...duo,
+    width: 932,
+    height: 678,
+    regions: [{ kind: "division", x: 466, y: 0, width: 0, height: 678 }],
+  });
+  await change(duo);
+  expect(visible()).toBe(true);
+  await press(file, "onClose");
+  await press(info, "onClose");
+  await press(host(root, "BotTasks")[0]!, "onBack");
+  expect(host(root, "BotTasks")).toHaveLength(0);
+  expect(host(root, "ConversationList")[0]!.props.selectedKey).toBe(first.key);
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "ConversationList")).toHaveLength(0);
+  expect(chat().props.place).toBe(place);
+  await change({ ...duo, sizeClass: "compact", width: 466 });
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "Chat")).toHaveLength(0);
+  await change(duo);
+  expect(chat().props.name).toBe(first.key);
+});
+
+it("F-553: Open beside keeps the right task mounted while reading another", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  const home = () => host(root, "Home")[0]!.props;
+  await act(async () => home().work.open(home().work.recent[0]));
+  const chat = host(root, "Chat")[0]!;
+  await act(async () => home().onOpenBeside(first));
+  expect(host(root, "Chat").map((node) => node.props.name)).toEqual([first.key, second.key]);
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "Chat")[0]).toBe(chat);
+});
+
+it("F-696: archiving the open task from All tasks leaves the list beside the empty pane", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  await act(async () => host(root, "Home")[0]!.props.work.toggle());
+  const list = () => host(root, "ConversationList")[0]!;
+  await press(list());
+  expect(list().props.selectedKey).toBe(first.key);
+  await act(async () => list().props.onTaskGone(first.key));
+  expect(list().props.selectedKey).toBeNull();
+  expect(host(root, "Chat")).toHaveLength(0);
+  expect(host(root, "NoChat")).toHaveLength(1);
+});
+
+it("F-707: waiting work stays followed through opening a chat and Back, then releases on settlement", async () => {
+  work.follow.mockClear();
+  work.unfollow.mockClear();
+  const renderer = await engineHome();
+  const root = renderer.root;
+  const home = host(root, "Home")[0]!.props.work;
+  expect(work.follow).toHaveBeenCalledExactlyOnceWith(first.key);
+  await act(async () => home.open(home.all.find((row: Task) => row.key === first.key)));
+  expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+  expect(work.unfollow).not.toHaveBeenCalled();
+  await goBack(swipeHandlers(root)[0]!);
+  expect(work.follow).toHaveBeenCalledTimes(1);
+  expect(work.unfollow).not.toHaveBeenCalled();
+  await act(async () => {
+    client.store.update((state) => ({ ...state, tasksByBot: { [bot.id]: [first, second] } }));
+    renderer.update(createElement(App, {}));
+  });
+  expect(work.unfollow).toHaveBeenCalledExactlyOnceWith(first.key);
+});
+it("F-708: typing a new task does not rebuild Home, and Back picks up its draft", async () => {
+  const { root } = await engineHome();
+  const key = "garden|new:spruce";
+  await act(async () => host(root, "Home")[0]!.props.work.start(bot.id));
+  expect(host(root, "NewTask")).toHaveLength(1);
+  const listed = vi.spyOn(drafts, "list");
+  await act(async () => drafts.set(key, "Water roses"));
+  expect(listed).not.toHaveBeenCalled();
+  listed.mockRestore();
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "Home")[0]!.props.work.recent[0].draft).toBe("Water roses");
+  await act(async () => drafts.set(key, ""));
+  expect(host(root, "Home")[0]!.props.work.recent[0].draft).toBeUndefined();
 });
 
 it("F-627: the app retires a setup when the bot disappears and returns before React renders", async () => {
@@ -577,25 +851,66 @@ describe("F-618: the left-edge back gesture", () => {
     });
     expect(swipeHandlers(root)).toHaveLength(0);
     await press(host(root, "Home")[0]!);
-    expect(swipeHandlers(root)).toHaveLength(2);
+    expect(swipeHandlers(root)).toHaveLength(1);
     expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
-    expect(host(root, "BotTasks")[0]!.props.openKey).toBe(mainKey);
-    await press(host(root, "BotTasks")[0]!);
-    expect(host(root, "BotTasks")[0]!.props.openKey).toBe(first.key);
-    await press(host(root, "BotTasks")[0]!, "onOpenMain");
+    const list = () => host(root, "ConversationList")[0]!;
+    const chat = () => host(root, "Chat")[0]!;
+    expect(list().props.selectedKey).toBe(mainKey);
+    const place = chat().props.place;
+    await press(chat(), "onToggleSidebar");
+    expect(chat().props.sidebarHidden).toBe(true);
+    expect(chat().props.place).toBe(place);
+    await press(chat(), "onToggleSidebar");
+    expect(chat().props.sidebarHidden).toBe(false);
+    await press(list());
+    expect(list().props.selectedKey).toBe(first.key);
+    await press(list(), "onOpenMain");
     expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
-    await press(host(root, "BotTasks")[0]!);
-    const [list, chat] = swipeHandlers(root);
-    expect((await startSwipe(chat!, { x: 8 })).captured).toBe(false);
-    expect((await startSwipe(list!, { x: 328 })).captured).toBe(false);
-    await goBack(chat!, 328);
+    await press(list());
+    const [edge] = swipeHandlers(root);
+    expect((await startSwipe(edge!, { x: 8 })).captured).toBe(false);
+    await goBack(edge!, 328);
     expect(host(root, "BotTasks")).toHaveLength(1);
     expect(host(root, "NoChat")).toHaveLength(1);
     await goBack(swipeHandlers(root)[0]!);
     expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
-    await goBack(swipeHandlers(root)[1]!, 328);
+    await goBack(swipeHandlers(root)[0]!, 328);
     expect(host(root, "Home")).toHaveLength(1);
   });
+});
+
+it("F-671: a task link selects the same conversation as its row on the open Duo", async () => {
+  const { root } = await shell({
+    width: 800,
+    height: 850,
+    sizeClass: "regular",
+    hasHinge: true,
+    verticalBarEdge: "none",
+    safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
+    regions: [],
+  });
+  const gatewayId = "a".repeat(64);
+  await act(async () => {
+    const state = client.store.get();
+    const connection = { ...state.connection, gatewayId };
+    client.store.set({
+      ...state,
+      connection,
+      discovery: {
+        ...state.discovery,
+        tasksRead: { ...gatewayStamp(connection), connectedAt: connection.connectedAt },
+      },
+    });
+  });
+  const chat = () => host(root, "Chat")[0]!;
+  const list = () => host(root, "ConversationList")[0]!;
+  await press(host(root, "Home")[0]!);
+  await press(list());
+  expect(list().props.selectedKey).toBe(first.key);
+  await press(list(), "onOpenMain");
+  await act(async () => chat().props.onTaskLink({ gateway: gatewayId, key: first.key }));
+  expect(list().props.selectedKey).toBe(first.key);
+  expect(chat().props.name).toBe(first.key);
 });
 
 it("F-242: profile swipe returns to the header or the held bot's Home row", async () => {
@@ -612,4 +927,85 @@ it("F-242: profile swipe returns to the header or the held bot's Home row", asyn
   expect(host(renderer.root, "BotProfile")).toHaveLength(1);
   await goBack(swipeHandlers(renderer.root)[0]!);
   expect(host(renderer.root, "BotTasks")).toHaveLength(1);
+});
+
+describe("F-207: a tapped notification", () => {
+  const engineId = "engine-1";
+  const tap: Tap = { engineId, botId: bot.id, taskId: first.key };
+  /** The engine said welcome and listed its tasks. */
+  const onEngine = () =>
+    act(async () => {
+      const now = client.store.get();
+      client.store.set({
+        ...now,
+        connection: { ...now.connection, status: "connected", gatewayId: engineId, connectedAt: 1 },
+        discovery: {
+          ...now.discovery,
+          tasksRead: { gatewayId: engineId, target: 0, connectedAt: 1 },
+        },
+      });
+    });
+
+  it("that launched the app opens its task once the engine's welcome and list are in", async () => {
+    native.launchTap = tap;
+    client.store.set({ ...initialState, bots: [bot], tasksByBot: { [bot.id]: [first, second] } });
+    const renderer = await draw();
+    const { root } = renderer;
+    expect(host(root, "Chat")).toHaveLength(0);
+    await onEngine();
+    // This mock's state is read as the app draws: drawn again, as the store's change would.
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(host(root, "Chat").map((chat) => chat.props.name)).toEqual([first.key]);
+  });
+
+  it("while the app runs opens its task's chat afresh, so it comes to its card even when open", async () => {
+    const { root } = await shell();
+    await onEngine();
+    await act(async () => native.tapped!(tap));
+    const { name, place } = host(root, "Chat")[0]!.props;
+    expect(name).toBe(first.key);
+    await act(async () => native.tapped!(tap));
+    expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+    expect(host(root, "Chat")[0]!.props.place).not.toBe(place);
+  });
+
+  it("closes New bot without losing its draft", async () => {
+    const { root } = await shell();
+    await onEngine();
+    const newBot = () => press(host(root, "Home")[0]!, "onNewBot");
+    await newBot();
+    await act(async () => host(root, "NewBotSheet")[0]!.props.draftState.patch({ name: "Ada" }));
+    await act(async () => native.tapped!(tap));
+    expect(host(root, "NewBotSheet")).toHaveLength(0);
+    expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+    await act(async () => native.tapped!({ ...tap, taskId: "gone" }));
+    await newBot();
+    expect(host(root, "NewBotSheet")[0]!.props.draftState.draft.name).toBe("Ada");
+  });
+
+  it("closes Import a bot and opens its task", async () => {
+    const { root } = await engineHome();
+    await onEngine();
+    await press(host(root, "Home")[0]!, "onNewBot");
+    await press(host(root, "NewBotSheet")[0]!, "onImport");
+    expect(host(root, "ImportSheet")).toHaveLength(1);
+    await act(async () => native.tapped!(tap));
+    expect(host(root, "ImportSheet")).toHaveLength(0);
+    expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+  });
+
+  it("from another engine, or for a task that's gone, opens Home", async () => {
+    const { root } = await shell();
+    await onEngine();
+    for (const other of [
+      { ...tap, engineId: "engine-2" },
+      { ...tap, taskId: "gone" },
+    ]) {
+      await act(async () => native.tapped!(tap));
+      expect(host(root, "Chat")).toHaveLength(1);
+      await act(async () => native.tapped!(other));
+      expect(host(root, "Chat")).toHaveLength(0);
+      expect(host(root, "Home")).toHaveLength(1);
+    }
+  });
 });

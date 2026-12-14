@@ -23,6 +23,7 @@ export type SetupCodeOutcome =
         | "pairing-appeared"
         | "code-refused"
         | "unreachable"
+        | "unfinished"
         | "too-old"
         | "failed";
     };
@@ -207,6 +208,8 @@ function failure(error: ConnectionState["error"]): Finished {
     case "UNREACHABLE":
     case "SETUP_ENDPOINT_CHANGED":
       return { kind: "unreachable" };
+    case "UNFINISHED":
+      return { kind: "unfinished" };
     case "PAIRING_ENDED":
       // This gateway gives no separate answer for rejection and a vanished request.
       return { kind: "pairing-ended" };

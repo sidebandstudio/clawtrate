@@ -1,9 +1,34 @@
-// What a wait in the Simulator checks says when it runs out (#1218).
+// What a wait in the Simulator checks says when it runs out (#1218), and how screen reads
+// parse, retry and keep failure artifacts (#2015).
 
-import { describe, expect, it } from "vitest";
-import { until, whereAre } from "../simulator/harness.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  parseLayout,
+  saveScreen,
+  screenText,
+  until,
+  waitForLayout,
+  whereAre,
+  type MaestroChild,
+  type MaestroRun,
+} from "../simulator/harness.ts";
 
 const box = (y1: number, y2: number) => [{ x1: 24, y1, x2: 300, y2, text: "" }];
+
+const dirs: string[] = [];
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "clawtrate-screen-reads-"));
+  dirs.push(dir);
+  return dir;
+}
 
 // A limit already over, so each wait reads once.
 describe("until", () => {
@@ -44,5 +69,197 @@ describe("whereAre", () => {
     expect(whereAre(new Map(), "bot-name-otto", "bot-time-otto")).toBe(
       "no bot-name-otto and no bot-time-otto",
     );
+  });
+});
+
+describe("parseLayout", () => {
+  it("extracts bounds and raw JSON after Maestro's leading status line", () => {
+    const tree = JSON.stringify({
+      attributes: {},
+      children: [
+        {
+          attributes: {
+            "resource-id": "order-editor",
+            bounds: "[0,0][393,852]",
+            accessibilityText: "Edit order",
+          },
+        },
+      ],
+    });
+    const parsed = parseLayout(`Waiting for driver\n${tree}`);
+    expect(parsed.raw).toBe(tree);
+    expect(parsed.boxes.get("order-editor")).toEqual([
+      { x1: 0, y1: 0, x2: 393, y2: 852, text: "Edit order" },
+    ]);
+  });
+
+  it("throws a clear error when hierarchy output contains no JSON", () => {
+    expect(() => parseLayout("   ")).toThrow(/Maestro hierarchy returned no JSON: \(empty\)/);
+    expect(() => parseLayout("driver crashed")).toThrow(
+      /Maestro hierarchy returned no JSON: driver crashed/,
+    );
+  });
+});
+
+describe("saveScreen and waitForLayout", () => {
+  it("writes screenshot and hierarchy under screen-reads matching the iOS workflow upload globs", () => {
+    const output = tempDir();
+    const raw = JSON.stringify({ attributes: {}, children: [] });
+    const saved = saveScreen("Handles after dragging", raw, {
+      output,
+      takeScreenshot: (file) => writeFileSync(file, "png-bytes"),
+    });
+    expect(saved).toEqual({
+      png: "screen-reads/screenshots/handles-after-dragging.png",
+      json: "screen-reads/screen-hierarchy/handles-after-dragging.json",
+    });
+    expect(readFileSync(join(output, saved.png!), "utf8")).toBe("png-bytes");
+    expect(readFileSync(join(output, saved.json!), "utf8")).toBe(raw);
+  });
+
+  it("still saves the hierarchy when taking a screenshot throws", () => {
+    const output = tempDir();
+    const raw = JSON.stringify({ attributes: { "resource-id": "home-sort" } });
+    const saved = saveScreen("editor bounds (order-edit-after)", raw, {
+      output,
+      takeScreenshot: () => {
+        throw new Error("simctl busy");
+      },
+    });
+    expect(saved).toEqual({
+      png: null,
+      json: "screen-reads/screen-hierarchy/editor-bounds-order-edit-after.json",
+    });
+    expect(readFileSync(join(output, saved.json!), "utf8")).toBe(raw);
+  });
+
+  it("waits until pick succeeds without saving failure artifacts", async () => {
+    const saved: string[] = [];
+    const empty = JSON.stringify({ attributes: {}, children: [] });
+    const found = JSON.stringify({
+      attributes: {},
+      children: [{ attributes: { "resource-id": "order-editor", bounds: "[0,0][393,852]" } }],
+    });
+    let reads = 0;
+    const result = await waitForLayout("editor bounds", (at) => at.get("order-editor")?.[0], {
+      ms: 5_000,
+      read: async () => parseLayout((reads += 1) === 1 ? empty : found),
+      save: (name) => {
+        saved.push(name);
+        return { png: null, json: null };
+      },
+    });
+    expect(result).toEqual({ x1: 0, y1: 0, x2: 393, y2: 852, text: "" });
+    expect(reads).toBe(2);
+    expect(saved).toEqual([]);
+  });
+
+  it("saves screenshot and last hierarchy when waitForLayout times out", async () => {
+    const output = tempDir();
+    const homeTree = JSON.stringify({
+      attributes: {},
+      children: [{ attributes: { "resource-id": "home-sort", bounds: "[300,60][370,104]" } }],
+    });
+    const failed = waitForLayout("Handles before", (at) => at.get("order-handle-pip")?.[0], {
+      ms: -1,
+      describe: (at) => whereAre(at, "order-handle-pip", "order-handle-marlow"),
+      read: async () => parseLayout(homeTree),
+      save: (name, raw) =>
+        saveScreen(name, raw, {
+          output,
+          takeScreenshot: (file) => writeFileSync(file, "png-bytes"),
+        }),
+    });
+    await expect(failed).rejects.toThrow(
+      /Timed out waiting for Handles before: no order-handle-pip and no order-handle-marlow \(saved screenshot screen-reads\/screenshots\/handles-before\.png, hierarchy screen-reads\/screen-hierarchy\/handles-before\.json\)/,
+    );
+    expect(
+      readFileSync(join(output, "screen-reads/screen-hierarchy/handles-before.json"), "utf8"),
+    ).toBe(homeTree);
+    expect(readFileSync(join(output, "screen-reads/screenshots/handles-before.png"), "utf8")).toBe(
+      "png-bytes",
+    );
+  });
+
+  it("saves a screenshot when a hierarchy read throws before returning any tree", async () => {
+    const output = tempDir();
+    const failed = waitForLayout("Handles before", (at) => at.get("order-handle-pip")?.[0], {
+      ms: -1,
+      read: async () => {
+        throw new Error("maestro killed");
+      },
+      save: (name, raw) =>
+        saveScreen(name, raw, {
+          output,
+          takeScreenshot: (file) => writeFileSync(file, "png-bytes"),
+        }),
+    });
+    await expect(failed).rejects.toThrow(
+      /maestro killed \(saved screenshot screen-reads\/screenshots\/handles-before\.png\)/,
+    );
+    expect(readFileSync(join(output, "screen-reads/screenshots/handles-before.png"), "utf8")).toBe(
+      "png-bytes",
+    );
+  });
+});
+
+describe("screenText hierarchy retry on external SIGKILL", () => {
+  const child = (): MaestroChild => ({ exitCode: null, signalCode: null, kill: () => true });
+
+  it("retries once with --reinstall-driver when attempt 1 receives an external SIGKILL", async () => {
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const argsSeen: string[][] = [];
+    const maestro: MaestroRun = (_file, args) => {
+      argsSeen.push(args);
+      if (argsSeen.length === 1) {
+        const killed = Object.assign(new Error("Command failed: maestro hierarchy"), {
+          code: null,
+          killed: true,
+          signal: "SIGKILL",
+          stdout: "",
+          stderr: "",
+        });
+        return { child: child(), done: Promise.reject(killed) };
+      }
+      return { child: child(), done: Promise.resolve({ stdout: '{"attributes":{}}', stderr: "" }) };
+    };
+    const out = await screenText(undefined, undefined, maestro);
+    expect(out).toBe('{"attributes":{}}');
+    expect(argsSeen.map((a) => a.at(-1))).toEqual(["--no-reinstall-driver", "--reinstall-driver"]);
+  });
+
+  it("does not retry when the caller's signal aborted the read", async () => {
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const controller = new AbortController();
+    let calls = 0;
+    const maestro: MaestroRun = () => {
+      calls += 1;
+      const killed = Object.assign(new Error("killed by abort"), { signal: "SIGKILL" });
+      let rejectRun!: (error: Error) => void;
+      const done = new Promise<never>((_resolve, reject) => {
+        rejectRun = reject;
+      });
+      const fake: {
+        exitCode: number | null;
+        signalCode: NodeJS.Signals | null;
+        kill: MaestroChild["kill"];
+      } = {
+        exitCode: null,
+        signalCode: null,
+        kill: () => {
+          fake.signalCode = "SIGKILL";
+          rejectRun(killed);
+          return true;
+        },
+      };
+      queueMicrotask(() => controller.abort());
+      return { child: fake, done };
+    };
+    await expect(screenText(controller.signal, undefined, maestro)).rejects.toThrow(
+      "killed by abort",
+    );
+    expect(calls).toBe(1);
   });
 });

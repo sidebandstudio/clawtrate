@@ -14,15 +14,42 @@ export type Outline = {
   total: number;
 };
 
-/** A heading's text on one line, cut with an ellipsis past `MAX_OUTLINE_HEADING_CHARS`. */
+/** Made when a heading is first cut, where the runtime has it: a browser may not. */
+let graphemes: Intl.Segmenter | undefined;
+
+/**
+ * A heading's text on one line, cut with an ellipsis past `MAX_OUTLINE_HEADING_CHARS` code
+ * points. What is kept ends after a whole character a reader sees, within the bound: never between
+ * a letter and its accent, inside a joined emoji or a flag, or on a space. A heading whose first
+ * character alone is longer than that is an ellipsis alone.
+ */
 export function headingText(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
   const chars = [...line];
   if (chars.length <= MAX_OUTLINE_HEADING_CHARS) return line;
-  return `${chars
-    .slice(0, MAX_OUTLINE_HEADING_CHARS - 1)
-    .join("")
-    .trimEnd()}…`;
+  return `${line.slice(0, cutAt(chars))}…`;
+}
+
+/** Where a heading past its bound is cut, in UTF-16 units of its text; 0 to keep none of it. */
+function cutAt(chars: string[]): number {
+  if (typeof Intl.Segmenter !== "function") {
+    // Without it, a cut is sure to fall between two characters only between two ASCII ones.
+    for (let at = MAX_OUTLINE_HEADING_CHARS - 1; at > 0; at -= 1)
+      if (chars[at - 1]! < "\u0080" && chars[at - 1] !== " " && chars[at]! < "\u0080")
+        return chars.slice(0, at).join("").length;
+    return 0;
+  }
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const kept = chars.slice(0, MAX_OUTLINE_HEADING_CHARS - 1).join("");
+  // Only what is kept and the code point after it are read: that one says whether the cut falls
+  // between two characters. A character that ends in a space goes, with any sign joined to it.
+  let [before, start, end] = [0, 0, 0];
+  for (const { index, segment } of graphemes.segment(kept + chars[MAX_OUTLINE_HEADING_CHARS - 1])) {
+    if (index + segment.length > kept.length) break;
+    if (!segment.endsWith(" ")) [before, start, end] = [end, index, index + segment.length];
+  }
+  // A sign before a control character is a character of its own, which the ellipsis would join.
+  return [...graphemes.segment(`${kept.slice(start, end)}…`)].length > 1 ? end : before;
 }
 
 /**

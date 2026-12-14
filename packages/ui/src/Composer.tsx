@@ -1,22 +1,41 @@
 import {
+  atMenuRows,
+  isPersonsOwn,
   isStopNow,
   jsonTextLength,
+  MAX_MENU_QUERY_CHARS,
+  MAX_MENU_ROWS,
+  MAX_SHOWN,
+  parseThreadLinkMarkdown,
+  UNTITLED_THREAD,
+  THREAD_DRAG_TYPE,
+  threadChip,
+  withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
+  newTaskMade,
   quotedMessage,
+  refusedLinkState,
+  refusedTaskId,
+  unansweredSend,
   type AttachmentInfo,
+  type LinkedThread,
   type Bot,
   type MenuRow,
   type OutgoingMessage,
   type Quote,
+  type RefusedLinkState,
   type Run,
   type SendLimits,
   type Transcript,
 } from "@clawtrate/core";
 import {
   useCallback,
+  useContext,
   useEffect,
+  useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -27,7 +46,10 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { fileRequest, type RequestFile } from "./ReplyFiles.tsx";
 import { useBridge } from "./bridge.tsx";
+import { keepFiles, keptFilesOf } from "./kept-files.ts";
+import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
 import {
@@ -39,19 +61,24 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
+  chipTag,
   chosenText,
+  leadingCommand,
+  tasksRefusal,
   matches,
-  MAX_SHOWN,
   MENU_WORDS,
   menuAt,
+  OWN_MARK,
   sentText,
   shown,
   TAG,
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
+import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
   bindQuotes,
   bringBack,
@@ -62,6 +89,17 @@ import {
   useQuotes,
 } from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
+import {
+  askAboutFile,
+  currentReadingAsk,
+  dropReadingChip,
+  pageChip,
+  pagedText,
+  readingSent,
+  useReadingAsk,
+} from "./work/reading-ask.ts";
+import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
+import { draggedThread } from "./thread-links.ts";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -113,12 +151,63 @@ function writeDraft(key: string, text: string): void {
   }
 }
 
+// Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
+// kept the same way and as long as the words.
+const draftTasks = new Map<string, string[]>();
+/** A chip's refusal: the engine's sentence, and what became of its thread when it is that. */
+const linkRefusalOf = (error: unknown) => ({
+  reason: error instanceof Error ? error.message : String(error),
+  state: refusedLinkState(error),
+});
+
+function readDraftTasks(key: string): string[] {
+  if (draftTasks.has(key)) return draftTasks.get(key)!;
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(`clawtrate.draft-tasks.${key}`) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function writeDraftTasks(key: string, keys: string[]): void {
+  draftTasks.set(key, keys);
+  try {
+    if (keys.length > 0) localStorage.setItem(`clawtrate.draft-tasks.${key}`, JSON.stringify(keys));
+    else localStorage.removeItem(`clawtrate.draft-tasks.${key}`);
+  } catch {
+    // Storage may be unavailable; the keys still live for this page.
+  }
+}
+
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
-export type Notice = { id: string; title: string; reason: string | null; retry?: () => void };
+export type Notice = {
+  id: string;
+  title: string;
+  reason: string | null;
+  retry?: () => void;
+  /** Said in full, wrapping where it needs to, rather than cut to one line. */
+  wrap?: true;
+};
+
+/**
+ * What a Start as new task whose answer never came says, once, in the conversation it was sent
+ * from, with no Try again: the message may be in a task already. Whether its task was made comes
+ * from the error's own field (`newTaskMade`), never from its words.
+ */
+export function unconfirmedNewTask(error: unknown, bot: string): Omit<Notice, "id"> {
+  // Where to check is the point of it: it is said in full, never cut.
+  return {
+    title: "Couldn't confirm your message was sent.",
+    reason: newTaskMade(error)
+      ? "Check the new task before sending again."
+      : `Check ${bot}'s tasks before sending again.`,
+    wrap: true,
+  };
+}
 
 /**
  * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway
@@ -134,32 +223,6 @@ export const composedText = (
   const lead = leadingCommand(chips, words);
   return lead ? quotedMessage(quotes, lead.rest, lead.line) : quotedMessage(quotes, words);
 };
-
-/**
- * The command a message begins with, whether chosen from "/" (a chip) or typed at the start of
- * its first line: that line, the words after it, and what kind of command it is, from the "/"
- * menu's rows when they are known (`unknown` otherwise; `/skill …` is always a skill).
- */
-export function leadingCommand(
-  chips: readonly MenuRow[],
-  words: string,
-  rows: readonly MenuRow[] | null = null,
-): { line: string; rest: string; kind: MenuRow["kind"] | "unknown" } | null {
-  if (chips.length > 0)
-    return { line: chips.map((chip) => chip.insert).join(" "), rest: words, kind: chips[0]!.kind };
-  const typed = words.trimStart();
-  if (!/^\/\S/.test(typed)) return null;
-  const end = typed.indexOf("\n");
-  const line = (end < 0 ? typed : typed.slice(0, end)).trimEnd();
-  const [first = "", second] = line.split(/\s+/);
-  const named = second === undefined ? first : `${first} ${second}`;
-  const row = rows?.find((each) => each.insert === first || each.insert === named);
-  return {
-    line,
-    rest: end < 0 ? "" : typed.slice(end + 1),
-    kind: first.toLowerCase() === "/skill" ? "skill" : (row?.kind ?? "unknown"),
-  };
-}
 
 /**
  * Why this draft's quotes can't go, or null: past the most one message quotes (a send that didn't
@@ -189,6 +252,58 @@ export function quotesRefusal(
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
 
+type MenuState = {
+  trigger: "/" | "@";
+  query: string;
+  rows: MenuRow[] | null;
+  /** Whether the gateway's answer held every matching row (fewer than `MAX_MENU_ROWS`). */
+  complete: boolean;
+  error: string | null;
+  /** The failed read's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
+  failure?: unknown;
+  loading: boolean;
+};
+
+/** The menu's line when its read failed: the engine's "not available yet", else the reason. */
+export function MenuFailed({ error, failure }: { error: string; failure?: unknown }) {
+  return (
+    <p className="composer-menu-note" role="alert">
+      {failure instanceof ForeignAnswerError
+        ? AT_MENU_WORDS.unavailable
+        : isNotAvailable(failure)
+          ? notAvailableWords("This menu")
+          : MENU_WORDS.failed(error)}
+    </p>
+  );
+}
+
+/** Whether `state` already holds every row that could match `query` for `trigger`. */
+function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string): boolean {
+  if (!state || state.trigger !== trigger || state.rows === null || state.error !== null)
+    return false;
+  const loaded = state.query.toLowerCase();
+  const typed = query.toLowerCase();
+  return state.complete ? typed.includes(loaded) : typed === loaded;
+}
+
+/**
+ * The grey detail at a "/" or "@" row's end: whose a row is, in words. On the engine, a bot's own
+ * skill is "<Bot>'s own" and the agent's rows have none.
+ */
+export function MenuRowTag({ row, bot }: { row: MenuRow; bot: string }) {
+  if (row.source === undefined) return <span className="composer-menu-tag">{TAG[row.kind]}</span>;
+  if (row.source === "agent") return null;
+  return (
+    <span className="composer-menu-tag own">
+      <span>{bot}</span>
+      {OWN_MARK}
+    </span>
+  );
+}
+
+/** Whether `text` is a stop the person typed that must never wait on a menu read. */
+const isTypedStop = (text: string) => isStopNow(text) || /^\/stop$/i.test(text.trim());
+
 export function Composer({
   bot,
   gateway,
@@ -204,7 +319,9 @@ export function Composer({
   onClearNotices,
   onAnnounce,
   focusRef,
+  requestFile,
   limits,
+  holding = null,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -222,11 +339,18 @@ export function Composer({
   onClearNotices: () => void;
   onAnnounce: (text: string) => void;
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
+  requestFile?: React.RefObject<RequestFile | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
+  /**
+   * Why Send waits while the chat shown is the copy kept of it, until this task's own read: said
+   * by Send and the field. Nothing is sent, and the draft stays, until then.
+   */
+  holding?: string | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
+  const holdingId = useId();
   // A draft belongs to one task on one gateway.
   const draftKey = `${gateway ?? ""}|${taskKey}`;
   const [text, setTextState] = useState(() => readDraft(draftKey));
@@ -237,7 +361,22 @@ export function Composer({
     },
     [draftKey],
   );
-  const [files, setFiles] = useState<Attached[]>([]);
+  // A chip whose thread the engine refused to link, with its words, until it is removed or the
+  // composer moves to another task.
+  const [refusedLinks, setRefusedLinks] = useState<
+    Readonly<Record<string, { reason: string; state: RefusedLinkState | null }>>
+  >({});
+  useEffect(() => setRefusedLinks({}), [draftKey]);
+  // An engine draft's files stay with it while this composer is away (Settings, Routines, another
+  // task, a reconnect), until they are sent or removed: in this window's memory only (`kept-files`).
+  const [files, setFiles] = useState<Attached[]>(() => keptFilesOf<Attached>(gateway, taskKey));
+  useEffect(() => keepFiles(gateway, taskKey, files), [gateway, taskKey, files]);
+  // Files live only in this window: a restart asks first while any wait here, also while this
+  // composer is away and an engine draft's files are kept for its return.
+  useEffect(() => {
+    holdFiles(draftKey, files.length);
+    return () => holdFiles(draftKey, keptFilesOf(gateway, taskKey).length);
+  }, [draftKey, gateway, taskKey, files.length]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;
@@ -245,6 +384,9 @@ export function Composer({
   // Once the gateway confirms the session, the passages kept for this task are that session's.
   useEffect(() => bindQuotes(place), [place]);
   const quotes = useQuotes(place);
+  // A file open in the reading view over this conversation: the field asks about it (its page as a
+  // chip), and a message takes the file with it.
+  const reading = useReadingAsk(gatewayId, taskKey);
   // A passage just added here: the field takes focus, once the pane has given the window back.
   useEffect(
     () =>
@@ -267,26 +409,49 @@ export function Composer({
   // The chip command whose skill Undo is taking off, kept apart from the line Dismiss clears.
   const [detaching, setDetaching] = useState<string | null>(null);
   /** The menu the words before the caret open: its trigger, what follows it, and where it starts. */
-  const [picker, setPicker] = useState<{ trigger: "/" | "@"; query: string; start: number } | null>(
-    null,
-  );
-  const [menuRows, setMenuRows] = useState<{
+  const [picker, setPickerState] = useState<{
     trigger: "/" | "@";
-    rows: MenuRow[] | null;
-    error: string | null;
+    query: string;
+    start: number;
   } | null>(null);
+  const pickerRef = useRef<{ trigger: "/" | "@"; query: string; start: number } | null>(null);
+  const setPicker = useCallback(
+    (next: { trigger: "/" | "@"; query: string; start: number } | null) => {
+      pickerRef.current = next;
+      setPickerState(next);
+    },
+    [],
+  );
+  const [menuRows, setMenuRows] = useState<MenuState | null>(null);
+  // A read that answers after this composer is gone (another task or gateway) asks nothing more.
+  useEffect(
+    () => () => {
+      pickerRef.current = null;
+    },
+    [],
+  );
   /** The latest menu read; an earlier one's answer is not shown. */
   const menuRead = useRef(0);
-  /** The menu open now, for an answer that settles after the render that asked. */
-  const openMenu = useRef<"/" | "@" | null>(null);
-  useLayoutEffect(() => {
-    openMenu.current = picker?.trigger ?? null;
-  });
   /** The latest skill chosen to attach; only its answer sets the line. */
   const attachChoice = useRef(0);
   const [active, setActive] = useState(0);
   /** Where the caret goes once the field shows the text just set, if somewhere. */
   const caretAt = useRef<number | null>(null);
+  useImperativeHandle(
+    requestFile,
+    () => (name) => {
+      if (!connected || holding || !focusRef.current) return;
+      const request = fileRequest(name);
+      const next = text.endsWith(request) ? text : text + (text ? "\n\n" : "") + request;
+      if (next !== text) {
+        caretAt.current = next.length;
+        setText(next);
+        onAnnounce("File request added to your draft.");
+      }
+      focusRef.current.focus();
+    },
+    [connected, holding, text, focusRef, setText, onAnnounce],
+  );
   useLayoutEffect(() => {
     if (caretAt.current === null) return;
     focusRef.current?.setSelectionRange(caretAt.current, caretAt.current);
@@ -311,6 +476,62 @@ export function Composer({
   // The mode chosen from the menu lasts for the run it was chosen in.
   const [chosen, setChosen] = useState<{ run: string; mode: "steer" | "queue" } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The tasks the message links, each dragged onto the field or chosen from "@": their keys only,
+  // kept with the draft. Each is drawn from the list as it is now, and sent as its link only while
+  // the list holds it.
+  const [taskKeys, setTaskKeysState] = useState(() => readDraftTasks(draftKey));
+  const setTaskKeys = useCallback(
+    (next: (current: string[]) => string[]) =>
+      setTaskKeysState((current) => {
+        const keys = next(current);
+        writeDraftTasks(draftKey, keys);
+        return keys;
+      }),
+    [draftKey],
+  );
+  const threadLinks = useContext(ThreadLinksContext);
+  const gatewayNow = threadLinks?.gatewayId ?? null;
+  const listedTask = useCallback(
+    (key: string) =>
+      gatewayNow === null ? undefined : threadLinks?.tasks.find((task) => task.key === key),
+    [gatewayNow, threadLinks],
+  );
+  /** The links of the keys the list holds now, with their titles now. */
+  const linksNow = useCallback(
+    (keys: readonly string[]) =>
+      keys.flatMap((key) => {
+        const task = listedTask(key);
+        return task ? [{ link: { gateway: gatewayNow!, key }, title: task.title }] : [];
+      }),
+    [gatewayNow, listedTask],
+  );
+  const linked = useMemo(() => linksNow(taskKeys), [linksNow, taskKeys]);
+  // Each chip's title as the list last held it, for a chip whose task it no longer holds.
+  const [titlesSeen, setTitlesSeen] = useState<Readonly<Record<string, string>>>({});
+  useEffect(() => {
+    const fresh = linked.filter(({ link, title }) => title && titlesSeen[link.key] !== title);
+    if (fresh.length === 0) return;
+    const seen = Object.fromEntries(fresh.map(({ link, title }) => [link.key, title]));
+    setTitlesSeen((current) => ({ ...current, ...seen }));
+  }, [linked, titlesSeen]);
+  /**
+   * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
+   * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
+   */
+  const addTask = async (markdown: string): Promise<string | null> => {
+    const link = parseThreadLinkMarkdown(markdown)?.link;
+    const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
+    // A message never links its own thread.
+    if (!task || task.key === taskKey) return null;
+    // And the client would link it: listed there too, its title carrying no credential it holds.
+    const linkable = await bridge.invoke({ type: "linkTasks", keys: [task.key] }).catch(() => []);
+    if (linkable.length === 0) return null;
+    setTaskKeys((current) => (current.includes(task.key) ? current : [...current, task.key]));
+    focusRef.current?.focus();
+    return task.title || UNTITLED_THREAD;
+  };
+  // A thread's row held over the field.
+  const [threadOver, setThreadOver] = useState(false);
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
 
@@ -318,6 +539,7 @@ export function Composer({
   const view: ComposerView = composerFor(transcript, {
     bot: bot.name,
     connected,
+    holding: holding !== null,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -326,26 +548,46 @@ export function Composer({
   // a command chip's text in front, and each file as the request names it.
   const refusalOf = (file: Attached) =>
     file.error ?? refusalFor({ size: file.bytes, type: file.mimeType, name: file.name }, ceilings);
+  // The reading view's file goes with the message as a chosen file does, and is checked as one.
+  const readingFile = reading?.file ?? null;
+  const readingRefused = readingFile
+    ? refusalFor(
+        { size: readingFile.bytes, type: readingFile.type, name: readingFile.name },
+        ceilings,
+      )
+    : null;
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
-      text: composedText(tokens, quotes, text),
+      text: composedText(tokens, quotes, withThreadLinks(text, linked)),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
-      files: files.map((file) => ({
-        fileName: file.name,
-        mimeType: file.mimeType,
-        bytes: file.bytes,
-      })),
+      files: [
+        ...files.map((file) => ({
+          fileName: file.name,
+          mimeType: file.mimeType,
+          bytes: file.bytes,
+        })),
+        ...(readingFile
+          ? [{ fileName: readingFile.name, mimeType: readingFile.type, bytes: readingFile.bytes }]
+          : []),
+      ],
     },
     ceilings,
   );
   const tooMuch = whole !== null;
   // The "/" menu's rows, when they have been read: they tell a typed command's kind.
   const slashRows = menuRows?.trigger === "/" ? menuRows.rows : null;
-  const quotesRefused = quotesRefusal(tokens, quotes, text, slashRows);
+  const quotesRefused =
+    quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
+    tasksRefusal(tokens, linked.length, text, slashRows);
+  const linkRefused = taskKeys.map((key) => refusedLinks[key]?.reason).find(Boolean) ?? null;
   const refused =
-    files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
+    linkRefused !== null ||
+    files.some((file) => refusalOf(file) !== null) ||
+    readingRefused !== null ||
+    tooMuch ||
+    quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
   // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
@@ -356,11 +598,21 @@ export function Composer({
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent =
-    text.trim().length > 0 || files.length > 0 || tokens.length > 0 || quotes.length > 0;
-  const canSend = hasContent && !refused && !uploading && !attaching;
-  const refusalReason = refused
-    ? (quotesRefused ?? whole ?? "Remove the files that are too large to send.")
-    : null;
+    text.trim().length > 0 ||
+    files.length > 0 ||
+    tokens.length > 0 ||
+    quotes.length > 0 ||
+    linked.length > 0;
+  const canSend = hasContent && !refused && !uploading && !attaching && holding === null;
+  const refusalReason =
+    holding ??
+    (refused
+      ? (linkRefused ??
+        quotesRefused ??
+        readingRefused ??
+        whole ??
+        "Remove the files that are too large to send.")
+      : null);
 
   const stop = useCallback(
     (run: Run) => {
@@ -382,6 +634,8 @@ export function Composer({
   const sendAs = useCallback(
     async (how: SendMode | "new-task") => {
       if (!canSend) {
+        // Waiting for the chat's own read: nothing is sent, and the draft stays as it is.
+        if (holding !== null) return;
         // A refused file already says why beside it; a file on its way says nothing else.
         if (hasContent && uploading && !refused)
           onNotice({
@@ -427,6 +681,7 @@ export function Composer({
         files.length === 0 &&
         tokens.length === 0 &&
         quotes.length === 0 &&
+        linked.length === 0 &&
         isStopNow(text)
       ) {
         if (!view.stoppable) {
@@ -442,12 +697,20 @@ export function Composer({
         return;
       }
       // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
-      // quotes never go behind one of the gateway's own commands, which would drop them.
-      if (quotes.length > 0 && leadingCommand(tokens, text, slashRows)?.kind === "unknown") {
-        const rows = await bridge
+      // quotes and tasks never go behind one of the gateway's own commands, which would drop them,
+      // and a page's line goes with a skill and not with one of those.
+      const paging = how !== "new-task" && reading?.chip === true && reading.page !== null;
+      let rows = slashRows;
+      if (
+        (quotes.length > 0 || linked.length > 0 || paging) &&
+        leadingCommand(tokens, text, slashRows)?.kind === "unknown"
+      ) {
+        rows = await bridge
           .invoke({ type: "readComposerMenu", key: taskKey, trigger: "/" })
           .catch(() => null);
-        const refusal = quotesRefusal(tokens, quotes, text, rows);
+        const refusal =
+          quotesRefusal(tokens, quotes, text, rows) ??
+          tasksRefusal(tokens, linked.length, text, rows);
         if (refusal) {
           onNotice({ title: "Couldn't send this message.", reason: refusal });
           return;
@@ -466,13 +729,88 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      const body = composedText(chips, send.quotes, words);
+      // The tasks as they stand now, after any wait: the draft's keys and the client's list read
+      // again, and each link built by the client. What is cleared is exactly what is sent, and
+      // what the message links is exactly what its text shows. On the engine every chip goes, or
+      // the message waits: a chip whose task the list no longer holds says why on itself.
+      const keysNow = readDraftTasks(draftKey);
+      const engine = threadLinks?.engine === true;
+      let sent: LinkedThread[] | null | undefined = [];
+      if (keysNow.length > 0) {
+        const read = { type: "linkTasks", keys: keysNow } as const;
+        sent = await bridge
+          .invoke(engine ? { ...read, refuseUnlisted: true } : read)
+          .catch((error: unknown) => {
+            const key = refusedTaskId(error);
+            if (key === null || !keysNow.includes(key)) return null;
+            setRefusedLinks((current) => ({ ...current, [key]: linkRefusalOf(error) }));
+            return undefined;
+          });
+      }
+      if (sent === undefined) {
+        submitting.current = false;
+        send.settle(false);
+        return;
+      }
+      if (sent === null || (engine && sent.length < keysNow.length)) {
+        submitting.current = false;
+        send.settle(false);
+        onNotice({
+          title: "Couldn't send this message.",
+          reason: "Its tasks couldn't be read. Send it again.",
+        });
+        return;
+      }
+      const sentKeys = sent.map(({ link }) => link.key);
+      const linkedWords = withThreadLinks(words, sent);
+      const composed = composedText(chips, send.quotes, linkedWords);
+      // What is sent leaves the field now, before any wait: anything typed or added while the
+      // reading view's file is handed over stays for the next message. A send that doesn't go
+      // puts what it took back in front of it.
       const taken = files;
-      const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
       setFiles([]);
       setTokens([]);
+      setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
+      setRefusedLinks({});
       setPicker(null);
+      const putBack = () => {
+        setTextState((current) => {
+          const back = current.trim() ? `${words}\n${current}` : words;
+          writeDraft(draftKey, back);
+          return back;
+        });
+        setFiles((current) => [...taken, ...current]);
+        setTokens((current) => [...chips, ...current]);
+        setTaskKeys((current) => [
+          ...sentKeys,
+          ...current.filter((key) => !sentKeys.includes(key)),
+        ]);
+      };
+      // Over the reading view: the file goes with it, as a chosen file does, and its page first.
+      const asking = how === "new-task" ? null : reading;
+      const asked = asking ? await asking.attach().catch(() => null) : null;
+      if (asking && !asked) {
+        putBack();
+        submitting.current = false;
+        send.settle(false);
+        onNotice({
+          title: "Couldn't send this message.",
+          reason: "The file couldn't be attached. Your message is still here. Send it again.",
+        });
+        return;
+      }
+      const body =
+        asking?.chip && asking.page !== null
+          ? pagedText(composed, pageChip(asking.page), leadingCommand(chips, linkedWords, rows))
+          : composed;
+      const attachmentIds = [
+        ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
+        ...(asked ? [asked.id] : []),
+      ];
+      // The chips' tasks, only when there are any: a send without chips is the command it was.
+      const linkKeys = sentKeys;
+      const links = linkKeys.length > 0 ? { linkKeys } : {};
       try {
         if (how === "new-task") {
           const { key } = await bridge.invoke({
@@ -480,6 +818,7 @@ export function Composer({
             botId: bot.id,
             text: body,
             label: null,
+            ...links,
           });
           // The new task runs on its own; this viewer stays on this one.
           void bridge.send({ type: "closeSession", key });
@@ -492,30 +831,53 @@ export function Composer({
           text: body,
           mode: how === "queue" ? "queue" : "auto",
           attachmentIds,
+          ...links,
         });
+        // The reading view gives way to this conversation, at its latest message, where the reply
+        // comes, with the composer's focus there: the view it was asked from, only while that
+        // file is still the one open. A step to another file meanwhile keeps that one.
+        const open = currentReadingAsk();
+        if (
+          asking &&
+          open?.taskKey === asking.taskKey &&
+          open.gatewayId === asking.gatewayId &&
+          open.file.key === asking.file.key
+        ) {
+          readingSent(taskKey);
+          asking.onSent();
+        }
         // A pending question holds every message, however it was sent.
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
-        setTextState((current) => {
-          const back = current.trim() ? `${words}\n${current}` : words;
-          writeDraft(draftKey, back);
-          return back;
-        });
-        setFiles((current) => [...taken, ...current]);
-        setTokens((current) => [...chips, ...current]);
+        // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
+        // to be sent twice. A new task's says so here, since nothing of it shows in this one.
+        if (unansweredSend(error)) {
+          if (how === "new-task") onNotice(unconfirmedNewTask(error, bot.name));
+          return;
+        }
+        putBack();
         send.settle(false);
-        onNotice({
-          title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
-          reason: error instanceof Error ? error.message : String(error),
-        });
+        const reason = error instanceof Error ? error.message : String(error);
+        // A link the engine refused says why on its own chip, as a refused file does.
+        const linkKey = refusedTaskId(error);
+        if (linkKey !== null && linkKeys.includes(linkKey))
+          setRefusedLinks((current) => ({ ...current, [linkKey]: linkRefusalOf(error) }));
+        else
+          onNotice({
+            title:
+              how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
+            reason,
+          });
       } finally {
         submitting.current = false;
         send.settle(true);
       }
     },
     [
+      reading,
       canSend,
+      holding,
       hasContent,
       uploading,
       attaching,
@@ -523,14 +885,19 @@ export function Composer({
       text,
       files,
       tokens,
+      linked,
+      threadLinks,
+      setTaskKeys,
       quotes,
       place,
       slashRows,
       bridge,
       bot.id,
+      bot.name,
       taskKey,
       draftKey,
       setText,
+      setPicker,
       onAnnounce,
       onNotice,
       view,
@@ -570,72 +937,210 @@ export function Composer({
     return () => window.removeEventListener("keydown", onKey);
   }, [view, stop, sendAs, focusRef, setText, text]);
 
-  // The "/" and "@" menus (F-071, F-070): what the words before the caret open, read once per opening.
-  const shownRows =
-    picker && menuRows?.trigger === picker.trigger && menuRows.rows
-      ? menuRows.rows
-          .filter((row) => {
-            // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
-            if (row.attach && detaching !== null) return false;
-            return matches(row, picker.query);
-          })
-          .slice(0, MAX_SHOWN)
+  // The "/" and "@" menus (F-071, F-070): read when a menu opens, and again with the typed query
+  // when an answer hit MAX_MENU_ROWS or was read for a narrower query. Only the latest read's
+  // answer is shown.
+  const readMenu = useCallback(
+    function load(trigger: "/" | "@", query: string, keepRows: boolean) {
+      const asked = ++menuRead.current;
+      setMenuRows((current) => ({
+        trigger,
+        query,
+        rows:
+          keepRows && current?.trigger === trigger && current.error === null ? current.rows : null,
+        complete: false,
+        error: null,
+        loading: true,
+      }));
+      // "@" lists the tasks the list holds too, after the gateway's bots and routines: those the
+      // client would link, with room kept for this bot's (`atMenuRows`).
+      const tasks =
+        trigger === "@" && threadLinks
+          ? threadLinks.tasks.filter((task) => task.key !== taskKey)
+          : [];
+      // Asked of the engine the list is of, in groups the bridge takes, so a long list loses none;
+      // a group that fails, or answers for another engine, fails the read, which the menu says,
+      // never "no tasks". Once this read is no longer the latest, no further group goes (F-070).
+      const engineAsked = gatewayNow;
+      const linkable =
+        tasks.length === 0 || engineAsked === null
+          ? Promise.resolve([])
+          : linkableInBatches(
+              (command) => bridge.invoke(command),
+              tasks.map((task) => task.key),
+              engineAsked,
+              () => asked === menuRead.current,
+            );
+      void Promise.all([
+        bridge.invoke({
+          type: "readComposerMenu",
+          key: taskKey,
+          trigger,
+          ...(query ? { query } : {}),
+        }),
+        linkable,
+      ]).then(
+        ([gatewayRows, links]) => {
+          if (asked !== menuRead.current) return;
+          const keys = new Set(links.map(({ link }) => link.key));
+          const rows = atMenuRows(
+            gatewayRows,
+            bot.id,
+            tasks.filter((task) => keys.has(task.key)),
+            gatewayNow,
+            taskKey,
+            (id) => threadLinks?.bot(id)?.name ?? null,
+          );
+          const settled: MenuState = {
+            trigger,
+            query,
+            rows,
+            complete: gatewayRows.length < MAX_MENU_ROWS,
+            error: null,
+            loading: false,
+          };
+          setMenuRows(settled);
+          const live = pickerRef.current;
+          if (
+            live &&
+            live.trigger === trigger &&
+            live.query.length <= MAX_MENU_QUERY_CHARS &&
+            !menuCovered(settled, trigger, live.query)
+          ) {
+            load(trigger, live.query, true);
+          }
+        },
+        (error: unknown) => {
+          if (asked !== menuRead.current) return;
+          setMenuRows({
+            trigger,
+            query,
+            rows: [],
+            complete: false,
+            error: error instanceof Error ? error.message : String(error),
+            failure: error,
+            loading: false,
+          });
+          // What was typed while this read was out is asked for; the failed query isn't again.
+          const live = pickerRef.current;
+          if (
+            live &&
+            live.trigger === trigger &&
+            live.query !== query &&
+            live.query.length <= MAX_MENU_QUERY_CHARS
+          )
+            load(trigger, live.query, false);
+        },
+      );
+    },
+    [bridge, bot.id, taskKey, threadLinks, gatewayNow],
+  );
+  // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
+  // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
+  // and an open "@" menu, which lists no skills, already replaced it.
+  // Another engine: no answer read from the last one is shown, settled or still on its way. An
+  // open menu ("/" or "@") is read again here; anything else read before is let go, so the next
+  // open of a menu reads this engine's.
+  const menuEngine = useRef(gatewayNow);
+  useEffect(() => {
+    if (menuEngine.current === gatewayNow) return;
+    menuEngine.current = gatewayNow;
+    menuRead.current++;
+    const live = pickerRef.current;
+    if (live && live.query.length <= MAX_MENU_QUERY_CHARS)
+      readMenu(live.trigger, live.query, false);
+    else setMenuRows(null);
+  }, [gatewayNow, readMenu]);
+
+  const skillsChanged = () => {
+    const live = pickerRef.current;
+    if (live?.trigger === "/" && live.query.length <= MAX_MENU_QUERY_CHARS)
+      readMenu("/", live.query, false);
+  };
+  const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
+  const matchedRows =
+    picker && !queryTooLong && menuRows?.trigger === picker.trigger && menuRows.rows
+      ? menuRows.rows.filter((row) => {
+          // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
+          if (row.attach && detaching !== null) return false;
+          return matches(row, picker.query);
+        })
       : [];
-  const pickerOpen =
+  // "@" typed: the closest matches first, before the menu is cut; it says when more matched.
+  const atShown = picker?.trigger === "@" ? shownAt(matchedRows, picker.query) : null;
+  const shownRows = atShown?.rows ?? matchedRows.slice(0, MAX_SHOWN);
+  const menuLoading =
     picker !== null &&
     (menuRows === null ||
       menuRows.trigger !== picker.trigger ||
       menuRows.rows === null ||
-      menuRows.error !== null ||
-      shownRows.length > 0);
-  /** Read what `trigger` lists. Only the latest read's answer is shown. */
-  const readMenu = (trigger: "/" | "@") => {
-    const asked = ++menuRead.current;
-    setMenuRows({ trigger, rows: null, error: null });
-    void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
-      (rows) => {
-        if (asked === menuRead.current) setMenuRows({ trigger, rows, error: null });
-      },
-      (error: unknown) => {
-        if (asked === menuRead.current)
-          setMenuRows({
-            trigger,
-            rows: [],
-            error: error instanceof Error ? error.message : String(error),
-          });
-      },
-    );
-  };
-  // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
-  // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
-  // and an open "@" menu, which lists no skills, already replaced it.
-  const skillsChanged = () => {
-    if (openMenu.current === "/") readMenu("/");
-  };
+      menuRows.loading);
+  const menuRereading =
+    picker !== null &&
+    menuRows !== null &&
+    menuRows.trigger === picker.trigger &&
+    menuRows.rows !== null &&
+    menuRows.loading;
+  const pickerOpen =
+    picker !== null &&
+    !queryTooLong &&
+    (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
+    // An "@" query goes on past a space only while it continues the open "@" menu and the list may
+    // still hold a match: before it is read, while it may hold more than was read, or while a row
+    // read matches. A read that completed with nothing matching closes the menu, the words kept. A
+    // read of these words that failed keeps saying so, as no title can be told missing from it;
+    // typing on closes it, the words kept.
+    const continues = (phrase: string, start: number) =>
+      picker?.trigger === "@" &&
+      picker.start === start &&
+      menuRows?.trigger === "@" &&
+      (menuRows.error !== null
+        ? menuRows.query === phrase
+        : menuRows.rows === null ||
+          !menuRows.complete ||
+          menuRows.rows.some((row) => matches(row, phrase)));
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
-    const at = menuAt(value.slice(0, caret), tokens.length > 0);
+    const at = menuAt(value.slice(0, caret), tokens.length > 0, continues);
     if (!at) {
       setPicker(null);
       return;
     }
-    const { trigger, start } = at;
+    const { trigger, query, start } = at;
     const opening = !picker || picker.trigger !== trigger;
     if (!picker || picker.trigger !== trigger || picker.start !== start) setActive(0);
     setPicker(at);
-    // Read each time a menu opens, so a skill saved meanwhile is listed, and when the trigger
-    // changes.
-    if (opening || menuRows?.trigger !== trigger) readMenu(trigger);
+    // Read each time a menu opens, so a skill saved meanwhile is listed, when the trigger changes,
+    // or when typing moves outside what the last read covers. Only the latest read's answer is
+    // shown.
+    if (query.length > MAX_MENU_QUERY_CHARS) return;
+    if (opening || menuRows?.trigger !== trigger) {
+      readMenu(trigger, query, false);
+    } else if (
+      !menuRows.loading &&
+      (menuRows.error === null || menuRows.query !== query) &&
+      !menuCovered(menuRows, trigger, query)
+    ) {
+      readMenu(trigger, query, true);
+    }
   };
   const choose = (row: MenuRow) => {
     if (!picker) return;
+    // A skill attaches as it is chosen: while nothing is written (held, or offline), choosing it
+    // changes nothing in the draft, its words and chips as they were.
+    if (row.attach && !connected) {
+      setPicker(null);
+      return;
+    }
     const caret = focusRef.current?.selectionStart ?? text.length;
     // A mention stays where it was typed, as text; a skill or command becomes a chip (`chosenText`).
     const chosen = chosenText(text, picker, caret, row);
     setText(chosen.text);
-    // The caret goes after a mention as the new text is drawn, before any later key lands.
+    // The caret goes after a mention, or where a thread's "@" was, as the new text is drawn,
+    // before any later key lands.
     if (chosen.caret !== null) caretAt.current = chosen.caret;
-    else {
+    if (row.kind === "thread") void addTask(row.insert);
+    else if (chosen.caret === null) {
       setTokens((current) => [...current, row]);
       if (row.attach) attach(row, row.attach);
     }
@@ -646,6 +1151,9 @@ export function Composer({
   // The person chose the skill, so it is attached without asking; its chip sends the command the
   // gateway's answer gives, and its line offers Undo.
   const attach = (row: MenuRow, { skillId, revision }: NonNullable<MenuRow["attach"]>) => {
+    // Nothing is written while the connection is away or this chat not caught up: a row from a
+    // menu read before that attaches nothing.
+    if (!connected) return;
     const choice = ++attachChoice.current;
     void bridge.invoke({ type: "attachLibrarySkill", key: taskKey, skillId, revision }).then(
       ({ command }) => {
@@ -726,6 +1234,8 @@ export function Composer({
     );
   };
 
+  // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
+  const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (pickerOpen && !event.nativeEvent.isComposing) {
       if (event.key === "Escape") {
@@ -734,6 +1244,9 @@ export function Composer({
         setPicker(null);
         return;
       }
+      const choosing =
+        (event.key === "Enter" && !event.shiftKey && !event.altKey && !command(event)) ||
+        event.key === "Tab";
       if (shownRows.length > 0) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
@@ -741,14 +1254,17 @@ export function Composer({
           setActive((current) => (current + step + shownRows.length) % shownRows.length);
           return;
         }
-        if (
-          (event.key === "Enter" && !event.shiftKey && !event.altKey && !command(event)) ||
-          event.key === "Tab"
-        ) {
+        if (choosing) {
           event.preventDefault();
           choose(shownRows[Math.min(active, shownRows.length - 1)]!);
           return;
         }
+      } else if (choosing && menuRereading && !isTypedStop(text) && !continuedPhrase) {
+        // Reading again over an earlier answer with no matching row yet: Enter and Tab wait for
+        // the rows, and never send the typed query as words. A typed stop never waits on a list,
+        // nor do words an "@" query went on with past a space: those are the field's own.
+        event.preventDefault();
+        return;
       }
     }
     // Escape in the field stops the task's run, as ⌘. does. An open picker takes it first (above),
@@ -787,7 +1303,7 @@ export function Composer({
       const last = (
         transcript?.outbox.filter((message) => !shelf.includes(message)).at(-1)?.text ??
         transcript?.items
-          .findLast((item) => item.role === "user")
+          .findLast((item) => isPersonsOwn(item, transcript.interSession))
           ?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []))
           .join("\n")
       )?.trim();
@@ -906,7 +1422,28 @@ export function Composer({
       addFiles(event.clipboardData.files);
     }
   };
+  const carriesThread = (event: DragEvent<HTMLDivElement>) =>
+    event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    // This task's own row is not taken: no highlight, and the drop does nothing.
+    if (carriesThread(event) && draggedThread() === taskKey) return;
+    event.preventDefault();
+    if (!carriesThread(event)) return;
+    event.dataTransfer.dropEffect = "link";
+    setThreadOver(true);
+  };
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setThreadOver(false);
+  };
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    setThreadOver(false);
+    if (carriesThread(event)) {
+      event.preventDefault();
+      void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
+        if (title) onAnnounce(`${title} added`);
+      });
+      return;
+    }
     if (event.dataTransfer.files.length === 0) return;
     event.preventDefault();
     addFiles(event.dataTransfer.files);
@@ -935,16 +1472,33 @@ export function Composer({
         stopping={view.stopping}
         asking={asking}
         act={act}
+        engine={threadLinks?.engine === true}
+        offline={!connected}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
           bringBack(place, taken.quotes);
-          // Unsent words are never lost: an existing draft keeps its place above them.
+          const engine = threadLinks?.engine === true;
+          // Unsent words are never lost: an existing draft keeps its place, below them on the
+          // engine, a blank line between, and the caret goes after them there.
           setTextState((current) => {
-            const next = current.trim() ? `${current}\n${taken.words}` : taken.words;
+            const next = !current.trim()
+              ? taken.words
+              : engine
+                ? `${taken.words}\n\n${current}`
+                : `${current}\n${taken.words}`;
             writeDraft(draftKey, next);
             return next;
           });
+          if (engine) {
+            const links = back.links ?? [];
+            setTaskKeys((current) => [
+              ...current,
+              ...links.filter((key) => !current.includes(key)),
+            ]);
+            caretAt.current = taken.words.length;
+            focusRef.current?.focus();
+          }
           setFiles((current) => [
             ...current,
             ...back.attachments.map((info) => ({
@@ -1027,12 +1581,25 @@ export function Composer({
   const noticeRows: ReactNode[] = [];
   for (const notice of notices) {
     noticeRows.push(
-      <div className="shelf-row" data-tone="danger" key={notice.id} role="alert">
+      <div
+        className="shelf-row"
+        data-tone="danger"
+        key={notice.id}
+        role="alert"
+        {...(notice.wrap ? { "data-wrap": "" } : {})}
+      >
         <span className="shelf-text">
           <b>{notice.title}</b> {notice.reason && <span>{notice.reason}</span>}
         </span>
         {notice.retry && (
-          <button type="button" className="button" data-size="sm" onClick={notice.retry}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            // Nothing is written while the connection is away or this chat not caught up.
+            {...(connected ? {} : { "aria-disabled": true as const })}
+            onClick={() => connected && notice.retry?.()}
+          >
             Try again
           </button>
         )}
@@ -1137,17 +1704,23 @@ export function Composer({
         <div className="composer-shelf" aria-label="Waiting to send">
           {rows}
         </div>
-        <div className="composer-box" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+        <div
+          className="composer-box"
+          data-drop={threadOver ? "thread" : undefined}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
           {pickerOpen && (
             <div className="composer-menu" data-testid="composer-menu">
-              {menuRows?.trigger !== picker!.trigger || menuRows.rows === null ? (
+              {menuRows?.trigger !== picker!.trigger ||
+              menuRows.rows === null ||
+              (menuRows.loading && shownRows.length === 0) ? (
                 <p className="composer-menu-note" aria-busy="true">
                   {MENU_WORDS.loading[picker!.trigger]}
                 </p>
               ) : menuRows.error ? (
-                <p className="composer-menu-note" role="alert">
-                  {MENU_WORDS.failed(menuRows.error)}
-                </p>
+                <MenuFailed error={menuRows.error} failure={menuRows.failure} />
               ) : (
                 <ul
                   id="composer-menu"
@@ -1171,10 +1744,18 @@ export function Composer({
                       {row.description && (
                         <span className="composer-menu-description">{row.description}</span>
                       )}
-                      <span className="composer-menu-tag">{TAG[row.kind]}</span>
+                      <MenuRowTag row={row} bot={bot.name} />
                     </li>
                   ))}
                 </ul>
+              )}
+              {atShown?.more && !menuRows?.error && (
+                <p
+                  className="composer-menu-note composer-menu-more"
+                  data-testid="composer-menu-more"
+                >
+                  {AT_MENU_WORDS.more(MAX_SHOWN)}
+                </p>
               )}
             </div>
           )}
@@ -1196,7 +1777,9 @@ export function Composer({
                   data-testid="token-chip"
                   aria-busy={token.attach ? true : undefined}
                 >
-                  <span className="chip-tag">{TAG[token.kind]}</span>
+                  <span className="chip-tag">
+                    {chipTag(token.kind, threadLinks?.engine === true)}
+                  </span>
                   <b>{shown(token)}</b>
                   <button
                     type="button"
@@ -1213,9 +1796,57 @@ export function Composer({
               ))}
             </ul>
           )}
-          {files.length > 0 && (
+          {/* What goes with the words, in one row: the tasks linked, then the files. */}
+          {(taskKeys.length > 0 || files.length > 0) && (
             <div className="attachments">
               <ul className="chips">
+                {taskKeys.map((key) => {
+                  const chip = threadChip(
+                    { gateway: gatewayNow ?? "", key },
+                    "",
+                    gatewayNow,
+                    threadLinks?.tasks ?? [],
+                  );
+                  const linkRefusal = refusedLinks[key];
+                  // On the engine, a thread the list no longer holds keeps the title it was last
+                  // listed with, on its face and its Remove alike. A gateway's chip is as it was.
+                  const title =
+                    threadLinks?.engine && chip.state !== "open"
+                      ? (titlesSeen[key] ?? chip.title)
+                      : chip.title;
+                  return (
+                    <li
+                      key={key}
+                      className="thread-link"
+                      data-state={chip.state === "open" ? undefined : chip.state}
+                      data-tone={linkRefusal ? "danger" : undefined}
+                      data-testid="thread-chip"
+                    >
+                      {linkRefusal?.state ? (
+                        <ThreadStateFace title={title} state={linkRefusal.state} />
+                      ) : linkRefusal ? (
+                        <>
+                          <b title={title}>{title}</b>
+                          <span className="thread-link-why">{linkRefusal.reason}</span>
+                        </>
+                      ) : (
+                        <ThreadChipFace chip={{ ...chip, title }} />
+                      )}
+                      <button
+                        type="button"
+                        className="chip-remove"
+                        aria-label={`Remove ${title}`}
+                        onClick={() => {
+                          setTaskKeys((current) => current.filter((each) => each !== key));
+                          setRefusedLinks(({ [key]: _gone, ...rest }) => rest);
+                          focusRef.current?.focus();
+                        }}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </li>
+                  );
+                })}
                 {files.map((file) => (
                   <li
                     key={file.key}
@@ -1276,6 +1907,7 @@ export function Composer({
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>
           )}
+          {readingRefused && <p className="attachments-note">{readingRefused}</p>}
           <div className="composer-row">
             <button
               type="button"
@@ -1301,8 +1933,9 @@ export function Composer({
               className="composer-input"
               rows={1}
               value={text}
-              placeholder={view.placeholder}
-              aria-label={view.placeholder}
+              placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
+              aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
+              aria-describedby={holding === null ? undefined : holdingId}
               data-testid="composer-input"
               onChange={(event) => {
                 setText(event.target.value);
@@ -1327,6 +1960,27 @@ export function Composer({
               onKeyDown={onFieldKey}
               onPaste={onPaste}
             />
+            {holding !== null && (
+              <span id={holdingId} hidden>
+                {holding}
+              </span>
+            )}
+            {reading?.chip && reading.page !== null && (
+              <span className="chip page-chip" data-testid="page-chip">
+                {pageChip(reading.page)}
+                <button
+                  type="button"
+                  className="chip-remove"
+                  aria-label={`Remove ${pageChip(reading.page)}`}
+                  onClick={() => {
+                    dropReadingChip();
+                    focusRef.current?.focus();
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              </span>
+            )}
             {showMode && (
               <button
                 ref={modeRef}
@@ -1446,20 +2100,37 @@ export function ShelfRow({
   act,
   onTakenBack,
   onNotice,
+  engine = false,
+  offline = false,
 }: {
   message: OutgoingMessage;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
+  /**
+   * Nothing written now: the connection is away or its chat not caught up. Send, Try again, Send
+   * now, Edit and Cancel do nothing and say so; nothing pressed is kept to go later.
+   */
+  offline?: boolean;
+  /**
+   * On the engine a queued message offers Edit too, but not a reply in a thread: the composer
+   * cannot hold the message it answers, so its words would go back without it.
+   */
+  engine?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
   /** Edit: the held message's words and files, held again, back where it was written. */
-  onTakenBack: (back: { text: string; attachments: AttachmentInfo[] }) => void;
+  onTakenBack: (back: { text: string; attachments: AttachmentInfo[]; links?: string[] }) => void;
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
-  const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") =>
+  const writes = (type: string) => type !== "deleteMessage";
+  const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
+    if (offline && writes(type)) return;
     act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
+  };
+  /** A write control while nothing is written: shown, not pressable. */
+  const writing = offline ? { "aria-disabled": true as const } : {};
   if (message.status === "not-sent") {
     return (
       <div
@@ -1479,6 +2150,7 @@ export function ShelfRow({
             type="button"
             className="button"
             data-size="sm"
+            {...writing}
             onClick={() => send("retryMessage")}
           >
             Send
@@ -1488,7 +2160,6 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
-          data-variant="quiet"
           onClick={() => send("deleteMessage")}
         >
           Remove
@@ -1512,6 +2183,7 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
+          {...writing}
           onClick={() => send("retryMessage")}
         >
           Try again
@@ -1529,51 +2201,53 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
+  const edit = (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      {...writing}
+      onClick={() =>
+        // The message comes back as one record: its words and its files.
+        !offline &&
+        act(() =>
+          bridge
+            .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
+            .then(onTakenBack, (error: unknown) =>
+              onNotice({
+                title: "Couldn't take this message back.",
+                reason: error instanceof Error ? error.message : String(error),
+              }),
+            ),
+        )
+      }
+    >
+      Edit
+    </button>
+  );
   return (
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
         <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
       </span>
-      {held ? (
+      {(engine ? !message.replyToId : held) && edit}
+      {!held && !stopping && !asking && (
         <button
           type="button"
           className="button"
           data-size="sm"
-          onClick={() =>
-            // The message comes back as one record: its words and its files.
-            act(() =>
-              bridge
-                .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
-                .then(onTakenBack, (error: unknown) =>
-                  onNotice({
-                    title: "Couldn't take this message back.",
-                    reason: error instanceof Error ? error.message : String(error),
-                  }),
-                ),
-            )
-          }
+          {...writing}
+          onClick={() => send("sendQueuedNow")}
         >
-          Edit
+          Send now
         </button>
-      ) : (
-        !stopping &&
-        !asking && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => send("sendQueuedNow")}
-          >
-            Send now
-          </button>
-        )
       )}
       <button
         type="button"
         className="button"
         data-size="sm"
-        data-variant="quiet"
+        {...writing}
         onClick={() => send("cancelQueued")}
       >
         Cancel

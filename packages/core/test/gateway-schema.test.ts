@@ -404,7 +404,7 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
   });
 
   it("a setting another part writes is read-only here, with where it is changed", () => {
-    expect(find("agents.defaults.model")).toMatchObject({ owner: "Models" });
+    expect(find("agents.defaults.model")).toMatchObject({ owner: "Default model" });
     expect(offered(find("agents.defaults.model"))).toBe(false);
     // A switch another part writes is no more offered than any other of its settings.
     const plugin = find("plugins.entries.clawtrate-bots.enabled");

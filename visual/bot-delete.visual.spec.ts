@@ -123,17 +123,67 @@ for (const size of SIZES) {
       await expect(page).toHaveScreenshot(`delete-bot-shared-${size.name}.png`);
     });
 
-    test("F-050: a read-only connection sees the list and why it can't delete", async ({
-      page,
-    }) => {
+    test("F-050: a read-only connection sees the list and no Delete", async ({ page }) => {
       const dialog = await openDelete(page, "access=read");
       await expect(dialog.getByTestId("delete-goes")).toBeVisible();
-      await expect(dialog.getByTestId("admin-bar")).toContainText(
-        "Deleting Pip needs admin access.",
-      );
       await expect(dialog.getByRole("button", { name: "Delete Pip" })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`delete-bot-read-only-${size.name}.png`);
+    });
+  });
+}
+
+const STOPS =
+  "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.";
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`on the engine ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("F-050: on the engine, the delete dialog says ahead what happens to the bot's work, for either folder choice, and nothing goes until it is confirmed", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin`, "light");
+      await setConnection(page, { engine: true, computer: "this Mac", requestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      const alert = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await expect(alert).toBeVisible();
+      // Beside what doesn't come back, ahead of the name entry, and announced with the dialog.
+      const stops = dialog.getByTestId("delete-stops");
+      await expect(stops).toHaveText(STOPS);
+      await expect(alert).toHaveAccessibleDescription(
+        new RegExp(`${STOPS.replace(/[.?]/g, "\\$&")}$`),
+      );
+      const final = dialog.getByTestId("delete-final");
+      const field = dialog.getByRole("textbox");
+      expect(
+        await stops.evaluate(
+          (el, [final, field]) =>
+            Boolean(
+              final!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING &&
+              el.compareDocumentPosition(field!) & Node.DOCUMENT_POSITION_FOLLOWING,
+            ),
+          [await final.elementHandle(), await field.elementHandle()],
+        ),
+      ).toBe(true);
+      await settle(page);
+      await expect(page).toHaveScreenshot(
+        `delete-bot-engine-stops-before-confirm-${size.name}.png`,
+      );
+      // The same with the folder box ticked; nothing about work in progress now, and no count.
+      const box = dialog.getByRole("checkbox", { name: "Also remove this bot's workspace folder" });
+      await box.check();
+      await expect(stops).toHaveText(STOPS);
+      await expect(dialog).not.toContainText(
+        /working now|is working|\d+ (?:task|turn|run)s? (?:running|queued)/i,
+      );
+      await box.uncheck();
+      // Nothing of any kind is sent until the name is typed and Delete is pressed.
+      expect(await sentDeletes(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      expect(await sentDeletes(page)).toEqual([]);
     });
   });
 }
@@ -703,3 +753,59 @@ test.describe("Work as a drawer", () => {
     await expect(page.locator(".composer-input")).toBeFocused();
   });
 });
+
+// A delete whose cleanup the gateway couldn't finish (#1648). Dark, at desktop and phone width.
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`unfinished removal ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    const deleted = async (page: Page, result: string) => {
+      await openFixture(page, `${PIP}&access=admin&delresult=${result}`, "dark");
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      await expect(dialog.getByRole("heading", { name: "Pip was deleted" })).toBeVisible();
+      return dialog;
+    };
+
+    test("#1648: the bot is deleted, its stored conversations are left, Finish removing is offered once, the gateway's words behind the i", async ({
+      page,
+    }) => {
+      const dialog = await deleted(page, "pending");
+      await expect(dialog.getByTestId("delete-result")).toContainText(
+        "The gateway couldn't finish removing Pip's stored conversations.",
+      );
+      await expect(dialog.getByTestId("delete-result")).toContainText(
+        "Finish removing asks the gateway to try once more.",
+      );
+      // The gateway's message only behind the "i", its home folder shortened.
+      // (Its text is in the page for a screen reader, hidden until the "i" opens it.)
+      await expect(dialog.locator("#b-delete-detail")).toBeHidden();
+      await expect(
+        dialog.getByTestId("delete-result").getByRole("listitem").first(),
+      ).not.toContainText("deletion cleanup");
+      await dialog.getByRole("button", { name: "About the gateway's message" }).click();
+      await expect(dialog.locator("#b-delete-detail")).toContainText("~/.openclaw/agents/pip");
+      await page.mouse.move(0, 0);
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await expect(dialog.getByRole("button", { name: "Finish removing" })).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-unfinished-dark-${size.name}.png`);
+      // Refused the same way: only a restart of OpenClaw ends it, and nothing to press for it.
+      await dialog.getByRole("button", { name: "Finish removing" }).click();
+      await expect(dialog.getByTestId("delete-result")).toContainText(
+        "OpenClaw has to restart to finish removing Pip. Restart OpenClaw on the gateway's machine; it finishes removing Pip as it starts.",
+      );
+      await expect(dialog.getByRole("button", { name: "Finish removing" })).toHaveCount(0);
+    });
+
+    test("#1648: Finish removing that works says so", async ({ page }) => {
+      const dialog = await deleted(page, "pendingonce");
+      await dialog.getByRole("button", { name: "Finish removing" }).click();
+      await expect(dialog.getByTestId("delete-result")).toHaveText(
+        "The gateway removed what was left of Pip.",
+      );
+    });
+  });
+}

@@ -1,10 +1,13 @@
 name: PR size
 
 # Labels each pull request with its size, from size: XS to size: XXL. It never blocks a merge.
-# pull_request_target runs this file as it is on main, with a token that can label. It reads the
-# pull request's file list through the API and never checks out or runs the pull request's code.
+# It reads the pull request's file list through the API and never checks out or runs the pull
+# request's code. Since 2026-12-02 GitHub blocks pull_request_target in public repositories unless
+# a policy allows it, and every run of this file then failed to start. On pull_request the token
+# can label a pull request from a branch of this repository. A fork's token is read-only, so a
+# pull request from a fork is left without a size label instead of a failed run.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
@@ -12,6 +15,7 @@ permissions:
 
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -43,7 +47,15 @@ jobs:
             ];
             const size = limits.find(([limit]) => lines < limit)?.[1] ?? "XXL";
             const wanted = `size: ${size}`;
-            const current = pr.labels.map((label) => label.name);
+            // Read the labels now, not from the event: a rerun replays the event's labels, and an
+            // earlier attempt may already have removed one of them, which makes removeLabel a 404.
+            const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            const current = labels.map((label) => label.name);
             for (const name of current) {
               if (name.startsWith("size: ") && name !== wanted) {
                 await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name });

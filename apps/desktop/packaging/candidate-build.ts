@@ -15,11 +15,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FILE_KEYS, type FileKey } from "../src/main/update/feed.ts";
-import { parseVersion, versionTrack } from "../src/main/update/version.ts";
+import { parseVersion } from "../src/main/update/version.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
 import { releaseDate } from "./update-defines.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
-import { compiledAddresses } from "./candidate-addresses.ts";
+import { buildTrack, compiledAddresses } from "./candidate-addresses.ts";
 import { packageOutput } from "./output.ts";
 import { freshReservation } from "./reservation.ts";
 
@@ -40,7 +40,7 @@ function build(dir: string, version: string) {
   const parsed = parseVersion(version);
   if (!parsed || !process.env.SOURCE_DATE_EPOCH)
     throw new Error("Expected candidate version and epoch.");
-  const feedAddresses = compiledAddresses(versionTrack(parsed), process.env);
+  const feedAddresses = compiledAddresses(buildTrack(parsed, process.env), process.env);
   const buildDate = releaseDate(process.env, new Date());
   const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const manifest = join(app, "package.json");

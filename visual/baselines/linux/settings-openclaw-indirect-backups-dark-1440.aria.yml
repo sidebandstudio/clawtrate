@@ -3,55 +3,50 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "OpenClaw":
+    - paragraph: Clawtrate 0.1.0
+  - region "Default model":
     - button "Close settings"
-    - heading "OpenClaw" [level=3]
-    - tablist "OpenClaw settings":
-      - tab "Models" [selected]
-      - tab "All OpenClaw settings"
-    - tabpanel "Models":
-      - heading "For every bot" [level=4]
-      - text: Default model
-      - button "About Default model"
-      - combobox "Default model":
-        - option "gpt-5.5, OpenAI" [selected]
-        - option "gpt-5.5 · OpenAI · Work"
-        - option "gpt-5.5-mini · OpenAI · Work"
-        - option "gpt-5.5 · OpenAI · Home"
-        - option "gpt-5.5-mini · OpenAI · Home"
-        - option "grok-4.7 · xAI · Personal"
-        - option "grok-build-0.1 · xAI · Personal"
-        - option "gpt-5.5 · GitHub Copilot github-copilot:github"
-        - option "claude-sonnet-5.5 · Anthropic · Lab key"
-      - text: If it can't answer
-      - button "About If it can't answer"
-      - text: "These backups can't be changed here: OpenClaw's settings include another file."
-      - button "About where these backups come from"
-      - list "If it can't answer":
-        - listitem: gpt-5.5-mini, OpenAI
-      - text: Thinking
-      - combobox "Thinking":
-        - option "The model's own" [selected]
-        - option "off"
-        - option "low"
-        - option "medium"
-        - option "high"
-      - heading "Each bot" [level=4]
-      - list:
-        - listitem: Juniper gpt-5.5, OpenAI
-        - listitem: Marlow gpt-5.5, on OpenAI · Work
-        - listitem: Otto gpt-5.5, on OpenAI · Work
-        - listitem: Pip gpt-5.5-mini, on OpenAI · Home
-        - listitem: "Quartermaster of the Family Calendar and Errands The default: gpt-5.5, OpenAI"
+    - button "Back to Accounts"
+    - heading "Default model" [level=3]
+    - heading "For every bot" [level=4]
+    - text: Default model
+    - button "About Default model"
+    - combobox "Default model":
+      - option "gpt-5.5, OpenAI" [selected]
+      - option "gpt-5.5 · OpenAI · Work"
+      - option "gpt-5.5-mini · OpenAI · Work"
+      - option "gpt-5.5 · OpenAI · Home"
+      - option "gpt-5.5-mini · OpenAI · Home"
+      - option "grok-4.7 · xAI · Personal"
+      - option "grok-build-0.1 · xAI · Personal"
+      - option "gpt-5.5 · GitHub Copilot github-copilot:github"
+      - option "claude-sonnet-5.5 · Anthropic · Lab key"
+    - text: If it can't answer
+    - button "About If it can't answer"
+    - text: "These backups can't be changed here: OpenClaw's settings include another file."
+    - button "About where these backups come from"
+    - list "If it can't answer":
+      - listitem: gpt-5.5-mini, OpenAI
+    - text: Thinking
+    - combobox "Thinking":
+      - option "The model's own" [selected]
+      - option "off"
+      - option "low"
+      - option "medium"
+      - option "high"
+    - heading "Each bot" [level=4]
+    - list:
+      - listitem: Juniper gpt-5.5, OpenAI
+      - listitem: Marlow gpt-5.5, on OpenAI · Work
+      - listitem: Otto gpt-5.5, on OpenAI · Work
+      - listitem: Pip gpt-5.5-mini, on OpenAI · Home
+      - listitem: "Quartermaster of the Family Calendar and Errands The default: gpt-5.5, OpenAI"
   - status
 - navigation "Bots":
   - button "Routines"
@@ -87,7 +82,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -150,6 +145,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du

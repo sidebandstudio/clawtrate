@@ -1,8 +1,8 @@
 // Update OpenClaw from Clawtrate (#565): its own section of Settings › Updates
 // holds the offer and its button, one confirmation before it starts, the
-// gateway's steps as a bar, and how it ended (#590). A bot's Settings tab, the
-// note near the Model menu and Settings › Gateway keep one line, with a link
-// that opens that section. Only the person's press on Update sends anything
+// gateway's steps as a bar, and how it ended (#590). A bot's Settings tab and
+// the note near the Model menu keep one line, with a link that opens that
+// section. Only the person's press on Update sends anything
 // (`startOpenClawUpdate`), stamped with the gateway the confirmation was
 // opened for.
 
@@ -30,7 +30,7 @@ import { useBridge, useClawtrateState, useCommand } from "../bridge.tsx";
 import { gatewayTitle } from "../format.ts";
 import { ArrowUpIcon, ExternalIcon } from "../icons.tsx";
 import { Dialog } from "./Dialog.tsx";
-import { AdminBar, Note } from "./parts.tsx";
+import { Note } from "./parts.tsx";
 import {
   blockedWords,
   gatewayWords,
@@ -83,15 +83,22 @@ function runHere(state: ClawtrateState): UpdateRunView | null {
  * the gateway where updating stands (reads only), as opening Settings › Gateway did before. Never
  * on each connect: `update.status` reads the gateway's state database.
  */
-export function UpdatesWithOpenClaw({ app }: { app: ReactNode }) {
+export function UpdatesWithOpenClaw({
+  app,
+  filled = true,
+}: {
+  app: ReactNode;
+  /** Whether the offer's button is the page's one filled button (`filledUpdate`). */
+  filled?: boolean;
+}) {
   const state = useClawtrateState();
   const send = useCommand();
   const { connection } = state;
-  const asks = connection.status === "connected" && connection.canAdmin;
+  const asks = connection.status === "connected" && connection.canAdmin && !connection.engine;
   useEffect(() => {
     if (asks) void send({ type: "checkOpenClawUpdate" }).catch(() => {});
   }, [asks, send, connection.gatewayId, connection.connectedAt]);
-  return <UpdatesWithOpenClawView state={state} app={app} />;
+  return <UpdatesWithOpenClawView state={state} app={app} filled={filled} />;
 }
 
 /**
@@ -101,41 +108,62 @@ export function UpdatesWithOpenClaw({ app }: { app: ReactNode }) {
 export function UpdatesWithOpenClawView({
   state,
   app = null,
+  filled = true,
 }: {
   state: ClawtrateState;
   app?: ReactNode;
+  filled?: boolean;
 }) {
   // Where focus goes when the button it came from gives way to the run's line.
   const place = useRef<HTMLDivElement>(null);
-  const content = useUpdatePart(state, place);
-  if (content === null) return app;
+  // A run's own line names its versions, and one on another gateway names none.
+  const version = runHere(state)
+    ? null
+    : (state.connection.openclawUpdate?.current ?? state.connection.serverVersion);
+  const title = (
+    <span className="settings-card-title">{version ? `OpenClaw ${version}` : "OpenClaw"}</span>
+  );
+  const part = useUpdatePart(state, place, filled, title);
+  // The engine has no OpenClaw: the app's own updates alone.
+  const content = state.connection.engine ? null : part;
+  if (content === null && app === null) return null;
   return (
-    <>
+    <div className="settings-cards">
       {app !== null && (
         <>
           <h4 className="b-group">Clawtrate on this device</h4>
           {app}
         </>
       )}
-      <section
-        className="b-update-section"
-        aria-labelledby={OPENCLAW_UPDATES_HEADING}
-        data-testid="openclaw-updates"
-      >
-        <h4 className="b-group" id={OPENCLAW_UPDATES_HEADING} tabIndex={-1}>
-          OpenClaw on {gatewayTitle(state.connection)}
-        </h4>
-        <p className="b-hint">Applies to the gateway, for every device connected to it.</p>
-        <div className="b-update-place" ref={place} tabIndex={-1}>
-          {content}
-        </div>
-      </section>
-    </>
+      {content !== null && (
+        <section
+          className="b-update-section"
+          aria-labelledby={OPENCLAW_UPDATES_HEADING}
+          data-testid="openclaw-updates"
+        >
+          <h4 className="b-group" id={OPENCLAW_UPDATES_HEADING} tabIndex={-1}>
+            OpenClaw on {gatewayTitle(state.connection)}
+          </h4>
+          {/* One row, as the Clawtrate card's first: OpenClaw's version, what its state says, and
+              the one button beside them. */}
+          <div className="facts settings-card">
+            <div className="b-update-place settings-card-row" ref={place} tabIndex={-1}>
+              {content}
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
   );
 }
 
 /** What the OpenClaw section shows for this state, or null when it shows nothing. */
-function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | null>): ReactNode {
+function useUpdatePart(
+  state: ClawtrateState,
+  place: RefObject<HTMLDivElement | null>,
+  filled: boolean,
+  title: ReactNode,
+): ReactNode {
   const { info } = useBridge();
   const send = useCommand();
   const connection = state.connection;
@@ -147,6 +175,7 @@ function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | 
   if (run)
     return (
       <UpdateLine
+        title={title}
         run={run}
         waiting={!connected}
         blocked={updating.blocked != null}
@@ -157,6 +186,7 @@ function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | 
   if (updating.looking && updating.error)
     return (
       <div className="b-update" data-testid="update-looking-settings">
+        {title}
         <p role="status">{updating.error}</p>
         {updating.lookFailed && !info.readOnly && (
           <>
@@ -195,6 +225,7 @@ function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | 
     const words = blockedWords(updating.blocked);
     return (
       <div className="b-update" data-testid="update-blocked-settings">
+        {title}
         <p>
           <b>This gateway can't update OpenClaw itself.</b> {words.why}
           {words.gateway ? (
@@ -214,36 +245,39 @@ function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | 
     );
   }
   return (
-    <div className="b-update" data-testid="update-offer-settings">
-      <p>
-        OpenClaw {update.latest} is out
-        {update.channel && update.channel !== "latest"
-          ? ` on the gateway's ${update.channel} channel${update.channel === "beta" || update.channel === "dev" ? ", not as a stable release" : ""}`
-          : ""}
-        . The gateway runs {update.current}.
-      </p>
-      {info.readOnly ? (
-        <p>
-          This device only reads, so it doesn't offer the update. Clawtrate offers it on a device
-          that can change the gateway.
-        </p>
-      ) : (
-        connected && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            disabled={updating.starting}
-            onClick={() => setConfirming(gatewayStamp(connection))}
-          >
-            Update OpenClaw to {update.latest}
-          </button>
-        )
-      )}
-      {updating.error && (
-        <p className="b-hint" role="alert" data-testid="update-error">
-          {updating.error}
-        </p>
+    <div className="b-update b-update-row" data-testid="update-offer-settings">
+      <div className="settings-card-text">
+        {title}
+        <small>
+          OpenClaw {update.latest} is available
+          {update.channel && update.channel !== "latest"
+            ? ` on the gateway's ${update.channel} channel${update.channel === "beta" || update.channel === "dev" ? ", not as a stable release" : ""}`
+            : ""}
+          . Updating changes the gateway for every device connected to it.
+        </small>
+        {info.readOnly && (
+          <small>
+            This device only reads, so it doesn't offer the update. Clawtrate offers it on a device
+            that can change the gateway.
+          </small>
+        )}
+        {updating.error && (
+          <p className="b-hint" role="alert" data-testid="update-error">
+            {updating.error}
+          </p>
+        )}
+      </div>
+      {/* The page's one filled button, unless the app's own Restart or Download is (`filledUpdate`). */}
+      {!info.readOnly && connected && (
+        <button
+          type="button"
+          className="button"
+          data-variant={filled ? "primary" : undefined}
+          disabled={updating.starting}
+          onClick={() => setConfirming(gatewayStamp(connection))}
+        >
+          Update OpenClaw to {update.latest}
+        </button>
       )}
       {confirming && (
         <UpdateConfirm
@@ -259,9 +293,9 @@ function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | 
 }
 
 /**
- * The one line a bot's Settings tab, the note near the Model menu and Settings › Gateway keep
- * (`updateLinkLine`), with a link named for where it goes, which opens Settings › Updates at its
- * OpenClaw section. Subscribed to that line alone.
+ * The one line a bot's Settings tab and the note near the Model menu keep (`updateLinkLine`),
+ * with a link named for where it goes, which opens Settings › Updates at its OpenClaw section.
+ * Subscribed to that line alone.
  */
 export function useUpdateLinkLine(): string | null {
   const bridge = useBridge();
@@ -274,10 +308,10 @@ export function useUpdateLinkLine(): string | null {
   );
 }
 
-export function UpdateOpenClawLink({ line, where }: { line: string; where: "notice" | "gateway" }) {
+export function UpdateOpenClawLink({ line }: { line: string }) {
   const open = useContext(OpenOpenClawUpdates);
   return (
-    <p className="b-update-link" data-testid={`update-link-${where}`}>
+    <p className="b-update-link" data-testid="update-link-notice">
       {line}
       {open && (
         <>
@@ -296,15 +330,15 @@ export function UpdateOpenClawNote() {
   const line = useUpdateLinkLine();
   return line === null ? null : (
     <Note icon={<ArrowUpIcon />} testId="openclaw-update">
-      <UpdateOpenClawLink line={line} where="notice" />
+      <UpdateOpenClawLink line={line} />
     </Note>
   );
 }
 
 /**
  * The one confirmation: the version it runs and the one it goes to, the restart, what happens
- * to running work with how many tasks are working, and the reconnect. Without admin it asks
- * for it the way the other admin steps do, and Update waits for the grant.
+ * to running work with how many tasks are working, and the reconnect. Without admin, Update
+ * stays disabled and nothing is sent.
  */
 export function UpdateConfirm({
   stamp,
@@ -325,7 +359,6 @@ export function UpdateConfirm({
   useEffect(() => {
     void send({ type: "checkOpenClawUpdate" }).catch(() => {});
   }, [send]);
-  const { info } = useBridge();
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -362,13 +395,6 @@ export function UpdateConfirm({
           <p>{UPDATE_TIME_WORDS}</p>
           <p data-testid="update-work">{workWords(working)}</p>
         </div>
-        {!admin && (
-          <AdminBar
-            connection={connection}
-            info={info}
-            need="Updating OpenClaw needs admin access."
-          />
-        )}
         {error && (
           <p className="form-error" role="alert" data-testid="update-confirm-error">
             {error}
@@ -404,11 +430,14 @@ export function UpdateConfirm({
  * how it ended. Progress is announced politely once per step, the outcome once.
  */
 function UpdateLine({
+  title = null,
   run,
   waiting,
   blocked = false,
   readOnly = false,
 }: {
+  /** The card's title, above the run's line. */
+  title?: ReactNode;
   run: UpdateRunView;
   waiting: boolean;
   /** The gateway said it can't update itself: no Update is offered after this run. */
@@ -424,6 +453,7 @@ function UpdateLine({
   const finished = run.outcome !== "running" && run.outcome !== "late" && run.outcome !== "away";
   return (
     <div className="b-update" data-testid="update-run-settings" data-outcome={run.outcome}>
+      {title}
       <p className="b-update-line">
         {run.outcome === "updated" ? <b>{heading}</b> : heading}
         {words ? (
@@ -440,7 +470,6 @@ function UpdateLine({
           type="button"
           className="button"
           data-size="sm"
-          data-variant="quiet"
           onClick={() => void send({ type: "dismissOpenClawUpdate" }).catch(() => {})}
         >
           Dismiss

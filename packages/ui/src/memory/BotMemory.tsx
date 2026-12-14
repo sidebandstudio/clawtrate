@@ -5,24 +5,26 @@ import {
   memoryItems,
   memoryItemSource,
   ROOT_MEMORY,
+  type ConnectionState,
   type GatewayStamp,
+  type HostInfo,
   type MemoryDocument,
   type MemoryItem,
   type MemoryList,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
-import type { AdminBar } from "../bots/parts.tsx";
-import { fullDate } from "../format.ts";
+import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
+import { fullDate, machineName } from "../format.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
 export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   return (
     <>
-      <h3 className="b-tabgroup">Memory</h3>
-      <dl className="facts">
+      {/* One row that carries the card's name: no label above it (rule 14). */}
+      <dl className="facts b-solo">
         <div>
           <button type="button" className="b-open" data-bs="memory" onClick={onOpen}>
             <span>Memory</span>
@@ -38,8 +40,6 @@ export function MemoryRow({ onOpen }: { onOpen: () => void }) {
 export const MEMORY_SHOWN = 10;
 export const MEMORY_ITEM_CHARS = 300;
 
-export const knowsHeading = (name: string) => `What ${name} knows about you`;
-export const remembersHeading = (name: string) => `What ${name} remembers`;
 export const memoryInfo = (name: string) =>
   `Changes reach ${name}'s new tasks. A task already open keeps what it had.`;
 export const NOTHING_SAVED = "Nothing saved yet.";
@@ -117,6 +117,7 @@ export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?:
 /** What the memory page draws from what it holds; `BotMemory` holds it. */
 export function MemoryView({
   name,
+  where,
   online,
   canEdit,
   busy,
@@ -132,6 +133,8 @@ export function MemoryView({
   on,
 }: {
   name: string;
+  /** The machine the bot lives on. */
+  where: string;
   online: boolean;
   canEdit: boolean;
   busy: boolean;
@@ -235,6 +238,19 @@ export function MemoryView({
     const items = load?.file
       ? memoryItems(load.file.content).map((item) => ({ file: load.file!, item }))
       : [];
+    const addButton = canEdit && !draft && load?.file && (
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        aria-label={add}
+        onClick={() => on.add(path)}
+      >
+        Add
+      </button>
+    );
+    // Nothing in it yet: one card row, its state and its Add (rule 12).
+    const empty = !load?.error && items.length === 0 && !more;
     return (
       <section key={path}>
         <h4 className="b-group">{heading}</h4>
@@ -249,24 +265,17 @@ export function MemoryView({
         ) : items.length > 0 ? (
           <MemoryList rows={items.map((entry) => row(entry, true))} />
         ) : (
-          !more && <p className="b-hint">{NOTHING_SAVED}</p>
+          empty && (
+            <div className="facts m-empty">
+              <div>
+                <span>{NOTHING_SAVED}</span>
+                {!(draft && !draft.item && draft.path === path) && addButton}
+              </div>
+            </div>
+          )
         )}
         {extra}
-        {draft && !draft.item && draft.path === path
-          ? form(draft)
-          : canEdit &&
-            !draft &&
-            load?.file && (
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                aria-label={add}
-                onClick={() => on.add(path)}
-              >
-                Add
-              </button>
-            )}
+        {draft && !draft.item && draft.path === path ? form(draft) : !empty && addButton}
       </section>
     );
   };
@@ -305,7 +314,7 @@ export function MemoryView({
         <InfoTip id="memory-info" about={`${name}'s memory`} />
       </div>
       <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
-      {!online && <p className="b-hint">Connect to the gateway to read memory.</p>}
+      {!online && <p className="b-hint">Connect to {where} to read memory.</p>}
       {online && !data && <p role="status">Loading memory…</p>}
       {data && (
         <>
@@ -353,7 +362,9 @@ export function BotMemory({
   announce,
   onBack,
   visible,
-}: Pick<ComponentProps<typeof AdminBar>, "connection" | "info"> & {
+}: {
+  connection: ConnectionState;
+  info: HostInfo;
   botId: string;
   visible: boolean;
   name: string;
@@ -458,6 +469,7 @@ export function BotMemory({
   return (
     <MemoryView
       name={name}
+      where={machineName(connection)}
       online={online}
       canEdit={canEdit}
       busy={busy}

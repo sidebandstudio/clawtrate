@@ -6,8 +6,11 @@
 // since the gateway keeps a reply only as a reference with no thread of its own.
 
 import {
+  DRAFT_DISCARD_EMOJI,
+  drawsDraftCard,
   MAX_OUTBOX,
   namesOutgoing,
+  saidErrorRows,
   type OutgoingMessage,
   type Transcript,
   type TranscriptItem,
@@ -25,6 +28,7 @@ import {
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
+import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { ShelfRow } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
@@ -80,6 +84,9 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
 
 const useMessages = () => useContext(MessageContext);
 
+/** The task a message is drawn in, and what may be done there; null outside a transcript. */
+export const useMessageEnv = useMessages;
+
 /** The conversation's one polite live region, where a message is drawn in one; else null. */
 export const useConversationAnnounce = () => useContext(MessageContext)?.announce ?? null;
 
@@ -95,9 +102,19 @@ export function MessageUnit({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // A reply seen being written arrives whole, in one short fade (`whole-reply.ts`).
+  const [arrived] = useState(
+    () => message?.role === "assistant" && arrivesWhole(message.messageId),
+  );
   if (!message) return <>{children}</>;
   return (
-    <div className="msg-unit" data-message={message.messageId} data-testid="message" ref={ref}>
+    <div
+      className="msg-unit"
+      data-message={message.messageId}
+      data-testid="message"
+      data-arrived={arrived || undefined}
+      ref={ref}
+    >
       {children}
       <Reactions message={message} />
       <RepliesLink message={message} />
@@ -684,7 +701,11 @@ function Reactions({ message }: { message: MessageRef }) {
   const bridge = useBridge();
   if (!env) return null;
   const messageId = message.messageId;
-  const list = env.transcript.reactions?.[messageId] ?? [];
+  // A draft's card shows its discard reaction as its state, not as a badge; only where it draws.
+  const card = drawsDraftCard(message);
+  const list = (env.transcript.reactions?.[messageId] ?? []).filter(
+    (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
+  );
   if (list.length === 0) return null;
   return (
     <div
@@ -749,6 +770,7 @@ const accepted = (message: OutgoingMessage) =>
  * names the message. Only what the gateway has counts as a reply (`count`).
  */
 export function repliesTo(transcript: Transcript, messageId: string) {
+  const hidden = saidErrorRows(transcript);
   // Each with its cut mark (#1257): a reply drawn in part says so in the thread too.
   const history: Array<{
     key: string;
@@ -757,6 +779,7 @@ export function repliesTo(transcript: Transcript, messageId: string) {
     cut?: CutRef | undefined;
   }> = [];
   for (const item of transcript.items) {
+    if (hidden.has(item.id)) continue;
     if (item.role === "user" && item.replyTo?.id === messageId)
       history.push({ key: item.id, role: "user", text: itemText(item), cut: userCut(item) });
     if (item.role !== "assistant") continue;

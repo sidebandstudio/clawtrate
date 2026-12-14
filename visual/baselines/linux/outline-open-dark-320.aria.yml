@@ -120,9 +120,10 @@
     - paragraph: The seed order took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
     - heading "Watering <b>schedule</b>" [level=2]
     - paragraph: The watering took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - code: print("water", 2, "litres")
-    - button "Copy the code"
-    - status
+    - group "Python":
+      - button "Copy the code"
+      - code: print("water", 2, "litres")
+      - status
     - heading "Rain barrel" [level=3]
     - paragraph: The rain barrel took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
     - heading "Costs" [level=2]

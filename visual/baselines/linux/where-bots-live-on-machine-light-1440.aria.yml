@@ -1,0 +1,39 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "homelab, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use homelab to work with them.
+  - button "Connect"
+  - status
+- dialog "Where your bots live":
+  - heading "Where your bots live" [level=2]
+  - text: homelab
+  - heading "What your bots run on" [level=3]
+  - text: On homelab
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Not signed in
+      - button "Sign in"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Your ChatGPT plan. Not on homelab.
+      - button "Set up"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status

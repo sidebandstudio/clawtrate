@@ -1,11 +1,14 @@
 // Download (work-pane.md, section 6, F-319): exactly the bytes the reader
 // supplied, under the file's own name. The desktop app saves through its main
-// process; a browser downloads.
+// process; a browser downloads. On the engine, the desktop app saves a file a
+// bot handed over by its ids alone, and reads its bytes itself.
 
-import type { ClawtrateBridge } from "@clawtrate/core";
+import type { ClawtrateBridge, HandedSaveResult } from "@clawtrate/core";
 
 export type DownloadOutcome =
-  { ok: true; announcement: string } | { ok: false; announcement: string; detail: string | null };
+  | { ok: true; announcement: string }
+  /** `busy`: the host is still saving this file from an earlier press; `announcement` says so, alone. */
+  | { ok: false; announcement: string; detail: string | null; busy?: true };
 
 function browserDownload(name: string, data: Uint8Array): void {
   const copy = new Uint8Array(data.length);
@@ -33,9 +36,27 @@ export async function downloadBytes(
   }
   const buffer = new ArrayBuffer(data.length);
   new Uint8Array(buffer).set(data);
+  return hostSave(name, () => bridge.save!({ name, data: buffer }));
+}
+
+/** Save a file a bot handed over on the engine: the host reads it from the engine as it writes it. */
+export function saveHandedFile(
+  bridge: ClawtrateBridge,
+  file: Parameters<NonNullable<ClawtrateBridge["saveHanded"]>>[0],
+): Promise<DownloadOutcome | null> {
+  return hostSave(file.name, () => bridge.saveHanded!(file));
+}
+
+/** How a save the host made ended, in words; null when its dialog was closed. */
+async function hostSave(
+  name: string,
+  save: () => Promise<HandedSaveResult>,
+): Promise<DownloadOutcome | null> {
   try {
-    const result = await bridge.save({ name, data: buffer });
+    const result = await save();
     if (result.status === "cancelled") return null;
+    if (result.status === "busy")
+      return { ok: false, busy: true, announcement: result.message, detail: null };
     if (result.status === "saved") return { ok: true, announcement: `Downloaded ${result.name}` };
     const where =
       result.target === "unchanged"

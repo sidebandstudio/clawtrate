@@ -1,0 +1,118 @@
+// The Routines page on the engine against approved baselines, dark, at 1440 and at phone width:
+// the list with one routine on and one brought over paused, and a routine's page. The fixture's
+// state is made the engine's by its one flag, its routines as the engine's client folds its
+// check-ins (packages/engine-client/src/commands/routines.ts): each run a task of its own, nothing
+// delivered elsewhere. The routines are the fixture's, made up.
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateBridge, ClawtrateState, RoutineRuns } from "../packages/core/src/index.ts";
+import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
+
+const view = (page: Page) => page.getByTestId("routines-view");
+
+async function onEngine(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: ClawtrateBridge & {
+        setState(change: (state: ClawtrateState) => ClawtrateState): void;
+      };
+    };
+    // The engine doesn't answer a bot's own check-ins: its check-ins are these routines.
+    const send = clawtrateFixture.send.bind(clawtrateFixture);
+    clawtrateFixture.send = ((command: { type: string }) =>
+      command.type === "refreshCheckIns"
+        ? Promise.reject(new Error("This isn't available yet."))
+        : send(command as never)) as ClawtrateBridge["send"];
+    // A run as the engine's client gives it: when, how it went and why, and nothing more.
+    const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+    clawtrateFixture.invoke = (async (command: { type: string }) => {
+      const answer = await invoke(command as never);
+      if (command.type !== "readRoutineRuns") return answer;
+      const { runs, nextOffset } = answer as RoutineRuns;
+      const reasons = {
+        error: "That bot is not ready.",
+        skipped: "Its last run has not finished.",
+      };
+      return {
+        nextOffset,
+        runs: runs.map((run) => ({
+          ...run,
+          completion: null,
+          error: run.status === "error" || run.status === "skipped" ? reasons[run.status] : null,
+          summary: null,
+          durationMs: null,
+          model: null,
+          provider: null,
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+          manual: false,
+        })),
+      };
+    }) as ClawtrateBridge["invoke"];
+    // The engine's check-ins are its routines: no bot has check-ins of its own.
+    clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
+      ...state,
+      // The engine inside this app: its owner, on this Mac.
+      connection: {
+        ...state.connection,
+        engine: true,
+        computer: "this Mac",
+        scopes: [...state.connection.scopes, "owner"],
+      },
+      routines: {
+        ...state.routines,
+        routines: state.routines.routines
+          .filter((each) => each.name === "Morning digest" || each.name === "Plan the week")
+          .map((each) => {
+            const paused = each.name === "Plan the week";
+            const { sharedSessionKey: _, ...rest } = each;
+            return {
+              ...rest,
+              payload: "agentTurn" as const,
+              target: "isolated" as const,
+              delivery: "none" as const,
+              deliveryChannel: null,
+              canRecreate: true,
+              gated: false,
+              runningAt: null,
+              updatedAt: null,
+              enabled: !paused,
+              nextRunAt: paused ? null : each.nextRunAt,
+            };
+          }),
+      },
+    }));
+  });
+}
+
+async function routines(page: Page, phone: boolean) {
+  await openFixture(page, "scene=main&routines=on&access=admin");
+  await onEngine(page);
+  if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
+  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await expect(view(page).getByTestId("routine-row")).toHaveCount(2);
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Routines on the engine at ${size.name}`, () => {
+    test.use(contextFor(size));
+    const phone = size.phone === true;
+
+    test("the list: one on, one paused, each with its switch", async ({ page }) => {
+      await routines(page, phone);
+      const switches = view(page).getByRole("switch");
+      await expect(switches).toHaveCount(2);
+      await expect(view(page).getByRole("switch", { checked: true })).toHaveCount(1);
+      await expect(view(page).getByTestId("check-in-summary")).toHaveCount(0);
+      await expect(view(page).getByTestId("routines-local")).toBeVisible();
+      await picture(page, `routines-engine-list-dark-${size.name}.png`);
+    });
+
+    test("a routine's page", async ({ page }) => {
+      await routines(page, phone);
+      await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+      await expect(view(page).getByTestId("run-row").first()).toBeVisible();
+      await picture(page, `routines-engine-page-dark-${size.name}.png`);
+    });
+  });
+}

@@ -58,6 +58,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -85,9 +86,11 @@
       - text: Model
       - button "About this task's model"
     - term: Model
-    - definition: scripted/dev-1
+    - definition: dev-1
     - term: Effort
     - definition: Medium
+    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
+    - switch "Fast mode" [disabled]
     - term: Last activity
     - definition: Today 5:36 PM
   - status

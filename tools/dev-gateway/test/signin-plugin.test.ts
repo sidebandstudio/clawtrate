@@ -6,7 +6,6 @@
 
 import {
   copyFileSync,
-  cpSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -231,12 +230,12 @@ describe("the sign-in plugin outside a development instance", () => {
   });
 });
 
-describe("the development plugins under the environment the tool runs a gateway with", () => {
-  // #933 gave the gateway a home of the instance's own; both plugins' instance checks then found
+describe("the sign-in plugin under the environment the tool runs a gateway with", () => {
+  // #933 gave the gateway a home of the instance's own; the plugin's instance check then found
   // the state folder outside `homedir()` and registered nothing, so every sign-in check failed
-  // ("No provider plugins found") and every computer call needed operator.admin (an unregistered
-  // method's scope). The environment here is `openclawEnv`'s own, not one written for the test.
-  it("finds the instance the tool started, for the sign-in plugin and the computer plugin", async () => {
+  // ("No provider plugins found"). The environment here is `openclawEnv`'s own, not one written
+  // for the test.
+  it("finds the instance the tool started, for the sign-in plugin", async () => {
     const home = temp();
     vi.stubEnv("HOME", home);
     const name = "plugins";
@@ -245,10 +244,6 @@ describe("the development plugins under the environment the tool runs a gateway 
     const signin = join(stateDir, "clawtrate-plugins", "clawtrate-dev-signin", "index.js");
     mkdirSync(join(signin, ".."), { recursive: true });
     copyFileSync(SOURCE, signin);
-    const computer = join(stateDir, "clawtrate-plugins", "clawtrate-computer", "lib");
-    cpSync(join(CHECKOUT_DIR, "plugins", "clawtrate-computer", "lib"), computer, {
-      recursive: true,
-    });
     writeFileSync(
       join(stateDir, MARKER_FILE),
       JSON.stringify({
@@ -263,13 +258,8 @@ describe("the development plugins under the environment the tool runs a gateway 
     expect(process.env.HOME).not.toBe(home);
     type Check = { developmentInstanceProblem(): string | null };
     loads += 1;
-    const checks = [
-      (await import(`${pathToFileURL(signin).href}?load=${loads}`)) as Check,
-      (await import(
-        `${pathToFileURL(join(computer, "development.js")).href}?load=${loads}`
-      )) as Check,
-    ];
-    expect(checks.map((check) => check.developmentInstanceProblem())).toEqual([null, null]);
+    const check = (await import(`${pathToFileURL(signin).href}?load=${loads}`)) as Check;
+    expect(check.developmentInstanceProblem()).toBeNull();
   });
 });
 

@@ -1,11 +1,12 @@
 // The same main entry, sandboxed preload and renderer as the launch check.
 // Only this temporary build links the service to the test's own feed.
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { once } from "node:events";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   statSync,
   mkdtempSync,
   readdirSync,
@@ -20,7 +21,6 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import { join } from "node:path";
-import { sidebarGateway } from "../apps/desktop/test/update/sidebar-gateway.ts";
 import { captureHostState } from "../apps/desktop/test/update/host-state.ts";
 import { readSteps } from "../apps/desktop/test/update/screen-test-steps.ts";
 import { observeRefusal } from "../apps/desktop/test/update/refusal-observation.ts";
@@ -40,10 +40,31 @@ type TestApp = {
   resume: () => void;
   manifest: Record<string, unknown>;
   rendererRequests: string[];
+  /** The running app's process id. */
+  pid: () => number;
 };
 
 /** The app's own limit for making an offer's folders, and a moment to send the request. */
 const folderWait = PRIVATE_DIRECTORIES_TIMEOUT_MS + 5_000;
+
+/**
+ * How long a downloaded file's check may take. On Windows each of its two read-backs is
+ * a PowerShell run that compiles a C# helper. That check usually ends within 1.5 s on a
+ * hosted runner, but sometimes stays at verifying past 5 s (#577).
+ */
+const checkWait = 30_000;
+
+/**
+ * A long wait's limit, also added to the running test's deadline. The rest of the
+ * deadline stays the spec's usual time for the app's start, clicks and short checks,
+ * so a slow run ends at this wait and its own message, not the test's (#577).
+ */
+function longWait(timeout: number) {
+  const { timeout: deadline } = test.info();
+  // No deadline, as when debugging, stays none.
+  if (deadline) test.setTimeout(deadline + timeout);
+  return { timeout };
+}
 
 type ProbeWindow = Window & {
   clawtrateHost: { desktopUpdates: DesktopUpdates };
@@ -53,9 +74,12 @@ type ProbeWindow = Window & {
 const test = base.extend<{
   desktopApp: TestApp;
   installer: "unsigned" | "mac" | "mac-unconfirmed" | "manual";
+  /** Whether the app's own checks, at launch and every hour, run. */
+  quietChecks: boolean;
 }>({
   installer: ["manual", { option: true }],
-  desktopApp: async ({ playwright, installer }, use, testInfo) => {
+  quietChecks: [false, { option: true }],
+  desktopApp: async ({ playwright, installer, quietChecks }, use, testInfo) => {
     const desktop = join(import.meta.dirname, "../apps/desktop");
     const require = createRequire(join(desktop, "package.json"));
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-update-app-")));
@@ -87,23 +111,9 @@ const test = base.extend<{
         response.end(body.subarray(2000000));
       });
       const env = appEnv();
-      execFileSync(
-        process.execPath,
-        [
-          join(desktop, "node_modules/electron-vite/bin/electron-vite.js"),
-          "build",
-          "--config",
-          "test/update/electron.config.ts",
-          "--outDir",
-          join(dir, "out"),
-        ],
-        {
-          cwd: desktop,
-          env: { ...env, UPDATE_SCREEN_TEST_PORT: String(server.port) },
-          timeout: 60_000,
-          killSignal: "SIGKILL",
-        },
-      );
+      const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
+      if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
+      cpSync(builtOut, join(dir, "out"), { recursive: true });
       cpSync(join(desktop, "resources"), join(dir, "resources"), { recursive: true });
       symlinkSync(
         join(desktop, "node_modules"),
@@ -134,8 +144,9 @@ const test = base.extend<{
             cwd: dir,
             env: {
               ...env,
+              UPDATE_SCREEN_TEST_PORT: String(server.port),
               UPDATE_SCREEN_TEST_INSTALLER: installer,
-              CLAWTRATE_DEV_INSTANCE: "update-ui-test",
+              CLAWTRATE_DEV_INSTANCE: `update-ui-test-${testInfo.parallelIndex}`,
             },
             stdio: ["ignore", "pipe", "pipe"],
           },
@@ -170,6 +181,10 @@ const test = base.extend<{
         });
         return page;
       }
+      if (quietChecks) {
+        mkdirSync(profile, { recursive: true });
+        writeFileSync(join(profile, "quiet-checks"), "");
+      }
       const page = await launch("0.1.0");
       await use({
         page,
@@ -181,6 +196,7 @@ const test = base.extend<{
         resume: resume.resolve,
         manifest,
         rendererRequests,
+        pid: () => previous!.pid!,
       });
       if (testInfo.status === testInfo.expectedStatus) {
         // So the log measures each PowerShell step on this machine (#577).
@@ -281,17 +297,18 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   const { page, server, filePath, body, manifest, resume, rendererRequests } = desktopApp;
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  const line = page.locator(".updates-section dd").last();
+  const line = page.getByTestId("update-line");
   await expect(line).toHaveText("Not checked yet.");
-  await expect(
-    page.getByText("Checks 127.0.0.1 for a newer build, only when you choose to."),
-  ).toBeVisible();
+  // Where it checks is a standing fact in Build details, and what Check for Updates is described by.
+  await expect(page.getByRole("button", { name: "Check for Updates" })).toHaveAccessibleDescription(
+    "Checks 127.0.0.1 for a newer build.",
+  );
   await expect(page.getByText("Clawtrate 0.1.0", { exact: false }).first()).toBeVisible();
   await expect(page.getByRole("radio", { name: "Stable" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
   expect(server.requests).toEqual([]);
   await page.getByRole("button", { name: "Check for Updates" }).click();
-  await expect(line).toHaveText("Clawtrate 1.1.0 is offered by the update source.");
+  await expect(line).toHaveText("Clawtrate 1.1.0 is available.");
   expect(feedRequests(server)).toEqual(["/stable"]);
   // F-554: what the update adds is asked for once, after the feed answered; this
   // server has none, so the pane lists nothing and the offer stands.
@@ -307,22 +324,23 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await page.keyboard.press("Enter");
   await expect(page.getByRole("group", { name: "Update status" })).toBeFocused();
   // Windows makes the offer's protected folders before it requests the first byte.
-  await expect.poll(() => server.requests, { timeout: folderWait }).toContain(filePath);
+  await expect.poll(() => server.requests, longWait(folderWait)).toContain(filePath);
   await expect
     .poll(async () => Number(await page.getByRole("progressbar").getAttribute("value")))
     .toBeGreaterThan(0);
   const bar = page.getByRole("progressbar");
   expect(Number(await bar.getAttribute("value"))).toBeLessThan(body.length);
   await expect(bar).toHaveAttribute("max", String(body.length));
-  const total = await page.evaluate((size) => size.toLocaleString(), body.length);
-  await expect(line).toContainText(`of ${total} bytes`);
+  // The size is rounded up to a tenth of a MB, so a download still running never reads as whole.
+  const total = (Math.ceil((body.length * 10) / 1_048_576) / 10).toFixed(1);
+  await expect(line).toContainText(`of ${total} MB`);
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
   await expect(line).not.toContainText("checksum");
   resume();
   const checking = "Checking the downloaded update for Clawtrate 1.1.0…";
   await expect(line).toHaveText(checking);
   await expect(page.locator(".updates-section").getByRole("status")).toHaveText(checking);
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   // The log shows the held inspection still running, after both read-backs and the watch (#577).
   await expect
     .poll(
@@ -330,7 +348,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
         readSteps(desktopApp.profile)?.map((each) =>
           "step" in each ? [each.step, each.endUnknown ? "running" : each.outcome] : each,
         ),
-      { timeout: 30_000 },
+      longWait(checkWait),
     )
     .toEqual([
       ["folders", "made"],
@@ -342,10 +360,10 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   rmSync(hold);
   // Windows reads the file back in PowerShell, which first compiles its C# helper.
   await expect(line).toHaveText(
-    "Clawtrate 1.1.0 is downloaded, and its size and checksum match the update source. Ready to install.",
-    { timeout: 30_000 },
+    "Clawtrate 1.1.0 is downloaded and checked. Ready to install.",
+    longWait(checkWait),
   );
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toBeVisible();
   const nightly = page.getByRole("radio", { name: "Beta" });
   await nightly.click();
   await expect(nightly).toBeChecked();
@@ -367,7 +385,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await page.getByRole("button", { name: "Check for Updates" }).click();
   await page.getByRole("button", { name: "Download", exact: true }).click();
   await expect(line).toHaveText("The downloaded file doesn't match the update source.");
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   const key = fileKeyFor(process.platform, process.arch)!;
   const files = manifest.files as Record<string, { size: number; sha512: string; url: string }>;
   server.route(
@@ -376,7 +394,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   );
   server.route(filePath, (_req, res) => res.end(body));
   await page.getByRole("button", { name: "Check for Updates" }).click();
-  await expect(line).toHaveText("Clawtrate 1.1.0 is offered by the update source.");
+  await expect(line).toHaveText("Clawtrate 1.1.0 is available.");
   expect(feedRequests(server)).toEqual([
     "/stable",
     filePath,
@@ -388,7 +406,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
 
   await download.click();
   await expect(line).toHaveText("The downloaded file doesn't match the update source.");
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   const reading = await page.evaluate(() =>
     (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get(),
   );
@@ -466,7 +484,7 @@ for (const stage of ["check", "download"] as const) {
         });
         expect(id).not.toBe("");
         await download.click();
-        await expect.poll(() => server.requests, { timeout: folderWait }).toContain(filePath);
+        await expect.poll(() => server.requests, longWait(folderWait)).toContain(filePath);
         await expect
           .poll(async () => Number(await page.getByRole("progressbar").getAttribute("value")))
           .toBeGreaterThan(0);
@@ -478,9 +496,10 @@ for (const stage of ["check", "download"] as const) {
       writeFileSync(join(profile, "hold-choice"), "");
       if (stage === "download") writeFileSync(join(profile, "refuse-choice"), "");
       await nightly.click();
+      // The visible line, in the track's row: the page also says it in its hidden status.
       const pending = page
-        .locator(".b-hint")
-        .filter({ hasText: "Saving Beta as the update track…" });
+        .locator(".update-track")
+        .getByText("Saving Beta as the update track…", { exact: true });
       await expect(pending).toBeVisible();
       await expect(stable).toBeChecked();
       await expect(check).toHaveCount(0);
@@ -494,7 +513,7 @@ for (const stage of ["check", "download"] as const) {
       expect(busy.outcome).toBe("busy");
       delayed.resolve();
       resume();
-      await expect(status.locator("dd")).toHaveText("Not checked yet.");
+      await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
       await expect(pending).toBeVisible();
       rmSync(join(profile, "hold-choice"));
       await expect(pending).toHaveCount(0);
@@ -532,11 +551,16 @@ for (const stage of ["check", "download"] as const) {
       // Windows makes the offer's protected folders before it requests the file; checking it
       // has a budget of its own after that.
       await expect
-        .poll(() => server.requests.filter((path) => path === filePath).length, {
-          timeout: folderWait,
-        })
+        .poll(
+          () => server.requests.filter((path) => path === filePath).length,
+          longWait(folderWait),
+        )
         .toBeGreaterThan(fetched);
-      await expect(status).toContainText("checksum match");
+      // Ready to install where Restart is offered; otherwise not installable from this screen.
+      await expect(status).toContainText(
+        /downloaded and checked\. (Ready to install|It can't be installed from this screen)\./,
+        longWait(checkWait),
+      );
       expect(await page.evaluate(() => (window as unknown as ProbeWindow).seenUpdates)).toContain(
         "verified",
       );
@@ -564,7 +588,7 @@ test("F-231: a stale check or download reconciles the screen without contacting 
   const { page, profile, server, manifest } = desktopApp;
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  const line = page.locator(".update-result dd");
+  const line = page.getByTestId("update-line");
   const check = page.getByRole("button", { name: "Check for Updates" });
   const download = page.getByRole("button", { name: "Download", exact: true });
   const hold = join(profile, "hold-events");
@@ -584,14 +608,14 @@ test("F-231: a stale check or download reconciles the screen without contacting 
   await page.getByRole("radio", { name: "Stable" }).click();
   await expect(page.getByRole("radio", { name: "Stable" })).toBeChecked();
   await check.click();
-  await expect(line).toContainText("1.1.0 is offered");
+  await expect(line).toContainText("1.1.0 is available");
   writeFileSync(hold, "");
   server.route("/stable", json({ ...manifest, version: "1.2.0" }));
   const second = await page.evaluate(checkStable);
   expect(second.snapshot.state.kind).toBe("offered");
-  await expect(line).toContainText("1.1.0 is offered");
+  await expect(line).toContainText("1.1.0 is available");
   await download.click();
-  await expect(line).toContainText("1.2.0 is offered");
+  await expect(line).toContainText("1.2.0 is available");
   expect(feedRequests(server)).toEqual(["/stable", "/stable"]);
 });
 
@@ -610,23 +634,24 @@ test("F-231 F-559 F-561: a dated beta updates to a three-numbered Beta build, wh
     if (version.includes("-beta.")) {
       await expect(facts).toContainText(`Clawtrate ${version}`);
       await expect(facts).toContainText("This copy is a Beta build.");
-    } else await expect(facts).toHaveText(`VersionClawtrate Beta · ${version}`);
+    } else
+      await expect(page.getByTestId("update-version")).toHaveText(`Clawtrate Beta · ${version}`);
     return page;
   };
   const check = async (page: Page, offered: string) => {
     server.route("/nightly", json({ ...manifest, track: "nightly", version: offered }));
     await page.getByRole("button", { name: "Check for Updates" }).click();
   };
-  const line = (page: Page) => page.locator(".update-result dd");
+  const line = (page: Page) => page.getByTestId("update-line");
   resume();
   // Old to new: the installed dated beta takes 0.2.0 and downloads it.
   let page = await open("0.1.1-beta.20261124.2");
   await check(page, "0.2.0");
-  await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.0 is offered by the update source.");
+  await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.0 is available.");
   await page.getByRole("button", { name: "Download", exact: true }).click();
   await expect(line(page)).toHaveText(
-    "Clawtrate Beta · 0.2.0 is downloaded, and its size and checksum match the update source. Ready to install.",
-    { timeout: 30_000 },
+    "Clawtrate Beta · 0.2.0 is downloaded and checked. Ready to install.",
+    longWait(checkWait),
   );
   expect(feedRequests(server)).toEqual(["/nightly", filePath]);
   // Never the same build or an older one, asked of the host so each answer is its own check's.
@@ -639,10 +664,10 @@ test("F-231 F-559 F-561: a dated beta updates to a three-numbered Beta build, wh
     });
     expect(reply.snapshot.state, older).toEqual({ kind: "nothing-newer" });
   }
-  await expect(line(page)).toContainText("No newer version was offered for this build");
+  await expect(line(page)).toContainText("Up to date.");
   // New to new.
   await check(page, "0.2.1");
-  await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.1 is offered by the update source.");
+  await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.1 is available.");
   expect(feedRequests(server)).toEqual([
     "/nightly",
     filePath,
@@ -656,7 +681,7 @@ test("F-231: an older Check on the same track preserves the verified download", 
   const { page, profile, server, filePath, body, resume } = desktopApp;
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  const line = page.locator(".update-result dd");
+  const line = page.getByTestId("update-line");
   writeFileSync(join(profile, "hold-events"), "");
   const {
     snapshot: { state: offer },
@@ -676,14 +701,17 @@ test("F-231: an older Check on the same track preserves the verified download", 
   await expect(line).toHaveText("Not checked yet.");
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
   await page.getByRole("button", { name: "Check for Updates" }).click();
-  await expect(line).toContainText("its size and checksum match the update source.");
+  // Ready to install where Restart is offered; otherwise not installable from this screen.
+  await expect(line).toContainText(
+    /downloaded and checked\. (Ready to install|It can't be installed from this screen)\./,
+  );
   await expect(page.getByRole("button", { name: /^(Check for Updates|Download)$/ })).toHaveCount(0);
   expect(
     await page.evaluate(() =>
       (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get(),
     ),
   ).toEqual(verified.snapshot);
-  await expect(page.getByRole("button", { name: "Restart to Update" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toBeVisible();
   expect(readFileSync(artifact).equals(body)).toBe(true);
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
 });
@@ -693,21 +721,16 @@ if (process.platform !== "win32")
     desktopApp,
   }) => {
     const { page, profile, server } = desktopApp;
-    const gateway = await sidebarGateway();
     const mode = statSync(profile).mode & 0o777;
     try {
-      // The first screen asks where OpenClaw runs; the address-and-token form is under Advanced.
-      await page.getByRole("button", { name: "Advanced" }).click();
-      await page.getByPlaceholder("Gateway address").fill(gateway.url);
-      await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
-      await expect(page.locator(".rail")).toBeVisible();
+      await openShell(page);
       const entry = page.getByRole("button", { name: "Open Updates" });
       await expect(entry).toHaveCount(0);
       await page.keyboard.press("ControlOrMeta+,");
       await page.getByRole("button", { name: "Updates", exact: true }).click();
       chmodSync(profile, 0o770);
       await page.getByRole("button", { name: "Check for Updates" }).click();
-      const line = page.locator(".update-result dd");
+      const line = page.getByTestId("update-line");
       const notice = page
         .locator(".update-result")
         .getByText("Couldn't prepare update storage on this device.", { exact: true });
@@ -722,13 +745,195 @@ if (process.platform !== "win32")
       expect(server.requests).toEqual([]);
       chmodSync(profile, mode);
       await retry.click();
-      await expect(line).toContainText("is offered by the update source.");
+      await expect(line).toContainText("is available.");
       await expect(notice).toHaveCount(0);
       expect(feedRequests(server)).toEqual(["/stable"]);
     } finally {
       chmodSync(profile, mode);
-      await gateway.close();
     }
+  });
+
+// A press sent over the debugging protocol reaches the page past the window, so it can't tell
+// window-drag area from a control. This one is the system's own mouse, at the middle of the
+// element on screen. The window is brought to the front first: a click on a window behind
+// another only brings it forward.
+const MOUSE_CLICK = `ObjC.import("CoreGraphics");
+function run(argv) {
+  const point = { x: Number(argv[0]), y: Number(argv[1]) };
+  // Moved, left down, left up, at the HID event tap (0).
+  for (const type of [5, 1, 2]) {
+    $.CGEventPost(0, $.CGEventCreateMouseEvent(null, type, point, 0));
+    delay(0.1);
+  }
+}`;
+async function pressOnScreen(pid: number, page: Page, target: Locator) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The element to press is not on screen");
+  await pressAt(pid, page, box.x + box.width / 2, box.y + box.height / 2);
+}
+/** The same press at a point of the page, in its own coordinates. */
+async function pressAt(pid: number, page: Page, x: number, y: number) {
+  execFileSync("/usr/bin/osascript", [
+    "-e",
+    `tell application "System Events" to set frontmost of (first application process whose unix id is ${pid}) to true`,
+  ]);
+  const origin = await page.evaluate(() => ({
+    x: window.screenX,
+    y: window.screenY + window.outerHeight - window.innerHeight,
+  }));
+  execFileSync("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    MOUSE_CLICK,
+    String(origin.x + x),
+    String(origin.y + y),
+  ]);
+}
+
+/** The shell and its title bar, as the app opens them on its own engine. */
+async function openShell(page: Page) {
+  await expect(page.locator(".rail")).toBeVisible();
+}
+
+/** A bot made on the app's engine, as New bot sends it, then opened from the rail. */
+async function openNewBot(page: Page) {
+  await page.evaluate(async () => {
+    const host = (
+      window as unknown as {
+        clawtrateHost: {
+          hello(): Promise<{ state: { connection: { gatewayId: string; target: number } } }>;
+          send(command: object): Promise<unknown>;
+        };
+      }
+    ).clawtrateHost;
+    const { gatewayId, target } = (await host.hello()).state.connection;
+    await host.send({
+      type: "createBot",
+      name: "Juniper",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "gpt-5",
+      effort: null,
+      stamp: { gatewayId, target },
+    });
+  });
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper\b/ })
+    .click();
+}
+
+test.describe("the app's own checks", () => {
+  test.use({ installer: "mac", quietChecks: true });
+  test("F-231: an update found at launch shows itself at the top left, and downloads on a press", async ({
+    desktopApp,
+  }) => {
+    const { page, server, filePath, rendererRequests } = desktopApp;
+    desktopApp.resume();
+    // Nobody pressed anything: the check at launch read the feed and nothing else.
+    await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
+    await openShell(page);
+    const button = page.getByTestId("titlebar").getByRole("button", {
+      name: "Update available: Clawtrate 1.1.0",
+    });
+    await expect(button).toBeVisible();
+    expect(feedRequests(server)).toEqual(["/stable"]);
+    await button.click();
+    const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
+    await panel.getByRole("button", { name: "Download", exact: true }).click();
+    await expect(
+      page
+        .getByTestId("titlebar")
+        .getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
+    ).toBeVisible(longWait(checkWait));
+    expect(feedRequests(server)).toEqual(["/stable", filePath]);
+    expect(rendererRequests).toEqual([]);
+  });
+});
+
+// These post real mouse input to the whole desktop: only ever on a throwaway GitHub-hosted Mac,
+// never on a person's own machine or a self-hosted runner.
+const hostedMac =
+  process.platform === "darwin" &&
+  process.env.GITHUB_ACTIONS === "true" &&
+  process.env.RUNNER_ENVIRONMENT === "github-hosted";
+if (hostedMac)
+  test.describe("F-231: the title bar, pressed with the mouse", () => {
+    test.use({ installer: "mac" });
+    test("F-524: the update's panel opened from the title bar takes a click", async ({
+      desktopApp,
+    }) => {
+      const { page, pid, profile } = desktopApp;
+      desktopApp.resume();
+      try {
+        await openShell(page);
+        await openUpdates(page);
+        await requestFile(page);
+        await expect(
+          page.getByRole("button", { name: "Restart to Update", exact: true }),
+        ).toBeVisible(longWait(checkWait));
+        await page.keyboard.press("Escape");
+        const button = page.getByTestId("titlebar").getByRole("button", {
+          name: "Restart to Update: Clawtrate 1.1.0",
+        });
+        const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
+        // The button sits in its own no-drag area: the mouse reaches it.
+        await pressOnScreen(pid(), page, button);
+        await expect(panel).toBeVisible();
+        // Held while preparing, so the window stays to show what Restart started.
+        writeFileSync(join(profile, "hold-inspect"), "");
+        await pressOnScreen(
+          pid(),
+          page,
+          panel.getByRole("button", { name: "Restart", exact: true }),
+        );
+        await expect(page.getByTestId("restarting")).toContainText(
+          "Your bots keep working while Clawtrate updates.",
+        );
+        await expect.poll(() => existsSync(join(profile, "restart-calls"))).toBe(true);
+      } finally {
+        rmSync(join(profile, "hold-inspect"), { force: true });
+      }
+    });
+
+    // Electron adds the conversation header's drag rectangle after the menu's own no-drag one,
+    // so only a press by the system's mouse shows which of the two takes it.
+    test("F-524: a bot's menu takes a click where it lies over the conversation header", async ({
+      desktopApp,
+    }) => {
+      const { page, pid } = desktopApp;
+      await openShell(page);
+      // A bot of its own, open, for its menu over its conversation's header.
+      await openNewBot(page);
+      // The window's smallest size, Work closed: the menu is moved up over the header.
+      execFileSync("/usr/bin/osascript", [
+        "-e",
+        `tell application "System Events" to tell (first application process whose unix id is ${pid()}) to set size of front window to {900, 560}`,
+      ]);
+      await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(560);
+      if (await page.getByRole("button", { name: "Hide work panel" }).isVisible())
+        await page.getByRole("button", { name: "Hide work panel" }).click();
+      const row = page.getByTestId("bot").first();
+      const rowBox = (await row.boundingBox())!;
+      await page.mouse.click(rowBox.x + rowBox.width - 8, rowBox.y + rowBox.height / 2, {
+        button: "right",
+      });
+      const menu = page.getByRole("menu");
+      await expect(menu).toBeVisible();
+      const item = (await menu.getByRole("menuitem").first().boundingBox())!;
+      const header = (await page.locator(".conversation-header").boundingBox())!;
+      const left = Math.max(item.x, header.x);
+      const right = Math.min(item.x + item.width, header.x + header.width);
+      const top = Math.max(item.y, header.y);
+      const bottom = Math.min(item.y + item.height, header.y + header.height);
+      expect(right - left, "the menu's first item reaches across the header").toBeGreaterThan(8);
+      expect(bottom - top, "the menu's first item reaches down over the header").toBeGreaterThan(4);
+      // Chosen, the item closes the menu; a press taken as window dragging never reaches it.
+      await pressAt(pid(), page, (left + right) / 2, (top + bottom) / 2);
+      await expect(menu).toHaveCount(0);
+    });
   });
 
 async function openUpdates(page: Page) {
@@ -839,85 +1044,76 @@ test.describe("unsigned build", () => {
     await openUpdates(page);
     expect(server.requests).toEqual([]);
     await page.getByRole("button", { name: "Check for Updates" }).click();
-    await expect(page.locator(".update-result dd")).toHaveText(
-      "Clawtrate 1.1.0 is offered by the update source.",
+    await expect(page.getByTestId("update-line")).toHaveText("Clawtrate 1.1.0 is available.");
+    // Merely so: a plain line, never the tinted note with its triangle.
+    await expect(page.locator(".updates-plain-note")).toHaveText(
+      "This build can't install updates itself.",
     );
-    await expect(page.locator(".b-note")).toContainText("This build can't install updates itself.");
+    await expect(page.locator('.updates-section [data-tone="warn"]')).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
     expect(feedRequests(server)).toEqual(["/stable"]);
     const check = page.getByRole("button", { name: "Check for Updates" });
-    await expect(check).toHaveAccessibleDescription(
-      "Checks 127.0.0.1 for a newer build, only when you choose to.",
-    );
+    await expect(check).toHaveAccessibleDescription("Checks 127.0.0.1 for a newer build.");
     await check.click();
     await expect.poll(() => feedRequests(server)).toEqual(["/stable", "/stable"]);
-    await expect(page.locator(".update-result dd")).toHaveText(
-      "Clawtrate 1.1.0 is offered by the update source.",
-    );
+    await expect(page.getByTestId("update-line")).toHaveText("Clawtrate 1.1.0 is available.");
   });
 });
 
 test.describe("installer refusals", () => {
   test.use({ installer: "manual" });
-  test("F-231: each unavailable installer reason withholds Restart after verification", async ({
-    desktopApp,
-  }) => {
-    const { page, resume, profile, server, filePath, rendererRequests } = desktopApp;
-    test.setTimeout(300_000);
-    resume();
-    await openUpdates(page);
-    const reasons = [
-      "no-verified-download",
-      "build-not-signed",
-      "windows-install-pending-trial",
-      "no-installer-path",
-      "artifact-changed",
-      "mac-designated-requirement",
-      "inspection-failed",
-      "running-signature-untrusted",
-      "installer-version",
-      "mac-archive",
-      "mac-bundle-identifier",
-      "mac-architecture",
-    ] as const;
-    const requests: string[] = [];
-    for (const reason of reasons) {
+  // A test for each reason, so each has its own deadline and one slow check hides no other.
+  for (const reason of [
+    "no-verified-download",
+    "build-not-signed",
+    "windows-install-pending-trial",
+    "no-installer-path",
+    "artifact-changed",
+    "mac-designated-requirement",
+    "inspection-failed",
+    "running-signature-untrusted",
+    "installer-version",
+    "mac-archive",
+    "mac-bundle-identifier",
+    "mac-architecture",
+  ] as const)
+    test(`F-231: ${reason} withholds Restart after verification`, async ({ desktopApp }) => {
+      const { page, resume, profile, server, filePath, rendererRequests } = desktopApp;
+      resume();
+      await openUpdates(page);
       writeFileSync(join(profile, "inspect-refusal"), reason);
       await page.evaluate(checkStable);
-      const fetched = server.requests.filter((path) => path === filePath).length;
       await page.getByRole("button", { name: "Download", exact: true }).click();
       // The protected folders come first on Windows, then the file, then its checks.
-      await expect
-        .poll(() => server.requests.filter((path) => path === filePath).length, {
-          timeout: folderWait,
-        })
-        .toBeGreaterThan(fetched);
+      await expect.poll(() => server.requests, longWait(folderWait)).toContain(filePath);
       // Timed, so the log says how long the host took to report it or that the wait ran out (#577).
       await observeRefusal(reason, () =>
         expect
-          .poll(() =>
-            page.evaluate(async () => {
-              const s = await (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get();
-              return (
-                (s.state.kind === "verified" ||
-                  (s.state.kind === "failed" && s.state.reason === "artifact-changed")) &&
-                s.install.kind === "unavailable-in-this-build" &&
-                s.install.reason
-              );
-            }),
+          .poll(
+            () =>
+              page.evaluate(async () => {
+                const s = await (
+                  window as unknown as ProbeWindow
+                ).clawtrateHost.desktopUpdates.get();
+                return (
+                  (s.state.kind === "verified" ||
+                    (s.state.kind === "failed" && s.state.reason === "artifact-changed")) &&
+                  s.install.kind === "unavailable-in-this-build" &&
+                  s.install.reason
+                );
+              }),
+            longWait(checkWait),
           )
           .toBe(reason),
       );
-      await expect(page.locator(".update-result dd")).toContainText(
+      await expect(page.getByTestId("update-line")).toContainText(
         reason === "artifact-changed"
           ? "Couldn't verify the saved update again."
-          : "its size and checksum match",
+          : "is downloaded and checked. It can't be installed from this screen.",
       );
       await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
-      requests.push("/stable", filePath);
-      expect(feedRequests(server)).toEqual(requests);
-    }
-    expect(existsSync(join(profile, "restart-calls"))).toBe(false);
-    expect(rendererRequests).toEqual([]);
-  });
+      expect(feedRequests(server)).toEqual(["/stable", filePath]);
+      expect(existsSync(join(profile, "restart-calls"))).toBe(false);
+      expect(rendererRequests).toEqual([]);
+    });
 });

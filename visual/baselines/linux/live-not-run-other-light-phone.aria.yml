@@ -58,6 +58,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -67,9 +68,9 @@
     - alert:
       - paragraph: The gateway couldn't run this message
       - button "Dismiss this error"
-      - paragraph: Try again, or choose another model for this bot.
+      - paragraph: The gateway's reason is under Details.
       - button "Try again"
-      - button "Change model"
+      - button "Get help"
       - button "Details"
     - status
   - button "Attach files"

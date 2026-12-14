@@ -48,7 +48,8 @@ export function StepFileLinks({ callId }: { callId: string | null }) {
           <code>{path}</code>
           <button
             type="button"
-            className="link-button"
+            className="button"
+            data-size="sm"
             aria-label={`Open ${nameOf(path)} in the Work pane`}
             onClick={() => links.openFile(path, { stepId, change })}
           >

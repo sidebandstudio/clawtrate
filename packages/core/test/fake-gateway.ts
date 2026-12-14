@@ -56,6 +56,10 @@ class FakeSocket implements WebSocketLike {
       }
       this.readyState = 1;
       this.onopen?.({});
+      if (this.gateway.closeBeforeChallenge) {
+        this.close();
+        return;
+      }
       this.push({
         type: "event",
         event: "connect.challenge",
@@ -115,6 +119,7 @@ export class FakeGateway {
   readonly requests: Array<{ method: string; params: unknown; id?: string }> = [];
   readonly sockets: FakeSocket[] = [];
   refuseConnections = false;
+  closeBeforeChallenge = false;
   handlers: Record<string, Handler> = {
     "agents.list": () => ({
       defaultId: "main",

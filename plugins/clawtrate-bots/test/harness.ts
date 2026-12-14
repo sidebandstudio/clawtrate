@@ -189,6 +189,8 @@ export function load(
     monotonic?: () => number;
     bots?: Json[];
     startService?: boolean;
+    /** The gateway's config mutation, for picture.set (a stand-in; lib/picture.js). */
+    runtimeConfig?: unknown;
   } = {},
 ) {
   const store = options.store ?? memoryStore();
@@ -225,6 +227,7 @@ export function load(
     versions,
     journal,
     effects: options.effects,
+    runtimeConfig: options.runtimeConfig,
     now: options.now,
     monotonic: options.monotonic,
     sdk: {
@@ -249,12 +252,13 @@ export function load(
   async function call(
     name: string,
     params: Json = {},
-    { device = "device-a", inProcess = false, synthetic = false } = {},
+    { device = "device-a", inProcess = false, synthetic = false, extra = {} as Json } = {},
   ): Promise<Answer> {
     const entry = handlers.get(`clawtrate-bots.${name}`);
     if (!entry) throw new Error(`no method ${name}`);
     let answer: Answer = { ok: false };
     await entry.handler({
+      ...extra,
       params,
       ...(inProcess ? {} : { acceptsSerializedJson: true }),
       client: {

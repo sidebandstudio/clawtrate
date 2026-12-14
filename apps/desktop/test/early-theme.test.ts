@@ -51,14 +51,17 @@ describe.each(ENTRIES)("%s", (entry) => {
   const html = read(entry);
   const script = earlyScript(html);
 
-  it("allows its early script by hash and no other inline script", () => {
+  it("allows only the early theme and the fixed page display by hash", () => {
     const hash = createHash("sha256").update(script).digest("base64");
     const policy = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)![1]!;
     const scriptSrc = policy
       .split(";")
       .map((d) => d.trim())
       .find((d) => d.startsWith("script-src "));
-    expect(scriptSrc).toBe(`script-src 'self' 'sha256-${hash}'`);
+    const display = read("../../packages/engine/pages/display.js").replaceAll("\r\n", "\n");
+    const pageHash = createHash("sha256").update(display).digest("base64");
+    expect(scriptSrc).toBe(`script-src 'self' 'sha256-${hash}' 'sha256-${pageHash}'`);
+    expect(policy).toContain("worker-src 'self' blob:;");
     expect(html.match(/<script>/g)).toHaveLength(1);
   });
 

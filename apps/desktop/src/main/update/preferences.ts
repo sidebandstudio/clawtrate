@@ -12,6 +12,7 @@ interface Preferences {
   attempt?: ReturnType<typeof readAttempt>;
   selectedTrack?: UpdateTrack;
   lastCheck?: NonNullable<DesktopUpdateSnapshot["lastCheck"]>;
+  backgroundDownload?: boolean;
 }
 
 export function readCheck(value: unknown): DesktopUpdateSnapshot["lastCheck"] {
@@ -33,13 +34,17 @@ function project(value: unknown): StoredUpdatePreferences {
     throw Error("Invalid update preferences");
   const prefs: Preferences = {},
     invalid = new Set<Key>();
-  for (const key of ["selectedTrack", "lastCheck", "attempt"] as const) {
+  for (const key of ["selectedTrack", "lastCheck", "attempt", "backgroundDownload"] as const) {
     if (!Object.hasOwn(value, key)) continue;
     const field: unknown = (value as Record<string, unknown>)[key];
     try {
       if (key === "selectedTrack") {
         if (field !== "stable" && field !== "nightly") throw Error("Invalid track");
         prefs.selectedTrack = field;
+      } else if (key === "backgroundDownload") {
+        if (field !== true && field !== false && field !== "true" && field !== "false")
+          throw Error("Invalid background download");
+        prefs.backgroundDownload = field === true || field === "true";
       } else {
         const record: unknown = typeof field === "string" ? JSON.parse(field) : field;
         if (key === "attempt") prefs.attempt = readAttempt(record);
@@ -92,6 +97,8 @@ export function createUpdatePreferenceStore(path: string) {
       if (key === "selectedTrack") return prefs.selectedTrack ?? null;
       if (key === "attempt") return prefs.attempt ? JSON.stringify(prefs.attempt) : null;
       if (key === "lastCheck") return prefs.lastCheck ? JSON.stringify(prefs.lastCheck) : null;
+      if (key === "backgroundDownload")
+        return prefs.backgroundDownload === undefined ? null : String(prefs.backgroundDownload);
       throw Error("Unknown update preference");
     },
     /**
@@ -122,7 +129,12 @@ export function createUpdatePreferenceStore(path: string) {
       }
     },
     async set(key: string, value: string): Promise<void> {
-      if (key !== "selectedTrack" && key !== "lastCheck" && key !== "attempt")
+      if (
+        key !== "selectedTrack" &&
+        key !== "lastCheck" &&
+        key !== "attempt" &&
+        key !== "backgroundDownload"
+      )
         throw Error("Unknown update preference");
       const { prefs, invalid } = project({ ...(await load(path)).prefs, [key]: value });
       if (invalid.has(key)) throw Error("Invalid update preference");

@@ -1,0 +1,83 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:10 PM
+    - paragraph: Take a screenshot of the computer's screen and tell me what's open.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: "I can't see the screen: this gateway has nothing set up to control it."
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action 1 failed
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer" [selected]
+    - tab "Settings"
+  - tabpanel "Computer":
+    - region "This gateway can't control its computer's screen yet.":
+      - alert:
+        - text: This gateway can't control its computer's screen yet.
+        - button "Get help"
+      - paragraph: "To turn it on, do this on the Mac the bot should use:"
+      - list:
+        - listitem:
+          - paragraph: Install the OpenClaw app, open it and pair it with your gateway.
+        - listitem:
+          - paragraph: In the app, open Settings › This Mac › Capabilities and turn on Allow Computer Control.
+        - listitem:
+          - paragraph: Under This Mac › Permissions, allow Accessibility, Screen Recording and Event Posting.
+        - listitem:
+          - paragraph: Approve the app's pairing update on your gateway, and keep the Mac unlocked.
+  - status
+- status
