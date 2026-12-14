@@ -28,39 +28,7 @@ export const SUITE = "the iOS app";
  * slow one, so the lists even out the medians rather than one run's times.
  */
 export const JOBS: readonly (readonly string[])[] = [
-  [
-    "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-  ],
-  [
-    "F-562:", // 2, on one run
-    "F-243:", // the long-message case split from F-063 F-065
-    "F-002:", // new, not timed yet
-  ],
-  [
-    "F-507: on iPhone, a device without a camera", // no-camera and paste field
-    "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
-    "F-507: the unfinished setup screen",
-    "F-507 F-509:", // pastes a code and waits for approval
-    "F-519:", // 13 (8 to 21)
-    "F-014 F-027 F-244 F-399:", // new, not timed yet
-    "F-230 F-507:",
-    "F-230 F-389 F-390:",
-    "F-526:",
-    "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
-    "on iPhone, Settings shows", // 17 (9 to 25)
-    "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
-  ],
-  [
-    "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
-    "on iPhone, long names:", // 16 (11 to 24)
-    "F-535:",
-  ],
-  [
-    "F-648:",
-    "F-119 F-121 F-122 F-123 F-124 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
-  ],
-  // F-664 reads only Settings: the last job, which also runs every check no list names.
-  ["F-664:"],
+  // None: every check is on the engine, and runs in ENGINE_JOBS.
 ];
 
 /**
@@ -72,7 +40,7 @@ export const JOBS: readonly (readonly string[])[] = [
  */
 export const ENGINE_JOBS: readonly (readonly string[])[] = [
   [
-    "on the engine: joins by a setup code:", // 38
+    "on the engine: F-002:", // 38, joins by a setup code
     "on the engine: skill lines and marks:", // 17
     "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // 15
     "on the engine: F-668:", // 13
@@ -102,7 +70,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-618:", // 3
   ],
   [
-    "on the engine: connecting, can't reach and Machines:", // 24
+    "on the engine: F-003 F-009:", // 24, connecting, can't reach and Machines
     "on the engine: on iPhone, long names:", // 23
     "on the engine: F-043: on iPhone", // 15
     "on the engine: sends a file:", // 14
@@ -152,7 +120,7 @@ export function duoPattern(): string {
  * runs nightly in the numbered jobs.
  */
 export const PR_CHECKS: readonly string[] = [
-  "on the engine: joins by a setup code:",
+  "on the engine: F-002:",
   "on the engine: hidden controls:",
   "on the engine: on iPhone, Home lists", // the engine's bots, a chat's reply, and Stop
 ];
@@ -166,33 +134,17 @@ export function prPattern(pr = PR_CHECKS): string {
   return `^${escape(SUITE)} > (?:${pr.map(escape).join("|")})`;
 }
 
-/** The pairing check: it sets the app up itself and ends in the paired session. */
-export const PAIRING = "F-002 F-003 F-009:";
-
 /**
- * The checks that set the app up themselves. Every other check starts where the pairing check
- * leaves the app: paired read-only through the check's proxy, on Home. A job without the
- * pairing check pairs that way first (ios.test.ts).
+ * The checks that set the app up themselves. Any other check starts paired read-only through the
+ * check's proxy, on Home, and pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
-  PAIRING, // launches the app fresh and opens the address screen
-  "on iPhone, a paired gateway that repeats",
-  "on iPhone, a bot whose tasks the gateway failed",
-  "on iPhone, long names:",
-  "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
-  "F-507: setup sends no credential", // launches fresh to check TLS and redirects
-  "F-507: the unfinished setup screen", // launches with the failure fixture
-  "F-507 F-509:", // pairs from a code at a protected address
-  "F-535:", // pairs at a protected address of its own
-  "F-683:", // pairs at a protected address of its own
-  "F-002:", // pairs with write at a protected address of its own
-  "F-014:", // pairs with write to pin and unpin
-  "F-648:", // pairs with write at a protected address of its own
+  "on the engine: F-648:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: F-707 F-708 F-706 F-238 F-622:",
   "on the engine: hidden controls:", // runs on an engine, with no gateway
-  "on the engine: joins by a setup code:", // runs on an engine, with no gateway
-  "on the engine: connecting, can't reach and Machines:", // runs on an engine, with no gateway
+  "on the engine: F-002:", // runs on an engine, with no gateway
+  "on the engine: F-003 F-009:", // runs on an engine, with no gateway
   "on the engine: not available yet:", // runs on an engine, with no gateway
   "on the engine: sends a file:", // runs on an engine, with no gateway
   "on the engine: a bot's file and picture:", // runs on an engine, with no gateway
@@ -291,19 +243,7 @@ export type VersionSensitive = {
  * (docs/development/ios.md) is read by what each should have done there. A check not listed
  * should do the same on every version the development gateway runs.
  */
-export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
-  {
-    check: "F-535:",
-    versions: "2026.11.10 and later",
-    why: "the gateway delivers a generated picture without a caption and the message tool can end its own turn",
-  },
-  {
-    check: null,
-    row: "F-568",
-    versions: "2026.11.10 and later",
-    why: "no Simulator check yet: only a gateway that reports 2026.11.10 or later sends an event's text (writesEvents in packages/core/src/client.ts), so on 2026.10.6 Chat shows the system line alone; apps/mobile/test/gateway-event.test.ts covers it",
-  },
-];
+export const VERSION_SENSITIVE: readonly VersionSensitive[] = [];
 
 const names = (entry: string, title: string) => title.startsWith(entry);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -330,6 +270,10 @@ export function jobProblems(
       problems.push(`${where} names "${entry}", which starts ${found.length} checks`);
     return found;
   };
+  if (jobs.length === 0)
+    for (const title of titles)
+      if (!title.startsWith(ON_THE_ENGINE))
+        problems.push(`"${title.slice(0, 60)}…" is not on the engine, and no numbered job runs it`);
   const jobOf = new Map<string, number>();
   jobs.forEach((entries, i) => {
     if (entries.length === 0) problems.push(`job ${i + 1} names no checks`);

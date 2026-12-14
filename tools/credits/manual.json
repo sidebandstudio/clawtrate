@@ -172,6 +172,11 @@
           "shipsIn": ["desktop"]
         },
         {
+          "repoPath": "packages/engine/src/turns/handoff.ts",
+          "upstream": "packages/provider-core/src/server/handoffBudget.ts, apps/server/src/orchestration-v2/ContextHandoffDelivery.ts (a context handoff's selection under a budget, the opening request kept, the count of what was left out with the tool that reads it, and its place ahead of the user's message, commit 9abb7287)",
+          "shipsIn": ["desktop"]
+        },
+        {
           "repoPath": "packages/agents/test/recordings/simple/codex_transcript.ndjson",
           "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
           "shipsIn": []
