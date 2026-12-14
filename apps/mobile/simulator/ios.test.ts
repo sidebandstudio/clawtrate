@@ -6181,9 +6181,9 @@ describe("the iOS app", () => {
         await steps("engine-delete-bot-profile", [
           waitFor({ id: "home" }, 120_000),
           waitFor({ id: `recent-preview-${roses}`, text: lit(ENGINE_REPLY) }, 120_000),
-          ...openBotTasks(pip!),
-          waitFor({ id: `bot-tasks-${pip}` }, 20_000),
-          tap({ id: "bot-name", text: "Pip" }),
+          tap({ id: `bot-${pip}` }),
+          waitFor({ id: "title-pill", text: "Pip" }),
+          tap({ id: "title-pill", text: "Pip" }),
           waitFor({ id: "bot-profile" }, 20_000),
           scrollTo({ id: "profile-delete", text: "Delete bot…" }, "DOWN"),
         ]);
