@@ -100,7 +100,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   for (const account of answering) {
     if (account.startsHere || !agents.has(account.provider)) agents.set(account.provider, account);
   }
-  const choices = [...agents.values()];
+  const choices = [...agents.values()].sort((a, b) => a.provider.localeCompare(b.provider));
   const choice =
     choices.length === 1 ? choices[0] : choices.find((each) => each.id === draft.account);
   const plan = choice ? accountPlan(accounts, choice.id) : null;

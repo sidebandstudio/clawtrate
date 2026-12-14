@@ -1041,8 +1041,16 @@ describe("the iOS app", () => {
         { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
         { inputText: words },
         see({ id: "composer-field", text: words }),
+        see({ id: "first-bot-claude" }),
+        see({ id: "first-bot-codex" }),
       ]);
       await shoot("first-bot", "dark");
+      await steps("first-agent", [
+        tap({ id: "first-bot-codex" }),
+        waitFor({ id: "first-bot-plan", text: "Your ChatGPT plan" }),
+        see({ id: "send", enabled: true }),
+      ]);
+      await shoot("first-agent", "dark");
       await steps("first-picture", [
         tap({ id: "first-bot-picture" }),
         waitFor({ id: "creature-shellfolk" }),
@@ -1050,7 +1058,6 @@ describe("the iOS app", () => {
       await shoot("first-picture", "dark");
       await steps("first-send", [
         tap({ id: "first-bot-picture" }),
-        tap({ id: "first-bot-codex" }),
         tap({ id: "send", enabled: true }),
         waitFor(lit(ENGINE_REPLY), 120_000),
       ]);

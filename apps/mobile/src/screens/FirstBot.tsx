@@ -1,7 +1,8 @@
 import { gatewayStamp, type ClawtrateState } from "@clawtrate/core";
-import { useRef, useState } from "react";
+import { useRef, useState, type ComponentRef } from "react";
 import {
   Keyboard,
+  type LayoutRectangle,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,9 +19,9 @@ import {
   CreaturePicker,
   PictureForCapture,
 } from "../components/CreaturePicker.tsx";
-import { CheckIcon, ChevronIcon } from "../components/icons.tsx";
+import { ChevronIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
-import { Button, Choice, Txt } from "../components/ui.tsx";
+import { Button, Txt } from "../components/ui.tsx";
 import { FIRST_DRAFT, type FirstBotFlow } from "../presentation/first-bot.ts";
 import {
   noAccountsOn,
@@ -45,12 +46,26 @@ export function FirstBot({
   const { connection } = state;
   const { readingAccounts, refresh } = useRefreshAccounts(send, active, connection.connectedAt);
   const { choices, working, ready, failed, patch } = first;
+  const choose = choices.length > 1;
+  const selected = choices.find((account) => account.id === first.account);
   const [open, setOpen] = useState(false);
   const svg = useRef<Svg>(null);
   const name = first.name.trim() || FIRST_BOT_NAME;
   const machine = redact(first.on);
   const stack = stacked(useWindowDimensions().fontScale);
   const rule = { borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border };
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const viewport = useRef(0);
+  const card = useRef<LayoutRectangle | null>(null);
+  const row = useRef(0);
+  const reveal = () => {
+    if (!choose || open || !viewport.current || !card.current) return;
+    const { y, height } = card.current;
+    // At larger text sizes the keyboard may leave room for only the required choice.
+    const below = y + height + S["space-1"] - viewport.current;
+    if (below > 0)
+      scroll.current?.scrollTo({ y: Math.min(below, y + row.current), animated: false });
+  };
   const toggle = () => {
     Keyboard.dismiss();
     setOpen(!open);
@@ -58,16 +73,23 @@ export function FirstBot({
   return (
     <>
       <ScrollView
+        ref={scroll}
         testID="home"
+        onLayout={({ nativeEvent }) => {
+          viewport.current = nativeEvent.layout.height;
+          reveal();
+        }}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           paddingHorizontal: S["space-4"],
           paddingBottom: S["space-4"],
-          gap: S["space-3"],
+          gap: choose ? S["space-2"] : S["space-3"],
         }}
       >
-        <View style={{ paddingHorizontal: S["space-1"], gap: S["space-2"] }}>
+        <View
+          style={{ paddingHorizontal: S["space-1"], gap: choose ? S["space-1"] : S["space-2"] }}
+        >
           <Txt accessibilityRole="header" weight="strong" size={S["text-lg"]}>
             Make your first bot
           </Txt>
@@ -79,11 +101,15 @@ export function FirstBot({
           </Txt>
         </View>
         <View
+          onLayout={({ nativeEvent }) => {
+            card.current = nativeEvent.layout;
+            reveal();
+          }}
           style={{
             backgroundColor: c["bg-bubble"],
             borderRadius: S["radius-lg"],
             paddingHorizontal: S["space-3"],
-            paddingBottom: S["space-3"],
+            paddingBottom: choose ? S["space-2"] : S["space-3"],
           }}
         >
           <View
@@ -91,7 +117,7 @@ export function FirstBot({
               flexDirection: "row",
               alignItems: "center",
               gap: S["space-3"],
-              paddingVertical: S["space-3"],
+              paddingVertical: choose ? S["space-2"] : S["space-3"],
             }}
           >
             <Pressable
@@ -126,6 +152,51 @@ export function FirstBot({
               }}
             />
           </View>
+          {choose && (
+            <View
+              onLayout={({ nativeEvent }) => {
+                row.current = nativeEvent.layout.y;
+                reveal();
+              }}
+              style={{ ...rule, gap: S["space-1"], paddingVertical: S["space-1"] }}
+            >
+              <View
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Runs on"
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: S["space-2"],
+                }}
+              >
+                <Txt color="text-muted" style={!stack && { marginRight: "auto" }}>
+                  Runs on
+                </Txt>
+                {choices.map((account) => (
+                  <Button
+                    key={account.id}
+                    testID={`first-bot-${account.provider}`}
+                    label={uncheckedAgent(account)}
+                    small
+                    checked={account.id === first.account}
+                    disabled={working}
+                    onPress={() => patch({ account: account.id })}
+                  />
+                ))}
+              </View>
+              <Txt
+                testID="first-bot-plan"
+                accessibilityLiveRegion="polite"
+                size={S["text-sm"]}
+                color="text-muted"
+              >
+                {selected
+                  ? redact(selected.title ?? selected.label ?? "Subscription")
+                  : first.disabled}
+              </Txt>
+            </View>
+          )}
           <Pressable
             testID="first-bot-picture"
             accessibilityRole="button"
@@ -154,19 +225,19 @@ export function FirstBot({
               <CreaturePicker choice={first.picture} onChoose={(picture) => patch({ picture })} />
             </View>
           )}
-          <View
-            style={{
-              ...rule,
-              minHeight: S["tap-min"],
-              flexDirection: stack ? "column" : "row",
-              alignItems: stack ? "flex-start" : "center",
-              justifyContent: "space-between",
-              paddingVertical: S["space-2"],
-              gap: S["space-1"],
-            }}
-          >
-            <Txt color={choices.length > 1 ? "text-muted" : "text"}>Runs on</Txt>
-            {choices.length < 2 && (
+          {!choose && (
+            <View
+              style={{
+                ...rule,
+                minHeight: S["tap-min"],
+                flexDirection: stack ? "column" : "row",
+                alignItems: stack ? "flex-start" : "center",
+                justifyContent: "space-between",
+                paddingVertical: S["space-2"],
+                gap: S["space-1"],
+              }}
+            >
+              <Txt>Runs on</Txt>
               <Txt color="text-muted">
                 {choices[0]
                   ? uncheckedAgent(choices[0])
@@ -176,26 +247,6 @@ export function FirstBot({
                       ? "Not set up"
                       : READING_ACCOUNTS}
               </Txt>
-            )}
-          </View>
-          {choices.length > 1 && (
-            <View
-              accessibilityRole="radiogroup"
-              accessibilityLabel="Runs on"
-              style={{ gap: S["space-1"], marginBottom: S["space-2"] }}
-            >
-              {choices.map((account) => (
-                <Choice
-                  key={account.id}
-                  testID={`first-bot-${account.provider}`}
-                  label={uncheckedAgent(account)}
-                  detail={redact(account.title ?? account.label ?? "Subscription")}
-                  selected={account.id === first.account}
-                  selectedAccessory={<CheckIcon color={c.text} />}
-                  disabled={working}
-                  onPress={() => patch({ account: account.id })}
-                />
-              ))}
             </View>
           )}
           {choices.length ? (
@@ -221,7 +272,7 @@ export function FirstBot({
         </View>
       </ScrollView>
       <KeyboardPadding>
-        {(first.note || working || (choices.length > 1 && !first.account)) && (
+        {(first.note || working) && (
           <Txt
             accessibilityLiveRegion="polite"
             color={first.note && !working ? "danger" : "text-muted"}

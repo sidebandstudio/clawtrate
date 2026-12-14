@@ -57,6 +57,7 @@ const account = (provider: string): GatewayAccount => ({
   id: provider + ":plan",
   provider,
   label: "Personal",
+  title: provider === "codex" ? "Your ChatGPT plan" : "Your Claude plan",
   kind: "subscription",
   made: null,
   type: null,
@@ -179,6 +180,28 @@ it("F-005: only a current empty engine roster with manage access offers a first 
   await p.revise({ connection, bots: mapAgents({ agents: [{ id: "ada" }] }) });
   expect(p.flow.first).toBeNull();
   expect(p.flow.starters).toBeNull();
+});
+
+it("F-005: Runs on offers two radio pills only when both agents are ready and names the chosen plan", async () => {
+  const p = await phone(["codex", "claude"]);
+  const groups = () => p.host("home").findAllByProps({ accessibilityRole: "radiogroup" });
+  const group = groups()[0]!;
+  expect(group.props.accessibilityLabel).toBe("Runs on");
+  expect(group.props.style.flexDirection).toBe("row");
+  const radios = () => group.findAllByProps({ accessibilityRole: "radio" });
+  expect(radios().map((radio) => radio.props.accessibilityLabel)).toEqual(["Claude Code", "Codex"]);
+  const checked = () => radios().map((radio) => radio.props.accessibilityState.checked);
+  expect(checked()).toEqual([false, false]);
+  await p.press("first-bot-codex");
+  expect(checked()).toEqual([false, true]);
+  expect(p.host("first-bot-plan").props.children).toBe("Your ChatGPT plan");
+  await p.press("first-bot-claude");
+  expect(checked()).toEqual([true, false]);
+  expect(p.host("first-bot-plan").props.children).toBe("Your Claude plan");
+  const { accounts } = p.read();
+  await p.revise({ accounts: { ...accounts, accounts: [account("codex")] } });
+  expect(groups()).toHaveLength(0);
+  expect(p.flow.first?.account).toBe("codex:plan");
 });
 
 it("F-005: two ready agents need a choice and a fold keeps the picture, name, choice and message", async () => {
