@@ -5,6 +5,8 @@
 
 import {
   createStore,
+  GIVE_UP_MS,
+  QUIET_RETRY_MS,
   type ConnectionError,
   type BridgePolicy,
   type BridgeSession,
@@ -18,6 +20,7 @@ import {
   type ReadingPlace,
   type Store,
   type Transcript,
+  type WaitGaveUp,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import {
@@ -54,6 +57,25 @@ import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import { JOIN_WAIT_MS, REVOKE_WAIT_MS, type OtherComputerRuntime } from "./other-computer.ts";
 import { pairingId, type Pairing, type SavedView, type SavedViews } from "./saved-view.ts";
+
+/**
+ * Why `ssh` can't get in, when trying again can't change it by itself: the host isn't known yet,
+ * its key can't be checked, or it refused the sign-in. Null for anything a later try may get past.
+ */
+export function lasting(reached: MachineResult): WaitGaveUp | null {
+  switch (reached.state) {
+    case "host-unknown": {
+      const runOnce = (reached as { runOnce?: unknown }).runOnce;
+      return typeof runOnce === "string" ? { why: "host-unknown", runOnce } : null;
+    }
+    case "key-not-kept":
+      return { why: "key-not-kept" };
+    case "sign-in-failed":
+      return { why: "sign-in-failed" };
+    default:
+      return null;
+  }
+}
 
 /** What the machine's cards read once its engine let this device go, whichever client saw it. */
 const SESSION_ENDED: ConnectionError = {
@@ -162,6 +184,10 @@ export type MachinesOptions = {
   revokeWaitMs?: number;
   /** The first wait before reconnecting by itself; each failed try doubles it, up to `RETRY_MAX_MS`. */
   retryFirstMs?: number;
+  /** How long it keeps reconnecting by itself while its tries fail; `GIVE_UP_MS` unless a test shortens it. */
+  giveUpMs?: number;
+  /** How often it tries quietly once it gave up; `QUIET_RETRY_MS` unless a test shortens it. */
+  quietRetryMs?: number;
   /** Where the last view of the machine or computer in use is kept, to reopen on it at once. */
   views?: SavedViews;
 };
@@ -278,6 +304,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
+  const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
+  const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
   let kept = await kept$.load();
   let run: MachineRun | null = null;
   /** The machine's client and the forward it dials through, while the app uses or removes it. */
@@ -304,6 +332,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let dialing = false;
   /** When the wait for the machine in use began: it was chosen, the app started, or it dropped. */
   let waitSince = Date.now();
+  /** Why reconnecting by itself stopped in this wait, once it has; Try now starts a new wait. */
+  let gaveUp: WaitGaveUp | null = null;
   /**
    * The machine's bots, tasks, chats and their read from the client a reconnect replaced, shown
    * until the new client's own read of the same machine lands, as one client keeps them across a
@@ -384,7 +414,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             : {
                 status: status === "idle" ? ("connecting" as const) : status,
                 retryAt,
-                wait: { since: waitSince, failed: attempt },
+                wait: {
+                  since: waitSince,
+                  failed: attempt,
+                  ...(gaveUp === null ? {} : { gaveUp }),
+                },
               };
     return {
       ...state,
@@ -736,6 +770,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       forward = null;
       void held.close();
       waitSince = Date.now();
+      gaveUp = null;
       reconnect();
     };
     void ended.then(dropped, dropped);
@@ -776,10 +811,20 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * Reconnects the machine in use by itself, with this device's session only, waiting longer
    * after each failed try (`now`: at once, as Try now; nothing more while a try is under way).
-   * Never once that engine ended the session, after a switch away, or after a quit.
+   * Never once that engine ended the session, after a switch away, or after a quit. It gives up on
+   * a try that failed `giveUpMs` or more into the wait, and then still tries every `quietRetryMs`
+   * (`quiet`), the card staying until one gets in. It gives up for good, at once, when `ssh` says
+   * why it can't get in and trying again can't change that, or after Tailscale's check held a try
+   * unanswered. Try now starts a new wait.
    */
-  function reconnect(now = false) {
-    if (now && dialing) return;
+  function reconnect(now = false, quiet = false) {
+    // Try now after it gave up: a new wait, from the press; a quiet try under way is its first.
+    if (now && gaveUp !== null && kept?.current && !revoked && !closed) {
+      gaveUp = null;
+      attempt = 0;
+      waitSince = Date.now();
+    }
+    if (now && dialing) return refresh();
     stopRetry();
     if (kept === null || !kept.current || revoked || closed || removing !== null) return refresh();
     const go = async () => {
@@ -790,25 +835,44 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       while (busy) await running;
       const name = kept?.current ? kept.name : null;
       if (stops !== retryStops || name === null || revoked || removing !== null) return;
-      const tried = fenced((signal) => link(name, signal, "auto"));
+      const tried = fenced(async (signal) => {
+        const failed = await link(name, signal, "auto");
+        // `ssh` itself failed: why, when it is something no later try fixes by itself. Not after
+        // Tailscale's check held the try unanswered: asking again would only hold another.
+        const at = (failed as { at?: unknown } | null)?.at;
+        if (
+          failed?.state !== "connect-failed" ||
+          at !== "status" ||
+          signal.aborted ||
+          check !== null
+        )
+          return failed;
+        return lasting(await reach(transport, name, { signal })) ?? failed;
+      });
       if (tried === null) return;
       dialing = true;
       // A try that failed, or threw, is counted and tried again; one stopped meanwhile (a switch,
       // a removal, a quit) is neither.
-      const settle = (inside: boolean) => {
+      const settle = (failed: MachineResult | WaitGaveUp | null | undefined) => {
         dialing = false;
-        if (inside) attempt = 0;
-        else if (stops === retryStops) {
+        if (failed === null) {
+          attempt = 0;
+          gaveUp = null;
+        } else if (stops === retryStops) {
           attempt += 1;
-          reconnect();
+          if (failed !== undefined && "why" in failed) gaveUp = failed;
+          else if (gaveUp !== null || Date.now() - waitSince >= giveUpMs)
+            gaveUp = { why: "unreachable" };
+          if (gaveUp === null) reconnect();
+          // Only a machine that didn't answer may answer later; never a try a check would hold.
+          else if (gaveUp.why === "unreachable" && check === null) reconnect(false, true);
+          else refresh();
         }
       };
-      void tried.then(
-        (failed) => settle(failed === null),
-        () => settle(false),
-      );
+      void tried.then(settle, () => settle(undefined));
     };
     if (now) void go();
+    else if (quiet) retry = setTimeout(() => void go(), quietRetryMs);
     else {
       const wait = Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS);
       retryAt = Date.now() + wait;
@@ -942,6 +1006,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       mismatch = null;
       check = null;
       attempt = 0;
+      gaveUp = null;
       if (kept?.current) await keep({ ...kept, current: false });
       was?.stop();
       switched();
@@ -1170,6 +1235,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         // A wait of its own, from now, before anything shows it.
         attempt = 0;
         waitSince = Date.now();
+        gaveUp = null;
         mismatch = null;
         check = null;
         client = deviceClient(kept.device, "");

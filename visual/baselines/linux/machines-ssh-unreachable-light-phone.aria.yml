@@ -4,16 +4,16 @@
     - button "Close settings"
     - button "Back to Machines"
     - heading "homelab Your bots" [level=3]
-    - status: Still connecting to homelab… Check that the machine is online.
-    - button "Try now"
+    - status: Can't reach homelab. Check that the machine is online.
+    - button "Try again"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status
 - region "Conversation":
-  - status "Reconnecting… · showing saved messages":
-    - strong: Reconnecting…
-    - text: · showing saved messages
-    - button "Retry now"
+  - status "Can't reach homelab · Check that the machine is online.":
+    - strong: Can't reach homelab
+    - text: · Check that the machine is online.
+    - button "Try again"
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
   - button "Show work panel"

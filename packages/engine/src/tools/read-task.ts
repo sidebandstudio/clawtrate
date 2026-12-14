@@ -11,15 +11,17 @@ export const READ_TASK_MESSAGES = 20;
 /** And each message's text cut to this many characters. */
 export const READ_TASK_MESSAGE_CHARS = 4000;
 
-const NOT_YOURS = "That is not a task of yours or one you started.";
+const NOT_YOURS =
+  "That is not a task of yours or one you started. Leave task_id out to read the task you are in.";
 const NOT_A_MARK = "That earlier mark is not one this task gave.";
 export { LINK_GONE };
 
 export const readTask = defineTool({
   name: "read_task",
   description:
-    "Reads a task: one of your own, one you started with start_task or message_bot, or one the " +
-    "person linked in a message of the task you are in, while that message is there. Returns " +
+    "Reads a task: the one you are in when task_id is left out, one of your own, one you started " +
+    "with start_task or message_bot, or one the person linked in a message of the task you are " +
+    "in, while that message is there. Returns " +
     `JSON: its id, title and status, and up to its last ${READ_TASK_MESSAGES} messages, oldest ` +
     "first (a message still waiting, or one that could not be started, is not shown), each " +
     "with its role (person, bot or system), its text and when it was sent in " +
@@ -29,7 +31,12 @@ export const readTask = defineTool({
     "did not fit. earlier is a mark for the messages before the first one given, null when there " +
     "are none: call again with it as before to read them, as many again.",
   input: {
-    task_id: z.string().min(1).max(256).describe("The task's id."),
+    task_id: z
+      .string()
+      .min(1)
+      .max(256)
+      .optional()
+      .describe("The task's id; leave it out for the task you are in."),
     before: z
       .string()
       .min(1)
@@ -37,8 +44,9 @@ export const readTask = defineTool({
       .optional()
       .describe("The earlier mark a call for this task returned, to read the messages before."),
   },
-  run({ task_id: id, before }, context) {
+  run({ task_id: asked, before }, context) {
     const { botId, taskId } = context;
+    const id = asked ?? taskId;
     const task = context.record.view((state) => state.task(id));
     const mine = task?.botId === botId || task?.startedBy?.botId === botId;
     // Read from the record at each call, never from what the agent was told.

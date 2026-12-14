@@ -7,11 +7,11 @@
   - button "New"
   - list
   - status
-  - button "studio, reconnecting."
+  - button "studio, not connected."
   - button "Settings"
 - separator "Sidebar width"
 - status:
-  - heading "Still connecting to studio…" [level=2]
+  - heading "Can't reach studio." [level=2]
   - paragraph: Check that the machine is online.
-- button "Try now"
+- button "Try again"
 - status

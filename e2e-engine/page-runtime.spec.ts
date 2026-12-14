@@ -23,6 +23,7 @@ async function mount(page: Page, input: { jsx: string } | { html: string }) {
           );
         if (event.data.height) child.style.height = event.data.height + "px";
         if (event.data.error) document.body.dataset.error = event.data.error;
+        if (event.data.log) document.body.dataset.log = event.data.log;
       });
       child.srcdoc = frame;
       document.body.append(child);
@@ -241,4 +242,143 @@ test("F-065 a private preview pictures a canvas at its real scale and a tall pag
       [364, -10],
     ]),
   ).toEqual({ height: 304, colors: [white, green] });
+});
+
+test("F-065 a page's ordinary code works: selects, built events, storage, boxes, and one failing handler", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<select id="day"><option value="1">1st</option><option value="15">15th</option></select>
+    <div class="zone" style="width:200px;height:40px">Drop here</div>
+    <button id="break">Break</button><button id="count">Count</button><output></output>
+    <script>
+      const out = document.querySelector("output"), day = document.getElementById("day");
+      day.value = "15";
+      localStorage.setItem("presses", "0");
+      day.addEventListener("change", () => { out.textContent = day.value + " at " + day.selectedIndex; });
+      document.getElementById("break").addEventListener("click", () => { throw new Error("one handler"); });
+      document.getElementById("count").addEventListener("click", (event) => {
+        localStorage.setItem("presses", String(Number(localStorage.getItem("presses")) + 1));
+        const zone = document.querySelector(".zone").getBoundingClientRect();
+        out.textContent = [
+          localStorage.getItem("presses"),
+          event instanceof MouseEvent,
+          new KeyboardEvent("keydown", { key: "a" }).key,
+          zone.width,
+          document.elementFromPoint(zone.left + 5, zone.top + 5).className,
+        ].join(" ");
+      });
+    </script>`,
+  });
+  await expect(app.locator("select")).toHaveValue("15");
+  await app.locator("select").selectOption("1");
+  await expect(app.locator("output")).toHaveText("1 at 0");
+  // Once the page has started, one handler's error leaves the rest working, as in a browser.
+  await page.waitForTimeout(400);
+  await app.getByRole("button", { name: "Break" }).click();
+  await app.getByRole("button", { name: "Count" }).click();
+  await expect(app.locator("output")).toHaveText("1 true a 200 zone");
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+
+  const react = await mount(page, {
+    jsx: `export default function App(){
+      const [size, setSize] = React.useState("m");
+      return <main><select aria-label="Size" value={size} onChange={(e) => setSize(e.target.value)}>
+        <option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option>
+      </select><button onClick={() => setSize("s")}>Small</button><output>{size}</output></main>
+    }`,
+  });
+  await expect(react.locator("select")).toHaveValue("m");
+  await react.locator("select").selectOption("l");
+  await expect(react.locator("output")).toHaveText("l");
+  await expect(react.locator("select")).toHaveValue("l");
+  // React sets only the option it wants and leaves the old one to the select.
+  await react.getByRole("button", { name: "Small" }).click();
+  await expect(react.locator("output")).toHaveText("s");
+  await expect(react.locator("select")).toHaveValue("s");
+
+  const plain = await mount(page, {
+    html: `<select><option>a</option><option selected>b</option><option>
+        Large size
+      </option></select><output></output>
+    <script>
+      const select = document.querySelector("select");
+      select.options[2].selected = true;
+      document.querySelector("output").textContent = select.value + " at " + select.selectedIndex;
+    </script>`,
+  });
+  await expect(plain.locator("output")).toHaveText("Large size at 2");
+  await expect(plain.locator("select")).toHaveValue("Large size");
+});
+
+test("F-065 a page that fails while it starts says so, in React and in an async start", async ({
+  page,
+}) => {
+  await mount(page, {
+    jsx: `export default function App(){ throw new Error("first view broke"); }`,
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-error", /first view broke/);
+  await mount(page, {
+    html: `<p>Deck</p><script>(async () => { await null; throw new Error("start broke"); })();</script>`,
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-error", /start broke/);
+});
+
+test("F-065 a page that loses its view after it has started says so too", async ({ page }) => {
+  // React takes the whole view down when a later render throws.
+  const react = await mount(page, {
+    jsx: `export default function App(){
+      const [cards, setCards] = React.useState(["one"]);
+      return <button onClick={() => setCards(null)}>{cards.length} card</button>
+    }`,
+  });
+  await expect(react.getByRole("button")).toHaveText("1 card");
+  await page.waitForTimeout(400);
+  await react.getByRole("button").click();
+  await expect(page.locator("body")).toHaveAttribute("data-error", /null|length/);
+
+  // More than the display draws.
+  const grown = await mount(page, {
+    html: `<button>Grow</button><ul></ul><script>
+      document.querySelector("button").addEventListener("click", () => {
+        document.querySelector("ul").innerHTML = "<li>row</li>".repeat(6000);
+      });
+    </script>`,
+  });
+  await expect(grown.getByRole("button")).toBeVisible();
+  await page.waitForTimeout(400);
+  await grown.getByRole("button").click();
+  await expect(page.locator("body")).toHaveAttribute("data-error", /too complex/);
+});
+
+test("F-065 a captured pointer keeps its element until it lifts, and an inline handler is reported", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<div id="knob" style="width:60px;height:60px;background:#888"></div>
+    <div id="far" style="width:300px;height:60px">Elsewhere</div><output>moves 0</output>
+    <button onclick="document.querySelector('output').textContent='inline'">Inline</button>
+    <button id="mark">Mark</button>
+    <script>
+      const knob = document.getElementById("knob"), out = document.querySelector("output");
+      let moves = 0;
+      knob.addEventListener("pointerdown", (event) => knob.setPointerCapture(event.pointerId));
+      knob.addEventListener("pointermove", () => { out.textContent = "moves " + ++moves; });
+      document.getElementById("mark").addEventListener("click", () => { out.textContent = "marked at " + moves; });
+    </script>`,
+  });
+  const knob = (await app.locator("#knob").boundingBox())!;
+  const far = (await app.locator("#far").boundingBox())!;
+  await page.mouse.move(knob.x + 20, knob.y + 20);
+  await page.mouse.down();
+  // Three moves that all end outside the knob still reach it.
+  await page.mouse.move(far.x + 200, far.y + 30, { steps: 3 });
+  await expect(app.locator("output")).toHaveText("moves 4");
+  await page.mouse.up();
+  await page.mouse.move(far.x + 100, far.y + 30, { steps: 3 });
+  await app.getByRole("button", { name: "Inline" }).click();
+  // Events arrive in order, so this press comes after every move above.
+  await app.getByRole("button", { name: "Mark" }).click();
+  await expect(app.locator("output")).toHaveText("marked at 4");
+  await expect(page.locator("body")).toHaveAttribute("data-log", /inline handler/);
 });

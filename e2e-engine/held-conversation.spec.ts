@@ -22,6 +22,8 @@ test.afterAll(async () => {
 });
 
 const HELLO = "Hello from the scripted bot.";
+/** The strip's words while the engine is away: connecting, then still connecting, to it. */
+const WAITING = /onnecting to /;
 const transcript = (page: Page) => page.getByTestId("transcript");
 const said = (page: Page, words: string) => transcript(page).getByText(words, { exact: true });
 const field = (page: Page) => page.getByTestId("composer-input");
@@ -353,7 +355,7 @@ test("F-387: during an outage a press of Retry now tries at once, the strip stil
     engine.outage(true);
     await engine.crash();
     const strip = page.getByTestId("status-strip");
-    await expect(strip).toContainText("Reconnecting");
+    await expect(strip).toContainText(WAITING);
     const retry = strip.getByRole("button", { name: "Retry now" });
     await expect(retry).toBeVisible();
     // The desktop's engine code saw the process end, and set its next start for after a wait,
@@ -373,29 +375,29 @@ test("F-387: during an outage a press of Retry now tries at once, the strip stil
     ]);
     // Still failed, and said so: the strip stays, Retry now is still offered, and what was
     // read before stays on screen.
-    await expect(strip).toContainText("Reconnecting");
+    await expect(strip).toContainText(WAITING);
     await expect(retry).toBeVisible();
     await expect(said(page, HELLO)).toHaveCount(1);
-    expect((await strips()).slice(1).every((each) => /Reconnecting/.test(each))).toBe(true);
+    expect((await strips()).slice(1).every((each) => WAITING.test(each))).toBe(true);
 
     // The outage over, the next press brings the engine back and the connection with it.
     engine.outage(false);
-    await expect(strip).toContainText("Reconnecting");
+    await expect(strip).toContainText(WAITING);
     await retry.click();
     await expect.poll(() => engine.starts()).toBe(3);
-    await expect(strip.filter({ hasText: /Reconnecting/ })).toHaveCount(0);
+    await expect(strip.filter({ hasText: WAITING })).toHaveCount(0);
     await send(page, "Say hello again");
     await expect(said(page, HELLO)).toHaveCount(2);
     expect(engine.exitsHandled()).toBe(2);
-    // From the crash to the recovery the strip said Reconnecting and never went away between;
+    // From the crash to the recovery the strip said it was connecting and never went away between;
     // then it went, and it never came back.
     const seen = await strips();
     expect(seen[0]).toBe("none");
-    const back = seen.findIndex((each, at) => at > 0 && !/Reconnecting/.test(each));
+    const back = seen.findIndex((each, at) => at > 0 && !WAITING.test(each));
     expect(back, seen.join(" → ")).toBeGreaterThan(1);
-    expect(seen.slice(1, back).every((each) => /Reconnecting/.test(each))).toBe(true);
+    expect(seen.slice(1, back).every((each) => WAITING.test(each))).toBe(true);
     expect(
-      seen.slice(back).some((each) => /Reconnecting/.test(each)),
+      seen.slice(back).some((each) => WAITING.test(each)),
       seen.join(" → "),
     ).toBe(false);
   } finally {

@@ -3896,7 +3896,7 @@ describe("the iOS app", () => {
         see({ id: "title-pill", text: "Otto" }),
         notSee({ id: `bot-tasks-${otto}` }),
         waitFor(lit("Ask Otto anything, or to put work in a task.")),
-        ...chatAction(lit("Tasks (2)")),
+        ...chatAction(lit("Other tasks (2)")),
         waitFor({ id: `bot-tasks-${otto}` }),
         notSee({ id: `task-${main.key}` }),
         tap({ id: "back", text: "Back to Otto" }),
@@ -3907,6 +3907,63 @@ describe("the iOS app", () => {
       // Opening the bot made no other main conversation.
       const after = await engineTasks(engine.url, engine.credential, otto, 3);
       expect(after.filter((task) => task.isMain).map((task) => task.key)).toEqual([main.key]);
+    },
+  );
+
+  it(
+    "on the engine: F-717: on iPhone, the bot's name in its chat opens its profile with its tasks first, and a task opens from there",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, disk, backup } = await engineGarden();
+      const pictures = await shoot();
+      const profile = { id: "bot-profile" };
+      const row = { id: `profile-task-${lit(disk)}` };
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-profile-tasks", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${otto}` }, 60_000),
+          tap({ id: `bot-${otto}` }),
+          waitFor({ id: "title-pill", text: "Otto" }),
+          tap({ id: "title-pill", text: "Otto" }),
+          waitFor(profile),
+          still,
+        ]);
+        // Taken before the rows are checked, so the same check on main draws the old profile.
+        if (pictures) await shoot(`profile-tasks-${phonePosture}`, "dark");
+        await steps("engine-profile-tasks-rows", [
+          waitFor(row),
+          see({ id: `profile-task-${lit(backup)}` }),
+          see({ id: "profile-new-task", text: "New task for Otto" }),
+          see({ id: "profile-routines" }),
+          notSee({ id: "profile-all-tasks" }),
+        ]);
+        if (canUnfold) {
+          // Unfolding and folding again keeps the profile and its rows.
+          try {
+            for (const posture of ["upright", "wide"] as const) {
+              await duoPosture(posture);
+              await steps(`engine-profile-tasks-${posture}`, [
+                waitFor(profile),
+                waitFor(row),
+                still,
+              ]);
+              if (pictures) await shoot(`profile-tasks-${posture}`, "dark");
+            }
+          } finally {
+            await duoPosture("folded");
+          }
+          await steps("engine-profile-tasks-folded", [waitFor(profile), waitFor(row)]);
+        }
+        await steps("engine-profile-task-opens", [
+          tap(row),
+          waitFor(lit("What is eating the space?"), 30_000),
+          notSee(profile),
+        ]);
+      } finally {
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
     },
   );
 
@@ -8565,6 +8622,8 @@ describe("the iOS app", () => {
         tap(start),
         waitFor({ id: "new-task" }),
         waitFor(field),
+        see({ id: "new-task-name", text: "(Pip|Otto|Ada|Fern)" }),
+        see({ id: "new-task-hint", text: "Your first message starts a new task with .*" }),
       ]);
       await keyboard();
       await shoot("home-new", "dark");
