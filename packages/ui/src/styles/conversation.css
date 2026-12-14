@@ -2050,8 +2050,14 @@ button.reaction {
 .old-draft-body {
   display: grid;
   flex: 1 1 260px;
+  /* A long chip's title is cut, never the row pushed past the screen. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
+}
+
+.old-draft-body .thread-link-face {
+  flex: none;
 }
 
 /* A preview: two lines at most, then "…". */
