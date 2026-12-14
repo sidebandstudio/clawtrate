@@ -388,3 +388,42 @@ export function siteNotesDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
   ].join("");
   return zip(docxFiles({ body, deflate }));
 }
+
+/** A report whose review notes are stored in a separate part, in a different order. */
+export function annotatedDocx(rest = " Keep the crossing signs in place.") {
+  const marked = (id: number, text: string) =>
+    `<w:commentRangeStart w:id="${id}"/>` +
+    run(text) +
+    `<w:commentRangeEnd w:id="${id}"/><w:r><w:commentReference w:id="${id}"/></w:r>`;
+  const body = [
+    para(run("North ridge trail"), "Heading1"),
+    para(run("Field notes from the maintenance crew", ["i"])),
+    para(
+      run("The valley route crosses the stream twice. ") +
+        marked(8, "Both footbridges are closed for repairs.") +
+        run(rest),
+    ),
+    para(run("The ridge route"), "Heading2"),
+    para(
+      run("The path climbs through pine forest before the last switchback. ") +
+        marked(3, "Allow an extra 20 minutes for the climb."),
+    ),
+    para(run("Reopen the lower trail once the crew has inspected both bridges.")),
+  ].join("");
+  const comments =
+    `<w:comments ${W}>` +
+    '<w:comment w:id="3" w:author="Trail crew">' +
+    para(run("Add the elevation gain to the route card.")) +
+    "</w:comment>" +
+    '<w:comment w:id="8" w:author="Site lead">' +
+    para(run("Keep the detour on the map until both inspections are complete.")) +
+    para(run("Check the west bridge first.")) +
+    "</w:comment></w:comments>";
+  return zip(
+    docxFiles({
+      body,
+      rels: [["review", REL_TYPE + "/comments", "notes/review.xml"]],
+      extra: [{ name: "word/notes/review.xml", data: comments }],
+    }),
+  );
+}

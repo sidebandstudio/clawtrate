@@ -3,7 +3,8 @@
 // name ("Claude Code · Work"); the one an agent is signed in to on its own is named by its plan.
 
 import type { BotBinding, GatewayAccount, ProviderLimit } from "@clawtrate/core";
-import { ENGINE_AGENT_NAMES } from "./words.ts";
+import { clockTime, fullDate } from "../format.ts";
+import { ENGINE_AGENT_NAMES, PROVIDER_ROW_WORDS as R, stateWord, uncheckedLine } from "./words.ts";
 
 export const RUNS_ON_WORDS = {
   row: "Runs on",
@@ -222,7 +223,8 @@ export function usedUpOf(
 /**
  * Another subscription of `account`'s agent a bot can carry on with: not used up (out with no reset
  * time, or one still after `now`), signed out or with a moved folder; the one new bots start on
- * first. Undefined when there is none.
+ * first. An added one is signed out when its own look confirms it, or found its program missing.
+ * Undefined when there is none.
  */
 export function carryOnWith(
   account: GatewayAccount,
@@ -231,10 +233,18 @@ export function carryOnWith(
 ): GatewayAccount | undefined {
   const usedUp = (each: GatewayAccount) =>
     each.out !== undefined && (each.out.until === null || each.out.until > now);
+  const ownOut = (each: GatewayAccount) =>
+    each.ownSignIn === "not-found" ||
+    (each.ownSignIn === "not-signed-in" && each.ownSignedOutBecause !== "unreachable");
   const others = (
     subscriptionGroups(accounts).find((group) => group.agent === account.provider)?.accounts ?? []
   ).filter(
-    (each) => each.id !== account.id && !usedUp(each) && !signedOut(each) && !each.homeChanged,
+    (each) =>
+      each.id !== account.id &&
+      !usedUp(each) &&
+      !signedOut(each) &&
+      !ownOut(each) &&
+      !each.homeChanged,
   );
   return others.find((each) => each.startsHere) ?? others[0];
 }
@@ -317,4 +327,89 @@ export function subscriptionGroups(
     else groups.push({ agent: account.provider, accounts: [account] });
   }
   return groups;
+}
+
+/** "4:20 PM" today; another day's with its date. */
+export const untilWords = (until: number, now: number): string =>
+  new Date(until).toDateString() === new Date(now).toDateString()
+    ? clockTime(until)
+    : fullDate(until);
+
+/**
+ * A subscription's own used-up mark, from the engine's record of it: until its reset, or for now
+ * when its agent gave no time; null once that time has come.
+ */
+export function usedUpLine(account: GatewayAccount, now: number): string | null {
+  const out = account.out;
+  if (out === undefined) return null;
+  if (out.until === null) return R.usedUpForNow;
+  return out.until > now ? R.usedUpUntil(untilWords(out.until, now)) : null;
+}
+
+/**
+ * What a subscription's row says under its name, whether in amber, and its sign-in as the row's
+ * hook gives it. An agent's own row reads its agent's state, as ever. An added one reads only its
+ * own evidence, looks of its own folder, never its agent's. From an engine that doesn't say, it
+ * makes no sign-in claim, and only a program found missing from the computer is said. A moved or
+ * changed folder is said first; then an added one's confirmed sign-out, unreachable sign-in or
+ * missing program; then a used-up mark; then an added one's unknown or unchecked sign-in; else its
+ * plan (unless that is its name among `siblings`), its bots and whether new bots start here.
+ */
+export function providerRowState(
+  account: GatewayAccount,
+  siblings: readonly GatewayAccount[],
+  bots: number,
+  computer: string,
+  now: number,
+): { line: string; warn: boolean; signIn: string | undefined } {
+  const plain = (line: string) => ({ line, warn: false });
+  const warn = (line: string) => ({ line, warn: true });
+  const usedUp = usedUpLine(account, now);
+  const normal = () =>
+    plain(
+      // Its plan, unless that is already its name or it has none, then its bots.
+      [
+        planWord(account) !== shortName(account, siblings) ? planWord(account) : null,
+        botsWord(bots),
+        account.startsHere ? RUNS_ON_WORDS.startsHere : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  if (isAgentsOwn(account)) {
+    const signIn = account.status ?? undefined;
+    // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
+    const said =
+      account.status === "unchecked"
+        ? warn(uncheckedLine(account))
+        : account.status === "not-found"
+          ? warn(stateWord(account, 0, computer).word)
+          : account.homeChanged
+            ? warn(RUNS_ON_WORDS.homeChanged)
+            : signedOut(account)
+              ? warn(signedOutLine(bots))
+              : usedUp !== null
+                ? warn(usedUp)
+                : normal();
+    return { ...said, signIn };
+  }
+  const own = account.ownSignIn;
+  const signIn =
+    own === "not-signed-in" && account.ownSignedOutBecause === "unreachable" ? "unreachable" : own;
+  const said = account.homeChanged
+    ? warn(RUNS_ON_WORDS.homeChanged)
+    : signIn === "unreachable"
+      ? warn(R.unreachable)
+      : own === "not-signed-in"
+        ? warn(bots > 0 ? `${R.signedOut} · ${botsWord(bots)}` : R.signedOut)
+        : own === "not-found" || (own === undefined && account.status === "not-found")
+          ? warn(`Not on ${computer}`)
+          : usedUp !== null
+            ? warn(usedUp)
+            : own === "unknown"
+              ? plain(R.unknown)
+              : own === "unchecked"
+                ? plain(R.notCheckedYet)
+                : normal();
+  return { ...said, signIn };
 }

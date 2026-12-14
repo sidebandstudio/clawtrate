@@ -581,6 +581,47 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(field(page)).toHaveValue(DRAFT);
   });
 
+  test("F-073: the same engine at a new address shows this chat's draft again (#2559)", async ({
+    page,
+  }) => {
+    await onEngine(page);
+    const first = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            clawtrateFixture: { getState(): ClawtrateState };
+          }
+        ).clawtrateFixture.getState().connection.gatewayId,
+    );
+    await field(page).fill(DRAFT);
+    await drop(page);
+    // Dialled again where the network moved it, by a new client that knows no engine yet.
+    await fixture(page, (state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        status: "connecting" as const,
+        gatewayUrl: "wss://192.0.2.20:4790/ws",
+        gatewayId: null,
+      },
+    }));
+    // Its welcome names the same engine.
+    await page.evaluate((id) => {
+      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          status: "connected" as const,
+          gatewayId: id,
+          connectedAt: Date.now(),
+        },
+      }));
+    }, first);
+    await expect(field(page)).toBeVisible();
+    await expect(field(page)).toHaveValue(DRAFT);
+  });
+
   test("F-287: on a gateway, a drop is as before", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
     await field(page).fill(DRAFT);

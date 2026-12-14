@@ -10,8 +10,19 @@ import {
   type RoutineRuns,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Pressable, ScrollView, Switch, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Pressable,
+  ScrollView,
+  Switch,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
+import { PlusIcon } from "../components/icons.tsx";
+import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { runTask, useRunRefresh } from "../../../../packages/ui/src/routines/runHistory.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import {
   notSentNote,
@@ -29,8 +40,8 @@ import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
-import { barBack } from "../presentation/vertical-bar.ts";
-import { Button, EmptyPane, Name, PageTitle, Txt } from "../components/ui.tsx";
+import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { Button, EmptyPane, Name, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   canActOnRoutine,
@@ -38,7 +49,6 @@ import {
   routineList,
   routineRow,
   runReadKey,
-  runTask,
   runTime,
   sameRoutineConnection,
   toggleRoutine,
@@ -46,7 +56,7 @@ import {
 } from "../presentation/routines.ts";
 import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 function useRoutineRead<T>(
@@ -79,7 +89,7 @@ export function Routines({
   now: number;
   onBack: () => void;
   listBackLabel?: string;
-  onRoutine: (id: string) => void;
+  onRoutine: (id: string, botId?: string) => void;
   onTask: (target: { botId: string; key: string }) => void;
   backSwipe?: SwipeBackProps;
   covered?: boolean;
@@ -152,6 +162,27 @@ export function Routines({
     (routines.removed?.id === id ||
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
+  const admin = connection.status === "connected" && connection.canAdmin;
+  const canCreate =
+    admin && connection.gatewayId !== null && !stale && routines.status === "loaded" && !notYet;
+  const [editor, setEditor] = useState<RoutineEditorTarget | null>(null);
+  const [deleting, setDeleting] = useState<Routine | null>(null);
+  const listKey = `${routines.listedOn}:${connection.target}`;
+  const [openedOn, setOpenedOn] = useState(listKey);
+  if (openedOn !== listKey) {
+    setOpenedOn(listKey);
+    if (deleting) setDeleting(null);
+  }
+  if (!admin && deleting) setDeleting(null);
+  const openNew = () => {
+    if (canCreate) setEditor({ mode: "new", botId: bot.id });
+  };
+  const openEdit = (item: Routine) => {
+    if (admin) setEditor({ mode: "edit", routine: item });
+  };
+  const openDelete = (item: Routine) => {
+    if (admin) setDeleting(item);
+  };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
   const backToList = listBackLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const page = (id: string | null, content: ReactNode) => (
@@ -190,6 +221,11 @@ export function Routines({
           )}
           <Name color="text-muted">{redact(bot.name)}</Name>
         </View>
+        {!foldedBar && id === null && canCreate && (
+          <RoundButton label="New routine" testID="new-routine" onPress={openNew}>
+            <PlusIcon color={c.text} />
+          </RoundButton>
+        )}
       </ClockRow>
       <ScrollView
         key={id ?? "list"}
@@ -230,7 +266,19 @@ export function Routines({
   const rows = () => (
     <>
       {list.loading && <Txt>Loading routines…</Txt>}
-      {list.empty && <EmptyPane testID="routines-empty" {...ROUTINES_EMPTY} />}
+      {list.empty && (
+        <EmptyPane testID="routines-empty" {...ROUTINES_EMPTY}>
+          {canCreate && (
+            <Button
+              testID="new-routine-empty"
+              label="New routine"
+              variant="primary"
+              onPress={openNew}
+              style={{ alignSelf: "center", minHeight: TOUCH.taskRow, marginTop: S["space-3"] }}
+            />
+          )}
+        </EmptyPane>
+      )}
       {list.rows.map((row, index) => {
         const words = routineRow(row, now, redact, redactExcerpt, engineMachine(connection));
         const hasNextTime = words.status === null && row.nextRunAt !== null;
@@ -269,6 +317,8 @@ export function Routines({
         deleted={deleted}
         now={now}
         onTask={onTask}
+        onEdit={() => openEdit(detail)}
+        onDelete={() => openDelete(detail)}
         rereadBot={scoped ? retryBot : undefined}
         covered={covered}
       />
@@ -289,18 +339,70 @@ export function Routines({
   ) : (
     current
   );
+  const modals = (
+    <>
+      {editor && (
+        <RoutineEditor
+          state={state}
+          target={editor}
+          now={now}
+          onClose={() => setEditor(null)}
+          onSaved={(saved, created) => {
+            setEditor(null);
+            setHeld(saved);
+            AccessibilityInfo.announceForAccessibilityWithOptions(
+              created ? "Routine created" : "Saved",
+              { queue: true },
+            );
+            if (scoped) retryBot();
+            if (created) {
+              if (saved.botId === bot.id) onRoutine(saved.id);
+              else onRoutine(saved.id, saved.botId);
+            }
+          }}
+        />
+      )}
+      {deleting && (
+        <DeleteRoutineSheet
+          state={state}
+          routine={deleting}
+          listedOn={routines.listedOn}
+          now={now}
+          onCancel={() => setDeleting(null)}
+          onDeleted={() => {
+            const removedRoutine = deleting;
+            setDeleting(null);
+            AccessibilityInfo.announceForAccessibilityWithOptions(
+              `Deleted ${redact(removedRoutine.name)}`,
+              { queue: true },
+            );
+            if (scoped) retryBot();
+            if (id === removedRoutine.id) onBack();
+          }}
+        />
+      )}
+    </>
+  );
   return foldedBar ? (
     <View style={{ flex: 1 }}>
-      <VerticalBar actions={[barBack(id === null ? backToList : ROUTINES_BACK, onBack)]} />
+      <VerticalBar
+        actions={[
+          barBack(id === null ? backToList : ROUTINES_BACK, onBack),
+          ...(id === null && canCreate
+            ? [barAction("new-routine", "plus", "New routine", "pinned", openNew)]
+            : []),
+        ]}
+      />
       {screen}
+      {modals}
     </View>
   ) : (
-    screen
+    <>
+      {screen}
+      {modals}
+    </>
   );
 }
-
-/** A task's statuses once its turn has finished. */
-const TURN_ENDED: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
 
 function RoutineDetail({
   state,
@@ -310,6 +412,8 @@ function RoutineDetail({
   deleted,
   now,
   onTask,
+  onEdit,
+  onDelete,
   rereadBot,
   covered,
 }: {
@@ -320,6 +424,8 @@ function RoutineDetail({
   deleted: boolean;
   now: number;
   onTask: (target: { botId: string; key: string }) => void;
+  onEdit: () => void;
+  onDelete: () => void;
   rereadBot: (() => void) | undefined;
   covered: boolean;
 }) {
@@ -396,29 +502,11 @@ function RoutineDetail({
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
   if (readHistory && (kept?.history !== readHistory || kept.connection !== historyConnection))
     setKept({ connection: historyConnection, history: readHistory });
-  // On the engine a run's turn ends with no new run: once the task of a run the history shows
-  // running has finished, the history is read again, once a run, and shown as it was meanwhile.
-  const [reread, setReread] = useState<{ on: string | null; runs: ReadonlySet<string> }>({
-    on: null,
-    runs: new Set(),
-  });
-  const refreshing = first.status === "loading" && reread.on === readKey;
+  const previous = useRunRefresh(engine ? state : undefined, readKey, readHistory, retry);
+  const refreshing = first.status === "loading" && previous !== null;
   const history =
     readHistory ??
     ((ranOnce || refreshing) && kept?.connection === historyConnection ? kept.history : null);
-  const ended =
-    engine === true && !refreshing
-      ? history?.runs.find((run) => {
-          const task = run.turn === "running" ? runTask(state, run) : undefined;
-          const key = runKey(run.jobId, run.runId, run.runAt);
-          return task && TURN_ENDED.has(task.status) && !reread.runs.has(key);
-        })
-      : undefined;
-  if (ended) {
-    const key = runKey(ended.jobId, ended.runId, ended.runAt);
-    setReread({ on: readKey, runs: new Set(reread.runs).add(key) });
-    retry();
-  }
   const running =
     !gone && routine.runningAt !== null ? runTime(routine.runningAt, now, viewerZone()) : null;
   const loadOlder = () => {
@@ -457,7 +545,14 @@ function RoutineDetail({
         gone && <Txt>This routine was deleted. It won't run again.</Txt>
       )}
       {!gone && (
-        <RunNow key={historyConnection} routine={routine} target={target} covered={covered} />
+        <RunNow
+          key={historyConnection}
+          routine={routine}
+          target={target}
+          covered={covered}
+          onEdit={onEdit}
+          onDelete={onDelete}
+        />
       )}
       {target && (
         <Pressable
@@ -577,11 +672,17 @@ function RunNow({
   routine,
   target,
   covered,
+  onEdit,
+  onDelete,
 }: {
   routine: Routine;
   target: RoutineActionTarget | null;
   covered: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const stack = stacked(fontScale);
   const { client, send, redact } = useRuntime();
   const [note, setNote] = useState<RunNote | { status: "queued"; lastRunAt: number | null } | null>(
     null,
@@ -648,14 +749,38 @@ function RunNow({
   return (
     <>
       {target && (
-        <Button
-          testID="routine-run-now"
-          label={starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
-          busy={starting}
-          disabled={starting}
-          onPress={() => void start()}
-          style={{ minHeight: TOUCH.taskRow }}
-        />
+        <View
+          style={{
+            flexDirection: stack ? "column" : "row",
+            flexWrap: "wrap",
+            gap: S["space-2"],
+          }}
+        >
+          <Button
+            testID="routine-run-now"
+            label={starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
+            busy={starting}
+            disabled={starting}
+            large={stack}
+            onPress={() => void start()}
+            style={{ minHeight: TOUCH.taskRow }}
+          />
+          <Button
+            testID="routine-edit"
+            label="Edit"
+            large={stack}
+            onPress={onEdit}
+            style={{ minHeight: TOUCH.taskRow }}
+          />
+          <Button
+            testID="routine-delete"
+            label="Delete"
+            labelColor="danger"
+            large={stack}
+            onPress={onDelete}
+            style={{ minHeight: TOUCH.taskRow }}
+          />
+        </View>
       )}
       {runLine && <Txt color="text-muted">{runLine}</Txt>}
       {message && <Txt color={note?.status === "failed" ? "danger" : "text-muted"}>{message}</Txt>}

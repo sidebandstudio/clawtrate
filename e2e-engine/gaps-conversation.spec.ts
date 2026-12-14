@@ -5,6 +5,8 @@
 // message names; state is read back from the engine through a second viewer (viewer.ts).
 
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { annotatedDocx, siteNotesDocx } from "../packages/ui/test/docx-fixtures.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
@@ -525,6 +527,24 @@ test("F-017 F-020: a turn started on the engine shows its bot working, then not 
   }
 });
 
+test("F-088: finished updates fold with commands off and stay readable after reopening the task", async ({
+  page,
+}) => {
+  await botWithTask(page, "Sandpiper", "Folder updates");
+  await send(page, "Narrate as you go");
+  await expect(said(page, SAID.narrationFirst)).toBeVisible();
+  await expect(transcript(page).getByTestId("reply-updates")).toHaveCount(0);
+  own.release();
+  await expect(said(page, SAID.narrationLast)).toBeVisible();
+  const updates = transcript(page).getByTestId("reply-updates");
+  await expect(updates.locator("summary")).toHaveText("2 updates");
+  await expect(said(page, SAID.narrationFirst)).toBeHidden();
+  await openTask(page, "Sandpiper", "Folder updates");
+  await updates.locator("summary").click();
+  await expect(said(page, SAID.narrationMiddle)).toBeVisible();
+  await expect(said(page, SAID.narrationLast)).toBeVisible();
+});
+
 test("F-088: narration between a turn's actions is a bubble of its own, and the words before an action are beside it from the moment it starts, after the turn ends and when the task is opened again", async ({
   page,
 }) => {
@@ -643,7 +663,7 @@ test("F-528 F-529 F-530: by default a turn shows no card: the status line names 
   await expect(run.locator("details.card.action")).toBeHidden();
   await run.locator(":scope > summary").click();
   await expect(run.locator("details.card.action > summary")).toHaveAccessibleName(
-    "Ran a command, call made",
+    /^Ran a command, (done|\S+ seconds)$/,
   );
 });
 
@@ -662,7 +682,7 @@ test("F-488 F-090: a turn of 42 actions shows all 42, live and after the page re
     // Every action, none dropped at a bound: one fold of all 42 commands.
     await expect(run.locator("details.card.action > summary")).toHaveCount(1);
     await expect(run.locator("details.card.action > summary")).toHaveAccessibleName(
-      "Commands · 42 calls, 42 calls made",
+      "Commands · 42 calls, done",
     );
     await expect(run.locator("details.card.action[data-fold]")).toHaveAttribute("data-fold", "42");
   };
@@ -1231,6 +1251,46 @@ test("F-021: a host opened again while its turn waits for an approval shows the 
   await expect(row).not.toHaveAccessibleName(/waiting for you/);
 });
 
+test("F-115 F-650: ask for a missing Word draft, then open and download the exact version delivered", async ({
+  page,
+}) => {
+  const { botId, key } = await botWithTask(page, "Waterthrush", "Field notes");
+  const first = annotatedDocx();
+  own.write(botId, { "out/report.docx": first });
+  await send(page, "Show the trail report");
+  const frame = transcript(page).getByTestId("page-frame").contentFrame();
+  await expect(frame.getByRole("heading")).toHaveText("Take the ridge");
+  await transcript(page).getByRole("button", { name: "Ask for file" }).click();
+  await expect(field(page)).toHaveValue(
+    "Please attach the original file “report.docx” here, including its comments.",
+  );
+  await expect(transcript(page).getByTestId("bot-file")).toHaveCount(0);
+  await field(page).press("Enter");
+  await expect(said(page, HANDED_OVER)).toBeVisible();
+  const link = await recorded(key, (state) => {
+    const file = state.transcripts[key]!.items.flatMap((item) => item.files ?? [])[0]!;
+    return [state.connection.gatewayId!, key, file.artifactId!].map(encodeURIComponent).join("/");
+  });
+  own.write(botId, { "out/report.docx": siteNotesDocx() });
+  await send(page, "Please hand over out/report.docx");
+  await expect(said(page, HANDED_OVER)).toHaveCount(2);
+  await send(page, "Show the report again: clawtrate://file/" + link);
+  const open = transcript(page).getByRole("button", { name: "report.docx", exact: true });
+  await expect(open).toBeVisible();
+  await openTask(page, "Waterthrush", "Field notes");
+  await open.click();
+  const reader = page.getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "docx");
+  await reader.getByRole("button", { name: "Comment 1 by Site lead" }).click();
+  await expect(reader.getByRole("note")).toContainText("Check the west bridge first.");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Download report.docx" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("report.docx");
+  expect(readFileSync(await download.path())).toEqual(Buffer.from(first));
+});
+
 test("#1370: a line quoted with Ask about this reaches the bot's turn as a quoted block above the words", async ({
   page,
 }) => {
@@ -1309,7 +1369,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(said(page, SAID.readTask)).toBeVisible();
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Call to clawtrate: read task, call made/,
+    /^Call to clawtrate: read task, (done|\S+ seconds)/,
   );
   expect(
     await recorded(key, (state) =>

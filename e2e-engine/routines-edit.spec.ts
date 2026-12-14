@@ -88,6 +88,7 @@ const UNANSWERED = { status: "unknown", error: "The engine didn't answer." };
  * leaves a routine out of the host's list, as a list past its cap of 200 would.
  */
 async function intercept(page: Page) {
+  let reads = 0;
   let late: { type: string; land?: () => void } | null = null;
   let held: { type: string; forward: boolean; ready: (reply: Reply) => void } | null = null;
   let omitted: string | null = null;
@@ -98,6 +99,7 @@ async function intercept(page: Page) {
     ws.onMessage((message) => {
       const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
       const type = request.command?.type;
+      if (type === "readRoutineRuns") reads++;
       if (late && type === late.type) {
         const it = late;
         late = null;
@@ -147,6 +149,7 @@ async function intercept(page: Page) {
     });
   });
   return {
+    runReads: () => reads,
     holdLate(type: string) {
       const it: { type: string; land?: () => void } = { type };
       late = it;
@@ -664,6 +667,47 @@ test("F-351: Run now runs it and reads Running while its turn goes on, and one w
   await page.getByRole("button", { name: "Stop Clematis" }).click();
   await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("stopped");
 });
+
+for (const skip of [true, false]) {
+  test(`F-190: Run history shows Done after Run now${skip ? " and a skipped second Run now" : ""} with one more read`, async ({
+    page,
+    context,
+  }) => {
+    const bridge = await intercept(page);
+    const bot = skip ? "Cowslip" : "Harebell";
+    const botId = await seedBot(url(), bot);
+    const made = await seedRoutine(url(), {
+      botId,
+      name: `${bot} watering`,
+      text: "Ask me a question",
+      schedule: HOURLY,
+    });
+    await openPage(page, made.name);
+    const now = view(page).getByRole("button", { name: "Run now" });
+    const rows = view(page).getByTestId("run-row");
+    await now.click();
+    await expect(rows.last()).toContainText("Running");
+    if (skip) {
+      await now.click();
+      await expect(rows.first()).toContainText("Skipped: Its last run has not finished.");
+      await expect(rows.last()).toContainText("Running");
+    }
+    const reads = bridge.runReads();
+    // Answer elsewhere so the history stays open throughout the turn.
+    const other = await context.newPage();
+    await other.goto(url());
+    await other.getByTestId("bot-list").getByTestId("bot").filter({ hasText: bot }).click();
+    await other
+      .getByRole("list", { name: `${bot}'s tasks` })
+      .getByTestId("task")
+      .filter({ hasText: made.name })
+      .click();
+    await other.getByTestId("question-card").getByRole("radio", { name: "North bed" }).click();
+    await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("done");
+    await expect(rows.last()).toContainText("Done");
+    expect(bridge.runReads()).toBe(reads + 1);
+  });
+}
 
 test("F-352: Delete removes it from the engine, and an unanswered delete checks both a routine still there and one already gone", async ({
   page,

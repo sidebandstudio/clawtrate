@@ -268,21 +268,29 @@ describe("what the record says a session ran on", () => {
     ).resolves.toEqual({
       agentSessionId: "s-1",
       subscription: "codex",
+      inFolder: true,
       ...ran,
     });
     // One that cleaning would change is not kept at all.
     const odd = { model: "gpt-6\nluna", effort: "", tier: "default" };
     await expect(
       session(new ScriptedAgent({ turns: [say("1")], sessionId: "s-2", ran: odd })),
-    ).resolves.toEqual({ agentSessionId: "s-2", subscription: "codex", tier: "default" });
+    ).resolves.toEqual({
+      agentSessionId: "s-2",
+      subscription: "codex",
+      inFolder: true,
+      tier: "default",
+    });
   });
 
   it("is nothing more than the session's id when the program said none of them", async () => {
+    // With that it was checked against the folder its session was opened in: never the folder.
     await expect(
       session(new ScriptedAgent({ turns: [say("1")], sessionId: "s-1" })),
     ).resolves.toEqual({
       agentSessionId: "s-1",
       subscription: "codex",
+      inFolder: true,
     });
   });
 });

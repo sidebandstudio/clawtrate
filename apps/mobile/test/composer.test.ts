@@ -419,7 +419,9 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     await left(1_400, 3_850);
     await sendText(drawn, "And the rest");
     await at(1_500, 3_950);
-    await act(async () => view().onMomentumScrollEnd());
+    await act(async () =>
+      view().onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 1_500 } } }),
+    );
     await left(1_400, 3_950);
     client.stop();
   });

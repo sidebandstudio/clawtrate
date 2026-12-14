@@ -16,7 +16,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
-import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
+import { homeModel, keptAfterOpening, taskRows, tasksForBotList } from "../src/lists.ts";
 import {
   conversationRows,
   createConversationRows,
@@ -569,6 +569,45 @@ describe("the iPhone app's screens", () => {
     ]);
     expect(rows[0]!.spoken).toBe("disk, working, now");
     expect(rows[1]!.spoken).toBe("old, unread, Nov 9");
+  });
+
+  it("F-715: orders pinned tasks first under their bot, keeps main first beside a chat, and marks pinned rows", () => {
+    const otto = bot("otto");
+    const main = task("agent:otto:main", NOW - 1_000, { isMain: true, title: "Main" });
+    const newer = task("agent:otto:newer", NOW - 2_000, { title: "Newer" });
+    const olderPinned = task("agent:otto:older-pin", NOW - 60_000, {
+      title: "Older pin",
+      pinned: true,
+    });
+    const newerPinned = task("agent:otto:newer-pin", NOW - 10_000, {
+      title: "Newer pin",
+      pinned: true,
+    });
+    expect(
+      tasksForBotList(otto, [main, newer, olderPinned, newerPinned], false).map((row) => row.key),
+    ).toEqual([newerPinned.key, olderPinned.key, newer.key]);
+    expect(
+      tasksForBotList(otto, [main, newer, olderPinned, newerPinned], true).map((row) => row.key),
+    ).toEqual([main.key, newerPinned.key, olderPinned.key, newer.key]);
+
+    const rows = conversationRows(
+      state({
+        bots: [otto],
+        tasksByBot: { otto: [main, newer, olderPinned] },
+      }),
+      [otto],
+      {},
+      NOW,
+      null,
+    );
+    const items = rows.filter((row): row is ConversationRow => !("count" in row));
+    expect(items.map((row) => [row.key, row.pinned])).toEqual([
+      [main.key, false],
+      [olderPinned.key, true],
+      [newer.key, false],
+    ]);
+    expect(items[1]!.spoken).toMatch(/^Older pin, pinned,/);
+    expect(items[2]!.spoken).not.toContain(", pinned");
   });
 
   it("does not use a live Home state or relative time for an offline cached run", () => {

@@ -155,8 +155,9 @@ export const HANDED_COMMANDS = {
   async listHandedFiles(command, viewer): Promise<HandedFileList> {
     heldTo(viewer.client, command.stamp);
     const key = viewer.mine(command.key);
-    const messages = messagesOf(viewer, key);
-    const known = lists.get(messages);
+    // A list is kept by its task's messages: with no record yet there are none, so it isn't kept.
+    const messages = viewer.client.record(key)?.messages;
+    const known = messages === undefined ? undefined : lists.get(messages);
     if (known !== undefined) return known;
     const files = (await allHanded(viewer.client, key))
       .filter((file) => !isHandedPicture(file))
@@ -168,7 +169,7 @@ export const HANDED_COMMANDS = {
         seq: file.ordinal,
       }));
     const list = { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
-    lists.set(messages, list);
+    if (messages !== undefined) lists.set(messages, list);
     return list;
   },
 } satisfies Handlers;

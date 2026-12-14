@@ -102,8 +102,16 @@ export function afterPack(env: Env) {
   };
 }
 
+/** Whether this unsigned build packages only the host Mac architecture (used by pull-request CI). */
+export function macHostOnlyRequested(env: Env): boolean {
+  return !macSigningRequested(env) && env.CLAWTRATE_PACKAGE_HOST_ONLY === "1";
+}
+
 export function builderConfig(env: Env, electronVersion: string): Configuration {
   const signMac = macSigningRequested(env);
+  const macArches: ("arm64" | "x64")[] = macHostOnlyRequested(env)
+    ? [process.arch === "arm64" ? "arm64" : "x64"]
+    : ["arm64", "x64"];
   return {
     appId: APP_ID,
     productName: PRODUCT_NAME,
@@ -133,8 +141,8 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
       category: "public.app-category.productivity",
       icon: "resources/icon.icns",
       target: [
-        { target: "dmg", arch: ["arm64", "x64"] },
-        { target: "zip", arch: ["arm64", "x64"] },
+        { target: "dmg", arch: macArches },
+        { target: "zip", arch: macArches },
       ],
       // null skips electron-builder's signing and its keychain lookup; the
       // afterPack hook signs ad hoc instead. Unset, it signs with CSC_LINK or

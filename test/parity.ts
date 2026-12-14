@@ -19,8 +19,8 @@
 // objects in any form. If a check cannot run somewhere, its row is not done.
 
 import { execFile } from "node:child_process";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { tempDir } from "./temp-dir.ts";
 
@@ -128,9 +128,63 @@ async function list(root: string, cwd: string, bin: string, args: string[]): Pro
   return stdout;
 }
 
+const ROW_ID = /F-\d{3}/;
+const LOCAL_IMPORT = /(?:from\s+|import\s*\(\s*)["'](\.[^"']+)["']/g;
+
+/**
+ * `.test.ts` files under `dir` that mention a row id directly or reach one through local imports.
+ * Passing only these to `vitest list --staticParse=false` skips hundreds of files that cannot
+ * register a parity row while still executing every candidate through Vitest's real collector.
+ */
+function parityVitestFiles(root: string, dir: string): string[] {
+  const memo = new Map<string, boolean>();
+  const mentionsRow = (file: string, seen: Set<string>): boolean => {
+    const cached = memo.get(file);
+    if (cached !== undefined) return cached;
+    if (seen.has(file)) return false;
+    seen.add(file);
+    let source: string;
+    try {
+      source = readFileSync(file, "utf8");
+    } catch {
+      return false;
+    }
+    if (ROW_ID.test(source)) {
+      memo.set(file, true);
+      return true;
+    }
+    for (const [, spec] of source.matchAll(LOCAL_IMPORT)) {
+      const base = join(dirname(file), spec!);
+      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts")]) {
+        if (mentionsRow(candidate, seen)) {
+          memo.set(file, true);
+          return true;
+        }
+      }
+    }
+    memo.set(file, false);
+    return false;
+  };
+  const simulatorDir = join(root, "apps", "mobile", "simulator");
+  return testFiles(dir)
+    .filter((file) => file.endsWith(".test.ts"))
+    .filter((file) => dir !== root || !file.startsWith(simulatorDir))
+    .filter((file) => mentionsRow(file, new Set()))
+    .map((file) => relative(dir, file));
+}
+
 /** Raw JSON from Vitest's listing in `dir`, so one run can be split by file without re-collecting. */
-export function listVitestJson(root: string, dir = root): Promise<string> {
-  return list(root, dir, "vitest", ["list", "--json", "--staticParse=false", "--root", dir]);
+export async function listVitestJson(root: string, dir = root): Promise<string> {
+  const files = parityVitestFiles(root, dir);
+  if (files.length === 0) return "[]";
+  return list(root, dir, "vitest", [
+    "list",
+    "--json",
+    "--staticParse=false",
+    "--root",
+    dir,
+    ...files,
+  ]);
 }
 
 /** The checks Vitest will run in `dir`, with the config found there; `keep` chooses by test file. */
@@ -166,7 +220,15 @@ export function skipProblems(file: string, source: string): string[] {
   });
 }
 
-const SKIP_DIRS = new Set(["node_modules", "dist", "out", ".run", "test-results", "baselines"]);
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".cache",
+  "dist",
+  "out",
+  ".run",
+  "test-results",
+  "baselines",
+]);
 
 /**
  * Folders a build writes, which hold no test of ours: the iOS app's native

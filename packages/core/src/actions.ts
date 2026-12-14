@@ -24,7 +24,6 @@ import {
   PROBLEM_WORDS,
   SCHEDULE,
   SHORT_WORDS,
-  SHORT_WORDS_MANY,
   STATE_WORDS,
   VERBS,
   count,
@@ -798,7 +797,7 @@ function generalReading(details: Rec | null): General | null {
     const code = typeof d.code === "string" ? d.code : "";
     if (d.outcome !== undefined && d.outcome !== null) {
       const oc = typeof d.outcome === "string" ? d.outcome : str(rec(d.outcome)?.code);
-      return { outcome: "made", word: oc ? wordOf(oc) : STATE_WORDS.callMade, signal: "word" };
+      return { outcome: "made", word: wordOf(oc), signal: "word" };
     }
     if (status && !SUCCESS[status])
       return { outcome: "made", word: wordOf(status), signal: "word" };
@@ -1091,7 +1090,7 @@ const ADAPTERS: Partial<Record<ActionKind, Adapter>> = {
     const code = str(rec(c.details?.outcome)?.code);
     if (PHONE_REFUSALS[code]) return { outcome: "refused", word: wordOf(code) };
     // The device's code for an act that ran is not fixed by the gateway (8.7, point 7).
-    return { outcome: "made", word: code ? wordOf(code) : STATE_WORDS.callMade };
+    return { outcome: "made", word: wordOf(code) };
   },
   screen: (c) => (carries(c) ? "done" : "made"),
   routine: (c) => {
@@ -1106,7 +1105,7 @@ const ADAPTERS: Partial<Record<ActionKind, Adapter>> = {
           if (status === "error" || status === "failed" || run.error) return "failed";
           return status === "ok" || status === "completed" || status === "success"
             ? "done"
-            : { outcome: "made", word: wordOf(status) || STATE_WORDS.callMade };
+            : { outcome: "made", word: wordOf(status) };
         }
         // Finished, with no record of its run to read: its outcome is not known.
         if (d.finished === true)
@@ -1420,7 +1419,6 @@ const SHORTS: Partial<Record<Outcome, Short>> = {
   started: "started",
   queued: "queued",
   unconfirmed: "notConfirmed",
-  made: "callMade",
   unchanged: "noChange",
   partial: "partial",
 };
@@ -2024,7 +2022,8 @@ function stateMark(call: ActionCall, info: KindInfo, o: OutcomeOf): StateMark {
     case "queued":
       return word("queued", STATE_WORDS.queued);
     case "made":
-      return word(o.word ? "queued" : "check", o.word ?? STATE_WORDS.callMade);
+      // Returned with nothing more to say reads as a finished call: its time, not "Call made".
+      return o.word ? word("queued", o.word) : { type: "time" };
     case "unconfirmed":
       return word("queued", STATE_WORDS.notConfirmed);
     case "unchanged":
@@ -2483,7 +2482,7 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
   const countWords = counts.map(([p, n]) => `${n} ${PROBLEM_WORDS[p]}`).join(" · ");
   const allWords = [
     ...counts.map(([p, n]) => `${n} ${PROBLEM_WORDS[p]}`),
-    ...shorts.map(([s, n]) => `${n} ${(n > 1 && SHORT_WORDS_MANY[s]) || SHORT_WORDS[s]}`),
+    ...shorts.map(([s, n]) => `${n} ${SHORT_WORDS[s]}`),
   ].join(" · ");
   const danger = counts.some(([p]) => p === "failed" || p === "notRun");
   const busy = waiting !== null || live !== null;

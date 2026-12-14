@@ -11,6 +11,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +24,14 @@ export const TASK_FILE_CHUNK_BYTES = 512 * 1024;
 
 const STORED = /^[0-9a-f]{64}$/;
 
+/**
+ * What a sweep tells the engine's log when a file no task holds can't be removed for a reason other
+ * than another program holding it open on Windows: never the file's name or path, nor the
+ * system's words. The file stays, and each later sweep tries it again.
+ */
+export const FILE_NOT_REMOVED_LINE =
+  "A file no task needs any more could not be removed; the engine tries again later.";
+
 export interface FileStore {
   /** Stores the bytes, kept from `sweep` until `release`; returns their hash. */
   hold(bytes: Uint8Array): string;
@@ -34,13 +43,46 @@ export interface FileStore {
   /** Where a stored file is on disk. */
   path(hash: string): string;
   release(hash: string): void;
-  /** Removes each stored file `used` says no task holds, and what a stopped write left. */
+  /**
+   * Removes each stored file `used` says no task holds, and what a stopped write left. One another
+   * program holds open on Windows stays, untold, for a later sweep; one that can't go for any other
+   * reason stays too, and is told (`FileStoreOptions.log`).
+   */
   sweep(used: (hash: string) => boolean): void;
   read(hash: string, offset: number, length: number): Uint8Array;
 }
 
-export function createFileStore(home: string): FileStore {
+export interface FileStoreOptions {
+  /** The system the store is on: `process.platform` unless said. */
+  platform?: NodeJS.Platform;
+  /**
+   * Told `FILE_NOT_REMOVED_LINE` once a sweep when a file it removes can't go, and the sweep goes
+   * on with the rest, even when this throws. Without it, the sweep throws that line at the first
+   * such file.
+   */
+  log?: (line: string) => void;
+}
+
+export function createFileStore(
+  home: string,
+  { platform = process.platform, log }: FileStoreOptions = {},
+): FileStore {
   const folder = join(home, "files");
+  /**
+   * Removes the file at `path`, never through a link: a link goes itself, and a read-only file goes
+   * too. On Windows it is unlinked, which says `EBUSY` for a file another program holds open and
+   * lets no one delete, and `EPERM` for a refusal; `rm` says `EPERM` for both. A file held open
+   * that way stays, and one already gone is no failure. Anything else throws.
+   */
+  const remove = (path: string): void => {
+    if (platform !== "win32") return rmSync(path, { force: true });
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code !== "ENOENT" && code !== "EBUSY") throw error;
+    }
+  };
   const held = new Map<string, number>();
   const path = (hash: string): string => {
     if (!STORED.test(hash)) throw new Error("Not a stored file.");
@@ -98,10 +140,24 @@ export function createFileStore(home: string): FileStore {
       } catch {
         return; // Nothing was ever stored.
       }
+      let told = false;
       for (const name of names) {
         const stray = name.endsWith(".tmp") && held.size === 0;
         if (stray || (STORED.test(name) && !held.has(name) && !used(name))) {
-          rmSync(join(folder, name), { force: true });
+          try {
+            remove(join(folder, name));
+          } catch {
+            // Said without the file's name or the system's words; the next sweep tries it again.
+            if (log === undefined) throw new Error(FILE_NOT_REMOVED_LINE);
+            if (!told) {
+              told = true;
+              try {
+                log(FILE_NOT_REMOVED_LINE);
+              } catch {
+                // A log that fails stops nothing: the sweep goes on with the rest.
+              }
+            }
+          }
         }
       }
     },

@@ -567,6 +567,19 @@ describe("the shell and the connection", () => {
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
   });
 
+  it("F-017 lists a task's preview as plain text, without its Markdown marks", () => {
+    const markdown = "Done. Here's where things stand:\n- **Groceries:** $412\n- Run `pnpm test`";
+    const frame = shell("Garden");
+    const state = foldShell(
+      initialState,
+      { ...frame, tasks: frame.tasks.map((each) => ({ ...each, preview: markdown })) },
+      read,
+    );
+    expect(state.tasksByBot.ada?.[0]?.preview).toBe(
+      "Done. Here's where things stand: Groceries: $412 Run pnpm test",
+    );
+  });
+
   it("carries whether the local network is on and listens, and nothing else of it", () => {
     const address = [192, 168, 1, 20].join(".");
     const lan = { on: true, listening: true, port: 4791, addresses: [address] };
@@ -1397,6 +1410,70 @@ describe("a message to another bot", () => {
     sessionKey,
     label: null,
     source: "result",
+  });
+
+  const sent = applyEvents(empty, [
+    ...began,
+    event("item.changed", {
+      turnId: "u1",
+      itemId: "i1",
+      kind: "tool_call",
+      status: "completed",
+      title: "message_bot",
+      startedTaskId: "p2",
+      messagedBotId: "pip",
+      startedTurnId: "pu1",
+      targetState: "open",
+    }),
+  ]);
+  const withoutPipTask = { ...tasks, pip: [] };
+  function destination(record: TaskRecord, listed = tasks, names = bots) {
+    const transcript = transcriptOf("t1", record, 5, undefined, names, listed);
+    const { botMessages } = selectMessageCards(transcript, {});
+    expect(botMessages).toHaveLength(1);
+    const card = botMessages[0]!;
+    expect(card).toMatchObject({
+      state: "sent",
+      recipient: to("pip", "p2"),
+      recipientRunId: "pu1",
+    });
+    return {
+      name: transcript.runs[0]!.steps[0]!.args?.label,
+      open: card.unavailable ?? [card.recipient.sessionKey, card.recipientRunId],
+    };
+  }
+
+  it("F-119 F-124: archiving keeps the send and restoring opens the exact message again", () => {
+    expect(destination(sent).open).toEqual(["p2", "pu1"]);
+    const archived = applyEvents(sent, [
+      event("handoff.target", { taskId: "p2", targetState: "archived" }),
+    ]);
+    expect(destination(archived, withoutPipTask).open).toBe("archived");
+    const restored = applyEvents(archived, [
+      event("handoff.target", { taskId: "p2", targetState: "open" }),
+    ]);
+    expect(destination(restored).open).toEqual(["p2", "pu1"]);
+  });
+
+  it("F-119 F-124: deleting the task leaves a sent card with no destination to open", () => {
+    const gone = applyEvents(sent, [
+      event("handoff.target", { taskId: "p2", targetState: "gone" }),
+    ]);
+    expect(destination(gone, withoutPipTask).open).toBe("gone");
+  });
+
+  it("F-119 F-124: a rename changes the name but keeps the exact destination", () => {
+    expect(destination(sent).name).toBe("Pip");
+    const renamed = bots.map((bot) => (bot.id === "pip" ? { ...bot, name: "Otto" } : bot));
+    expect(destination(sent, tasks, renamed)).toEqual({ name: "Otto", open: ["p2", "pu1"] });
+  });
+
+  it("F-119 F-124: the card precedes the list and opens the exact message when it arrives", () => {
+    expect(destination(sent, withoutPipTask, [])).toEqual({
+      name: "another bot",
+      open: "unlisted",
+    });
+    expect(destination(sent)).toEqual({ name: "Pip", open: ["p2", "pu1"] });
   });
 
   it("F-119, F-124: names the bot and links the task the call started, live", () => {

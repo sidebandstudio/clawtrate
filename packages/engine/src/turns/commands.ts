@@ -28,6 +28,7 @@ import {
   isReaction,
   type TaskLine,
 } from "../wire/frames.ts";
+import type { BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
@@ -713,6 +714,14 @@ const PERSON: Record<string, Decider> = {
     if (unrunnable !== undefined) return { refused: unrunnable };
     const { taskId } = turn;
     const running = state.runningTurn(taskId);
+    // Never into a turn on another computer, or on another subscription there, than it was sent for.
+    const elsewhere =
+      running !== undefined &&
+      (running.worksOn !== turn.worksOn ||
+        (turn.worksOn !== undefined && running.subscriptionId !== turn.subscriptionId));
+    if (elsewhere) {
+      return { refused: "This message waits for the machine it was sent for." };
+    }
     if (running !== undefined) {
       if (!running.canSteer || running.stopRequested) {
         return { refused: "The running turn can't take a message now. This one waits for it." };
@@ -786,10 +795,19 @@ const PERSON: Record<string, Decider> = {
   },
 };
 
+/** A bot that came here from a machine bots work on with no subscription chosen here. */
+export const needsSubscription = (bot: Pick<BotRow, "worksOn" | "subscriptionChosen">): boolean =>
+  bot.worksOn === null && !bot.subscriptionChosen;
+
+/** Why such a bot starts nothing: a message to it is refused, and a routine is skipped. */
+export const noSubscriptionLine = (name: string): string =>
+  `${name} needs a subscription chosen here before it can work.`;
+
 /**
  * Why a task's bot can't run a turn now, or undefined when it can: its agent isn't one this engine
- * offers (a record a newer build wrote), or it needs a chosen model and has none for the
- * subscription it runs on, the task's own aside.
+ * offers (a record a newer build wrote), it came here from a machine with no subscription chosen
+ * here, or it needs a chosen model and has none for the subscription it runs on, the task's own
+ * aside.
  */
 export function whyNotRunnable(
   state: StateView,
@@ -798,6 +816,7 @@ export function whyNotRunnable(
   const bot = state.bot(task.botId);
   if (bot === undefined) return undefined;
   if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
+  if (needsSubscription(bot)) return noSubscriptionLine(bot.name);
   if (!CHOICE_REQUIRED[bot.agent] || task.model !== null) return undefined;
   const chosen = bot.model !== null && bot.modelSubscription === bot.subscription;
   return chosen ? undefined : CHOICE_NEEDED_LINE;
@@ -943,14 +962,21 @@ const RUNNER: Record<string, Decider> = {
     // Only a task this turn's task started is named: the engine's own record says so. Its first
     // turn only as this turn's call bound it.
     const handoff = typeof startedTaskId === "string" ? state.handoffOf(startedTaskId) : undefined;
-    const firstTurn =
-      handoff?.sourceTurnId === turn.id && handoff.turnId !== null
-        ? { startedTurnId: handoff.turnId }
-        : {};
+    const bound = handoff?.sourceTurnId === turn.id ? handoff : undefined;
+    const target = typeof startedTaskId === "string" ? state.task(startedTaskId) : undefined;
     const started =
-      typeof startedTaskId === "string" &&
-      state.task(startedTaskId)?.startedBy?.taskId === turn.taskId
-        ? { startedTaskId, ...firstTurn }
+      typeof startedTaskId === "string" && (bound || target?.startedBy?.taskId === turn.taskId)
+        ? {
+            startedTaskId,
+            ...(bound?.turnId ? { startedTurnId: bound.turnId } : {}),
+            // From the task's row alone, as `ITEMS` reads it: a removed bot's task comes back.
+            ...(bound?.tool === "message_bot"
+              ? {
+                  messagedBotId: bound.botId,
+                  targetState: !target ? "gone" : target.archivedAt === null ? "open" : "archived",
+                }
+              : {}),
+          }
         : {};
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
@@ -1004,6 +1030,17 @@ const RUNNER: Record<string, Decider> = {
     const agentSessionId = text(command, "agentSessionId");
     if (taskId === undefined || agentSessionId === undefined || !state.task(taskId)) return NOTHING;
     const subscription = text(command, "subscriptionId");
+    // The folder the session was opened in (the runner's, null on a default subscription): kept
+    // with the id only while it is still the one its subscription is confirmed on, in this same
+    // commit; a session of a folder replaced since says nothing that is kept. Without it, the id
+    // is kept with no folder, which on a named subscription proves nothing.
+    const { home } = command.payload;
+    const opened = home === null || typeof home === "string" ? home : undefined;
+    if (opened !== undefined) {
+      const now =
+        subscription === undefined ? null : state.subscription(subscription)?.homeIdentity;
+      if (opened !== (now ?? null)) return NOTHING;
+    }
     // What the program said the session runs on, each kept only as an id is: as given or not at all.
     const ran = Object.fromEntries(
       (["model", "effort", "tier"] as const).flatMap((key) => {
@@ -1014,6 +1051,8 @@ const RUNNER: Record<string, Decider> = {
     const payload = {
       agentSessionId,
       ...(subscription === undefined ? {} : { subscription }),
+      // Only whether its folder was checked: the folder itself never leaves the engine.
+      ...(opened === undefined ? {} : { inFolder: true }),
       ...ran,
     };
     return {

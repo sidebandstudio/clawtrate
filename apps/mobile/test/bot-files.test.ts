@@ -23,6 +23,7 @@ import { describe, expect, it } from "vitest";
 import { said, transcript } from "./fixtures/run-model.ts";
 import { until } from "./fixtures/waits.ts";
 import { shownStamp, type ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { attachmentPreview, previewBody } from "../src/task-files.ts";
 import { historyStamps, saveBotFile } from "../src/bot-files.ts";
 import {
   createSharing,
@@ -134,6 +135,37 @@ function sheetThatCloses(closes: "saved" | "shared" | "dismissed" = "saved") {
   };
   return { share, offered };
 }
+
+it("F-553: reading a file beside chat uses its recorded attachment and connection", async () => {
+  const { source, send, sent, drawnOn } = reading(Uint8Array.of(72, 105));
+  const preview = await attachmentPreview(
+    send,
+    source,
+    {
+      source: "attachment",
+      artifactId: NOTES,
+      name: "Trail notes.md",
+      mimeType: "text/markdown",
+      size: 2,
+      drawnOn,
+    },
+    TASK.key,
+    () => true,
+  );
+  expect(sent).toEqual([
+    {
+      type: "readChatFile",
+      key: TASK.key,
+      artifactId: NOTES,
+      stamp: { gatewayId: drawnOn.gatewayId, target: drawnOn.target },
+    },
+  ]);
+  expect(previewBody(preview!, "Trail notes.md", "Otto", false, true)).toEqual({
+    kind: "text",
+    text: "Hi",
+    markdown: true,
+  });
+});
 
 describe("F-115: a bot's file among the iPhone chat's rows", () => {
   it("F-115: the files go under the bot's message that carried them, in their order, and the text stays the bot's bubble", async () => {

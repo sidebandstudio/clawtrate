@@ -1,12 +1,15 @@
 import { Component, lazy, memo, Suspense, useEffect, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
-import { parseThreadLink } from "@clawtrate/core";
+import { parseThreadLink, MAX_MARKDOWN_NESTING } from "@clawtrate/core";
 import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
 import { formOfSelection, plainOfSelection } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
+import { isFileLink, ReplyFileLink } from "./ReplyFiles.tsx";
+import { replyMarkup, replyPageOf } from "./reply-markup.ts";
+import { nestingOf } from "./work/artifact.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
 const MermaidBlock = lazy(() => import("./work/mermaid/MermaidBlock.tsx"));
@@ -17,6 +20,7 @@ type Node = {
   tagName?: string;
   value?: string;
   properties?: { className?: unknown; dataDiagram?: unknown };
+  data?: { meta?: string };
   children?: Node[];
 };
 
@@ -110,12 +114,15 @@ export class DiagramBoundary extends Component<
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
-const components: Components = {
+const componentsFor = (reply: boolean): Components => ({
   // A thread's link is the thread (`ThreadLink.tsx`). Other links leave the app; hosts open them
   // in the system browser.
   a: ({ href, children, node }) => {
     const link = href ? parseThreadLink(href) : null;
     if (link) return <ThreadLinkChip link={link} title={node ? textOf(node as Node) : ""} />;
+    if (!href) return <>{children}</>;
+    if (reply && isFileLink(href)) return <ReplyFileLink url={href}>{children}</ReplyFileLink>;
+    if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return <>{children}</>;
     return (
       <a href={href} target="_blank" rel="noreferrer noopener">
         {children}
@@ -159,17 +166,19 @@ const components: Components = {
         </DiagramBoundary>
       );
     }
-    return (
-      <ReplyCodeBlock
-        text={textOf(code)}
-        language={named.slice("language-".length)}
-        preview={previewOf}
-      />
-    );
+    const language = named.slice("language-".length);
+    const text = textOf(code);
+    const page = reply
+      ? replyPageOf(language, text.endsWith("\n") ? text.slice(0, -1) : text, code.data?.meta)
+      : undefined;
+    return <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} />;
   },
   // Transcripts are untrusted; never load remote images from them.
   img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
-};
+});
+
+const plainComponents = componentsFor(false);
+const replyComponents = componentsFor(true);
 
 /** Markdown's Preview in a reply's block: the source drawn as a reply's words are. */
 const previewOf = (source: string) => <Markdown text={source} />;
@@ -223,8 +232,9 @@ function useCleanCopy() {
   }, []);
 }
 
-/** A thread's link as written; any other address as react-markdown's own rule leaves it. */
-const keepThreadLinks = (url: string) => (parseThreadLink(url) ? url : defaultUrlTransform(url));
+/** Only the custom anchor sees a local path. It never becomes an href or an image source. */
+const keepLinks = (url: string, key: string) =>
+  key === "href" && (parseThreadLink(url) || isFileLink(url)) ? url : defaultUrlTransform(url);
 
 /** A parser that gives back `tree`, a text's Markdown parsed already, off the page's thread. */
 function parsedAlready(this: { parser?: unknown }, tree: Root) {
@@ -239,18 +249,32 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
 export const Markdown = memo(function Markdown({
   text,
   tree,
+  reply = false,
 }: {
   text: string;
+  reply?: boolean;
   tree?: Root | undefined;
 }) {
   useCleanCopy();
+  if (!tree && nestingOf(text) > MAX_MARKDOWN_NESTING)
+    return (
+      <div className="md" data-markdown="">
+        <pre className="md-plain">{text}</pre>
+      </div>
+    );
   return (
-    <div className="md" data-markdown="">
+    <div
+      className="md"
+      data-markdown=""
+      data-reply={reply ? (text.length >= 280 ? "long" : "short") : undefined}
+    >
       <ReactMarkdown
-        remarkPlugins={tree ? [[parsedAlready, tree]] : [remarkGfm]}
+        remarkPlugins={
+          tree ? [[parsedAlready, tree]] : reply ? [remarkGfm, replyMarkup] : [remarkGfm]
+        }
         rehypePlugins={[numberDiagrams, keepCodeWhole]}
-        components={components}
-        urlTransform={keepThreadLinks}
+        components={reply ? replyComponents : plainComponents}
+        urlTransform={keepLinks}
         skipHtml
       >
         {text}

@@ -8,7 +8,6 @@
 import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
-import { clockTime, fullDate } from "../format.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
@@ -16,14 +15,9 @@ import {
   carryOnWith,
   RUNS_ON_WORDS as W,
   subscriptionName,
+  untilWords,
   type usedUpOf,
 } from "./runs-on-words.ts";
-
-/** "4:20 PM" today; another day's with its date. */
-export const untilWords = (until: number, now: number): string =>
-  new Date(until).toDateString() === new Date(now).toDateString()
-    ? clockTime(until)
-    : fullDate(until);
 
 /** The longest a timer can wait: past it, it fires at once. */
 export const MAX_WAIT_MS = 2 ** 31 - 1;

@@ -662,10 +662,14 @@ describe("a reply's thread, on a gateway", () => {
       expect(textOf(one(drawn, "reply-thread"))).toContain("2 replies");
       expect(textOf(one(drawn, "reply-thread"))).not.toContain("Truncated by the gateway");
     };
+    const motion = deferred<boolean>();
+    native.reduceMotionAnswer = motion.promise;
     await press(quote);
     showsThread();
     const modal = drawn.renderer.root.findByType("Modal" as never);
-    expect(modal.props.allowSwipeDismissal).toBe(true);
+    expect(modal.props).toMatchObject({ allowSwipeDismissal: true, animationType: "fade" });
+    await act(async () => motion.resolve(false));
+    expect(modal.props.animationType).toBe("slide");
     await act(async () => modal.props.onRequestClose());
     expect(all(drawn, "reply-thread")).toHaveLength(0);
     expect(field(drawn).props.value).toBe("Keep my draft");

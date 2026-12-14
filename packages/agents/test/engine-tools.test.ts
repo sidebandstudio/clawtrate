@@ -131,6 +131,8 @@ const named = (tool: string, server = SERVER) => `mcp__${server}__${tool}`;
 const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   ask_question: { question: "Which colour?", options: ["Red", "Blue"] },
   send_file: { path: "out/report.pdf" },
+  preview_page: { path: "out/quiz.html" },
+  render_page: { path: "out/quiz.html", title: "Quiz" },
   rename_bot: { name: "Scout" },
   set_bot_picture: { creature: "owl", colour: "teal" },
   start_task: { message: "Tidy the notes." },

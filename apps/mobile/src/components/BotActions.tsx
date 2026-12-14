@@ -24,11 +24,15 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, Modal } from "react-native";
+import { SHEET_TURNS } from "./ui.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { homeArrangement } from "../lists.ts";
+import { copyOffer } from "../../../../packages/ui/src/bots/copy-words.ts";
+import { createViewer } from "../host/share.ts";
 import {
+  arranges,
   arrangementPlace,
   BOT_ACTION_WORDS as W,
   botActions,
@@ -57,6 +61,7 @@ import { useTheme } from "../theme/index.ts";
 import type { SwipeAction } from "./SwipeRow.tsx";
 import { BotOrderEditor, type OrderGroup } from "./BotOrderEditor.tsx";
 import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
+import { DuplicateSheet, shareBot } from "./BotCopy.tsx";
 import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
 export type HeldBot = HeldRow & { context?: MenuActions };
@@ -64,6 +69,8 @@ const symbols: Record<BotAction, string> = {
   new: "square.and.pencil",
   profile: "person.crop.circle",
   copy: "link",
+  duplicate: "plus.square.on.square",
+  share: "square.and.arrow.up",
   pin: "pin",
   unpin: "pin.slash",
   section: "folder",
@@ -98,14 +105,20 @@ export function useBotActions({
   kept,
   onNewTask,
   onProfile,
+  onOpenBot,
+  active = true,
 }: {
   state: ClawtrateState;
   kept: string | null;
   /** Open a new task's chat for the bot. */
   onNewTask: (botId: string) => void;
   onProfile: (botId: string) => void;
+  /** Open a bot, such as the copy Duplicate made: without it, Duplicate… isn't offered. */
+  onOpenBot?: (botId: string) => void;
+  /** Home on screen, not covered by Settings or New bot. */
+  active?: boolean;
 }) {
-  const { send, redact, arrangements, client } = useRuntime();
+  const { send, redact, arrangements, client, shareFile } = useRuntime();
   const { scheme } = useTheme();
   const writes = canWrite(state.connection);
   const gatewayId = state.connection.gatewayId;
@@ -150,13 +163,24 @@ export function useBotActions({
         }).includes("section")))
   )
     setMoving(null);
+  const [duplicating, setDuplicating] = useState<Bot | null>(null);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);
   // What Home drew last, for a choice made later.
-  const latest = useRef({ onNewTask, onProfile, pending: still, kept });
+  const latest = useRef({ onNewTask, onProfile, onOpenBot, pending: still, kept });
   useEffect(() => {
-    latest.current = { onNewTask, onProfile, pending: still, kept };
+    latest.current = { onNewTask, onProfile, onOpenBot, pending: still, kept };
   });
   const mounted = useRef(false);
+  // Home on screen: a Share… whose file is written after Home has gone or been covered presents
+  // no sheet.
+  const viewer = useRef(createViewer());
+  useEffect(() => {
+    viewer.current.leave();
+    if (!active) return;
+    const shown = createViewer();
+    viewer.current = shown;
+    return () => shown.leave();
+  }, [active]);
   // The owner of Home's sheets: putting them away never closes another screen's.
   const owner = useRef({});
   const dismiss = () => dismissSheet(owner.current);
@@ -203,7 +227,7 @@ export function useBotActions({
    */
   const act = (
     bot: Bot,
-    action: Exclude<BotAction, "copy">,
+    action: Exclude<BotAction, "copy" | "duplicate" | "share">,
     offer: Offer,
     choice?: SectionChoice,
   ) => {
@@ -404,6 +428,11 @@ export function useBotActions({
     await copyTaskLink(task, at.gatewayId, redact);
   };
 
+  const share = (bot: Bot) =>
+    shareBot(send, shareFile, bot.id, viewer.current).catch((error: unknown) =>
+      tell(`Couldn't share ${bot.name}. ${refusalWords(error, redact)}`),
+    );
+
   /** A bot's row or tile, held: its sheet; with VoiceOver, the same choices as actions. */
   const held = (bot: Bot, shown: BotPlace): HeldBot => {
     if (stamp.gatewayId === null) return {};
@@ -411,11 +440,23 @@ export function useBotActions({
       sendWait(stamp, state) === null
         ? mainTaskForCopy(bot.id, state.tasksByBot[bot.id] ?? [])
         : null;
-    const actions = botActions({ writes, editable: place.editable, ...shown, copy: main !== null });
+    const engine = state.connection.engine === true;
+    const actions = botActions({
+      writes,
+      editable: place.editable,
+      ...shown,
+      copy: main !== null,
+      duplicate:
+        engine && !!onOpenBot && copyOffer(state.connection, { readOnly: false }) === "ready",
+      share: engine && state.connection.status === "connected",
+    });
     const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };
     const choose = (action: BotAction | undefined) => {
-      if (action === "copy" && main) void copyMain(main, offer.at);
-      else if (action && action !== "copy") act(bot, action, offer);
+      if (action === "copy") {
+        if (main) void copyMain(main, offer.at);
+      } else if (action === "duplicate") setDuplicating(bot);
+      else if (action === "share") void share(bot);
+      else if (action) act(bot, action, offer);
     };
     return {
       ...(state.connection.engine && {
@@ -426,10 +467,7 @@ export function useBotActions({
               id: `bot:${action}` as const,
               title: redact(botActionWords(action)),
               symbol: symbols[action],
-              ...(!place.synced &&
-                action !== "new" &&
-                action !== "profile" &&
-                action !== "copy" && { subtitle: W.deviceOnly }),
+              ...(!place.synced && arranges(action) && { subtitle: W.deviceOnly }),
             })),
           },
           choose: ({ id, offer }) => {
@@ -503,7 +541,12 @@ export function useBotActions({
     arrangement,
     sort: writes && place.editable ? sort : null,
     orderEditor: editing && (
-      <Modal visible presentationStyle="overFullScreen" onRequestClose={() => setEditing(null)}>
+      <Modal
+        supportedOrientations={SHEET_TURNS}
+        visible
+        presentationStyle="overFullScreen"
+        onRequestClose={() => setEditing(null)}
+      >
         <BotOrderEditor
           groups={editing.groups}
           local={!editing.offer.synced}
@@ -521,6 +564,16 @@ export function useBotActions({
         onChoose={(choice) => {
           setMoving(null);
           act(moving.bot, "section", moving.offer, choice);
+        }}
+      />
+    ),
+    duplicateSheet: duplicating && (
+      <DuplicateSheet
+        state={state}
+        bot={duplicating}
+        onClose={(open) => {
+          setDuplicating(null);
+          if (open !== null) latest.current.onOpenBot?.(open);
         }}
       />
     ),
