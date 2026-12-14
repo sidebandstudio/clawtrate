@@ -33,6 +33,7 @@ export function SheetHeader({
       size={TOUCH.bodyText}
       weight="strong"
       accessibilityRole="header"
+      // Between the buttons it takes the room left and wraps there, centred.
       style={stack ? undefined : { flex: 1, textAlign: "center" }}
     >
       {title}
@@ -44,6 +45,8 @@ export function SheetHeader({
         testID={`${id}-header`}
         style={{
           flexDirection: "row",
+          // At the largest text sizes a button wraps rather than shrink below its target.
+          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
           gap: S["space-2"],

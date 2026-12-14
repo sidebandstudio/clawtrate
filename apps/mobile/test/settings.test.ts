@@ -1923,9 +1923,9 @@ describe("Providers in iPhone Settings on the engine", () => {
       while (at && !test(at)) at = at.parent;
       return at!;
     };
-    const sheet = above(host("provider-rename-field"), (at) => at.type === "SafeAreaView");
+    const sheet = above(host("provider-rename-field"), (at) => String(at.type) === "SafeAreaView");
     const [title] = sheet.findAll(
-      (node) => node.type === "Text" && node.props.accessibilityRole === "header",
+      (node) => String(node.type) === "Text" && node.props.accessibilityRole === "header",
     );
     const row = above(host("provider-rename-done"), (at) =>
       [at.props.style].flat().some((each) => each?.flexDirection === "row"),

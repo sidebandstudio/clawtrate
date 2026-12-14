@@ -39,7 +39,7 @@ async function draw(shape: WindowShape | null) {
     screen = create(
       createElement(
         VerticalBarHost.Provider,
-        { value: { shape, insets: shape?.safeArea, BarView: () => null } },
+        { value: { shape, ...(shape && { insets: shape.safeArea }), BarView: () => null } },
         createElement(
           ScreenFrame,
           { top: false },
@@ -62,7 +62,7 @@ async function draw(shape: WindowShape | null) {
 const style = (node: ReactTestInstance) => Object.assign({}, ...[node.props.style].flat(9));
 function viewOf(node: ReactTestInstance): ReactTestInstance {
   let at = node.parent;
-  while (at && at.type !== "View") at = at.parent;
+  while (at && String(at.type) !== "View") at = at.parent;
   if (!at) throw new Error("not in a view");
   return at;
 }
@@ -110,6 +110,7 @@ it.each<[string, WindowShape | null]>([
       "rename-title",
       "rename-save",
     ]);
+    expect(style(row)).toMatchObject({ justifyContent: "space-between", flexWrap: "wrap" });
     expect(style(host("rename-title"))).toMatchObject({ flex: 1, textAlign: "center" });
     await act(async () => screen.unmount());
   },
