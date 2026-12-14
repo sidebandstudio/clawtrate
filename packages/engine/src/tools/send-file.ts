@@ -91,6 +91,8 @@ export function deliver(
       ...(caption === undefined ? {} : { caption }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    if (type === "application/vnd.clawtrate.page")
+      return "Published " + name + " in the conversation. No extra link or attachment is needed.";
     // A picture already opens in its own viewer. A document link names only the handoff
     // this task recorded. It carries no path, download ticket or authority to read a file.
     const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;

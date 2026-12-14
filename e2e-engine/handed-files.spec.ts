@@ -364,7 +364,9 @@ test("F-065 F-115 a bot publishes one React page in chat, saved and restored fro
     post.getByRole("button", { name: "Save Study session.html" }).click(),
   ]);
   expect(saved.suggestedFilename()).toBe("Study session.html");
-  expect(readFileSync(await saved.path(), "utf8")).toContain("Which planet has Titan?");
+  const savedPage = readFileSync(await saved.path(), "utf8");
+  expect(savedPage).toContain("Which planet has Titan?");
+  expect(savedPage).toContain('name="viewport" content="width=device-width');
   const listed = await handedList(HOST, key);
   expect(listed.files.map(({ name, mimeType }) => [name, mimeType])).toEqual([
     ["Study session.html", "application/vnd.clawtrate.page"],

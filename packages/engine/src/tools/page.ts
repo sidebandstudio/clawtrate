@@ -72,7 +72,9 @@ export async function compilePage(
   }
   if (!/<html[\s>]/i.test(content))
     content =
-      "<!doctype html><html><head><meta charset=utf-8></head><body>" + content + "</body></html>";
+      '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>' +
+      content +
+      "</body></html>";
   if (Buffer.byteLength(content) > limit)
     return refuse(
       "Page exceeds 256 KiB including libraries. Shorten the source or use plain HTML.",
@@ -81,12 +83,12 @@ export async function compilePage(
 }
 
 const guidance =
-  " Give exactly one of path, html or jsx. Use natural height, responsive CSS and inline assets. This is an isolated DOM with local events and state. No remote imports, network, storage, navigation, embedded frames, inline event attributes or form submissions.";
+  " Give exactly one of path, html or jsx. Keep the complete file under 256 KiB (about 38 KiB of source with React). Use natural height, responsive CSS and inline assets. For the app theme use CSS variables --background, --foreground, --muted-foreground and --primary with fallback colors. This is an isolated DOM with local events and state. No remote imports, network, storage, navigation, embedded frames, inline event attributes or form submissions.";
 
 export const previewPage = defineTool({
   name: "preview_page",
   description:
-    "Privately render a page and return a screenshot, measured height, horizontal overflow, errors and logs. Requires Chrome or Chromium on the engine. Inspect it at chat and phone widths and test interactions before using render_page." +
+    "Privately render a page and return a screenshot, measured height, horizontal overflow, errors and logs. Requires Chrome, Chromium or Edge on the engine. Inspect it at chat and phone widths and test interactions before using render_page." +
     guidance,
   input: {
     ...source,

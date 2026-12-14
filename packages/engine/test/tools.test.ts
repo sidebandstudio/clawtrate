@@ -900,6 +900,8 @@ describe("tools for agents", () => {
       taskId: "elsewhere",
     });
     expect(sent.error).toBe(false);
+    expect(sent.text).toContain("Published Study.html in the conversation");
+    expect(sent.text).not.toContain("clawtrate://");
     const last = () => e.record.snapshot(taskId).messages.at(-1)?.file;
     expect(last()).toMatchObject({
       name: "Study.html",
