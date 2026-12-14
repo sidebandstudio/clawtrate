@@ -493,10 +493,54 @@ test("F-081 F-089 F-095 F-433: the busy line shows within a second of a send; wh
   await seedBot(own.url, "Redpoll");
   await openMain(page, "Redpoll");
   await expect(field(page)).toBeVisible();
-  // Every look of the turn while it lasts.
+  // Every look of the turn while it lasts, and when the busy line first paints after Enter.
+  // Measured inside the page so Playwright's press round-trip and visibility polling on a busy
+  // runner do not eat into F-081's one-second budget.
   await page.evaluate(() => {
     const seen: Array<Record<string, unknown>> = [];
-    (window as unknown as { seen: typeof seen }).seen = seen;
+    const timing = { sent: null as number | null, shown: null as number | null };
+    let pendingPaint = false;
+    const isVisible = (el: Element | null) => {
+      if (el === null) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const style = getComputedStyle(el);
+      return style.visibility !== "hidden" && Number(style.opacity) > 0;
+    };
+    const watchShown = () => {
+      if (timing.sent === null || timing.shown !== null || pendingPaint) return;
+      if (!isVisible(document.querySelector("[data-testid=status-line]"))) return;
+      pendingPaint = true;
+      requestAnimationFrame(() => {
+        if (isVisible(document.querySelector("[data-testid=status-line]"))) {
+          timing.shown = performance.now();
+        } else {
+          pendingPaint = false;
+        }
+      });
+    };
+    const host = window as unknown as {
+      seen: typeof seen;
+      busyTiming: typeof timing;
+      watchShown: typeof watchShown;
+    };
+    host.seen = seen;
+    host.busyTiming = timing;
+    host.watchShown = watchShown;
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (
+          event.key === "Enter" &&
+          timing.sent === null &&
+          (event.target as Element | null)?.getAttribute("data-testid") === "composer-input"
+        ) {
+          timing.sent = performance.now();
+          watchShown();
+        }
+      },
+      true,
+    );
     new MutationObserver(() => {
       const live = document.querySelector("[data-testid=live-turn]");
       seen.push({
@@ -505,7 +549,14 @@ test("F-081 F-089 F-095 F-433: the busy line shows within a second of a send; wh
         writing: live?.hasAttribute("data-writing") ?? false,
         words: live?.textContent ?? null,
       });
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      watchShown();
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["hidden", "style", "class"],
+    });
   });
   const samples = () =>
     page.evaluate(
@@ -523,10 +574,27 @@ test("F-081 F-089 F-095 F-433: the busy line shows within a second of a send; wh
     );
   const words = "How full is the backup disk? Stream slowly";
   await field(page).fill(words);
-  const sent = Date.now();
   await field(page).press("Enter");
-  await expect(page.getByTestId("status-line")).toBeVisible({ timeout: 1000 });
-  expect(Date.now() - sent).toBeLessThan(1000);
+  await expect(page.getByTestId("status-line")).toBeVisible();
+  const shownInMs = await page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const read = () => {
+          const host = window as unknown as {
+            busyTiming: { sent: number | null; shown: number | null };
+            watchShown: () => void;
+          };
+          const { sent, shown } = host.busyTiming;
+          if (sent === null) return reject(new Error("send keydown was not recorded"));
+          if (shown !== null) return resolve(shown - sent);
+          host.watchShown();
+          requestAnimationFrame(read);
+        };
+        read();
+      }),
+  );
+  expect(shownInMs).toBeGreaterThanOrEqual(0);
+  expect(shownInMs).toBeLessThan(1000);
 
   // The reply has begun: its first words are the engine's, and the turn goes on.
   await expect.poll(() => own.streamHeld()).toBe(true);
