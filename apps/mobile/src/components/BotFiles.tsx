@@ -8,6 +8,7 @@ import {
   type ComponentRef,
 } from "react";
 import { AccessibilityInfo, Image, Pressable, View } from "react-native";
+import type { Attachment } from "../task-files.ts";
 import { readBotFile, saveBotFile } from "../bot-files.ts";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
@@ -35,6 +36,7 @@ function BotFile({
   canLoad,
   onScreen,
   fill,
+  onOpen,
 }: {
   taskKey: string;
   file: ChatFile;
@@ -42,6 +44,7 @@ function BotFile({
   canLoad: boolean;
   onScreen: boolean;
   fill: boolean;
+  onOpen?: ((file: Attachment) => void) | undefined;
 }) {
   const { send, client, shareFile, previews, redact, engine } = useRuntime();
   const { c } = useTheme();
@@ -89,6 +92,15 @@ function BotFile({
 
   const preview = () => {
     if (!canRead || artifactId === null || view.busy || activePreview.current) return;
+    if (onOpen)
+      return onOpen({
+        source: "attachment",
+        artifactId,
+        drawnOn,
+        name,
+        size: file.sizeBytes,
+        mimeType: file.mimeType,
+      });
     const row = viewer.current;
     const shown = createViewer();
     activePreview.current = shown;
@@ -262,6 +274,7 @@ export function BotFiles({
   canLoad,
   onScreen,
   fill = false,
+  onOpen,
 }: {
   taskKey: string;
   files: readonly BotAttachment[];
@@ -272,6 +285,7 @@ export function BotFiles({
   onScreen: boolean;
   /** Each row takes the full width, as in a list of files, not under a message. */
   fill?: boolean;
+  onOpen?: ((file: Attachment) => void) | undefined;
 }) {
   const { shown, lookedAt } = fill ? { shown: files, lookedAt: [] } : splitBotFiles(files);
   const pictureKey = JSON.stringify([
@@ -305,6 +319,7 @@ export function BotFiles({
             canLoad={canLoad}
             onScreen={onScreen}
             fill={fill}
+            onOpen={onOpen}
           />
         ),
       )}

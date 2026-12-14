@@ -52,6 +52,7 @@ import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import {
+  attachmentPreview,
   changeMarks,
   fileConnection,
   isHtmlSource,
@@ -61,6 +62,7 @@ import {
   sortFiles,
   taskDocumentBytes,
   workspaceMarks,
+  type Attachment,
   type FileSelection,
   type Preview,
   type Sort,
@@ -475,11 +477,20 @@ function Reader({
   list: TaskFileList | null;
   transcript: Transcript | undefined;
 }) {
-  const { redact, send, shareFile, previews, engine } = useRuntime();
+  const { redact, send, shareFile, previews, engine, client } = useRuntime();
   const machine = useMachine();
   const load = useCallback<Loader<Preview>>(
-    (current) => readPreview(send, file, taskKey, bot.id, current),
-    [send, file, taskKey, bot.id],
+    (current) =>
+      file.source === "attachment"
+        ? attachmentPreview(
+            send,
+            { getState: client.store.get, subscribe },
+            file,
+            taskKey!,
+            current,
+          )
+        : readPreview(send, file, taskKey, bot.id, current),
+    [send, client, subscribe, file, taskKey, bot.id],
   );
   const read = useFileRead(scope, load, previewVersion(transcript, list, file));
   const [failedImage, setFailedImage] = useState<string | null>(null);
@@ -504,7 +515,7 @@ function Reader({
   const facts = value && "facts" in value ? value.facts : null;
   const name = fileName(redact(facts?.name ?? file.name));
   const size = facts?.size ?? file.size;
-  const modified = facts?.updatedAt ?? file.updatedAt;
+  const modified = file.source === "attachment" ? null : (facts?.updatedAt ?? file.updatedAt);
   const mimeType = facts?.mimeType ?? (value?.status === "content" ? value.mimeType : null);
   const reduceMotion = useReduceMotion(
     value?.status === "content" && value.mimeType === "image/gif",
@@ -601,7 +612,9 @@ function Reader({
   };
   return (
     <>
-      <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
+      {file.source !== "attachment" && (
+        <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
+      )}
       {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
       {modified !== null && <Txt color="text-muted">Modified {stampTime(modified)}</Txt>}
       {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
@@ -690,6 +703,8 @@ export function TaskInfo({
   onClose,
   left,
   onPreviewChat,
+  besideChat = false,
+  attachment,
 }: {
   state: ClawtrateState;
   opened: GatewayStamp;
@@ -699,6 +714,8 @@ export function TaskInfo({
   status?: ReactNode;
   onClose: () => void;
   left: number;
+  besideChat?: boolean;
+  attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
   const { c } = useTheme();
@@ -710,7 +727,7 @@ export function TaskInfo({
     task ? [] : [{ path: "", name: "Files" }],
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
-  const [file, setFile] = useState<FileSelection | null>(null);
+  const [file, setFile] = useState<FileSelection | null>(attachment ?? null);
   const [pickingModel, setPickingModel] = useState(false);
   const [computerExpanded, setComputerExpanded] = useState(false);
   const canChooseModel =
@@ -733,7 +750,7 @@ export function TaskInfo({
     [send, taskKey],
   );
   const listing = useFileRead<TaskFileList>(
-    task ? scope : { ...scope, connectedAt: null },
+    task && !attachment ? scope : { ...scope, connectedAt: null },
     load,
     version,
   );
@@ -753,13 +770,15 @@ export function TaskInfo({
   const workspace = `${bot.name}'s workspace`;
   const folder = folders.at(-1);
   const parent = file ? folder : folders.at(-2);
-  const start = task === undefined ? folder?.path === "" && !file : !file && !folder;
-  const returnTo = task === undefined ? "Back to profile" : "Back to chat";
+  const start =
+    !!attachment || (task === undefined ? folder?.path === "" && !file : !file && !folder);
+  const returnTo = besideChat ? "Back" : task === undefined ? "Back to profile" : "Back to chat";
   const rootTitle = task === undefined ? "Files" : "this task's files";
   const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
   const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
   const goBack = () => {
     if (pickingModel) setPickingModel(false);
+    else if (attachment) onClose();
     else if (file) setFile(null);
     else if (folder && !start) {
       pages.delete(folder.path);
@@ -781,6 +800,7 @@ export function TaskInfo({
     .filter((item) => item.files.length > 0)
     .reverse();
   const vertical = useVerticalBar();
+  const fileKey = file?.source === "attachment" ? file.artifactId : file?.path;
 
   const page = (
     folder: { path: string; name: string } | undefined,
@@ -793,7 +813,7 @@ export function TaskInfo({
   ) => {
     const content = (
       <ScrollView
-        key={JSON.stringify([folder?.path, file?.source, file?.path])}
+        key={JSON.stringify([folder?.path, file?.source, fileKey])}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
         testID={
@@ -890,6 +910,7 @@ export function TaskInfo({
                     drawnOn={readOn(transcript.items)}
                     canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
                     onScreen={false}
+                    onOpen={besideChat ? setFile : undefined}
                     fill
                   />
                 ))}
@@ -973,7 +994,7 @@ export function TaskInfo({
     return (
       <ScreenFrame
         rail={vertical && !computerExpanded}
-        pane={!vertical && left > 0 ? "detail" : undefined}
+        pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
         {!vertical && (
@@ -994,14 +1015,18 @@ export function TaskInfo({
     );
   };
   return (
-    <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
+    <View
+      testID={task ? "task-info" : "bot-files"}
+      accessibilityViewIsModal={!besideChat}
+      style={styles.overlay}
+    >
       {vertical && !computerExpanded && (
         <VerticalBar
           actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
         />
       )}
       <SwipeBack
-        page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, file?.path])}
+        page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
         left={left}
         onBack={computerExpanded ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
@@ -1022,7 +1047,7 @@ export function TaskInfo({
         {pickingModel && task ? (
           <ScreenFrame
             rail={vertical && !computerExpanded}
-            pane={!vertical && left > 0 ? "detail" : undefined}
+            pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
           >
             {!vertical && (
@@ -1059,14 +1084,17 @@ export function TaskInfo({
               )}
             </ScrollView>
           </ScreenFrame>
-        ) : task && start && (computerExpanded || state.computer?.desktop === true) ? (
+        ) : task &&
+          !attachment &&
+          start &&
+          (computerExpanded || state.computer?.desktop === true) ? (
           <TaskComputer
             key={task.key}
             state={state}
             opened={opened}
             taskKey={task.key}
             onExpanded={setComputerExpanded}
-            pane={left > 0 ? "detail" : undefined}
+            pane={besideChat ? "list" : left > 0 ? "detail" : undefined}
           >
             {(row, signIn, scrollRow) => page(folder, file, back, false, row, signIn, scrollRow)}
           </TaskComputer>
