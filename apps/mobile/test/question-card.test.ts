@@ -6,8 +6,7 @@
 // too: the files a turn changed in the bot's folder, read through the engine. An engine asks one
 // question with one-line options, so several answers to one question, or several questions
 // (F-114), stay on core's in-memory gateway, and so do the run markers and the live refresh of a
-// task's files (F-321, F-448), which the engine's steps don't carry; those are the only iOS checks
-// of those rows.
+// task's files (F-321, F-448); those are the only iOS checks of those rows.
 
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -471,8 +470,7 @@ describe("several answers to a question, on a gateway (F-114)", () => {
 });
 
 // Still on core's in-memory gateway: the run markers and the live refresh of the list and an open
-// file come from a run's file-tool steps, which the engine's steps don't carry (`stepOf` sets no
-// `files`), so on the engine the phone shows neither; these are F-321's only iOS checks.
+// file come from a run's file-tool steps; these are F-321's only iOS checks.
 describe("a task's files on iPhone, on a gateway", () => {
   const note = {
     path: `notes/${SECRET}/trail.txt`,

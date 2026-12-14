@@ -817,6 +817,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // place among its turn's calls was never kept.
     sql: "ALTER TABLE messages ADD COLUMN calls_before INTEGER;",
   },
+  {
+    version: 43,
+    // A file-change work item's files as its last event carried them, which its step names; null
+    // for any other item, and for one from before.
+    sql: `
+      ALTER TABLE items ADD COLUMN changes_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

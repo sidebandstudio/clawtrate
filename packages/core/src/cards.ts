@@ -105,6 +105,7 @@ export type BotMessageCard = {
   reply: { text: string } | null;
   /** `result.details.runId`: the recipient's run. */
   recipientRunId: string | null;
+  unavailable?: NonNullable<Step["messaged"]>["unavailable"];
   recipientRunState: RunState | null;
   /** True when the recipient's run has a readable answer of its own, once seen. */
   recipientRunHasAnswer: boolean;
@@ -457,6 +458,7 @@ function engineMessageCard(
     text: null,
     reply: null,
     recipientRunId: messaged.turnId ?? null,
+    ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
     recipientRunState: null,
     recipientRunHasAnswer: false,
     resultStatus: null,
