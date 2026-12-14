@@ -481,6 +481,18 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
+      # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
+      # Windows PowerShell open the copies, and PowerShell holds some open while their task is
+      # deleted. A run that skips a case passes, so the count is checked: each of the six must run
+      # and pass.
+      - name: Check a person's files sent with a message on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/windows-attachments.test.ts ./packages/agents/test/windows-attachments.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\attachments.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\attachments.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 6 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 6 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop
