@@ -54,7 +54,17 @@ export type KeptMachineState = {
 export type MachineState = {
   kept: KeptMachineState | null;
   run: MachineRun | null;
+  check?: MachineCheck;
 };
+
+/**
+ * Tailscale holds the try under way, on the machine `name`, for a check the person makes in the
+ * browser (`waiting`), or that try ended with the check unanswered (`ended`) until the next try.
+ * The window's prompt opens by itself once for each `key`: the wait, for tries by themselves, or
+ * the try, for Add and Connect again. Its page stays with the desktop host, which opens it on
+ * `machineVerify`.
+ */
+export type MachineCheck = { state: "waiting" | "ended"; name: string; key: number };
 
 /** The longest name a machine command takes: `user@host` at its longest. */
 export const MAX_SSH_NAME_CHARS = 286;
