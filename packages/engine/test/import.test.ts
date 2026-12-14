@@ -683,8 +683,12 @@ describe("bringing bots over", () => {
     const message = db.prepare(
       "INSERT INTO messages (session_id, role, content, timestamp) VALUES ('s-plain', ?, ?, ?)",
     );
+    // One commit for the rows: a commit each waits on the disk 3,000 times, most of the test's
+    // time on a slow disk, and the reader finds the same rows either way.
+    db.exec("BEGIN");
     for (let n = 250; n < 3250; n += 1)
       message.run(n % 2 ? "assistant" : "user", `line ${n}`, T0 + n);
+    db.exec("COMMIT");
     db.close();
     const e = await engine({ home: made.root, env: {} });
     const pages: number[] = [];
