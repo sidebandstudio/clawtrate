@@ -47,6 +47,7 @@ vi.mock("react-native", async () => ({
   Switch: "Switch",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));

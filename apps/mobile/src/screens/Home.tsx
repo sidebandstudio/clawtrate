@@ -313,10 +313,21 @@ function WorkItem({
   const { c } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const title = redactExcerpt(row.title);
+  const pinned = row.task?.pinned === true;
   const name = row.task?.isMain ? null : redact(row.bot.name);
   const badge = row.badge === "Draft" ? null : row.badge;
   const when = badge ?? rowTime(row.at || null, now);
   const preview = redactExcerpt(row.draft ?? row.preview);
+  const titleText = (
+    <Txt
+      weight="strong"
+      size={S["text-base"]}
+      numberOfLines={stack ? undefined : 1}
+      style={{ flexShrink: 1 }}
+    >
+      {title}
+    </Txt>
+  );
   const status = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
       {badge === "Working" ? (
@@ -341,6 +352,7 @@ function WorkItem({
       accessibilityState={{ selected }}
       accessibilityLabel={[
         title,
+        pinned ? "pinned" : null,
         name,
         when,
         row.unread ? "Unread" : null,
@@ -374,14 +386,23 @@ function WorkItem({
             gap: S["space-2"],
           }}
         >
-          <Txt
-            weight="strong"
-            size={S["text-base"]}
-            numberOfLines={stack ? undefined : 1}
-            style={{ flexShrink: 1 }}
-          >
-            {title}
-          </Txt>
+          {pinned ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-1"],
+                flexShrink: 1,
+              }}
+            >
+              <View testID={`${group}-pin-${redact(row.key)}`} collapsable={false}>
+                <PinIcon size={14} color={c["text-faint"]} />
+              </View>
+              {titleText}
+            </View>
+          ) : (
+            titleText
+          )}
           {name && (
             <Txt size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
               {name}

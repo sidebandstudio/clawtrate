@@ -11476,6 +11476,120 @@ describe("the iOS app", () => {
       ]);
     },
   );
+
+  it(
+    "on the engine: F-715: on iPhone, touching and holding a task pins and unpins it, pinned tasks come first with a pin, and a pin from another device shows live",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      const [burdock] = await engineBots(url, credential, ["Burdock"]);
+      const olderTitle = "Prune the roses";
+      const newerTitle = "Water the beds";
+      const place = (key: string) => engineTaskPlace(url, credential, burdock!, key);
+      const created: string[] = [];
+      onTestFinished(async () => {
+        for (const key of created) {
+          if ((await place(key)).place !== "gone")
+            await engineCommand(url, credential, "task.delete", { taskId: key });
+        }
+      });
+      const older = await engineTask(url, credential, burdock!, olderTitle, olderTitle);
+      created.push(older);
+      await until(
+        "the older task's reply",
+        async () => (await place(older)).status === "done",
+        120_000,
+      );
+      await engineCommand(url, credential, "task.mark", { taskId: older, unread: false });
+      const newer = await engineTask(url, credential, burdock!, newerTitle, newerTitle);
+      created.push(newer);
+      await until(
+        "the newer task's reply",
+        async () => (await place(newer)).status === "done",
+        120_000,
+      );
+      await engineCommand(url, credential, "task.mark", { taskId: newer, unread: false });
+      await until(
+        "both tasks read",
+        async () => (await place(older)).unread === false && (await place(newer)).unread === false,
+      );
+      const olderRow = { id: `task-${lit(older)}` };
+      const newerRow = { id: `task-${lit(newer)}` };
+      const olderPin = { id: `task-pin-${lit(older)}` };
+      const newerPin = { id: `task-pin-${lit(newer)}` };
+      const expectOrder = async (firstId: string, secondId: string) => {
+        const boxes = await layout();
+        const first = boxes.get(firstId)?.[0];
+        const second = boxes.get(secondId)?.[0];
+        expect(first, firstId).toBeDefined();
+        expect(second, secondId).toBeDefined();
+        expect(first!.y2).toBeLessThanOrEqual(second!.y1 + 2);
+        return boxes;
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-pin-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: "home-bots" }, 60_000),
+          scrollTo({ id: `bot-${burdock}` }, "DOWN"),
+          still,
+          ...openBotTasks(burdock!),
+          waitFor({ id: `bot-tasks-${burdock}` }, 20_000),
+          waitFor(olderRow, 60_000),
+          waitFor(newerRow, 60_000),
+          notSee(olderPin),
+          notSee(newerPin),
+        ]);
+        await expectOrder(`task-${newer}`, `task-${older}`);
+
+        // Hold the older task: the sheet offers Pin; tapping it moves the task first with a pin.
+        await steps("engine-task-pin-menu", [
+          { longPressOn: olderRow },
+          waitFor("Pin", 10_000),
+          see("Rename"),
+          see("Cancel"),
+        ]);
+        await shoot("engine-task-pin-menu", "dark");
+        await steps("engine-task-pin-pinned", [
+          tap("Pin"),
+          waitFor({ ...olderRow, text: `${lit(olderTitle)}, pinned${ROW_TIME}` }, 30_000),
+          see({ ...olderPin, childOf: olderRow }),
+          notSee(newerPin),
+        ]);
+        await expectOrder(`task-${older}`, `task-${newer}`);
+        await until("the task pinned on the engine", async () => {
+          const now = await place(older);
+          return now.place === "listed" && now.pinned;
+        });
+        await shoot("engine-task-pinned", "dark");
+
+        // Hold the pinned task: the sheet offers Unpin; tapping it restores recency order.
+        await steps("engine-task-pin-unpin", [
+          { longPressOn: olderRow },
+          waitFor("Unpin", 10_000),
+          tap("Unpin"),
+          waitGone(olderPin, 30_000),
+        ]);
+        const afterUnpin = await expectOrder(`task-${newer}`, `task-${older}`);
+        expect(afterUnpin.get(`task-${older}`)?.[0]?.text).not.toContain(", pinned");
+        await until("the task unpinned on the engine", async () => {
+          const now = await place(older);
+          return now.place === "listed" && !now.pinned;
+        });
+
+        // A pin made through the engine from outside (as another device would) shows live.
+        await engineCommand(url, credential, "task.pin", { taskId: older, pinned: true });
+        await steps("engine-task-pin-external", [
+          waitFor({ ...olderRow, text: `${lit(olderTitle)}, pinned${ROW_TIME}` }, 30_000),
+          see({ ...olderPin, childOf: olderRow }),
+        ]);
+        await expectOrder(`task-${older}`, `task-${newer}`);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
 });
 
 /** A gateway frame, as far as the echoing relay reads and changes it. */
