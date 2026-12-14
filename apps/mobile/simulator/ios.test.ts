@@ -6135,7 +6135,8 @@ describe("the iOS app", () => {
           tap({ id: "profile-delete" }),
           waitFor({ id: "bot-delete-title", text: lit("Delete Pip?") }, 30_000),
           see({ id: "bot-delete-lead", text: lit("Deleting Pip can't be undone.") }),
-          see({ text: lit(`${ENGINE_COMPUTER} removes`) }),
+          // The engine runs on the Simulator's own Mac.
+          see({ text: "This Mac removes" }),
           // The folder switch starts off; on, the folder moves to what goes.
           see({ ...folder, checked: false, enabled: true }),
           tap(folder),
