@@ -7,7 +7,7 @@
 // is run. Elsewhere these are skipped.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -19,10 +19,20 @@ import { isFileInside } from "../src/paths.ts";
 
 const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-/** Git for Windows' own bash, beside the `git` on PATH, as Claude Code finds it. */
-function gitBash(): string {
-  const git = execFileSync("where.exe", ["git.exe"], { encoding: "utf8" }).split(/\r?\n/)[0]!;
-  return join(dirname(dirname(git)), "bin", "bash.exe");
+/**
+ * Git for Windows' own bash, `bin\bash.exe` two folders above a `git.exe` on PATH. A Git Bash window
+ * puts Git's own programs first on PATH, a `git.exe` a folder deeper with no bash beside it, so each
+ * `git.exe` is tried in turn.
+ */
+function gitBash(env: NodeJS.ProcessEnv = process.env): string {
+  const gits = execFileSync("where.exe", ["git.exe"], { encoding: "utf8", env })
+    .split(/\r?\n/)
+    .filter(Boolean);
+  const bash = gits
+    .map((git) => join(dirname(dirname(git)), "bin", "bash.exe"))
+    .find((path) => existsSync(path));
+  if (bash === undefined) throw new Error(`No Git Bash two folders above ${gits.join(", ")}`);
+  return bash;
 }
 
 /** Each path's SHA-256 as each program reads the whole file at it: Node, Git Bash, PowerShell. */
@@ -121,6 +131,18 @@ describe.runIf(process.platform === "win32")(
 
       const hashes = files.map((file) => sha256(file.bytes));
       expect(readBy(named)).toEqual({ node: hashes, bash: hashes, powershell: hashes });
+      // With Git's own programs first on PATH, as in a Git Bash window, the same bash is found.
+      const own = join(
+        dirname(dirname(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim())),
+        "bin",
+      );
+      expect([existsSync(join(own, "git.exe")), existsSync(join(own, "bash.exe"))]).toEqual([
+        true,
+        false,
+      ]);
+      const key = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+      const inGitBash = { ...process.env, [key]: `${own};${process.env[key] ?? ""}` };
+      expect(gitBash(inGitBash)).toBe(gitBash());
       // Claude Code's asking mode reads each without asking: a plain file below the task's folder.
       for (const file of files) expect(isFileInside(folder, file.path)).toBe(true);
     }, 60_000);
