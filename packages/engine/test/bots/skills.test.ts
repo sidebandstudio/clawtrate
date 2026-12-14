@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { type AgentAdapter, ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -34,6 +34,7 @@ import {
   writeBot,
   writeBotFile,
   type SkillCalls,
+  type ToolGrants,
 } from "../../src/index.ts";
 import {
   type Lacking,
@@ -942,9 +943,9 @@ const STEP_WAIT = { timeout: 30_000 };
 
 /**
  * A record, a turn runner whose scripted agent holds each turn, and the bot `bot-1`'s folder. Its
- * skill steps are the engine's, or `link`.
+ * skill steps are the engine's, or `link`; its tool grants are `tools`, when given.
  */
-function runnerWith(skills: string[], link?: LinkStep) {
+function runnerWith(skills: string[], link?: LinkStep, tools?: ToolGrants) {
   const parent = tempDir("bot-skills-runner-");
   const root = join(parent, "bots");
   mkdirSync(root);
@@ -960,13 +961,21 @@ function runnerWith(skills: string[], link?: LinkStep) {
     turns: Array.from({ length: 4 }, () => HOLD),
     clock: { sleep: () => new Promise<void>((resolve) => held.push(resolve)) },
   });
+  // Each session the runner asked to open, by the folder it runs in.
+  const opened: string[] = [];
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    openSession: (input) => (opened.push(input.cwd), agent.openSession(input)),
+  };
   const runner = createTurnRunner({
     record,
-    agents: new Map([["codex", agent]]),
+    agents: new Map([["codex", adapter]]),
     resolveBot: async () => ({ folder, agent: "codex", instructions: "" }),
     live: new Live(),
     clock,
     skills: { link: link ?? ((botId, signal) => linkBotSkills(root, botId, {}, signal)) },
+    ...(tools === undefined ? {} : { tools }),
   });
   onTestFinished(() => runner.close());
   const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
@@ -993,7 +1002,20 @@ function runnerWith(skills: string[], link?: LinkStep) {
     sent += 1;
     sendMessage(record, taskId, `m-${sent}`, 2000 + sent);
   };
-  return { folder, turn, lines, clock, held, finished, send, runner };
+  return {
+    folder,
+    turn,
+    lines,
+    clock,
+    held,
+    finished,
+    send,
+    runner,
+    record,
+    taskId,
+    worker,
+    opened,
+  };
 }
 
 describe("the turn runner and a bot's skills", () => {
@@ -1153,6 +1175,40 @@ describe("the turn runner and a bot's skills", () => {
     expect(held).toHaveLength(0);
     expect(lines()).toEqual([]);
   });
+
+  for (const action of ["stopped", "deleted"] as const) {
+    it(`grants no tools and opens no session for a turn ${action === "stopped" ? "stopped" : "whose task is deleted"} while its step waits`, async () => {
+      const ends: (() => void)[] = [];
+      const link: LinkStep = () => new Promise((resolve) => ends.push(() => resolve([])));
+      const granted: string[] = [];
+      const tools: ToolGrants = {
+        grant: (_botId, taskId) => {
+          granted.push(taskId);
+          const toolServer = { url: "http://127.0.0.1:9/mcp", bearerToken: "t".repeat(32) };
+          return { toolServer, revoke: () => {} };
+        },
+        answer: () => false,
+      };
+      const { record, taskId, send, opened, worker, held } = runnerWith(["alpha"], link, tools);
+      send();
+      await vi.waitFor(() => expect(ends).toHaveLength(1));
+      const turn = record.snapshot(taskId).turns[0];
+      expect(turn?.status).toBe("running");
+      if (action === "stopped") {
+        record.commit({ id: "stop-1", kind: "turn.stop", payload: { turnId: turn?.id }, at: 3000 });
+      } else {
+        record.commit({ id: "delete-1", kind: "task.delete", payload: { taskId }, at: 3000 });
+      }
+      // The step ends after the Stop or the delete: its turn goes no further.
+      ends[0]?.();
+      await worker.drain();
+      expect(granted).toEqual([]);
+      expect(opened).toEqual([]);
+      expect(held).toHaveLength(0);
+      if (action === "stopped") expect(record.snapshot(taskId).turns[0]?.status).toBe("stopped");
+      else expect(record.snapshot(taskId).task).toBeUndefined();
+    });
+  }
 
   it("says at most five things a turn, cleaned, then how many more, and names those later", async () => {
     const { folder, turn, lines, clock } = runnerWith([]);

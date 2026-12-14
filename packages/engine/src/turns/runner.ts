@@ -938,7 +938,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     choice: TurnChoice,
     turn: Running,
     reopened = false,
-  ): Promise<Held> => {
+  ): Promise<Held | undefined> => {
     // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
     const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
     const key = JSON.stringify(setup);
@@ -955,6 +955,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // own, so it comes before the reads below.
     await linkFor(turn, task.botId);
     if (closing) throw new EngineClosingError();
+    // Stopped, or its task deleted, while it waited: no tools are granted and no session opens. A
+    // Stop counts once the record holds it, before its effect reaches this turn.
+    const stopped = record.view((state) => state.turn(turn.id)?.stopRequested === true);
+    if (turn.stopRequested || stopped || turn.ended || deleted(task.id)) return undefined;
     // Read again after that wait, together and with nothing between them and the open: the folder
     // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
     // What was read before the wait may be of a folder replaced and confirmed meanwhile.
@@ -1124,7 +1128,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     watchLimits();
     try {
       checkHome(turn, bot);
-      const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice, turn));
+      const opened = await sessionFor(task, messages, bot, adapter, choice, turn);
+      // None opened: the turn was stopped, or its task deleted, which ended it, before the open.
+      if (opened === undefined) return finish(turn, "stopped");
+      const held = (turn.session = opened);
       if (turn.stopRequested) return finish(turn, "stopped");
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the
