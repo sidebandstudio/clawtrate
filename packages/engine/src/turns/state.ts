@@ -309,18 +309,34 @@ const value = (event: StoredEvent, key: string): string => {
 
 const orNullValue = (event: StoredEvent, key: string): unknown => event.payload[key] ?? null;
 
-/** A turn for the message, waiting in its task's lane, bound to the machine its bot works on now. */
+/**
+ * A turn for the message, waiting in its task's lane. Sent for a machine bots work on, it is bound
+ * to that machine and to the subscription its bot runs on now.
+ */
 export function queueTurn(
   db: DatabaseSync,
   event: StoredEvent,
   turnId: string,
   messageId: string,
 ): void {
+  const bot = db
+    .prepare(
+      `SELECT bots.works_on, bots.subscription FROM tasks JOIN bots ON bots.id = tasks.bot_id
+       WHERE tasks.id = ?`,
+    )
+    .get(event.taskId);
+  const worksOn = bot?.works_on ?? null;
   db.prepare(
-    `INSERT INTO turns (id, task_id, message_id, status, created_at, works_on)
-     VALUES (?, ?, ?, 'queued', ?,
-       (SELECT bots.works_on FROM tasks JOIN bots ON bots.id = tasks.bot_id WHERE tasks.id = ?))`,
-  ).run(turnId, event.taskId, messageId, event.occurredAt, event.taskId);
+    `INSERT INTO turns (id, task_id, message_id, status, created_at, works_on, subscription_id)
+     VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
+  ).run(
+    turnId,
+    event.taskId,
+    messageId,
+    event.occurredAt,
+    worksOn,
+    worksOn === null ? null : (bot?.subscription ?? null),
+  );
   // A message that could not steer the turn it was sent to gets a turn of its own.
   db.prepare(
     `UPDATE messages SET status = 'sent', turn_id = NULL, calls_before = NULL

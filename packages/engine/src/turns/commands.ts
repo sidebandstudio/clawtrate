@@ -714,8 +714,12 @@ const PERSON: Record<string, Decider> = {
     if (unrunnable !== undefined) return { refused: unrunnable };
     const { taskId } = turn;
     const running = state.runningTurn(taskId);
-    // Never into a turn on another computer than the one it was sent for.
-    if (running !== undefined && running.worksOn !== turn.worksOn) {
+    // Never into a turn on another computer, or on another subscription there, than it was sent for.
+    const elsewhere =
+      running !== undefined &&
+      (running.worksOn !== turn.worksOn ||
+        (turn.worksOn !== undefined && running.subscriptionId !== turn.subscriptionId));
+    if (elsewhere) {
       return { refused: "This message waits for the machine it was sent for." };
     }
     if (running !== undefined) {
