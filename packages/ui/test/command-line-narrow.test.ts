@@ -9,11 +9,16 @@ import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { ActionEnvContext, ActionGroup, type ActionEnv } from "../src/actions/ActionCards.tsx";
 
-type Node = { type: unknown; props: Record<string, unknown>; children: (Node | string)[] };
+type Node = {
+  type: unknown;
+  props: Record<string, unknown>;
+  children: (Node | string)[];
+  findAll(test: (node: Node) => boolean): Node[];
+};
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): { root: { findAll(test: (node: Node) => boolean): Node[] } };
+  create(element: unknown): { root: Node };
   act(work: () => void): void;
 };
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,8 +68,7 @@ const drawn = (c: ActionCall) => {
   });
   return drawing.root;
 };
-const classed = (node: Node, name: string) =>
-  node.findAll((each) => each.props.className === name);
+const classed = (node: Node, name: string) => node.findAll((each) => each.props.className === name);
 
 /** The CSS block of one selector inside the narrow container query. */
 const rule = (selector: string) => {
