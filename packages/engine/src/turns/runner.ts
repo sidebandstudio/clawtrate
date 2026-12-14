@@ -411,6 +411,10 @@ interface Held {
   history?: string | undefined;
   /** It was opened with the conversation so far to hand over. */
   readonly carries: boolean;
+  /** Its conversation has not been handed the conversation so far: it is new, or was owed it. */
+  owes: boolean;
+  /** It goes on with a conversation that began new and was never handed it: it is given as a note. */
+  readonly resumedOwing: boolean;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
   /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
@@ -505,6 +509,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
+  /**
+   * Tasks whose agent conversation began new and closed before an ordinary turn was handed the
+   * conversation so far (its first turns ran a command, or never reached the program): the session
+   * that goes on with it hands it over.
+   */
+  const owed = new Set<string>();
   /** The zone a handoff's times are told in, the situation's: checked once. */
   const timeZone = usableTimeZone(
     clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -598,6 +608,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
+    if (held.owes && held.history !== undefined && !deleted(taskId)) owed.add(taskId);
     held.closeIdle?.();
     held.revoke?.();
     const ended = held.session.close().catch(() => {});
@@ -779,7 +790,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     // Claude Code says it with no id, the new conversation's id following.
-    if (event.conversationGone === true) held.gone = true;
+    if (event.conversationGone === true) {
+      held.gone = true;
+      held.owes = true;
+    }
     const id = event.agentSessionId;
     if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
@@ -1019,6 +1033,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         const sessionId = moved ? null : saved.id;
         const botId = task.botId;
+        const owing = resume !== null && owed.has(task.id);
         const kept: Held = {
           session,
           home: openedIn,
@@ -1033,6 +1048,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           gone: false,
           history,
           carries: history !== undefined,
+          owes: resume === null || owing,
+          resumedOwing: owing,
           sessionId,
           choice,
           unnamed: randomUUID(),
@@ -1193,6 +1210,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
       mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", { turnId: turn.id, told });
       const links = turnLinks(message.links);
+      // A command's turn gives the program its words first, so the next ordinary turn hands it
+      // over. A conversation that goes on is given it only as a note: its agent gives it no history.
+      const history = command ? undefined : held.history;
+      const owing = history !== undefined && held.resumedOwing;
+      const context = [owing ? history : undefined, note?.context].filter((part) => part);
       await held.session.startTurn({
         turnId: turn.id,
         text: ownCheckIn
@@ -1202,14 +1224,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : body,
         files: given(turn, message),
         ...(links.length > 0 && { links }),
-        ...(note === undefined ? {} : { context: note.context }),
-        // A command's turn gives the program its words first, so the next turn hands it over.
-        ...(held.history !== undefined && !command && { history: held.history }),
+        ...(context.length === 0 ? {} : { context: context.join("\n\n") }),
+        ...(history !== undefined && !owing && { history }),
         ...(command && { command }),
         choice,
       });
       held.choice = choice;
-      if (!command) held.history = undefined;
+      // Handed over once the program has the turn: one its agent ended unanswered as it started
+      // (a model refused before the prompt was sent) leaves it for the next.
+      if (history !== undefined && !(turn.ended && !turn.answered)) {
+        held.history = undefined;
+        held.owes = false;
+        owed.delete(turn.taskId);
+      }
     } catch (error) {
       if (!(error instanceof EngineClosingError)) return failed(turn, error);
       finish(turn, "stopped");
