@@ -21,7 +21,16 @@ import type {
   TaskLine,
   TaskLink,
 } from "./types.ts";
-import type { MessageReply } from "./wire/frames.ts";
+import type { AnsweredRequest, MessageReply } from "./wire/frames.ts";
+
+/** The question a `message.sent` event's message answers, as kept: its turn and its id, or null. */
+function answersOf(given: unknown): string | null {
+  if (typeof given !== "object" || given === null) return null;
+  const { turnId, requestId } = given as Record<string, unknown>;
+  return typeof turnId === "string" && typeof requestId === "string"
+    ? JSON.stringify({ turnId, requestId } satisfies AnsweredRequest)
+    : null;
+}
 
 type Row = Record<string, unknown>;
 
@@ -101,6 +110,9 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   ...(row.reply_json == null
     ? {}
     : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+  ...(row.answers_json == null
+    ? {}
+    : { answers: JSON.parse(String(row.answers_json)) as AnsweredRequest }),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
   ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
@@ -284,8 +296,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before, from_task)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task, answers_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -307,6 +319,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.replyTo == null ? null : JSON.stringify(event.payload.replyTo),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
       typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
+      answersOf(event.payload.answers),
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

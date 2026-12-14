@@ -1,12 +1,7 @@
-/* Short messages keep their bubble. A longer answer gets the measure of the
-   conversation, with room for a table, a visual and the document it explains. */
-.msg[data-role="assistant"]
-  .bubble:has(
-    .md[data-reply="long"],
-    .md[data-reply] > :is(h1, h2, h3, h4, h5, h6, ul, ol, blockquote, .table-wrap, .reply-code, hr),
-    .md[data-reply] > p + p,
-    .reply-path
-  ) {
+/* Every message of the bot's is drawn one way, short or long: its words on the
+   conversation's measure, with room for a table, a visual and the document it
+   explains, and no bubble. Only the dots a reply is written behind keep one. */
+.msg[data-role="assistant"] .bubble:not(.reply-writing) {
   min-width: 0;
   width: 100%;
   max-width: 100%;

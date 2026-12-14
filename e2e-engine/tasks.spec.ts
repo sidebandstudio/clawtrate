@@ -87,7 +87,12 @@ test("F-112: a question card answered from the screen, and the turn goes on", as
   await expect(question).toHaveAttribute("data-state", "pending");
   await expect(question.locator(".request-title")).toHaveText("Which bed should I water?");
   await question.getByRole("radio", { name: "North bed" }).click();
-  await expect(question).toHaveAttribute("data-state", "answered");
+  // The card leaves; the answer is the person's own message, under the question.
+  await expect(question).toHaveCount(0);
+  const answer = transcript(page)
+    .locator('[data-testid="transcript-turn"][data-role="user"]')
+    .filter({ has: page.getByText("North bed", { exact: true }) });
+  await expect(answer.getByTestId("question-quote")).toHaveText("Which bed should I water?");
   await expect(page.getByRole("status").filter({ hasText: "Basil finished" })).toBeVisible();
   await expect(
     transcript(page).getByText("Watered the bed you chose.", { exact: true }),

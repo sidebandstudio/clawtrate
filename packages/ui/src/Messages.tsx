@@ -50,6 +50,7 @@ import {
   reactionName,
   reactionRefused,
   reactionSaid,
+  questionQuoteWords,
   replyQuoteWords,
   userCut,
   type CutRef,
@@ -835,6 +836,31 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
     >
       <ReplyIcon />
       <span>{words}</span>
+    </button>
+  );
+}
+
+/**
+ * Above the person's answer to a bot's question: the question, as one muted line in a reply's
+ * place, cut with an ellipsis. Pressed, it shows the whole question; pressed again, one line.
+ */
+export function QuestionQuote({ item }: { item: TranscriptItem }) {
+  const [open, setOpen] = useState(false);
+  if (!item.answers) return null;
+  const { question } = item.answers;
+  return (
+    <button
+      type="button"
+      className="reply-quote"
+      data-side="user"
+      data-testid="question-quote"
+      data-open={open || undefined}
+      aria-expanded={open}
+      aria-label={questionQuoteWords(question)}
+      onClick={() => setOpen((was) => !was)}
+    >
+      <ReplyIcon />
+      <span>{question}</span>
     </button>
   );
 }

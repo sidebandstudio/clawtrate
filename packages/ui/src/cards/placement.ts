@@ -8,7 +8,9 @@
 // questions in the order they were asked. A run whose start the transcript
 // does not show yet, and a card whose run is not known, go at the end, before
 // the streaming reply. An inter-session message that started a run here is
-// drawn as a "Message from <bot>" card in its own place.
+// drawn as a "Message from <bot>" card in its own place. On the engine
+// (`inTime`), a card goes where it arrived among its run's rows instead, and
+// one still waiting for the person at the end.
 
 import {
   type BotMessageCard,
@@ -62,11 +64,18 @@ export function codingCalls(selected: SelectedCards): McpCallCard[] {
   return selected.mcpCalls.filter((card) => card.codingAgent);
 }
 
+/**
+ * `inTime` (the desktop's conversation on the engine): a card still waiting for the person goes at the end, as it
+ * did, until it is answered; any other goes where it arrived, after the last of its run's rows
+ * stamped at or before it, never grouped under the message that started its run. Without it, a
+ * run's cards follow that message, in order.
+ */
 export function placeCards(
   input: PlacementInput,
   selected: SelectedCards,
   startedTasks: StartedTaskCard[] = [],
   lateQuestions: LateQuestion[] = [],
+  { inTime = false }: { inTime?: boolean } = {},
 ): CardPlacement {
   const items = new Set(input.items.map((item) => item.id));
   const afterItem = new Map<string, CardRef[]>();
@@ -142,12 +151,43 @@ export function placeCards(
   arrivals.sort((a, b) => byTime(a.at, b.at) || a.kind - b.kind || a.order - b.order);
   for (const arrival of arrivals) add(arrival.runId, arrival.ref);
 
+  const after = (itemId: string, ref: CardRef) =>
+    afterItem.set(itemId, [...(afterItem.get(itemId) ?? []), ref]);
+  const arrived = new Map(arrivals.map((arrival) => [refKey(arrival.ref), arrival.at]));
+  // The cards that wait for the person: an open approval or question.
+  const waiting = new Set([
+    ...input.approvals.flatMap((card) =>
+      card.status === "pending" ? [refKey({ kind: "approval", id: card.id })] : [],
+    ),
+    ...input.questions.flatMap((card) =>
+      card.status === "pending" ? [refKey({ kind: "question", id: card.id })] : [],
+    ),
+  ]);
+  const starts = new Set(input.runs.map((run) => run.anchorItemId));
   for (const run of input.runs) {
     const refs = byRun.get(run.id);
     if (!refs) continue;
-    if (run.anchorItemId && items.has(run.anchorItemId)) {
-      afterItem.set(run.anchorItemId, [...(afterItem.get(run.anchorItemId) ?? []), ...refs]);
-    } else trailing.push(...refs);
+    if (!run.anchorItemId || !items.has(run.anchorItemId)) {
+      trailing.push(...refs);
+      continue;
+    }
+    if (!inTime) {
+      for (const ref of refs) after(run.anchorItemId, ref);
+      continue;
+    }
+    // The run's rows: from its message to the next message that starts a run.
+    const from = input.items.findIndex((item) => item.id === run.anchorItemId);
+    const next = input.items.findIndex((item, at) => at > from && starts.has(item.id));
+    const rows = input.items.slice(from, next === -1 ? undefined : next);
+    for (const ref of refs) {
+      if (waiting.has(refKey(ref))) {
+        trailing.push(ref);
+        continue;
+      }
+      const at = arrived.get(refKey(ref)) ?? Number.POSITIVE_INFINITY;
+      const row = rows.findLast((item) => item.timestamp !== null && item.timestamp <= at);
+      after(row?.id ?? run.anchorItemId, ref);
+    }
   }
 
   const incoming = new Map<string, InterSessionMessage>();
@@ -157,6 +197,9 @@ export function placeCards(
   }
   return { byRun, afterItem, trailing, incoming };
 }
+
+/** A card's key: its kind and its id, as each card is placed once by. */
+export const refKey = (ref: CardRef) => `${ref.kind}:${ref.id}`;
 
 /** The transcript item an inter-session message is: the engine gives both the history row's id. */
 function itemOf(message: InterSessionMessage, items: TranscriptItem[]): string | null {

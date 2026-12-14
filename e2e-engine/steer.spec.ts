@@ -110,8 +110,10 @@ test("F-096 F-468: a steer sent while the turn waits on an approval is given to 
 
   const text = "Only the north bed.";
   await steer(page, text);
-  // Given to the running turn: captioned Steer in the conversation, nothing on the shelf.
-  await expect(caption(page, text)).toHaveText("Steer");
+  // Given to the running turn: the person's message in the conversation, with no caption, and
+  // nothing on the shelf.
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect(shelf(page)).toHaveCount(0);
   // The agent has it while the approval still waits: the steer answered nothing.
   await engine.steered(text);
@@ -124,7 +126,8 @@ test("F-096 F-468: a steer sent while the turn waits on an approval is given to 
   await expect(said(page, STEER_ME)).toHaveCount(1);
   await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
   await expect(page.getByRole("status").filter({ hasText: "Tarragon finished" })).toBeVisible();
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   // It ran no turn of its own.
   await expect(said(page, HELLO)).toHaveCount(0);
   expect(engine.turns).toEqual(["Open the gate, then steer me"]);
@@ -158,7 +161,7 @@ test("F-096 F-468: a steer sent while the turn waits on an approval is given to 
   ).toEqual([turnId]);
 });
 
-test("F-096: a message steered into a working turn is captioned Steer, and still is after a reload", async ({
+test("F-096: a message steered into a working turn is the person's message, with no caption, and still is after a reload", async ({
   page,
 }) => {
   await newBot(page, "Chamomile");
@@ -168,17 +171,20 @@ test("F-096: a message steered into a working turn is captioned Steer, and still
 
   const text = "Include the videos.";
   await steer(page, text);
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
   await expect(page.getByRole("status").filter({ hasText: "Chamomile finished" })).toBeVisible();
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   // The first message, which started the turn, is not a steer.
   await expect(caption(page, "Steer me")).toHaveCount(0);
 
   await page.reload();
   await botRow(page, "Chamomile").click();
   await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect(caption(page, "Steer me")).toHaveCount(0);
 
   // By the engine's record: the message is a steer of the turn "Steer me" started, given to the
@@ -211,7 +217,8 @@ test("F-088: with a steer before the bot's first words, each action is drawn onc
   await expect(page.getByRole("button", { name: "Stop Yarrow" })).toBeVisible();
   const text = "Start with the oldest.";
   await steer(page, text);
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Yarrow finished" })).toBeVisible();
   /** The bot's bubbles and the action cards, in the order the conversation draws them. */
   const parts = () =>
@@ -234,7 +241,8 @@ test("F-088: with a steer before the bot's first words, each action is drawn onc
   await expect.poll(parts).toEqual(ended);
   await page.reload();
   await botRow(page, "Yarrow").click();
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await expect.poll(parts).toEqual(ended);
 });
 
@@ -251,7 +259,8 @@ test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a s
 
   const text = "Only the notes folder.";
   await steer(page, text);
-  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
   await stop.click();
   // The engine has the Stop before the agent's program is up: the turn's state on screen is the
   // engine's own, stopping once its record holds the stop.

@@ -22,7 +22,7 @@ const QUESTION_STATUS: Record<string, QuestionStatus> = {
 };
 
 /** The option chosen, or the text typed, as the engine stored it. */
-function answerWords(request: AgentRequest): string | null {
+export function answerWords(request: AgentRequest): string | null {
   const answer = request.answer as { optionId?: unknown; text?: unknown } | null;
   if (typeof answer?.text === "string") return answer.text;
   const chosen = request.options.find((option) => option.id === answer?.optionId);

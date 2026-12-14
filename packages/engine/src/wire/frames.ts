@@ -96,6 +96,13 @@ export interface Message {
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
   /**
+   * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
+   * id. An answer while its turn runs is kept in the turn, `sent`, at the time it was given, and
+   * the agent takes it as the answer; one after its turn ended starts a turn of its own. Absent on
+   * every other message, and on an answer from before the engine kept it (schema 47).
+   */
+  answers?: AnsweredRequest;
+  /**
    * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
    * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
    * wrote by itself and one a bot's agent sent with `message_bot`.
@@ -119,6 +126,12 @@ export interface MessageReply {
   text: string;
   /** The name of the bot that wrote it; null for the person's own and a routine's. */
   from: string | null;
+}
+
+/** The question a person's answer answers: a request, by its turn and its id. */
+export interface AnsweredRequest {
+  turnId: string;
+  requestId: string;
 }
 
 /** How much of the message it answers a reply keeps. */

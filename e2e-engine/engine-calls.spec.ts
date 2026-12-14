@@ -18,6 +18,7 @@ import {
 import { seedBot, seedTask } from "./seed.ts";
 import { openViewer, sendFrom } from "./viewer.ts";
 import { settingsPage } from "./settings-page.ts";
+import { answeredAs } from "./answers.ts";
 
 let own: GapsEngine;
 test.beforeAll(async () => {
@@ -266,16 +267,19 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   const late = own.turns.at(-1)!.text;
   expect(late).toMatch(answered);
   const choice = answered.exec(late)![1]!;
-  // Both windows see it settled, with the one answer, and the bot's reply to it once.
+  // Both windows see it settled: the card gone, the one answer the person's own message in their
+  // words under its question, and the bot's reply to it once.
   for (const on of [page, other]) {
-    await expect(on.getByTestId("question-card")).toHaveAttribute("data-state", "answered");
+    await answeredAs(on, NEEDED.question, choice);
     await expect(said(on, planning(choice))).toHaveCount(1);
-    await expect(userRows(on).filter({ hasText: "Answer to" })).toHaveCount(1);
+    await expect(userRows(on).filter({ hasText: "Answer to" })).toHaveCount(0);
   }
   const record = await recorded(key, (state) => state.transcripts[key]!);
   expect(
-    record.items.filter((item) => item.role === "user" && answered.test(textOf(item))),
-  ).toHaveLength(1);
+    record.items
+      .filter((item) => item.role === "user" && item.answers !== undefined)
+      .map((item) => [item.answers!.question, textOf(item)]),
+  ).toEqual([[NEEDED.question, choice]]);
   expect(own.turns.slice(turns).map((turn) => turn.text)).toEqual([late]);
   await expect(taskRow(page, "Greenshank", "Needs me")).not.toHaveAccessibleName(/, needs you$/);
   await expect.poll(() => status(key)).toBe("done");
@@ -298,7 +302,9 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   await expect(again).toHaveAccessibleName(/, needs you$/);
   const before = own.turns.length;
   await card.getByRole("button", { name: "Dismiss Greenshank's question" }).click();
-  await expect(card).toHaveAttribute("data-state", "dismissed");
+  // Dismissed, it leaves nothing.
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId("question-quote")).toHaveCount(0);
   await expect(again).not.toHaveAccessibleName(/, needs you$/);
   await expect.poll(() => status(againKey)).toBe("done");
   expect(own.turns.length).toBe(before);

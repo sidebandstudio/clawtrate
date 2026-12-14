@@ -7,6 +7,7 @@
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { answeredAs } from "./answers.ts";
 import { CODER_LINK } from "./gaps-engine.ts";
 import { startCrashingEngine, startHeldEngine, STREAMED, type HeldEngine } from "./held-engine.ts";
 import { RETRY_FIRST_MS } from "../packages/engine-client/src/index.ts";
@@ -185,7 +186,7 @@ test.describe("on a read-only device", () => {
     }
   });
 
-  test("F-112 F-113: a pending question reads whole, can't be answered, typed into or skipped, sends nothing, and its answer reads live and after a reload", async ({
+  test("F-112 F-113: a pending question reads whole, can't be answered, typed into or skipped, sends nothing, and its answer reads as the person's message, live and after a reload", async ({
     page,
     browser,
   }) => {
@@ -228,15 +229,11 @@ test.describe("on a read-only device", () => {
         .getByTestId("question-card")
         .getByRole("radio", { name: /Ridge trail/ })
         .click();
-      await expect(question).toHaveAttribute("data-state", "answered");
-      await expect(question.locator(".answer")).toHaveText([/Ridge trail/]);
+      await answeredAs(reader, "Which trail should I map?", "Ridge trail");
       await expect(said(reader, "Mapped the trail you chose.")).toHaveCount(1);
       await reader.reload();
       await botRow(reader, "Kittiwake").click();
-      await expect(reader.getByTestId("question-card")).toHaveAttribute("data-state", "answered");
-      await expect(reader.getByTestId("question-card").locator(".answer")).toHaveText([
-        /Ridge trail/,
-      ]);
+      await answeredAs(reader, "Which trail should I map?", "Ridge trail");
       await expect(said(reader, "Mapped the trail you chose.")).toHaveCount(1);
       expect(writes()).toEqual([]);
     } finally {

@@ -13,7 +13,14 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import type { Message } from "../src/wire/frames.ts";
-import { BEFORE_ITEM_TIMES, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_ANSWERS,
+  BEFORE_ITEM_TIMES,
+  createTask,
+  recordPath,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
@@ -491,11 +498,75 @@ describe("turns", () => {
     shown = after.record.snapshot(taskId);
     expect(shown.requests).toMatchObject([{ status: "answered" }]);
     expect(shown.messages.slice(-2)).toMatchObject([
-      { role: "person", text: 'Answer to "Which one?": Yes' },
+      { role: "person", text: 'Answer to "Which one?": Yes', answers: { turnId, requestId: "q1" } },
       { role: "bot", text: "Thanks" },
     ]);
     expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
     expect(agent.opened.map((input) => input.resumeSessionId)).toEqual(["conversation-1"]);
+  });
+
+  it("keeps a question's answer as the person's message in its turn, at the time and after the calls it came after", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "search", title: "Look around" },
+          { type: "ask", id: "q1", kind: "question", prompt: "Which one?", options: YES_NO },
+          { type: "say", pieces: ["Thanks"] },
+        ],
+      ],
+    });
+    const { record, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+    answer(record, turnId, "q1", "no");
+    await worker.drain();
+    const shown = record.snapshot(taskId);
+    expect(shown.requests).toMatchObject([{ status: "answered", answer: { optionId: "no" } }]);
+    // One turn: the answer went to the agent, not into a turn of its own.
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["finished"]);
+    expect(shown.messages.map(({ role, text, status, turnId: turn }) => [role, text, status, turn])).toEqual([
+      ["person", "Hello", "sent", null],
+      ["person", "No", "sent", turnId],
+      ["bot", "Thanks", "whole", turnId],
+    ]);
+    expect(shown.messages[1]).toMatchObject({
+      answers: { turnId, requestId: "q1" },
+      callsBefore: 1,
+      createdAt: 5000,
+    });
+    expect(shown.messages[0]?.answers).toBeUndefined();
+    expect(shown.messages[2]?.answers).toBeUndefined();
+  });
+
+  it("keeps no message for a skipped question or an approval's answer", async () => {
+    const asks = (kind: "approval" | "question") =>
+      new ScriptedAgent({
+        turns: [
+          [
+            { type: "ask", id: "r1", kind, prompt: "Go?", options: YES_NO },
+            { type: "say", pieces: ["Done"] },
+          ],
+        ],
+      });
+    for (const [kind, act] of [
+      ["question", "skip"],
+      ["approval", "answer"],
+    ] as const) {
+      const { record, worker } = engine(asks(kind));
+      const taskId = taskIdOf(createTask(record));
+      const waiting = asked(record, taskId);
+      const turnId = turnOf(send(record, taskId));
+      await waiting;
+      if (act === "skip") command(record, "request.skip", { turnId, requestId: "r1" });
+      else answer(record, turnId, "r1");
+      await worker.drain();
+      expect(record.snapshot(taskId).messages.map((message) => message.role)).toEqual([
+        "person",
+        "bot",
+      ]);
+    }
   });
 
   it("sends a streaming reply to the task's sockets and refuses the runner's own commands", async () => {
@@ -711,6 +782,24 @@ describe("turns", () => {
     expect(shown.turns).toMatchObject([{ status: "finished" }]);
     expect(shown.messages.map((message) => message.text)).toEqual(["Hello", "One"]);
     expect(shown.task?.status).toBe("done");
+  });
+});
+
+describe("migration 47", () => {
+  it("gives no message from before a question it answers", () => {
+    const path = recordPath();
+    const before = testRecord(path);
+    const taskId = taskIdOf(createTask(before));
+    send(before, taskId);
+    before.close();
+    const db = new DatabaseSync(path);
+    db.exec(`${BEFORE_ANSWERS} UPDATE meta SET value = '46' WHERE key = 'schema_version';`);
+    db.close();
+    const record = testRecord(path);
+    onTestFinished(() => record.close());
+    const [message] = record.snapshot(taskId).messages;
+    expect(message).toMatchObject({ role: "person", text: "Hello" });
+    expect(message).not.toHaveProperty("answers");
   });
 });
 

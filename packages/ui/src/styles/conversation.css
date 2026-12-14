@@ -1609,6 +1609,16 @@ button.reaction {
   white-space: nowrap;
 }
 
+/* The question above an answer, pressed open: all of it. */
+.reply-quote[data-open] {
+  align-items: flex-start;
+}
+
+.reply-quote[data-open] > span {
+  overflow: visible;
+  white-space: normal;
+}
+
 .reply-quote .icon {
   flex: none;
   width: 14px;

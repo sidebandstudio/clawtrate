@@ -1636,7 +1636,7 @@ test.describe("on an agent that steers", () => {
     await expect.poll(() => shownOrder(page)).toEqual(recorded);
   });
 
-  test("F-096: a steer answered: the reply under it, captioned Steer, and no line", async ({
+  test("F-096: a steer answered: the reply under it, no caption, and no line", async ({
     page,
   }) => {
     await steeringTask(page, "Shoveler", "Steer answered");
@@ -1648,7 +1648,7 @@ test.describe("on an agent that steers", () => {
       .locator('[data-testid="transcript-turn"][data-role="user"]')
       .filter({ hasText: "Only the photos from this year." });
     await expect(steer).toHaveCount(1);
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer");
+    await expect(steer.locator(".msg-caption")).toHaveCount(0);
     const reply = transcript(page)
       .getByTestId("transcript-turn")
       .filter({ hasText: "Steered: Only the photos from this year." });

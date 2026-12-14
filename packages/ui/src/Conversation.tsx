@@ -25,7 +25,6 @@ import {
   echoesError,
   gatewayStamp,
   isActive,
-  isSteerRow,
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
@@ -127,6 +126,7 @@ import {
   itemText,
   MessageProvider,
   MessageUnit,
+  QuestionQuote,
   ReplyQuote,
   ThreadView,
   userCut,
@@ -163,14 +163,11 @@ const draftsPerEngineSince = () => {
 function Turn({
   taskKey,
   item,
-  steered = item.steered === true,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
-  /** The gateway took this message of the person's into a run (`isSteerRow`). */
-  steered?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -190,6 +187,7 @@ function Turn({
       data-testid="transcript-turn"
     >
       <ReplyQuote item={item} />
+      <QuestionQuote item={item} />
       {role === "assistant" ? (
         <>
           <ItemFeed itemId={item.id} />
@@ -239,11 +237,6 @@ function Turn({
             files={item.attachments ?? []}
           />
         </MessageUnit>
-      )}
-      {steered && role === "user" && (
-        <div className="msg-caption">
-          <span>Steer</span>
-        </div>
       )}
       {incomplete && <IncompleteCaption />}
     </div>
@@ -1022,7 +1015,6 @@ function TranscriptView({
           <Turn
             taskKey={task.key}
             item={item}
-            steered={isSteerRow(item, transcript)}
             incomplete={live.incomplete.has(item.id)}
             starter={starter}
           />
