@@ -82,7 +82,7 @@ export function entryAt(path: string): Stats | undefined {
  * As `entryAt`, with exact numbers, for telling one entry from another: as numbers, two inodes
  * past 2^53 may round to the same one.
  */
-function idAt(path: string): BigIntStats | undefined {
+export function idAt(path: string): BigIntStats | undefined {
   try {
     return lstatSync(path, { bigint: true });
   } catch (error) {

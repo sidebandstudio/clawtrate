@@ -15,7 +15,7 @@ export {
   type OfferedCommand,
 } from "./commands.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
-export { isFileInside, pathFacts, type PathFacts, walkedFolder } from "./paths.ts";
+export { isFileInside, pathFacts, type PathFacts, steadyPathFacts, walkedFolder } from "./paths.ts";
 export { OWN_SETTINGS_REFUSAL, OWN_SETTINGS_RULE } from "./settings-files.ts";
 export { engineToolPrompt, OWN_TOOLS, STARTED_TASK_ADDRESS } from "./engine-tools.ts";
 export { ProgramNotFoundError, programOnPath } from "./find.ts";

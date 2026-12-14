@@ -126,12 +126,40 @@ function walkTo(
  * Throws when a part cannot be looked at for any reason but being absent.
  */
 export function pathFacts(folder: string, parts: readonly string[], seen?: SeenFolder): PathFacts {
-  const entry = walkTo(folder, parts, seen);
+  return factsOf(walkTo(folder, parts, seen));
+}
+
+function factsOf(entry: ReturnType<typeof walkTo>): PathFacts {
   if (entry === "linked") return { size: null, linked: true };
   if (entry === "unsure") return { size: null, linked: false, unsure: true };
   if (entry === undefined) return NONE;
   // A hard link's size is the other file's, which a read refuses as it refuses the file.
   return { size: entry.isFile() && entry.nlink === 1n ? Number(entry.size) : null, linked: false };
+}
+
+/**
+ * As `pathFacts`, and a plain file's size is told only while the entry at its path, looked at once
+ * more after the folders on the way are, is the very one the walk reached: `unsure` otherwise. A
+ * file reached through a folder put in another's place and back between two looks is then not told,
+ * unless that folder is put in its place again for the last look.
+ */
+export function steadyPathFacts(
+  folder: string,
+  parts: readonly string[],
+  seen?: SeenFolder,
+): PathFacts {
+  const entry = walkTo(folder, parts, seen);
+  const facts = factsOf(entry);
+  if (facts.size === null || typeof entry !== "object") return facts;
+  let again: BigIntStats | undefined;
+  try {
+    again = entryAt(join(folder, ...parts));
+  } catch {
+    // Told as a file that changed.
+  }
+  return again !== undefined && again.dev === entry.dev && again.ino === entry.ino
+    ? facts
+    : { size: null, linked: false, unsure: true };
 }
 
 /**

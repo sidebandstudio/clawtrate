@@ -751,9 +751,10 @@ describe("a task's files", () => {
       ["moved/note.md", false, false, null],
       ["note.md", true, false, null],
     ]);
-    // Each folder on the way is looked at again from the top, and nothing past one that changed.
+    // Each folder on the way is looked at again from the top, and nothing past one that changed. A
+    // file whose size is told is looked at once more after.
     expect(looked).toEqual([
-      at("plain.md"),
+      ...[at("plain.md"), at("plain.md")],
       ...[at("denied"), at("denied", "note.md"), at("denied")],
       ...[at("kept"), at("kept", "deep"), at("kept", "deep", "note.md"), at("kept")],
       ...[at("moved"), at("moved", "note.md"), at("moved")],
@@ -1005,6 +1006,89 @@ describe("a task's files", () => {
     expect(await listed()).toEqual(inside);
   });
 
+  it("gives no outside file's bytes, size or name when a folder on the way is put in another's place and back between two looks", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const at = (...parts: string[]) => join(folder, ...parts);
+    mkdirSync(at("out"));
+    writeFileSync(at("out", "note.md"), NOTES);
+    const secret = "not the bot's, and longer";
+    const away = tempDir("engine-task-files-away-");
+    for (const name of ["note.md", "secret.md"]) writeFileSync(join(away, name), secret);
+    e.plan((cwd) => [[changed("w1", [{ path: join(cwd, "out", "note.md"), kind: "changed" }])]]);
+    await turn(e.peer, taskId, 1);
+    onTestFinished(() => {
+      looking.then.clear();
+      looking.before.clear();
+    });
+    // `out` is put aside for a link to the folder outside just after one look, and put back just
+    // before or after another.
+    const putBack = () => {
+      (WINDOWS ? rmdirSync : unlinkSync)(at("out"));
+      renameSync(at("out-aside"), at("out"));
+    };
+    const swapUntil =
+      (when: Map<string, () => void>, path: string, to = away) =>
+      () => {
+        renameSync(at("out"), at("out-aside"));
+        symlinkSync(to, at("out"), "junction");
+        when.set(path, putBack);
+      };
+    const listed = async () => (await files(e.peer, taskId)).map((file) => [file.path, file.size]);
+    const ours = [["out/note.md", NOTES.length]];
+    expect(await listed()).toEqual(ours);
+    const done = () => expect(looking.then.size + looking.before.size).toBe(0);
+    // The list: just after the walk looks at `out`, until just after it looks past it. The walk's
+    // last look at `out` finds it back, so only the file's own second look tells.
+    looking.then.set(at("out"), swapUntil(looking.then, at("out", "note.md")));
+    expect(await listed()).toEqual([["out/note.md", null]]);
+    done();
+    expect(await listed()).toEqual(ours);
+    // A file's read, by the task and by the bot's folder: just after its file is first looked at,
+    // until just before `out` is looked at again once the file is open.
+    for (const [kind, payload] of [
+      ["task.files.file", { taskId, path: "out/note.md" }],
+      ["bot.workspace.file", { botId, path: "out/note.md" }],
+    ] as const) {
+      afterLooks(at("out", "note.md"), 1, swapUntil(looking.before, at("out")));
+      expect(await read(e.peer, kind, payload)).toEqual({ refused: "The file changed." });
+      done();
+    }
+    // The folder's page: just before its entry is looked at, until just before `out` is looked at
+    // again. The entry looked at once more is another, so the page leaves it out.
+    looking.before.set(at("out", "note.md"), swapUntil(looking.before, at("out")));
+    expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toEqual({
+      entries: [],
+      next: null,
+    });
+    done();
+    // The page again: just after the walk's last look at `out`, until just before `out` is looked at
+    // between the two reads of its names. A name read only outside, in another case than the bot's
+    // own file (which Windows and macOS find by it), is never given.
+    const cased = tempDir("engine-task-files-cased-");
+    writeFileSync(join(cased, "NOTE.MD"), secret);
+    afterLooks(at("out"), 2, swapUntil(looking.before, at("out"), cased));
+    expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toEqual({
+      entries: [],
+      next: null,
+    });
+    done();
+    // A search: just after the walk's last look at `out`, until just before `out` is looked at once
+    // its names are read. A name the bot's folder does not hold is no hit.
+    afterLooks(at("out"), 2, swapUntil(looking.before, at("out")));
+    const searched = await read(e.peer, "bot.workspace.search", { botId, query: ".md" });
+    done();
+    expect((searched.hits as Frame[]).filter((hit) => String(hit.path).startsWith("out/"))).toEqual(
+      [{ path: "out/note.md", name: "note.md" }],
+    );
+    // With `out` in its place, each read is the bot's own again.
+    expect(await readAll(e.peer, taskId, "out/note.md", 1024)).toMatchObject({ bytes: NOTES });
+    expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toMatchObject({
+      entries: [{ path: "out/note.md", size: NOTES.length }],
+    });
+  });
+
   it("names a path in the bot's folder outside once another takes the folder's place after the namer saw it, and looks no further past it", () => {
     const { folder, at, swap, putBack } = swappable();
     onTestFinished(() => {
@@ -1120,9 +1204,17 @@ describe("a task's files", () => {
       looking.ino.set(at("out"), first);
       afterLooks(at("out"), 1, () => looking.ino.set(at("out"), second));
     };
+    // The page above it leaves `out` out, as an entry that is another when it is looked at again.
+    const top = ours[2] as Frame;
+    const pageAbove = {
+      ...top,
+      entries: (top.entries as Frame[]).filter((entry) => entry.path !== "out"),
+    };
+    expect(pageAbove.entries).toHaveLength((top.entries as Frame[]).length - 1);
+    const outSwapped = [ours[0], ours[1], pageAbove, changedFolder, changedFolder, changedFolder];
     for (const [index, [kind, payload]] of asked.entries()) {
       swapOut();
-      expect(await read(e.peer, kind, payload)).toEqual(index < 3 ? ours[index] : changedFolder);
+      expect(await read(e.peer, kind, payload)).toEqual(outSwapped[index]);
       looking.then.clear();
       looking.ino.clear();
     }
@@ -2868,6 +2960,9 @@ describe("a search of a bot's folder by file name", () => {
     }
     symlinkSync(away, join(folder, "linked"));
     symlinkSync(join(folder, "Notes.md"), join(folder, "notes-link"));
+    // A file with a name elsewhere too, which the folder's list gives as another kind and no read
+    // opens, is no hit.
+    linkSync(join(away, "notes.txt"), join(folder, "notes-hard.txt"));
     const found = await read(e.peer, "bot.workspace.search", { botId, query: "NoTe" });
     expect(found).toEqual({
       hits: [
@@ -3894,10 +3989,13 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     for (const path of ["junction", "out/deeper"]) {
       expect(await read(e.peer, "bot.workspace", { botId, path })).toEqual(notFolder);
     }
-    expect(await read(e.peer, "bot.workspace.search", { botId, query: "secret" })).toEqual({
-      hits: [],
-      complete: true,
-    });
+    // A search offers neither what a link leads to nor the hard link that no read opens.
+    for (const query of ["secret", "hard"]) {
+      expect(await read(e.peer, "bot.workspace.search", { botId, query })).toEqual({
+        hits: [],
+        complete: true,
+      });
+    }
   });
 
   it("never opens a device name or a spelling Windows reads as another name", async () => {

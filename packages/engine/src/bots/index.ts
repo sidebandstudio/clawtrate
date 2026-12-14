@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { opendir } from "node:fs/promises";
 import { join } from "node:path";
-import { pathFacts, type PathFacts } from "@clawtrate/agents";
+import { steadyPathFacts, type PathFacts } from "@clawtrate/agents";
 import {
   AGENTS,
   BOT_FOLDER,
@@ -47,6 +47,7 @@ import {
   entryAt,
   flushFolder,
   hashText,
+  idAt,
   isDeviceName,
   confirmFolders,
   PLAIN_NAME,
@@ -1041,7 +1042,8 @@ export type { PathFacts };
 /**
  * What is at each path in the bot's folder, each part looked at in turn and no link followed, and
  * only while the folder is the real one first seen, before and after each walk: `unsure` once it is
- * not; nothing for a path that is not one inside the folder, or a bot that is not there.
+ * not; nothing for a path that is not one inside the folder, or a bot that is not there. A file's
+ * size is told only while it is the very entry the walk reached once the walk ends.
  */
 export function botPathFacts(root: string, id: string, paths: readonly string[]): PathFacts[] {
   const none: PathFacts = { size: null, linked: false };
@@ -1053,7 +1055,7 @@ export function botPathFacts(root: string, id: string, paths: readonly string[])
   }
   return paths.map((path): PathFacts => {
     try {
-      return pathFacts(top.path, partsInside(path), top);
+      return steadyPathFacts(top.path, partsInside(path), top);
     } catch {
       return none;
     }
@@ -1074,7 +1076,7 @@ export function shownName(name: string, max = SHOWN_NAME_CHARS): string {
   return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("")}…`;
 }
 
-const kindOf = (entry: Stats): FolderEntry["kind"] =>
+const kindOf = (entry: Stats | BigIntStats): FolderEntry["kind"] =>
   entry.isSymbolicLink()
     ? "link"
     : entry.isDirectory()
@@ -1098,16 +1100,22 @@ async function readNames(id: string, at: string, take: (name: string) => void): 
   }
 }
 
+/** A page of a folder all of whose names are gone once looked at is read again at most this often. */
+const FOLDER_PAGE_TRIES = 2;
+
 /**
  * One folder of the bot's folder (its top for ""), a page of `limit` entries in the order of
  * their exact names after the exact name `after`: each as it is, a link as a link, never followed,
  * with no size, and a file with a name elsewhere too as another kind, with no size or time. The
  * folder is read a batch at a time and only the page's worth of names is kept. `next` is the exact
- * name the next page starts after, null on the last page: the last of the page's names still found
- * in the folder once it is confirmed, so a name only read, which may have been another folder's, is
- * never given. Windows and macOS find a name in any case, so the folder is read again for the
- * page's names, and only one it still holds by that very name is given. Nothing is given unless
- * the bot's folder is still the very one its `bot.json` was read from.
+ * name the next page starts after, null on the last page: the last of the page's names given, so a
+ * name only read, which may have been another folder's, is never given. Windows and macOS find a
+ * name in any case, so the folder is read again for the page's names, and only one it still holds
+ * by that very name is given, as the entry looked at once that read ends; it is looked at again
+ * once the folders are, and left out unless it is the same entry. A page whose names are all gone
+ * by then, with more names after them, is read again from `after`, at most `FOLDER_PAGE_TRIES`
+ * times in all. Nothing is given unless the bot's folder is still the very one its `bot.json` was
+ * read from, and each folder on the way the one first seen, before and after each read of names.
  */
 export async function listBotFolder(
   root: string,
@@ -1122,6 +1130,23 @@ export async function listBotFolder(
     if (folders === undefined) throw new BotError("not-found", "no such folder");
     return { parts, folders };
   });
+  for (let tries = 1; ; tries += 1) {
+    const page = await folderPage(id, folders, parts, after, limit);
+    if (page !== undefined) return page;
+    if (tries === FOLDER_PAGE_TRIES) {
+      throw new BotError("invalid", "a folder changed while it was in use");
+    }
+  }
+}
+
+/** One read of `listBotFolder`'s page; undefined when every name on it is gone, with more after. */
+async function folderPage(
+  id: string,
+  folders: readonly Folder[],
+  parts: readonly string[],
+  after: string | null,
+  limit: number,
+): Promise<{ entries: FolderEntry[]; next: string | null } | undefined> {
   const at = folders.at(-1)?.path as string;
   // The smallest names after the mark, in order, one more than a page to tell there are more.
   const kept: string[] = [];
@@ -1137,26 +1162,30 @@ export async function listBotFolder(
     kept.splice(low, 0, name);
     if (kept.length > limit + 1) kept.pop();
   });
-  const found = guard(label(id), () => {
-    confirmFolders(folders);
-    const found = new Map<string, Stats>();
-    for (const name of kept.slice(0, limit)) {
-      const entry = entryAt(join(at, name));
-      if (entry !== undefined) found.set(name, entry); // Otherwise gone since the folder was read.
-    }
-    return found;
-  });
+  // A name both reads give through another folder put in one's place needs it put back between.
+  guard(label(id), () => confirmFolders(folders));
+  const page = new Set(kept.slice(0, limit));
   const held = new Set<string>();
   await readNames(id, at, (name) => {
-    if (found.has(name)) held.add(name);
+    if (page.has(name)) held.add(name);
   });
   return guard(label(id), () => {
+    confirmFolders(folders);
+    const found = new Map<string, BigIntStats>();
+    for (const name of page) {
+      // Not held by this very name, as one found by another case; or gone since it was read.
+      const entry = held.has(name) ? idAt(join(at, name)) : undefined;
+      if (entry !== undefined) found.set(name, entry);
+    }
+    confirmFolders(folders);
     const entries: FolderEntry[] = [];
     let last: string | undefined;
     for (const [name, entry] of found) {
-      if (!held.has(name)) continue; // Not held by this very name, as one found by another case.
+      // Looked at through another folder put in one's place, or changed meanwhile.
+      const again = idAt(join(at, name));
+      if (again === undefined || again.dev !== entry.dev || again.ino !== entry.ino) continue;
       last = name;
-      const plain = !entry.isFile() || entry.nlink === 1;
+      const plain = !entry.isFile() || entry.nlink === 1n;
       const kind = plain ? kindOf(entry) : "other";
       entries.push({
         name: shownName(name),
@@ -1164,17 +1193,15 @@ export async function listBotFolder(
         kind,
         // A link's size is its target's length; a file with a name elsewhere too has that file's
         // size and time.
-        size: plain && kind !== "link" ? entry.size : 0,
-        changedAt: plain ? Math.floor(entry.mtimeMs) : 0,
+        size: plain && kind !== "link" ? Number(entry.size) : 0,
+        changedAt: plain ? Number(entry.mtimeMs) : 0,
         engine:
           (parts.length === 0 && ENGINE_FILES.has(name)) ||
           (isSkillPlace(parts) && isEngineSkillEntry(at, parts, name)),
       });
     }
-    confirmFolders(folders);
     if (kept.length <= limit) return { entries, next: null };
-    if (last === undefined) throw new BotError("invalid", "a folder changed while it was in use");
-    return { entries, next: last };
+    return last === undefined ? undefined : { entries, next: last };
   });
 }
 
@@ -1195,6 +1222,16 @@ export const WORKSPACE_SEARCH_MAX_DEPTH = 32;
 export const WORKSPACE_SEARCH_SKIPPED = [".git", "node_modules"] as const;
 const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
 
+/** Whether the entry at `path` is a plain file with no other name; false when it cannot be told. */
+function isOnlyName(path: string): boolean {
+  try {
+    const entry = lstatSync(path);
+    return entry.isFile() && entry.nlink === 1;
+  } catch {
+    return false;
+  }
+}
+
 /** Lower case one character at a time, so a match in the fold is one between whole characters. */
 const fold = (text: string): string => {
   let folded = "";
@@ -1203,8 +1240,9 @@ const fold = (text: string): string => {
 };
 
 /**
- * The plain files in the bot's folder whose names hold `query`, case aside: at most `limit`, each
- * with its exact `path` and the `name` that is shown, folder by folder from the top, each
+ * The plain files in the bot's folder whose names hold `query`, case aside, each its file's only
+ * name (one with a name elsewhere too is listed as another kind and never read): at most `limit`,
+ * each with its exact `path` and the `name` that is shown, folder by folder from the top, each
  * folder's names in order of their exact names. It walks as `listBotFolder` reads, a batch at a
  * time and never through a link, into no folder of `WORKSPACE_SEARCH_SKIPPED` nor one more than
  * `WORKSPACE_SEARCH_MAX_DEPTH` folders below the bot's folder, and leaves out the
@@ -1233,10 +1271,11 @@ export async function searchBotFolder(
   const waiting: string[][] = [[]];
   for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
     const entries: Dirent[] = [];
+    let at: string;
     try {
       const folders = guard(label(id), () => walk(top, parts, false));
       if (folders === undefined) continue;
-      const at = folders.at(-1)?.path as string;
+      at = folders.at(-1)?.path as string;
       const folder = await opendir(at, { bufferSize: FOLDER_READ_BATCH });
       for await (const entry of folder) {
         visited += 1;
@@ -1258,6 +1297,8 @@ export async function searchBotFolder(
       }
       const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
       if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
+      // A file with a name elsewhere too is listed as another kind and never read: no hit.
+      if (!isOnlyName(join(at, entry.name))) continue;
       if (hits.length === limit) return stopped;
       hits.push({ path: path.join("/"), name: shownName(entry.name) });
     }

@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   lutimesSync,
   mkdirSync,
   readdirSync,
@@ -420,5 +421,43 @@ describe("a folder of a bot's folder read while it changes", () => {
       entries: [{ path: "out/d.txt" }],
       next: null,
     });
+  });
+
+  it("reads a page again when every name on it is gone once read, never giving a gone name as its mark", async () => {
+    const root = tempDir("bots-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const out = join(root, id, "out");
+    mkdirSync(out);
+    for (const name of ["a.txt", "b.txt"]) writeFileSync(join(out, name), "");
+    onTestFinished(() => void Object.assign(reading, { instead: undefined, then: undefined }));
+    // The page's one name goes just after it is read, and the name after it stays.
+    reading.then = (path) => rmSync(join(path, "a.txt"));
+    const seen: unknown[] = [];
+    let after: string | null = null;
+    do {
+      const page = await listBotFolder(root, id, "out", after, 1);
+      seen.push(page);
+      after = page.next;
+    } while (after !== null && seen.length < 4);
+    expect(seen).toMatchObject([{ entries: [{ path: "out/b.txt" }], next: null }]);
+  });
+
+  it("gives what is at a name as the second read of its folder ends, not as the first did", async () => {
+    const root = tempDir("bots-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const out = join(root, id, "out");
+    mkdirSync(out);
+    writeFileSync(join(out, "report.txt"), "four");
+    onTestFinished(() => void Object.assign(reading, { instead: undefined, then: undefined }));
+    // The file becomes a folder of the same name once both reads of the folder's names are done.
+    reading.then = () => {
+      reading.then = (path) => {
+        rmSync(join(path, "report.txt"));
+        mkdirSync(join(path, "report.txt"));
+      };
+    };
+    const { entries } = await listBotFolder(root, id, "out", null, 10);
+    expect(entries).toMatchObject([{ path: "out/report.txt", kind: "folder" }]);
+    expect(entries[0]?.changedAt).toBe(Math.floor(lstatSync(join(out, "report.txt")).mtimeMs));
   });
 });
