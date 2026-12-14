@@ -40,7 +40,6 @@ function browserPath() {
 }
 
 let active = 0;
-const failedToStart = Error("The browser failed as it started.");
 export async function previewInChrome(
   preview: string,
   input: PageInput,
@@ -55,15 +54,11 @@ export async function previewInChrome(
   if (active >= 2) return refuse("Two page previews are running. Try again shortly.");
   active++;
   try {
-    for (let restarted = false; ; restarted = true) {
-      const folder = await mkdtemp(join(tmpdir(), "clawtrate-preview-"));
-      try {
-        return await capture(path, folder, preview, input, signal);
-      } catch (error) {
-        if (error !== failedToStart || restarted) throw error;
-      } finally {
-        await rm(folder, { force: true, recursive: true, maxRetries: 3 });
-      }
+    const folder = await mkdtemp(join(tmpdir(), "clawtrate-preview-"));
+    try {
+      return await capture(path, folder, preview, input, signal);
+    } finally {
+      await rm(folder, { force: true, recursive: true, maxRetries: 3 });
     }
   } catch {
     return refuse("Could not capture the page in a temporary browser. Nothing was published.");
@@ -82,7 +77,7 @@ async function capture(
   signal: AbortSignal,
 ) {
   const child = spawn(
-    process.env.PREVIEW_BROWSER || path,
+    path,
     [
       "--headless",
       "--no-first-run",
@@ -94,7 +89,6 @@ async function capture(
       "--host-resolver-rules=MAP * ~NOTFOUND",
       "--remote-debugging-pipe",
       "--user-data-dir=" + folder,
-      ...(process.env.PREVIEW_EXTRA ? process.env.PREVIEW_EXTRA.split(" ") : []),
       "about:blank",
     ],
     {
@@ -103,26 +97,14 @@ async function capture(
         HOME: folder,
         TMPDIR: folder,
         PATH: "/usr/bin:/bin",
-        ...(process.env.PREVIEW_NO_DBUS
-          ? { DBUS_SESSION_BUS_ADDRESS: "disabled:", DBUS_SYSTEM_BUS_ADDRESS: "disabled:" }
-          : {}),
         ...(process.platform === "win32"
           ? { SystemRoot: process.env.SystemRoot, TEMP: folder, TMP: folder }
           : {}),
       },
-      stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
       windowsHide: true,
     },
   );
-  const t0 = performance.now();
-  const marks: string[] = [];
-  const mark = (m: string) => marks.push(`${Math.round(performance.now() - t0)}ms ${m}`);
-  let err = "";
-  const errStream = child.stdio[2] as NodeJS.ReadableStream;
-  errStream.setEncoding("utf8");
-  errStream.on("data", (c: string) => (err += c));
-  child.on("exit", (code, sig) => mark(`exit ${code} ${sig}`));
-  child.on("error", (e) => mark(`spawn error ${String(e)}`));
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const write = child.stdio[3]!;
   const read = child.stdio[4]!;
@@ -137,8 +119,6 @@ async function capture(
   let seq = 0;
   let pending: PromiseWithResolvers<Reply> | undefined;
   let stopped = false;
-  let late = false;
-  let ran = false;
   const stop = () => {
     stopped = true;
     if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
@@ -146,11 +126,7 @@ async function capture(
   };
   // A browser's first start after boot reads it from a cold disk: 7 s on a CI runner, where later
   // starts take 0.4 s. The start has its own deadline, and the page's 14 s begin once it answers.
-  const expire = () => {
-    late = true;
-    stop();
-  };
-  let timer = setTimeout(expire, 30000);
+  let timer = setTimeout(stop, 30000);
   signal.addEventListener("abort", stop, { once: true });
   child.on("error", stop);
   child.on("exit", stop);
@@ -166,14 +142,10 @@ async function capture(
       try {
         const message = JSON.parse(buffer.slice(0, at));
         if (message.id === seq && pending) {
-          mark(
-            `reply ${seq}${message.error || !message.result ? " error " + JSON.stringify(message.error) : ""}`,
-          );
           if (message.error || !message.result) pending.reject(Error("Preview failed."));
           else pending.resolve(message.result);
         }
       } catch {
-        mark("parse failed");
         return stop();
       }
       buffer = buffer.slice(at + 1);
@@ -182,7 +154,6 @@ async function capture(
   let sessionId: string | undefined;
   function call(method: string, params: object) {
     if (stopped || signal.aborted) throw Error();
-    mark(`call ${seq + 1} ${method}`);
     pending = Promise.withResolvers<Reply>();
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
@@ -193,7 +164,7 @@ async function capture(
       url: 'data:text/html,<!doctype html><html style="overflow:hidden"><body>',
     });
     clearTimeout(timer);
-    timer = setTimeout(expire, 14000);
+    timer = setTimeout(stop, 14000);
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
     const { width } = input;
     await call("Emulation.setDeviceMetricsOverride", {
@@ -206,7 +177,6 @@ async function capture(
       features: [{ name: "prefers-color-scheme", value: input.dark ? "dark" : "light" }],
     });
     const { objectId } = (await call("Runtime.evaluate", { expression: "globalThis" })).result;
-    ran = true;
     const { value } = (
       await call("Runtime.callFunctionOn", {
         objectId,
@@ -234,17 +204,6 @@ async function capture(
     if (data.length > 4 * 1024 * 1024)
       return { text: text + "\nImage too large. Preview at a narrower width." };
     return { text, png: data };
-  } catch (error) {
-    mark(`threw ${String(error)} ran=${ran} late=${late}`);
-    process.stderr.write(
-      `[preview-debug] FAILED ${input.offset}\n${marks.join("\n")}\n[chrome stderr]\n${err
-        .split("\n")
-        .filter((l) => !l.includes("Failed to connect to the bus"))
-        .slice(-60)
-        .join("\n")}\n[end]\n`,
-    );
-    // Nothing of the page ran: the browser failed as it started, and a fresh one may not.
-    throw ran || late || signal.aborted ? error : failedToStart;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);

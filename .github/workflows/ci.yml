@@ -208,34 +208,6 @@ jobs:
           path: test-results/
           retention-days: 3
 
-  preview-cold:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8]
-        extra: ["", "--no-sandbox"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: bash .github/scripts/install-browser.sh
-      - run: grep -m1 "model name" /proc/cpuinfo; google-chrome --version; ls ~/.cache/ms-playwright
-      - run: pnpm exec playwright test -c playwright.engine.config.ts e2e-engine/page-runtime.spec.ts
-        env:
-          PREVIEW_EXTRA: ${{ matrix.extra }}
-      - if: always()
-        run: |
-          cat /proc/sys/vm/overcommit_memory /proc/sys/vm/max_map_count
-          grep -E "Commit|MemTotal|Swap" /proc/meminfo
-          ulimit -a
-          sudo dmesg | grep -iE "trap|oom|segfault|killed|chrome|apparmor" | tail -60
-
   # What needs a Mac: the native helpers' tests, local connect's proof, the desktop update tests,
   # Mac packaging and, except on a pull request, the macOS screenshot set. On a pull request it
   # runs only when its own sources change (the changes job); every push runs it.
