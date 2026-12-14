@@ -132,7 +132,12 @@ export function outgoingRow(
       : message.status === "held"
         ? `${W.held}. ${answersHere ? W.answerAbove : W.answerElsewhere}`
         : (row.caption ?? W.sending),
-    actions: writes ? row.actions : row.actions.filter((a) => takesAway(a.command)),
+    // On its way, the engine has never seen its id: Edit and Cancel would fail.
+    actions: message.onItsWay
+      ? []
+      : writes
+        ? row.actions
+        : row.actions.filter((a) => takesAway(a.command)),
   };
 }
 
