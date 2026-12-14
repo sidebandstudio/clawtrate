@@ -177,6 +177,8 @@ export interface StateView
   unfinishedTurns(): Turn[];
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
+  /** The first file the task's bot handed over in it with these bytes, by their hash. */
+  handedFile(taskId: string, hash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /**

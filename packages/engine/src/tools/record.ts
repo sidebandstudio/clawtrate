@@ -83,13 +83,23 @@ function howOften(schedule: Schedule): string {
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
-export function toolView(db: DatabaseSync): Pick<StateView, "taskFileBytes"> {
+export function toolView(db: DatabaseSync): Pick<StateView, "taskFileBytes" | "handedFile"> {
   return {
     taskFileBytes(taskId) {
       const row = db
         .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE task_id = ?")
         .get(taskId);
       return Number(row?.bytes ?? 0);
+    },
+    handedFile(taskId, hash) {
+      const row = db
+        .prepare(
+          `SELECT files.id AS id FROM files JOIN messages ON messages.id = files.message_id
+           WHERE files.task_id = ? AND files.hash = ? AND messages.file_json IS NOT NULL
+           ORDER BY files.created_at LIMIT 1`,
+        )
+        .get(taskId, hash);
+      return row === undefined ? undefined : String(row.id);
     },
   };
 }

@@ -49,6 +49,7 @@ import {
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
+import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import type { Live } from "./live.ts";
@@ -199,6 +200,11 @@ export interface TurnRunnerOptions {
   tools?: ToolGrants;
   /** Hands the agent the files a person's message carries; without it, a turn gets none. */
   files?: TaskFiles;
+  /**
+   * Hands the files a bot's whole reply links in its own folder (`tools/reply-files.ts`); without
+   * it, a reply is kept as written.
+   */
+  replyFiles?: ReplyFiles;
   /**
    * Keeps a bot's own skills where its agent's program finds them: `link` before a session of the
    * bot opens and after each of its turns. It answers what it left as it was, which the turn's task
@@ -505,6 +511,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     situation,
     tools,
     files,
+    replyFiles,
     skills,
   } = options;
   const sessions = new Map<string, Held>();
@@ -777,9 +784,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const last = turn.written.get(messageId);
       if (last !== undefined && clock.now() - last < STREAM_WRITE_MS) return;
     }
+    // A whole reply's links to files in the bot's folder point at those files, handed in the task
+    // after it: its place is kept first, with its words as written.
+    const text =
+      event.streaming || replyFiles === undefined
+        ? event.text
+        : replyFiles.hand(
+            turn.taskId,
+            event.text,
+            (kind, payload) => report(turn, kind, payload),
+            () => {
+              if (!turn.written.has(messageId))
+                report(turn, "turn.message", { messageId, text: event.text, whole: false });
+            },
+          );
     turn.written.set(messageId, clock.now());
     if (!event.streaming) turn.whole.add(messageId);
-    report(turn, "turn.message", { messageId, text: event.text, whole: !event.streaming });
+    report(turn, "turn.message", { messageId, text, whole: !event.streaming });
   };
 
   const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
