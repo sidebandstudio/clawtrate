@@ -121,7 +121,7 @@ export function botRow(
   const time = botTime(tasks, summary, now);
   const spoken = unknown
     ? [bot.name, bot.theme].filter(Boolean).join(", ")
-    : botLabel(bot, tasksUnderBot(tasks).length, summary, {
+    : botLabel(bot, tasks.length, summary, {
         primary: bot.isDefault,
         label: bot.theme,
       });

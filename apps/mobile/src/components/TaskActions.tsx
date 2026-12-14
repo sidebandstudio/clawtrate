@@ -48,8 +48,8 @@ import {
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
-import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
-import { useFoldedVerticalBar } from "./VerticalBar.tsx";
+import { ScreenFrame } from "./ScreenFrame.tsx";
+import { SheetHeader } from "./SheetHeader.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import {
@@ -928,7 +928,6 @@ function RenameSheet({
 }) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
-  const foldedBar = useFoldedVerticalBar();
   const [value, setValue] = useState(title);
   const [error, setError] = useState<string | null>(null);
   // Sent once: a second press before the sheet has gone sends nothing more.
@@ -957,110 +956,60 @@ function RenameSheet({
       onRequestClose={onCancel}
     >
       <ScreenFrame testID="rename-frame" top={false} style={{ flex: 1, backgroundColor: c.bg }}>
-        {(sideIndicators) => {
-          // Beside the clock all three don't fit on one row: the title takes its own.
-          const stack = sideIndicators && foldedBar;
-          const heading = (
-            <Txt size={TOUCH.bodyText} weight="strong" accessibilityRole="header">
-              {W.renameTitle}
+        <SheetHeader
+          id="rename"
+          bodyID="rename-sheet"
+          title={W.renameTitle}
+          cancel={{ testID: "rename-cancel", label: W.cancel, onPress: onCancel }}
+          action={{ testID: "rename-save", label: W.save, onPress: save }}
+        />
+        <View testID="rename-sheet" style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}>
+          <Txt size={S["text-sm"]} color="text-faint">
+            {W.name}
+          </Txt>
+          <TextInput
+            testID="rename-field"
+            value={value}
+            onChangeText={(text) => {
+              setValue(text);
+              setError(null);
+            }}
+            autoFocus
+            selectTextOnFocus
+            maxLength={512}
+            accessibilityLabel={W.name}
+            accessibilityHint={W.renameBody}
+            autoCorrect={false}
+            spellCheck={false}
+            returnKeyType="done"
+            submitBehavior="blurAndSubmit"
+            onSubmitEditing={save}
+            placeholder={title}
+            placeholderTextColor={c["text-faint"]}
+            keyboardAppearance={scheme}
+            style={{
+              minHeight: TOUCH.large,
+              paddingHorizontal: S["space-3"],
+              paddingVertical: S["space-2"],
+              borderRadius: S["radius-lg"],
+              borderWidth: 1,
+              borderColor: error ? c.danger : c["border-strong"],
+              backgroundColor: c["bg-raised"],
+              color: c.text,
+              fontFamily: FONTS.regular,
+              fontSize: TOUCH.bodyText,
+            }}
+          />
+          {error ? (
+            <Txt testID="rename-error" size={S["text-sm"]} color="danger" accessibilityRole="alert">
+              {error}
             </Txt>
-          );
-          return (
-            <>
-              <ScreenScrollHeader bodyID="rename-sheet">
-                <ClockRow
-                  testID="rename-header"
-                  style={{
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: S["space-2"],
-                    padding: S["space-4"],
-                  }}
-                >
-                  <Button
-                    testID="rename-cancel"
-                    label={W.cancel}
-                    variant="quiet"
-                    style={{ minHeight: TOUCH.taskRow }}
-                    onPress={onCancel}
-                  />
-                  {!stack && heading}
-                  <Button
-                    testID="rename-save"
-                    label={W.save}
-                    variant="primary"
-                    style={{ minHeight: TOUCH.taskRow }}
-                    onPress={save}
-                  />
-                </ClockRow>
-                {stack && (
-                  <ClockRow
-                    style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
-                  >
-                    {heading}
-                  </ClockRow>
-                )}
-              </ScreenScrollHeader>
-              <View
-                testID="rename-sheet"
-                style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}
-              >
-                <Txt size={S["text-sm"]} color="text-faint">
-                  {W.name}
-                </Txt>
-                <TextInput
-                  testID="rename-field"
-                  value={value}
-                  onChangeText={(text) => {
-                    setValue(text);
-                    setError(null);
-                  }}
-                  autoFocus
-                  selectTextOnFocus
-                  maxLength={512}
-                  accessibilityLabel={W.name}
-                  accessibilityHint={W.renameBody}
-                  autoCorrect={false}
-                  spellCheck={false}
-                  returnKeyType="done"
-                  submitBehavior="blurAndSubmit"
-                  onSubmitEditing={save}
-                  placeholder={title}
-                  placeholderTextColor={c["text-faint"]}
-                  keyboardAppearance={scheme}
-                  style={{
-                    minHeight: TOUCH.large,
-                    paddingHorizontal: S["space-3"],
-                    paddingVertical: S["space-2"],
-                    borderRadius: S["radius-lg"],
-                    borderWidth: 1,
-                    borderColor: error ? c.danger : c["border-strong"],
-                    backgroundColor: c["bg-raised"],
-                    color: c.text,
-                    fontFamily: FONTS.regular,
-                    fontSize: TOUCH.bodyText,
-                  }}
-                />
-                {error ? (
-                  <Txt
-                    testID="rename-error"
-                    size={S["text-sm"]}
-                    color="danger"
-                    accessibilityRole="alert"
-                  >
-                    {error}
-                  </Txt>
-                ) : (
-                  <Txt size={S["text-sm"]} color="text-faint">
-                    {W.renameBody}
-                  </Txt>
-                )}
-              </View>
-            </>
-          );
-        }}
+          ) : (
+            <Txt size={S["text-sm"]} color="text-faint">
+              {W.renameBody}
+            </Txt>
+          )}
+        </View>
       </ScreenFrame>
     </Modal>
   );
