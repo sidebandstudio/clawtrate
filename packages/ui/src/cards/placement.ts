@@ -65,10 +65,11 @@ export function codingCalls(selected: SelectedCards): McpCallCard[] {
 }
 
 /**
- * `inTime` (the desktop's conversation on the engine): a card still waiting for the person goes at the end, as it
- * did, until it is answered; any other goes where it arrived, after the last of its run's rows
- * stamped at or before it, never grouped under the message that started its run. Without it, a
- * run's cards follow that message, in order.
+ * `inTime` (the desktop's conversation on the engine): a card still waiting for the person goes at
+ * the end, as it did, until it is answered; any other goes where it arrived, after the last of its
+ * run's rows stamped at or before it, never grouped under the message that started its run; one
+ * whose time is not known stays after that message. Without it, a run's cards follow that message,
+ * in order.
  */
 export function placeCards(
   input: PlacementInput,
@@ -184,8 +185,11 @@ export function placeCards(
         trailing.push(ref);
         continue;
       }
+      // One whose time is not known keeps its place after the run's message.
       const at = arrived.get(refKey(ref)) ?? Number.POSITIVE_INFINITY;
-      const row = rows.findLast((item) => item.timestamp !== null && item.timestamp <= at);
+      const row = Number.isFinite(at)
+        ? rows.findLast((item) => item.timestamp !== null && item.timestamp <= at)
+        : undefined;
       after(row?.id ?? run.anchorItemId, ref);
     }
   }

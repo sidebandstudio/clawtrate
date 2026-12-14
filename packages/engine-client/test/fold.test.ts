@@ -2103,8 +2103,9 @@ describe("a bot's questions and the person's answers", () => {
       ["b2", "assistant", "Roses it is.", null],
       ["s2", "user", "And a bench", null],
     ]);
-    // The open question is the one card, until it is answered; the answered one is gone.
+    // The open question is pending; the answered one is settled, its answer a message of its own.
     expect(transcript.questions.map((card) => [card.id, card.status])).toEqual([
+      ["u1:q1", "answered"],
       ["u1:q2", "pending"],
     ]);
     expect(transcript.runs[0]?.state).toBe("waiting");
@@ -2122,7 +2123,7 @@ describe("a bot's questions and the person's answers", () => {
       ["a2", "user", "By the pond", { id: "u1:q2", question: BENCH }],
       ["b3", "assistant", "The bench goes by the pond.", null],
     ]);
-    expect(transcript.questions).toEqual([]);
+    expect(transcript.questions.map((card) => card.status)).toEqual(["answered", "answered"]);
     expect(transcript.runs[0]?.state).toBe("running");
     // The person's own message: no one else's, never a steer.
     const answer = transcript.items.find((item) => item.id === "a2");
@@ -2157,16 +2158,18 @@ describe("a bot's questions and the person's answers", () => {
       "Tulips",
       { id: "u1:q1", question: ROSES },
     ]);
-    expect(transcript.questions).toEqual([]);
+    expect(transcript.questions.map((card) => card.status)).toEqual(["answered"]);
   });
 
   it("a skipped question, and one its turn closed, leave nothing", () => {
-    for (const settled of [
-      event("request.skipped", { turnId: "u1", requestId: "q1" }),
-      event("request.closed", { turnId: "u1", requestId: "q1" }),
-    ]) {
+    for (const [settled, status] of [
+      [event("request.skipped", { turnId: "u1", requestId: "q1" }), "dismissed"],
+      [event("request.closed", { turnId: "u1", requestId: "q1" }), "closed"],
+    ] as const) {
       const transcript = transcriptOf("t1", applyEvents(empty, [...started, settled]), 5);
-      expect(transcript.questions).toEqual([]);
+      expect(transcript.questions.map((card) => [card.status, card.answers])).toEqual([
+        [status, null],
+      ]);
       expect(rows(transcript).map(([id]) => id)).toEqual(["m1", "b1", "s1"]);
     }
   });
@@ -2186,13 +2189,15 @@ describe("a bot's questions and the person's answers", () => {
       ["answer:u1:q1", "user", "Roses", { id: "u1:q1", question: ROSES }],
       ["b2", "assistant", "Roses it is.", null],
     ]);
-    expect(transcript.questions).toEqual([]);
   });
 
   it("draws every bot message as its words alone, short or long, whatever its turn", () => {
     const transcript = transcriptOf("t1", applyEvents(empty, firstAnswered), 5);
     const bots = transcript.items.filter((item) => item.role === "assistant");
-    expect(bots.map((item) => item.blocks.map((block) => block.kind))).toEqual([["text"], ["text"]]);
+    expect(bots.map((item) => item.blocks.map((block) => block.kind))).toEqual([
+      ["text"],
+      ["text"],
+    ]);
     for (const item of bots) {
       expect(item).not.toHaveProperty("sender");
       expect(item).not.toHaveProperty("brief");

@@ -111,6 +111,19 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
     wasPending.current = card.status === "pending";
   }, [card.status]);
 
+  // On the engine an answered or dismissed card leaves the conversation (`withOpenQuestions`):
+  // focus that was in it goes to the composer, where the person carries on, never to the page.
+  useLayoutEffect(
+    () => () => {
+      if (!focusInside.current) return;
+      requestAnimationFrame(() => {
+        const lost = document.activeElement === null || document.activeElement === document.body;
+        if (lost) document.querySelector<HTMLElement>(".composer-input")?.focus();
+      });
+    },
+    [],
+  );
+
   const track = {
     onFocus: () => (focusInside.current = true),
     onBlur: (event: React.FocusEvent) => {

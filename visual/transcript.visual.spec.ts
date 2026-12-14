@@ -187,7 +187,7 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
   await expect(page.locator("html")).not.toHaveAttribute("data-bubbles");
 });
 
-test("F-065: short notes keep their left grey bubbles and a structured answer uses the column", async ({
+test("F-065: every message of the bot's is drawn one way, short notes and a structured answer alike, with no bubble on the column", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${PIP_WEEK}`, "light");
@@ -195,11 +195,10 @@ test("F-065: short notes keep their left grey bubbles and a structured answer us
   const column = await rect(page.locator(".transcript-inner"));
   const bubbles = page.locator('.msg[data-role="assistant"] .bubble');
   await expect(bubbles).toHaveCount(4);
-  const grey = await tokenColor(page, "--bg-bubble");
-  for (const [index, bubble] of (await bubbles.all()).entries()) {
+  for (const bubble of await bubbles.all()) {
     const box = await rect(bubble);
     expect(Math.abs(box.x - (column.x + 20))).toBeLessThanOrEqual(1);
-    expect(await style(bubble, "background-color")).toBe(index === 3 ? "rgba(0, 0, 0, 0)" : grey);
+    expect(await style(bubble, "background-color")).toBe("rgba(0, 0, 0, 0)");
   }
   // Two messages in a row from the bot: a small gap, 4 px.
   const third = await rect(bubbles.nth(2));

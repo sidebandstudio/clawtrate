@@ -254,12 +254,19 @@ function answerAsMessage(
 
 /**
  * The answer a running turn takes, kept as the person's message in that turn, where and when it
- * was given, after the turn's calls so far: a record of what they said, never sent to the agent,
- * which takes the answer itself (`request.respond`).
+ * was given, after the turn's calls so far: a record of what they said, never sent to the agent as
+ * a message, since it takes the answer itself (`request.respond`). It is marked given in the same
+ * write, just before the answer goes, so `read_task` and a conversation's handoff hold it.
  */
-function answerInTurn(state: StateView, request: AgentRequest, answer: Answer, newId: () => string) {
+function answerInTurn(
+  state: StateView,
+  request: AgentRequest,
+  answer: Answer,
+  newId: () => string,
+): NewEvent[] {
+  const messageId = newId();
   const payload = {
-    messageId: newId(),
+    messageId,
     role: "person",
     text: answerWords(request, answer),
     ordinal: nextOrdinal(state, request.taskId),
@@ -268,7 +275,10 @@ function answerInTurn(state: StateView, request: AgentRequest, answer: Answer, n
     byClient: true,
     ...answering(request),
   };
-  return { kind: "message.sent", taskId: request.taskId, payload } satisfies NewEvent;
+  return [
+    { kind: "message.sent", taskId: request.taskId, payload },
+    { kind: "message.handed", taskId: request.taskId, payload: { messageId } },
+  ];
 }
 
 /**
@@ -864,7 +874,7 @@ const PERSON: Record<string, Decider> = {
     };
     if (state.turn(request.turnId)?.status === "running") {
       // A question's answer is the person's message too; an approval's decision is the card's.
-      const said = request.kind === "question" ? [answerInTurn(state, request, answer, newId)] : [];
+      const said = request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
       return { events: [answered, ...said], effects: [respond(request, answer)] };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question

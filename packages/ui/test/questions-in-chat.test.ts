@@ -18,6 +18,7 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Conversation } from "../src/Conversation.tsx";
+import { withOpenQuestions } from "../src/live.ts";
 
 // The server renderer can't draw Conversation's composer portal (#2011): draw it in place.
 vi.mock("react-dom", async (actual) => ({
@@ -224,7 +225,34 @@ describe("a bot's questions in a long turn on the engine", () => {
 
   it("draws every bot message the same way, short or long", () => {
     const html = render(asking());
-    const bots = [...html.matchAll(/<div class="msg" data-role="assistant"><div class="(bubble)"/g)];
+    const bots = [
+      ...html.matchAll(/<div class="msg" data-role="assistant"><div class="(bubble)"/g),
+    ];
     expect(bots).toHaveLength(2);
+  });
+
+  it("keeps a question card only while it is open, on the engine alone; an approval drawn as one keeps its card", () => {
+    const transcript = asking(() => [
+      event("request.changed", {
+        turnId: "u1",
+        requestId: "w1",
+        kind: "approval",
+        prompt: "Use the north tap?",
+        options: [{ id: "tap", label: "North tap" }],
+        status: "open",
+      }),
+      event("request.answered", { turnId: "u1", requestId: "w1", answer: { optionId: "tap" } }),
+    ]);
+    // The fold keeps every card, settled or not, for each screen to draw by its own rule.
+    expect(transcript.questions.map((card) => [card.id, card.status])).toEqual([
+      ["u1:w1", "answered"],
+      ["u1:q1", "answered"],
+      ["u1:q2", "pending"],
+    ]);
+    expect(withOpenQuestions(transcript, true).questions.map((card) => card.id)).toEqual([
+      "u1:w1",
+      "u1:q2",
+    ]);
+    expect(withOpenQuestions(transcript, false)).toBe(transcript);
   });
 });

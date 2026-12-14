@@ -116,8 +116,10 @@ describe("chat on the engine", () => {
       const transcript = state.transcripts[key];
       return transcript?.runs[0]?.state === "completed" && transcript;
     });
-    // Answered, the card leaves; the answer is the person's message, under its question.
-    expect(done.questions).toEqual([]);
+    // Answered, the card is settled, and the answer is the person's message, under its question.
+    expect(done.questions.map((card) => [card.status, card.answers])).toEqual([
+      ["answered", { answer: ["North"] }],
+    ]);
     const answered = done.items.find((item) => item.answers !== undefined);
     expect(answered).toMatchObject({
       role: "user",

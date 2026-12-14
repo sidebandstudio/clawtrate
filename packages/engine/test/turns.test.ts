@@ -526,7 +526,9 @@ describe("turns", () => {
     expect(shown.requests).toMatchObject([{ status: "answered", answer: { optionId: "no" } }]);
     // One turn: the answer went to the agent, not into a turn of its own.
     expect(shown.turns.map((turn) => turn.status)).toEqual(["finished"]);
-    expect(shown.messages.map(({ role, text, status, turnId: turn }) => [role, text, status, turn])).toEqual([
+    expect(
+      shown.messages.map(({ role, text, status, turnId: turn }) => [role, text, status, turn]),
+    ).toEqual([
       ["person", "Hello", "sent", null],
       ["person", "No", "sent", turnId],
       ["bot", "Thanks", "whole", turnId],
@@ -538,6 +540,8 @@ describe("turns", () => {
     });
     expect(shown.messages[0]?.answers).toBeUndefined();
     expect(shown.messages[2]?.answers).toBeUndefined();
+    // Given to the agent with the answer: what `read_task` and a conversation's handoff hold.
+    expect(record.view((state) => state.given(shown.messages[1]!.id))).toBe(true);
   });
 
   it("keeps no message for a skipped question or an approval's answer", async () => {

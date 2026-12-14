@@ -100,6 +100,7 @@ import {
   sendingLineFor,
   statusLineFor,
   steersOutside,
+  withOpenQuestions,
   type StatusLineView,
 } from "./live.ts";
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
@@ -1569,7 +1570,7 @@ export function Conversation({
   bot,
   taskCount,
   discovery,
-  transcript,
+  transcript: given,
   openError,
   panelOpen,
   onTogglePanel,
@@ -1649,6 +1650,11 @@ export function Conversation({
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
 }) {
+  // On the engine a bot's question is a card only while it is open (`withOpenQuestions`).
+  const transcript = useMemo(
+    () => given && withOpenQuestions(given, connection.engine === true),
+    [given, connection.engine],
+  );
   const itemCount = transcript?.items.length ?? 0;
   const send = useCommand();
   // New bot's first message goes once the conversation it belongs to has loaded.

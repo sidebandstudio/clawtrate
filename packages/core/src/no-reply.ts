@@ -71,8 +71,8 @@ const answersInRun = (item: TranscriptItem, scope: Scope) =>
  * after that one (its steers), and where its rows end (the next turn's first item, or the end).
  * A row of the person's is one of its steers when this client recorded it (`Run.steers`), sent it
  * into the run (its alias), it is an answer the run took (`answersInRun`), or history places it
- * inside the run (`steered`) and it is no other run's own message. A row the record lost because it keeps only the newest steers is one too,
- * when a recorded steer follows it. Any other row of the person's, a row keyed to another run, or a
+ * inside the run (`steered`) and it is no other run's own message. A row the record lost because
+ * it keeps only the newest steers is one too, when a recorded steer follows it. Any other row of the person's, a row keyed to another run, or a
  * system item that starts a turn ends the run's rows. Null when history does not hold its message.
  */
 function spanOf(

@@ -231,25 +231,19 @@ function itemOf(
 }
 
 /**
- * Whether a request is a bot's question, which the person's answer takes the place of; an approval
- * drawn as a question card keeps its card.
- */
-const isQuestion = (request: AgentRequest) => request.kind === "question";
-
-/**
  * The answers to the bot's questions that no message of the record holds, as an engine from before
  * it kept them (schema 47) leaves them: each the person's own item, at the time the question was
  * asked, since that engine kept no time for the answer.
  */
 function unkeptAnswers(record: TaskRecord): TranscriptItem[] {
   const kept = new Set(
-    record.messages.flatMap((message) =>
-      message.answers ? [`${message.answers.turnId}:${message.answers.requestId}`] : [],
+    record.messages.flatMap(({ answers }) =>
+      answers ? [cardId({ turnId: answers.turnId, id: answers.requestId })] : [],
     ),
   );
   return record.requests.flatMap((request) => {
     const words = request.status === "answered" ? answerWords(request) : null;
-    if (!isQuestion(request) || words === null || kept.has(cardId(request))) return [];
+    if (request.kind !== "question" || words === null || kept.has(cardId(request))) return [];
     const id = cardId(request);
     return [
       {
@@ -269,7 +263,8 @@ function inTime(shown: TranscriptItem[], more: readonly TranscriptItem[]): Trans
   const all = [...shown];
   for (const each of more) {
     const at = all.findIndex(
-      (item) => item.timestamp !== null && each.timestamp !== null && item.timestamp > each.timestamp,
+      (item) =>
+        item.timestamp !== null && each.timestamp !== null && item.timestamp > each.timestamp,
     );
     all.splice(at === -1 ? all.length : at, 0, each);
   }
@@ -373,7 +368,11 @@ export function wordsOf(message: Message): string {
  * A person's message waiting for the turn before it to end: it can still be taken back. An answer
  * to a question is its words alone (`answerOf`).
  */
-function outgoing(message: Message, turn: Turn, answer: ReturnType<typeof answerOf>): OutgoingMessage {
+function outgoing(
+  message: Message,
+  turn: Turn,
+  answer: ReturnType<typeof answerOf>,
+): OutgoingMessage {
   return {
     id: message.id,
     text: answer?.words ?? wordsOf(message),
@@ -561,7 +560,12 @@ export function transcriptOf(
     else if (message.line && drawnLine(message.line) === null) continue;
     else if (message.role !== "bot" || message.status !== "streaming")
       shown.push(
-        itemOf(message, message.id === brief, followsOf(record, message), answerOf(record, message)),
+        itemOf(
+          message,
+          message.id === brief,
+          followsOf(record, message),
+          answerOf(record, message),
+        ),
       );
   }
   const drawn = new Set(shown.map((item) => item.id));
@@ -595,17 +599,12 @@ export function transcriptOf(
   );
   const botId = record.task?.botId ?? null;
   const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
-  // A bot's question is a card only while it is open: answered, the person's answer takes its
-  // place as their own message; skipped or closed, it leaves nothing.
-  const asking = requests("question").filter(
-    (request) => request.status === "open" || !isQuestion(request),
-  );
   const unkept = unkeptAnswers(record);
   return {
     ...emptyActivity,
     runs,
     outbox,
-    questions: asking.map(questionCard),
+    questions: requests("question").map(questionCard),
     approvals: requests("approval").map((request) => approvalCard(request, botId)),
     approvalAccess: "ready",
     approvalSources: { exec: "ready", plugin: "ready", "system-agent": "ready" },

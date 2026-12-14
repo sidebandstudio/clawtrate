@@ -209,7 +209,7 @@ test.describe("questions", () => {
       // Given while the turn ran: above the reply it led to.
       const top = async (locator: Locator) => (await locator.boundingBox())!.y;
       expect(await top(reply)).toBeGreaterThan(await top(answerRow(page, "Coast path")));
-      // The record's answer is the words typed; the card is gone from what the engine client folds.
+      // The record's answer is the words typed, and its card is settled.
       await expect
         .poll(() =>
           folded(viewer, key)?.items.flatMap((item) =>
@@ -217,7 +217,9 @@ test.describe("questions", () => {
           ),
         )
         .toEqual([[QUESTION, [{ kind: "text", text: "Coast path" }]]]);
-      expect(folded(viewer, key)?.questions).toEqual([]);
+      expect(
+        folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]),
+      ).toEqual([["answered", { text: "Coast path" }]]);
 
       await page.reload();
       await botRow(page, "Godwit").click();
@@ -252,7 +254,9 @@ test.describe("questions", () => {
           ),
         )
         .toEqual([["question", "dismissed"]]);
-      expect(folded(viewer, key)?.questions).toEqual([]);
+      expect(
+        folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]),
+      ).toEqual([["dismissed", null]]);
     } finally {
       viewer.close();
     }
