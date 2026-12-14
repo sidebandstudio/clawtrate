@@ -118,6 +118,8 @@ vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({
     work,
+    selectedKey,
+    onOpenBeside,
     onOpenBot,
     onNewBot,
     onSearch,
@@ -127,6 +129,8 @@ vi.mock("../src/screens/Home.tsx", () => ({
     createElement("Home", {
       onPress: () => onOpenBot("spruce"),
       work,
+      selectedKey,
+      onOpenBeside,
       onNewBot,
       onSearch,
       onNew: () => onNewTask("spruce"),
@@ -152,9 +156,16 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
     }),
 }));
 vi.mock("../src/screens/ConversationList.tsx", () => ({
-  ConversationList: ({ selectedKey, onOpen }: ComponentProps<typeof ConversationList>) =>
+  ConversationList: ({
+    selectedKey,
+    onOpen,
+    onBack,
+    onTaskGone,
+  }: ComponentProps<typeof ConversationList>) =>
     createElement("ConversationList", {
       selectedKey,
+      onBack,
+      onTaskGone,
       onPress: () => onOpen({ key: first.key, botId: first.botId }),
       onOpenMain: () => onOpen({ key: mainKey, botId: first.botId }),
     }),
@@ -186,6 +197,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onOpenTask,
     setupAsk,
     onTasks,
+    onInfo,
     sidebar,
   }: ComponentProps<typeof Chat>) => {
     const [place] = useState(() => ({}));
@@ -199,6 +211,16 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         place,
         covered,
         onTasks,
+        onInfo: () => onInfo?.(gatewayStamp(client.store.get().connection)),
+        onFile: () =>
+          onInfo?.(gatewayStamp(client.store.get().connection), {
+            source: "attachment",
+            name: "Notes.md",
+            mimeType: "text/markdown",
+            size: 2,
+            artifactId: "notes",
+            drawnOn: { ...gatewayStamp(client.store.get().connection), connectedAt: 1 },
+          }),
         sidebarHidden: sidebar?.hidden,
         onToggleSidebar: sidebar?.toggle,
         onTaskLink: links?.open,
@@ -329,6 +351,124 @@ async function engineHome() {
   });
   return draw();
 }
+const duo: WindowShape = {
+  width: 800,
+  height: 850,
+  sizeClass: "regular",
+  hasHinge: true,
+  verticalBarEdge: "none",
+  safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
+  regions: [],
+};
+
+it("F-553: opening a task on the open Duo keeps Home beside the chat", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  const home = () => host(root, "Home")[0]!.props.work;
+  await act(async () => home().open(home().all.find((row: Task) => row.key === first.key)));
+  expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+  expect(host(root, "Home")).toHaveLength(1);
+  expect(host(root, "ConversationList")).toHaveLength(0);
+  expect(host(root, "Home")[0]!.props.selectedKey).toBe(first.key);
+  await act(async () => home().open(home().recent[0]));
+  expect(host(root, "Chat")[0]!.props.name).toBe(second.key);
+  expect(host(root, "Home")[0]!.props.selectedKey).toBe(second.key);
+});
+
+it("F-553: selecting a result after unfolding Search opens it beside Home", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  await press(host(root, "Home")[0]!, "onSearch");
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  await press(host(root, "Search")[0]!);
+  expect(host(root, "Home")[0]?.props.selectedKey).toBe(first.key);
+  expect(host(root, "Chat")[0]?.props.name).toBe(first.key);
+});
+
+it("F-555: folding and rotating keep the chat and restore the left stack in order", async () => {
+  native.shape = duo;
+  const renderer = await engineHome();
+  const { root } = renderer;
+  const chat = () => host(root, "Chat")[0]!;
+  const change = async (shape: WindowShape) => {
+    native.shape = shape;
+    await act(async () => renderer.update(createElement(App, {})));
+  };
+  await press(host(root, "Home")[0]!);
+  await act(async () => host(root, "Home")[0]!.props.work.toggle());
+  await press(host(root, "ConversationList")[0]!);
+  expect(chat().props.name).toBe(first.key);
+  const place = chat().props.place;
+  await press(chat(), "onTasks");
+  expect(host(root, "BotTasks")[0]!.props.openKey).toBe(first.key);
+  await press(chat(), "onToggleSidebar");
+  expect(chat().props.sidebarHidden).toBe(true);
+  await press(chat(), "onInfo");
+  expect(chat().props.sidebarHidden).toBe(false);
+  const info = host(root, "TaskInfo")[0]!;
+  expect(info.props.task.key).toBe(first.key);
+  await press(chat(), "onFile");
+  const file = host(root, "TaskInfo")[1]!;
+  expect(file.props.attachment.name).toBe("Notes.md");
+  const visible = () => {
+    for (let node = file.parent; node; node = node.parent)
+      if (node.props.accessibilityElementsHidden) return false;
+    return true;
+  };
+  expect(visible()).toBe(true);
+  await change({ ...duo, sizeClass: "compact", width: 466 });
+  expect(visible()).toBe(false);
+  expect(chat().props.sidebarHidden).toBeUndefined();
+  expect(chat().props.place).toBe(place);
+  await change({
+    ...duo,
+    width: 932,
+    height: 678,
+    regions: [{ kind: "division", x: 466, y: 0, width: 0, height: 678 }],
+  });
+  await change(duo);
+  expect(visible()).toBe(true);
+  await press(file, "onClose");
+  await press(info, "onClose");
+  await press(host(root, "BotTasks")[0]!, "onBack");
+  expect(host(root, "BotTasks")).toHaveLength(0);
+  expect(host(root, "ConversationList")[0]!.props.selectedKey).toBe(first.key);
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "ConversationList")).toHaveLength(0);
+  expect(chat().props.place).toBe(place);
+  await change({ ...duo, sizeClass: "compact", width: 466 });
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "Chat")).toHaveLength(0);
+  await change(duo);
+  expect(chat().props.name).toBe(first.key);
+});
+
+it("F-553: Open beside keeps the right task mounted while reading another", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  const home = () => host(root, "Home")[0]!.props;
+  await act(async () => home().work.open(home().work.recent[0]));
+  const chat = host(root, "Chat")[0]!;
+  await act(async () => home().onOpenBeside(first));
+  expect(host(root, "Chat").map((node) => node.props.name)).toEqual([first.key, second.key]);
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "Chat")[0]).toBe(chat);
+});
+
+it("F-696: archiving the open task from All tasks leaves the list beside the empty pane", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  await act(async () => host(root, "Home")[0]!.props.work.toggle());
+  const list = () => host(root, "ConversationList")[0]!;
+  await press(list());
+  expect(list().props.selectedKey).toBe(first.key);
+  await act(async () => list().props.onTaskGone(first.key));
+  expect(list().props.selectedKey).toBeNull();
+  expect(host(root, "Chat")).toHaveLength(0);
+  expect(host(root, "NoChat")).toHaveLength(1);
+});
+
 it("F-707: waiting work stays followed through opening a chat and Back, then releases on settlement", async () => {
   work.follow.mockClear();
   work.unfollow.mockClear();
