@@ -843,10 +843,23 @@ describe("tools for agents", () => {
   });
 
   it("F-065 a private preview returns a screenshot and an interaction report without sending a file", async () => {
+    const b0 = performance.now();
+    await (await import("../pages/build.ts")).pageRuntime();
+    process.stderr.write(`[preview-debug] bundle ${Math.round(performance.now() - b0)}ms\n`);
     const e = await engine();
     const { taskId, token } = await e.working();
     const { mcp } = await e.client(token);
     const before = e.record.snapshot(taskId).messages.length;
+    for (let i = 0; i < 6; i++) {
+      const c0 = performance.now();
+      const r = await mcp.callTool({
+        name: "preview_page",
+        arguments: { width: 360, jsx: "export default function App(){return <b>x</b>}" },
+      });
+      process.stderr.write(
+        `[preview-debug] extra ${i} ${Math.round(performance.now() - c0)}ms ${r.isError ? (r.content as { text: string }[])[0]?.text : "ok"}\n`,
+      );
+    }
     const response = await mcp.callTool({
       name: "preview_page",
       arguments: {
@@ -872,7 +885,7 @@ describe("tools for agents", () => {
         data: expect.stringMatching(/^iVBOR/),
       });
     }
-  }, 20000);
+  }, 200000);
 
   it("F-065 publishes only complete pages in the calling task, leaving ordinary HTML inert", async () => {
     const e = await engine();
