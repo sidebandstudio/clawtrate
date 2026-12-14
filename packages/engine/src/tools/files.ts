@@ -34,7 +34,10 @@ export interface FileStore {
   /** Where a stored file is on disk. */
   path(hash: string): string;
   release(hash: string): void;
-  /** Removes each stored file `used` says no task holds, and what a stopped write left. */
+  /**
+   * Removes each stored file `used` says no task holds, and what a stopped write left. One that
+   * can't go now, as Windows keeps a file another program has open, stays for a later sweep.
+   */
   sweep(used: (hash: string) => boolean): void;
   read(hash: string, offset: number, length: number): Uint8Array;
 }
@@ -101,7 +104,11 @@ export function createFileStore(home: string): FileStore {
       for (const name of names) {
         const stray = name.endsWith(".tmp") && held.size === 0;
         if (stray || (STORED.test(name) && !held.has(name) && !used(name))) {
-          rmSync(join(folder, name), { force: true });
+          try {
+            rmSync(join(folder, name), { force: true });
+          } catch {
+            // Open in another program, which keeps it on Windows: the next sweep tries again.
+          }
         }
       }
     },
