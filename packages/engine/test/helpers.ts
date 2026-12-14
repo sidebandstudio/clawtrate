@@ -11,7 +11,7 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
  * The newest link: each earlier one builds on it.
  */
 export const BEFORE_MACHINES =
-  "ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
+  "DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
 
 /**
  * Takes the folder a task's saved conversation was made in back out, for a test that stands in for

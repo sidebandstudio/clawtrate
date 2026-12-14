@@ -473,14 +473,20 @@ describe("either side ends it", () => {
   it("F-710 Leave on the machine ends its session on the home at once", async () => {
     const at = await home();
     const work = await joined(at);
-    const { token } = readWork(work).home!;
+    const { id, token } = readWork(work).home!;
     const link = linked(work);
     await connected(at.me);
     expect(await leaveHome(work)).toBe(true);
     await link;
     expect(readWork(work)).toEqual({ on: true, limit: null });
     expect(await machines(at.me)).toEqual([]);
-    expect((await hello(at.port, { credential: token })).frame).toEqual(REFUSED);
+    // Its token is refused, and the home says which engine ended which session, over a restart too.
+    const ended = { engineId: at.record.engineId, machineId: id };
+    expect((await hello(at.port, { credential: token })).frame).toEqual({
+      t: "refused",
+      reason: "revoked",
+      ended,
+    });
   });
 
   it("F-710 a Leave the home can't hear yet keeps the session, and `work` tells the home once it can, with the switch off too", async () => {
@@ -521,6 +527,36 @@ describe("either side ends it", () => {
     await link;
     expect(readWork(work).home).toBeUndefined();
     expect(await machines(at.me)).toEqual([]);
+  });
+
+  it("F-710 a refusal that doesn't name this session at its own engine ends nothing here", async () => {
+    const refusals = [
+      { t: "refused", reason: "credential" },
+      { t: "refused", reason: "revoked" },
+      {
+        t: "refused",
+        reason: "revoked",
+        ended: { engineId: ANOTHER_ENGINE, machineId: SESSION.id },
+      },
+      { t: "refused", reason: "revoked", ended: { engineId: FAKE_ENGINE, machineId: "machine-2" } },
+    ];
+    for (const refusal of refusals) {
+      // Another engine at the address, which never had this session.
+      const fake = await fakeHome((_frame, socket) => {
+        socket.send(JSON.stringify(refusal));
+        socket.close();
+      });
+      const work = keptJoined(fake);
+      expect(await leaveHome(work)).toBe(false);
+      expect(readWork(work).home).toMatchObject({ ...SESSION, leaving: true });
+      const clock = manualClock();
+      working(work, { clock });
+      await vi.waitFor(() => {
+        clock.advance(RECONNECT_FIRST_MS);
+        expect(fake.seen.hellos).toBeGreaterThanOrEqual(3);
+      });
+      expect(readWork(work).home).toMatchObject(SESSION);
+    }
   });
 
   it("F-710 Leave says the machine left only once the home confirms it", async () => {

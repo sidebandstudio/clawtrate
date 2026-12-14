@@ -142,6 +142,8 @@ export interface Devices {
   flush(id: string): void;
   /** Ends the session, a device's or with `machine` a machine's; false for no such session. */
   revoke(id: string, machine?: boolean): boolean;
+  /** The id of the machine's session `token` was for, once that session has ended. */
+  machineEnded(token: string): string | undefined;
   rename(id: string, name: string): boolean;
   /**
    * Keeps `address` (or none) as the live session's push address, with what the device chose
@@ -224,7 +226,10 @@ export function createDevices(options: DevicesOptions): Devices {
       const session = sessions.get(id);
       return session !== undefined && sessions.delete(id) ? [session] : [];
     });
-    for (const { id } of gone) rows.remove(id);
+    for (const session of gone) {
+      if (isMachine(session)) rows.endMachine(session.id, session.hash.toString("hex"));
+      else rows.remove(session.id);
+    }
     const machines = gone.filter(isMachine).map(({ id }) => id);
     if (gone.length > 0)
       ended(
@@ -360,6 +365,7 @@ export function createDevices(options: DevicesOptions): Devices {
       end([id]);
       return true;
     },
+    machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
     rename(id, name) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;

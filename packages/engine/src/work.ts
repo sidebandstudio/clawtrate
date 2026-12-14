@@ -216,6 +216,22 @@ const fromHome = (frame: Record<string, unknown>, engineId: string): boolean =>
   frame.scopes.length === 1 &&
   frame.scopes[0] === "work";
 
+/**
+ * Whether the home says this computer's session there has ended: it names its own engine and that
+ * session. Any other refusal, as from another engine at the address, ends nothing here.
+ */
+function endedThere(frame: Record<string, unknown> | undefined, joined: Joined): boolean {
+  const ended = frame?.ended as Record<string, unknown> | null | undefined;
+  return (
+    frame?.t === "refused" &&
+    frame.reason === "revoked" &&
+    typeof ended === "object" &&
+    ended !== null &&
+    ended.engineId === joined.engineId &&
+    ended.machineId === joined.id
+  );
+}
+
 /** Dials the home and says `hello`; resolves with the open socket and the home's first answer. */
 function dial(
   at: { address: string; pin?: string | undefined },
@@ -335,10 +351,7 @@ export async function joinHome(
   }
 }
 
-/**
- * Whether the home confirms this computer's session there is over: it ended it on a `leave`, or it
- * no longer knows it.
- */
+/** Whether the home confirms this computer's session there is over: on a `leave`, or before. */
 async function toldLeft(joined: Joined): Promise<boolean> {
   let socket: WebSocket;
   let answer: Record<string, unknown>;
@@ -349,11 +362,8 @@ async function toldLeft(joined: Joined): Promise<boolean> {
     return false;
   }
   try {
-    if (answer.t === "refused")
-      return answer.reason === "credential" || answer.reason === "revoked";
-    if (!fromHome(answer, joined.engineId)) return false;
-    const said = await told(socket, LEAVE);
-    return said?.t === "refused" && said.reason === "revoked";
+    if (!fromHome(answer, joined.engineId)) return endedThere(answer, joined);
+    return endedThere(await told(socket, LEAVE), joined);
   } finally {
     await closed(socket);
   }
@@ -513,7 +523,7 @@ export function startWork(options: WorkOptions): Work {
         heard();
         const frame = frameOf(data);
         if (frame?.t === "refused") {
-          ended = frame.reason === "revoked" || frame.reason === "credential";
+          ended = endedThere(frame, joined);
           return;
         }
         // Every frame on the link is an object with its kind: anything else ends the link.

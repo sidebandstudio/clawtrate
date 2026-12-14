@@ -288,7 +288,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     queueMicrotask(() => {
       for (const connection of connections) {
         const { deviceId, refused } = connection;
-        if (deviceId !== undefined && which(deviceId) && !refused) refuse(connection, "revoked");
+        if (deviceId === undefined || !which(deviceId) || refused) continue;
+        // A machine is told which engine ended which session: only that ends it there.
+        refuse(connection, "revoked", connection.scopes?.includes("work") ? deviceId : undefined);
       }
     });
   const devices = createDevices({
@@ -343,9 +345,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
   /** A refused socket gives its pending place back at once, and is cut if it does not close. */
-  const refuse = (connection: Connection, reason: RefusedReason): void => {
+  const refuse = (connection: Connection, reason: RefusedReason, machineId?: string): void => {
     connection.refused = true;
-    send(connection, { t: "refused", reason });
+    const ended =
+      machineId === undefined ? {} : { ended: { engineId: record.engineId, machineId } };
+    send(connection, { t: "refused", reason, ...ended });
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
@@ -582,7 +586,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const via = { host: connection.host, deviceHost: connection.deviceHost };
     const session = owned === undefined ? devices.authenticate(frame.credential, via) : undefined;
     const given = owned ?? session?.scopes;
-    if (given === undefined) return refuse(connection, "credential");
+    if (given === undefined) {
+      const ended = owned === undefined ? devices.machineEnded(frame.credential) : undefined;
+      return ended === undefined
+        ? refuse(connection, "credential")
+        : refuse(connection, "revoked", ended);
+    }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
   };

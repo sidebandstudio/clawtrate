@@ -839,8 +839,10 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // chose it: only a bot that came here from a machine with none chosen here has not, and every
     // bot before chose its own. A turn keeps the machine it was sent for, null for this computer. A
     // routine's run is skipped while its bot waits for a subscription: both check-in tables are made
-    // again with that status allowed, as in 10.
+    // again with that status allowed, as in 10. A machine's session that has ended keeps its token's
+    // hash, so the engine can tell that machine, and no other, that it ended.
     sql: `
+      CREATE TABLE machines_ended (token_hash TEXT PRIMARY KEY, id TEXT NOT NULL);
       ALTER TABLE bots ADD COLUMN works_on TEXT;
       ALTER TABLE bots ADD COLUMN subscription_chosen INTEGER NOT NULL DEFAULT 1;
       ALTER TABLE turns ADD COLUMN works_on TEXT;

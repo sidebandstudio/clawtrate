@@ -1274,7 +1274,12 @@ export type ServerFrame =
        */
       lan?: { port: number; pin: string; addresses: string[] };
     }
-  | { t: "refused"; reason: RefusedReason }
+  | {
+      t: "refused";
+      reason: RefusedReason;
+      /** To a machine whose session has ended: this engine, and that session. */
+      ended?: { engineId: string; machineId: string };
+    }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
