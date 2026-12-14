@@ -827,6 +827,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 44,
+    // Beside a task's saved conversation, the folder its named subscription was confirmed on when
+    // that conversation's session was opened, kept as the conversation is: it goes on only in that
+    // folder. A conversation kept before has none, which on a named subscription proves nothing.
+    sql: "ALTER TABLE tasks ADD COLUMN agent_home TEXT;",
+  },
+  {
+    version: 45,
     // The machine bots work on that a bot works on, by that machine's session id; null for this
     // engine's own computer. A bot's subscription stays the one it runs on here. Whether the person
     // chose it: only a bot that came here from a machine with none chosen here has not, and every
@@ -837,7 +844,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bots ADD COLUMN works_on TEXT;
       ALTER TABLE bots ADD COLUMN subscription_chosen INTEGER NOT NULL DEFAULT 1;
       ALTER TABLE turns ADD COLUMN works_on TEXT;
-      CREATE TABLE check_ins_v44 (
+      CREATE TABLE check_ins_v45 (
         id TEXT PRIMARY KEY,
         bot_id TEXT NOT NULL,
         name TEXT NOT NULL,
@@ -858,10 +865,10 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         started_by_task TEXT,
         chain_depth INTEGER NOT NULL DEFAULT 0
       );
-      INSERT INTO check_ins_v44 SELECT * FROM check_ins;
-      CREATE TABLE check_in_runs_v44 (
+      INSERT INTO check_ins_v45 SELECT * FROM check_ins;
+      CREATE TABLE check_in_runs_v45 (
         id TEXT PRIMARY KEY,
-        check_in_id TEXT NOT NULL REFERENCES check_ins_v44 (id),
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v45 (id),
         slot INTEGER NOT NULL,
         fired_at INTEGER NOT NULL,
         task_id TEXT,
@@ -870,11 +877,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
           'skipped-too-soon', 'skipped-no-subscription', 'failed')),
         reason TEXT
       );
-      INSERT INTO check_in_runs_v44 SELECT * FROM check_in_runs;
+      INSERT INTO check_in_runs_v45 SELECT * FROM check_in_runs;
       DROP TABLE check_in_runs;
       DROP TABLE check_ins;
-      ALTER TABLE check_ins_v44 RENAME TO check_ins;
-      ALTER TABLE check_in_runs_v44 RENAME TO check_in_runs;
+      ALTER TABLE check_ins_v45 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v45 RENAME TO check_in_runs;
       CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
       CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
     `,

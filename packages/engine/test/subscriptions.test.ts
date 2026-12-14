@@ -1041,7 +1041,7 @@ describe("migration 34", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      // Migration 35's and 44's columns, at their defaults, come with them.
+      // Migration 35's and 45's columns, at their defaults, come with them.
       before.map((row) => ({
         ...row,
         subscription_id: null,
@@ -1297,7 +1297,7 @@ describe("migration 11", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
-    // Migration 15's, 18's, 21's, 24's, 28's and 44's columns, at their defaults, come with the
+    // Migration 15's, 18's, 21's, 24's, 28's and 45's columns, at their defaults, come with the
     // rest, and 25's count, 1 for a bot with a picture.
     const commands = {
       commands_json: null,

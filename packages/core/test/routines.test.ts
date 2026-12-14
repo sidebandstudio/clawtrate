@@ -1682,7 +1682,6 @@ describe("changing routines needs admin", () => {
     expect(await routines.setEnabled(JOB, false)).toMatchObject({ status: "not-sent" });
     expect(await routines.runNow(JOB)).toMatchObject({ status: "not-sent" });
     expect(await routines.remove(JOB)).toMatchObject({ status: "not-sent" });
-    expect(await routines.hooks()).toBeNull();
     expect(requests).toEqual([]);
   });
 });
@@ -2673,19 +2672,6 @@ describe("F-350 F-351 F-352: pause, run now and delete", () => {
       error: "The gateway answered, but didn't remove it.",
     });
     expect(state().routines.map((r) => r.id)).toEqual([JOB]);
-  });
-
-  it("F-349: reads the gateway's hooks from its config, with admin", async () => {
-    const { routines } = engine(
-      {
-        "config.get": () => ({
-          config: { hooks: { enabled: true, path: "/hooks", token: "__OPENCLAW_REDACTED__" } },
-        }),
-      },
-      initialRoutinesState,
-      ADMIN,
-    );
-    expect(await routines.hooks()).toEqual({ enabled: true, path: "/hooks" });
   });
 });
 

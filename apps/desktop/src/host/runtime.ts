@@ -21,15 +21,11 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "@clawtrate/engine";
 import type { EngineClient, HostClient } from "@clawtrate/engine-client";
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { provenEndpoint } from "../../../../tools/dev-gateway/src/endpoint.ts";
-import {
-  isNamedInstancePort,
-  runDirFor,
-  validateInstanceName,
-} from "../../../../tools/dev-gateway/src/instance.ts";
+import { runDirFor, validateInstanceName } from "../../../../tools/dev-gateway/src/instance.ts";
 import type { Identify } from "../../../../tools/dev-gateway/src/state-guard.ts";
 
 export { selectInstance } from "../../../../tools/dev-gateway/src/instance.ts";
@@ -73,23 +69,6 @@ export function readDevConnection(
     ...(options.identify ? { identify: options.identify } : {}),
   });
   return "refusal" in proof ? null : proof;
-}
-
-/**
- * The T3 Code stand-in of the development instance, when it was started with one
- * (`--with-t3-code-sign-in`): only a loopback address on a port of a named instance's own block.
- * Anything else, T3 Code's own port included, is none.
- */
-export function devT3CodeAddress(repoRoot: string, instance: string | null): string | undefined {
-  if (instance === null) return undefined;
-  let text: string;
-  try {
-    text = readFileSync(join(devRunDir(repoRoot, instance), "t3-code-address"), "utf8").trim();
-  } catch {
-    return undefined;
-  }
-  const port = /^http:\/\/127\.0\.0\.1:(\d+)\/mcp$/.exec(text)?.[1];
-  return port !== undefined && isNamedInstancePort(Number(port)) ? text : undefined;
 }
 
 /** The approve command to show. Only the development gateway gets the dev tooling's command. */
@@ -172,8 +151,10 @@ export type EngineHostRuntime = {
   ): { size: number; pieces(): AsyncGenerator<Uint8Array> };
   /**
    * The engine listens again, after its process restarted: the client goes there now, with the
-   * secret of its new start, and is let in only by that engine. Rejects, the client let go, when
-   * another engine answers, the engine refuses it or the socket closes first.
+   * secret of its new start, and is let in only by that engine. Rejects when another engine
+   * answers, the engine refuses it, or the socket goes first (it closes, or the engine stays
+   * silent): the client is let go for the first two, and at start; brought back to its engine, a
+   * socket that went first leaves it waiting, with what it holds, as a drop does.
    */
   reattach(engine: { port: number; ownerSecret: string; engineId: string }): Promise<void>;
   /** The engine is down: the client lets go and dials nothing until `reattach`. */
@@ -233,12 +214,6 @@ type GatewayRuntimeOptions = {
   readOnly?: boolean;
   /** The packaged desktop app (`app.isPackaged`): the only host that asks the finder by itself. */
   packaged?: boolean;
-  /** `HostInfo.t3CodeAddress`: where Connect first tries T3 Code. */
-  t3CodeAddress?: string | undefined;
-  /** A build run from the checkout: T3 Code's own port on this machine is never used, whoever typed it. */
-  devBuild?: boolean;
-  /** `ClientOptions.catchT3Return`: the browser's return for a gateway on another computer. */
-  catchT3Return?: ClientOptions["catchT3Return"];
   /**
    * The system's secure storage for this device's credentials. Without it they stay
    * in the data folder's files, as before, and the host has no full access.
@@ -311,9 +286,6 @@ export async function startHostRuntime(
     },
     ...(options.readOnly ? { readOnly: true } : {}),
     findAccounts: asksAccountFinder(options.packaged === true, process.env),
-    ...(options.devBuild ? { devBuild: true } : {}),
-    ...(options.catchT3Return ? { catchT3Return: options.catchT3Return } : {}),
-    ...(options.t3CodeAddress ? { t3CodeAddress: options.t3CodeAddress } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
     // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
     // holds, delays or reorders a message here.
@@ -351,7 +323,6 @@ export async function startHostRuntime(
         : null,
       ...(options.readOnly ? { readOnly: true } : {}),
       ...(fullControl ? { fullControl: true } : {}),
-      ...(options.t3CodeAddress ? { t3CodeAddress: options.t3CodeAddress } : {}),
     },
     // Files viewers add before sending, held in this process until a message takes them.
     policy: {

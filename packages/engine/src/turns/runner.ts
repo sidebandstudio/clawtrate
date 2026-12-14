@@ -368,9 +368,22 @@ const failureOf = (error: unknown): Failure =>
       ? { kind: "home_changed" }
       : { kind: "other", message: reason(error) };
 
+/**
+ * Whether a task's saved conversation goes on in the folder its subscription is confirmed on now
+ * (`now`). On a default subscription, which has no folder of its own, it does, as it always has. On
+ * a named one only when it was made in that same folder (`made`): one kept before folders were kept
+ * with it proves nothing, and neither does one of another folder, so neither is carried on.
+ */
+export function conversationGoesOn(named: boolean, made: string | null, now: string | null) {
+  if (!named) return true;
+  return made !== null && now !== null && made === now;
+}
+
 /** A task's open agent session, kept for its later turns. */
 interface Held {
   readonly session: AgentSession;
+  /** For a named subscription, the folder it was confirmed on when this session was opened. */
+  readonly home: string | null;
   /** The bot's setup it was opened with; a change opens a new one. */
   readonly key: string;
   readonly botId: string;
@@ -663,6 +676,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return retry === undefined || folderHolds(state, retry);
     });
 
+  /** The folder a named subscription is confirmed on now; null for a default one. */
+  const confirmedOn = (subscription: string, named: boolean): string | null =>
+    named ? (record.view((state) => state.subscription(subscription)?.homeIdentity) ?? null) : null;
+  const confirmedHome = (bot: BotSetup) =>
+    confirmedOn(bot.subscription ?? bot.agent, bot.home !== undefined);
+
   const checkHome = (turn: Running, bot: BotSetup): void => {
     if (bot.home === undefined) return;
     const subscription = record.view((state) => state.subscription(bot.subscription ?? bot.agent));
@@ -742,6 +761,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const id = event.agentSessionId;
     if (id === undefined) return;
+    // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
+    // as the new folder's. Checked here, and kept with the folder in the same write, nothing between.
+    if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
     // The same session again tells only of a model: Claude Code says the one that answered with
     // its first reply. One report a session carries a model, whichever process says it first, so
     // the record keeps one through resumes and restarts.
@@ -757,6 +779,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       taskId,
       agentSessionId: id,
       subscriptionId: held.subscription,
+      // The folder this session was opened in, kept with the id only while it is still the one
+      // confirmed (the decider's check). It goes no further than this engine's own command.
+      home: held.home,
       ...(model === undefined ? {} : { model }),
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
@@ -891,22 +916,38 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     adapter: AgentAdapter,
     choice: TurnChoice,
     turn: Running,
+    reopened = false,
   ): Promise<Held> => {
     // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
     const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
     const key = JSON.stringify(setup);
+    // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
+    const home = confirmedHome(bot);
     const kept = sessions.get(task.id);
-    if (kept?.key === key && !drops(kept.choice, choice)) {
+    if (kept?.key === key && kept.home === home && !drops(kept.choice, choice)) {
       kept.closeIdle?.();
       kept.closeIdle = undefined;
       return kept;
     }
     if (kept !== undefined) await closeSession(task.id, kept);
     if (closing) throw new EngineClosingError();
+    // Read again after that wait, together and with nothing between them and the open: the folder
+    // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
+    // What was read before the wait may be of a folder replaced and confirmed meanwhile.
+    checkHome(turn, bot);
+    const openedIn = confirmedHome(bot);
+    const saved = record.view((state) => ({
+      id: state.task(task.id)?.agentSessionId ?? null,
+      subscription: state.task(task.id)?.agentSubscription ?? null,
+      made: state.agentHome(task.id),
+    }));
     const subscription = bot.subscription ?? bot.agent;
-    const earlier = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
-    // A conversation made under one home cannot be carried on under another.
-    const moved = earlier !== null && task.agentSubscription !== subscription;
+    const earlier = adapter.capabilities().canResumeAfterRestart ? saved.id : null;
+    // A conversation made under one home cannot be carried on under another, nor in another folder.
+    const moved =
+      earlier !== null &&
+      (saved.subscription !== subscription ||
+        !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     linkFor(turn, task.botId);
     const start = situation?.start(task, messages, bot);
@@ -930,16 +971,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const gone = () => closing || deleted(task.id);
     // Held the moment it opens, so a close or a delete from then on closes it with the others.
     let held: Held | undefined;
+    // Another folder confirmed while it opened: it is given nothing, and opened once more.
+    let replaced = false;
     const settled = opened.then(
       (session) => {
         if (gone()) {
           granted?.revoke();
           return session.close().catch(() => {});
         }
-        const sessionId = moved ? null : task.agentSessionId;
+        if (confirmedHome(bot) !== openedIn) {
+          replaced = true;
+          granted?.revoke();
+          return session.close().catch(() => {});
+        }
+        const sessionId = moved ? null : saved.id;
         const botId = task.botId;
         const kept: Held = {
           session,
+          home: openedIn,
           key,
           botId,
           agent: bot.agent,
@@ -965,6 +1014,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     await opened;
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
+    if (replaced && !gone()) {
+      if (reopened) throw new LineError(SETTINGS_CHANGED_LINE);
+      checkHome(turn, bot);
+      return sessionFor(task, messages, bot, adapter, choice, turn, true);
+    }
     // Its task was deleted: the delete ended the turn.
     if (held === undefined || gone()) throw new Error("This task was deleted.");
     return held;
@@ -1056,6 +1110,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // session opened on it is not kept.
       try {
         checkHome(turn, bot);
+        // The folder its session was opened in, still the one confirmed: else it is given nothing.
+        if (held.home !== confirmedHome(bot)) throw new LineError(SETTINGS_CHANGED_LINE);
         if (!retryFolderHolds(turn.id)) {
           const id = bot.subscription ?? bot.agent;
           const name = record.view((state) => state.subscription(id)?.name) ?? bot.agent;
