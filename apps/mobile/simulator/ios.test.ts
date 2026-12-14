@@ -10568,9 +10568,20 @@ describe("the iOS app", () => {
       const read = ".*cat AGENTS\\.md.*";
       const readLine = async () =>
         (await layout()).get("action-line")?.find((box) => /cat AGENTS\.md/.test(box.text));
-      /** The result Raw shows, as one text. */
-      const rawResult = async () =>
-        ((await layout()).get("action-raw-block-text") ?? []).map((part) => part.text).join("\n");
+      // Arguments and Result share an id. On the folded Duo the result can be below the composer.
+      const rawResult = { id: "action-raw-block-text", text: lit(ENGINE_INSTRUCTIONS) };
+      const showRawResult: Step[] = [
+        {
+          scrollUntilVisible: {
+            element: rawResult,
+            direction: "DOWN",
+            timeout: TRANSCRIPT_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+        see(rawResult),
+      ];
       launch({ fresh: true, engine: true });
       await steps("engine-action-card", [
         waitFor({ id: "home" }, 120_000),
@@ -10630,13 +10641,13 @@ describe("the iOS app", () => {
         see({ id: "action-tab-readable", selected: true }),
         tap({ id: "action-tab-raw", below: { id: "transcript-start" } }),
         see({ id: "action-tab-raw", selected: true }),
-        // Only Raw read from the engine's record holds the result; loading, refused and failed
-        // Raw have no block.
-        waitFor({ id: "action-raw-block-text" }, 30_000),
+        // #2420: the call as the agent gave it, with the folder it ran in.
+        waitFor(
+          { id: "action-raw-block-text", text: `(?s).*"cwd": "${lit(ENGINE_FOLDER)}".*` },
+          30_000,
+        ),
+        ...showRawResult,
       ]);
-      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
-      // #2420: the call as the agent gave it, with the folder it ran in.
-      expect(await rawResult()).toContain(`"cwd": "${ENGINE_FOLDER}"`);
       await shoot("engine-action-raw");
 
       // F-429: leaving the task and coming back, it is still open, on Raw.
@@ -10647,15 +10658,14 @@ describe("the iOS app", () => {
         // It opens at its end: the open card's line is above, with its Raw under it.
         waitFor({ id: "transcript" }, 60_000),
         scrollTo({ id: "action-line", text: read }, "UP", TRANSCRIPT_SCROLL_MS),
-        scrollTo({ id: "action-raw-block-text" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         see({ id: "action-tab-raw", selected: true }),
+        ...showRawResult,
       ]);
-      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
 
       // F-090: the run's id is off its record; touch and hold on the run line copies it.
       setPasteboard("engine-run-copied", "Clawtrate action check: before Copy run id");
       await steps("engine-run-hold", [
-        scrollTo({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
         { longPressOn: { id: "run-line", text: ".*actions?.*" } },
         waitFor("Copy run id", 10_000),
       ]);
