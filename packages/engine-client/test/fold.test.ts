@@ -567,6 +567,19 @@ describe("the shell and the connection", () => {
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
   });
 
+  it("F-017 lists a task's preview as plain text, without its Markdown marks", () => {
+    const markdown = "Done. Here's where things stand:\n- **Groceries:** $412\n- Run `pnpm test`";
+    const frame = shell("Garden");
+    const state = foldShell(
+      initialState,
+      { ...frame, tasks: frame.tasks.map((each) => ({ ...each, preview: markdown })) },
+      read,
+    );
+    expect(state.tasksByBot.ada?.[0]?.preview).toBe(
+      "Done. Here's where things stand: Groceries: $412 Run pnpm test",
+    );
+  });
+
   it("carries whether the local network is on and listens, and nothing else of it", () => {
     const address = [192, 168, 1, 20].join(".");
     const lan = { on: true, listening: true, port: 4791, addresses: [address] };
