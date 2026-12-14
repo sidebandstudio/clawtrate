@@ -61,7 +61,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { BotJobInput } from "./BotJobInput.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
-import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
@@ -94,20 +94,27 @@ export async function shareBot(send: Send, share: ShareFile, botId: string, view
   return share(botFileName(read.name), bytes, viewer);
 }
 
-/** A pageSheet with Cancel, a title and the sheet's one filled button, as Rename is. */
+/**
+ * A pageSheet with Cancel, a title and the sheet's one filled button, as Edit order is: one row,
+ * the title between the two, and the body below the folded Duo's clock.
+ */
 function Sheet({
   id,
   title,
   busy,
+  done = false,
   action,
   onCancel,
   children,
 }: {
   id: string;
   title: string;
+  /** Working: Cancel waits, and the filled button says so. */
   busy: boolean;
-  /** The filled button; none while there is nothing to do but close. */
-  action: { label: string; disabled: boolean; onPress: () => void } | null;
+  /** Nothing more to do here but close: Cancel says Close. */
+  done?: boolean;
+  /** The filled button, disabled until there is something to do. */
+  action: { label: string; disabled: boolean; onPress: () => void };
   onCancel: () => void;
   children: ReactNode;
 }) {
@@ -125,33 +132,34 @@ function Sheet({
       onRequestClose={cancel}
     >
       <ScreenFrame top={false} testID={id} style={{ flex: 1, backgroundColor: c.bg }}>
-        <ClockRow
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: S["space-2"],
-            padding: S["space-4"],
-          }}
-        >
-          <Button
-            testID={`${id}-cancel`}
-            label={action ? "Cancel" : "Close"}
-            variant="quiet"
-            disabled={busy}
-            style={{ minHeight: TOUCH.taskRow }}
-            onPress={cancel}
-          />
-          <Txt
-            size={TOUCH.bodyText}
-            weight="strong"
-            accessibilityRole="header"
-            style={{ flexShrink: 1, textAlign: "center" }}
+        <ScreenScrollHeader bodyID={`${id}-body`}>
+          <ClockRow
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: S["space-2"],
+              paddingHorizontal: S["space-3"],
+              paddingVertical: S["space-2"],
+            }}
           >
-            {title}
-          </Txt>
-          {action && (
+            <Button
+              testID={`${id}-cancel`}
+              label={done ? "Close" : "Cancel"}
+              variant="quiet"
+              disabled={busy}
+              style={{ minHeight: TOUCH.taskRow }}
+              onPress={cancel}
+            />
+            <Txt
+              size={TOUCH.bodyText}
+              weight="strong"
+              accessibilityRole="header"
+              accessibilityLabel={title}
+              numberOfLines={1}
+              style={{ flex: 1, textAlign: "center" }}
+            >
+              {title}
+            </Txt>
             <Button
               testID={`${id}-send`}
               label={action.label}
@@ -161,9 +169,10 @@ function Sheet({
               style={{ minHeight: TOUCH.taskRow }}
               onPress={action.onPress}
             />
-          )}
-        </ClockRow>
+          </ClockRow>
+        </ScreenScrollHeader>
         <ScrollView
+          testID={`${id}-body`}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingHorizontal: S["space-4"],
@@ -292,15 +301,12 @@ export function DuplicateSheet({
       id="duplicate"
       title={redact(`Duplicate ${bot.name}`)}
       busy={phase === "making"}
-      action={
-        phase === "unconfirmed"
-          ? null
-          : {
-              label: phase === "making" ? "Duplicating…" : "Duplicate",
-              disabled: named === null || refusedName,
-              onPress: duplicate,
-            }
-      }
+      done={phase === "unconfirmed"}
+      action={{
+        label: phase === "making" ? "Duplicating…" : "Duplicate",
+        disabled: phase !== "form" || named === null || refusedName,
+        onPress: duplicate,
+      }}
       onCancel={() => onClose(null)}
     >
       <NameField
@@ -476,9 +482,13 @@ export function ImportSheet({
     }).then((outcome) => ended(chosen, check, outcome), lost);
   };
 
-  const busy = phase.at === "adding" || (phase.at === "choose" && phase.reading === true);
   let title = IMPORT_TITLE;
-  let action: Parameters<typeof Sheet>[0]["action"] = null;
+  // Add Bot waits for a file that reads: until then it is shown, and not offered.
+  let action: Parameters<typeof Sheet>[0]["action"] = {
+    label: "Add Bot",
+    disabled: true,
+    onPress: () => {},
+  };
   let body: ReactNode;
   if (phase.at === "choose") {
     body = (
@@ -607,7 +617,8 @@ export function ImportSheet({
     <Sheet
       id="import"
       title={redact(title)}
-      busy={busy}
+      busy={phase.at === "adding"}
+      done={phase.at === "unconfirmed"}
       action={action}
       onCancel={() => onClose(null)}
     >

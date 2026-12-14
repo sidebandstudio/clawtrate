@@ -14,6 +14,7 @@ import type { Pickers } from "../src/host/pickers.ts";
 import type { ShareFile } from "../src/host/share.ts";
 import { homeWork } from "../src/lists.ts";
 import { Home } from "../src/screens/Home.tsx";
+import { themeFor } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
 import { sleep } from "./fixtures/waits.ts";
 
@@ -180,6 +181,15 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     expect(textOf(one(renderer, "duplicate"))).toContain("Duplicate Otto");
     const field = one(renderer, "duplicate-name");
     expect(field.props.value).toBe("Otto copy");
+    // Duplicate is the sheet's one filled button, and the title keeps to the row between the two.
+    const fill = (id: string) =>
+      one(renderer, id).props.style({ pressed: false })[0].backgroundColor;
+    expect(fill("duplicate-send")).toBe(themeFor("light").c["bg-inverse"]);
+    expect(fill("duplicate-cancel")).toBe("transparent");
+    const title = renderer.root.find(
+      (node) => node.props.accessibilityRole === "header" && node.props.numberOfLines === 1,
+    );
+    expect(title.props.style).toMatchObject({ flex: 1, textAlign: "center" });
 
     await type(field, "Pip");
     await press(one(renderer, "duplicate-send"));
@@ -260,6 +270,10 @@ describe("a Clawtrate bot file added on iPhone", () => {
       { runtime: chat.runtime({ pickers } as never) },
     );
     const before = chat.me.client.state.bots.length;
+    // Before a file, Add Bot holds its place in the header, not offered, so the title stays centred.
+    expect(textOf(one(renderer, "import-send"))).toBe("Add Bot");
+    expect(one(renderer, "import-send").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(textOf(one(renderer, "import-cancel"))).toBe("Cancel");
     const creates = chat.sent("bot.create").length;
     await press(one(renderer, "import-choose"));
     await settle(() => all(renderer, "import-name").length > 0);
