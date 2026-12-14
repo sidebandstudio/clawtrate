@@ -620,20 +620,30 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   /**
    * A machine bots work on has ended, however it ended: its bots work on this engine from their
-   * next task. Committed once for each machine.
+   * next task, each keeping the subscription chosen here before only while it is signed in.
+   * Committed once for each machine.
    */
   const machineGone = (machineId: string): void => {
+    const signedIn = record
+      .shell(clock.now())
+      .subscriptions.filter((each) => programs?.signInOf(each)?.state === "ready")
+      .map((each) => each.id);
     try {
       record.commit({
         id: `${REPORT_ID_PREFIX}machine.gone:${machineId}`,
         kind: "machine.gone",
-        payload: { machineId },
+        payload: { machineId, signedIn },
         at: clock.now(),
       });
     } catch (error) {
       lastError = error;
     }
   };
+  // A machine whose end was not kept, as when the engine stopped first: its bots come back now.
+  const machinesNow = devices.list(() => false, true).map(({ id }) => id);
+  for (const machineId of record.machinesWorkedOn()) {
+    if (!machinesNow.includes(machineId)) machineGone(machineId);
+  }
 
   const welcome = (
     connection: Connection,

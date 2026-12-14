@@ -828,7 +828,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
         if (subscription !== undefined)
           events.push(...cancelRetriesForMove(state, row.id, subscription));
-        events.push({ kind: "bot.set", payload: { botId: row.id, set } });
+        const chosen = "subscription" in payload;
+        events.push({
+          kind: "bot.set",
+          payload: { botId: row.id, set, ...(chosen && { chosen }) },
+        });
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
       return { ...decided, events };
@@ -941,17 +945,19 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * The engine's own, once a machine bots work on has ended, however it ended: each bot that
-   * worked there works here from its next task. Nothing chooses a subscription for it, and a turn
-   * waiting for that machine stays bound to it.
+   * worked there works here from its next task. Nothing chooses a subscription for it: one chosen
+   * here before is kept only while `signedIn` names it. A turn waiting for that machine stays bound
+   * to it.
    */
   "machine.gone"(state, command) {
-    const { machineId } = command.payload;
-    const botIds = state
-      .bots()
-      .filter((bot) => bot.worksOn === machineId)
-      .map((bot) => bot.id);
-    if (botIds.length === 0) return { events: [], effects: [] };
-    return { events: [{ kind: "machine.gone", payload: { machineId, botIds } }], effects: [] };
+    const { machineId, signedIn } = command.payload;
+    const signed = Array.isArray(signedIn) ? signedIn : [];
+    const back = state.bots().filter((bot) => bot.worksOn === machineId);
+    if (back.length === 0) return { events: [], effects: [] };
+    const botIds = back.map((bot) => bot.id);
+    const unchosen = back.filter((bot) => !signed.includes(bot.subscription)).map((bot) => bot.id);
+    const payload = { machineId, botIds, unchosen };
+    return { events: [{ kind: "machine.gone", payload }], effects: [] };
   },
 };
 
@@ -1064,13 +1070,17 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE bots SET works_on = NULL WHERE works_on = ?").run(
       String(event.payload.machineId),
     );
+    db.prepare(
+      "UPDATE bots SET subscription_chosen = 0 WHERE id IN (SELECT value FROM json_each(?))",
+    ).run(JSON.stringify(event.payload.unchosen ?? []));
   },
   /** A person's `bot.update`: the settings it names, in its own commit. */
   "bot.set"(db, event) {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
     setColumns(db, id, set);
-    if ("subscription" in set) {
+    // Only a subscription the person named is chosen: a new agent's default is not.
+    if (event.payload.chosen === true) {
       db.prepare("UPDATE bots SET subscription_chosen = 1 WHERE id = ?").run(id);
     }
     keepSubscription(db, id);
