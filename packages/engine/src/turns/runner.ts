@@ -1097,7 +1097,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (bound === undefined) {
         return finish(turn, "failed", { kind: "other" }, NO_SUBSCRIPTION_THERE);
       }
-      adapter = machines?.adapter(machine, { botId: task.botId, agent: bot.agent, subscription: bound });
+      adapter = machines?.adapter(machine, {
+        botId: task.botId,
+        agent: bot.agent,
+        subscription: bound,
+      });
       if (adapter === undefined) return;
       // Its subscription's sign-in is that machine's: nothing of one here goes with it.
       const { home: _home, ...there } = bot;

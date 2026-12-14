@@ -149,7 +149,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";
 const isNames = (value: unknown): value is { id: string; name: string }[] =>
-  Array.isArray(value) && value.every((each) => isObject(each) && isText(each.id) && isText(each.name));
+  Array.isArray(value) &&
+  value.every((each) => isObject(each) && isText(each.id) && isText(each.name));
 
 const linksOf = (value: unknown): TurnLink[] => {
   if (value === undefined) return [];
@@ -195,7 +196,8 @@ function turnInputOf(value: unknown): TurnInput {
 }
 
 function steerInputOf(value: unknown): SteerInput {
-  if (!isObject(value) || !isText(value.text) || value.files !== undefined) throw new Error(REFUSED);
+  if (!isObject(value) || !isText(value.text) || value.files !== undefined)
+    throw new Error(REFUSED);
   const links = linksOf(value.links);
   return { text: value.text, ...(links.length > 0 && { links }) };
 }
@@ -203,7 +205,8 @@ function steerInputOf(value: unknown): SteerInput {
 function responseOf(value: unknown): { requestId: string; answer: RequestAnswer } {
   const answer = isObject(value) ? value.answer : undefined;
   if (!isObject(value) || !isText(value.requestId) || !isObject(answer)) throw new Error(REFUSED);
-  if (isText(answer.optionId)) return { requestId: value.requestId, answer: { optionId: answer.optionId } };
+  if (isText(answer.optionId))
+    return { requestId: value.requestId, answer: { optionId: answer.optionId } };
   if (isText(answer.text)) return { requestId: value.requestId, answer: { text: answer.text } };
   throw new Error(REFUSED);
 }
@@ -694,7 +697,12 @@ export function startWork(options: WorkOptions): Work {
       void run().then(
         (value) => send({ kind: "answer", id, ok: true, ...(value && { value }) }),
         (error: unknown) =>
-          send({ kind: "answer", id, ok: false, reason: (error as Error).message ?? REFUSED }),
+          send({
+            kind: "answer",
+            id,
+            ok: false,
+            reason: error instanceof Error ? error.message : REFUSED,
+          }),
       );
     const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>
       new Promise((resolve) => {
@@ -823,7 +831,8 @@ export function startWork(options: WorkOptions): Work {
           if (resolve === undefined) return;
           toolCalls.delete(id as string);
           const { status, contentType, body: said } = body;
-          const fits = Number.isInteger(status) && (status as number) >= 200 && (status as number) < 600;
+          const fits =
+            Number.isInteger(status) && (status as number) >= 200 && (status as number) < 600;
           return resolve({
             status: fits ? (status as number) : 502,
             ...(isText(contentType) && { contentType }),

@@ -92,7 +92,9 @@ function fitsEvent(event: Members): boolean {
     case "turn_started":
       return isText(turnId);
     case "message":
-      return isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean";
+      return (
+        isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean"
+      );
     case "work_item":
       return (
         isText(turnId) &&
@@ -218,7 +220,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     const { id, sid, turnId, headers, body: text } = body;
     if (!isText(id)) return;
     const answer = (status: number, contentType?: string | null, said = ""): void =>
-      link.send({ kind: "tool.answer", id, status, ...(contentType && { contentType }), body: said });
+      link.send({
+        kind: "tool.answer",
+        id,
+        status,
+        ...(contentType && { contentType }),
+        body: said,
+      });
     const remote = isText(sid) ? link.sessions.get(sid) : undefined;
     const server = remote?.toolServer;
     if (remote === undefined || server === undefined) return answer(401);
@@ -263,7 +271,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           if (unheard.length < UNHEARD_EVENTS) unheard.push(event);
           return;
         }
-        if (event.type === "turn_ended" && event.turnId === remote.turnId) remote.turnId = undefined;
+        if (event.type === "turn_ended" && event.turnId === remote.turnId)
+          remote.turnId = undefined;
         for (const listener of [...listeners]) listener(event);
       },
     };
@@ -300,7 +309,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       async startTurn(turn) {
         if (turn.files.length > 0) throw new Error(NO_FILES_THERE);
         remote.turnId = turn.turnId;
-        await ask("start", turn);
+        await ask("start", turn).catch((error: unknown) => {
+          remote.turnId = undefined;
+          throw error;
+        });
       },
       async steerTurn(steer) {
         if ((steer.files?.length ?? 0) > 0) throw new Error(NO_FILES_THERE);

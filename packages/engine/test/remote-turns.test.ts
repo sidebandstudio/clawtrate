@@ -2,6 +2,7 @@
 // runs its own program with its own sign-in, and what it reports lands in the home's record. A home
 // engine and the machine's `work`, each in a temporary home of its own on one computer, with the
 // scripted agent.
+import type * as nodeFs from "node:fs";
 import { readdirSync, readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -17,13 +18,20 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { createMachineHub, NO_FILES_THERE } from "../src/remote.ts";
 import type { Payload } from "../src/types.ts";
-import { joinHome, NO_SUCH_SUBSCRIPTION, readWork, setWork, startWork, SWITCH_OFF } from "../src/work.ts";
+import {
+  joinHome,
+  NO_SUCH_SUBSCRIPTION,
+  readWork,
+  setWork,
+  startWork,
+  SWITCH_OFF,
+} from "../src/work.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
 // folder changes. With no watcher, the frame is all that reads it, which these tests need.
 vi.mock("node:fs", async (original) => ({
-  ...(await original<typeof import("node:fs")>()),
+  ...(await original<typeof nodeFs>()),
   watch: () => {
     throw new Error("no watcher here");
   },
@@ -54,7 +62,10 @@ async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame>
 
 async function snapshot(peer: Peer, taskId: string) {
   peer.send({ t: "follow", stream: "task", taskId });
-  const shown = await until(peer, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+  const shown = await until(
+    peer,
+    (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+  );
   peer.send({ t: "unfollow", stream: "task", taskId });
   return shown as Frame & { turns: Frame[]; messages: Frame[]; requests: Frame[] };
 }
@@ -73,7 +84,9 @@ function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
     look: async () => ({ found: true, signedIn: true }),
     openSession: (input) => {
       opened.push(input);
-      return new ScriptedAgent({ turns: [[{ type: "say", pieces: ["At home"] }]] }).openSession(input);
+      return new ScriptedAgent({ turns: [[{ type: "say", pieces: ["At home"] }]] }).openSession(
+        input,
+      );
     },
   };
 }
@@ -102,9 +115,18 @@ async function machineAndHome(machineAgent: AgentAdapter, set = "subscription_ch
   const code = await ask(first.me, "call", "machine.code.create");
   const address = `ws://127.0.0.1:${first.running.port}`;
   const engineId = first.running.engineId;
-  await joinHome(work, { address, engineId }, (code.value as { code: string }).code, "Spare laptop");
+  await joinHome(
+    work,
+    { address, engineId },
+    (code.value as { code: string }).code,
+    "Spare laptop",
+  );
   const machineId = readWork(work).home!.id;
-  const made = await command(first.me, "bot.create", { name: "Pip", job: "Helps.", agent: "codex" });
+  const made = await command(first.me, "bot.create", {
+    name: "Pip",
+    job: "Helps.",
+    agent: "codex",
+  });
   const botId = (made.made as string[])[0]!;
   await vi.waitFor(async () => {
     first.me.send({ t: "follow", stream: "shell" });
@@ -132,7 +154,9 @@ async function machineAndHome(machineAgent: AgentAdapter, set = "subscription_ch
     await running.done;
   });
   await vi.waitFor(async () =>
-    expect((await ask(home.me, "read", "machines.list")).value).toMatchObject([{ connected: true }]),
+    expect((await ask(home.me, "read", "machines.list")).value).toMatchObject([
+      { connected: true },
+    ]),
   );
   const send = (text: string) => command(home.me, "message.send", { taskId, text });
   const turns = async () => (await snapshot(home.me, taskId)).turns;
@@ -142,7 +166,10 @@ async function machineAndHome(machineAgent: AgentAdapter, set = "subscription_ch
 const scripted = (...turns: ScriptStep[][]) =>
   new ScriptedAgent({
     turns,
-    capabilities: { canSteer: true, permissionModes: ["read-only", "ask", "auto-edit", "full-access"] },
+    capabilities: {
+      canSteer: true,
+      permissionModes: ["read-only", "ask", "auto-edit", "full-access"],
+    },
   });
 
 describe("a turn on the machine a bot works on", () => {
@@ -157,7 +184,14 @@ describe("a turn on the machine a bot works on", () => {
         opened.push(input);
         const made = { path: join(input.cwd, "notes.md"), kind: "made" as const };
         const script: ScriptStep[] = [
-          { type: "work", id: "w1", kind: "file_change", title: "Edit", status: "completed", changes: [made] },
+          {
+            type: "work",
+            id: "w1",
+            kind: "file_change",
+            title: "Edit",
+            status: "completed",
+            changes: [made],
+          },
           { type: "say", pieces: ["Planned ", "on the laptop."] },
         ];
         const program = new ScriptedAgent({ turns: [script] });
@@ -174,7 +208,11 @@ describe("a turn on the machine a bot works on", () => {
     expect(programs.flatMap((program) => program.started.map((turn) => turn.text))).toEqual([
       expect.stringContaining("Plan the launch."),
     ]);
-    const item = await ask(at.me, "read", "task.item", { taskId: at.taskId, turnId: shown.turns[0]!.id, itemId: "w1" });
+    const item = await ask(at.me, "read", "task.item", {
+      taskId: at.taskId,
+      turnId: shown.turns[0]!.id,
+      itemId: "w1",
+    });
     // Named in the bot's folder there, not as a file outside it.
     const { changes } = (item.value as { item: { changes: unknown[] } }).item;
     expect(changes).toEqual([{ path: "notes.md", kind: "made" }]);
@@ -255,7 +293,9 @@ describe("a turn on the machine a bot works on", () => {
     await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     at.me.send({ t: "follow", stream: "shell" });
     const shell = await until(at.me, (frame) => frame.t === "shell");
-    expect(shell.bots).toContainEqual(expect.objectContaining({ id: at.botId, name: "Pip the Second" }));
+    expect(shell.bots).toContainEqual(
+      expect.objectContaining({ id: at.botId, name: "Pip the Second" }),
+    );
     expect((await snapshot(at.me, at.taskId)).messages.at(-1)).toMatchObject({ text: "Renamed." });
   });
 
@@ -275,13 +315,19 @@ describe("a turn on the machine a bot works on", () => {
       .flat()
       .filter((each) => each !== undefined && !each.internal && each.family === "IPv4");
     for (const { address } of outside.slice(0, 1) as { address: string }[]) {
-      await expect(fetch(`http://${address}:${url.port}/mcp`, { method: "POST" })).rejects.toThrow();
+      await expect(
+        fetch(`http://${address}:${url.port}/mcp`, { method: "POST" }),
+      ).rejects.toThrow();
     }
     const initialize = JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
       method: "initialize",
-      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } },
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "0" },
+      },
     });
     const post = (token: string, headers: Record<string, string> = {}) =>
       fetch(server.url, {
@@ -301,7 +347,11 @@ describe("a turn on the machine a bot works on", () => {
     expect(kept(at.engineHome).some((bytes) => bytes.includes(server.bearerToken))).toBe(false);
 
     const [turn] = await at.turns();
-    await command(at.me, "request.answer", { turnId: turn!.id, requestId: "q1", answer: { text: "Friday" } });
+    await command(at.me, "request.answer", {
+      turnId: turn!.id,
+      requestId: "q1",
+      answer: { text: "Friday" },
+    });
     await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     // No turn runs now, so nothing is taken, whatever the secret.
     await vi.waitFor(async () => expect(await post(server.bearerToken)).toBe(403));
@@ -336,7 +386,10 @@ describe("a turn on the machine a bot works on", () => {
   });
 
   it("F-274 nothing runs on a machine whose own switch is off, whatever the home asks", async () => {
-    const agent = scripted([{ type: "say", pieces: ["First"] }], [{ type: "say", pieces: ["Never"] }]);
+    const agent = scripted(
+      [{ type: "say", pieces: ["First"] }],
+      [{ type: "say", pieces: ["Never"] }],
+    );
     const at = await machineAndHome(agent);
     await at.send("One.");
     await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
@@ -344,7 +397,10 @@ describe("a turn on the machine a bot works on", () => {
     // The session the home keeps for the task is refused a turn.
     await at.send("Two.");
     await vi.waitFor(async () =>
-      expect((await at.turns()).at(-1)).toMatchObject({ status: "failed", failureMessage: SWITCH_OFF }),
+      expect((await at.turns()).at(-1)).toMatchObject({
+        status: "failed",
+        failureMessage: SWITCH_OFF,
+      }),
     );
     expect(agent.started).toHaveLength(1);
     expect(at.atHome).toEqual([]);
@@ -379,10 +435,17 @@ describe("a turn on the machine a bot works on", () => {
     // A device that paired with the home is refused the same.
     const code = await ask(await owner(at.running.port), "call", "device.code.create");
     const device = await connect(at.running.port);
-    device.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: (code.value as { code: string }).code, name: "Ada's phone" } });
+    device.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      pair: { code: (code.value as { code: string }).code, name: "Ada's phone" },
+    });
     expect(await device.next()).toMatchObject({ t: "welcome" });
     device.send({ t: "work", body: { kind: "agents", agents: {} } });
-    expect(await until(device, (frame) => frame.t === "refused")).toEqual({ t: "refused", reason: "credential" });
+    expect(await until(device, (frame) => frame.t === "refused")).toEqual({
+      t: "refused",
+      reason: "credential",
+    });
   });
 });
 
@@ -392,7 +455,11 @@ describe("the home's remote adapter", () => {
     const hub = createMachineHub({ names: () => [{ id: "pip", name: "Pip" }] });
     const sent: Payload[] = [];
     const link = hub.link("machine-1", (body) => sent.push(body));
-    const adapter = hub.adapter("machine-1", { botId: "pip", agent: "codex", subscription: "codex" })!;
+    const adapter = hub.adapter("machine-1", {
+      botId: "pip",
+      agent: "codex",
+      subscription: "codex",
+    })!;
     return { hub, sent, link, adapter };
   };
   const input: OpenSessionInput = {
@@ -412,7 +479,17 @@ describe("the home's remote adapter", () => {
     const opening = adapter.openSession(input);
     const [open] = sent;
     expect(Object.keys(open!).sort()).toEqual(
-      ["agent", "botId", "id", "instructions", "kind", "model", "names", "sid", "subscription"].sort(),
+      [
+        "agent",
+        "botId",
+        "id",
+        "instructions",
+        "kind",
+        "model",
+        "names",
+        "sid",
+        "subscription",
+      ].sort(),
     );
     const text = JSON.stringify(open);
     for (const value of ["/home-engine", "home-secret-value", "home-token-value"]) {
@@ -421,7 +498,11 @@ describe("the home's remote adapter", () => {
     link.receive({ kind: "answer", id: open!.id, ok: true });
     const session = await opening;
     await expect(
-      session.startTurn({ turnId: "t1", text: "Hi", files: [{ path: "/home-engine/task-files/t1/a.txt" }] }),
+      session.startTurn({
+        turnId: "t1",
+        text: "Hi",
+        files: [{ path: "/home-engine/task-files/t1/a.txt" }],
+      }),
     ).rejects.toThrow(NO_FILES_THERE);
   });
 
@@ -431,15 +512,27 @@ describe("the home's remote adapter", () => {
     const open = sent[0]!;
     link.receive({ kind: "answer", id: open.id, ok: true });
     await opening;
-    const answered = (id: string) => sent.find((body) => body.kind === "tool.answer" && body.id === id);
-    link.receive({ kind: "tool", id: "x1", sid: "not-opened", turnId: "t1", headers: {}, body: "{}" });
+    const answered = (id: string) =>
+      sent.find((body) => body.kind === "tool.answer" && body.id === id);
+    link.receive({
+      kind: "tool",
+      id: "x1",
+      sid: "not-opened",
+      turnId: "t1",
+      headers: {},
+      body: "{}",
+    });
     link.receive({ kind: "tool", id: "x2", sid: open.sid, turnId: "t1", headers: {}, body: "{}" });
     await vi.waitFor(() => {
       expect(answered("x1")).toMatchObject({ status: 401 });
       expect(answered("x2")).toMatchObject({ status: 403 });
     });
     // An event for a session it didn't open is dropped, and one that doesn't fit too.
-    link.receive({ kind: "event", sid: "not-opened", event: { type: "turn_started", turnId: "t1" } });
+    link.receive({
+      kind: "event",
+      sid: "not-opened",
+      event: { type: "turn_started", turnId: "t1" },
+    });
     link.receive({ kind: "event", sid: open.sid, event: { type: "message", turnId: 1 } });
   });
 
@@ -454,6 +547,8 @@ describe("the home's remote adapter", () => {
     link.close();
     expect(seen.at(-1)).toBe("closed");
     expect(hub.linked("machine-1")).toBe(false);
-    expect(hub.adapter("machine-1", { botId: "pip", agent: "codex", subscription: "codex" })).toBeUndefined();
+    expect(
+      hub.adapter("machine-1", { botId: "pip", agent: "codex", subscription: "codex" }),
+    ).toBeUndefined();
   });
 });
