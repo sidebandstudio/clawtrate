@@ -354,6 +354,17 @@ export interface RequestOption {
 /** `dismissed`: the turn ended before the request was answered. */
 export type RequestStatus = "open" | "answered" | "dismissed";
 
+/**
+ * What an approval asks to do, taken from the call itself: a command and its text, a change and
+ * its files, a tool and its name, or more access. None where the call shows no such thing.
+ */
+export interface RequestAction {
+  readonly kind: "command" | "file_change" | "tool" | "access";
+  readonly command?: string;
+  readonly paths?: readonly string[];
+  readonly tool?: string;
+}
+
 export interface RequestEvent {
   readonly type: "request";
   readonly turnId: string;
@@ -362,6 +373,7 @@ export interface RequestEvent {
   readonly prompt: string;
   readonly options: readonly RequestOption[];
   readonly status: RequestStatus;
+  readonly action?: RequestAction;
 }
 
 /** One window of a limit, with only what the program gave. */

@@ -242,7 +242,8 @@ export class CodexSession implements AgentSession {
 
   #onRequest(rpcId: RpcId, method: string, params: unknown) {
     const own = this.#own;
-    const ask = describeAsk(method, params, own, this.#engine);
+    const changed = (itemId: string) => this.#turn?.changes.get(itemId);
+    const ask = describeAsk(method, params, own, this.#engine, undefined, changed);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
@@ -261,7 +262,8 @@ export class CodexSession implements AgentSession {
     if (call !== undefined && runsWithNoCard(call.tool, count)) {
       return this.#rpc.respond(rpcId, APPROVE_TOOL_CALL);
     }
-    const shown = count === undefined ? ask : describeAsk(method, params, own, this.#engine, count);
+    const shown =
+      count === undefined ? ask : describeAsk(method, params, own, this.#engine, count, changed);
     for (const event of this.#asks.add(rpcId, shown ?? ask, turn)) this.#emit(event);
   }
 

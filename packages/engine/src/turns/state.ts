@@ -15,7 +15,7 @@ import type {
   TurnStatus,
   WorkItem,
 } from "../types.ts";
-import type { TaskChange } from "../wire/frames.ts";
+import type { RequestAction, TaskChange } from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
 
@@ -161,6 +161,10 @@ export const toRequest = (row: Row): AgentRequest => ({
   status: String(row.status),
   answer: orNull(row.answer_json, (json) => JSON.parse(String(json)) as unknown),
   createdAt: Number(row.created_at),
+  ...(row.action_json == null
+    ? {}
+    : { action: JSON.parse(String(row.action_json)) as RequestAction }),
+  ...(row.answered_at == null ? {} : { answeredAt: Number(row.answered_at) }),
 });
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
@@ -575,8 +579,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
     db.prepare(
-      `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT (turn_id, id) DO NOTHING`,
+      `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at,
+         action_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?) ON CONFLICT (turn_id, id) DO NOTHING`,
     ).run(
       ...key,
       event.taskId,
@@ -584,6 +589,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "prompt"),
       JSON.stringify(event.payload.options ?? []),
       event.occurredAt,
+      event.payload.action === undefined ? null : JSON.stringify(event.payload.action),
     );
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = value(event, "status");
@@ -596,8 +602,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "request.answered"(db, event) {
     db.prepare(
-      "UPDATE requests SET status = 'answered', answer_json = ? WHERE turn_id = ? AND id = ?",
-    ).run(JSON.stringify(event.payload.answer), value(event, "turnId"), value(event, "requestId"));
+      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?
+       WHERE turn_id = ? AND id = ?`,
+    ).run(
+      JSON.stringify(event.payload.answer),
+      event.occurredAt,
+      value(event, "turnId"),
+      value(event, "requestId"),
+    );
   },
   "request.closed"(db, event) {
     db.prepare(

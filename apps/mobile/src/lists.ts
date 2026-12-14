@@ -2,6 +2,7 @@
 // Pure, so the unit tests cover it.
 
 import {
+  approvalHeadline,
   botMainConversation,
   gatewayBotHidden,
   gatewayStamp,
@@ -285,6 +286,8 @@ export type WorkRow = {
   draft?: string;
   card?: string;
   question?: string | null;
+  /** A waiting approval's call, shown under its plain words. */
+  call?: string;
 };
 
 export function homeWork(
@@ -341,12 +344,17 @@ export function homeWork(
           })),
         ...(transcript?.approvals ?? [])
           .filter((card) => card.status === "pending")
-          .map((card) => ({
-            card: card.id,
-            badge: "Approval" as const,
-            at: card.createdAt ?? 0,
-            preview: card.plugin?.title ?? "",
-          })),
+          .map((card) => {
+            const prompt = card.plugin?.title ?? "";
+            const headline = card.action ? approvalHeadline(card.action, prompt) : null;
+            return {
+              card: card.id,
+              badge: "Approval" as const,
+              at: card.createdAt ?? 0,
+              preview: headline?.words ?? prompt,
+              ...(headline && { call: headline.call }),
+            };
+          }),
       ].sort((a, b) => a.at - b.at);
       const first = cards[0];
       const request = { ...row };

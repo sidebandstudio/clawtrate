@@ -12,6 +12,7 @@ import type {
   NameTaskInput,
   NoticeEvent,
   OpenSessionInput,
+  RequestAction,
   RequestEvent,
   RequestOption,
   SessionEvent,
@@ -47,6 +48,7 @@ export type ScriptStep =
       readonly kind: "question" | "approval";
       readonly prompt: string;
       readonly options?: readonly RequestOption[];
+      readonly action?: RequestAction;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -277,7 +279,7 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [] } = step;
+        const { id, kind, prompt, options = [], action } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -286,6 +288,7 @@ class ScriptedSession implements AgentSession {
           prompt,
           options,
           status: "open",
+          ...(action === undefined ? {} : { action }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));

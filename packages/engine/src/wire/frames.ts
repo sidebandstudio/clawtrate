@@ -598,6 +598,17 @@ export interface WorkItem {
   changes?: TaskChange[];
 }
 
+/**
+ * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
+ * its files, a tool and its name, or more access.
+ */
+export interface RequestAction {
+  kind: "command" | "file_change" | "tool" | "access";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+}
+
 export interface AgentRequest {
   id: string;
   turnId: string;
@@ -609,6 +620,10 @@ export interface AgentRequest {
   status: string;
   answer: unknown;
   createdAt: number;
+  /** None where the agent's call showed no such thing, and on a request kept before the engine kept it. */
+  action?: RequestAction;
+  /** When the person answered it. None before that, and on one answered before the engine kept it. */
+  answeredAt?: number;
 }
 
 /**

@@ -408,6 +408,54 @@ describe("the transcript", () => {
   });
 });
 
+describe("F-721: an approval's action and when it was answered", () => {
+  it("reach the approval card and its run's closed card; one kept before has neither", () => {
+    const action = { kind: "command", command: "rm -rf ~/Downloads/old-receipts" };
+    const asked = (requestId: string, more: Record<string, unknown>) =>
+      event("request.changed", {
+        turnId: "u3",
+        requestId,
+        kind: "approval",
+        prompt: "rm -rf ~/Downloads/old-receipts",
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+        status: "open",
+        ...more,
+      });
+    let record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u3",
+      }),
+      event("turn.began", { turnId: "u3", canSteer: false }),
+      asked("a", { action }),
+      asked("b", {}),
+    ]);
+    expect(transcriptOf("t1", record, 5).approvals.map((card) => card.action)).toEqual([
+      action,
+      undefined,
+    ]);
+    const answered = event("request.answered", {
+      turnId: "u3",
+      requestId: "a",
+      answer: { optionId: "accept" },
+    });
+    record = applyEvents(record, [answered]);
+    expect(record.requests.map((request) => request.answeredAt)).toEqual([
+      answered.occurredAt,
+      undefined,
+    ]);
+    expect(transcriptOf("t1", record, 5).runs[0]?.closedCards).toEqual([
+      expect.objectContaining({ id: "u3:a", answeredAt: answered.occurredAt }),
+    ]);
+  });
+});
+
 describe("steps", () => {
   const item = (kind: string, title: string, status: string, detail?: string): WorkItem => ({
     id: "i1",

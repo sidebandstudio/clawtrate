@@ -144,6 +144,34 @@ describe("F-707: work across bots", () => {
       ).needs,
     ).toEqual([]);
   });
+  it("F-721: a waiting approval's row says what the bot wants to do, its call under it", () => {
+    const command = "rm -rf ~/Downloads/old-receipts";
+    const asking = (id: string, createdAt: number, action?: { kind: "command"; command: string }) =>
+      approvalCard(
+        {
+          ...request(id, createdAt),
+          kind: "approval",
+          taskId: "Beds",
+          prompt: command,
+          ...(action === undefined ? {} : { action }),
+        },
+        otto.id,
+      );
+    const here = {
+      ...state,
+      tasksByBot: { Pip: [], Otto: [beds] },
+      transcripts: {
+        Beds: {
+          ...transcript(beds),
+          approvals: [asking("new", 10, { kind: "command", command }), asking("old", 20)],
+        },
+      },
+    };
+    expect(homeWork(here, {}, new Map()).needs.map((row) => [row.preview, row.call])).toEqual([
+      ["Run a command", command],
+      [command, undefined],
+    ]);
+  });
   it("orders Recent by activity including typing and keeps all tasks and main chats reachable", () => {
     const here = {
       ...state,

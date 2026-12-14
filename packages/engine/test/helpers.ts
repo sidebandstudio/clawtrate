@@ -6,12 +6,17 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 
 /**
 /**
+ * Takes what an approval asks to do and when a request was answered back out, for a test that
+ * stands in for a record from before them. The newest link: each earlier one builds on it.
+ */
+export const BEFORE_REQUEST_ACTIONS =
+  "ALTER TABLE requests DROP COLUMN action_json; ALTER TABLE requests DROP COLUMN answered_at;";
+
+/**
  * Takes the machines bots work on back out, for a test that stands in for a record from before
  * them. The check-in tables keep the run statuses they allow: nothing before wrote the new one.
- * The newest link: each earlier one builds on it.
  */
-export const BEFORE_MACHINES =
-  "DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
+export const BEFORE_MACHINES = `${BEFORE_REQUEST_ACTIONS} DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;`;
 
 /**
  * Takes the folder a task's saved conversation was made in back out, for a test that stands in for

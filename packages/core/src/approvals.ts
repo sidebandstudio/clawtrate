@@ -73,6 +73,42 @@ export type ApprovalResolver = {
   id: string | null;
 };
 
+/** What an engine approval asks to do, as the engine recorded it from the agent's call. */
+export type ApprovalAction = {
+  kind: "command" | "file_change" | "tool" | "access";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+};
+
+/**
+ * An engine approval in plain words, and the call itself under them: the command, the files one a
+ * line, or, where the action holds neither, the request's own words (`prompt`).
+ */
+export function approvalHeadline(
+  action: ApprovalAction,
+  prompt: string,
+): { words: string; call: string } {
+  switch (action.kind) {
+    case "command":
+      return { words: "Run a command", call: action.command ?? prompt };
+    case "file_change": {
+      const paths = action.paths ?? [];
+      const words =
+        paths.length === 0
+          ? "Change files"
+          : paths.length === 1
+            ? "Change a file"
+            : `Change ${paths.length} files`;
+      return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
+    }
+    case "tool":
+      return { words: action.tool ? `Use ${action.tool}` : "Use a tool", call: prompt };
+    case "access":
+      return { words: "Get more access", call: prompt };
+  }
+}
+
 export type ApprovalCard = {
   id: string;
   kind: ApprovalKind;
@@ -135,6 +171,8 @@ export type ApprovalCard = {
   relation: "helper" | "messaged" | null;
   exec: ExecApprovalDetail | null;
   plugin: PluginApprovalDetail | null;
+  /** On the engine, what the approval asks to do, when its agent's call showed it. */
+  action?: ApprovalAction;
   systemAgent: SystemAgentApprovalDetail | null;
   /** The approval's `scope` (message send, payment, external post, standing grant), as sent. */
   scope: unknown;

@@ -498,8 +498,8 @@ describe("migration 35", () => {
       before.map((row) => ({ ...row, failure_choice: null, works_on: null })),
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
-    // none; 42 no message from before a place among its turn's calls; and 43 each item its
-    // changes, none.
+    // none; 42 no message from before a place among its turn's calls; 43 each item its changes,
+    // none; and 46 each request what it asks to do and when it was answered, none.
     const [messages, items, requests] = others;
     const unreplied = messages?.map((row) => ({ ...row, reply_json: null, calls_before: null }));
     const untimed = items?.map((row) => ({
@@ -508,7 +508,8 @@ describe("migration 35", () => {
       ended_at: null,
       changes_json: null,
     }));
-    expect(kept(after)).toEqual([unreplied, untimed, requests]);
+    const unasked = requests?.map((row) => ({ ...row, action_json: null, answered_at: null }));
+    expect(kept(after)).toEqual([unreplied, untimed, unasked]);
     expect(after.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
     expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     // A model chosen before is kept, the subscription it was chosen under unknown.

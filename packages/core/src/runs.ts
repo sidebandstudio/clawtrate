@@ -93,7 +93,11 @@ export type CardCloseReason =
   /** "Cancelled": the user pressed Stop. */
   | "cancelled";
 
-export type ClosedCard = PendingCard & { reason: CardCloseReason };
+export type ClosedCard = PendingCard & {
+  reason: CardCloseReason;
+  /** When the person answered it, where the engine recorded that. */
+  answeredAt?: number;
+};
 
 export type StepKind = "tool" | "reasoning";
 /**

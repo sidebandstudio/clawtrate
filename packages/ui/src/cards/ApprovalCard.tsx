@@ -520,7 +520,7 @@ function PendingApproval({
         )}
         {view.summary.middle}
         {view.summary.machine && <b>{view.summary.machine}</b>}
-        {view.summary.code ? "." : ""}
+        {view.summary.code && view.summary.lead ? "." : ""}
       </p>
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (

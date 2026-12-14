@@ -888,6 +888,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
     `,
   },
+  {
+    version: 46,
+    // What an approval asks to do, as its agent's call showed it, and when the person answered a
+    // request. Both null on a request kept before.
+    sql: `
+      ALTER TABLE requests ADD COLUMN action_json TEXT;
+      ALTER TABLE requests ADD COLUMN answered_at INTEGER;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

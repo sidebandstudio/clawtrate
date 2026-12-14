@@ -447,6 +447,26 @@ describe("a bot's question card in a chat on the engine", () => {
     },
   );
 
+  it("F-721: an approval says what the bot wants to do, the command under it, before and after", async () => {
+    const command = "rm -rf ~/Downloads/old-receipts";
+    const { renderer, transcript } = await asked([
+      {
+        ...approval("accept")[0]!,
+        prompt: command,
+        action: { kind: "command", command },
+      } as ScriptStep,
+    ]);
+    const text = (node: ReactTestInstance) =>
+      node.findAll((each) => each.type === ("Text" as never)).map((each) => each.children.join(""));
+    expect(text(one(renderer, "approval-title"))).toEqual(["Run a command"]);
+    expect(text(one(renderer, "approval-call"))).toEqual([command]);
+    await press(one(renderer, "approval-approve"));
+    await settle(() => transcript().approvals[0]?.status === "allowed");
+    const folded = one(renderer, "approval-folded");
+    expect(folded.props.accessibilityLabel).toBe(`Allowed once. Run a command. ${command}`);
+    expect(text(folded)).toEqual(["Allowed once", "Run a command", command]);
+  });
+
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
     const { chat, renderer, transcript } = await asked();
     expect(order(renderer)).toEqual(["turn-user", "turn-bot", "turn-user", "question-card"]);

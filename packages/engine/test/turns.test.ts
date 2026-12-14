@@ -13,7 +13,14 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import type { Message } from "../src/wire/frames.ts";
-import { BEFORE_ITEM_TIMES, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_ITEM_TIMES,
+  BEFORE_REQUEST_ACTIONS,
+  createTask,
+  recordPath,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
@@ -743,5 +750,61 @@ describe("migration 38", () => {
     expect(after.prepare("SELECT * FROM items").all()).toEqual(
       before.map((row) => ({ ...row, started_at: null, ended_at: null, changes_json: null })),
     );
+  });
+});
+
+describe("migration 46", () => {
+  it("F-721: keeps what an approval asks to do and when the person answered it", async () => {
+    const action = { kind: "command", command: "rm -rf ~/Downloads/old-receipts" } as const;
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "ask", id: "a1", kind: "approval", prompt: "rm", options: YES_NO, action }]],
+    });
+    const { record, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+    expect(record.snapshot(taskId).requests).toEqual([
+      expect.not.objectContaining({ answeredAt: expect.anything() }),
+    ]);
+    answer(record, turnId, "a1");
+    await worker.drain();
+    expect(record.snapshot(taskId).requests).toMatchObject([
+      { status: "answered", action, answeredAt: 5000 },
+    ]);
+  });
+
+  it("F-721: reads a request kept before as it read then", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    record.close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      ${BEFORE_REQUEST_ACTIONS}
+      INSERT INTO turns (id, task_id, message_id, status, created_at)
+        VALUES ('u1', '${taskId}', 'm1', 'finished', 1);
+      INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, answer_json,
+          created_at)
+        VALUES ('u1', 'a1', '${taskId}', 'approval', 'ls', '[]', 'answered', '{"optionId":"yes"}', 2);
+      UPDATE meta SET value = '45' WHERE key = 'schema_version';
+    `);
+    db.close();
+
+    const reopened = testRecord(path);
+    onTestFinished(() => reopened.close());
+    expect(reopened.snapshot(taskId).requests).toEqual([
+      {
+        id: "a1",
+        turnId: "u1",
+        taskId,
+        kind: "approval",
+        prompt: "ls",
+        options: [],
+        status: "answered",
+        answer: { optionId: "yes" },
+        createdAt: 2,
+      },
+    ]);
   });
 });

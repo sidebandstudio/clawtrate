@@ -44,7 +44,7 @@ import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.ts
 import { homeModel, newTaskBots, type homeWork, type WorkRow, type BotRow } from "../lists.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 
 type BotItem = { row: BotRow; onOpen: () => void; held: HeldBot; animate: boolean };
@@ -318,6 +318,7 @@ function WorkItem({
   const badge = row.badge === "Draft" ? null : row.badge;
   const when = badge ?? rowTime(row.at || null, now);
   const preview = redactExcerpt(row.draft ?? row.preview);
+  const call = row.call === undefined ? null : redactExcerpt(row.call);
   const titleText = (
     <Txt
       weight="strong"
@@ -358,6 +359,7 @@ function WorkItem({
         row.unread ? "Unread" : null,
         row.draft !== undefined ? "Draft" : null,
         preview,
+        call,
       ]
         .filter(Boolean)
         .join(", ")}
@@ -423,6 +425,17 @@ function WorkItem({
               </Txt>
             )}
             {preview}
+          </Txt>
+        )}
+        {call && (
+          <Txt
+            testID={`${group}-call-${redact(row.key)}`}
+            size={S["text-sm"]}
+            color="text-muted"
+            numberOfLines={stack ? 2 : 1}
+            style={{ fontFamily: FONTS.mono }}
+          >
+            {call}
           </Txt>
         )}
         {stack && status}

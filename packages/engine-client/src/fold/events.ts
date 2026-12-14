@@ -7,6 +7,7 @@ import {
   type HandoffStop,
   type Message,
   type Payload,
+  type RequestAction,
   type StoredEvent,
   type TaskChange,
   type TaskLink,
@@ -540,6 +541,7 @@ export const PROJECT: Record<string, Projector> = {
         status: "open",
         answer: null,
         createdAt: event.occurredAt,
+        ...(payload.action === undefined ? {} : { action: payload.action as RequestAction }),
       };
       next = { ...record, requests: [...record.requests, request] };
     }
@@ -557,6 +559,7 @@ export const PROJECT: Record<string, Projector> = {
       ...request,
       status: "answered",
       answer: event.payload.answer,
+      answeredAt: event.occurredAt,
     })),
   "request.closed": (record, event) =>
     editRequest(record, event.payload, (request) =>
