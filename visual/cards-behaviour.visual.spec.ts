@@ -998,9 +998,9 @@ test.describe("Messaged cards", () => {
     await expect(line).toHaveAccessibleName(
       "Messaged Marlow: Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. Working.",
     );
-    await expect(line.locator(".bot-line-verb")).toHaveText("Messaged");
-    await expect(line.locator(".bot-line-who")).toHaveText("Marlow");
-    await expect(line.locator(".bot-line-first")).toHaveText(/^Write a two-line entry/);
+    await expect(line.locator(".peer-line-verb")).toHaveText("Messaged");
+    await expect(line.locator(".peer-line-who")).toHaveText("Marlow");
+    await expect(line.locator(".peer-line-first")).toHaveText(/^Write a two-line entry/);
     await expect(line.locator(":scope > .avatar")).toBeVisible();
     await expect(line.locator(".state")).toHaveText("Working");
     // It sits under the message that started its run.
@@ -1016,7 +1016,7 @@ test.describe("Messaged cards", () => {
     const started = page.getByTestId("messaged-card");
     const line = started.locator(":scope > summary");
     // Only the call's start is known: a short verb, and no word that claims more.
-    await expect(line.locator(".bot-line-verb")).toHaveText("Messaging");
+    await expect(line.locator(".peer-line-verb")).toHaveText("Messaging");
     await expect(line.locator(".state")).toHaveCount(0);
     await expect(line).toHaveAccessibleName(/^Messaging Marlow: .* Call started\.$/);
     await expect(started).toHaveAttribute("data-live", "");
@@ -1026,7 +1026,7 @@ test.describe("Messaged cards", () => {
     );
     expect(
       await line.evaluate((element) => getComputedStyle(element, "::after").animationName),
-    ).toBe("bot-line-sweep");
+    ).toBe("peer-line-sweep");
     for (const [scene, live] of [
       ["messaged-working", true],
       ["messaged-replied", false],
@@ -1034,7 +1034,9 @@ test.describe("Messaged cards", () => {
     ] as const) {
       await openFixture(page, `commands=show&scene=${scene}`, "light");
       const card = page.getByTestId("messaged-card").last();
-      await expect(card.locator(":scope > summary > .bot-line-verb"), scene).toHaveText("Messaged");
+      await expect(card.locator(":scope > summary > .peer-line-verb"), scene).toHaveText(
+        "Messaged",
+      );
       if (live) await expect(card, scene).toHaveAttribute("data-live", "");
       else await expect(card, scene).not.toHaveAttribute("data-live");
       await expect(card.locator(":scope > summary > .avatar .creature"), scene).toHaveAttribute(
@@ -1386,10 +1388,10 @@ test.describe("Messaged cards", () => {
       await openFixture(page, `commands=show&scene=${scene}`, "light");
       const card = page.getByTestId("received-card");
       const line = card.locator(":scope > summary");
-      await expect(line.locator(".bot-line-verb")).toHaveText("Message from");
-      await expect(line.locator(".bot-line-who")).toHaveText("Otto");
+      await expect(line.locator(".peer-line-verb")).toHaveText("Message from");
+      await expect(line.locator(".peer-line-who")).toHaveText("Otto");
       await expect(line.locator(":scope > .avatar")).toBeVisible();
-      await expect(line.locator(".bot-line-first")).toHaveText(/^Write a two-line entry/);
+      await expect(line.locator(".peer-line-first")).toHaveText(/^Write a two-line entry/);
       await expect(line.locator(".state"), scene).toHaveText(state);
       await expect(line).toHaveAccessibleName(
         `Message from Otto: Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. ${state}.`,
@@ -1491,7 +1493,7 @@ test.describe("Messaged cards", () => {
       await page.locator(".app").waitFor();
       const line = page.getByTestId("messaged-card").locator(":scope > summary");
       // The words stay; the sweep is not seen and the working recipient holds a still pose.
-      await expect(line.locator(".bot-line-who"), scene).toHaveText("Marlow");
+      await expect(line.locator(".peer-line-who"), scene).toHaveText("Marlow");
       const sweep = await line.evaluate((element) => {
         const style = getComputedStyle(element, "::after");
         return [style.animationName, style.opacity];

@@ -236,7 +236,7 @@ export function BotMessageCardView({
   // when an event confirms where it went, the motion ends and the Clawling lands.
   return (
     <details
-      className="bot-line"
+      className="peer-line"
       data-target="bot"
       data-call={card.toolCallId ?? undefined}
       data-state={key}
@@ -261,7 +261,7 @@ export function BotMessageCardView({
         }
         onLanded={landed.end}
       />
-      <div className="card bot-line-body">
+      <div className="card peer-line-body">
         {thought && <div className="action-thought">{thought}</div>}
         {full && partial && (
           <p className="exchange-note" data-testid="exchange-partial">
@@ -395,9 +395,9 @@ function LineSummary({
   return (
     <summary aria-label={name} title={first} onAnimationEnd={onLanded}>
       <Avatar bot={bot} state={face} />
-      <span className="bot-line-verb">{verb}</span>
-      <span className="bot-line-who">{who}</span>
-      {first && <span className="bot-line-first">{first}</span>}
+      <span className="peer-line-verb">{verb}</span>
+      <span className="peer-line-who">{who}</span>
+      {first && <span className="peer-line-first">{first}</span>}
       {word && (
         <span className="state" data-tone={tone ?? undefined}>
           {word}
@@ -422,7 +422,7 @@ function useLanded(inFlight: boolean): { on: boolean; end: (event: AnimationEven
   return {
     on,
     end: (event) => {
-      if (event.animationName === "bot-line-land") setOn(false);
+      if (event.animationName === "peer-line-land") setOn(false);
     },
   };
 }
@@ -726,7 +726,7 @@ export function ReceivedCardView({
   // since nothing says what the sender is doing.
   return (
     <details
-      className="bot-line"
+      className="peer-line"
       data-run-id={run?.id}
       data-target="from"
       data-state={state}
@@ -747,7 +747,7 @@ export function ReceivedCardView({
         name={`Message from ${senderName}: ${first} ${word}.`}
         onLanded={landed.end}
       />
-      <div className="card bot-line-body">{body}</div>
+      <div className="card peer-line-body">{body}</div>
     </details>
   );
 }

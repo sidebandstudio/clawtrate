@@ -1355,7 +1355,7 @@ export function showAction(callId: string, root: ParentNode = document): boolean
   const call = CSS.escape(callId);
   const element =
     root.querySelector<HTMLElement>(`#${CSS.escape(actionDomId(callId))}`) ??
-    root.querySelector<HTMLElement>(`:is(.card.messaged, .bot-line)[data-call="${call}"]`);
+    root.querySelector<HTMLElement>(`:is(.card.messaged, .peer-line)[data-call="${call}"]`);
   if (!element) return false;
   const fold = element.closest<HTMLDetailsElement>(".action[data-fold]");
   const line = fold && !fold.open ? fold : element;
