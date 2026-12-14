@@ -5653,13 +5653,14 @@ describe("the iOS app", () => {
         "Before leaving the workshop, check the spare batteries, label the charger, and pack the field notebook with the equipment.";
       const content = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${passage}`).join("\n\n");
       await engineInstruction(url, credential, agrimony!, "AGENTS.md", content);
+      const taskName = "Screen frame check";
       const key = await engineTask(
         url,
         credential,
         agrimony!,
         // Short, so its reply is on screen when the task opens.
         "The backup finished at noon.",
-        "Screen frame check",
+        taskName,
       );
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
@@ -5777,13 +5778,44 @@ describe("the iOS app", () => {
           tap({ id: "bot-routines" }),
           waitFor({ id: "routines-screen" }),
         ]);
-        await open("task-rename", [
+        await steps("frame-task-rename", [
           tap({ id: "back" }),
           waitFor(tasksPage),
           waitFor(task),
           { longPressOn: task },
           tap("Rename"),
           waitFor({ id: "rename-field" }),
+        ]);
+        // On the folded Duo the field starts below the foot of the clock and connection mark.
+        await viewport("rename-sheet", "rename-frame", "rename-field", 16);
+        const renameBoxes = await layout();
+        const [cancel, save] = ["rename-cancel", "rename-save"].map((id) => {
+          const box = renameBoxes.get(id)?.[0];
+          expect(box, id).toBeDefined();
+          return box!;
+        });
+        // Cancel and Save share the top row, Save clear of the clock and connection mark.
+        expect(Math.min(cancel!.y2, save!.y2)).toBeGreaterThan(Math.max(cancel!.y1, save!.y1));
+        if (duo) {
+          const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+          if (shape.bar === "left") expect(cancel!.x1).toBeGreaterThanOrEqual(shape.safe.left - 2);
+          else expect(save!.x2).toBeLessThanOrEqual(shape.width - shape.safe.right + 2);
+        }
+        await take("task-rename");
+        // The field opens focused with the keyboard up and the cursor after the name: words typed
+        // with no tap go on its end. A fresh device's first keyboard shows its tip about sliding to
+        // type, closed once it comes.
+        await steps("frame-task-rename-focus", [
+          still,
+          {
+            runFlow: {
+              when: { visible: { text: "Continue" } },
+              commands: [tap({ text: "Continue" })],
+            },
+          },
+          waitFor({ id: "space" }, 20_000),
+          { inputText: "Frames" },
+          see({ id: "rename-field", text: lit(`${taskName}Frames`) }),
         ]);
         await steps("frame-select-text", [
           tap({ id: "rename-cancel" }),
