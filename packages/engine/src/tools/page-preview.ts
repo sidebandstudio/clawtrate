@@ -82,7 +82,7 @@ async function capture(
   signal: AbortSignal,
 ) {
   const child = spawn(
-    path,
+    process.env.PREVIEW_BROWSER || path,
     [
       "--headless",
       "--no-first-run",
@@ -103,6 +103,9 @@ async function capture(
         HOME: folder,
         TMPDIR: folder,
         PATH: "/usr/bin:/bin",
+        ...(process.env.PREVIEW_NO_DBUS
+          ? { DBUS_SESSION_BUS_ADDRESS: "disabled:", DBUS_SYSTEM_BUS_ADDRESS: "disabled:" }
+          : {}),
         ...(process.platform === "win32"
           ? { SystemRoot: process.env.SystemRoot, TEMP: folder, TMP: folder }
           : {}),
@@ -236,7 +239,7 @@ async function capture(
     process.stderr.write(
       `[preview-debug] FAILED ${input.offset}\n${marks.join("\n")}\n[chrome stderr]\n${err
         .split("\n")
-        .filter((l) => !l.includes("dbus/"))
+        .filter((l) => !l.includes("Failed to connect to the bus"))
         .slice(-60)
         .join("\n")}\n[end]\n`,
     );
