@@ -203,8 +203,8 @@ type Named = { id: string; name: string };
  * A message another bot sent this task's bot (`message_bot`), as the cards draw a message from
  * another bot: one whose item's `sender` is `bot` (`senderOf`), so a routine's never is. Who sent
  * it is the message's own `fromBot`, never the task's `startedBy` or where the message sits, and it
- * is named as `bots` names that bot. The task it came from is `startedBy`'s only when that names
- * the same bot.
+ * is named as `bots` names that bot. The task it came from is its own `fromTask` on a reply that
+ * came back, else `startedBy`'s only when that names the same bot.
  */
 function incomingOf(
   message: Message,
@@ -212,7 +212,8 @@ function incomingOf(
   bots: readonly Named[],
 ): InterSessionMessage | null {
   if (senderOf(message) !== "bot" || task === null) return null;
-  const from = task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null;
+  const from =
+    message.fromTask ?? (task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null);
   return {
     itemId: message.id,
     text: message.text,
@@ -233,6 +234,7 @@ function messagedOf(
   task: Task | null,
   bots: readonly Named[],
   tasks: Listed,
+  repliedFrom: ReadonlySet<string> = new Set(),
 ): Messaged | null {
   const taskId = item.startedTaskId;
   if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
@@ -255,6 +257,7 @@ function messagedOf(
     taskId,
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
+    ...(repliedFrom.has(taskId) ? { replied: true as const } : {}),
   };
 }
 
@@ -477,7 +480,9 @@ export function transcriptOf(
       shown.push(itemOf(message, message.id === brief, followsOf(record, message)));
   }
   const drawn = new Set(shown.map((item) => item.id));
-  const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks);
+  // The tasks whose reply came back here, by each reply's own record of where it was written.
+  const repliedFrom = new Set(record.messages.flatMap((message) => message.fromTask ?? []));
+  const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks, repliedFrom);
   const started = (item: WorkItem) => startedOf(item, record.task, tasks);
   const runs = record.turns.map((turn) => {
     const work = record.items

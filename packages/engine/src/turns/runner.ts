@@ -50,7 +50,7 @@ import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
-import { taskHandoff } from "./handoff.ts";
+import { briefHandoff, taskHandoff } from "./handoff.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -1214,14 +1214,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // over. A conversation that goes on is given it only as a note: its agent gives it no history.
       const history = command ? undefined : held.history;
       const owing = history !== undefined && held.resumedOwing;
-      const context = [owing ? history : undefined, note?.context].filter((part) => part);
+      // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
+      // the note: never that bot's conversation.
+      const brief = briefHandoff(record, {
+        taskId: task.id,
+        message,
+        timeZone,
+        readTask: held.revoke !== undefined,
+      });
+      const context = [owing ? history : undefined, brief?.handoff, note?.context].filter(
+        (part) => part,
+      );
       await held.session.startTurn({
         turnId: turn.id,
         text: ownCheckIn
           ? checkInText(checkIn?.name, body)
-          : message.fromBot
-            ? fromBotText(from?.name, body)
-            : body,
+          : brief !== undefined
+            ? brief.text
+            : message.fromBot
+              ? fromBotText(from?.name, body)
+              : body,
         files: given(turn, message),
         ...(links.length > 0 && { links }),
         ...(context.length === 0 ? {} : { context: context.join("\n\n") }),

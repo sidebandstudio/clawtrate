@@ -30,6 +30,7 @@ import { expect, type Page } from "@playwright/test";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
+import { briefWords } from "./brief-words.ts";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -233,8 +234,8 @@ export async function startStopEngine() {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          running = turn.text;
-          script.push(handoffScript(turn.text));
+          running = briefWords(turn);
+          script.push(handoffScript(running));
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
