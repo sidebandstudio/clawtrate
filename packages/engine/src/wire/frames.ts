@@ -576,6 +576,9 @@ export interface WorkItem {
    * none for a task started before it kept one (schema 37), or from an engine before this field.
    */
   startedTurnId?: string;
+  /** The message_bot handoff survives the removal of its destination. */
+  messagedBotId?: string;
+  targetState?: "open" | "archived" | "gone";
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.

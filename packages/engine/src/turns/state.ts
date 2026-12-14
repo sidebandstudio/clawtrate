@@ -53,9 +53,12 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
  * turn, as the handoff made by this very turn's call bound it.
  */
-export const ITEMS = `SELECT items.*, (SELECT turn_id FROM handoffs
-    WHERE handoffs.task_id = items.started_task_id AND handoffs.source_turn_id = items.turn_id)
-  AS started_turn_id FROM items`;
+export const ITEMS = `SELECT items.*, (SELECT json_object(
+    'turnId', h.turn_id, 'botId', CASE WHEN h.tool = 'message_bot' THEN h.bot_id END,
+    'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END)
+    FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
+    WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
+  AS handoff FROM items`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -119,6 +122,15 @@ const toHandoff = (row: Row): Handoff => ({
   stop: orNull(row.stop, String) as HandoffStop | null,
 });
 
+function destination(row: Row): Partial<WorkItem> {
+  if (row.handoff == null) return {};
+  const { turnId, botId, state } = JSON.parse(String(row.handoff));
+  return {
+    ...(turnId === null ? {} : { startedTurnId: turnId }),
+    ...(botId === null ? {} : { messagedBotId: botId, targetState: state }),
+  };
+}
+
 /** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
   id: String(row.id),
@@ -130,7 +142,7 @@ export const toItem = (row: Row): WorkItem => ({
   detail: JSON.parse(String(row.detail_json)) as unknown,
   ordinal: Number(row.ordinal),
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
-  ...(row.started_turn_id == null ? {} : { startedTurnId: String(row.started_turn_id) }),
+  ...destination(row),
   ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
   ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
   ...(row.changes_json == null
@@ -545,6 +557,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE turn_id = ? AND id = ? AND status IN ('open', 'answered')`,
     ).run(value(event, "turnId"), value(event, "requestId"));
   },
+  // The target task's own event projects its state. This copy reaches the sender's followers.
+  "handoff.target": () => {},
   /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
   "handoff.stop"(db, event) {
     const changed = db

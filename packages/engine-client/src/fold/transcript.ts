@@ -227,13 +227,7 @@ function incomingOf(
 /** The tasks the state lists, by their bot's id, each by its key: its id. */
 type Listed = Readonly<Record<string, readonly { key: string }[]>>;
 
-/**
- * The bot a call of this task's bot messaged (`message_bot`), the task the call started and that
- * task's first turn when the engine named it: a call that ended well and names the task it started
- * (`startedTaskId`), when the state lists that task under another bot it lists. `start_task` starts
- * a task of the bot's own, so its call is never one; a task or bot the state does not list draws
- * nothing.
- */
+/** The handoff confirms the send. Older engines named only the started task. */
 function messagedOf(
   item: WorkItem,
   task: Task | null,
@@ -242,11 +236,26 @@ function messagedOf(
 ): Messaged | null {
   const taskId = item.startedTaskId;
   if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
-  const botId = Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
+  const botId =
+    item.messagedBotId ??
+    Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
   if (botId === undefined || task === null || botId === task.botId) return null;
   const name = bots.find((bot) => bot.id === botId)?.name;
-  if (name === undefined) return null;
-  return { botId, name, taskId, ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}) };
+  if (name === undefined && item.messagedBotId === undefined) return null;
+  const listed = name !== undefined && tasks[botId]?.some((each) => each.key === taskId);
+  const unavailable =
+    item.targetState === "archived" || item.targetState === "gone"
+      ? item.targetState
+      : listed
+        ? undefined
+        : "unlisted";
+  return {
+    botId,
+    name: name ?? "another bot",
+    taskId,
+    ...(unavailable ? { unavailable } : {}),
+    ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
+  };
 }
 
 /**
