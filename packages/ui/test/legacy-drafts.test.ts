@@ -5,9 +5,12 @@
 import { describe, expect, it } from "vitest";
 import {
   adoptLegacyDraft,
+  discardStale,
   draftScopeOf,
   perEngineSince,
   provenLegacyScope,
+  retireStale,
+  staleDrafts,
   type DraftStorage,
 } from "../src/legacy-drafts.ts";
 
@@ -25,8 +28,16 @@ function storage(
   fail: { set?: (key: string) => boolean; remove?: (key: string) => boolean } = {},
 ) {
   const items = new Map(Object.entries(seed));
-  const store: DraftStorage & { items: Map<string, string> } = {
+  const store: DraftStorage & {
+    items: Map<string, string>;
+    length: number;
+    key(index: number): string | null;
+  } = {
     items,
+    get length() {
+      return items.size;
+    },
+    key: (index) => [...items.keys()][index] ?? null,
     getItem: (key) => items.get(key) ?? null,
     setItem: (key, value) => {
       if (fail.set?.(key)) throw new Error("full");
@@ -274,5 +285,69 @@ describe("F-073: a draft follows its engine, not its address (#2559)", () => {
     store.removeItem(WORDS(to));
     expect(adoptLegacyDraft(store, from, to)).toBe("none");
     expect(shown(store, to).words).toBeNull();
+  });
+});
+
+describe("F-722: a draft typed on This Mac before drafts were kept per engine (#2608)", () => {
+  const AT = (port: number) => `ws://127.0.0.1:${port}/ws|${TASK}`;
+  const twoCopies = () =>
+    storage({
+      [WORDS(AT(4790))]: "Water the beds tonight",
+      [LINKED(AT(4790))]: JSON.stringify(["t-compost"]),
+      [WORDS(AT(51234))]: "Order more seed trays",
+      [LINKED(AT(51234))]: JSON.stringify(["t-seeds", "t-compost"]),
+    });
+
+  it("lists every copy for the chat, words and linked tasks together, and shows none", () => {
+    const store = twoCopies();
+    expect(staleDrafts(store, TASK)).toEqual([
+      { from: AT(4790), words: "Water the beds tonight", linked: ["t-compost"] },
+      { from: AT(51234), words: "Order more seed trays", linked: ["t-seeds", "t-compost"] },
+    ]);
+    // The composer reads the engine's own scope only.
+    expect(shown(store, NEW)).toEqual({ words: null, linked: null });
+  });
+
+  it("lists nothing but This Mac's engine's copies of this chat, not yet decided", () => {
+    const store = storage({
+      [WORDS(`ws://127.0.0.1:4790/ws|t-other`)]: "Another chat",
+      [WORDS(`engine:engine-1|${TASK}`)]: "The engine's own",
+      [WORDS(`ws://127.0.0.1:18789|${TASK}`)]: "A gateway's",
+      [WORDS(`wss://box.example.invalid/ws|${TASK}`)]: "Another machine's",
+      [WORDS(AT(4791))]: "Moved before",
+      [`clawtrate.draft-decided.${AT(4791)}`]: NEW,
+      [LINKED(AT(4792))]: "not a list",
+    });
+    expect(staleDrafts(store, TASK)).toEqual([]);
+  });
+
+  it("Use takes one copy into the draft, and the other stays listed", () => {
+    const store = twoCopies();
+    const [chosen] = staleDrafts(store, TASK);
+    // As the composer keeps what Use added to it.
+    store.setItem(WORDS(NEW), chosen!.words);
+    store.setItem(LINKED(NEW), JSON.stringify(chosen!.linked));
+    retireStale(store, chosen!, NEW);
+    expect(shown(store, NEW)).toEqual({
+      words: "Water the beds tonight",
+      linked: JSON.stringify(["t-compost"]),
+    });
+    expect(staleDrafts(store, TASK).map((copy) => copy.from)).toEqual([AT(51234)]);
+  });
+
+  it("a copy the draft didn't keep whole stays listed", () => {
+    const store = twoCopies();
+    const [, second] = staleDrafts(store, TASK);
+    store.setItem(WORDS(NEW), second!.words);
+    store.setItem(LINKED(NEW), JSON.stringify(["t-seeds"]));
+    retireStale(store, second!, NEW);
+    expect(staleDrafts(store, TASK)).toHaveLength(2);
+  });
+
+  it("Discard removes only that copy", () => {
+    const store = twoCopies();
+    discardStale(store, AT(4790));
+    expect(staleDrafts(store, TASK).map((copy) => copy.from)).toEqual([AT(51234)]);
+    expect(shown(store, NEW)).toEqual({ words: null, linked: null });
   });
 });

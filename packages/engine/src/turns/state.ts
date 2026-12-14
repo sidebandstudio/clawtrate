@@ -121,6 +121,7 @@ const toHandoff = (row: Row): Handoff => ({
   botId: String(row.bot_id),
   turnId: orNull(row.turn_id, String),
   stop: orNull(row.stop, String) as HandoffStop | null,
+  replyBack: row.reply_back === 1,
 });
 
 function destination(row: Row): Partial<WorkItem> {

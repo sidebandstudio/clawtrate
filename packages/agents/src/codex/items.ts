@@ -20,11 +20,14 @@ export function textInput(text: string): UserInput {
 }
 
 /**
- * A turn's or a steer's input: the note first, then any other file named by its path in a marked
- * line, then the tasks the person linked in another marked line, then the person's words (a
- * command's words first, those lines after); each picture goes as a picture Codex reads itself.
+ * A turn's or a steer's input: the conversation so far, when given, and the note first, then any
+ * other file named by its path in a marked line, then the tasks the person linked in another marked
+ * line, then the person's words (a command's words first, those lines after); each picture goes as
+ * a picture Codex reads itself.
  */
-export function turnInput(input: SteerInput & Pick<TurnInput, "context" | "command">): UserInput[] {
+export function turnInput(
+  input: SteerInput & Pick<TurnInput, "context" | "history" | "command">,
+): UserInput[] {
   const pictures: TurnFile[] = [];
   const others: TurnFile[] = [];
   for (const file of input.files ?? []) (isPicture(file) ? pictures : others).push(file);

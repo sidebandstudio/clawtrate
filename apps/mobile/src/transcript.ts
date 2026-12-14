@@ -123,16 +123,8 @@ export type ChatRow =
    * or a line when it started none (F-125). A routine's (`routine`) is the same row, as "Routine".
    */
   | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
-  | {
-      kind: "event";
-      id: string;
-      text: string;
-      /**
-       * The text a turn the gateway started itself came with (`TranscriptItem.gatewayEvent`,
-       * OpenClaw 2026.11.10 and later), apart from the gateway's line. Absent otherwise.
-       */
-      eventText?: string;
-    }
+  /** A system line, such as the engine's own "Stopped because the engine restarted". */
+  | { kind: "event"; id: string; text: string }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
@@ -513,9 +505,8 @@ function rowsOf(
   }
   if (item.role === "system") {
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
-    const text = (item.gatewayEvent ? (texts[0] ?? "") : texts.join(" ")).trim();
-    const eventText = item.gatewayEvent ? texts[1] : undefined;
-    if (text) rows.push({ kind: "event", id: item.id, text, ...(eventText ? { eventText } : {}) });
+    const text = texts.join(" ").trim();
+    if (text) rows.push({ kind: "event", id: item.id, text });
     rows.push(...noteRow(item));
     return rows;
   }

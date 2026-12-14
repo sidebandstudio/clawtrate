@@ -39,6 +39,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
+import { Avatar } from "../src/components/Avatar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
 import { fieldMaxHeight } from "../src/presentation/composer.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
@@ -1028,6 +1029,17 @@ describe("a new task on the engine (F-282)", () => {
     const picker = one(drawn, "new-task-bot");
     const height = S["avatar-pill"] + 2 * picker.props.style.paddingVertical;
     expect(height + 2 * picker.props.hitSlop).toBeGreaterThanOrEqual(44);
+  });
+
+  it("F-708: opens as the start of a conversation with the bot: its picture, its name and what Send does", async () => {
+    const drawn = await drawOn(await engineChat([]), { newTask: true });
+    expect(drawn.renderer.root.findAllByType(Avatar).map((each) => each.props.size)).toContain(
+      S["avatar-hero"],
+    );
+    expect(texts(drawn, "new-task-name")).toEqual(["Otto"]);
+    expect(texts(drawn, "new-task-hint")).toEqual([
+      "Your first message starts a new task with Otto.",
+    ]);
   });
 
   it("opens with the composer ready, and its first message creates one task however often Send is pressed", async () => {

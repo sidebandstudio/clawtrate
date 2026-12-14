@@ -68,6 +68,107 @@ describe("the status strip (visual-language.md, section 11)", () => {
     }
   });
 
+  describe("on the engine, while it is away", () => {
+    const engine = (
+      status: ConnectionStatus,
+      change: Partial<ClawtrateState["connection"]> = {},
+    ): ClawtrateState => {
+      const base = state(status);
+      return {
+        ...base,
+        connection: {
+          ...base.connection,
+          engine: true,
+          computer: "homelab",
+          otherComputer: { name: "homelab", host: "homelab", current: true, here: "this Mac" },
+          ...change,
+        },
+      };
+    };
+
+    it("is a calm wait with its bot at work: connecting, then still connecting, with no countdown", () => {
+      for (const status of ["reconnecting", "connecting"] as const) {
+        expect(stripFor(engine(status), "dropped", null, "opening")).toEqual({
+          tone: "busy",
+          text: "Connecting to homelab…",
+          more: null,
+          action: "retry",
+          countdown: false,
+          scene: true,
+        });
+        expect(stripFor(engine(status), "dropped", null, "slow")?.text).toBe(
+          "Still connecting to homelab…",
+        );
+      }
+      // This Mac's own engine says its name the same way.
+      const here = state("reconnecting");
+      const mac = {
+        ...here,
+        connection: { ...here.connection, engine: true as const, computer: "this Mac" },
+      };
+      expect(stripFor(mac, "dropped", null, "opening")?.text).toBe("Connecting to this Mac…");
+    });
+
+    it("over a machine's kept view: the wait while it is away, nothing once it is connected", () => {
+      const saved = { at: 1, tasks: [], url: null };
+      expect(stripFor(engine("reconnecting", { saved }), "none", null, "slow")).toMatchObject({
+        text: "Still connecting to homelab…",
+        scene: true,
+      });
+      const gaveUp = { since: 1, failed: 3, gaveUp: { why: "unreachable" as const } };
+      expect(
+        stripFor(engine("disconnected", { saved, wait: gaveUp }), "none", null, "unreached"),
+      ).toMatchObject({ text: "Can't reach homelab", action: "tryAgain" });
+      expect(stripFor(engine("connected", { saved }), "dropped", null, "opening")).toBeNull();
+    });
+
+    it("this Mac's own engine away past the limit: it stopped responding, and Restart engine", () => {
+      const here = state("reconnecting");
+      const mac = {
+        ...here,
+        connection: { ...here.connection, engine: true as const, computer: "this Mac" },
+      };
+      expect(stripFor(mac, "dropped", null, "unreached")).toEqual({
+        tone: "danger",
+        text: "Clawtrate's engine stopped responding",
+        short: "Engine stopped responding",
+        more: null,
+        action: "restart",
+        countdown: false,
+      });
+    });
+
+    it("says it can't reach the machine only once the host gave up, with what to check and Try again", () => {
+      const gaveUp = { since: 1, failed: 3, gaveUp: { why: "unreachable" as const } };
+      for (const status of ["reconnecting", "disconnected"] as const) {
+        expect(stripFor(engine(status, { wait: gaveUp }), "dropped", null, "unreached")).toEqual({
+          tone: "danger",
+          text: "Can't reach homelab",
+          more: "Check that the machine is online.",
+          action: "tryAgain",
+          countdown: false,
+        });
+      }
+      const unknown = {
+        ...gaveUp,
+        gaveUp: { why: "host-unknown" as const, runOnce: "ssh homelab" },
+      };
+      expect(
+        stripFor(engine("reconnecting", { wait: unknown }), "dropped", null, "unreached"),
+      ).toMatchObject({
+        text: "homelab isn't one of your known SSH hosts yet",
+        more: "Run ssh homelab once in Terminal and accept it, then press Try again.",
+        action: "tryAgain",
+      });
+      // Back: the strip catches up as before, and the scene is gone.
+      expect(stripFor(engine("connected"), "dropped", null, "opening")).toMatchObject({
+        text: "Connected",
+        more: "catching up",
+      });
+      expect(stripFor(engine("connected"), "dropped", null, "opening")?.scene).toBeUndefined();
+    });
+  });
+
   it("names the gateway it cannot reach", () => {
     expect(stripFor(state("error"), "dropped", null)).toMatchObject({
       tone: "danger",
