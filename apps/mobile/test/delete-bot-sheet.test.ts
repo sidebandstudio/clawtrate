@@ -159,7 +159,7 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
   expect(textOf(byId("bot-delete-goes"))).not.toContain("null");
   expect(textOf(byId("bot-delete-stays"))).not.toContain("Its workspace folder");
   await type("Pip");
-  await act(async () => button("bot-delete-confirm").props.onPress());
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
   expect(deletes()).toEqual([
     [
       expect.objectContaining({
@@ -183,7 +183,7 @@ it("F-464: a folder another bot uses has the switch off and turned off, says who
   // Even a switch turned on behind the rule's back sends the folder kept.
   await act(async () => folder().props.onValueChange(true));
   await type("Pip");
-  await act(async () => button("bot-delete-confirm").props.onPress());
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
   expect(deletes()).toEqual([[expect.objectContaining({ deleteFiles: false })]]);
 });
 
@@ -191,7 +191,7 @@ it("F-050: a delete the engine refused keeps the sheet, says why, and asks for t
   await open(engineRead());
   send.mockImplementation(async () => ({ kind: "not-sent", message: "Pip is busy." }));
   await type("Pip");
-  await act(async () => button("bot-delete-confirm").props.onPress());
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
   expect(textOf(byId("bot-delete-note"))).toBe("Couldn't delete Pip: Pip is busy.");
   expect(byId("bot-delete-type").props.value).toBe("");
   expect(onClose).not.toHaveBeenCalled();
