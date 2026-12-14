@@ -194,18 +194,26 @@ function contents(folder: string): string[] {
 const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
 
 /**
- * Until `lift`, the system refuses to remove each path of `codes` with its code, as Windows refuses
- * a file another program holds open (`EBUSY` from `unlink`) or one it won't let go (`EPERM`), in
- * words that name the path, as the system's do. Each refusal is noted as its call and code.
+ * Until `lift`, the system refuses to remove each path of `codes`, or each path `codes` gives a code
+ * for, with its code, as Windows refuses a file another program holds open (`EBUSY` from `unlink`)
+ * or one it won't let go (`EPERM`), in words that name the path, as the system's do. Each refusal
+ * is noted as its call and code.
  */
-function refuseRemoving(codes: Record<string, string>): { calls: string[]; lift(): void } {
+function refuseRemoving(codes: Record<string, string> | ((path: string) => string | undefined)): {
+  calls: string[];
+  lift(): void;
+} {
   const { rmSync, unlinkSync } = fs;
   const calls: string[] = [];
+  const codeOf =
+    typeof codes === "function"
+      ? codes
+      : (path: string) => (Object.hasOwn(codes, path) ? codes[path] : undefined);
   const refusing =
     <T extends (at: NodeFs.PathLike, ...rest: never[]) => void>(name: string, real: T) =>
     (at: NodeFs.PathLike, ...rest: never[]): void => {
       const path = String(at);
-      const code = Object.hasOwn(codes, path) ? codes[path] : undefined;
+      const code = codeOf(path);
       if (code === undefined) return real(at, ...rest);
       calls.push(`${name} ${code}`);
       const words = `${code}: refused, ${name} '${path}'`;
@@ -251,9 +259,10 @@ const SAY = [{ type: "say" as const, pieces: ["Got it"] }];
 
 /**
  * An engine in `home` with the scripted agent as `codex`, and the files each turn was handed; what
- * it tells its log goes in `told`, unless it is started without one (`logged` false).
+ * it tells its log goes in `told`, unless it is started without one (`logged` false). A log that
+ * `throws` throws each line after taking it, with the home in its words.
  */
-async function engine(home: string, logged = true) {
+async function engine(home: string, logged: boolean | "throws" = true) {
   const told: string[] = [];
   const agent = new ScriptedAgent({ turns: Array.from({ length: 10 }, () => SAY) });
   const given: (readonly TurnFile[])[] = [];
@@ -278,7 +287,12 @@ async function engine(home: string, logged = true) {
     agents: new Map([["codex", adapter]]),
     env: {},
     clock: manualClock(),
-    ...(logged && { log: (line: string) => void told.push(line) }),
+    ...(logged && {
+      log: (line: string): void => {
+        told.push(line);
+        if (logged === "throws") throw new Error(`The log failed in ${home}.`);
+      },
+    }),
   });
   onTestFinished(() => started.close());
   return { engine: started, given, told, peer: await owner(started.port) };
@@ -638,12 +652,15 @@ describe("a stored file a sweep can't remove", () => {
   /**
    * A store on `platform` with three files no task holds, and what it told its log, if it has one.
    * The third's hash sorts last, so a sweep that stopped at either of the others would miss it on a
-   * disk that lists names in order.
+   * disk that lists names in order. A log that `throws` throws each line after taking it.
    */
-  function storeOn(platform: NodeJS.Platform, logged = true) {
+  function storeOn(platform: NodeJS.Platform, logged = true, throws = false) {
     const home = join(tempDir("engine-store-"), "home");
     const told: string[] = [];
-    const log = (line: string): void => void told.push(line);
+    const log = (line: string): void => {
+      told.push(line);
+      if (throws) throw new Error(`The log failed in ${home}.`);
+    };
     const store = createFileStore(home, { platform, ...(logged && { log }) });
     const [first, second, last] = ["kept", "held", "other"].map((word) => {
       const hash = store.hold(Buffer.from(`made-up bytes ${word}\n`));
@@ -724,6 +741,33 @@ describe("a stored file a sweep can't remove", () => {
     }
   });
 
+  it("goes on past a log that throws, tries every file and tells the log once a sweep", () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const { home, store, told, hashes, paths } = storeOn(platform, true, true);
+      const code = platform === "win32" ? "EPERM" : "EACCES";
+      const [one, two] = paths;
+      const refusal = refuseRemoving({ [one!]: code, [two!]: code });
+      // The log throws at whichever refused file comes first; the other is still tried, and the
+      // free one goes.
+      expect(() => store.sweep(() => false), platform).not.toThrow();
+      expect(refusal.calls, platform).toHaveLength(2);
+      expect(
+        paths.map((path) => existsSync(path)),
+        platform,
+      ).toEqual([true, true, false]);
+      expect(told, platform).toEqual([FILE_NOT_REMOVED_LINE]);
+      // The next sweep tries both again and tells the log once more.
+      expect(() => store.sweep(() => false), platform).not.toThrow();
+      expect(refusal.calls, platform).toHaveLength(4);
+      expect(told, platform).toEqual([FILE_NOT_REMOVED_LINE, FILE_NOT_REMOVED_LINE]);
+      refusal.lift();
+      store.sweep(() => false);
+      expect(readdirSync(join(home, "files")), platform).toEqual([]);
+      expect(told, platform).toHaveLength(2);
+      namesNothing(told, home, ...hashes);
+    }
+  });
+
   it("goes on in a running engine: the task's delete stands, an upload ends and the log is told without a path", async () => {
     const home = join(tempDir("engine-store-"), "home");
     const said = consoleLines();
@@ -752,6 +796,42 @@ describe("a stored file a sweep can't remove", () => {
     namesNothing(running.told, home, sha256(bytes), "notes");
     // Its log alone is told: nothing goes to standard error as well.
     expect(said).toEqual([]);
+  }, 60_000);
+
+  it("goes on in a running engine whose log throws: the delete stands, the other file goes and an upload ends", async () => {
+    const home = join(tempDir("engine-store-"), "home");
+    const running = await engine(home, "throws");
+    const { botId, taskId } = await botAndTask(running.peer);
+    const both = ["one", "two"].map((word) => Buffer.from(`made-up notes ${word}\n`));
+    for (const [index, bytes] of both.entries()) {
+      await putFile(running.peer, taskId, `notes-${index}.txt`, bytes);
+    }
+    const stored = both.map((bytes) => join(home, "files", sha256(bytes)));
+    // The system won't let go of the first of them a sweep tries, in whatever order the disk
+    // lists them, so the log throws before the sweep reaches the other.
+    const [call, code] = process.platform === "win32" ? ["unlink", "EPERM"] : ["rm", "EACCES"];
+    let refused: string | undefined;
+    const refusal = refuseRemoving((path) => {
+      if (!stored.includes(path)) return undefined;
+      refused ??= path;
+      return path === refused ? code : undefined;
+    });
+    await deleted(running.peer, taskId);
+    expect(refusal.calls).toEqual([`${call} ${code}`]);
+    expect(stored.filter((path) => existsSync(path))).toEqual([refused]);
+    expect(running.told).toEqual([FILE_NOT_REMOVED_LINE]);
+    // An upload ends with its own file, though the sweep after it is refused and the log throws.
+    const other = await newTask(running.peer, botId);
+    const dropped = await putFile(running.peer, other, "other.txt", Buffer.from("made-up\n"));
+    expect(refusal.calls).toEqual([`${call} ${code}`, `${call} ${code}`]);
+    expect(running.told).toEqual([FILE_NOT_REMOVED_LINE, FILE_NOT_REMOVED_LINE]);
+    refusal.lift();
+    expect(await ask(running.peer, "call", "file.drop", { fileId: dropped })).toMatchObject({
+      ok: true,
+    });
+    expect(readdirSync(join(home, "files"))).toEqual([]);
+    expect(running.told).toHaveLength(2);
+    namesNothing(running.told, home, ...both.map((bytes) => sha256(bytes)), "notes");
   }, 60_000);
 
   it("says the line on standard error, and only there, in a running engine started without a log", async () => {

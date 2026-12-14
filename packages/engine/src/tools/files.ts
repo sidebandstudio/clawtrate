@@ -57,7 +57,8 @@ export interface FileStoreOptions {
   platform?: NodeJS.Platform;
   /**
    * Told `FILE_NOT_REMOVED_LINE` once a sweep when a file it removes can't go, and the sweep goes
-   * on with the rest. Without it, the sweep throws that line at the first such file.
+   * on with the rest, even when this throws. Without it, the sweep throws that line at the first
+   * such file.
    */
   log?: (line: string) => void;
 }
@@ -148,8 +149,14 @@ export function createFileStore(
           } catch {
             // Said without the file's name or the system's words; the next sweep tries it again.
             if (log === undefined) throw new Error(FILE_NOT_REMOVED_LINE);
-            if (!told) log(FILE_NOT_REMOVED_LINE);
-            told = true;
+            if (!told) {
+              told = true;
+              try {
+                log(FILE_NOT_REMOVED_LINE);
+              } catch {
+                // A log that fails stops nothing: the sweep goes on with the rest.
+              }
+            }
           }
         }
       }
