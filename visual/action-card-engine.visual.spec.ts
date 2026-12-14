@@ -180,6 +180,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // The line says the command; Readable doesn't say it again (#2428).
       await expect(card.locator(":scope > summary .action-detail")).toHaveText("AGENTS.md");
       await expect(card.getByRole("tabpanel")).not.toContainText("Command");
+      if (size.phone) {
+        // F-430 #2811: at phone width the command is one line in one typeface, not "cat" beside
+        // the icon over "AGENTS.md".
+        const program = card.locator(":scope > summary .action-object");
+        const rest = card.locator(":scope > summary .action-detail .mono");
+        const [a, b] = [(await program.boundingBox())!, (await rest.boundingBox())!];
+        expect(Math.abs(a.y + a.height - (b.y + b.height))).toBeLessThanOrEqual(1);
+        expect(b.x).toBeGreaterThan(a.x + a.width);
+        const face = (locator: Locator) =>
+          locator.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return `${style.fontFamily} ${style.fontSize}`;
+          });
+        expect(await face(program)).toBe(await face(rest));
+      }
       await settle(page);
       const running = await gapToReply(page, card);
       expect(running.start - running.end).toBe(8);

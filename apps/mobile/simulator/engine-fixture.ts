@@ -93,6 +93,12 @@ export const ENGINE_BRIEF = "Writes a short answer slowly, and goes on only when
 export const ENGINE_LATE = `Starts only on the second try. ${ENGINE_BRIEF}`;
 /** The last words of a held reply, which name what it was asked. */
 export const heldDone = (text: string) => `Done with: ${text}`;
+/**
+ * A held turn asked this schedules a routine of each of `ENGINE_ROUNDS` into its own task, with the
+ * engine's `schedule_check_in`, while it holds (`holding`).
+ */
+export const ENGINE_ROUNDS_ASK = "Set up the watering rounds";
+export const ENGINE_ROUNDS = ["Water the beans.", "Water the roses."];
 /** A check's "go on" (`engineGoOn`): one file each, in the bot's own memory folder. */
 const GO_ON = /^go-on-[0-9a-f]+\.md$/;
 
@@ -110,6 +116,11 @@ export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.
 /** A reply with a draft for X in it, marked as the guide teaches (`drafts.ts`). */
 export const ENGINE_DRAFT_REPLY =
   "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
+
+/** The job of a bot that says nothing for `PONDER_MS` of each turn, then `ENGINE_REPLY`. */
+export const ENGINE_PONDERER = "Thinks a while before it answers.";
+// Longer than the check holds the engine's frames, on a hosted runner too.
+const PONDER_MS = 120_000;
 
 /** The job of a bot that answers each message with "Noted: " and the message. */
 export const ENGINE_NOTER = "Notes down what it is told.";
@@ -339,7 +350,7 @@ function leaveSkills(cwd: string) {
 const pauses: Array<() => void> = [];
 
 /** Calls one of the engine's tools as the turn whose server it is, and resolves with its result. */
-async function callTool(server: ToolServer, name: string, args: Record<string, string>) {
+async function callTool(server: ToolServer, name: string, args: Record<string, unknown>) {
   const answer = await fetch(server.url, {
     method: "POST",
     headers: {
@@ -398,13 +409,23 @@ function heard(session: AgentSession): (event: AgentEvent) => void {
  * `session`, whose turns hold their reply as `ENGINE_HOLDER` says, or as `ENGINE_BRIEF` says when
  * `brief`, its bot's folder `cwd`.
  */
-function holding(session: AgentSession, cwd: string, brief: boolean): AgentSession {
+function holding(
+  session: AgentSession,
+  cwd: string,
+  brief: boolean,
+  server?: ToolServer,
+): AgentSession {
   const tell = heard(session);
   const start = session.startTurn.bind(session);
   session.startTurn = async (turn) => {
     const from = goneOn(cwd);
     const before = pauses.length;
     await start(turn);
+    if (server !== undefined && turn.text.includes(ENGINE_ROUNDS_ASK))
+      void (async () => {
+        for (const text of ENGINE_ROUNDS)
+          await callTool(server, "schedule_check_in", { text, every_minutes: 60 });
+      })().catch((error: unknown) => console.error(`The rounds weren't set up: ${String(error)}`));
     // The turn's pause began as it started, and its end lets the turn finish.
     const wake = pauses[before];
     const reply = brief ? HELD_GROWN : HELD_LONG;
@@ -555,6 +576,13 @@ class LookedAgent extends ScriptedAgent {
       ],
     ],
   });
+  readonly #ponderer = new ScriptedAgent({
+    clock: { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()) },
+    turns: Array.from(
+      { length: 10 },
+      () => [{ type: "pause", ms: PONDER_MS }, say(ENGINE_REPLY)] as const,
+    ),
+  });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
@@ -581,6 +609,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("The other bots here:")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    if (own.includes(ENGINE_PONDERER)) return this.#ponderer.openSession(input);
     if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
     if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
     if (own.includes(ENGINE_THINKER)) return this.#thinker.openSession(input);
@@ -596,7 +625,7 @@ class LookedAgent extends ScriptedAgent {
     // A late bot's job holds the brief bot's.
     const brief = own.includes(ENGINE_BRIEF);
     if (own.includes(ENGINE_HOLDER) || brief)
-      return holding(await this.#holder.openSession(input), input!.cwd, brief);
+      return holding(await this.#holder.openSession(input), input!.cwd, brief, input!.toolServer);
     if (own.includes(ENGINE_LATE_ASKER) && input?.toolServer)
       return askingLate(await this.#lateAsker.openSession(input), input.toolServer);
     const script = [...SCRIPTS].find(([job]) => own.includes(job));
@@ -1263,6 +1292,50 @@ export function engineGoOn(url: string, credential: string, botId: string) {
   return asOwner(url, credential, (client) =>
     client.call("bot.file.write", { botId, name, text: "Go on.\n", hash: null }),
   );
+}
+
+/**
+ * A held bot's task (`ENGINE_HOLDER`) whose first turn, still held, scheduled a routine of each of
+ * `ENGINE_ROUNDS` into the task, each then run as the owner runs one: both wait in the task behind
+ * the held turn. Resolves with the task's key and the routines' ids, in `ENGINE_ROUNDS`' order.
+ */
+export function engineQueuedRounds(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: ENGINE_ROUNDS_ASK,
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    await settled(client, "the held turn", (state) =>
+      state.transcripts[key]?.runs[0]?.text.startsWith(HELD_FIRST),
+    );
+    // A routine as the list gives it: its text as a preview, whole for one this short.
+    type Listed = { id: string; preview: string; taskId: string | null };
+    // The turn's calls are made as it starts; read until both routines are there.
+    let ids: string[] = [];
+    for (let tries = 0; tries < 120 && ids.length < ENGINE_ROUNDS.length; tries += 1) {
+      const page = (await client.read("checkins.list", { botId, limit: 50 })) as {
+        checkIns: Listed[];
+      };
+      ids = ENGINE_ROUNDS.flatMap(
+        (text) =>
+          page.checkIns.find((each) => each.preview === text && each.taskId === key)?.id ?? [],
+      );
+      if (ids.length < ENGINE_ROUNDS.length) await new Promise((done) => setTimeout(done, 500));
+    }
+    if (ids.length < ENGINE_ROUNDS.length) throw new Error("The turn's routines weren't made.");
+    for (const checkInId of ids) await client.command("checkin.run", { checkInId });
+    await settled(
+      client,
+      "both routines' messages in the task",
+      (state) =>
+        (state.transcripts[key]?.items ?? []).filter((item) => item.sender === "check-in")
+          .length === ENGINE_ROUNDS.length,
+    );
+    return { key, routines: ids };
+  });
 }
 
 /** A task for the bot with no message yet, as the owner makes one: resolves with its key. */

@@ -60,7 +60,13 @@ import { isMessagedStep } from "./presentation/messaged.ts";
 import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
-import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
+import {
+  nextRunRow,
+  replyCutOff,
+  sendingLineFor,
+  statusLineFor,
+  type AvatarState,
+} from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
 import {
@@ -144,11 +150,13 @@ export type ChatRow =
  * connected and the task is caught up, lost while it reconnects or catches up, off when the person
  * closed it. `warn` while it waits for you, in the warning colour. `shimmer` while the bot thinks
  * or works, as the desktop's phrase. `callId` names the running call.
- * `name` is the bot's, as the line says it to VoiceOver.
+ * `name` is the bot's, as the line says it to VoiceOver; `label`, when set, is all it says (a
+ * message on its way, `sendingLineFor`).
  */
 export type RunningLine = {
   text: string;
   name: string;
+  label?: string;
   tone: "live" | "lost" | "off";
   warn?: true;
   state: AvatarState;
@@ -298,6 +306,19 @@ export function runningWords(
       callId: view.callId,
     };
   }
+  // Your message on its way where nothing runs: the run's line takes this place once it shows.
+  const sending = transcript ? sendingLineFor(transcript, link.connected) : null;
+  if (sending)
+    return {
+      text: sending.phrase,
+      name: botName,
+      ...(sending.name === undefined ? {} : { label: sending.name }),
+      tone,
+      state: sending.state,
+      badge: sending.badge,
+      shimmer: tone === "live",
+      callId: null,
+    };
   if (task.status !== "running") return null;
   // A task update can follow the end of its run. Use the run's reported start before
   // falling back to when the task row changed.
@@ -332,7 +353,8 @@ export function chatFaceState(
   transcript: Transcript | undefined,
   line: RunningLine | null,
 ): AvatarState {
-  if (line) return line.state;
+  // A message on its way says nothing of the bot (`label`): its face waits for the run.
+  if (line && line.label === undefined) return line.state;
   if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
   switch (task.status) {
     case "waiting":
@@ -663,8 +685,14 @@ export function chatRows(
   // History's block of the reply the live row draws, known by where it stands, never by its
   // words: left out, so the reply stays the live row the person was reading.
   const reply = active ? replyRow(active, transcript.items) : null;
+  // The running turn's live rows go at the end of its own turn: in place of its reply's message,
+  // which they draw, or else before the next message that starts another run, queued behind it
+  // (#2485), as the desktop's (`nextRunRow`); with neither, at the chat's end.
+  const nextRow = active ? nextRunRow(active, transcript) : null;
+  let liveAt: number | null = null;
   let previous: number | null = null;
   for (const item of transcript.items) {
+    if (item.id === nextRow && liveAt === null) liveAt = rows.length;
     // The runs whose turn this message of yours follows end first.
     rows.push(...ended(places.before.get(item.id)));
     // A failed run's row that only repeats its error: its card says it, once.
@@ -719,13 +747,19 @@ export function chatRows(
     );
     if (places.incomplete.has(item.id))
       rows.push({ kind: "note", id: `incomplete:${item.id}`, text: ENDING_WORDS.incomplete });
+    // The reply's message the live row draws: a steer that joined after its first words stays
+    // after it.
+    if (item.id === reply?.itemId && liveAt === null) liveAt = rows.length;
   }
   rows.push(...ended(places.before.get(null)));
   // What a run has written, before it lands in history: the run going on, and each run that
   // ended whose reply history holds no row for yet (`replyAwaited`), as the desktop holds them
   // (`heldByEngine`). The row keeps its id as the run ends, so it stays where it was.
+  // The running turn's are its own, placed with it (`liveAt`).
+  const own: ChatRow[] = [];
   for (const run of transcript.runs) {
     if (run !== active && !replyAwaited(run, transcript.items)) continue;
+    const into = run === active ? own : rows;
     if (run.text.trim() === "" || echoesRunError(run.text, run)) continue;
     const streaming =
       run === active && !run.textComplete && link.connected && link.current !== false;
@@ -744,14 +778,14 @@ export function chatRows(
           })),
       )[0];
       if (thought?.type === "thought")
-        rows.push({
+        into.push({
           kind: "thought",
           id: thought.key,
           thought: thought.thought,
           revision: run.reasoningRevision,
         });
     }
-    rows.push({
+    into.push({
       kind: "bot",
       id: `live:${run.id}`,
       text: run.text,
@@ -760,10 +794,12 @@ export function chatRows(
     });
     // A reply a stop or a failure cut off keeps its text, and says so once (F-433).
     if (replyCutOff(run))
-      rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });
+      into.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });
   }
   changesBefore(Infinity);
   const running = runningWords(task, transcript, botName, link, scrub);
-  if (running) rows.push({ kind: "running", id: "running", ...running });
+  if (running) own.push({ kind: "running", id: "running", ...running });
+  if (liveAt === null) rows.push(...own);
+  else rows.splice(liveAt, 0, ...own);
   return rows;
 }
