@@ -166,15 +166,22 @@ test("F-065 a broken script reports a failure and the surrounding page still wor
   );
 });
 
-test("F-065 a private preview pictures a canvas at its real scale and a tall page to its end", async ({
-  page,
-}) => {
-  const { frame, worker, preview } = await pageRuntime();
-  // A canvas twice its drawn size and redrawn every frame, then enough page to pass the
-  // preview's own viewport, ending in a green bar.
-  const source = await compilePage(
-    {
-      html: `<style>body{margin:0;background:#fff}canvas{display:block;width:100%;height:auto}</style>
+process.stderr.write(
+  "[preview-debug] " +
+    (await import("node:child_process"))
+      .execSync("df -h /dev/shm 2>&1; nproc 2>&1; free -m 2>&1; true")
+      .toString(),
+);
+for (let i = 0; i < 20; i++)
+  test(`F-065 a private preview pictures a canvas at its real scale and a tall page to its end ${i}`, async ({
+    page,
+  }) => {
+    const { frame, worker, preview } = await pageRuntime();
+    // A canvas twice its drawn size and redrawn every frame, then enough page to pass the
+    // preview's own viewport, ending in a green bar.
+    const source = await compilePage(
+      {
+        html: `<style>body{margin:0;background:#fff}canvas{display:block;width:100%;height:auto}</style>
       <canvas width="1440" height="720"></canvas>
       <div style="height:1100px"></div><div style="height:40px;background:#0a0"></div>
       <script>
@@ -185,64 +192,64 @@ test("F-065 a private preview pictures a canvas at its real scale and a tall pag
           requestAnimationFrame(draw);
         })();
       </script>`,
-    },
-    { botId: "example", botsRoot: "" },
-  );
-  const capture = (offset: number) =>
-    previewInChrome(
-      preview,
-      { frame, worker, page: source, width: 728, offset, dark: true, check: "" },
-      new AbortController().signal,
-    ).catch((error: Error) => {
-      if (/Preview needs Chrome/.test(error.message)) return null;
-      throw error;
-    });
-  // Read the PNG back in this test's own browser. A negative y counts from the bottom.
-  const read = (png: string, points: [number, number][]) =>
-    page.evaluate(
-      async ({ png, points }) => {
-        const image = await createImageBitmap(
-          await (await fetch("data:image/png;base64," + png)).blob(),
-        );
-        const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
-        context.drawImage(image, 0, 0);
-        return {
-          height: image.height,
-          colors: points.map(([x, y]) =>
-            Array.from(
-              context.getImageData(x, y < 0 ? image.height + y : y, 1, 1).data.slice(0, 3),
-            ),
-          ),
-        };
       },
-      { png, points },
+      { botId: "example", botsRoot: "" },
     );
-  const whole = await capture(0);
-  test.skip(!whole, "This machine has no Chrome, Chromium or Edge for the preview.");
-  if (!whole || typeof whole === "string" || !whole.png) throw new Error("No picture.");
-  const [red, blue, green, white] = [
-    [204, 0, 0],
-    [0, 102, 204],
-    [0, 170, 0],
-    [255, 255, 255],
-  ];
-  expect(
-    await read(whole.png, [
-      [100, 100],
-      [620, 100],
-      [364, -10],
-    ]),
-  ).toEqual({ height: 1504, colors: [red, blue, green] });
-  const end = await capture(1200);
-  if (!end || typeof end === "string" || !end.png) throw new Error("No picture.");
-  // The right edge is the page itself, with no scrollbar drawn over it.
-  expect(
-    await read(end.png, [
-      [724, 100],
-      [364, -10],
-    ]),
-  ).toEqual({ height: 304, colors: [white, green] });
-});
+    const capture = (offset: number) =>
+      previewInChrome(
+        preview,
+        { frame, worker, page: source, width: 728, offset, dark: true, check: "" },
+        new AbortController().signal,
+      ).catch((error: Error) => {
+        if (/Preview needs Chrome/.test(error.message)) return null;
+        throw error;
+      });
+    // Read the PNG back in this test's own browser. A negative y counts from the bottom.
+    const read = (png: string, points: [number, number][]) =>
+      page.evaluate(
+        async ({ png, points }) => {
+          const image = await createImageBitmap(
+            await (await fetch("data:image/png;base64," + png)).blob(),
+          );
+          const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          return {
+            height: image.height,
+            colors: points.map(([x, y]) =>
+              Array.from(
+                context.getImageData(x, y < 0 ? image.height + y : y, 1, 1).data.slice(0, 3),
+              ),
+            ),
+          };
+        },
+        { png, points },
+      );
+    const whole = await capture(0);
+    test.skip(!whole, "This machine has no Chrome, Chromium or Edge for the preview.");
+    if (!whole || typeof whole === "string" || !whole.png) throw new Error("No picture.");
+    const [red, blue, green, white] = [
+      [204, 0, 0],
+      [0, 102, 204],
+      [0, 170, 0],
+      [255, 255, 255],
+    ];
+    expect(
+      await read(whole.png, [
+        [100, 100],
+        [620, 100],
+        [364, -10],
+      ]),
+    ).toEqual({ height: 1504, colors: [red, blue, green] });
+    const end = await capture(1200);
+    if (!end || typeof end === "string" || !end.png) throw new Error("No picture.");
+    // The right edge is the page itself, with no scrollbar drawn over it.
+    expect(
+      await read(end.png, [
+        [724, 100],
+        [364, -10],
+      ]),
+    ).toEqual({ height: 304, colors: [white, green] });
+  });
 
 test("F-065 a page's ordinary code works: selects, built events, storage, boxes, and one failing handler", async ({
   page,
