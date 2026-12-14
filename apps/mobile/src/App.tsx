@@ -55,6 +55,7 @@ import {
 } from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
+import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
@@ -324,6 +325,10 @@ function Screens({
     },
     [client, setRoute],
   );
+  const firstBot = useFirstBot(state, (botId, ask) => {
+    setupAsks.created(botId, ask);
+    setRoute(mainRoute(client.store.get(), botId));
+  });
   // A tapped notification waits for the engine's welcome and its task list (`tappedRoute`).
   const [tap, setTap] = useState(() => taps?.launched() ?? null);
   useEffect(() => taps?.listen(setTap), [taps]);
@@ -813,6 +818,7 @@ function Screens({
   const showHome = (all: boolean) => (
     <Home
       state={state}
+      firstBot={all ? undefined : firstBot}
       seen={seen}
       now={now}
       kept={keptBot}

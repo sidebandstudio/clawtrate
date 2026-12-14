@@ -1,0 +1,151 @@
+import { STARTER_BOTS, type StarterBotId } from "@clawtrate/core";
+import { useRef } from "react";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import type Svg from "react-native-svg";
+import { STARTERS_HEADING } from "../../../../packages/ui/src/bots/starter-make.ts";
+import type { FirstBotFlow } from "../presentation/first-bot.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { capturePicture, PictureForCapture } from "./CreaturePicker.tsx";
+import { CheckIcon } from "./icons.tsx";
+import { Button, Txt } from "./ui.tsx";
+
+export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["starters"]> }) {
+  const { c } = useTheme();
+  const stack = stacked(useWindowDimensions().fontScale);
+  const pictures = useRef(new Map<StarterBotId, Svg>());
+  const capture = (id: StarterBotId) => capturePicture(pictures.current.get(id) ?? null);
+  const { rows, ticked, working, tick, add, dismiss } = starters;
+  const started = Object.keys(rows).length > 0;
+  return (
+    <View
+      testID="starters"
+      style={{
+        margin: S["space-2"],
+        padding: S["space-3"],
+        borderRadius: S["radius-lg"],
+        backgroundColor: c["bg-bubble"],
+        gap: S["space-2"],
+      }}
+    >
+      <Txt accessibilityRole="header" weight="strong">
+        {STARTERS_HEADING}
+      </Txt>
+      <Txt size={S["text-sm"]} color="text-muted">
+        These bots use {starters.agent} like {starters.name} and wait for your first message.
+      </Txt>
+      {STARTER_BOTS.map((starter) => {
+        const { id, name, picture, line } = starter;
+        const checked = ticked.includes(id);
+        if (started && !checked) return null;
+        const row = rows[id];
+        return (
+          <View
+            key={id}
+            style={{ borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border }}
+          >
+            <Pressable
+              testID={`starter-${id}`}
+              accessible={!started}
+              accessibilityRole="checkbox"
+              accessibilityLabel={`${name}, ${line}`}
+              accessibilityState={{ checked }}
+              disabled={started || working}
+              onPress={() => tick(id, !checked)}
+              style={({ pressed }) => ({
+                minHeight: TOUCH.row,
+                flexDirection: stack ? "column" : "row",
+                alignItems: stack ? "flex-start" : "center",
+                padding: S["space-2"],
+                gap: S["space-2"],
+                borderRadius: S["radius-sm"],
+                backgroundColor: pressed
+                  ? c["bg-hover"]
+                  : checked && !started
+                    ? c["bg-selected"]
+                    : undefined,
+              })}
+            >
+              <PictureForCapture
+                choice={picture}
+                size={TOUCH.avatarSearch}
+                svg={(svg) => {
+                  if (svg) pictures.current.set(id, svg);
+                  else pictures.current.delete(id);
+                }}
+              />
+              <View style={!stack && { flex: 1 }}>
+                <Txt weight="medium">{name}</Txt>
+                <Txt color="text-muted" size={S["text-sm"]}>
+                  {line}
+                </Txt>
+              </View>
+              {started ? (
+                row && (
+                  <Txt
+                    accessibilityLiveRegion="polite"
+                    color={row.at === "failed" ? "danger" : "text-muted"}
+                    size={S["text-sm"]}
+                  >
+                    {row.at === "creating"
+                      ? "Adding…"
+                      : row.at === "added"
+                        ? "Added"
+                        : "Couldn't add"}
+                  </Txt>
+                )
+              ) : (
+                <View
+                  style={{
+                    width: S["space-6"],
+                    height: S["space-6"],
+                    borderRadius: S["space-1"],
+                    borderWidth: 1,
+                    borderColor: c["text-muted"],
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {checked && <CheckIcon color={c.text} />}
+                </View>
+              )}
+            </Pressable>
+            {row?.at === "failed" && (
+              <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
+                <Txt accessibilityRole="alert" color="text-muted" size={S["text-sm"]}>
+                  {row.reason}
+                </Txt>
+                <Button
+                  label="Try again"
+                  spoken={`Try again to add ${name}`}
+                  disabled={working}
+                  onPress={() => void add(capture, id)}
+                />
+              </View>
+            )}
+          </View>
+        );
+      })}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
+        {!started && (
+          <Button
+            testID="starters-add"
+            variant="primary"
+            label={
+              ticked.length
+                ? `Add ${ticked.length} ${ticked.length === 1 ? "bot" : "bots"}`
+                : "Add bots"
+            }
+            disabled={!ticked.length || working}
+            onPress={() => void add(capture)}
+          />
+        )}
+        <Button
+          testID="starters-dismiss"
+          label={started ? "Done" : "Not now"}
+          disabled={working}
+          onPress={dismiss}
+        />
+      </View>
+    </View>
+  );
+}
