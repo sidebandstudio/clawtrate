@@ -119,7 +119,17 @@ const nodeId = (node) => {
   return ids.get(node);
 };
 
+// A page that can no longer be drawn has stopped, whenever that happens: the person is told
+// and can start it again.
+const stopped = (reason) => send({ failure: String(reason).slice(0, 320) });
 function paint() {
+  try {
+    draw();
+  } catch (error) {
+    stopped(error?.message ?? error);
+  }
+}
+function draw() {
   pending = false;
   let size = 0;
   const current = new Map();
@@ -387,8 +397,11 @@ let started = false;
 const failed = (event, reason) => {
   event.preventDefault();
   if (started) console.error(reason);
-  else send({ failure: String(reason).slice(0, 320) });
+  else stopped(reason);
 };
+// React takes its whole view down when an error goes uncaught, so that is never one handler
+// failing. The compiled page hands React's report to this.
+env.pageFailed = stopped;
 env.addEventListener("error", (event) => failed(event, event.message));
 env.addEventListener("unhandledrejection", (event) => failed(event, event.reason));
 env.addEventListener("message", ({ data }) => {

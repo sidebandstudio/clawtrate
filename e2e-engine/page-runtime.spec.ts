@@ -324,6 +324,33 @@ test("F-065 a page that fails while it starts says so, in React and in an async 
   await expect(page.locator("body")).toHaveAttribute("data-error", /start broke/);
 });
 
+test("F-065 a page that loses its view after it has started says so too", async ({ page }) => {
+  // React takes the whole view down when a later render throws.
+  const react = await mount(page, {
+    jsx: `export default function App(){
+      const [cards, setCards] = React.useState(["one"]);
+      return <button onClick={() => setCards(null)}>{cards.length} card</button>
+    }`,
+  });
+  await expect(react.getByRole("button")).toHaveText("1 card");
+  await page.waitForTimeout(400);
+  await react.getByRole("button").click();
+  await expect(page.locator("body")).toHaveAttribute("data-error", /null|length/);
+
+  // More than the display draws.
+  const grown = await mount(page, {
+    html: `<button>Grow</button><ul></ul><script>
+      document.querySelector("button").addEventListener("click", () => {
+        document.querySelector("ul").innerHTML = "<li>row</li>".repeat(6000);
+      });
+    </script>`,
+  });
+  await expect(grown.getByRole("button")).toBeVisible();
+  await page.waitForTimeout(400);
+  await grown.getByRole("button").click();
+  await expect(page.locator("body")).toHaveAttribute("data-error", /too complex/);
+});
+
 test("F-065 a captured pointer keeps its element until it lifts, and an inline handler is reported", async ({
   page,
 }) => {

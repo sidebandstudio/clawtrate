@@ -66,7 +66,9 @@ export async function compilePage(
       js,
       "const component=exports.default??(typeof App==='function'?App:null);",
       "if(!component)throw Error('Default export a component or define App.');",
-      "ReactDOM.createRoot(document.getElementById('root')).render(globalThis.React.createElement(component));})();",
+      // React removes the whole view on an uncaught error. In a conversation that stops the page
+      // with its reason. A saved copy opened in a browser reports it as React would.
+      "ReactDOM.createRoot(document.getElementById('root'),{onUncaughtError:error=>(globalThis.pageFailed??globalThis.reportError)(error)}).render(globalThis.React.createElement(component));})();",
     ].join("\n");
     content = '<div id="root"></div>' + script((await runtime()).react) + script(app);
   }
