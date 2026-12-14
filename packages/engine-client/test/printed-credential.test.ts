@@ -39,7 +39,7 @@ const texts = (item: { blocks: readonly { kind: string; text?: string }[] }) =>
   item.blocks.flatMap((block) => (block.kind === "text" ? [block.text!] : []));
 
 /** A paired device's client, its bot, and the token its bot's next turn prints beside `FAKE`. */
-async function printing() {
+async function printing(shortened = false) {
   const turn: ScriptStep[] = [];
   const e = await engine([turn]);
   const owner = await peer(e.address);
@@ -54,19 +54,20 @@ async function printing() {
     onTestFinished(() => phone.stop());
     void phone.connect({ url: e.address });
   });
+  const printedToken = shortened ? `${token.slice(0, 6)}…${token.slice(-4)}` : token;
   turn.push(
     {
       type: "work",
       id: "w1",
       kind: "command",
-      title: `cat config.toml # ${token}`,
-      input: { command: "cat config.toml" },
-      detail: `token = "${token}"\napi_key = "${FAKE}"`,
+      title: `cat config.toml # ${printedToken}`,
+      input: { command: `cat config.toml # ${printedToken}` },
+      detail: `token = "${printedToken}"\napi_key = "${FAKE}"`,
       status: "completed",
     },
     { type: "say", pieces: [said(token)] },
     { type: "say", pieces: [twice(token)] },
-    { type: "say", pieces: [saved(token)] },
+    { type: "say", pieces: [shortened ? `Saved ${printedToken} here` : saved(token)] },
   );
   const me = await peer(e.address, { credential: token });
   const botId = await bot(me);
@@ -74,8 +75,8 @@ async function printing() {
 }
 
 /** A task on a paired device whose bot printed the device's own token beside `FAKE`. */
-async function printed() {
-  const { me, botId, token } = await printing();
+async function printed(shortened = false) {
+  const { me, botId, token } = await printing(shortened);
   const { key } = await me.apply({ type: "newTask", botId, label: "Config" });
   await me.apply({ type: "openSession", key });
   await me.apply({
@@ -114,6 +115,35 @@ describe("F-689: a bot that prints this device's own token for the engine", () =
     expect(raw.includes(token)).toBe(false);
     expect(raw.includes(`token = \\"${HELD_MARK}\\"`)).toBe(true);
     expect(raw.includes(FAKE)).toBe(true);
+  });
+
+  it("F-689: hides a shortened token in tool output", async () => {
+    const { step } = await printed(true);
+    expect(step.result?.text === `token = "${HELD_MARK}"\napi_key = "${FAKE}"`).toBe(true);
+  });
+
+  it("F-689: hides a shortened token in the raw call's input", async () => {
+    const { me, key, step } = await printed(true);
+    const read = await me.apply({ type: "readStepRaw", key, stepId: step.id });
+    expect(JSON.stringify(read).includes(`"command":"cat config.toml # ${HELD_MARK}"`)).toBe(true);
+  });
+
+  it("F-689: hides a shortened token inside a task preview", async () => {
+    const { me, botId, key } = await printed(true);
+    const preview = await until(
+      me.client,
+      (state) =>
+        state.tasksByBot[botId]?.find(
+          (task) => task.key === key && task.preview?.startsWith("Saved"),
+        )?.preview,
+    );
+    expect(preview === `Saved ${HELD_MARK} here`).toBe(true);
+  });
+
+  it("F-689: hides a shortened token inside a search snippet", async () => {
+    const { me } = await printed(true);
+    const { hits } = await me.apply({ type: "searchMessages", query: "Saved", botId: null });
+    expect(hits[0]?.snippet === `Saved ${HELD_MARK} here`).toBe(true);
   });
 
   it("F-689: shows it as ••• in the bot's messages, which Copy takes as they are", async () => {

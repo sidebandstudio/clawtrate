@@ -1,10 +1,12 @@
-// Back and forward (F-625): the keys (⌘[ ⌘] on a Mac, Alt+Left Alt+Right here in Linux) and a
+// Back and forward (F-625): the keys (⌘[ ⌘] on a Mac, Alt+Left Alt+Right elsewhere) and a
 // two-finger swipe, which reaches the page as horizontal wheel events, go through the
 // conversations and tasks opened in this window. Not while a text field holds text; a swipe over
 // something that scrolls sideways scrolls it.
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, showList, SIZES } from "./fixture.ts";
 
+const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
+const FORWARD = process.platform === "darwin" ? "Meta+]" : "Alt+ArrowRight";
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 const PIP_WEEK = "bot=pip&task=agent:pip:week";
@@ -25,23 +27,23 @@ test.describe("back and forward, desktop", () => {
     await expect(shown(page)).toHaveAccessibleName(/^Pip\b/);
     await bot(page, "Marlow").click();
     await expect(shown(page)).toHaveAccessibleName(/^Marlow\b/);
-    await page.keyboard.press("Alt+ArrowLeft");
+    await page.keyboard.press(BACK);
     await expect(shown(page)).toHaveAccessibleName(/^Pip\b/);
-    await page.keyboard.press("Alt+ArrowLeft");
+    await page.keyboard.press(BACK);
     await expect(shown(page)).toHaveAccessibleName(/^Otto\b/);
-    await page.keyboard.press("Alt+ArrowLeft");
+    await page.keyboard.press(BACK);
     await expect(shown(page)).toHaveAccessibleName(/^Otto\b/);
-    await page.keyboard.press("Alt+ArrowRight");
+    await page.keyboard.press(FORWARD);
     await expect(shown(page)).toHaveAccessibleName(/^Pip\b/);
     await bot(page, "Juniper").click();
-    await page.keyboard.press("Alt+ArrowRight");
+    await page.keyboard.press(FORWARD);
     await expect(shown(page)).toHaveAccessibleName(/^Juniper\b/);
-    await page.keyboard.press("Alt+ArrowLeft");
+    await page.keyboard.press(BACK);
     await expect(shown(page)).toHaveAccessibleName(/^Pip\b/);
     // Settings is not a place.
     await page.getByRole("button", { name: "Settings" }).click();
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Alt+ArrowRight");
+    await page.keyboard.press(FORWARD);
     await expect(shown(page)).toHaveAccessibleName(/^Juniper\b/);
   });
 
@@ -53,11 +55,11 @@ test.describe("back and forward, desktop", () => {
     const field = page.locator(".composer-input");
     await field.click();
     await field.fill("hello there");
-    await page.keyboard.press("Alt+ArrowLeft");
+    await page.keyboard.press(BACK);
     await expect(shown(page)).toHaveAccessibleName(/^Pip\b/);
     await expect(field).toHaveValue("hello there");
     await field.fill("");
-    await page.keyboard.press("Alt+ArrowLeft");
+    await page.keyboard.press(BACK);
     await expect(shown(page)).toHaveAccessibleName(/^Otto\b/);
   });
 
@@ -88,7 +90,7 @@ test.describe("back and forward, phone", () => {
     await showList(page);
     await bot(page, "Otto").click();
     await expect(shown(page)).toHaveAccessibleName(/^Otto\b/);
-    await page.keyboard.press("Alt+ArrowLeft");
+    await page.keyboard.press(BACK);
     await expect(shown(page)).toHaveAccessibleName(/^Pip\b/);
     const wrap = page.locator(".table-wrap").first();
     await wrap.scrollIntoViewIfNeeded();

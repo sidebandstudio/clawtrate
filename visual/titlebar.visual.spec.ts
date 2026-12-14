@@ -428,6 +428,9 @@ test.describe("window dragging", () => {
       async (page: Page) => {
         await updateButton(page).click();
         await expect(panel(page)).toBeVisible();
+        // A native popover is visible before its toggle event runs. The panel
+        // takes focus and the window drops its drag regions on that event.
+        await expect(panel(page).getByRole("button", { name: "Restart" })).toBeFocused();
       },
     ],
     [

@@ -53,7 +53,8 @@ export const sendFile = defineTool({
     "Hands the person a file or a picture from your own folder: it appears in this task as a " +
     `message with the file, which the person can open or save. At most ${MAX_SENT_FILE_BYTES / MB} ` +
     `MB a file and ${MAX_TASK_FILE_BYTES / MB} MB in one task. Returns the file's name, type and ` +
-    "size once it is in the task, or why it was refused.",
+    `size once it is in the task, or why it was refused. For documents, use only the returned ` +
+    "link if you need to refer to the file again. A path in a reply cannot deliver a file.",
   input: {
     path: z
       .string()
@@ -67,6 +68,7 @@ export const sendFile = defineTool({
     const name = basename(path);
     const type = typeOf(bytes, name);
     const hash = context.files.hold(bytes);
+    const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
     try {
       const result = context.commit("file.send", {
         taskId: context.taskId,
@@ -77,11 +79,25 @@ export const sendFile = defineTool({
         ...(caption === undefined ? {} : { caption }),
       });
       if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+      // A picture already opens in its own viewer. A document link names only the handoff
+      // this task recorded. It carries no path, download ticket or authority to read a file.
+      const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
+      if (
+        type.startsWith("image/") ||
+        !file ||
+        typeof file !== "object" ||
+        !("id" in file) ||
+        typeof file.id !== "string"
+      )
+        return sent;
+      const link = [context.record.engineId, context.taskId, file.id]
+        .map(encodeURIComponent)
+        .join("/");
+      return `${sent}\nLink in this task: clawtrate://file/${link}`;
     } finally {
       context.files.release(hash);
       // A refused file is not kept.
       context.sweepFiles();
     }
-    return `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
   },
 });
