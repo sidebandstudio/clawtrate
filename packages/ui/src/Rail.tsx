@@ -109,7 +109,7 @@ import {
   taskMenuItems,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
-import { loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
+import { footWords, loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
 
@@ -792,13 +792,16 @@ export function Rail({
   const words = presenceWords(connection, catchingUp, updating);
   // The other machine's bots loading: the foot says the wait's stage, as its cover does.
   const wait = useWait(connection);
-  // The view kept of it, shown while it answers: syncing, with when it was last confirmed.
+  // The view kept of it, shown while it answers: syncing, with when it was last confirmed. While
+  // the engine is away, the strip's own words.
   const { saved } = connection;
-  const loading = saved
-    ? OTHER_WORDS.syncing
-    : connection.otherComputer?.current
-      ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
-      : null;
+  const loading =
+    footWords(connection, wait.stage) ??
+    (saved
+      ? OTHER_WORDS.syncing
+      : connection.otherComputer?.current
+        ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+        : null);
   const lastSynced = saved ? OTHER_WORDS.lastSynced(saved.at) : null;
   // On the engine, the computer the bots run on and whether it runs, as Settings says them: no
   // address, which is only this window's way to it. A paired app is told the computer's name.
@@ -2243,7 +2246,8 @@ export function Rail({
   ];
 
   const gatewayName = engineAt
-    ? `${gateway}, ${engineAt.state.replace("…", "").toLowerCase()}.${lastSynced ? ` ${lastSynced}.` : ""}`
+    ? // The state as it reads in a sentence: its first word, never a machine's name, lowercased.
+      `${gateway}, ${engineAt.state.replace("…", "").replace(/^\S/, (first) => first.toLowerCase())}.${lastSynced ? ` ${lastSynced}.` : ""}`
     : `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
 
   const onContextMenu = (bot: Bot) => (event: MouseEvent<HTMLButtonElement>) => {

@@ -4,6 +4,7 @@
 
 import {
   firstChoice,
+  GIVE_UP_MS,
   type AvatarChoice,
   type AvatarVariation,
   type ConnectionState,
@@ -73,6 +74,10 @@ export const OTHER_WORDS = {
       : "Check that the machine is online.",
   tryNow: "Try now",
   tryAgain: "Try again",
+  /** This computer's own engine, away past the host's limit, and its one fix. */
+  engineStopped: "Clawtrate's engine stopped responding",
+  restartEngine: "Restart engine",
+  notResponding: "Not responding",
   /** Where the line to run once can't sit in a box of its own: in the line. */
   runOnce: (command: string) =>
     `Run ${command} once in Terminal and accept it, then press Try again.`,
@@ -160,8 +165,8 @@ export const SLOW_MS = 15_000;
  * A wait for the engine before it connects: opening, then slow at `SLOW_MS`, as one wait through
  * every try; trying while a press of Try now is under way; unreached once the host stopped trying
  * by itself (it gave up, or stopped on an error of its own), and never from a clock alone; stopped
- * when Try now could not start a fresh connection. `slowSeen`: the window has seen this wait last
- * `SLOW_MS`, for a connection whose host doesn't say when it began (this computer's own engine).
+ * when Try now could not start a fresh connection. `seen`: what the window has seen of a wait whose
+ * host doesn't say when it began (this computer's own engine): past `SLOW_MS`, and past `GIVE_UP_MS`.
  */
 export type WaitStage = "opening" | "slow" | "trying" | "unreached" | "stopped";
 
@@ -169,15 +174,16 @@ export function waitStage(
   connection: ConnectionState,
   now: number,
   trying = false,
-  slowSeen = false,
+  seen: SeenAway = { slow: false, long: false },
 ): WaitStage {
   const { wait } = connection;
   if (wait?.stopped) return "stopped";
-  // It tries nothing more by itself: what stopped it, and Try again, at once; never a try shown
-  // as under way.
+  // It tries nothing more by itself, or only quietly: what stopped it, and Try again, at once;
+  // never a try shown as under way. This computer's own engine, seen away past the host's limit.
   if (wait?.gaveUp || connection.status === "error") return "unreached";
+  if (wait === undefined && connection.engine && seen.long) return "unreached";
   if (trying) return "trying";
-  const slow = wait ? now - wait.since >= SLOW_MS : slowSeen;
+  const slow = wait ? now - wait.since >= SLOW_MS : seen.slow;
   return slow ? "slow" : "opening";
 }
 
@@ -269,29 +275,59 @@ export function machineView(
 }
 
 /** The wait Try now was pressed in, shared by the cover, Settings and the rail's foot. */
-const Pressed = createContext<[MachineWait | null, (wait: MachineWait) => void]>([null, () => {}]);
+/**
+ * The wait Try now was pressed in; and, for an engine whose host doesn't say when its wait began,
+ * how many times the window started it afresh (Restart engine).
+ */
+type Presses = {
+  pressed: MachineWait | null;
+  press: (wait: MachineWait) => void;
+  afresh: number;
+  startAfresh: () => void;
+};
+const Pressed = createContext<Presses>({
+  pressed: null,
+  press: () => {},
+  afresh: 0,
+  startAfresh: () => {},
+});
 
 export function WaitPressProvider({ children }: { children: ReactNode }) {
-  const pressed = useState<MachineWait | null>(null);
-  return <Pressed.Provider value={pressed}>{children}</Pressed.Provider>;
+  const [pressed, press] = useState<MachineWait | null>(null);
+  const [afresh, setAfresh] = useState(0);
+  const presses = useMemo(
+    () => ({ pressed, press, afresh, startAfresh: () => setAfresh((was) => was + 1) }),
+    [pressed, afresh],
+  );
+  return <Pressed.Provider value={presses}>{children}</Pressed.Provider>;
 }
 
+/** What the window has seen of a wait whose host doesn't say when it began. */
+export type SeenAway = { slow: boolean; long: boolean };
+
 /**
- * Whether the window has seen this connection away for `SLOW_MS`, through every try: for one whose
- * host doesn't say when its wait began. A wait is this target's, on this computer, since its
- * latest hello: pointed elsewhere, or back and gone again, it is a new one.
+ * Whether the window has seen this connection away for `SLOW_MS`, and for `GIVE_UP_MS`, through
+ * every try: for one whose host doesn't say when its wait began (this computer's own engine, which
+ * its host keeps starting meanwhile). A wait is this target's, on this computer, since its latest
+ * hello and the latest Restart engine: pointed elsewhere, back and gone again, or restarted, it is
+ * a new one.
  */
-function useSlowSeen(connection: ConnectionState): boolean {
+function useSeenAway(connection: ConnectionState, afresh: number): SeenAway {
   const { target, computer, connectedAt } = connection;
-  const key = `${target}\n${computer ?? ""}\n${connectedAt ?? ""}`;
+  const key = `${target}\n${computer ?? ""}\n${connectedAt ?? ""}\n${afresh}`;
   const away = connection.status !== "connected";
-  const [slow, setSlow] = useState<string | null>(null);
+  const [seen, setSeen] = useState<{ key: string; long: boolean } | null>(null);
   useEffect(() => {
     if (!away) return;
-    const timer = setTimeout(() => setSlow(key), SLOW_MS);
-    return () => clearTimeout(timer);
+    const slow = setTimeout(() => setSeen({ key, long: false }), SLOW_MS);
+    const long = setTimeout(() => setSeen({ key, long: true }), GIVE_UP_MS);
+    return () => {
+      clearTimeout(slow);
+      clearTimeout(long);
+    };
   }, [away, key]);
-  return away && slow === key;
+  const now = away && seen?.key === key ? seen : null;
+  return { slow: now !== null, long: now?.long === true };
 }
 
 /**
@@ -303,7 +339,7 @@ export function useWait(connection: ConnectionState) {
   const bridge = useBridge();
   const { wait } = connection;
   const [now, setNow] = useState(Date.now);
-  const [pressed, setPressed] = useContext(Pressed);
+  const { pressed, press: setPressed, afresh, startAfresh } = useContext(Pressed);
   const trying =
     pressed !== null &&
     wait !== undefined &&
@@ -313,20 +349,23 @@ export function useWait(connection: ConnectionState) {
     connection.status !== "error" &&
     pressed.since === wait.since &&
     pressed.failed === wait.failed;
-  const slowSeen = useSlowSeen(connection);
+  const seen = useSeenAway(connection, afresh);
   const since = wait?.since;
   useEffect(() => {
     if (since === undefined || since + SLOW_MS <= now) return;
     const timer = setTimeout(() => setNow(Date.now()), since + SLOW_MS - Date.now());
     return () => clearTimeout(timer);
   }, [since, now]);
+  const stage = waitStage(connection, now, trying, seen);
   const tryNow = () => {
     if (trying || wait?.stopped) return;
-    if (wait !== undefined && !wait.gaveUp) setPressed(wait);
+    // Restart engine: the host starts it again at once, and the window's wait starts afresh.
+    if (wait === undefined && stage === "unreached" && connection.status !== "error") startAfresh();
+    else if (wait !== undefined && !wait.gaveUp) setPressed(wait);
     else if (connection.status !== "error" && !wait?.gaveUp) return;
     void bridge.send({ type: "retry" });
   };
-  return { now, trying, tryNow, stage: waitStage(connection, now, trying, slowSeen) };
+  return { now, trying, tryNow, stage };
 }
 
 /** Opens Tailscale's check prompt, and asks for a fresh check once one ended. */
@@ -798,6 +837,19 @@ export function loadingWord(view: MachineView): string | null {
   return view === "connected" ? MACHINES_WORDS.connectedWord : null;
 }
 
+/**
+ * The rail foot's words for the engine while it is away, as the strip says them: the wait's line,
+ * or this computer's own engine not responding; null for anything else, which says its own.
+ */
+export function footWords(connection: ConnectionState, stage: WaitStage): string | null {
+  if (!connection.engine || connection.status === "connected") return null;
+  if (stage === "opening" || stage === "slow" || stage === "trying")
+    return waitLine(stage, machineName(connection));
+  return stage === "unreached" && connection.wait === undefined && connection.status !== "error"
+    ? OTHER_WORDS.notResponding
+    : null;
+}
+
 /** A wait's line: connecting, still connecting, or trying again. */
 export const waitLine = (stage: WaitStage, name: string) =>
   stage === "opening"
@@ -1042,39 +1094,19 @@ export function OtherPhone({ other }: { other: OtherComputer }) {
 }
 
 /**
- * Over the view kept of the machine, once the host stopped trying it: what stopped it, and Try
- * again, in line above the composer and never over the chat; while Try now is under way, trying
- * again. Nothing while it waits: the rail says it syncs.
+ * Over the view kept of the machine, while Tailscale's check holds its try: the check's line and its
+ * button, in line above the composer and never over the chat. The wait, and what stopped it, are
+ * the strip's.
  */
 export function SavedWait({ connection }: { connection: ConnectionState }) {
-  const { stage, trying, tryNow } = useWait(connection);
   const checked = useCheckLine(connection);
-  if (connection.status === "connected") return null;
-  if (checked === null && stage !== "unreached" && stage !== "trying" && stage !== "stopped")
-    return null;
-  const name = connection.otherComputer?.name ?? machineName(connection);
-  const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
+  if (checked === null) return null;
   return (
     <div className="saved-wait" role="status" data-testid="saved-wait">
-      <span className="other-wrap">
-        {checked?.line ??
-          (stage === "stopped"
-            ? `${OTHER_WORDS.failed(name)} ${OTHER_WORDS.removeAndAddAgain}`
-            : unreached
-              ? `${unreached.title} ${lineText(unreached.line)}`
-              : OTHER_WORDS.tryingAgain(name))}
-      </span>
-      {(checked !== null || stage !== "stopped") && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          aria-disabled={(checked === null && trying) || undefined}
-          onClick={checked?.press ?? tryNow}
-        >
-          {checked?.label ?? OTHER_WORDS.tryAgain}
-        </button>
-      )}
+      <span className="other-wrap">{checked.line}</span>
+      <button type="button" className="button" data-size="sm" onClick={checked.press}>
+        {checked.label}
+      </button>
     </div>
   );
 }

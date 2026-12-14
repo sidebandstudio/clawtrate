@@ -143,7 +143,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Loading your bots",
         "Connecting to studio…",
-        "Connecting…",
+        "Connecting to studio…",
       );
       await expect(screen.getByRole("button")).toHaveCount(0);
       await picture(page, `other-computer-loading-opening-dark-${size.name}.png`);
@@ -155,7 +155,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Loading your bots",
         "Still connecting to studio…",
-        "Connecting…",
+        "Still connecting to studio…",
       );
       await expect(screen.getByRole("button")).toHaveCount(0);
       await picture(page, `other-computer-loading-slow-dark-${size.name}.png`);
@@ -176,7 +176,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Loading your bots",
         "Still connecting to studio…",
-        "Connecting…",
+        "Still connecting to studio…",
       );
       await expect(screen.getByRole("button")).toHaveCount(0);
     });
@@ -209,7 +209,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await screen.getByRole("button", { name: "Try again" }).click();
       await expect(screen.getByRole("status")).toHaveText("Loading your botsConnecting to studio…");
       await expect(screen.getByRole("button")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "studio" })).toContainText("Connecting…");
+      await expect(page.getByRole("button", { name: "studio" })).toContainText(
+        "Connecting to studio…",
+      );
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
     });
 

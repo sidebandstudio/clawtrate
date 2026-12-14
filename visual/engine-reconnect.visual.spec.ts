@@ -4,7 +4,7 @@
 // the host stopped trying, what stopped it and Try again, which starts a new wait. Reduced motion
 // holds the bot still with the same words. Dark at 1440 and at phone width, and light at 1440.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { GIVE_UP_MS, type ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -189,6 +189,38 @@ test.describe("This Mac's own engine away", () => {
     await thisMac(page, { status: "reconnecting" });
     await waiting(page, "Connecting to this Mac…");
   });
+
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+
+      test("away five minutes: it stopped responding, with Restart engine, which starts a new wait", async ({
+        page,
+      }) => {
+        await page.clock.install({ time: NOW });
+        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+        await thisMac(page, { status: "reconnecting", retryAt: null });
+        await page.clock.runFor(GIVE_UP_MS - 1_000);
+        await waiting(page, "Still connecting to this Mac…");
+        await page.clock.runFor(1_000);
+        await expect(strip(page)).toHaveText("Clawtrate's engine stopped respondingRestart engine");
+        await expect(strip(page)).not.toHaveAttribute("data-scene");
+        await expect(strip(page).getByRole("button")).toHaveText(["Restart engine"]);
+        if (!size.phone)
+          await expect(page.getByRole("button", { name: /^This Mac/ })).toContainText(
+            "Not responding",
+          );
+        await expect(page.getByTestId("transcript-turn")).not.toHaveCount(0);
+        await picture(page, `engine-reconnect-this-mac-stopped-dark-${size.name}.png`);
+        // The existing restart, at once: a new wait from the press, and then the engine is back.
+        await strip(page).getByRole("button", { name: "Restart engine" }).click();
+        await waiting(page, "Connecting to this Mac…");
+        await page.clock.runFor(1_000);
+        await expect(page.locator(".app")).not.toHaveAttribute("data-connection", "lost");
+        await expect(page.locator('[data-testid="status-strip"][data-scene]')).toHaveCount(0);
+      });
+    });
+  }
 });
 
 test.describe("The engine away, light", () => {

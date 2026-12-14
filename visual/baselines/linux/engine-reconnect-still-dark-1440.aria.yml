@@ -31,7 +31,7 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "homelab, reconnecting."
+  - button "homelab, still connecting to homelab."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

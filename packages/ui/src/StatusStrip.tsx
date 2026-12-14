@@ -82,8 +82,11 @@ export type Strip = {
    * never the headline, and reachable by keyboard, touch and screen reader.
    */
   detail?: string | null;
-  /** `tryAgain`: the host stopped trying, and a press starts it again. */
-  action: "retry" | "reload" | "reconnect" | "tryAgain" | null;
+  /**
+   * `tryAgain`: the host stopped trying, and a press starts it again; `restart`: this computer's
+   * own engine stopped responding, and a press starts it again at once.
+   */
+  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | null;
   /** Show the host's retry countdown in the text. */
   countdown: boolean;
   /** The wait for the engine: its bot at work beside the line, in place of the dot. */
@@ -104,6 +107,9 @@ export function stripFor(
 ): Strip | null {
   const { connection, discovery } = state;
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
+  // The view kept of a machine says it syncs in the rail once it is connected, with no warning
+  // over it; while it is away, the wait is said over it as over any chat.
+  if (connection.saved && connection.status === "connected") return null;
   // Another machine the host stopped trying: what stopped it, and the one thing that fixes it.
   const unreached = connection.engine ? unreachedWords(connection) : null;
   if (unreached)
@@ -136,6 +142,16 @@ export function stripFor(
           countdown: false,
         };
       }
+      // This computer's own engine, away past the host's limit while its host keeps starting it:
+      // it stopped responding, and the one fix there is, a restart now.
+      if (connection.engine && stage === "unreached" && connection.wait === undefined)
+        return {
+          tone: "danger",
+          text: OTHER_WORDS.engineStopped,
+          more: null,
+          action: "restart",
+          countdown: false,
+        };
       // On the engine, one calm wait through every try: its bot at work, no countdown, and
       // Retry now as before.
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped")
@@ -325,7 +341,9 @@ export function StatusStrip({
               ? "Retry now"
               : strip.action === "reconnect"
                 ? "Reconnect"
-                : OTHER_WORDS.tryAgain}
+                : strip.action === "restart"
+                  ? OTHER_WORDS.restartEngine
+                  : OTHER_WORDS.tryAgain}
           </button>
         )}
       </div>

@@ -19,6 +19,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import {
   connectProblem,
   ConnectOtherBody,
+  footWords,
   isTailscaleHost,
   lineText,
   loadingWord,
@@ -431,11 +432,37 @@ describe("Settings › Machines", () => {
       expect(unreachedWords({ ...thisMac, status: "error", error: malformed })).toBeNull();
     });
 
-    it("this computer's own engine: slow once the window has seen it away for 15 seconds", () => {
+    it("this computer's own engine: slow, then unreached, once the window has seen it away for 15 seconds and for five minutes", () => {
       const away = { ...thisMac, status: "reconnecting" as const };
+      const slow = { slow: true, long: false };
+      const long = { slow: true, long: true };
       expect(waitStage(away, at)).toBe("opening");
-      expect(waitStage({ ...away, status: "connecting" }, at, false, true)).toBe("slow");
-      expect(waitStage({ ...away, status: "error" }, at, false, true)).toBe("unreached");
+      expect(waitStage({ ...away, status: "connecting" }, at, false, slow)).toBe("slow");
+      expect(waitStage(away, at, false, long)).toBe("unreached");
+      expect(waitStage({ ...away, status: "connecting" }, at, false, long)).toBe("unreached");
+      expect(waitStage({ ...away, status: "error" }, at, false, slow)).toBe("unreached");
+      // Another machine goes by its host's wait, never the window's clock.
+      const host = studio({ status: "reconnecting", wait: { since: at, failed: 9 } });
+      expect(waitStage(host, at, false, long)).toBe("opening");
+    });
+
+    it("gives the rail's foot the strip's words while the engine is away", () => {
+      expect(footWords(studio({ status: "reconnecting" }), "opening")).toBe(
+        "Connecting to studio…",
+      );
+      expect(footWords(studio({ status: "connecting" }), "slow")).toBe(
+        "Still connecting to studio…",
+      );
+      expect(footWords(studio({ status: "reconnecting" }), "trying")).toBe("Trying studio again…");
+      expect(footWords({ ...thisMac, status: "reconnecting" }, "slow")).toBe(
+        "Still connecting to this Mac…",
+      );
+      expect(footWords({ ...thisMac, status: "reconnecting" }, "unreached")).toBe("Not responding");
+      // Its own words otherwise: connected, another machine that stopped, a gateway.
+      expect(footWords(thisMac, "opening")).toBeNull();
+      const gaveUp = { since: at, failed: 3, gaveUp: { why: "unreachable" as const } };
+      expect(footWords(studio({ status: "reconnecting", wait: gaveUp }), "unreached")).toBeNull();
+      expect(footWords({ ...base, status: "reconnecting" }, "opening")).toBeNull();
     });
 
     it("F-003: is connected until this target's read of this engine's bots, and opens them, none included", () => {
@@ -501,6 +528,7 @@ describe("Settings › Machines", () => {
       expect(machinePage).toContain(">Remove studio from this Mac…<");
       expect(machinePage).toContain("Remove it and add it again with a new setup code.");
 
+      // Over a kept view, the strip says it; the line above the composer is Tailscale's check's.
       const savedWait = unescape(
         renderToStaticMarkup(
           createElement(BridgeProvider, {
@@ -509,10 +537,7 @@ describe("Settings › Machines", () => {
           }),
         ),
       );
-      expect(savedWait).toContain(
-        "Couldn't connect to studio. Remove it and add it again with a new setup code.",
-      );
-      expect(savedWait).not.toContain(">Try now<");
+      expect(savedWait).toBe("");
 
       const list = computerSection(connection);
       expect(list).toContain(">Not connected<");

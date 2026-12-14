@@ -31,7 +31,7 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "This Mac, can't reach this mac."
+  - button "This Mac, can't reach this Mac."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

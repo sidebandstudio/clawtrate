@@ -109,6 +109,34 @@ describe("the status strip (visual-language.md, section 11)", () => {
       expect(stripFor(mac, "dropped", null, "opening")?.text).toBe("Connecting to this Mac…");
     });
 
+    it("over a machine's kept view: the wait while it is away, nothing once it is connected", () => {
+      const saved = { at: 1, tasks: [], url: null };
+      expect(stripFor(engine("reconnecting", { saved }), "none", null, "slow")).toMatchObject({
+        text: "Still connecting to homelab…",
+        scene: true,
+      });
+      const gaveUp = { since: 1, failed: 3, gaveUp: { why: "unreachable" as const } };
+      expect(
+        stripFor(engine("disconnected", { saved, wait: gaveUp }), "none", null, "unreached"),
+      ).toMatchObject({ text: "Can't reach homelab", action: "tryAgain" });
+      expect(stripFor(engine("connected", { saved }), "dropped", null, "opening")).toBeNull();
+    });
+
+    it("this Mac's own engine away past the limit: it stopped responding, and Restart engine", () => {
+      const here = state("reconnecting");
+      const mac = {
+        ...here,
+        connection: { ...here.connection, engine: true as const, computer: "this Mac" },
+      };
+      expect(stripFor(mac, "dropped", null, "unreached")).toEqual({
+        tone: "danger",
+        text: "Clawtrate's engine stopped responding",
+        more: null,
+        action: "restart",
+        countdown: false,
+      });
+    });
+
     it("says it can't reach the machine only once the host gave up, with what to check and Try again", () => {
       const gaveUp = { since: 1, failed: 3, gaveUp: { why: "unreachable" as const } };
       for (const status of ["reconnecting", "disconnected"] as const) {

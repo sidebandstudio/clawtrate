@@ -37,7 +37,7 @@
     - listitem:
       - button "Ivy, planning": Ivy planning
   - status
-  - button "This Mac, reconnecting."
+  - button "This Mac, connecting to this Mac."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

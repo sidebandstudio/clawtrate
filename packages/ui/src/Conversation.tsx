@@ -2024,8 +2024,16 @@ export function Conversation({
     !hasLive
   ) {
     // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
-    // the chat's own answer.
-    body = <EmptyState under bot={bot} title={OTHER_WORDS.loadingMessages} body={null} />;
+    // the chat's own answer; at work while the engine is away.
+    body = (
+      <EmptyState
+        under
+        bot={bot}
+        {...(engineWait ? { figure: <WaitFigure bot={bot} /> } : {})}
+        title={OTHER_WORDS.loadingMessages}
+        body={null}
+      />
+    );
   } else if (!online && (!transcript || itemCount === 0) && !hasLive && engineWait) {
     // Nothing was saved for this task: its bot at work, while the strip says the wait.
     body = (

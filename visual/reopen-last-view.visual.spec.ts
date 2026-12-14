@@ -173,7 +173,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Reopen the last view at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("F-003 F-104: the kept chat at once, syncing, with no cover, warning or empty list", async ({
+    test("F-003 F-104: the kept chat at once, its bot at work over it, with no cover, warning or empty list", async ({
       page,
     }) => {
       await reopen(page);
@@ -181,7 +181,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(chat).toBeVisible();
       await expect(chat.locator(".msg").first()).toBeVisible();
       await expect(page.getByTestId("other-screen")).toHaveCount(0);
-      await expect(page.locator(".status-strip")).toHaveCount(0);
+      // The wait, calm, over the kept chat: as over any chat while the engine is away.
+      const strip = page.getByTestId("status-strip");
+      await expect(strip).toHaveAttribute("data-scene", "");
+      await expect(strip.locator("strong")).toHaveText("Connecting to studio…");
       await expect(
         page.getByText(/Reconnecting|Can't reach|No bots|Loading your bots/),
       ).toHaveCount(0);
@@ -194,8 +197,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           /^Syncing… Last synced at /,
         );
       } else {
-        const foot = page.getByRole("button", { name: /^studio, syncing\. Last synced at / });
-        await expect(foot).toContainText("Syncing…");
+        // The rail's foot says the strip's words, with when it was last confirmed.
+        const foot = page.getByRole("button", {
+          name: /^studio, connecting to studio\. Last synced at /,
+        });
+        await expect(foot).toContainText("Connecting to studio…");
         await expect(foot).toHaveAttribute("title", /^Last synced at /);
         await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "busy");
       }
@@ -220,13 +226,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `reopen-send-held-dark-${size.name}.png`);
     });
 
-    test("F-150: once the host gave up, it says it can't reach it, with Try again, in line, over no part of the chat", async ({
+    test("F-150: over the kept chat, a long wait stays calm while the host tries, and once it gave up, it can't reach it, with Try again", async ({
       page,
     }) => {
-      // A long wait while the host still tries says nothing over the kept view.
+      // A long wait while the host still tries: the calm wait, no card.
       await reopen(page, true, 3 * 60_000, 5);
-      await expect(page.locator(".status-strip")).toHaveCount(0);
-      await expect(page.getByTestId("saved-wait")).toHaveCount(0);
+      const strip = page.getByTestId("status-strip");
+      await expect(strip.locator("strong")).toHaveText("Still connecting to studio…");
+      await expect(strip).toHaveAttribute("data-scene", "");
       await page.evaluate(() =>
         (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => ({
           ...state,
@@ -236,9 +243,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         })),
       );
-      const line = page.getByTestId("saved-wait");
-      await expect(line).toContainText("Can't reach studio. Check that the machine is online.");
-      await expect(line.getByRole("button")).toHaveText(["Try again"]);
+      await expect(strip).toContainText("Can't reach studio");
+      await expect(strip).toContainText("Check that the machine is online.");
+      await expect(strip.getByRole("button")).toHaveText(["Try again"]);
+      await expect(page.getByTestId("saved-wait")).toHaveCount(0);
       await expect(conversation(page).locator(".msg").first()).toBeVisible();
       // Settings stays there, in the rail beside it (on a phone, in the list a step back).
       if (!size.phone) await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
@@ -329,7 +337,8 @@ test.describe("The draft through the restore", () => {
       (window as unknown as { flashes: Set<string> }).flashes = seen;
       new MutationObserver(() => {
         if (document.querySelector('[aria-label="Loading conversation"]')) seen.add("skeleton");
-        if (document.querySelector(".status-strip")) seen.add("strip");
+        // The calm wait is no flash: a warning is.
+        if (document.querySelector(".status-strip:not([data-scene])")) seen.add("strip");
       }).observe(document, { subtree: true, childList: true });
     });
     await reopen(page, false);

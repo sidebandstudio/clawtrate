@@ -6,6 +6,7 @@
 import {
   createStore,
   GIVE_UP_MS,
+  QUIET_RETRY_MS,
   type ConnectionError,
   type BridgePolicy,
   type BridgeSession,
@@ -185,6 +186,8 @@ export type MachinesOptions = {
   retryFirstMs?: number;
   /** How long it keeps reconnecting by itself while its tries fail; `GIVE_UP_MS` unless a test shortens it. */
   giveUpMs?: number;
+  /** How often it tries quietly once it gave up; `QUIET_RETRY_MS` unless a test shortens it. */
+  quietRetryMs?: number;
   /** Where the last view of the machine or computer in use is kept, to reopen on it at once. */
   views?: SavedViews;
 };
@@ -302,6 +305,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
   const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
+  const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
   let kept = await kept$.load();
   let run: MachineRun | null = null;
   /** The machine's client and the forward it dials through, while the app uses or removes it. */
@@ -808,18 +812,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * Reconnects the machine in use by itself, with this device's session only, waiting longer
    * after each failed try (`now`: at once, as Try now; nothing more while a try is under way).
    * Never once that engine ended the session, after a switch away, or after a quit. It gives up on
-   * a try that failed `giveUpMs` or more into the wait, and at once when `ssh` says why it can't
-   * get in and trying again can't change that; Try now then starts a new wait.
+   * a try that failed `giveUpMs` or more into the wait, and then still tries every `quietRetryMs`
+   * (`quiet`), the card staying until one gets in. It gives up for good, at once, when `ssh` says
+   * why it can't get in and trying again can't change that, or after Tailscale's check held a try
+   * unanswered. Try now starts a new wait.
    */
-  function reconnect(now = false) {
-    if (now && dialing) return;
-    stopRetry();
-    if (kept === null || !kept.current || revoked || closed || removing !== null) return refresh();
-    if (now && gaveUp !== null) {
+  function reconnect(now = false, quiet = false) {
+    // Try now after it gave up: a new wait, from the press; a quiet try under way is its first.
+    if (now && gaveUp !== null && kept?.current && !revoked && !closed) {
       gaveUp = null;
       attempt = 0;
       waitSince = Date.now();
     }
+    if (now && dialing) return refresh();
+    stopRetry();
+    if (kept === null || !kept.current || revoked || closed || removing !== null) return refresh();
     const go = async () => {
       retry = undefined;
       retryAt = null;
@@ -854,14 +861,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         } else if (stops === retryStops) {
           attempt += 1;
           if (failed !== undefined && "why" in failed) gaveUp = failed;
-          else if (Date.now() - waitSince >= giveUpMs) gaveUp = { why: "unreachable" };
+          else if (gaveUp !== null || Date.now() - waitSince >= giveUpMs)
+            gaveUp = { why: "unreachable" };
           if (gaveUp === null) reconnect();
+          // Only a machine that didn't answer may answer later; never a try a check would hold.
+          else if (gaveUp.why === "unreachable" && check === null) reconnect(false, true);
           else refresh();
         }
       };
       void tried.then(settle, () => settle(undefined));
     };
     if (now) void go();
+    else if (quiet) retry = setTimeout(() => void go(), quietRetryMs);
     else {
       const wait = Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS);
       retryAt = Date.now() + wait;
