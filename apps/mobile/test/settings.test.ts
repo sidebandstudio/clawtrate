@@ -30,7 +30,6 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { GatewaysPage } from "../src/screens/Gateways.tsx";
 import { UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
@@ -171,13 +170,11 @@ function settings(
   onOpenBot: (botId: string) => void = () => {},
 ) {
   const redact = (text: string) => text;
-  const status = createStore({ busy: false });
   const runtime = {
     ...(engine && { engine: true }),
     ...more,
     send,
     redact,
-    gateways: { status: status.get, subscribe: status.subscribe },
     saves: createSwitchSaves(send, redact),
   } as unknown as Runtime;
   function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
@@ -195,8 +192,6 @@ function settings(
           visible,
           fullScreen: shape?.hasHinge === true,
           onClose,
-          onForget: () => {},
-          onAddGateway: () => {},
           onOpenBot,
         }),
       ),
@@ -211,7 +206,6 @@ function settings(
   });
   return {
     renderer,
-    busy: (busy: boolean) => act(() => status.set({ busy })),
     show: (visible: boolean, shown: Shown = OFF) =>
       act(() => renderer.update(sheet(visible, shown))),
   };
@@ -471,17 +465,25 @@ describe("Settings' device switches on iPhone", () => {
     });
 });
 
-it("F-664: iPhone Settings keeps its first-level rows and connection details on their own screens", async () => {
-  const { renderer } = settings(vi.fn(), {
-    ...initialState.connection,
-    status: "connected",
-    gatewayName: "Studio",
-    gatewayUrl: "wss://gateway.example:9443/control",
-    deviceId: "phone-device-identifier",
-    scopes: ["operator.read"],
-    serverVersion: "2026.10.6",
-    protocol: 3,
-  });
+it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machines leads to the machine's connection state, details, actual access and Forget (Simulator: the engine's F-002 join and F-003 F-009 Machines checks)", async () => {
+  const session = { computer: "Garden Mac", host: "garden.example:4410", name: "Pip's iPhone" };
+  const { renderer } = settings(
+    vi.fn(),
+    {
+      ...initialState.connection,
+      status: "connected",
+      computer: "Garden Mac",
+      gatewayUrl: "wss://garden.example:4410/ws",
+      deviceId: "phone-device-identifier",
+      scopes: ["read", "operate", "manage"],
+      serverVersion: "0.4.0",
+    },
+    null,
+    () => {},
+    undefined,
+    true,
+    { engineSession: { ...session, forget: vi.fn() } },
+  );
   const visible = (id: string) =>
     renderer.root.findAll(
       (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
@@ -496,81 +498,72 @@ it("F-664: iPhone Settings keeps its first-level rows and connection details on 
       )
       .map((node) => node.props.testID);
   const facts = {
-    "gateway-address": "wss://gateway.example:9443/control",
-    "gateway-device": "Clawtrate iPhone",
+    "gateway-address": "garden.example:4410",
+    "gateway-device": "Pip's iPhone",
     "gateway-device-id": "phone-de",
-    "granted-scopes": "operator.read",
-    "gateway-version": "OpenClaw 2026.10.6 · protocol 3",
+    "engine-access": "Everything",
+    "gateway-version": "Clawtrate 0.4.0",
   };
   expect(rows()).toEqual([
     "settings-close",
     "gateway-details-open",
-    "disconnect",
-    "forget",
     "usage-open",
+    "providers-open",
     "bubbles-open",
-    "conversation-open",
     "licenses-open",
   ]);
-  expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
-  expect(visible("settings-gateway-state-dot")).toHaveLength(1);
-  expect(visible("settings-gateway-actions")[0]?.props.style.flexDirection).toBe("row");
+  expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
+  expect(visible("settings-gateway-actions")).toEqual([]);
   expect(visible("settings-version").map(textOf)).toEqual(["0.1.0"]);
   for (const id of Object.keys(facts)) expect(visible(id)).toEqual([]);
   native.focus.mockClear();
   press(renderer, "gateway-details-open");
-  expect(native.focus).toHaveBeenCalledWith("gateway-details-heading", "focus");
+  expect(native.focus).toHaveBeenCalledWith("machines-title", "focus");
+  press(renderer, "machine-open");
   for (const [id, value] of Object.entries(facts)) expect(visible(id).map(textOf)).toEqual([value]);
-  expect(textOf(visible("gateway-details")[0]!)).toContain("Read");
-  expect(rows()).toContain("gateways-open");
-  expect(rows()).toContain("gateway-forget");
-  expect(byRole(renderer, "button", "Copy device ID")).toHaveLength(1);
+  expect(rows()).not.toContain("gateways-open");
   expect(rows()).not.toContain("disconnect");
+  expect(visible("granted-scopes")).toEqual([]);
+  expect(byRole(renderer, "button", "Copy device ID")).toHaveLength(1);
   expect(textOf(visible("gateway-details")[0]!)).not.toContain("phone-device-identifier");
   await act(async () => press(renderer, "gateway-device-copy"));
   expect(native.copy).toHaveBeenCalledWith("phone-device-identifier", "Copied device ID");
+  // Forget asks first (ForgetComputer; its confirm is in engine-join-screens.test.ts).
+  expect(renderer.root.findByType("ForgetComputer" as never).props).toEqual(
+    expect.objectContaining({ computer: "Garden Mac", destructive: true }),
+  );
   press(renderer, "gateway-details-back");
+  expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
+  press(renderer, "gateways-back");
   expect(native.focus).toHaveBeenLastCalledWith("gateway-details-open", "focus");
-  expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
   expect(visible("gateway-details")).toEqual([]);
   await act(async () => renderer.unmount());
 });
 
-it.each(["connected", "disconnected"] as const)(
-  "F-664: Settings binds gateway actions to the displayed %s gateway and disables them during a switch",
-  (state) => {
-    const send = vi.fn(async () => {});
-    const connection = {
-      ...initialState.connection,
-      status: state,
-      target: 21,
-      gatewayId: "first",
-      gatewayUrl: "wss://gateway.example:9443/route",
-      scopes: ["operator.read"],
-      requestedScopes: ["operator.read"],
-    };
-    const { renderer, busy } = settings(send, connection);
-    const action = state === "connected" ? "disconnect" : "reconnect";
-    const type = state === "connected" ? "suspend" : "retry";
-    expect(
-      byRole(
-        renderer,
-        "button",
-        `gateway.example, ${state === "connected" ? "Connected" : "Disconnected"}`,
-      ),
-    ).toHaveLength(1);
-    if (state === "disconnected") press(renderer, "gateway-details-open");
-    const button = renderer.root.find(
-      (node) => (node.type as string) === "Pressable" && node.props.testID === action,
-    );
-    busy(true);
-    expect(button.props.disabled).toBe(true);
-    busy(false);
-    press(renderer, action);
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type, stamp: gatewayStamp(connection) });
-    act(() => renderer.unmount());
-  },
-);
+it("F-664: on the engine, a machine's page binds Reconnect to the displayed disconnected connection", () => {
+  const send = vi.fn(async () => {});
+  const connection = {
+    ...initialState.connection,
+    status: "disconnected" as const,
+    target: 21,
+    gatewayId: "first",
+    computer: "Garden Mac",
+    gatewayUrl: "wss://garden.example:4410/ws",
+    scopes: ["read"],
+  };
+  const { renderer } = settings(send, connection, null, () => {}, undefined, true);
+  expect(byRole(renderer, "button", "Machines, Garden Mac · Can't reach right now")).toHaveLength(
+    1,
+  );
+  press(renderer, "gateway-details-open");
+  press(renderer, "machine-open");
+  press(renderer, "reconnect");
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    type: "retry",
+    stamp: gatewayStamp(connection),
+  });
+  act(() => renderer.unmount());
+});
 
 // F-020's Simulator check waits for this state after tapping Disconnect (#1949).
 it("F-020: after Disconnect, the Settings top level says Disconnected in the gateway row", () => {
@@ -616,7 +609,7 @@ describe("Settings' access on iPhone", () => {
 
   it("on a connection that reads, says so and asks for access only when Request access is tapped", () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
-    const { renderer, busy } = settings(send, {
+    const { renderer } = settings(send, {
       ...connected,
       scopes: ["operator.read"],
       requestedScopes: ["operator.read"],
@@ -624,9 +617,6 @@ describe("Settings' access on iPhone", () => {
     press(renderer, "gateway-details-open");
     const [line] = drawn(renderer, "settings-access");
     expect(line!.props.accessibilityLabel).toBe("Read-only");
-    busy(true);
-    expect(drawn(renderer, "settings-access-ask")[0]!.props.disabled).toBe(true);
-    busy(false);
     expect(send).not.toHaveBeenCalled();
     press(renderer, "settings-access-ask");
     expect(send).toHaveBeenCalledExactlyOnceWith({
@@ -793,14 +783,7 @@ async function usageSettings(
   let now = Date.UTC(2026, 10, 29, 12);
   const secrets = createSecrets();
   secrets.learn("connection", JSON.stringify({ token }));
-  const entries: [] = [];
-  const gatewayStatus = { busy: false, problem: null, removed: false };
   const runtime = {
-    gateways: {
-      store: { entries: () => entries, subscribe: () => () => {} },
-      status: () => gatewayStatus,
-      subscribe: () => () => {},
-    },
     send,
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -826,8 +809,6 @@ async function usageSettings(
             visible,
             fullScreen: shape?.hasHinge === true,
             onClose,
-            onForget: () => {},
-            onAddGateway: () => {},
             onOpenBot: () => {},
           }),
         ),
@@ -873,8 +854,8 @@ async function usageSettings(
   };
 }
 
-it("F-664: a Gateway detail under full-screen Usage leaves VoiceOver until it is visible", async () => {
-  const screen = await usageSettings();
+it("F-664: Machines under full-screen Usage leaves VoiceOver until it is visible", async () => {
+  const screen = await usageSettings(undefined, undefined, undefined, true);
   const wide: Panes = {
     kind: "split",
     list: { x: 0, width: 330 },
@@ -885,22 +866,22 @@ it("F-664: a Gateway detail under full-screen Usage leaves VoiceOver until it is
     await screen.render({ layout: wide });
     await screen.button("usage-open");
     await screen.button("gateway-details-open");
-    expect(hidden(screen.byId("gateway-details-heading"))).toBe(false);
+    expect(hidden(screen.byId("machines-title"))).toBe(false);
     await screen.render({ layout: { kind: "stack" } });
-    expect(hidden(screen.byId("gateway-details-heading"))).toBe(true);
+    expect(hidden(screen.byId("machines-title"))).toBe(true);
     expect(hidden(screen.byId("usage-screen"))).toBe(false);
     await screen.button("usage-back");
-    expect(hidden(screen.byId("gateway-details-heading"))).toBe(false);
+    expect(hidden(screen.byId("machines-title"))).toBe(false);
   } finally {
     screen.dispose();
   }
 });
 
 it.each(["horizontal", "vertical"] as const)(
-  "F-622: split Usage and Gateways each keep a Back control with the %s bar",
+  "F-622: split Usage and a machine's page each keep a Back control with the %s bar",
   async (bar) => {
     const close = vi.fn();
-    const screen = await usageSettings(undefined, undefined, close);
+    const screen = await usageSettings(undefined, undefined, close, true);
     const { byId, button, renderer } = screen;
     const vertical = bar === "vertical";
     const pressBar = async (id: string) => {
@@ -931,27 +912,27 @@ it.each(["horizontal", "vertical"] as const)(
       });
       await button("usage-open");
       await button("gateway-details-open");
-      await button("gateways-open");
-      expect(hidden(byId("gateways-back"))).toBe(false);
+      await button("machine-open");
+      expect(hidden(byId("gateway-details-back"))).toBe(false);
       expect(hidden(byId("usage-screen"))).toBe(false);
       await pressUsageControl("usage-back");
       expect(() => byId("usage-screen")).toThrow();
-      expect(byId("gateways")).toBeDefined();
-      await button("gateways-back");
+      expect(byId("gateway-details")).toBeDefined();
       await button("gateway-details-back");
+      await button("gateways-back");
 
       await button("usage-open");
       await button("gateway-details-open");
-      await button("gateways-open");
-      await button("gateways-back");
-      expect(() => byId("gateways")).toThrow();
+      await button("machine-open");
+      await button("gateway-details-back");
+      expect(() => byId("gateway-details")).toThrow();
       expect(byId("usage-screen")).toBeDefined();
 
-      await button("gateways-open");
+      await button("machine-open");
       await pressUsageControl("settings-close");
       expect(close).toHaveBeenCalledOnce();
       expect(() => byId("usage-screen")).toThrow();
-      expect(() => byId("gateways")).toThrow();
+      expect(() => byId("gateway-details")).toThrow();
     } finally {
       screen.dispose();
     }
@@ -1350,141 +1331,6 @@ describe("Usage in iPhone Settings", () => {
   });
 });
 
-it("F-526: the saved gateway menu names only the address shown, including with VoiceOver", async () => {
-  const a = "wss://example.test:8443/one/?ticket=private-query";
-  const b = "wss://example.test:8443/two";
-  let entries = [
-    { url: a, name: "Studio" },
-    { url: b, name: "Second" },
-  ];
-  let busy = false;
-  let connection: ConnectionState = {
-    ...initialState.connection,
-    gatewayUrl: a,
-    gatewayName: "Studio",
-    status: "connected",
-    target: 1,
-  };
-  const client = {
-    get state() {
-      return { connection };
-    },
-  };
-  const send = vi.fn(async (_command: BridgeCommand) => {});
-  const subscribe = () => () => {};
-  const runtime = {
-    client,
-    send,
-    redact: (s: string) => s,
-    gateways: {
-      store: { entries: () => entries, subscribe },
-      subscribe,
-      status: () => (busy ? working : idle),
-    },
-  } as unknown as Runtime;
-  const idle = { busy: false };
-  const working = { busy: true };
-  const tree = () =>
-    createElement(
-      RuntimeContext.Provider,
-      { value: runtime },
-      createElement(GatewaysPage, {
-        connection,
-        onBack: () => {},
-        onSwitch: () => {},
-        onAdd: () => {},
-      }),
-    );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(tree());
-  });
-  const element = (id: string) =>
-    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
-  const row = () => element("saved-gateway-0");
-  const field = () => element("gateway-name-field");
-  const pressEvent = { nativeEvent: {} };
-  const viaVoiceOver = () =>
-    act(() => row().props.onAccessibilityAction({ nativeEvent: { actionName: "rename" } }));
-  const fill = (value: string) => act(() => field().props.onChangeText(value));
-  try {
-    expect(row().props.accessibilityActions).toContainEqual({
-      name: "rename",
-      label: "Rename gateway",
-    });
-    expect(element("saved-gateway-1").props.accessibilityActions).not.toContainEqual({
-      name: "rename",
-      label: "Rename gateway",
-    });
-    act(() => row().props.onLongPress(pressEvent));
-    const [heldMenu, cancel] = native.sheet.mock.calls.at(-1)!;
-    expect(heldMenu.options).toContain("Rename gateway…");
-    act(() => cancel(heldMenu.options.indexOf("Cancel")));
-    act(() => row().props.onPress(pressEvent));
-    const [options, choose] = native.sheet.mock.calls.at(-1)!;
-    expect(options.title).toBe("Studio");
-    act(() => choose(options.options.indexOf("Rename gateway…")));
-    expect(textOf(element("gateway-name-address"))).toBe("wss://example.test:8443/one");
-    expect(JSON.stringify(renderer.toJSON())).not.toContain("private-query");
-    expect(field().props).toMatchObject({ value: "Studio", accessibilityLabel: "Gateway name" });
-    fill("  My studio  ");
-    send.mockRejectedValueOnce(new Error("storage unavailable"));
-    await act(async () => element("gateway-name-save").props.onPress(pressEvent));
-    expect(field().props.value).toBe("  My studio  ");
-    expect(byRole(renderer, "alert", "Couldn't save the gateway name. Try again.")).toHaveLength(1);
-    await act(async () => element("gateway-name-save").props.onPress(pressEvent));
-    expect(send).toHaveBeenLastCalledWith({
-      type: "nameGateway",
-      gatewayUrl: a,
-      name: "My studio",
-    });
-    viaVoiceOver();
-    fill("   ");
-    await act(async () => field().props.onSubmitEditing());
-    expect(send).toHaveBeenLastCalledWith({ type: "nameGateway", gatewayUrl: a, name: "" });
-
-    send.mockClear();
-    viaVoiceOver();
-    fill("Obsolete");
-    const oldSave = element("gateway-name-save").props.onPress;
-    // A new selection is already live while the screen still shows the old snapshot.
-    connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 2 };
-    await act(async () => oldSave(pressEvent));
-    await act(async () => renderer.update(tree()));
-    connection = {
-      ...connection,
-      gatewayUrl: a,
-      gatewayName: "Studio",
-      target: 3,
-      status: "disconnected",
-    };
-    await act(async () => renderer.update(tree()));
-    expect(textOf(row())).toBe("StudioDisconnected");
-    await act(async () => oldSave(pressEvent));
-    viaVoiceOver();
-    expect(field().props.value).toBe("Studio");
-    fill("Draft before switching");
-    connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 4 };
-    await act(async () => renderer.update(tree()));
-    expect(renderer.root.findAllByProps({ testID: "gateway-name-field" })).toHaveLength(0);
-    connection = { ...connection, gatewayUrl: a, gatewayName: "Studio", target: 5 };
-    await act(async () => renderer.update(tree()));
-    viaVoiceOver();
-    expect(field().props.value).toBe("Studio");
-    fill("Removed");
-    const removedSave = element("gateway-name-save").props.onPress;
-    busy = true;
-    await act(async () => renderer.update(tree()));
-    entries = entries.slice(1);
-    busy = false;
-    await act(async () => renderer.update(tree()));
-    await act(async () => removedSave(pressEvent));
-    expect(send).not.toHaveBeenCalled();
-  } finally {
-    await act(async () => renderer.unmount());
-  }
-});
-
 describe("iPhone Settings on the engine", () => {
   const tailnet = ["garden", "example", "ts", "net"].join(".");
   const connected = {
@@ -1530,7 +1376,7 @@ describe("iPhone Settings on the engine", () => {
     native.focus.mockClear();
     press(renderer, "gateway-details-open");
     expect(named(renderer, "machines-title")).toBe("Machines");
-    // VoiceOver goes to the page's heading, and back to the row it was opened from.
+    // VoiceOver goes to the Machines heading when Machines opens.
     expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
     expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
     expect(byRole(renderer, "button", "Back to Settings")).toHaveLength(1);
@@ -1548,6 +1394,7 @@ describe("iPhone Settings on the engine", () => {
       expect.objectContaining({ computer: "Garden Mac", destructive: true }),
     );
     native.focus.mockClear();
+    // Back from the machine goes to the Machines heading; Back from Machines to the Machines row.
     press(renderer, "gateway-details-back");
     expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
     press(renderer, "gateways-back");
@@ -1888,6 +1735,52 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
       [],
     );
+  });
+
+  it("F-678: on the folded Duo, renaming a subscription puts Cancel and Done on the top row's edges and the title, whole, on its own row under them", () => {
+    const shape: WindowShape = {
+      width: 466,
+      height: 678,
+      hasHinge: true,
+      sizeClass: "compact",
+      verticalBarEdge: "right",
+      nativeBar: true,
+      safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+      regions: [],
+    };
+    const runtime = {
+      client: { store: { get: () => ({ ...initialState, ...extra }) } },
+    } as Partial<Runtime>;
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      shape,
+      () => {},
+      undefined,
+      true,
+      runtime,
+      extra,
+    );
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const host = (id: string) =>
+      renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+    const above = (node: ReactTestInstance, test: (at: ReactTestInstance) => boolean) => {
+      let at = node.parent;
+      while (at && !test(at)) at = at.parent;
+      return at!;
+    };
+    const sheet = above(host("provider-rename-field"), (at) => String(at.type) === "SafeAreaView");
+    const [title] = sheet.findAll(
+      (node) => String(node.type) === "Text" && node.props.accessibilityRole === "header",
+    );
+    const row = above(host("provider-rename-done"), (at) =>
+      [at.props.style].flat().some((each) => each?.flexDirection === "row"),
+    );
+    expect(row.findAll((node) => node === host("provider-rename-cancel"))).toHaveLength(1);
+    expect(row.findAll((node) => node === title)).toEqual([]);
+    expect(textOf(title!)).toBe(textOf(host("provider-rename-title")));
+    expect(title!.props.numberOfLines).toBeUndefined();
   });
 
   it("F-476: while a rename waits, Done says Saving… and takes no tap, nothing else changes, and an answer with no reason says the name isn't confirmed", async () => {

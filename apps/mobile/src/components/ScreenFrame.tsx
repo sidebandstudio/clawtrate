@@ -138,6 +138,11 @@ export function ScreenFrame({
   );
 }
 
+/** The side of this frame where the clock and connection mark take a column, if they do. */
+export function useClockEdge(): "left" | "right" | undefined {
+  return useContext(Frame).clockEdge;
+}
+
 /** Keep a fixed header above the scroll viewport, extending it to the foot of the status items. */
 export function ScreenScrollHeader({ bodyID, children }: { bodyID: string; children: ReactNode }) {
   const { clockWidth } = useContext(Frame);

@@ -27,7 +27,7 @@ export const BOT_FILE_WORDS = {
   unreadable: "The gateway didn't hand this file over, so it can't be saved.",
   unreadableHere: "This file didn't come through, so it can't be saved.",
   tooLarge: `Too large to save here: Clawtrate saves files up to ${LIMIT}.`,
-  /** The iPhone reads a gateway's files only over https (`host/fetch.ts`). */
+  /** The iPhone read a gateway's files only over https. */
   cannotLoad: "This connection can't load the file from the gateway. A wss:// address can.",
   reading: "Reading…",
   saved: "Saved to Files.",

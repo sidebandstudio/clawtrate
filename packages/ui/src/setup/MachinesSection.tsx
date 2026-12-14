@@ -176,8 +176,11 @@ function MachinesList({
   const infoId = useId();
   const { bots, connection, discovery } = useClawtrateState();
   const wait = useWait(connection);
+  // Once the host stopped trying it, not connected, its bots shown or not.
   const waiting = connection.otherComputer?.current
-    ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+    ? connection.wait?.gaveUp
+      ? W.notConnected
+      : loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
     : null;
   const living = machines.find((each) => each.current)!;
   const use = (machine: Machine) =>
@@ -508,7 +511,12 @@ export function MachinePage({
     ) : machine.state === "trying" && other ? (
       <WaitCard connection={connection} />
     ) : machine.state === "ended" ? (
-      <EndedCard other={card} ssh={machine.kind === "ssh"} again={machine.current} />
+      <EndedCard
+        other={card}
+        ssh={machine.kind === "ssh"}
+        again={machine.current}
+        connection={connection}
+      />
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
         <div className="settings-card-row">

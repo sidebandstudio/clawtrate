@@ -28,6 +28,10 @@ export interface DeviceRows {
   all(): DeviceRow[];
   insert(row: DeviceRow): void;
   remove(id: string): void;
+  /** Removes a machine's session, keeping its token's hash to tell that machine it ended. */
+  endMachine(id: string, tokenHash: string): void;
+  /** The ended machine session whose token has this hash, or undefined. */
+  endedMachine(tokenHash: string): string | undefined;
   rename(id: string, name: string): void;
   seen(id: string, at: number): void;
   claim(id: string): void;
@@ -81,6 +85,19 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
       );
     },
     remove: (id) => void db.prepare("DELETE FROM devices WHERE id = ?").run(id),
+    endMachine(id, tokenHash) {
+      transaction(db, () => {
+        db.prepare("DELETE FROM devices WHERE id = ?").run(id);
+        db.prepare("INSERT OR IGNORE INTO machines_ended (token_hash, id) VALUES (?, ?)").run(
+          tokenHash,
+          id,
+        );
+      });
+    },
+    endedMachine(tokenHash) {
+      const row = db.prepare("SELECT id FROM machines_ended WHERE token_hash = ?").get(tokenHash);
+      return row === undefined ? undefined : String(row.id);
+    },
     rename: (id, name) => void db.prepare("UPDATE devices SET name = ? WHERE id = ?").run(name, id),
     seen: (id, at) =>
       void db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id),

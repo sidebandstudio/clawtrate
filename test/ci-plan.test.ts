@@ -93,6 +93,20 @@ describe("the plan", () => {
     }
   });
 
+  it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
+    const desktop = { ...ALL, macos: false, engine: false };
+    expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(desktop);
+    expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(desktop);
+    // The macos job packages the app, so its code brings that in too.
+    expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({ ...desktop, macos: true });
+    expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({ ...desktop, macos: true });
+    // A suite the Windows job doesn't run leaves it out.
+    expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
+      ...desktop,
+      windows: false,
+    });
+  });
+
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,

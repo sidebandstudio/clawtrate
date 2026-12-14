@@ -481,6 +481,23 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
+      # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
+      # Windows PowerShell open the copies, and PowerShell holds some open while their task is
+      # deleted. With them, the cases of a stored file a sweep can't remove, which every system runs
+      # with a stand-in for the refusal or a folder in the store, in the engine, in an engine process
+      # of its own whose standard error's reader closes, in the desktop app's engine process and in
+      # its main process, run on its own, whose standard error's reader closes between sweeps, and
+      # two of every system's cases: a bot's purge removes its files, and a copy that fails says no
+      # path. A run that skips a case passes, so the count is checked: each of the 20 must run and
+      # pass.
+      - name: Check a person's files sent with a message on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/windows-attachments.test.ts ./packages/agents/test/windows-attachments.test.ts ./packages/engine/test/files.test.ts ./apps/desktop/test/engine-utility.test.ts ./apps/desktop/test/engine-process.test.ts -t "a person's files on Windows|a person's files as each agent gets them on Windows|a stored file a sweep can't remove|a bot's when it is purged|cannot be copied with one plain sentence|goes on in a process of its own once the reader of its standard error has closed" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\attachments.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\attachments.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Every file of the import package's tests, with the engine's import tests and the client's
       # bring-over tests, one at a time, each case listed with its outcome, so one that is skipped
       # shows as skipped. The runner's temporary folder has a short (8.3) name, so the tests get it

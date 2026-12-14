@@ -9,6 +9,7 @@ import {
   type ClawtrateState,
   type DeviceDecision,
   type DeviceRequest,
+  type DeviceRequestBlock,
   type DeviceRequestsState,
   type HostInfo,
 } from "@clawtrate/core";
@@ -36,8 +37,12 @@ import {
   REREAD_WORDS,
   REREADING_WORDS,
   rereadFailedWords,
+  checkFailedWords,
+  CHECKED_WORDS,
+  SPENT_WORDS,
   type SheetOutcome,
 } from "../src/DeviceApproval.tsx";
+import { sectionNameOn, SETTINGS_SECTIONS } from "../src/Settings.tsx";
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
 const CODES = ["4C7R-MZ2D", "9H3K-TQ8B", "K7QF-2MXA", "WX5N-0PJ6"];
@@ -199,7 +204,7 @@ describe("the sheet", () => {
       ],
       [
         { kind: "undo-failed", what: ["role"], message: "busy." },
-        "The gateway paired the device with another role than shown, and Clawtrate couldn't remove it: busy. Remove it in Settings, Computer, Paired devices.",
+        "The gateway paired the device with another role than shown, and Clawtrate couldn't remove it: busy. It stays paired until an admin connection to the gateway removes it.",
       ],
       [
         { kind: "refused", message: "missing scope: operator.admin." },
@@ -207,7 +212,7 @@ describe("the sheet", () => {
       ],
       [
         { kind: "unknown" },
-        "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved. Look in Settings, Computer, Paired devices.",
+        "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved.",
       ],
       [
         { kind: "interrupted" },
@@ -321,11 +326,11 @@ describe("a decision under way", () => {
       ],
       [
         { kind: "undo-failed", what: ["access"], message: "busy." },
-        "Clawtrate couldn't remove it: busy. Remove it in Settings, Computer, Paired devices.",
+        "Clawtrate couldn't remove it: busy. It stays paired until an admin connection to the gateway removes it.",
       ],
       [
         { kind: "undo-unknown", what: ["access"] },
-        "Clawtrate asked to remove that pairing but couldn't confirm it is gone. Look in Settings, Computer, Paired devices.",
+        "Clawtrate asked to remove that pairing but couldn't confirm it is gone. If it isn't, it stays paired until an admin connection to the gateway removes it.",
       ],
       [
         { kind: "unread", message: "timed out." },
@@ -660,11 +665,11 @@ describe("a paired device asking for more (F-621)", () => {
       removal: { state: "failed", error: "The gateway still lists this device." },
     });
     expect(failed).toContain(
-      "Clawtrate couldn't remove it: The gateway still lists this device. Look in Settings, Computer, Paired devices.",
+      "Clawtrate couldn't remove it: The gateway still lists this device. Press Remove this device to try again.",
     );
     expect(buttons(failed)).toEqual(["Remove this device", "Close"]);
     expect(removeFailedWords(null)).toBe(
-      "Clawtrate couldn't remove it. Look in Settings, Computer, Paired devices.",
+      "Clawtrate couldn't remove it. Press Remove this device to try again.",
     );
   });
 
@@ -717,5 +722,115 @@ describe("a paired device asking for more (F-621)", () => {
     );
     expect(buttons(gone)).toEqual(["Close"]);
     expect(gone).toContain("This request can't be approved here.");
+  });
+});
+
+// Settings › Computer, with the gateway's paired devices, is gone (#2734), and the engine's
+// Settings › Machines › Paired devices lists an engine's devices, never a gateway's. What the
+// sheet says names only a place a gateway connection has.
+describe("where the sheet sends the person on a gateway", () => {
+  /** Settings' sections as a gateway connection names them. */
+  const sections = SETTINGS_SECTIONS.map(([id, name]) => sectionNameOn(false, id, name));
+  /** Every place named as "Settings, X" or "Settings › X". */
+  const routes = (text: string) =>
+    [...text.matchAll(/Settings(?:, | › )([A-Z][a-z]+)/g)].map(([, name]) => name!);
+  // One of each outcome: a kind added to the sheet without one here fails to compile.
+  const OUTCOMES: { [K in SheetOutcome["kind"]]: Extract<SheetOutcome, { kind: K }> } = {
+    approved: { kind: "approved", deviceId: "d" },
+    "wrong-code": { kind: "wrong-code" },
+    "none-match": { kind: "none-match" },
+    denied: { kind: "denied" },
+    gone: { kind: "gone" },
+    "not-shown": { kind: "not-shown" },
+    changed: { kind: "changed", what: ["access"] },
+    "access-approved": { kind: "access-approved", deviceId: "d", holds: ["operator.read"] },
+    "access-differs": { kind: "access-differs", deviceId: "d", what: ["access"], holds: null },
+    undone: { kind: "undone", what: ["access"] },
+    "undo-failed": { kind: "undo-failed", what: ["access"], message: "busy." },
+    "undo-unknown": { kind: "undo-unknown", what: ["access"] },
+    refused: { kind: "refused", message: "busy." },
+    unknown: { kind: "unknown" },
+    interrupted: { kind: "interrupted" },
+    unread: { kind: "unread", message: "timed out." },
+    "not-allowed": { kind: "not-allowed" },
+    "not-sent": { kind: "not-sent", message: "busy." },
+  };
+  const BLOCKS: Record<DeviceRequestBlock, true> = {
+    "not-operator": true,
+    repair: true,
+    "paired-beyond": true,
+    "asks-settings": true,
+    "asks-pairing": true,
+    "nothing-new": true,
+    "unknown-scope": true,
+    "bad-key": true,
+    "same-code": true,
+    "too-many": true,
+  };
+  const refusal = (blocked: DeviceRequestBlock) =>
+    render(
+      createElement(DeviceRequestBody, {
+        gateway: "gateway.example",
+        request: request({ blocked }),
+        result: null,
+        pending: null,
+        onDecide: () => {},
+        onClose: () => {},
+      }),
+      {},
+    );
+
+  it("F-550: names no page a gateway lacks, in any outcome, note or refusal", () => {
+    expect(sections).toEqual(["Accounts", "General", "Usage", "Gateway", "Updates"]);
+    const said = [
+      ...Object.values(OUTCOMES).flatMap((outcome) =>
+        (["approve", "deny", "none-match"] as const).flatMap((act) => [
+          decisionWords(outcome, act),
+          decisionWords(outcome, act, true),
+        ]),
+      ),
+      ...(Object.keys(BLOCKS) as DeviceRequestBlock[]).map(refusal),
+      removeFailedWords(null),
+      removeFailedWords("busy."),
+      REMOVED_WORDS,
+      CHECKING_WORDS,
+      CHECKED_WORDS,
+      checkFailedWords(null),
+      REREADING_WORDS,
+      REREAD_WORDS,
+      rereadFailedWords(null),
+      SPENT_WORDS,
+      NOTICE_WITHOUT_ADMIN,
+      NOT_FULL_CONTROL_WORDS,
+      EMPTY_REQUESTS,
+      NONE_ASKING,
+    ];
+    for (const text of said) {
+      // Neither the page that is gone nor the engine's own.
+      expect(text).not.toMatch(/Computer|Paired devices|Machines|Providers/);
+      for (const route of routes(text)) expect(sections).toContain(route);
+    }
+  });
+
+  it("F-550: after an answer that didn't come, sends the person to Settings, Gateway for what still waits", () => {
+    expect(CHECKED_WORDS).toBe(
+      "Clawtrate read the waiting devices again: Settings, Gateway shows the ones still waiting.",
+    );
+    expect(routes(CHECKED_WORDS)).toEqual(["Gateway"]);
+    expect(decisionWords({ kind: "unknown" })).toBe(
+      "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved.",
+    );
+  });
+
+  it("F-550: a pairing Clawtrate couldn't undo is said to stay until an admin connection removes it, never that it is gone", () => {
+    const failed = decisionWords(OUTCOMES["undo-failed"]);
+    const unknown = decisionWords(OUTCOMES["undo-unknown"]);
+    expect(failed).toMatch(
+      / It stays paired until an admin connection to the gateway removes it\.$/,
+    );
+    expect(unknown).toMatch(
+      / If it isn't, it stays paired until an admin connection to the gateway removes it\.$/,
+    );
+    for (const text of [failed, unknown]) expect(text).not.toMatch(/Removed\.|no longer paired/);
   });
 });

@@ -2,8 +2,9 @@
 // linked in them under `clawtrate.draft-tasks.`), with no engine named. On the engine a draft now
 // belongs to the engine by its verified id (#2569). An old draft moves there only where its owner is
 // proven by what was kept before this build first ran: a machine's kept view names its engine, the
-// address its drafts were kept under, and the tasks it listed. Anywhere else, This Mac included,
-// the old entries stay as they are, untouched and not shown. Nothing is ever sent from them.
+// address its drafts were kept under, and the tasks it listed. Anywhere else the old entries stay as
+// they are, untouched and not shown. On This Mac's own engine the person may take one back
+// themselves (`staleDrafts`, #2608). Nothing is ever sent from them.
 //
 // The words and the linked tasks are one draft: moved together or not at all, never mixed with a
 // newer draft of the engine's own, and decided once, so a draft cleared or sent later never comes
@@ -163,5 +164,65 @@ export function adoptLegacyDraft(
     return "moved";
   } catch {
     return "kept";
+  }
+}
+
+/** This Mac's own engine as an older build kept its drafts: by its address, on each launch's port. */
+const THIS_MAC = /^ws:\/\/127\.0\.0\.1:\d+\/ws$/;
+
+/** A draft an older build kept on This Mac's own engine, by the address it had then (#2608). */
+export type StaleDraft = { from: string; words: string; linked: string[] };
+
+/**
+ * Every draft of `task` an older build kept on This Mac's own engine, under the address of each
+ * launch, none decided before. Nothing says which copy is newer or whose it was, so all are listed
+ * for the person to choose from, in the order of their addresses, and none is shown or moved here.
+ */
+export function staleDrafts(
+  storage: DraftStorage & { readonly length: number; key(index: number): string | null },
+  task: string,
+): StaleDraft[] {
+  const found = new Set<string>();
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index) ?? "";
+    const family = [WORDS, LINKED].find((each) => key.startsWith(each));
+    const from = family ? key.slice(family.length) : "";
+    if (from.endsWith(`|${task}`) && THIS_MAC.test(from.slice(0, -task.length - 1)))
+      found.add(from);
+  }
+  return [...found]
+    .filter((from) => storage.getItem(`${DECIDED}${from}`) === null)
+    .sort()
+    .map((from) => ({
+      from,
+      words: storage.getItem(`${WORDS}${from}`) ?? "",
+      linked: linkedOf(storage, from),
+    }))
+    .filter((copy) => copy.words !== "" || copy.linked.length > 0);
+}
+
+/** Removes the old copy `from`, its words and linked tasks; every other copy stays. */
+export function discardStale(storage: DraftStorage, from: string): void {
+  for (const family of [WORDS, LINKED]) storage.removeItem(`${family}${from}`);
+}
+
+/**
+ * Once the draft kept under `to` holds `copy`'s words and every task it linked, the old copy goes.
+ * Otherwise it stays listed: what the composer took lives only in this window.
+ */
+export function retireStale(storage: DraftStorage, copy: StaleDraft, to: string): void {
+  const words = storage.getItem(`${WORDS}${to}`) ?? "";
+  const linked = linkedOf(storage, to);
+  if (words.includes(copy.words) && copy.linked.every((key) => linked.includes(key)))
+    discardStale(storage, copy.from);
+}
+
+/** The tasks linked in the draft kept under `scope`, as the composer reads them. */
+function linkedOf(storage: DraftStorage, scope: string): string[] {
+  try {
+    const kept: unknown = JSON.parse(storage.getItem(`${LINKED}${scope}`) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [];
+  } catch {
+    return [];
   }
 }

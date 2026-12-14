@@ -571,9 +571,8 @@ describe("a file opened from the Files tab on the engine", () => {
 });
 
 describe("Settings' parts on the engine", () => {
-  it("offers search no Computer section, and no words for what is hidden", () => {
+  it("offers search no words for what is hidden", () => {
     const engine = settingEntries(true);
-    expect(engine.map(([section]) => section)).not.toContain("computer");
     const words = engine.flatMap(([, name, line]) => [name, line ?? ""]).join(" ");
     for (const hidden of ["T3 Code", "OpenClaw", "budgets", "skills", "paired devices"])
       expect(words).not.toContain(hidden);
@@ -616,7 +615,8 @@ describe("the engine's first launch on a clean Mac", () => {
   it("draws the rail and its connection while connecting and once welcomed", () => {
     const connecting = draw(true, READS, launch("connecting", []));
     expect(connecting).toContain('aria-label="Bots"');
-    expect(connecting).toContain('aria-label="This computer, reconnecting."');
+    // The rail's foot says the strip's wait.
+    expect(connecting).toContain('aria-label="This computer, connecting to your machine."');
     for (const scopes of [[], ["owner", "operate", "manage"]]) {
       const welcomed = draw(true, READS, launch("connected", scopes));
       expect(welcomed).toContain('aria-label="Bots"');
