@@ -2,6 +2,7 @@
 // side ends it; and it keeps its own rules. Two engines on one computer, each in a home of its own.
 import { getEventListeners } from "node:events";
 import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:https";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Writable } from "node:stream";
@@ -16,6 +17,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerControl } from "../src/control.ts";
 import { createDevices, deviceCalls } from "../src/devices/devices.ts";
+import { findOpenssl, makeLanMaterial } from "../src/lan/key.ts";
 import {
   DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
@@ -757,6 +759,48 @@ describe("either side ends it", () => {
       expect(fake.seen.hellos).toBeGreaterThanOrEqual(2);
     });
     expect(readWork(work).home).toMatchObject({ id: SESSION.id });
+  });
+
+  it("F-710 on the local network, only the home whose key matches the pin hears anything", async () => {
+    const made = await makeLanMaterial({
+      home: tempDir("engine-lan-"),
+      openssl: () => findOpenssl(process.env.PATH ?? "", process.platform),
+      signal: new AbortController().signal,
+    });
+    if ("refused" in made) throw new Error(made.refused);
+    const server = createServer({ key: made.key, cert: made.cert });
+    const sockets = new WebSocketServer({ server });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    onTestFinished(async () => {
+      sockets.close();
+      await new Promise((resolve) => server.close(resolve));
+    });
+    const heard = { connections: 0, frames: 0 };
+    sockets.on("connection", (socket) => {
+      heard.connections += 1;
+      socket.on("message", () => (heard.frames += 1));
+    });
+    const address = `wss://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const joinedAt = (pin: string) => {
+      const work = keptJoined({ address, engineId: FAKE_ENGINE });
+      const kept = JSON.parse(readFileSync(join(work, JOINED_FILE), "utf8")) as Frame;
+      writeFileSync(join(work, JOINED_FILE), JSON.stringify({ ...kept, pin }));
+      return work;
+    };
+
+    // Another key: the socket is opened and ended before a frame is sent, each time it is dialled.
+    const clock = manualClock();
+    const other = working(joinedAt(`${"B".repeat(42)}E`), { clock });
+    await vi.waitFor(() => {
+      clock.advance(RECONNECT_MAX_MS);
+      expect(heard.connections).toBeGreaterThanOrEqual(2);
+    });
+    other.stop();
+    await other.done;
+    expect(heard.frames).toBe(0);
+    // Its own key: the hello is sent.
+    working(joinedAt(made.pin));
+    await vi.waitFor(() => expect(heard.frames).toBe(1));
   });
 
   it("F-710 the machine dials its home again by itself while it is kept", async () => {
