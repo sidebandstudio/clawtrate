@@ -101,19 +101,10 @@ async function capture(
           ? { SystemRoot: process.env.SystemRoot, TEMP: folder, TMP: folder }
           : {}),
       },
-      stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
       windowsHide: true,
     },
   );
-  const t0 = performance.now();
-  const marks: string[] = [];
-  const mark = (m: string) => marks.push(`${Math.round(performance.now() - t0)}ms ${m}`);
-  let err = "";
-  const errStream = child.stdio[2] as NodeJS.ReadableStream;
-  errStream.setEncoding("utf8");
-  errStream.on("data", (c: string) => (err += c));
-  child.on("exit", (code, sig) => mark(`exit ${code} ${sig}`));
-  child.on("error", (e) => mark(`spawn error ${String(e)}`));
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const write = child.stdio[3]!;
   const read = child.stdio[4]!;
@@ -151,13 +142,10 @@ async function capture(
       try {
         const message = JSON.parse(buffer.slice(0, at));
         if (message.id === seq && pending) {
-          if (message.error || !message.result)
-            mark(`reply ${seq} error ${JSON.stringify(message.error)}`);
           if (message.error || !message.result) pending.reject(Error("Preview failed."));
           else pending.resolve(message.result);
         }
       } catch {
-        mark("parse failed");
         return stop();
       }
       buffer = buffer.slice(at + 1);
@@ -166,7 +154,6 @@ async function capture(
   let sessionId: string | undefined;
   function call(method: string, params: object) {
     if (stopped || signal.aborted) throw Error();
-    mark("call " + method);
     pending = Promise.withResolvers<Reply>();
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
@@ -217,16 +204,6 @@ async function capture(
     if (data.length > 4 * 1024 * 1024)
       return { text: text + "\nImage too large. Preview at a narrower width." };
     return { text, png: data };
-  } catch (e) {
-    mark("threw " + String(e));
-    process.stderr.write(
-      "[preview-debug] FAILED\n" +
-        marks.join("\n") +
-        "\n[chrome stderr]\n" +
-        err.slice(-8000) +
-        "\n[end]\n",
-    );
-    throw e;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
