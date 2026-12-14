@@ -1,26 +1,33 @@
 // `clawtrate-engine work`: this computer as a machine another engine's bots work on. That engine is
 // the home. This computer's rules are kept here and checked here, and the home can't change them:
-// its switch, "Let ‹home› run bots here", checked before every session; the most a bot may do here,
-// which starts at no limit; the folder each bot works in, under this computer's own bots folder and
-// named by the bot's id; and this computer's own environment and sign-ins. It dials out to the home,
-// so it needs no open port.
-import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+// its switch, "Let ‹home› run bots here", checked before every session and acted on at once; the
+// most a bot may do here, which starts at no limit; the folder each bot works in, under this
+// computer's own bots folder and named by the bot's id; and this computer's own environment and
+// sign-ins. It dials out to the home, so it needs no open port.
+import { chmodSync, lstatSync, readFileSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
-import { WebSocket } from "ws";
+import { WebSocket, type RawData } from "ws";
 import type { AgentAdapter, AgentSession, PermissionMode } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
 import { prepareHome } from "./home.ts";
+import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import { Refusal } from "./refusal.ts";
 import { PING_INTERVAL_MS } from "./server.ts";
-import { ENGINE_PROTOCOL, isDeviceName, type ServerFrame } from "./wire/frames.ts";
+import { ENGINE_PROTOCOL, isDeviceName } from "./wire/frames.ts";
 
-/** What this computer keeps of its place, in its home. */
+/** This computer's switch and limit, in its home. */
 export const WORK_FILE = "work.json";
-/** A dial that has not been answered by then is given up. */
+/**
+ * The home this computer joined. It is made only where none is, so of two joins at once one keeps
+ * its home, and it is removed only for the session it names.
+ */
+export const JOINED_FILE = "joined.json";
+/** A dial, or an answer on it, that has not come by then is given up. */
 export const DIAL_MS = 10_000;
 /** A link that has heard nothing from the home this long, its pings included, is cut and dialled again. */
 export const LINK_QUIET_MS = 2 * PING_INTERVAL_MS + DIAL_MS;
@@ -31,16 +38,35 @@ export const RECONNECT_MAX_MS = 60_000;
 
 /** The engine's permission modes, the strictest first. */
 const MODES: readonly PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
+/** This computer's own address, as an SSH forward ends on it: the only one dialled in plain text. */
+const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export const SWITCH_OFF = "This computer doesn't let another engine run bots here now.";
+export const NOT_JOINED = "This computer hasn't joined another engine.";
+const ADDRESS_LINE =
+  "The home's address is wss:// with its host, or ws:// with this computer's own 127.0.0.1, localhost or [::1] and a port, as an SSH forward gives it.";
+const LEAVE = JSON.stringify({ t: "leave" });
+const PING = JSON.stringify({ t: "ping" });
+
+/** The home this computer joined, and its session there. */
+export interface Joined {
+  address: string;
+  /** The home's engine id, which every welcome must carry. */
+  engineId: string;
+  /** The home's key, for an address on the local network: no authority vouches for it there. */
+  pin?: string;
+  id: string;
+  token: string;
+  /** Left here and not yet confirmed there: `work` tells the home when it next reaches it. */
+  leaving?: true;
+}
 
 export interface WorkState {
   /** "Let ‹home› run bots here". */
   on: boolean;
   /** "Most a bot may do here": null is no limit. */
   limit: PermissionMode | null;
-  /** The home this computer joined: where it dials, and the session the home gave it. */
-  home?: { address: string; id: string; token: string };
+  home?: Joined;
 }
 
 /** This computer's own home for this work when none is given: apart from `serve`'s. */
@@ -49,48 +75,101 @@ export const defaultWorkHome = (personHome: string): string => join(personHome, 
 const isMode = (value: unknown): value is PermissionMode => MODES.includes(value as PermissionMode);
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
-/** What this computer keeps; switched off, at no limit and joined to nothing when it keeps nothing. */
-export function readWork(home: string): WorkState {
-  const path = join(home, WORK_FILE);
+/** A frame's object, or undefined for anything that is not one. */
+function frameOf(data: RawData | string): Record<string, unknown> | undefined {
+  try {
+    const frame: unknown = JSON.parse(String(data));
+    return typeof frame === "object" && frame !== null && !Array.isArray(frame)
+      ? (frame as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A file this computer keeps, undefined when there is none; nothing in one is ever guessed at. */
+function readKept<T>(
+  path: string,
+  fits: (kept: Record<string, unknown>) => boolean,
+): T | undefined {
   let text: string;
   try {
     if (!lstatSync(path).isFile()) throw new Error("not a file");
     text = readFileSync(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { on: false, limit: null };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new Refusal(`${path} cannot be read.`, "settings", { cause: error });
   }
-  // Anything else stops every session: nothing here is ever guessed at.
-  const garbled = new Refusal(`${path} cannot be understood; it is left as it is.`, "settings");
-  let kept: Record<string, unknown>;
-  try {
-    kept = JSON.parse(text) as Record<string, unknown>;
-  } catch (error) {
-    throw new Refusal(garbled.message, "settings", { cause: error });
+  const kept = frameOf(text);
+  if (kept === undefined || !fits(kept)) {
+    throw new Refusal(`${path} cannot be understood; it is left as it is.`, "settings");
   }
-  const { on, limit, home: joined } = kept ?? {};
-  const linked = joined as Record<string, unknown> | undefined;
-  const fits =
-    typeof on === "boolean" &&
-    (limit === null || isMode(limit)) &&
-    (linked === undefined ||
-      (isText(linked?.address) && isText(linked.id) && isText(linked.token)));
-  if (!fits) throw garbled;
-  return linked === undefined
-    ? { on, limit }
-    : { on, limit, home: linked as NonNullable<WorkState["home"]> };
+  return kept as T;
 }
 
-function writeWork(home: string, state: WorkState): void {
-  prepareHome(home);
-  const path = join(home, WORK_FILE);
-  writeFileSync(path, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+function writeKept(path: string, value: object, flag = "w"): void {
+  writeFileSync(path, `${JSON.stringify(value)}\n`, { mode: 0o600, flag });
   chmodSync(path, 0o600);
+}
+
+/** The engine's socket at a home's address; plain text only to this computer's own loopback. */
+function socketUrl(address: string, pin?: string): string {
+  let url: URL | undefined;
+  try {
+    url = new URL(address);
+  } catch {
+    url = undefined;
+  }
+  const fits =
+    url?.protocol === "wss:" ||
+    (url?.protocol === "ws:" && LOOPBACK.has(url.hostname) && url.port !== "" && pin === undefined);
+  if (!fits) throw new Refusal(ADDRESS_LINE, "usage");
+  return new URL("/ws", url).href;
+}
+
+const isJoined = (kept: Record<string, unknown>): boolean => {
+  const { address, engineId, pin, id, token, leaving } = kept;
+  if (!isText(address) || !isText(engineId) || !isText(id) || !isText(token)) return false;
+  if (pin !== undefined && !(typeof pin === "string" && PIN_PATTERN.test(pin))) return false;
+  if (leaving !== undefined && leaving !== true) return false;
+  try {
+    socketUrl(address, pin);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const readSwitch = (home: string): Pick<WorkState, "on" | "limit"> => {
+  const kept = readKept<WorkState>(
+    join(home, WORK_FILE),
+    ({ on, limit }) => typeof on === "boolean" && (limit === null || isMode(limit)),
+  );
+  return { on: kept?.on ?? false, limit: kept?.limit ?? null };
+};
+
+const readJoined = (home: string): Joined | undefined =>
+  readKept<Joined>(join(home, JOINED_FILE), isJoined);
+
+/** What this computer keeps; switched off, at no limit and joined to nothing when it keeps nothing. */
+export function readWork(home: string): WorkState {
+  const joined = readJoined(home);
+  return { ...readSwitch(home), ...(joined && { home: joined }) };
 }
 
 /** Turns the switch on or off, or sets the limit: here, at once, whatever the home asks. */
 export function setWork(home: string, change: Partial<Pick<WorkState, "on" | "limit">>): void {
-  writeWork(home, { ...readWork(home), ...change });
+  prepareHome(home);
+  writeKept(join(home, WORK_FILE), { ...readSwitch(home), ...change });
+}
+
+/** Forgets the home, only while the session kept is still `id`'s: a later join's is never lost. */
+function forget(home: string, id: string): void {
+  try {
+    if (readJoined(home)?.id === id) unlinkSync(join(home, JOINED_FILE));
+  } catch {
+    // Unreadable, or gone meanwhile: left as it is.
+  }
 }
 
 /** The stricter of a bot's own setting and this computer's limit; none is no limit. */
@@ -103,162 +182,186 @@ export function stricter(
   return MODES[Math.min(MODES.indexOf(asked), MODES.indexOf(limit))];
 }
 
-/** What the home asks a session for. Nothing in it names a folder, an environment or a sign-in. */
-export interface WorkSessionAsked {
-  botId: string;
-  agent: string;
-  instructions: string;
-  /** The bot's own setting; none runs as the agent's program does by default. */
-  permissionMode?: PermissionMode;
-}
-
-export interface WorkMachine {
-  home: string;
-  /** This computer's own agents' programs. */
-  agents: ReadonlyMap<string, AgentAdapter>;
-  /** This computer's own environment for them. */
-  env: Readonly<Record<string, string>>;
-}
-
 /**
- * A session for one of the home's bots, by this computer's rules alone: refused while the switch is
- * off, in the bot's own folder here, with this computer's environment and sign-in, and at the
- * stricter of the bot's setting and the limit. `limited` says the limit lowered it.
+ * A socket to the home. At an address with a pin, the key the home shows is checked against it
+ * before anything is sent, and another key ends the socket.
  */
-export async function openWorkSession(
-  machine: WorkMachine,
-  asked: WorkSessionAsked,
-): Promise<{ session: AgentSession; permissionMode?: PermissionMode; limited: boolean }> {
-  const { on, limit } = readWork(machine.home);
-  if (!on) throw new Error(SWITCH_OFF);
-  if (!BOT_FOLDER.test(asked.botId) || isWindowsDevice(asked.botId)) {
-    throw new Error("That is not a bot's id.");
-  }
-  const adapter = machine.agents.get(asked.agent);
-  if (adapter === undefined) throw new Error(`No agent "${asked.agent}" is set up here.`);
-  const { botsRoot } = prepareHome(machine.home);
-  const cwd = walk(botsRoot, [asked.botId], true)!.at(-1)!.path;
-  const permissionMode = stricter(asked.permissionMode, limit);
-  const session = await adapter.openSession({
-    cwd,
-    instructions: asked.instructions,
-    env: { ...machine.env },
-    ...(permissionMode && { permissionMode }),
+function socketTo(address: string, pin: string | undefined): WebSocket {
+  const socket = new WebSocket(socketUrl(address, pin), {
+    handshakeTimeout: DIAL_MS,
+    ...(pin !== undefined && { rejectUnauthorized: false }),
   });
-  const limited = permissionMode !== asked.permissionMode;
-  return { session, ...(permissionMode && { permissionMode }), limited };
+  // Every failure also closes the socket, which is where each is handled.
+  socket.on("error", () => {});
+  if (pin !== undefined) {
+    socket.once("upgrade", (response) => {
+      const shown = (response.socket as TLSSocket).getPeerX509Certificate();
+      if (shown === undefined || pinOf(shown.publicKey) !== pin) socket.terminate();
+    });
+  }
+  return socket;
 }
 
-/** The engine's socket at a home's address, which a person gives as `ws://` or `wss://`. */
-function socketUrl(address: string): string {
-  let url: URL | undefined;
-  try {
-    url = new URL(address);
-  } catch {
-    url = undefined;
-  }
-  if (url?.protocol !== "ws:" && url?.protocol !== "wss:") {
-    throw new Refusal("The home's address is ws://<host>:<port> or wss://<host>.", "usage");
-  }
-  return new URL("/ws", url).href;
-}
+/** Whether a welcome is the home's: its engine, this protocol, and `work` alone. */
+const fromHome = (frame: Record<string, unknown>, engineId: string): boolean =>
+  frame.t === "welcome" &&
+  frame.protocol === ENGINE_PROTOCOL &&
+  frame.engineId === engineId &&
+  JSON.stringify(frame.scopes) === JSON.stringify(["work"]);
 
 /** Dials the home and says `hello`; resolves with the open socket and the home's first answer. */
 function dial(
-  address: string,
+  at: { address: string; pin?: string | undefined },
   hello: Record<string, unknown>,
-): Promise<{ socket: WebSocket; answer: ServerFrame }> {
-  const socket = new WebSocket(socketUrl(address), { handshakeTimeout: DIAL_MS });
+): Promise<{ socket: WebSocket; answer: Record<string, unknown> }> {
+  const socket = socketTo(at.address, at.pin);
   return new Promise((resolve, reject) => {
     const late = setTimeout(() => socket.terminate(), DIAL_MS);
     socket.once("open", () => socket.send(JSON.stringify(hello)));
     socket.once("message", (data) => {
       clearTimeout(late);
-      try {
-        resolve({ socket, answer: JSON.parse(String(data)) as ServerFrame });
-      } catch (error) {
-        socket.terminate();
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
+      const answer = frameOf(data);
+      if (answer !== undefined) return resolve({ socket, answer });
+      socket.terminate();
+      reject(new Error("The home's answer couldn't be read."));
     });
-    socket.once("error", (error) => reject(error));
     socket.once("close", () => {
       clearTimeout(late);
-      reject(new Error(`The home at ${address} didn't answer.`));
+      reject(new Error("The home didn't answer."));
     });
   });
 }
 
+/** Sends `frame` and resolves with the next answer, or undefined once the socket has closed. */
+function told(socket: WebSocket, frame: string): Promise<Record<string, unknown> | undefined> {
+  if (socket.readyState !== WebSocket.OPEN) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const late = setTimeout(() => socket.terminate(), DIAL_MS);
+    const done = (answer?: Record<string, unknown>): void => {
+      clearTimeout(late);
+      socket.off("message", heard);
+      socket.off("close", gone);
+      resolve(answer);
+    };
+    const heard = (data: RawData): void => done(frameOf(data));
+    const gone = (): void => done();
+    socket.on("message", heard);
+    socket.on("close", gone);
+    socket.send(frame);
+  });
+}
+
+/** Closes the socket and waits until it has: until then the home counts it connected. */
+async function closed(socket: WebSocket): Promise<void> {
+  if (socket.readyState === WebSocket.CLOSED) return;
+  const shut = new Promise((resolve) => socket.once("close", resolve));
+  socket.close();
+  await shut;
+}
+
+/** Where the home is, as its work code came: the engine's id, and the pin of its key on the local network. */
+export interface HomeAddress {
+  address: string;
+  engineId: string;
+  pin?: string;
+}
+
 /**
- * Joins the home at `address` with a work code its person made, once this computer's switch is on:
- * both are needed. A computer works for one home at a time.
+ * Joins the home with a work code its person made, once this computer's switch is on: both are
+ * needed. The home must answer as the engine the code came from. A computer works for one home at a
+ * time.
  */
 export async function joinHome(
   home: string,
-  address: string,
+  at: HomeAddress,
   code: string,
   name: string,
 ): Promise<void> {
-  socketUrl(address);
+  socketUrl(at.address, at.pin);
+  if (!isText(at.engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
+  if (at.pin !== undefined && !PIN_PATTERN.test(at.pin)) {
+    throw new Refusal("That is not an engine's pin.", "usage");
+  }
   const state = readWork(home);
   if (!state.on) throw new Error(`${SWITCH_OFF} Turn it on first: clawtrate-engine work on`);
   if (state.home !== undefined) {
     throw new Error("This computer works for another engine already. Leave it first.");
   }
-  const { socket, answer } = await dial(address, {
+  const { socket, answer } = await dial(at, {
     t: "hello",
     protocol: ENGINE_PROTOCOL,
     join: { code, name },
   });
   try {
-    if (answer.t !== "welcome" || answer.machine === undefined) {
-      throw new Error("The home didn't take that code. A work code is good once, for 5 minutes.");
+    const machine = (answer.machine ?? {}) as Record<string, unknown>;
+    if (!fromHome(answer, at.engineId) || !isText(machine.id) || !isText(machine.token)) {
+      // A session another engine gave is not kept there either.
+      if (answer.t === "welcome") await told(socket, LEAVE);
+      throw new Error(
+        answer.t === "welcome"
+          ? "That address answered as another engine than the code's. Nothing was joined."
+          : "The home didn't take that code. A work code is good once, for 5 minutes.",
+      );
     }
-    const { id, token } = answer.machine;
-    writeWork(home, { ...readWork(home), home: { address, id, token } });
+    const { address, engineId, pin } = at;
+    const joined: Joined = {
+      address,
+      engineId,
+      ...(pin !== undefined && { pin }),
+      id: machine.id,
+      token: machine.token,
+    };
+    try {
+      prepareHome(home);
+      writeKept(join(home, JOINED_FILE), joined, "wx");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      await told(socket, LEAVE);
+      throw new Error("This computer joined another engine meanwhile. Nothing else was joined.");
+    }
     // Said once the token is kept: a session nothing is said on after its welcome ends in 10 minutes.
-    await new Promise<void>((resolve) => {
-      const late = setTimeout(() => socket.terminate(), DIAL_MS);
-      const done = (): void => {
-        clearTimeout(late);
-        resolve();
-      };
-      socket.once("message", done);
-      socket.once("close", done);
-      socket.send(JSON.stringify({ t: "ping" }));
-    });
+    await told(socket, PING);
   } finally {
-    // Until it has closed, the home still counts this computer as connected.
-    const closed = new Promise((resolve) => socket.once("close", resolve));
-    socket.close();
-    if (socket.readyState !== WebSocket.CLOSED) await closed;
+    await closed(socket);
   }
 }
 
 /**
- * Leaves the home: forgotten here at once, then the home is told when it can be reached, which ends
- * this computer's session there. Resolves with whether it was told.
+ * Whether the home confirms this computer's session there is over: it ended it on a `leave`, or it
+ * no longer knows it.
  */
-export async function leaveHome(home: string): Promise<boolean> {
-  const { home: joined, ...rest } = readWork(home);
-  if (joined === undefined) throw new Error("This computer hasn't joined another engine.");
-  writeWork(home, rest);
+async function toldLeft(joined: Joined): Promise<boolean> {
+  let socket: WebSocket;
+  let answer: Record<string, unknown>;
   try {
     const hello = { t: "hello", protocol: ENGINE_PROTOCOL, credential: joined.token };
-    const { socket, answer } = await dial(joined.address, hello);
-    if (answer.t !== "welcome") {
-      socket.close();
-      return false;
-    }
-    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-    socket.send(JSON.stringify({ t: "leave" }));
-    const late = setTimeout(() => socket.terminate(), DIAL_MS);
-    await closed;
-    clearTimeout(late);
-    return true;
+    ({ socket, answer } = await dial(joined, hello));
   } catch {
     return false;
   }
+  try {
+    if (answer.t === "refused")
+      return answer.reason === "credential" || answer.reason === "revoked";
+    if (!fromHome(answer, joined.engineId)) return false;
+    const said = await told(socket, LEAVE);
+    return said?.t === "refused" && said.reason === "revoked";
+  } finally {
+    await closed(socket);
+  }
+}
+
+/**
+ * Leaves the home: no session here takes work for it from now, and the home is told. The home is
+ * forgotten once it confirms; until then it is kept, marked, so `work` can tell it later. Resolves
+ * with whether it confirmed.
+ */
+export async function leaveHome(home: string): Promise<boolean> {
+  const joined = readJoined(home);
+  if (joined === undefined) throw new Error(NOT_JOINED);
+  if (joined.leaving !== true) writeKept(join(home, JOINED_FILE), { ...joined, leaving: true });
+  const left = await toldLeft(joined);
+  if (left) forget(home, joined.id);
+  return left;
 }
 
 /** The timers the link waits with; tests pass one they move by hand. */
@@ -273,101 +376,229 @@ const SYSTEM_CLOCK: WorkClock = {
   },
 };
 
-/**
- * One link to the home: `ended` when the home ended this computer's session (removed, or sharing
- * turned off), `lost` for any other close.
- */
-function link(
-  joined: NonNullable<WorkState["home"]>,
-  clock: WorkClock,
-  signal: AbortSignal,
-  welcomed: () => void,
-): Promise<"ended" | "lost"> {
-  return new Promise((resolve) => {
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket(socketUrl(joined.address), { handshakeTimeout: DIAL_MS });
-    } catch {
-      return resolve("lost");
-    }
-    let ended = false;
-    let cancel = (): void => {};
-    // Anything from the home, its pings included, shows the link is alive.
-    const heard = (): void => {
-      cancel();
-      cancel = clock.after(LINK_QUIET_MS, () => socket.terminate());
-    };
-    const stop = (): void => socket.terminate();
-    signal.addEventListener("abort", stop, { once: true });
-    heard();
-    socket.on("open", () => {
-      const hello = { t: "hello", protocol: ENGINE_PROTOCOL, credential: joined.token };
-      socket.send(JSON.stringify(hello));
-    });
-    socket.on("ping", heard);
-    socket.on("message", (data) => {
-      heard();
-      let frame: ServerFrame;
-      try {
-        frame = JSON.parse(String(data)) as ServerFrame;
-      } catch {
-        return socket.terminate();
-      }
-      if (frame.t === "welcome") welcomed();
-      if (frame.t === "refused")
-        ended = frame.reason === "revoked" || frame.reason === "credential";
-    });
-    socket.on("error", () => {});
-    socket.on("close", () => {
-      cancel();
-      signal.removeEventListener("abort", stop);
-      resolve(ended ? "ended" : "lost");
-    });
-  });
+/** What the home asks a session for. Nothing in it names a folder, an environment or a sign-in. */
+export interface WorkSessionAsked {
+  botId: string;
+  agent: string;
+  instructions: string;
+  /** The bot's own setting; none runs as the agent's program does by default. */
+  permissionMode?: PermissionMode;
 }
 
-export interface RunWorkOptions {
+export interface WorkOptions {
   home: string;
-  /** The link closes once it aborts. */
+  /** This computer's own agents' programs. */
+  agents: ReadonlyMap<string, AgentAdapter>;
+  /** This computer's own environment for them. */
+  env: Readonly<Record<string, string>>;
+  /** The work ends once it aborts. */
   signal: AbortSignal;
   clock?: WorkClock;
   log?: (line: string) => void;
 }
 
+export interface Work {
+  /**
+   * A session for one of the home's bots, by this computer's rules alone: refused unless it has
+   * joined a home and its switch is on, in the bot's own folder here, with this computer's
+   * environment and sign-in, and at the stricter of the bot's setting and the limit. `limited` says
+   * the limit lowered it. Every session ends at once when the switch turns off or the home is left.
+   */
+  open(
+    asked: WorkSessionAsked,
+  ): Promise<{ session: AgentSession; permissionMode?: PermissionMode; limited: boolean }>;
+  /** Settles once the work has ended: aborted, or the home ended this computer's session there. */
+  readonly done: Promise<void>;
+}
+
 /**
- * Keeps this computer linked to the home it joined, dialling again by itself whenever the link is
- * lost, until `signal` aborts or the home ends this computer's session, which forgets the home here.
+ * Keeps this computer linked to the home it joined while its switch is on, dialling again by
+ * itself whenever the link is lost, and tells the home of a Leave not yet confirmed. Its rules are
+ * read again whenever its home folder changes, and on each of the home's pings.
  */
-export async function runWork(options: RunWorkOptions): Promise<void> {
-  const { home, signal, clock = SYSTEM_CLOCK, log } = options;
-  let wait = RECONNECT_FIRST_MS;
-  while (!signal.aborted) {
-    // Read again before each dial: a Leave meanwhile forgot the home.
-    const joined = readWork(home).home;
-    if (joined === undefined) return;
-    const how = await link(joined, clock, signal, () => {
-      wait = RECONNECT_FIRST_MS;
-      log?.(`Connected to the engine at ${joined.address}.`);
-    });
-    if (how === "ended") {
-      const { home: _gone, ...rest } = readWork(home);
-      writeWork(home, rest);
-      return log?.(`The engine at ${joined.address} ended this computer's place there.`);
+export function startWork(options: WorkOptions): Work {
+  const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
+  const { botsRoot } = prepareHome(home);
+  // shortcut: a session closed another way stays here until the switch turns off or the work
+  // ends; the frames that run turns here (#2531) take it out when they end it.
+  const sessions = new Set<AgentSession>();
+  /** The link, once the home has welcomed it. */
+  let link: { socket: WebSocket; id: string; leaving: boolean } | undefined;
+  let wake = (): void => {};
+
+  const closeSessions = (): void => {
+    for (const session of sessions) void session.close().catch(() => {});
+    sessions.clear();
+  };
+  const now = (): WorkState | undefined => {
+    try {
+      return readWork(home);
+    } catch {
+      return undefined;
     }
-    if (signal.aborted) return;
-    await new Promise<void>((resolve) => {
-      const cancel = clock.after(wait, resolve);
-      signal.addEventListener(
-        "abort",
-        () => {
-          cancel();
-          resolve();
-        },
-        { once: true },
-      );
+  };
+
+  /** Acts on this computer's rules as they are now. */
+  const check = (): void => {
+    wake();
+    const state = now();
+    const joined = state?.home;
+    const on = state?.on === true;
+    // Switched off, left, unreadable or joined elsewhere: every session ends at once.
+    if (!on || joined === undefined || joined.leaving === true) closeSessions();
+    if (link === undefined) return;
+    if (joined === undefined || joined.id !== link.id || !(on || joined.leaving === true)) {
+      return link.socket.terminate();
+    }
+    if (joined.leaving === true && !link.leaving) {
+      link.leaving = true;
+      link.socket.send(LEAVE);
+    }
+  };
+
+  /** Waits `ms`, or less if this computer's rules change or the work aborts. */
+  const pause = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      let cancel = (): void => {};
+      const done = (): void => {
+        cancel();
+        signal.removeEventListener("abort", done);
+        wake = () => {};
+        resolve();
+      };
+      cancel = clock.after(ms, done);
+      signal.addEventListener("abort", done, { once: true });
+      wake = done;
     });
-    wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+
+  /** One link: `ended` when the home ended this computer's session, `lost` for any other close. */
+  const linkTo = (joined: Joined, welcomed: () => void): Promise<"ended" | "lost"> =>
+    new Promise((resolve) => {
+      let socket: WebSocket;
+      try {
+        socket = socketTo(joined.address, joined.pin);
+      } catch {
+        return resolve("lost");
+      }
+      let ended = false;
+      let cancel = (): void => {};
+      const heard = (): void => {
+        cancel();
+        cancel = clock.after(LINK_QUIET_MS, () => socket.terminate());
+      };
+      const stop = (): void => socket.terminate();
+      signal.addEventListener("abort", stop, { once: true });
+      heard();
+      socket.on("open", () => {
+        socket.send(
+          JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: joined.token }),
+        );
+      });
+      socket.on("ping", () => {
+        heard();
+        // Said on the session, so the home counts it in use while it is connected.
+        if (link?.socket === socket) socket.send(PING);
+        check();
+      });
+      socket.on("message", (data) => {
+        heard();
+        const frame = frameOf(data);
+        if (frame?.t === "refused") {
+          ended = frame.reason === "revoked" || frame.reason === "credential";
+          return;
+        }
+        if (link?.socket === socket) return;
+        // Its first answer must be the home's, as it was when this computer joined.
+        if (frame === undefined || !fromHome(frame, joined.engineId)) {
+          log?.("The engine there is not the one this computer joined; it was not linked.");
+          return socket.terminate();
+        }
+        link = { socket, id: joined.id, leaving: false };
+        welcomed();
+        check();
+      });
+      socket.on("close", () => {
+        cancel();
+        signal.removeEventListener("abort", stop);
+        if (link?.socket === socket) link = undefined;
+        resolve(ended ? "ended" : "lost");
+      });
+    });
+
+  const run = async (): Promise<void> => {
+    let wait = RECONNECT_FIRST_MS;
+    while (!signal.aborted) {
+      const state = now();
+      const joined = state?.home;
+      if (state !== undefined && joined === undefined) return;
+      // Off, or unreadable: nothing is linked until that changes, except to tell a Leave. Looked
+      // at again each minute too, in case a change went unseen.
+      if (joined === undefined || !(state?.on === true || joined.leaving === true)) {
+        await pause(RECONNECT_MAX_MS);
+        continue;
+      }
+      const how = await linkTo(joined, () => {
+        wait = RECONNECT_FIRST_MS;
+        log?.("Connected to the engine this computer joined.");
+      });
+      if (how === "ended") {
+        forget(home, joined.id);
+        closeSessions();
+        return log?.("The engine this computer joined has ended its place there.");
+      }
+      if (signal.aborted) return;
+      await pause(wait);
+      wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+    }
+  };
+
+  let watcher: ReturnType<typeof watch> | undefined;
+  try {
+    watcher = watch(home, check);
+    watcher.on("error", () => {});
+  } catch {
+    // Read again on each of the home's pings instead.
   }
+  const done = run().finally(() => {
+    watcher?.close();
+    closeSessions();
+  });
+
+  return {
+    done,
+    async open(asked) {
+      const state = readWork(home);
+      if (state.home === undefined || state.home.leaving === true) throw new Error(NOT_JOINED);
+      if (!state.on) throw new Error(SWITCH_OFF);
+      if (!BOT_FOLDER.test(asked.botId) || isWindowsDevice(asked.botId)) {
+        throw new Error("That is not a bot's id.");
+      }
+      const adapter = agents.get(asked.agent);
+      if (adapter === undefined) throw new Error(`No agent "${asked.agent}" is set up here.`);
+      const cwd = walk(botsRoot, [asked.botId], true)!.at(-1)!.path;
+      const permissionMode = stricter(asked.permissionMode, state.limit);
+      const session = await adapter.openSession({
+        cwd,
+        instructions: asked.instructions,
+        env: { ...env },
+        ...(permissionMode && { permissionMode }),
+      });
+      // The switch may have turned off, or the home been left, while it opened.
+      const still = now();
+      if (
+        signal.aborted ||
+        still?.on !== true ||
+        still.home?.id !== state.home.id ||
+        still.home.leaving
+      ) {
+        await session.close();
+        throw new Error(SWITCH_OFF);
+      }
+      sessions.add(session);
+      const limited = permissionMode !== asked.permissionMode;
+      return { session, ...(permissionMode && { permissionMode }), limited };
+    },
+  };
 }
 
 /** The first line of `stdin`, where a work code is given: never an argument, which others may see. */
@@ -384,6 +615,9 @@ export interface WorkCommandOptions {
   /** The arguments after `work`. */
   argv: readonly string[];
   personHome: string;
+  /** This computer's own agents' programs and their environment, for the sessions it opens. */
+  agents: ReadonlyMap<string, AgentAdapter>;
+  env: Readonly<Record<string, string>>;
   stdin: Readable;
   stdout: Writable;
   /** `work` itself runs until it aborts. */
@@ -391,12 +625,13 @@ export interface WorkCommandOptions {
 }
 
 const USAGE =
-  "Use: clawtrate-engine work [on|off|limit <mode|none>|join --address <url> [--name <name>]|leave] [--home <folder>]";
+  "Use: clawtrate-engine work [on | off | limit MODE | join | leave] [--home <folder>]. MODE is read-only, ask, auto-edit, full-access or none. join takes --address and --engine, with --pin for the local network and --name, and the work code on standard input.";
 
 /**
  * `work`: keeps this computer linked to its home. `work on` and `work off`: its switch. `work limit`:
  * the most a bot may do here, one of the engine's permission modes, or `none`. `work join`: joins
- * the home at `--address` with the work code on standard input. `work leave`: leaves it.
+ * the home at `--address`, the engine `--engine`, with the work code on standard input. `work
+ * leave`: leaves it.
  */
 export async function runWorkCommand(options: WorkCommandOptions): Promise<void> {
   const { personHome, stdout } = options;
@@ -404,12 +639,15 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
   const named = first !== undefined && !first.startsWith("--");
   const verb = named ? first : "";
   const rest = named ? options.argv.slice(1) : options.argv;
+  const joining = {
+    address: { type: "string" },
+    engine: { type: "string" },
+    pin: { type: "string" },
+    name: { type: "string" },
+  } as const;
   const { values, positionals } = parseArgs({
     args: rest,
-    options: {
-      home: { type: "string" },
-      ...(verb === "join" && { address: { type: "string" }, name: { type: "string" } }),
-    },
+    options: { home: { type: "string" }, ...(verb === "join" && joining) },
     strict: true,
     allowPositionals: verb === "limit",
   });
@@ -417,13 +655,11 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
   const home = values.home ?? defaultWorkHome(personHome);
   const say = (line: string): void => void stdout.write(`${line}\n`);
   if (verb === "") {
-    const joined = readWork(home).home;
-    if (joined === undefined) {
-      throw new Error(
-        "This computer hasn't joined another engine. Join one with: clawtrate-engine work join --address <url>",
-      );
+    if (readWork(home).home === undefined) {
+      throw new Error(`${NOT_JOINED} Join one with: clawtrate-engine work join`);
     }
-    return runWork({ home, signal: options.signal, log: say });
+    const { agents, env, signal } = options;
+    return startWork({ home, agents, env, signal, log: say }).done;
   }
   if (verb === "on" || verb === "off") {
     setWork(home, { on: verb === "on" });
@@ -444,22 +680,26 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     );
   }
   if (verb === "join") {
-    const { address, name = hostname() } = values as { address?: string; name?: string };
-    if (address === undefined) throw new Refusal(USAGE, "usage");
+    const given = values as Partial<Record<keyof typeof joining, string>>;
+    const { address, engine, pin, name = hostname() } = given;
+    if (address === undefined || engine === undefined) throw new Refusal(USAGE, "usage");
     if (!isDeviceName(name)) throw new Refusal("Give this computer a name with --name.", "usage");
     const code = await firstLine(options.stdin);
     if (code === "") throw new Refusal("Give the work code on standard input.", "usage");
-    await joinHome(home, address, code, name);
-    return say(
-      `This computer joined the engine at ${address}. Keep it connected with: clawtrate-engine work`,
+    await joinHome(
+      home,
+      { address, engineId: engine, ...(pin !== undefined && { pin }) },
+      code,
+      name,
     );
+    return say("This computer joined the engine. Keep it connected with: clawtrate-engine work");
   }
   if (verb === "leave") {
-    const told = await leaveHome(home);
+    const left = await leaveHome(home);
     return say(
-      told
+      left
         ? "This computer left the engine it worked for."
-        : "This computer forgot the engine it worked for, which couldn't be reached; it lists this computer until it's removed there.",
+        : "This computer works for that engine no more, but couldn't tell it yet. clawtrate-engine work tells it once it can be reached.",
     );
   }
   throw new Refusal(USAGE, "usage");

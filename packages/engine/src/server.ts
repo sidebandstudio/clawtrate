@@ -324,6 +324,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const connections = new Set<Connection>();
   const deviceCallTable = deviceCalls(
     devices,
+    record.engineId,
     () => closeDevices(() => true),
     tunnel === undefined ? undefined : () => tunnel.freshHost(),
     lan,

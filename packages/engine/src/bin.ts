@@ -320,9 +320,12 @@ async function workCommand(argv: readonly string[]): Promise<void> {
   const stop = new AbortController();
   process.once("SIGTERM", () => stop.abort());
   process.once("SIGINT", () => stop.abort());
+  const { agents, env } = realEngineOptions(process.env);
   await runWorkCommand({
     argv,
     personHome: homedir(),
+    agents,
+    env,
     stdin: process.stdin,
     stdout: process.stdout,
     signal: stop.signal,

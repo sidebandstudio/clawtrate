@@ -466,6 +466,7 @@ export interface DevicesLan {
  */
 export function deviceCalls(
   devices: Devices,
+  engineId: string,
   closeAll: () => void,
   ownHost?: () => Promise<string | undefined>,
   lan?: DevicesLan,
@@ -482,15 +483,17 @@ export function deviceCalls(
       if (payload.lan !== undefined && (payload.lan !== true || payload.host !== undefined)) {
         return { refused: HOST_OR_LAN };
       }
+      // A work code goes with the engine's id, which the joining machine checks in its welcome.
+      const own = work ? { engineId } : {};
       const make = (host: string | null): Answered => ({
-        value: { ...devices.makeCode(host, work), host },
+        value: { ...devices.makeCode(host, work), host, ...own },
       });
       /** A code for the local network, good by whichever of its addresses it is redeemed. */
       const makeLan = (shown: LanShown | undefined): Answered => {
         const first = shown?.addresses[0];
         if (shown === undefined || first === undefined) return { refused: LAN_NO_ADDRESS };
         const host = `${first}:${shown.port}`;
-        return { value: { ...devices.makeCode(LAN_HOST, work), host, pin: shown.pin } };
+        return { value: { ...devices.makeCode(LAN_HOST, work), host, pin: shown.pin, ...own } };
       };
       // A code for the local network, asked for on purpose: refused, never made for another host,
       // when the engine does not listen there now.
