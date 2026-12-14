@@ -225,7 +225,12 @@ function kindOfName(name: string): Kind {
 function kindOfType(type: string): Kind | null {
   if (type === "application/pdf") return "pdf";
   if (type === "text/markdown" || type === "text/x-markdown") return "markdown";
-  if (type === "text/html" || type === "application/xhtml+xml") return "html";
+  if (
+    type === "application/vnd.clawtrate.page" ||
+    type === "text/html" ||
+    type === "application/xhtml+xml"
+  )
+    return "html";
   if (WORD_TYPES.has(type)) return "word";
   if (SHEET_TYPES.has(type)) return "sheet";
   if (DECK_TYPES.has(type)) return "deck";

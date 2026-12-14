@@ -1,7 +1,10 @@
+import { join } from "node:path";
 import react from "@vitejs/plugin-react";
+import { pageDefines } from "../../packages/engine/pages/build.ts";
 import { defineConfig } from "electron-vite";
 import { engineDefines, updateDefines, withCommit } from "./packaging/update-defines.ts";
 
+const pages = join(import.meta.dirname, "../../packages/engine/pages");
 const buildEnv = withCommit(process.env, process.cwd());
 
 export default defineConfig({
@@ -11,7 +14,11 @@ export default defineConfig({
     // The commit, for support, is this checkout's unless the build names one.
     // The bundled engine's version and team, and the engine package the release ships, come
     // from the build's environment (update-defines.ts, `engineDefines`).
-    define: { ...updateDefines(buildEnv, new Date()), ...engineDefines(buildEnv) },
+    define: {
+      ...(await pageDefines(false, pages)),
+      ...updateDefines(buildEnv, new Date()),
+      ...engineDefines(buildEnv),
+    },
     // Workspace packages ship TypeScript source, so they are bundled rather than required;
     // so are `ws`, which setup's synthetic gateway uses, and `json5`, which the settings reader's
     // parse worker runs: the packaged app carries no node_modules, and a build outside the
@@ -28,6 +35,7 @@ export default defineConfig({
           "@clawtrate/machines",
           "ws",
           "json5",
+          "sucrase",
         ],
       },
       rolldownOptions: {
@@ -47,6 +55,7 @@ export default defineConfig({
   },
   renderer: {
     root: "src/renderer",
+    define: await pageDefines(true, pages),
     plugins: [react()],
     build: { rolldownOptions: { input: "src/renderer/index.html" } },
   },

@@ -50,6 +50,7 @@
     - status
     - iframe
     - paragraph:
+      - button "Run in chat"
       - button "Open ridge-loop.html in the Work pane": Open in the pane
     - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
     - button "Save legs.json": Save
