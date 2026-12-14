@@ -4,8 +4,14 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/**
+ * Takes the folder a task's saved conversation was made in back out, for a test that stands in for
+ * a record from before it. The newest link: each earlier one builds on it.
+ */
+export const BEFORE_AGENT_HOME = "ALTER TABLE tasks DROP COLUMN agent_home;";
+
 /** Takes the work items' changes back out, for a test that stands in for a record from before them. */
-export const BEFORE_ITEM_CHANGES = "ALTER TABLE items DROP COLUMN changes_json;";
+export const BEFORE_ITEM_CHANGES = `${BEFORE_AGENT_HOME} ALTER TABLE items DROP COLUMN changes_json;`;
 
 /** Takes where messages came into their turns back out, for a test that stands in for a record from before it. */
 export const BEFORE_MESSAGE_PLACE = `${BEFORE_ITEM_CHANGES} ALTER TABLE messages DROP COLUMN calls_before;`;

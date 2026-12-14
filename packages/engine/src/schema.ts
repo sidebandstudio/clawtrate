@@ -825,6 +825,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE items ADD COLUMN changes_json TEXT;
     `,
   },
+  {
+    version: 44,
+    // Beside a task's saved conversation, the folder its named subscription was confirmed on when
+    // that conversation's session was opened, kept as the conversation is: it goes on only in that
+    // folder. A conversation kept before has none, which on a named subscription proves nothing.
+    sql: "ALTER TABLE tasks ADD COLUMN agent_home TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

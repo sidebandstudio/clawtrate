@@ -1011,6 +1011,17 @@ const RUNNER: Record<string, Decider> = {
     const agentSessionId = text(command, "agentSessionId");
     if (taskId === undefined || agentSessionId === undefined || !state.task(taskId)) return NOTHING;
     const subscription = text(command, "subscriptionId");
+    // The folder the session was opened in (the runner's, null on a default subscription): kept
+    // with the id only while it is still the one its subscription is confirmed on, in this same
+    // commit; a session of a folder replaced since says nothing that is kept. Without it, the id
+    // is kept with no folder, which on a named subscription proves nothing.
+    const { home } = command.payload;
+    const opened = home === null || typeof home === "string" ? home : undefined;
+    if (opened !== undefined) {
+      const now =
+        subscription === undefined ? null : state.subscription(subscription)?.homeIdentity;
+      if (opened !== (now ?? null)) return NOTHING;
+    }
     // What the program said the session runs on, each kept only as an id is: as given or not at all.
     const ran = Object.fromEntries(
       (["model", "effort", "tier"] as const).flatMap((key) => {
@@ -1021,6 +1032,8 @@ const RUNNER: Record<string, Decider> = {
     const payload = {
       agentSessionId,
       ...(subscription === undefined ? {} : { subscription }),
+      // Only whether its folder was checked: the folder itself never leaves the engine.
+      ...(opened === undefined ? {} : { inFolder: true }),
       ...ran,
     };
     return {

@@ -173,6 +173,7 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 
 type TurnView = Pick<
   StateView,
+  | "agentHome"
   | "turn"
   | "runningTurn"
   | "activeTurns"
@@ -195,6 +196,10 @@ export function turnView(db: DatabaseSync): TurnView {
     return row === undefined ? undefined : toTurn(row);
   };
   return {
+    agentHome(taskId) {
+      const row = db.prepare("SELECT agent_home FROM tasks WHERE id = ?").get(taskId);
+      return row?.agent_home == null ? null : String(row.agent_home);
+    },
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
     runningTurn: (taskId) =>
       turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
@@ -358,6 +363,22 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   /** The turn's message given to the agent's program. */
   "turn.handed"(db, event) {
+    // A named subscription's turn is kept with the folder its input is given in, which its retry
+    // may run in: the folder it began in may have been replaced and confirmed while its session
+    // opened, or while an old one closed, and the input then went to a session in the new one. The
+    // runner hands it over only while its session's folder is the one confirmed, checked with
+    // nothing between that and this commit, so that is the folder read here (read once, as
+    // `agent.session`'s is: an event is projected only in the transaction that decided it). A
+    // retry's own turn keeps the folder it was allowed to run in; a turn never handed over keeps
+    // the folder it began in.
+    db.prepare(
+      `INSERT OR REPLACE INTO turn_homes (turn_id, home_identity)
+       SELECT turns.id, subscriptions.home_identity FROM turns
+         JOIN subscriptions ON subscriptions.id = turns.subscription_id
+       WHERE turns.id = ? AND subscriptions.home_identity IS NOT NULL
+         AND subscriptions.home_changed = 0
+         AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)`,
+    ).run(value(event, "turnId"));
     db.prepare(
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));
@@ -458,12 +479,21 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     }
   },
   "agent.session"(db, event) {
-    const { subscription } = event.payload;
-    db.prepare("UPDATE tasks SET agent_session_id = ?, agent_subscription = ? WHERE id = ?").run(
-      value(event, "agentSessionId"),
-      typeof subscription === "string" ? subscription : null,
-      event.taskId,
-    );
+    // Kept with the folder its session was opened in: the decider let it through only while that
+    // folder is the one its subscription is confirmed on, in this same commit, so that is the one
+    // read here. A report whose folder wasn't checked keeps none, which proves nothing.
+    // This read is right only because an event is projected once, by the record's `#append`, in
+    // the transaction that decided it (a repeated command returns its stored events, unprojected;
+    // following, reopening and pruning project nothing). Were events ever projected again later,
+    // the folder read here would be the one confirmed then: the folder the session was opened in
+    // would have to be carried to this write instead.
+    const { subscription, inFolder } = event.payload;
+    const named = typeof subscription === "string" ? subscription : null;
+    db.prepare(
+      `UPDATE tasks SET agent_session_id = ?, agent_subscription = ?,
+         agent_home = CASE WHEN ? THEN (SELECT home_identity FROM subscriptions WHERE id = ?) END
+       WHERE id = ?`,
+    ).run(value(event, "agentSessionId"), named, inFolder === true ? 1 : 0, named, event.taskId);
   },
   "bot.message"(db, event) {
     db.prepare(
