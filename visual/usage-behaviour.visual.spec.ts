@@ -4,7 +4,7 @@
 // and a read-only connection. The fixture answers the bridge's usage commands
 // as the engine does (apps/desktop/src/fixture/usage.ts).
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, NOW, openFixture, OTTO_DISK, settle } from "./fixture.ts";
+import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write`;
 const PAGE = `${PANE}&uview=usage`;
@@ -15,7 +15,7 @@ const usage = (page: Page) => page.getByTestId("usage-page");
 
 async function settingsUsageWaiting(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Usage", exact: true }).click();
   return settings;
 }
@@ -39,7 +39,7 @@ const answerReadsWith = (page: Page, answer: "busy" | "fail") =>
 
 async function settingsUsage(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Usage", exact: true }).click();
   await expect(settings.getByTestId("usage-all")).toBeVisible();
   return settings;
@@ -325,7 +325,7 @@ test("S17 a saved budget's row in Settings opens its own form; Escape returns to
   await settings.getByTestId("budget-add").click();
   await settings.getByTestId("budget-target").focus();
   await page.keyboard.press("Escape");
-  await expect(settings).toBeVisible();
+  await expect(settings.first()).toBeVisible();
   await expect(settings.getByTestId("budget-add-form")).toHaveCount(0);
   await expect(settings.getByTestId("budget-add")).toBeFocused();
 });

@@ -21,6 +21,7 @@ import {
   type ScriptEngine,
 } from "./script-engine.ts";
 import { openViewer } from "./viewer.ts";
+import { settingsPage } from "./settings-page.ts";
 
 let own: ScriptEngine;
 test.beforeAll(async () => {
@@ -91,7 +92,7 @@ async function recorded<T>(key: string, read: (state: ClawtrateState) => T): Pro
 /** Turns on Show commands, this device's setting in General: each action is a card of its own. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   await commands.click();

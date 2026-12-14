@@ -25,6 +25,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -637,6 +638,7 @@ export function Rail({
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
+  settingsSlot = null,
 }: {
   id?: string;
   /**
@@ -711,6 +713,12 @@ export function Rail({
   paletteKeys?: string;
   /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
   updating?: UpdatingHere | null;
+  /**
+   * While Settings is shown: where its list goes, in place of the bots. The bots stay as they were
+   * underneath (scrolled where they were), and the sort and Routines buttons, which act on the
+   * list, step aside.
+   */
+  settingsSlot?: ((element: HTMLDivElement | null) => void) | null;
 }) {
   const send = useCommand();
   const bridge = useBridge();
@@ -742,6 +750,12 @@ export function Rail({
   const [showHidden, setShowHidden] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
+  // The list's scroll, kept while Settings stands in its place: hidden, it would lose it.
+  const listScroll = useRef(0);
+  const settings = settingsSlot !== null;
+  useLayoutEffect(() => {
+    if (!settings && listRef.current) listRef.current.scrollTop = listScroll.current;
+  }, [settings]);
   const navRef = useRef<HTMLElement>(null);
   useNamesFirst(navRef);
   // One observer for every presence in the list: only those in view move. Presences register
@@ -2446,7 +2460,7 @@ export function Rail({
         {top}
         {query === null ? (
           <>
-            {onOpenRoutines && (
+            {onOpenRoutines && !settings && (
               <button
                 type="button"
                 className="icon-button"
@@ -2458,20 +2472,24 @@ export function Rail({
                 <ClockIcon />
               </button>
             )}
-            <button
-              type="button"
-              className="icon-button"
-              aria-haspopup="menu"
-              aria-expanded={menu?.kind === "sort"}
-              aria-label={`Sort bots: ${sortLabel}${manual && !roster.synced ? ", this device only" : ""}`}
-              title={`Sort bots: ${sortLabel}${manual && !roster.synced ? " (this device only)" : ""}`}
-              onClick={(event) => {
-                const trigger = event.currentTarget;
-                setMenu((current) => (current?.kind === "sort" ? null : { kind: "sort", trigger }));
-              }}
-            >
-              <SortIcon />
-            </button>
+            {!settings && (
+              <button
+                type="button"
+                className="icon-button"
+                aria-haspopup="menu"
+                aria-expanded={menu?.kind === "sort"}
+                aria-label={`Sort bots: ${sortLabel}${manual && !roster.synced ? ", this device only" : ""}`}
+                title={`Sort bots: ${sortLabel}${manual && !roster.synced ? " (this device only)" : ""}`}
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
+                  setMenu((current) =>
+                    current?.kind === "sort" ? null : { kind: "sort", trigger },
+                  );
+                }}
+              >
+                <SortIcon />
+              </button>
+            )}
             <button
               type="button"
               ref={searchButtonRef}
@@ -2542,7 +2560,11 @@ export function Rail({
           ref={listRef}
           onKeyDown={onListKey}
           onDoubleClick={onListDoubleClick}
-          onScroll={() => setTip(null)}
+          hidden={settings}
+          onScroll={(event) => {
+            listScroll.current = event.currentTarget.scrollTop;
+            setTip(null);
+          }}
           aria-busy={discovery.status === "loading" && bots.length === 0 ? true : undefined}
         >
           {bots.length === 0 &&
@@ -2635,6 +2657,7 @@ export function Rail({
           {discovery.partial && <li className="list-note">Showing the most recent tasks only.</li>}
         </ul>
       </OnscreenContext.Provider>
+      {settingsSlot && <div className="rail-settings" ref={settingsSlot} />}
       <p className="visually-hidden" role="status">
         {announcement}
       </p>

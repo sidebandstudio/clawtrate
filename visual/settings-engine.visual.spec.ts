@@ -14,9 +14,10 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   SIZES,
-  THEMES,
   type Theme,
+  THEMES,
 } from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -153,8 +154,8 @@ async function inSettings(page: Page, theme: Theme, ...path: string[]) {
   await openFixture(page, ADMIN, theme);
   await onEngine(page);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings).toBeVisible();
+  const settings = settingsPage(page);
+  await expect(settings.first()).toBeVisible();
   for (const each of path)
     await settings
       .getByRole("button", { name: new RegExp(`^${each}`) })
@@ -345,7 +346,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         : page.locator(".rail-top").getByRole("button", { name: "Search", exact: true });
       await opener.focus();
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await expect(settings.locator(".settings-close:visible")).toBeFocused();
       const moves = () =>
         page.evaluate(() => {

@@ -4,7 +4,16 @@
 // and dark, at 1440 px and the phone; reached by keyboard and named for a screen reader.
 import { test } from "@playwright/test";
 import { COMPUTER } from "./computer-helpers.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const CONSENT =
   "Full control lets Clawtrate change gateway settings, approve devices and, when the gateway allows it, open a terminal on the computer running OpenClaw.";
@@ -208,7 +217,7 @@ test("F-522: a full pairing granted read, write, approvals and questions is offe
     page.getByTestId("bot-settings").getByRole("button", { name: /Request/ }),
   ).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   // Nor do Accounts and Machines.
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await expect(settings.getByRole("button", { name: /Request/ })).toHaveCount(0);

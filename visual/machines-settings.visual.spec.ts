@@ -9,10 +9,11 @@ import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts"
 import {
   contextFor,
   expect,
-  openFixture,
   NOW,
+  openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   SIZES,
   type Theme,
 } from "./fixture.ts";
@@ -146,7 +147,7 @@ async function open(
     { change, removal, phone, joins, joined: JOINED, agents: AGENTS },
   );
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings
     .getByRole("button", { name: /^Machines/ })
     .first()

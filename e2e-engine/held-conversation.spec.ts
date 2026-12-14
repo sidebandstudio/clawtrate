@@ -12,6 +12,7 @@ import { startCrashingEngine, startHeldEngine, STREAMED, type HeldEngine } from 
 import { RETRY_FIRST_MS } from "../packages/engine-client/src/index.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
+import { settingsPage } from "./settings-page.ts";
 
 let own: HeldEngine;
 test.beforeAll(async () => {
@@ -43,7 +44,7 @@ async function send(page: Page, text: string): Promise<void> {
 /** Turns on Show commands, this device's setting in General: Raw is shown with it. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   if ((await commands.getAttribute("aria-checked")) !== "true") await commands.click();

@@ -11,6 +11,7 @@ import {
   OTTO_DISK,
   picture,
   sentStamp,
+  settingsPage,
   SIZES,
 } from "./fixture.ts";
 
@@ -27,13 +28,12 @@ const sent = (page: Page) =>
     ).clawtrateFixture.sent.map((each) => ({ ...each })),
   );
 /** Settings' live region. */
-const settingsAnnouncer = (page: Page) =>
-  page.getByRole("dialog", { name: "Settings" }).getByTestId("b-announcer");
+const settingsAnnouncer = (page: Page) => settingsPage(page).getByTestId("b-announcer");
 
 /** Settings › Computer, and from there a machine's page by its name, or "devices". */
 async function openMachines(page: Page, to?: string) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Computer", exact: true }).click();
   await expect(page.getByTestId("machine-rows")).toBeVisible();
   if (to) await machinePage(page, to);
@@ -41,7 +41,7 @@ async function openMachines(page: Page, to?: string) {
 
 /** From Computer's first level, a machine's page by its name, or the paired devices. */
 async function machinePage(page: Page, to: string) {
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await (
     to === "devices"
       ? settings.getByTestId("paired-devices")
@@ -456,7 +456,7 @@ test("Computer is cards: Machines with each state a dot and words, then the Pair
 }) => {
   await openFixture(page, `${PANE}&access=admin&machine=offline`, "light");
   await openMachines(page);
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   const body = settings.locator(".b-section-body");
   // One label: the Paired devices row carries its own name.
   await expect(body.locator("h4.b-group")).toHaveText(["Machines"]);

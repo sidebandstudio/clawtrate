@@ -7,7 +7,16 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -391,7 +400,7 @@ async function openProviders(page: Page, signedOut = false, none = false, change
   await openFixture(page, ADMIN);
   await providers(page, signedOut, none, changed);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings
     .getByRole("button", { name: /^Providers/ })
     .first()
@@ -807,7 +816,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(firstRun).toBeVisible();
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(firstRun).toHaveCount(0);
-      await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+      await expect(settingsPage(page)).toHaveCount(0);
       await expect(card).toBeVisible();
     });
 
@@ -1130,12 +1139,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const card = page.getByTestId("used-up");
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:claude");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       const kinds = async () => (await commands(page)).map((each) => each.type).sort();
       // What Settings sends of its own as it opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
-      await expect(settings).toBeVisible();
+      await expect(settings.first()).toBeVisible();
       await expect.poll(kinds).not.toEqual([]);
       const settingsOwn = await kinds();
       await page.keyboard.press("Escape");
@@ -1169,12 +1178,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:work");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       const kinds = async () => (await commands(page)).map((each) => each.type).sort();
       // What Settings sends of its own as it opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
-      await expect(settings).toBeVisible();
+      await expect(settings.first()).toBeVisible();
       await expect.poll(kinds).not.toEqual([]);
       const settingsOwn = await kinds();
       await page.keyboard.press("Escape");
@@ -1217,7 +1226,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           access,
           ...(account === "claude:work" ? { movedTo: account } : {}),
         });
-        const settings = page.getByRole("dialog", { name: "Settings" });
+        const settings = settingsPage(page);
         const heading = settings.locator("#b-section-title");
         const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
         await focusMoves(page);
@@ -1277,8 +1286,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         }));
       });
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await expect(settings).toBeVisible();
+      const settings = settingsPage(page);
+      await expect(settings.first()).toBeVisible();
       await expect(settings.getByTestId("subscription")).toHaveCount(0);
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       await expect(settings.locator("#b-section-title")).toBeFocused();
@@ -1311,7 +1320,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         return at ? `${at.tagName}#${at.id}|${at.textContent?.trim().slice(0, 40)}` : "none";
       });
     const toWork = async (page: Page) => {
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       const heading = settings.locator("#b-section-title");
       await page.getByTestId("used-up").getByRole("button", { name: "View in Providers" }).click();
       await expect(settings.getByTestId("subscription")).toHaveAttribute(
@@ -1387,7 +1396,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             return { ...state, accounts: { ...state.accounts, status: "loading", accounts: [] } };
           });
         });
-        const settings = page.getByRole("dialog", { name: "Settings" });
+        const settings = settingsPage(page);
         const heading = settings.locator("#b-section-title");
         await expect(heading).toHaveText("Providers");
         await expect(heading).toBeFocused();
@@ -1412,8 +1421,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await usedUp(page, ["claude:claude"]);
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await expect(settings).toBeVisible();
+      const settings = settingsPage(page);
+      await expect(settings.first()).toBeVisible();
       await expect(settings.locator(".settings-close:visible")).toBeFocused();
     });
 
@@ -1443,7 +1452,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await opener(page).focus();
       await expect(opener(page)).toBeFocused();
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await settings
         .getByRole("button", { name: /^Providers/ })
         .first()
@@ -1874,7 +1883,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("home-changed-line")).toHaveCount(0);
       await fail("home-changed");
       await page.getByTestId("home-changed-line").click();
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await expect(settings.locator("#b-section-title")).toHaveText("Claude Code · Work");
       await expect(settings.getByTestId("home-changed")).toBeVisible();
     });
@@ -2069,7 +2078,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(kept).toBeFocused();
           await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
           await frames(page);
-          await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+          await expect(settingsPage(page)).toHaveCount(0);
           await expect(page.getByTestId("removed-folder")).toHaveCount(0);
         }
         await expect(kept).toBeFocused();

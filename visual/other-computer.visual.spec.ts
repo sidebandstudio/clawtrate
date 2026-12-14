@@ -6,7 +6,16 @@
 // `other-computer.ts`); every address and code is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const LINK = "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH";
 
@@ -62,8 +71,8 @@ async function loading(page: Page, title: string, line: string, foot: string) {
 
 async function computer(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings).toBeVisible();
+  const settings = settingsPage(page);
+  await expect(settings.first()).toBeVisible();
   await settings
     .getByRole("button", { name: /^Machines/ })
     .first()
@@ -220,7 +229,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(screen.getByRole("button")).toHaveText(["Open machine settings"]);
       await picture(page, `other-computer-stopped-dark-${size.name}.png`);
       await screen.getByRole("button", { name: "Open machine settings" }).click();
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await expect(settings.getByTestId("machine-page")).toBeVisible();
       await expect(
         settings.getByRole("button", { name: "Remove studio from this Mac…" }),

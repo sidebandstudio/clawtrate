@@ -9,9 +9,10 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
+  type Size,
   SIZES,
   THEMES,
-  type Size,
 } from "./fixture.ts";
 
 type Scene = { name: string; rows: string; query: string; ready: (page: Page) => Promise<void> };
@@ -20,7 +21,7 @@ const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
 
 async function machines(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Computer", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "Computer", level: 3 })).toBeVisible();
 }
@@ -29,7 +30,7 @@ const machinesReady = (page: Page) =>
 
 /** From Computer's first level, a machine's page by its name, or the paired devices. */
 async function machinePage(page: Page, to: string) {
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await (
     to === "devices"
       ? settings.getByTestId("paired-devices")

@@ -12,6 +12,7 @@ import {
   OTTO_DISK,
   paintedFinal,
   picture,
+  settingsPage,
   SIZES,
 } from "./fixture.ts";
 
@@ -201,7 +202,7 @@ test.describe("the default conversation (7.11)", () => {
     await open(page, "actions-short");
     await expect(looseCards(page)).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const toggle = settings.getByRole("switch", { name: "Show commands" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -299,7 +300,7 @@ test.describe("the default conversation (7.11)", () => {
     await open(page, "actions-repeat", "&gatewaybot=off");
     await expect(transcript(page).locator("details.thought")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const commands = settings.getByRole("switch", { name: "Show commands" });
     const thinking = settings.getByRole("switch", { name: "Show thinking" });
@@ -392,7 +393,7 @@ for (const size of SIZES) {
     test(`F-551: Settings → General, at ${size.name}`, async ({ page }) => {
       await open(page, "actions-failed", "&gatewaybot=off");
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await settings.getByRole("button", { name: "General", exact: true }).click();
       await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
       await paintedFinal(page);

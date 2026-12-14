@@ -104,24 +104,24 @@ function draw(section: SettingsSection, engine: boolean, list = [CODEX], host = 
 
 /** The settings list's sections, by name. */
 const nav = (html: string) =>
-  [...html.matchAll(/class="b-nav-item"[^>]*>([^<]+)</g)].map(([, name]) => name);
+  [...html.matchAll(/class="b-nav-item"[^>]*>.*?<span>([^<]+)</g)].map(([, name]) => name);
 
 /** Each card's label on the section shown. */
 const groups = (html: string) =>
   [...html.matchAll(/<h4 class="b-group[^"]*"[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
 
-// The dialog keeps the control that opened it: none here.
+// Settings keeps the control that opened it: none here.
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
 describe("Settings on the engine", () => {
   it("names the Gateway section Machines and Accounts Providers, and opens Machines for the machines' section; a gateway's list is unchanged", () => {
-    const gateway = ["Accounts", "General", "Computer", "Usage", "Gateway", "Updates"];
+    const gateway = ["Accounts", "Usage", "Computer", "Gateway", "General", "Updates"];
     expect(nav(draw("general", false))).toEqual(gateway);
     expect(nav(draw("general", true))).toEqual([
       "Providers",
-      "General",
       "Usage",
       "Machines",
+      "General",
       "Updates",
     ]);
     // A section kept from a gateway's visit, or asked for by name, opens the engine's Machines.

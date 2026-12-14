@@ -5,7 +5,7 @@
 // the palette is checked against a real engine in e2e-engine/search.spec.ts.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
@@ -141,7 +141,7 @@ test("F-033: Cmd/Ctrl+K opens the palette from anywhere, the rail's Search butto
   await expect(palette(page)).toHaveCount(0);
   // Not while another dialog is open.
   await page.keyboard.press("ControlOrMeta+,");
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(settingsPage(page).first()).toBeVisible();
   await page.keyboard.press("ControlOrMeta+K");
   await expect(palette(page)).toHaveCount(0);
 });
@@ -390,7 +390,7 @@ test("F-033: Enter opens a bot, a task, a routine and a setting where it lives, 
   await page.keyboard.press("ControlOrMeta+K");
   await page.keyboard.type("machines");
   await page.keyboard.press("Enter");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await expect(settings.locator("#b-section-title")).toHaveText("Computer");
 });
 

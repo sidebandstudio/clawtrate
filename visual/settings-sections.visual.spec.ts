@@ -3,7 +3,16 @@
 // foot shows the app's version. Where each way into Settings lands. Pictures: the list with
 // Accounts open (dark and light), General, the Gateway, its Details, and a page once it is in.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -12,18 +21,16 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed&notify=on&phone
 
 async function open(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings).toBeVisible();
+  const settings = settingsPage(page);
+  await expect(settings.first()).toBeVisible();
   return settings;
 }
 
-const heading = (page: Page) =>
-  page.getByRole("dialog", { name: "Settings" }).locator("#b-section-title");
+const heading = (page: Page) => settingsPage(page).locator("#b-section-title");
 
 /** How far the section's content runs past what the view shows. */
 const scrolledPast = (page: Page) =>
-  page
-    .getByRole("dialog", { name: "Settings" })
+  settingsPage(page)
     .locator(".b-section-body")
     .evaluate((body) => body.scrollHeight - body.clientHeight);
 
@@ -199,9 +206,7 @@ test.describe("settings sections, how they move and where they open", () => {
     ).resolves.toBe("none");
   });
 
-  test("Settings opens on Accounts the first time, then on the section shown last, at its first level", async ({
-    page,
-  }) => {
+  test("Settings opens on Accounts each time, at its first level", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
     await expect(heading(page)).toHaveText("Accounts");
@@ -209,7 +214,7 @@ test.describe("settings sections, how they move and where they open", () => {
     await settings.getByTestId("credits-open").click();
     await page.keyboard.press("Escape");
     await open(page);
-    await expect(heading(page)).toHaveText("Updates");
+    await expect(heading(page)).toHaveText("Accounts");
   });
 
   test("the search palette's rows open their sections", async ({ page }) => {
@@ -413,11 +418,7 @@ test.describe("settings sections, how they move and where they open", () => {
     await openFixture(page, "scene=devices-asking", "dark");
     await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();
     await expect(heading(page)).toHaveText("Gateway");
-    await expect(
-      page
-        .getByRole("dialog", { name: "Settings" })
-        .getByRole("heading", { name: "Devices asking" }),
-    ).toBeVisible();
+    await expect(settingsPage(page).getByRole("heading", { name: "Devices asking" })).toBeVisible();
   });
 });
 

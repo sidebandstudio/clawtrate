@@ -7,7 +7,7 @@
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
-import { contextFor, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -244,7 +244,7 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await page.keyboard.press("ControlOrMeta+n");
   await expect(newBot(page)).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await expect(settings.getByRole("button", { name: /^OpenAI · work, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: /^OpenAI · home, / })).toBeVisible();
@@ -264,7 +264,7 @@ test("#450: a Disconnect confirmation is refused when another gateway names itse
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await settings.getByRole("button", { name: /^OpenAI · Work, / }).click();
   await settings.getByRole("button", { name: "Disconnect…" }).click();
@@ -299,7 +299,7 @@ test("F-476: Disconnect asks first, with focus on Cancel; Escape closes the conf
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await settings.getByRole("button", { name: /^OpenAI · Work, / }).click();
   await expect(settings.getByTestId("account-facts")).toContainText("Used byMarlow, Otto (locked)");
@@ -311,7 +311,7 @@ test("F-476: Disconnect asks first, with focus on Cancel; Escape closes the conf
   await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(confirm).toHaveCount(0);
-  await expect(settings).toBeVisible();
+  await expect(settings.first()).toBeVisible();
   // A label already used by the provider is refused, and the field says why.
   await settings.getByRole("button", { name: "Edit label" }).click();
   await settings.getByRole("textbox", { name: "Label" }).fill("home");
@@ -339,7 +339,7 @@ test.describe("phone", () => {
     expect(box.height).toBeGreaterThan(780);
     await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await expect(settings.getByRole("navigation", { name: "Settings" })).toBeVisible();
     await settings.getByRole("button", { name: "Accounts", exact: true }).click();
     await expect(settings.getByRole("navigation", { name: "Settings" })).toBeHidden();
@@ -529,7 +529,7 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
   // Settings › Accounts: the rows read differently too, by the plain end of the id, and an
   // account's page offers a label.
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   const rows = await settings.locator(".settings-account-rows .b-choice-text").allInnerTexts();
   expect(new Set(rows).size).toBe(rows.length);
@@ -598,7 +598,7 @@ for (const size of [WIDE, PHONE]) {
       // Settings → Accounts tells them apart by the plain end of each id, never the id.
       await page.keyboard.press("Escape");
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       if (await settings.getByRole("button", { name: "Accounts", exact: true }).isVisible())
         await settings.getByRole("button", { name: "Accounts", exact: true }).click();
       await expect(

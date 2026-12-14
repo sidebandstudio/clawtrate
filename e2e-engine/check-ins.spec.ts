@@ -6,6 +6,7 @@
 import { expect, test } from "@playwright/test";
 import { NOT_AVAILABLE } from "../packages/engine-client/src/errors.ts";
 import { seedBot, seedCommand } from "./seed.ts";
+import { settingsPage } from "./settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -17,7 +18,7 @@ test("F-201: on the engine a bot's check-ins are its routines: Settings has no C
   // ⌘, is the shell's once it is up, as ⌘N is (new-bot.spec.ts): pressed before, it's lost.
   await expect(page.getByTestId("plus")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "Conversation", exact: true })).toBeVisible();
   await expect(settings.getByRole("button", { name: /^Check-ins/ })).toHaveCount(0);

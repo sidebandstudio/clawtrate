@@ -9,6 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { NARRATED, STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startSteeringEngine, type RecordEvent, type SteeringEngine } from "./steering-engine.ts";
 import { seedBot } from "./seed.ts";
+import { settingsPage } from "./settings-page.ts";
 
 /** The scripted reply to a message that asks for nothing. */
 const HELLO = "Hello from the scripted bot.";
@@ -65,7 +66,7 @@ async function send(page: Page, text: string): Promise<void> {
 /** Turns on Show commands, this device's setting in General: each action is a card of its own. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   await commands.click();
