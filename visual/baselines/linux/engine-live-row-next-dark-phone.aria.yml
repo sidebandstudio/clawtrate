@@ -19,7 +19,7 @@
       - button "More"
     - group: Routine Check the free space on every disk and say which ones are under 20%. Working
     - group "Otto, thinking.": Thinking
-    - group: Message from Pip When the disks are clear, start the nightly backup again. Queued
+    - group: Message from Pip · When the disks are clear, start the nightly backup again. Queued
     - status
   - button "Attach files"
   - textbox "Message Otto"
