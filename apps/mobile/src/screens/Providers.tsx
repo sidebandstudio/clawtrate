@@ -66,77 +66,81 @@ export function Providers({
   const shownRename = accounts.accounts.find((each) => each.id === renaming);
   const nameOf = (id: string) => redact(bots.find((bot) => bot.id === id)?.name ?? id);
   return (
-    <ScrollView
-      testID="providers"
-      contentContainerStyle={contentStyle}
-      alwaysBounceVertical
-      refreshControl={
-        <RefreshControl
-          refreshing={pulling}
-          onRefresh={connected ? pull : undefined}
-          tintColor={c["text-muted"]}
-        />
-      }
-    >
-      {groups.length === 0 && (
-        <Txt color="text-muted" testID="providers-none">
-          {accounts.status === "ready" ? W.noSubscriptions : "Loading…"}
-        </Txt>
-      )}
-      {groups.flatMap((group) =>
-        group.accounts.map((account, at) => {
-          const on = botsOn(account, accounts.bindings);
-          const { line, warn } = providerRowState(
-            account,
-            accounts.accounts,
-            on.length,
-            computer,
-            now,
-          );
-          const name = redact(subscriptionName(account, accounts.accounts));
-          return (
-            <SettingsGroup
-              key={account.id}
-              {...(at === 0 && { title: ENGINE_AGENT_NAMES[group.agent] ?? group.agent })}
-            >
-              <SettingsRow
-                label={name}
-                line={line}
-                lineTone={warn ? "warn" : undefined}
-                strong
-                testID={`provider-${account.id}`}
-              />
-              {!isAgentsOwn(account) && connection.canAdmin && (
-                <>
-                  <SettingsDivider />
-                  <SettingsRow
-                    label={W.name}
-                    value={redact(account.label ?? "")}
-                    testID={`provider-rename-${account.id}`}
-                    disabled={!connected}
-                    onPress={() => setRenaming(account.id)}
-                  />
-                </>
-              )}
-              {on.map((id) => (
-                <View key={id}>
-                  <SettingsDivider />
-                  <SettingsRow
-                    label={nameOf(id)}
-                    testID={`provider-bot-${id}`}
-                    onPress={() => onOpenBot(id)}
-                  />
-                </View>
-              ))}
-            </SettingsGroup>
-          );
-        }),
-      )}
-      {accounts.accounts.some(needsSignIn) && (
-        <Txt size={S["text-sm"]} color="text-muted" testID="providers-sign-in">
-          {SIGN_IN_ON_COMPUTER}
-        </Txt>
-      )}
+    <>
+      <ScrollView
+        testID="providers"
+        contentContainerStyle={contentStyle}
+        alwaysBounceVertical
+        refreshControl={
+          <RefreshControl
+            refreshing={pulling}
+            onRefresh={connected ? pull : undefined}
+            tintColor={c["text-muted"]}
+          />
+        }
+      >
+        {groups.length === 0 && (
+          <Txt color="text-muted" testID="providers-none">
+            {accounts.status === "ready" ? W.noSubscriptions : "Loading…"}
+          </Txt>
+        )}
+        {groups.flatMap((group) =>
+          group.accounts.map((account, at) => {
+            const on = botsOn(account, accounts.bindings);
+            const { line, warn } = providerRowState(
+              account,
+              accounts.accounts,
+              on.length,
+              computer,
+              now,
+            );
+            const name = redact(subscriptionName(account, accounts.accounts));
+            return (
+              <SettingsGroup
+                key={account.id}
+                {...(at === 0 && { title: ENGINE_AGENT_NAMES[group.agent] ?? group.agent })}
+              >
+                <SettingsRow
+                  label={name}
+                  line={line}
+                  lineTone={warn ? "warn" : undefined}
+                  strong
+                  testID={`provider-${account.id}`}
+                />
+                {!isAgentsOwn(account) && connection.canAdmin && (
+                  <>
+                    <SettingsDivider />
+                    <SettingsRow
+                      label={W.name}
+                      value={redact(account.label ?? "")}
+                      testID={`provider-rename-${account.id}`}
+                      disabled={!connected}
+                      onPress={() => setRenaming(account.id)}
+                    />
+                  </>
+                )}
+                {on.map((id) => (
+                  <View key={id}>
+                    <SettingsDivider />
+                    <SettingsRow
+                      label={nameOf(id)}
+                      testID={`provider-bot-${id}`}
+                      onPress={() => onOpenBot(id)}
+                    />
+                  </View>
+                ))}
+              </SettingsGroup>
+            );
+          }),
+        )}
+        {accounts.accounts.some(needsSignIn) && (
+          <Txt size={S["text-sm"]} color="text-muted" testID="providers-sign-in">
+            {SIGN_IN_ON_COMPUTER}
+          </Txt>
+        )}
+      </ScrollView>
+      {/* Beside the list, not in it: a list that doesn't keep taps would take Done's first tap to
+          put the keyboard away. */}
       {shownRename && (
         <RenameSheet
           account={shownRename}
@@ -145,7 +149,7 @@ export function Providers({
           close={() => setRenaming(null)}
         />
       )}
-    </ScrollView>
+    </>
   );
 }
 

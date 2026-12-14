@@ -1861,6 +1861,11 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
     expect(renderer.root.findByProps({ testID: "provider-rename-done" }).props.disabled).toBe(true);
     act(() => field().props.onChangeText("Studio"));
+    // A ScrollView above the sheet that doesn't keep taps takes the first one to put the keyboard
+    // away, so Done would need two.
+    for (let at = field().parent; at; at = at.parent)
+      if ((at.type as string) === "ScrollView")
+        expect(at.props.keyboardShouldPersistTaps, at.props.testID).toBe("handled");
     const done = () =>
       act(async () =>
         renderer.root.findByProps({ testID: "provider-rename-done" }).props.onPress({}),
