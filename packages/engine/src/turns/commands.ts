@@ -28,6 +28,7 @@ import {
   isReaction,
   type TaskLine,
 } from "../wire/frames.ts";
+import type { BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import type {
   AgentRequest,
@@ -713,6 +714,14 @@ const PERSON: Record<string, Decider> = {
     if (unrunnable !== undefined) return { refused: unrunnable };
     const { taskId } = turn;
     const running = state.runningTurn(taskId);
+    // Never into a turn on another computer, or on another subscription there, than it was sent for.
+    const elsewhere =
+      running !== undefined &&
+      (running.worksOn !== turn.worksOn ||
+        (turn.worksOn !== undefined && running.subscriptionId !== turn.subscriptionId));
+    if (elsewhere) {
+      return { refused: "This message waits for the machine it was sent for." };
+    }
     if (running !== undefined) {
       if (!running.canSteer || running.stopRequested) {
         return { refused: "The running turn can't take a message now. This one waits for it." };
@@ -786,10 +795,19 @@ const PERSON: Record<string, Decider> = {
   },
 };
 
+/** A bot that came here from a machine bots work on with no subscription chosen here. */
+export const needsSubscription = (bot: Pick<BotRow, "worksOn" | "subscriptionChosen">): boolean =>
+  bot.worksOn === null && !bot.subscriptionChosen;
+
+/** Why such a bot starts nothing: a message to it is refused, and a routine is skipped. */
+export const noSubscriptionLine = (name: string): string =>
+  `${name} needs a subscription chosen here before it can work.`;
+
 /**
  * Why a task's bot can't run a turn now, or undefined when it can: its agent isn't one this engine
- * offers (a record a newer build wrote), or it needs a chosen model and has none for the
- * subscription it runs on, the task's own aside.
+ * offers (a record a newer build wrote), it came here from a machine with no subscription chosen
+ * here, or it needs a chosen model and has none for the subscription it runs on, the task's own
+ * aside.
  */
 export function whyNotRunnable(
   state: StateView,
@@ -798,6 +816,7 @@ export function whyNotRunnable(
   const bot = state.bot(task.botId);
   if (bot === undefined) return undefined;
   if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
+  if (needsSubscription(bot)) return noSubscriptionLine(bot.name);
   if (!CHOICE_REQUIRED[bot.agent] || task.model !== null) return undefined;
   const chosen = bot.model !== null && bot.modelSubscription === bot.subscription;
   return chosen ? undefined : CHOICE_NEEDED_LINE;

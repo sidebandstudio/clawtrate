@@ -1,7 +1,7 @@
 // Install: the release's package for the box's system, downloaded, checked and put in place by one
 // constant script on the box.
 import { boxNamed } from "./box.ts";
-import { callOptions, isHome, isVersion, isWhole, USER_PATTERN } from "./checks.ts";
+import { answered, callOptions, isHome, isVersion, isWhole, USER_PATTERN } from "./checks.ts";
 import { readLines } from "./look.ts";
 import { checkPackage } from "./package.ts";
 import { INSTALL_SCRIPT, scriptCommand } from "./scripts.ts";
@@ -64,7 +64,7 @@ export async function install(
   name: string,
   looked: Looked,
   pkg: unknown,
-  options: { signal?: StopSignal } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
 ): Promise<InstallResult> {
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
@@ -75,8 +75,9 @@ export async function install(
   if (looked.engine?.version === version) return { state: "installed", version };
   const answer = await box.run(
     scriptCommand(INSTALL_SCRIPT, args),
-    callOptions(INSTALL_TIMEOUT_MS, options.signal),
+    callOptions(INSTALL_TIMEOUT_MS, options.signal, options.onCheck),
   );
+  answered(answer, options.onCheck);
   if (!isWhole(answer) || answer.code === 255) return { state: "install-failed", at: "no-answer" };
   const lines = readLines(answer.stdout);
   const result = lines?.get("result");

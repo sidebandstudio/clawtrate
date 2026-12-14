@@ -16,7 +16,7 @@ export { MAX_BOT_CHECKINS, MAX_TASK_CHAIN, TASK_HANDED_PAGE, TURN_STOPPED } from
 export { LINE_JOB_CHARS, MAX_MADE_CHAIN, MAX_UNUSED_MADE } from "../bots/make.ts";
 export { FILE_TYPES } from "./send-file.ts";
 export { MAX_REPLY_CHARS, MAX_WAITING_CALLS } from "./message-bot.ts";
-export { TASK_FILE_CHUNK_BYTES } from "./files.ts";
+export { FILE_NOT_REMOVED_LINE, TASK_FILE_CHUNK_BYTES } from "./files.ts";
 export { MAX_UNSENT_FILE_BYTES, PUT_FILE_KEEP_MINUTES, type StoredFile } from "./put.ts";
 export {
   MAX_CONNECTION_UPLOADS,

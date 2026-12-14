@@ -6,7 +6,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import type { ClawtrateState, KeyValueStore, WebSocketLike } from "@clawtrate/core";
+import type { ClawtrateState, WebSocketLike } from "@clawtrate/core";
 import { createEngineClient, type EngineClient, type EngineSocket } from "@clawtrate/engine-client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -14,7 +14,6 @@ import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createGatewayStore } from "../src/host/gateways.ts";
 import type { EngineSession } from "../src/host/engine-session.ts";
 import type { IosHost } from "../src/host/index.ts";
 import { pushSender, tapOf, type Permission, type PushHost } from "../src/host/push.ts";
@@ -64,59 +63,45 @@ vi.mock("expo-image-picker", () => ({}));
 vi.mock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }));
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
-  const storage: KeyValueStore = {
-    get: async () => null,
-    set: async () => {},
-    delete: async () => {},
-  };
-  const unused = () => {
-    throw new Error("not on a gateway");
-  };
   const iosHost: Partial<IosHost> = {
-    host: {
-      client: { displayName: "Clawtrate iPhone", version: "0.1.0", platform: "ios" },
-      storage,
-      createWebSocket: (url) => {
-        host.opened.push(url);
-        // Nothing listens on port 9 (discard).
-        const socket = new WebSocket(host.unreachable ? "ws://127.0.0.1:9/ws" : url);
-        const send = socket.send.bind(socket);
-        socket.send = ((data: string) => {
-          host.sent.push(data);
-          const frame = JSON.parse(data) as { kind?: string; id?: string };
-          if (host.holdFrom !== null && frame.kind === host.holdFrom) {
-            host.holdFrom = null;
-            host.holdId = frame.id ?? null;
-            host.held = [];
-          }
-          send(data);
-        }) as typeof socket.send;
-        // The app's handler gets what the engine sends late while `held` is set.
-        return new Proxy(socket, {
-          get: (target, name) => {
-            const value: unknown = Reflect.get(target, name, target);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-          set: (target, name, value: unknown) => {
-            if (name !== "onmessage" || typeof value !== "function")
-              return Reflect.set(target, name, value, target);
-            target.onmessage = (event) => {
-              const holds =
-                host.held !== null &&
-                (host.holdId === null || String(event.data).includes(`"${host.holdId}"`));
-              if (holds) host.held!.push(() => value(event));
-              else value(event);
-            };
-            return true;
-          },
-        }) as unknown as WebSocketLike;
-      },
-      signer: { loadIdentity: unused, sign: unused },
-      randomId: randomUUID,
+    createWebSocket: (url) => {
+      host.opened.push(url);
+      // Nothing listens on port 9 (discard).
+      const socket = new WebSocket(host.unreachable ? "ws://127.0.0.1:9/ws" : url);
+      const send = socket.send.bind(socket);
+      socket.send = ((data: string) => {
+        host.sent.push(data);
+        const frame = JSON.parse(data) as { kind?: string; id?: string };
+        if (host.holdFrom !== null && frame.kind === host.holdFrom) {
+          host.holdFrom = null;
+          host.holdId = frame.id ?? null;
+          host.held = [];
+        }
+        send(data);
+      }) as typeof socket.send;
+      // The app's handler gets what the engine sends late while `held` is set.
+      return new Proxy(socket, {
+        get: (target, name) => {
+          const value: unknown = Reflect.get(target, name, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+        set: (target, name, value: unknown) => {
+          if (name !== "onmessage" || typeof value !== "function")
+            return Reflect.set(target, name, value, target);
+          target.onmessage = (event) => {
+            const holds =
+              host.held !== null &&
+              (host.holdId === null || String(event.data).includes(`"${host.holdId}"`));
+            if (holds) host.held!.push(() => value(event));
+            else value(event);
+          };
+          return true;
+        },
+      }) as unknown as WebSocketLike;
     },
-    gateways: createGatewayStore(storage),
-    devGateway: null,
+    randomId: randomUUID,
     devEngine: null,
+    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
     engineSessions: {
       read: () => host.session,
       save: async (session) => {
@@ -133,8 +118,6 @@ vi.mock("../src/host/index.ts", () => {
       excerpt: (text) => text,
       learn: () => {},
     } as unknown as IosHost["secrets"],
-    installedBefore: false,
-    markInstalled: () => {},
   };
   return {
     createIosHost: () => ({ ...iosHost, push: host.push }),

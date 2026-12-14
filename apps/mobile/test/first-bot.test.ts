@@ -18,6 +18,7 @@ import { FirstBot } from "../src/screens/FirstBot.tsx";
 import { StarterCard } from "../src/components/StarterCard.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import { useFirstBot } from "../src/presentation/first-bot.ts";
+import { randomLook } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 
@@ -232,6 +233,13 @@ it("F-005: Runs on offers two radio pills only when both agents are ready and na
   await p.revise({ accounts: { ...accounts, accounts: [account("codex")] } });
   expect(groups()).toHaveLength(0);
   expect(p.flow.first?.account).toBe("codex:plan");
+});
+
+it("F-005: the first bot starts from a random look, as New bot does", async () => {
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.7);
+  onTestFinished(() => random.mockRestore());
+  const p = await phone(["claude"]);
+  expect(p.flow.first?.picture).toEqual(randomLook(() => 0.7));
 });
 
 it("F-005: two ready agents need a choice and a fold keeps the picture, name, choice and message", async () => {

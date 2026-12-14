@@ -189,6 +189,20 @@ describe("reach", () => {
     expect(await reach(fakeTransport(failing(denied)), "box")).toEqual({ state: "sign-in-failed" });
   });
 
+  it("F-716: reads none of Tailscale SSH's banner as ssh's own words, and ssh's lines after it", async () => {
+    // At LogLevel=INFO the banner reaches stderr; these lines hold phrases only to prove they are skipped.
+    const banner = [
+      "# Tailscale SSH requires an additional check.",
+      "# To authenticate, visit: https://login.tailscale.com/a/0example1",
+      "# Permission denied, Connection refused or Could not resolve hostname until then.",
+      "",
+    ].join("\r\n");
+    const closed = `${banner}Connection closed by 192.0.2.10 port 22\r\n`;
+    expect(await reach(fakeTransport(failing(closed)), "box")).toEqual({ state: "ssh-failed" });
+    const denied = `${banner}sam@box: Permission denied (publickey).\r\n`;
+    expect(await reach(fakeTransport(failing(denied)), "box")).toEqual({ state: "sign-in-failed" });
+  });
+
   it("says ssh-failed for any other failure of ssh, a failed lookup, and a cut answer", async () => {
     const other = "kex_exchange_identification: Connection closed by remote host";
     expect(await reach(fakeTransport(failing(other)), "box")).toEqual({ state: "ssh-failed" });

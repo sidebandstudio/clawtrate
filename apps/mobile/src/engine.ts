@@ -1,14 +1,17 @@
-// The app on an engine instead of a gateway: the engine's client and its session, chosen once at
-// start (`runtime.ts`). What the screens call on core's client directly is sent here as its bridge
+// The app on an engine: the engine's client and its session, chosen once at start (`runtime.ts`),
+// or before any engine an idle client that dials nothing. What the screens call on core's client directly is sent here as its bridge
 // command, which the session answers or refuses, answered from the engine's client
 // (`engine-profile.ts`), or refused at once when it has none.
 
 import {
+  createStore,
+  initialState,
   threadLinkMarkdown,
   type AttachmentStore,
   type BridgeCommand,
   type BridgeSession,
   type ClawtrateClient,
+  type ClawtrateState,
   type LinkedThread,
 } from "@clawtrate/core";
 import {
@@ -39,10 +42,6 @@ export type PhoneClient = HostClient &
     | "linkTasks"
     | "peekTakeBack"
     | "readUsage"
-    | "requireNoPendingGatewayMessages"
-    | "eraseDevicePairing"
-    | "eraseDesktopSignIn"
-    | "disconnect"
   >;
 
 const refuse = (): never => {
@@ -167,7 +166,6 @@ export function engineClient(
       return engine.connect(options);
     },
     savedSettings: () => engine.savedSettings(),
-    disconnect: async () => engine.disconnect(),
     readComposerMenu: (key, trigger, query) =>
       session.apply({ type: "readComposerMenu", key, trigger, ...(query ? { query } : {}) }),
     readUsage: ({ botId, period, timeZone, detail }, stamp) =>
@@ -182,12 +180,9 @@ export function engineClient(
     ...engineProfile(engine),
     // A skill's text is its card on the engine (`bot.skill`): no file of it is read by path.
     readProfileSkillFile: refuseRead,
-    eraseDevicePairing: refuseRead,
-    eraseDesktopSignIn: refuseRead,
     linkTasks: (keys) => linkedOn(engine, keys),
-    // Answered at once on a gateway; the engine has no command for them.
+    // The engine has no command for it.
     peekTakeBack: refuse,
-    requireNoPendingGatewayMessages: refuse,
   };
   return {
     client,
@@ -199,4 +194,40 @@ export function engineClient(
       return before;
     },
   };
+}
+
+/**
+ * The app before it joined an engine: its state stays idle, nothing is dialled, and every command
+ * is refused. Only the welcome screens show on it.
+ */
+export function noEngine(): { client: PhoneClient; session: BridgeSession } {
+  const store = createStore<ClawtrateState>(initialState);
+  const client: PhoneClient = {
+    store,
+    get state() {
+      return store.get();
+    },
+    start: async () => {},
+    stop: () => {},
+    connect: refuseRead,
+    savedSettings: async () => null,
+    refreshProfileBot: refuseRead,
+    readProfileSettings: refuseRead,
+    readProfileInstruction: refuseRead,
+    readProfileSkills: refuseRead,
+    readProfileSkillCard: refuseRead,
+    readProfileSkillFile: refuseRead,
+    readProfileModel: refuseRead,
+    readComposerMenu: refuseRead,
+    readUsage: refuseRead,
+    linkTasks: () => [],
+    peekTakeBack: refuse,
+  };
+  const session: BridgeSession = {
+    apply: refuseRead,
+    openTasks: () => new Set(),
+    computerViewer: () => null,
+    dispose: () => {},
+  };
+  return { client, session };
 }

@@ -105,13 +105,6 @@ export const savedEngineUrl = (host: string, simulator: boolean): string | null 
 /** Whether a host is this device's own address: `127.0.0.1`, `localhost` or `[::1]` exactly. */
 export const isLoopback = (host: string): boolean => LOOPBACK.has(computerOf(host));
 
-/**
- * Whether a gateway's address, as a URL parser gave it, is this device's: any `127.x.x.x` or
- * `[::1]`. A gateway's setup code is read by core, and its review says so as it did.
- */
-export const gatewayLoopback = (host: string): boolean =>
-  /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/.test(computerOf(host));
-
 /** The address a host is dialled at: `wss://<host>/ws`, or `ws://` only to loopback. */
 export function engineUrl(host: string): string {
   return `${isLoopback(host) ? "ws" : "wss"}://${host}/ws`;

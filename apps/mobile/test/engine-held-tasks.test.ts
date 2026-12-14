@@ -8,6 +8,7 @@
 // the task as the engine lists it then. The rest of the list's touch and hold is in
 // held-tasks.test.ts. Every name and text is invented.
 
+import { REGENERATE_FAILED } from "@clawtrate/core";
 import type { Task } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
@@ -171,14 +172,18 @@ async function listed(
     send?: (chat: EngineChat) => Runtime["send"];
     turns?: ScriptStep[][];
     pace?: ReturnType<typeof paced>;
+    /** How the bot's agent names a task (`nameTask`); without it, it has none. */
+    nameTask?: () => Promise<string>;
     shape?: WindowShape;
   } = {},
 ) {
   const { send } = options;
-  const chat = await engineChat(
-    options.turns ?? [],
-    options.pace ? { agent: { clock: options.pace.clock } } : {},
-  );
+  const chat = await engineChat(options.turns ?? [], {
+    agent: {
+      ...(options.pace ? { clock: options.pace.clock } : {}),
+      ...(options.nameTask ? { nameTask: options.nameTask } : {}),
+    },
+  });
   const runtime = chat.runtime({
     redact: (text: string) => text.replaceAll(CREDENTIAL, REDACTED),
     ...(send ? { send: send(chat) } : {}),
@@ -251,6 +256,30 @@ async function rename(renderer: ReactTestRenderer, key: string, label?: string) 
   if (label === undefined) return;
   await act(async () => one(renderer, "rename-field").props.onChangeText(label));
   await press(one(renderer, "rename-save"));
+}
+/** Touch and hold a row, then choose Regenerate name in its sheet, which offers it after Rename. */
+async function regenerate(renderer: ReactTestRenderer, key: string) {
+  const before = native.sheets.length;
+  await act(async () => {
+    const target = one(renderer, `task-${key}`);
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
+  });
+  expect(native.sheets.length).toBe(before + 1);
+  const { options, choose } = native.sheets.at(-1)!;
+  expect(options.options.slice(0, 2)).toEqual(["Rename", "Regenerate name"]);
+  await act(async () => choose(options.options.indexOf("Regenerate name")));
+}
+/** A person's message in the chat, and the bot's reply to it. */
+async function talk(chat: EngineChat) {
+  await chat.session.apply({
+    type: "sendMessage",
+    key: chat.key,
+    text: "How much space is left on the disk?",
+    mode: "auto",
+    attachmentIds: [],
+  });
+  await settle(() => chat.me.client.state.transcripts[chat.key]?.runs[0]?.state === "completed");
 }
 /** The engine refuses the next rename this phone sends: it names no task it has. */
 function refuseNextRename(chat: EngineChat) {
@@ -555,6 +584,77 @@ describe("Archive and Restore on the engine (F-277)", () => {
       { taskId: chat.key, stop: true },
     ]);
     expect(chat.sent("turn.stop")).toEqual([]);
+  });
+});
+
+describe("Regenerate name on the engine (F-648)", () => {
+  const REPLY: ScriptStep[][] = [[{ type: "say", pieces: ["About 40 GB is free."] }]];
+
+  it("F-648: names a task with a typed name again from its messages, with the bot's agent: the engine keeps the new name and the list shows it, with no notice", async () => {
+    const { chat, renderer, title } = await listed({
+      turns: REPLY,
+      nameTask: async () => "Free disk space check",
+    });
+    await talk(chat);
+    expect(title()).toBe("Disk space");
+    await regenerate(renderer, chat.key);
+    await settle(() => title() === "Free disk space check");
+    await settle(() => titleOf(renderer, chat.key) === "Free disk space check");
+    expect(chat.task().key).toBe(chat.key);
+    expect(all(renderer, "task-notice-text")).toEqual([]);
+    expect(chat.commands.filter((command) => command.type === "regenerateTaskName")).toEqual([
+      expect.objectContaining({ key: chat.key, sessionId: chat.key }),
+    ]);
+  });
+
+  it("F-648: while a name is on its way, a second press sends nothing, the sheet greys Regenerate name out and VoiceOver doesn't offer it", async () => {
+    const { chat, renderer, title } = await listed({
+      turns: REPLY,
+      nameTask: async () => "Free disk space check",
+    });
+    await talk(chat);
+    const spoken = () =>
+      (one(renderer, `task-${chat.key}`).props.accessibilityActions as { name: string }[]).map(
+        (action) => action.name,
+      );
+    expect(spoken()).toContain("regenerate");
+    // The engine's answer waits until the check lets it go.
+    chat.held.hold();
+    await regenerate(renderer, chat.key);
+    await settle(() => chat.sent("task.name.again").length === 1);
+    expect(spoken()).not.toContain("regenerate");
+    await act(async () => {
+      const target = one(renderer, `task-${chat.key}`);
+      target.props.onPressIn?.({ nativeEvent: {} });
+      target.props.onLongPress?.({ nativeEvent: {} });
+    });
+    const { options, choose } = native.sheets.at(-1)!;
+    const index = options.options.indexOf("Regenerate name");
+    expect(options.disabledButtonIndices).toEqual([index]);
+    await act(async () => choose(index));
+    expect(chat.sent("task.name.again")).toHaveLength(1);
+    await act(() => chat.held.release());
+    await settle(() => title() === "Free disk space check");
+    await settle(() => spoken().includes("regenerate"));
+    expect(chat.sent("task.name.again")).toHaveLength(1);
+    expect(all(renderer, "task-notice-text")).toEqual([]);
+  });
+
+  it("F-648: a task with no messages yet keeps its name and says why in the app's words", async () => {
+    const { chat, renderer, title } = await listed({ nameTask: async () => "Never used" });
+    await regenerate(renderer, chat.key);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(REGENERATE_FAILED.empty);
+    expect(title()).toBe("Disk space");
+  });
+
+  it("F-648: a bot whose agent can't name a task keeps its name and says why in the app's words", async () => {
+    const { chat, renderer, title } = await listed({ turns: REPLY });
+    await talk(chat);
+    await regenerate(renderer, chat.key);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(REGENERATE_FAILED.noModel);
+    expect(title()).toBe("Disk space");
   });
 });
 
