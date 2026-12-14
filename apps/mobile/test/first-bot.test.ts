@@ -144,7 +144,7 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
   });
   const host = (id: string) =>
     view.root.find((node) => typeof node.type === "string" && node.props.testID === id);
-  const press = (id: string) => act(async () => host(id).props.onPress());
+  const press = (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} }));
   await act(async () => host("composer-field").props.onChangeText(text));
   const redraw = () => act(async () => view.update(createElement(Screens, { layout: "folded" })));
   const capture = async () => creaturePng;

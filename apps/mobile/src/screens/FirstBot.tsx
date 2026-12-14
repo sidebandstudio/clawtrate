@@ -99,7 +99,7 @@ export function FirstBot({
               accessibilityLabel="Choose picture"
               accessibilityState={{ expanded: open }}
               disabled={working}
-              onPress={toggle}
+              onPress={() => toggle()}
             >
               <PictureForCapture choice={first.picture} size={TOUCH.avatarRow} svg={svg} />
             </Pressable>
@@ -131,7 +131,7 @@ export function FirstBot({
             accessibilityRole="button"
             accessibilityState={{ expanded: open }}
             disabled={working}
-            onPress={toggle}
+            onPress={() => toggle()}
             style={({ pressed }) => ({
               ...rule,
               minHeight: S["tap-min"],
