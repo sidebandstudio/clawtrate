@@ -5,11 +5,18 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /**
+ * Takes the questions answers answer back out, for a test that stands in for a record from before
+ * them. The newest link: each earlier one builds on it.
+ */
+export const BEFORE_ANSWERS = "ALTER TABLE messages DROP COLUMN answers_json;";
+
+/**
  * Takes what an approval asks to do and when a request was answered back out, for a test that
- * stands in for a record from before them. The newest link: each earlier one builds on it.
+ * stands in for a record from before them.
  */
 export const BEFORE_REQUEST_ACTIONS =
-  "ALTER TABLE requests DROP COLUMN action_json; ALTER TABLE requests DROP COLUMN answered_at;";
+  BEFORE_ANSWERS +
+  " ALTER TABLE requests DROP COLUMN action_json; ALTER TABLE requests DROP COLUMN answered_at;";
 
 /**
  * Takes replies that come back to the task that started theirs back out, for a test that stands in

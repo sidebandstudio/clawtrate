@@ -907,6 +907,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE requests ADD COLUMN answered_at INTEGER;
     `,
   },
+  {
+    version: 48,
+    // A person's answer to a bot's question is their own message, in its place in the task: the
+    // question it answers, by its turn and its id, is kept with it. Null on every other message.
+    sql: `ALTER TABLE messages ADD COLUMN answers_json TEXT;`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

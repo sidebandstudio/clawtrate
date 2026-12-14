@@ -541,7 +541,11 @@ describe("a bot's question card in a chat on the engine", () => {
       () => transcript().runs.length === 3 && transcript().runs[2]!.state === "completed",
     );
     const persons = chat.me.client.record(chat.key)!.messages.filter((m) => m.role === "person");
-    expect(persons.map((message) => [message.text, message.files.length])).toEqual([
+    // The answer is kept as the person's own message too, naming the question it answers.
+    expect(persons.filter((m) => m.answers !== undefined)).toHaveLength(1);
+    expect(
+      persons.filter((m) => m.answers === undefined).map((m) => [m.text, m.files.length]),
+    ).toEqual([
       [ASK, 0],
       [PICK, 0],
       ["Take these too", 1],

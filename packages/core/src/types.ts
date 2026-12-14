@@ -703,6 +703,18 @@ export type TranscriptItem = {
    * places them. Absent when no call came first, or where the message began is not known.
    */
   followsCall?: string;
+  /**
+   * On the engine, the person's answer to a bot's question: that question, whose card the answer
+   * takes the place of. The item's words are the answer alone, as the engine kept it.
+   */
+  answers?: AnsweredQuestion;
+};
+
+/** The question a person's answer answers: its card's id and its words. */
+export type AnsweredQuestion = {
+  /** The question card's id (`QuestionCard.id`). */
+  id: string;
+  question: string;
 };
 
 /** An agent a bot can run on, as the engine names it: one this app offers. */

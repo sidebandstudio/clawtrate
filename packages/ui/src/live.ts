@@ -1185,3 +1185,20 @@ export function withoutSaidErrors(transcript: Transcript): Transcript {
     items: transcript.items.filter((item) => !said.has(item.id) && !resent.has(item.id)),
   };
 }
+
+/**
+ * The transcript as the conversation draws it on the engine: a bot's question is a card only while
+ * it is open. Answered, the person's answer stands in its place as their own message, under the
+ * question (`TranscriptItem.answers`); skipped or closed, it leaves nothing. An approval drawn as a
+ * question card keeps its card. The same transcript elsewhere, and on a gateway.
+ */
+export function withOpenQuestions(transcript: Transcript, engine: boolean): Transcript {
+  if (!engine) return transcript;
+  const questions = transcript.questions.filter(
+    (card) =>
+      card.status === "pending" || (card.raw as { kind?: unknown } | null)?.kind !== "question",
+  );
+  return questions.length === transcript.questions.length
+    ? transcript
+    : { ...transcript, questions };
+}

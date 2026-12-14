@@ -175,7 +175,8 @@ describe("what is around a reply keeps its place as the turn ends on the engine"
       },
     );
     const seen = replyAt(updates, ANSWER);
-    expect(seen).toEqual(seen.map(() => ({ copies: 1, at: 3 })));
+    // After the person's answer, which is their own message too, where it was given.
+    expect(seen).toEqual(seen.map(() => ({ copies: 1, at: 4 })));
     const from = updates.findIndex((update) => kinds(update).includes("question"));
     expect(from).toBeGreaterThanOrEqual(0);
     for (const update of updates.slice(from)) {
@@ -185,6 +186,7 @@ describe("what is around a reply keeps its place as the turn ends on the engine"
       "stamp",
       "user",
       "question",
+      "user",
       "bot",
     ]);
   });

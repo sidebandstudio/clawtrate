@@ -1250,7 +1250,7 @@ test.describe("Stop", () => {
 });
 
 test.describe("steering, queueing and holding", () => {
-  test("F-096: a message sent while the run works is a steer, captioned Steer", async ({
+  test("F-096: a message sent while the run works is a steer, captioned until the run took it in, then with no caption", async ({
     page,
   }) => {
     await open(page, "run-working");
@@ -1259,12 +1259,13 @@ test.describe("steering, queueing and holding", () => {
     await page.keyboard.press("Enter");
     const steer = page.getByTestId("outgoing").filter({ hasText: "Skip the photos folder" });
     await expect(steer.locator(".msg-caption")).toHaveText("Steer requested");
-    // Captioned Steer once the gateway's record says the run took it in.
+    // No caption once the gateway's record says the run took it in.
     await setOutbox(page, (message) =>
       message.text === "Skip the photos folder" ? { ...message, steer: "joined" } : message,
     );
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer");
-    // A row history places inside a run that began before it is captioned Steer there too.
+    await expect(steer).toHaveCount(1);
+    await expect(steer.locator(".msg-caption")).toHaveCount(0);
+    // A row history places inside a run that began before it has none either.
     await page.evaluate(() => {
       const fixture = (
         window as unknown as {
@@ -1289,12 +1290,7 @@ test.describe("steering, queueing and holding", () => {
         };
       });
     });
-    await expect(
-      page
-        .getByTestId("transcript-turn")
-        .locator(".msg-caption")
-        .filter({ hasText: /^Steer$/ }),
-    ).toHaveCount(1);
+    await expect(page.getByTestId("transcript-turn").locator(".msg-caption")).toHaveCount(0);
   });
 
   test("F-097 F-468: Stop withdraws a steer the gateway still holds: it is Not sent, Send sends it again, and the note says nothing may still run", async ({

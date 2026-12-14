@@ -712,7 +712,8 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
           ["turn-user", "turn-bot", "question-folded", "question-card"].includes(node.props.testID),
       )
       .map((node) => node.props.testID as string);
-    expect(order).toEqual(["turn-user", "question-folded", "turn-bot"]);
+    // The answer is the person's own message too, where it was given, before the reply.
+    expect(order).toEqual(["turn-user", "question-folded", "turn-user", "turn-bot"]);
     expect(answers(drawn)).toEqual(["BRidge trail"]);
   });
 
@@ -974,7 +975,11 @@ describe("the keyboard and the chat's line while an engine's question is open (F
     const persons = asking.chat.me.client
       .record(asking.chat.key)!
       .messages.filter((message) => message.role === "person");
-    expect(persons.map((message) => message.text)).toEqual([PLAN, "Pick the shortest"]);
+    // The answer is kept as the person's own message too, naming the question it answers.
+    expect(persons.filter((message) => message.answers !== undefined)).toHaveLength(1);
+    expect(
+      persons.filter((message) => message.answers === undefined).map((message) => message.text),
+    ).toEqual([PLAN, "Pick the shortest"]);
     expect(asking.transcript().outbox).toEqual([]);
     // VoiceOver never pointed at the computer while the card was here to answer.
     expect(native.announced.filter((said) => said.includes("on your computer"))).toEqual([]);

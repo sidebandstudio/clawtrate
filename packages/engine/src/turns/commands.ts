@@ -226,6 +226,17 @@ export function sendToTask(
   };
 }
 
+/** What the person answered, in their words: the text they typed, or the option they chose. */
+const answerWords = (request: AgentRequest, answer: Answer): string =>
+  "text" in answer
+    ? answer.text
+    : (request.options.find((option) => option.id === answer.optionId)?.label ?? answer.optionId);
+
+/** The question an answer's message answers (`Message.answers`). */
+const answering = (request: AgentRequest) => ({
+  answers: { turnId: request.turnId, requestId: request.id },
+});
+
 /** The answer to a question whose turn has ended, sent as a new message: questions never expire. */
 function answerAsMessage(
   state: StateView,
@@ -233,14 +244,41 @@ function answerAsMessage(
   answer: Answer,
   newId: () => string,
 ): Decided {
-  const said =
-    "text" in answer
-      ? answer.text
-      : (request.options.find((option) => option.id === answer.optionId)?.label ?? answer.optionId);
+  const said = answerWords(request, answer);
   // The person's answer, which only a client's `request.answer` gives: a message a client sent.
   return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId, {
     byClient: true,
+    ...answering(request),
   });
+}
+
+/**
+ * The answer a running turn takes, kept as the person's message in that turn, where and when it
+ * was given, after the turn's calls so far: a record of what they said, never sent to the agent as
+ * a message, since it takes the answer itself (`request.respond`). It is marked given in the same
+ * write, just before the answer goes, so `read_task` and a conversation's handoff hold it.
+ */
+function answerInTurn(
+  state: StateView,
+  request: AgentRequest,
+  answer: Answer,
+  newId: () => string,
+): NewEvent[] {
+  const messageId = newId();
+  const payload = {
+    messageId,
+    role: "person",
+    text: answerWords(request, answer),
+    ordinal: nextOrdinal(state, request.taskId),
+    turnId: request.turnId,
+    callsBefore: state.callCount(request.turnId),
+    byClient: true,
+    ...answering(request),
+  };
+  return [
+    { kind: "message.sent", taskId: request.taskId, payload },
+    { kind: "message.handed", taskId: request.taskId, payload: { messageId } },
+  ];
 }
 
 /**
@@ -835,7 +873,9 @@ const PERSON: Record<string, Decider> = {
       payload: { turnId: request.turnId, requestId: request.id, answer },
     };
     if (state.turn(request.turnId)?.status === "running") {
-      return { events: [answered], effects: [respond(request, answer)] };
+      // A question's answer is the person's message too; an approval's decision is the card's.
+      const said = request.kind === "question" ? answerInTurn(state, request, answer, newId) : [];
+      return { events: [answered, ...said], effects: [respond(request, answer)] };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
     // left open. An approval only closes.

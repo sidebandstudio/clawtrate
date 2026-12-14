@@ -50,6 +50,7 @@ import {
   reactionName,
   reactionRefused,
   reactionSaid,
+  questionQuoteWords,
   replyQuoteWords,
   userCut,
   type CutRef,
@@ -211,6 +212,28 @@ function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area
 
 type Placement = { top: number; left: number };
 
+/**
+ * Where a message's bubble is, for its actions to sit beside: yours, its box; the bot's, drawn with
+ * no bubble across the column (replies.css), its box up to where its words end, so a short message
+ * has its actions just past its words, and a long one, whose words fill the column, above its
+ * corner. A line of words ends where its words do; anything else, such as a list, a table or code,
+ * where its box does.
+ */
+function wordsBox(bubble: HTMLElement, role: MessageRef["role"]): DOMRect {
+  const box = bubble.getBoundingClientRect();
+  if (role === "user") return box;
+  const range = document.createRange();
+  let right = box.left;
+  for (const block of (bubble.querySelector(".md") ?? bubble).children) {
+    if (/^(P|H[1-6])$/.test(block.tagName)) {
+      range.selectNodeContents(block);
+      right = Math.max(right, range.getBoundingClientRect().right);
+    } else right = Math.max(right, block.getBoundingClientRect().right);
+    if (right >= box.right) return box;
+  }
+  return right > box.left ? new DOMRect(box.left, box.top, right - box.left, box.height) : box;
+}
+
 /** Find the closest free origin along the preferred column or the edges of the blocked areas. */
 function nearestFree(
   preferred: Placement,
@@ -290,7 +313,7 @@ export function MessageActions({
     const bubble = bubbles[bubbles.length - 1];
     if (!bubble) return;
     const turnBox = turn.getBoundingClientRect();
-    const box = bubble.getBoundingClientRect();
+    const box = wordsBox(bubble, role);
     const width = toolbar.offsetWidth;
     const height = toolbar.offsetHeight;
     // A finger's bar goes where its touch areas show, past the fade under the header and the
@@ -835,6 +858,31 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
     >
       <ReplyIcon />
       <span>{words}</span>
+    </button>
+  );
+}
+
+/**
+ * Above the person's answer to a bot's question: the question, as one muted line in a reply's
+ * place, cut with an ellipsis. Pressed, it shows the whole question; pressed again, one line.
+ */
+export function QuestionQuote({ item }: { item: TranscriptItem }) {
+  const [open, setOpen] = useState(false);
+  if (!item.answers) return null;
+  const { question } = item.answers;
+  return (
+    <button
+      type="button"
+      className="reply-quote"
+      data-side="user"
+      data-testid="question-quote"
+      data-open={open || undefined}
+      aria-expanded={open}
+      aria-label={questionQuoteWords(question)}
+      onClick={() => setOpen((was) => !was)}
+    >
+      <ReplyIcon />
+      <span>{question}</span>
     </button>
   );
 }
