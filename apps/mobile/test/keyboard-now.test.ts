@@ -48,7 +48,7 @@ async function padding() {
   await act(async () => void (renderer = create(createElement(KeyboardPadding, {}))));
   const box = renderer.root.children[0] as ReactTestInstance;
   await act(async () =>
-    box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
+    box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 100, width: 390, height: 744 } } }),
   );
   return { renderer, bottom: () => (box.props.style[1].paddingBottom as { value: number }).value };
 }
@@ -74,6 +74,18 @@ describe("#2283: the keyboard as the app follows it", () => {
     expect(keyboardNow()).toBeNull();
     await tell("keyboardWillShow", up);
     expect(keyboardNow()).toEqual(up);
+  });
+
+  it("moves KeyboardPadding by the overlap as the keyboard appears and removes it on hide", async () => {
+    followKeyboard();
+    await tell("keyboardWillHide");
+    const { renderer, bottom } = await padding();
+    expect(bottom()).toBe(0);
+    await tell("keyboardWillShow", up);
+    expect(bottom()).toBe(336);
+    await tell("keyboardWillHide");
+    expect(bottom()).toBe(0);
+    await act(async () => renderer.unmount());
   });
 
   it("starts a padding mounted after a frame change from the keyboard's new frame", async () => {
