@@ -23,6 +23,8 @@ import {
   machineView,
   OTHER_WORDS,
   OtherComputerCover,
+  SavedWait,
+  WaitCard,
   WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
@@ -73,7 +75,11 @@ const studio = (change: Partial<ConnectionState>): ConnectionState => ({
   ...change,
 });
 
-function computerSection(connection: ConnectionState, kind: HostInfo["kind"] = "desktop") {
+function computerSection(
+  connection: ConnectionState,
+  kind: HostInfo["kind"] = "desktop",
+  initialMachine: "here" | "ssh" | "code" | null = null,
+) {
   const state: ClawtrateState = { ...initialState, connection };
   return unescape(
     renderToStaticMarkup(
@@ -86,6 +92,7 @@ function computerSection(connection: ConnectionState, kind: HostInfo["kind"] = "
           bots: [],
           waitingMessages: "",
           initialSection: "gateway",
+          initialMachine,
           updateReading: {
             snapshot: null,
             localChoice: null,
@@ -266,6 +273,51 @@ describe("Settings › Machines", () => {
     expect(ended.match(/<button/g)).toHaveLength(1);
   });
 
+  it("F-716: says Tailscale's check on the cover and the machine's card, with Verify, and Try again once it ended", () => {
+    const machine = (check: "waiting" | "ended") => ({
+      kept: { name: "studio", current: true, revoked: false, removal: null },
+      run: null,
+      check: { state: check, name: "studio", key: 1 },
+    });
+    const drawn = (connection: ConnectionState) =>
+      [
+        createElement(OtherComputerCover, {
+          state: { connection, discovery: initialState.discovery },
+        }),
+        createElement(WaitCard, { connection }),
+      ].map((children) =>
+        unescape(
+          renderToStaticMarkup(
+            createElement(BridgeProvider, {
+              bridge: bridgeOf({ ...initialState, connection }),
+              children,
+            }),
+          ),
+        ),
+      );
+    const wait = { since: Date.now(), failed: 0 };
+    for (const html of drawn(studio({ status: "connecting", wait, machine: machine("waiting") }))) {
+      expect(html).toContain("Tailscale needs you to verify access to studio.");
+      expect(html).toContain(">Verify<");
+      expect(html).not.toContain("login.tailscale.com");
+    }
+    // Connect again on a machine that let this one go: the ended card says the check, with Verify.
+    const revoked = drawn(
+      studio({
+        status: "error",
+        error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+        machine: machine("waiting"),
+      }),
+    )[0]!;
+    expect(revoked).toContain("Tailscale needs you to verify access to studio.");
+    expect(revoked).toContain(">Verify<");
+    expect(revoked).not.toContain(">Connect again<");
+    for (const html of drawn(studio({ status: "connecting", wait, machine: machine("ended") }))) {
+      expect(html).toContain("Tailscale's check for studio ended");
+      expect(html).toContain(">Try again<");
+    }
+  });
+
   describe("loading its bots", () => {
     const at = 1_000_000;
     const read = (change: Partial<ClawtrateState["discovery"]["botsRead"] & object> = {}) => ({
@@ -331,6 +383,56 @@ describe("Settings › Machines", () => {
       expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0, null, true)).toBe(
         "waiting",
       );
+    });
+
+    it("F-150: says what to do instead when Try now cannot start a fresh connection", () => {
+      const malformed = { code: "MALFORMED", message: "", hint: null };
+      const stopped = {
+        status: "error" as const,
+        error: malformed,
+        retryAt: null,
+        wait: { since: at, failed: 0, stopped: true as const },
+      };
+      expect(view(stopped, 0, 0)).toBe("stopped");
+      expect(view(stopped, 0, 0, null, true)).toBe("stopped");
+      expect(loadingWord("stopped")).toBe("Not connected");
+
+      const connection = studio(stopped);
+      const cover = unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
+          }),
+        ),
+      );
+      expect(cover).toContain(">Couldn't connect to studio.<");
+      expect(cover).toContain("Remove it and add it again with a new setup code.");
+      expect(cover).toContain(">Open machine settings<");
+      expect(cover).not.toContain(">Try now<");
+
+      const machinePage = computerSection(connection, "desktop", "code");
+      expect(machinePage).toContain('data-testid="machine-page"');
+      expect(machinePage).toContain(">Remove studio from this Mac…<");
+      expect(machinePage).toContain("Remove it and add it again with a new setup code.");
+
+      const savedWait = unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(SavedWait, { connection }),
+          }),
+        ),
+      );
+      expect(savedWait).toContain(
+        "Couldn't connect to studio. Remove it and add it again with a new setup code.",
+      );
+      expect(savedWait).not.toContain(">Try now<");
+
+      const list = computerSection(connection);
+      expect(list).toContain(">Not connected<");
     });
 
     it("gives the rail's foot the wait's word: connecting, then reconnecting, then connected", () => {

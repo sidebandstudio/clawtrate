@@ -15,6 +15,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -30,6 +31,14 @@ const STORED = /^[0-9a-f]{64}$/;
 /** A copy is read and written this many bytes at a time. */
 const COPY_CHUNK_BYTES = 1024 * 1024;
 
+/**
+ * What a sweep tells the engine's log when a file no task holds can't be removed for a reason other
+ * than another program holding it open on Windows: never the file's name or path, nor the
+ * system's words. The file stays, and each later sweep tries it again.
+ */
+export const FILE_NOT_REMOVED_LINE =
+  "A file no task needs any more could not be removed; the engine tries again later.";
+
 export interface FileStore {
   /** Stores the bytes, kept from `sweep` until `release`; returns their hash. */
   hold(bytes: Uint8Array): string;
@@ -43,7 +52,11 @@ export interface FileStore {
   /** Copies a stored file's bytes to a new file at `to`. */
   copy(hash: string, to: string): void;
   release(hash: string): void;
-  /** Removes each stored file `used` says no task holds, and what a stopped write left. */
+  /**
+   * Removes each stored file `used` says no task holds, and what a stopped write left. One another
+   * program holds open on Windows stays, untold, for a later sweep; one that can't go for any other
+   * reason stays too, and is told (`FileStoreOptions.log`).
+   */
   sweep(used: (hash: string) => boolean): void;
   read(hash: string, offset: number, length: number): Uint8Array;
 }
@@ -57,6 +70,14 @@ export interface FileStoreOptions {
    * there as the store starts (`keptFolder`), for every read, copy, store and sweep after.
    */
   linksRefused?: boolean;
+  /** The system the store is on: `process.platform` unless said. */
+  platform?: NodeJS.Platform;
+  /**
+   * Told `FILE_NOT_REMOVED_LINE` once a sweep when a file it removes can't go, and the sweep goes
+   * on with the rest, even when this throws. Without it, the sweep throws that line at the first
+   * such file.
+   */
+  log?: (line: string) => void;
 }
 
 const NOT_STORED = "Not a stored file.";
@@ -105,7 +126,7 @@ function openOwnFile(path: string): number {
 
 export function createFileStore(
   home: string,
-  { linksRefused = false }: FileStoreOptions = {},
+  { linksRefused = false, platform = process.platform, log }: FileStoreOptions = {},
 ): FileStore {
   const folder = join(home, "files");
   /** With links refused, throws unless `files` is the folder kept as the store started. */
@@ -118,6 +139,21 @@ export function createFileStore(
   const ready = (): void => {
     if (inFolder === undefined) mkdirSync(folder, { recursive: true });
     else inFolder();
+  };
+  /**
+   * Removes the file at `path`, never through a link: a link goes itself, and a read-only file goes
+   * too. On Windows it is unlinked, which says `EBUSY` for a file another program holds open and
+   * lets no one delete, and `EPERM` for a refusal; `rm` says `EPERM` for both. A file held open
+   * that way stays, and one already gone is no failure. Anything else throws.
+   */
+  const remove = (path: string): void => {
+    if (platform !== "win32") return rmSync(path, { force: true });
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code !== "ENOENT" && code !== "EBUSY") throw error;
+    }
   };
   const held = new Map<string, number>();
   const path = (hash: string): string => {
@@ -197,6 +233,7 @@ export function createFileStore(
       } catch {
         return; // Nothing was ever stored.
       }
+      let told = false;
       for (const name of names) {
         const stray = name.endsWith(".tmp") && held.size === 0;
         if (stray || (STORED.test(name) && !held.has(name) && !used(name))) {
@@ -205,7 +242,20 @@ export function createFileStore(
           } catch {
             return;
           }
-          rmSync(join(folder, name), { force: true });
+          try {
+            remove(join(folder, name));
+          } catch {
+            // Said without the file's name or the system's words; the next sweep tries it again.
+            if (log === undefined) throw new Error(FILE_NOT_REMOVED_LINE);
+            if (!told) {
+              told = true;
+              try {
+                log(FILE_NOT_REMOVED_LINE);
+              } catch {
+                // A log that fails stops nothing: the sweep goes on with the rest.
+              }
+            }
+          }
         }
       }
     },

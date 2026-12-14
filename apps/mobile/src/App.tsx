@@ -1,4 +1,4 @@
-// The app: the connection screens until the gateway's bots have loaded, then
+// The app: the connection screens until the engine's bots have loaded, then
 // Home, a bot's task list and a task's chat or a new one, with Settings as a
 // sheet, and Search pushed over Home from its top right. The shell stays up
 // through every reconnect once it has something to show. One screen shows at a
@@ -23,11 +23,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Keyboard,
   LayoutAnimation,
-  Settings as LaunchSettings,
   StatusBar,
   StyleSheet,
   useColorScheme,
@@ -44,12 +42,9 @@ import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
 import {
-  Address,
   EngineConnection,
-  Pairing,
   Protocol,
   SessionEnded,
-  Setup,
   SetupCodeEntry,
   Welcome,
 } from "./screens/Connect.tsx";
@@ -60,10 +55,8 @@ import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
-import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gateways.tsx";
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
-import { Button } from "./components/ui.tsx";
 import { keepSheetMotion, useReduceMotion } from "./components/motion.ts";
 import { ThreadLinksContext } from "./thread-links.ts";
 import { Settings } from "./screens/Settings.tsx";
@@ -75,7 +68,6 @@ import {
   backFrom,
   backFromTaskList,
   chatUnderTaskList,
-  connectView,
   conversationRoute,
   engineConnectView,
   created,
@@ -106,8 +98,8 @@ import {
   type Route,
   type WorkList,
 } from "./navigation.ts";
-import { chatPane, panes } from "./presentation/panes.ts";
-import { MACHINE_WORDS, phoneMachine } from "./presentation/gateway-state.ts";
+import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
+import { phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
@@ -131,14 +123,8 @@ import {
   useRuntime,
   type Runtime,
 } from "./runtime.ts";
+import type { SetupCodeSource } from "./engine-join.ts";
 import {
-  SETUP_CODE_PROOF_ARG,
-  setupWindowInsets,
-  type SetupCodeProblem,
-  type SetupCodeSource,
-} from "./setup-code.ts";
-import {
-  S,
   ThemeContext,
   themeFor,
   useBubbleChoice,
@@ -168,7 +154,6 @@ function Screens({
   const taskSync = useTaskSync(state);
   const {
     client,
-    gateways,
     reads,
     send,
     setupCodes,
@@ -176,16 +161,12 @@ function Screens({
     engine,
     work: workClient,
     engineSession,
-    devGateway,
     drafts,
     redactExcerpt,
     arrangements,
     taps,
   } = useRuntime();
-  const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
-  const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
-  const [connectGateways, setConnectGateways] = useState(false);
   const now = useMinuteClock();
   const theme = useTheme();
   const shape = useWindowShape();
@@ -227,15 +208,7 @@ function Screens({
     [workClient],
   );
   const [readProfile] = useState(createProfileReader);
-  const [addressOpen, setAddressOpen] = useState(false);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
-  // The Simulator takes this picture without putting a gateway address on the screen.
-  const [codeProblem, setCodeProblem] = useState<SetupCodeProblem | null>(() =>
-    devGateway && LaunchSettings.get(SETUP_CODE_PROOF_ARG) === "unfinished" ? "unfinished" : null,
-  );
-  const [codeTarget, setCodeTarget] = useState<number | null>(
-    codeProblem ? state.connection.target : null,
-  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -324,8 +297,6 @@ function Screens({
   const leaveCode = useCallback(() => {
     setMismatch(null);
     setCodeSource(null);
-    setCodeTarget(null);
-    setCodeProblem(null);
   }, []);
   const selectTask = useCallback(
     (target: SearchTarget | { botId: string; key: string }, list?: Route) => {
@@ -397,124 +368,17 @@ function Screens({
     if (AppState.currentState === "background") endCode();
     return () => subscription.remove();
   }, [codeSource, endCode]);
-  const another = () => {
-    leaveCode();
-    setAddressOpen(true);
-    setSettingsOpen(false);
-    setNewBotOpen(false);
-    setRoute(HOME);
-    navigateLeft("home");
-    setKeptBot(null);
-    setSearching(false);
-    setPaneSearching(false);
-    setListHidden(false);
-    setUnder(null);
-  };
-
-  const addGateway = () => {
-    another();
-    setAddressOpen(false);
-    setConnectGateways(false);
-    setAdding(true);
-  };
   const { connection } = state;
-  if (!sample && (gatewayStatus.loading || gatewayStatus.problem === "load"))
-    return (
-      <View
-        style={{
-          flex: 1,
-          justifyContent: "center",
-          backgroundColor: theme.c.bg,
-          padding: S["space-4"],
-        }}
-      >
-        {gatewayStatus.busy ? (
-          <ActivityIndicator
-            color={theme.c.text}
-            accessibilityLabel={engine ? MACHINE_WORDS.loading : "Loading saved gateways"}
-          />
-        ) : (
-          <GatewayFeedback />
-        )}
-      </View>
-    );
-  if (connectGateways)
-    return (
-      <SwipeBack page="connect-gateways" onBack={() => setConnectGateways(false)}>
-        <GatewaysPage
-          connection={connection}
-          onBack={() => setConnectGateways(false)}
-          onSwitch={() => {
-            setConnectGateways(false);
-            setMismatch(null);
-            setAddressOpen(false);
-          }}
-          onAdd={addGateway}
-        />
-      </SwipeBack>
-    );
 
   // An ended engine session leaves the shell: nothing it holds can be reached again.
   const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
   if (adding || ended || !inShell(state, kept)) {
-    const codeAttempt = codeTarget !== null;
-    const codeConnecting = codeAttempt && codeTarget !== connection.target;
+    // Back from connecting another machine: to the one in use.
     const leaveAdd = () => {
       leaveCode();
       setAdding(false);
-      setAddressOpen(false);
-      // On the engine there is no list of gateways: back to the machine in use.
-      if (!engine) setConnectGateways(true);
     };
-    const submitted = () => {
-      leaveCode();
-      setAdding(false);
-      setAddressOpen(false);
-      setConnectGateways(false);
-    };
-    const openAddress = () => {
-      leaveCode();
-      setAddressOpen(true);
-    };
-    const closeAddress = adding ? leaveAdd : () => setAddressOpen(false);
-    const retryCode = codeAttempt
-      ? () => {
-          setMismatch(null);
-          setCodeTarget(null);
-          setCodeProblem(null);
-        }
-      : undefined;
-    const cancelCode = codeAttempt ? leaveCode : undefined;
-    const openGateways = () => {
-      const show = () => {
-        leaveCode();
-        setConnectGateways(true);
-      };
-      if (codeAttempt) void setupCodes?.cancel().then(show, () => {});
-      else show();
-    };
-    const gatewayLink = !adding && (
-      <>
-        {!codeAttempt && <GatewayFeedback removal />}
-        {entries.length > 0 && (
-          <Button label="Gateways" large onPress={openGateways} testID="connect-gateways" />
-        )}
-      </>
-    );
-    const showSetup = () => (
-      <Setup
-        connection={connection}
-        discovery={state.discovery}
-        onAnother={another}
-        onNewCode={retryCode}
-        onCodeBack={cancelCode}
-        {...(codeProblem && { codeProblem })}
-        onSavedGateway={leaveAdd}
-        gatewayLink={gatewayLink}
-      />
-    );
     const connectScreen = () => {
-      if (codeAttempt && codeProblem) return showSetup();
       // An ended session never reconnects by itself: a new code, or forgetting the computer.
       if (ended && !codeSource)
         return (
@@ -533,14 +397,7 @@ function Screens({
             }
           : undefined;
         if (engineView === "versions")
-          return (
-            <Protocol
-              connection={connection}
-              error={kept!}
-              machine={machine}
-              onAnother={onAnother}
-            />
-          );
+          return <Protocol connection={connection} machine={machine} onAnother={onAnother} />;
         return (
           <EngineConnection
             name={machine}
@@ -550,76 +407,14 @@ function Screens({
           />
         );
       }
-      // Add gateway leaves the old connection in place until the person submits a new choice.
-      const view =
-        adding && !codeConnecting
-          ? addressOpen
-            ? "address"
-            : "welcome"
-          : connectView(state, kept, addressOpen);
-      switch (view) {
-        case "protocol":
-          return (
-            <Protocol
-              connection={connection}
-              error={kept!}
-              onAnother={another}
-              onNewCode={retryCode}
-              onCodeBack={cancelCode}
-              gatewayLink={gatewayLink}
-            />
-          );
-        case "pairing":
-          return (
-            <Pairing
-              connection={connection}
-              onAnother={another}
-              onCodeBack={cancelCode}
-              gatewayLink={gatewayLink}
-            />
-          );
-        case "setup":
-          return showSetup();
-        case "address":
-          if (codeConnecting || (codeAttempt && connection.error)) return showSetup();
-          if (addressOpen || !codeSource)
-            return (
-              <Address
-                connection={connection}
-                adding={adding}
-                onBack={closeAddress}
-                onSubmitted={submitted}
-                gatewayLink={gatewayLink}
-              />
-            );
-          break;
-        case "welcome":
-          if (codeConnecting) return showSetup();
-          break;
-      }
+      // A code joins another machine, which replaces this one once it lets the phone in.
       if (codeSource)
-        return (
-          <SetupCodeEntry
-            source={codeSource}
-            onBack={leaveCode}
-            onConnect={() => setCodeTarget(connection.target)}
-            onPaired={submitted}
-            onFailure={setCodeProblem}
-            onSwipeCancel={endCode}
-          />
-        );
+        return <SetupCodeEntry source={codeSource} onBack={leaveCode} onSwipeCancel={endCode} />;
       return (
         <Welcome
-          connection={connection}
-          onConnect={openAddress}
           onCode={setCodeSource}
           onBack={adding ? leaveAdd : undefined}
-          onSample={
-            !adding && !gatewayStatus.busy && entries.length === 0 && !connection.gatewayUrl
-              ? openSample
-              : undefined
-          }
-          gatewayLink={gatewayLink}
+          onSample={!adding && !engine ? openSample : undefined}
         />
       );
     };
@@ -627,11 +422,7 @@ function Screens({
     const screen = connectScreen();
     const content =
       adding && !codeSource ? (
-        <SwipeBack page={addressOpen ? "add-address" : "add-gateway"} onBack={leaveAdd}>
-          {screen}
-        </SwipeBack>
-      ) : codeProblem || codeConnecting ? (
-        <SwipeBack page="setup-code-attempt" onBack={endCode}>
+        <SwipeBack page="add-gateway" onBack={leaveAdd}>
           {screen}
         </SwipeBack>
       ) : (
@@ -644,8 +435,6 @@ function Screens({
     );
   }
   if (codeSource) setCodeSource(null);
-  if (codeTarget !== null) setCodeTarget(null);
-  if (codeProblem) setCodeProblem(null);
 
   if (left.some((page) => leftPageGone(page, state, visiting ?? null))) navigateLeft("home");
   const keep = settled(route, state);
@@ -1394,7 +1183,9 @@ function Screens({
                     : {}),
                 }}
                 covered={!routinesVisible}
-                onRoutine={(id) => setRoute({ ...routinePlace, id })}
+                onRoutine={(id, botId) =>
+                  setRoute({ ...routinePlace, id, ...(botId ? { botId } : {}) })
+                }
                 onTask={(task) =>
                   setRoute({
                     name: "task",
@@ -1451,8 +1242,6 @@ function Screens({
           layout={layout}
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
-          onForget={another}
-          onAddGateway={addGateway}
           onOpenBot={openBot}
         />
       )}
@@ -1473,7 +1262,7 @@ export function App() {
   }, [runtime]);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
-    if (runtime.gateways.status().busy || runtime.gateways.store.entries().length > 0) return;
+    if (runtime.engine) return;
     Keyboard.dismiss();
     setSample(sampleRuntime(runtime, () => setSample(null)));
   };

@@ -663,7 +663,7 @@ test("F-528 F-529 F-530: by default a turn shows no card: the status line names 
   await expect(run.locator("details.card.action")).toBeHidden();
   await run.locator(":scope > summary").click();
   await expect(run.locator("details.card.action > summary")).toHaveAccessibleName(
-    "Ran a command, call made",
+    /^Ran a command, (done|\S+ seconds)$/,
   );
 });
 
@@ -682,7 +682,7 @@ test("F-488 F-090: a turn of 42 actions shows all 42, live and after the page re
     // Every action, none dropped at a bound: one fold of all 42 commands.
     await expect(run.locator("details.card.action > summary")).toHaveCount(1);
     await expect(run.locator("details.card.action > summary")).toHaveAccessibleName(
-      "Commands · 42 calls, 42 calls made",
+      "Commands · 42 calls, done",
     );
     await expect(run.locator("details.card.action[data-fold]")).toHaveAttribute("data-fold", "42");
   };
@@ -1369,7 +1369,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(said(page, SAID.readTask)).toBeVisible();
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Call to clawtrate: read task, call made/,
+    /^Call to clawtrate: read task, (done|\S+ seconds)/,
   );
   expect(
     await recorded(key, (state) =>

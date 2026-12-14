@@ -387,9 +387,12 @@ describe("holding a bot on Home", () => {
     expect(sheet.options.options).toEqual([
       "New task",
       "Profile",
+      "Move to…",
+      "Move down",
       "Copy link",
       "Duplicate…",
       "Share…",
+      "Hide from sidebar",
       "Cancel",
     ]);
     expect(one(drawn, "bot-otto").props.accessibilityActions).toContainEqual({

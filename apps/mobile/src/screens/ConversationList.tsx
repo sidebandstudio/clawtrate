@@ -24,7 +24,7 @@ import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
-import { ChevronIcon, PlusIcon, SearchIcon } from "../components/icons.tsx";
+import { ChevronIcon, PinIcon, PlusIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow, TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
@@ -95,6 +95,12 @@ const ConversationCell = memo(function ConversationCell({
       {title}
     </Name>
   );
+  const pin =
+    item.nested && item.pinned ? (
+      <View testID={`pane-task-pin-${redact(item.key)}`} collapsable={false}>
+        <PinIcon size={14} color={c["text-faint"]} />
+      </View>
+    ) : null;
   const time = item.time ? (
     <Txt
       size={S["text-xs"]}
@@ -153,11 +159,18 @@ const ConversationCell = memo(function ConversationCell({
       <View style={{ flex: 1, gap: 2 }}>
         {stack ? (
           <View style={{ gap: S["space-1"] }}>
-            {name}
+            {pin ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+                {pin}
+                <View style={{ flex: 1 }}>{name}</View>
+              </View>
+            ) : (
+              name
+            )}
             {time}
           </View>
         ) : item.nested ? (
-          <TaskTitleRow name={name} time={time} gap={S["space-1"]} />
+          <TaskTitleRow name={name} pin={pin} time={time} gap={S["space-1"]} />
         ) : (
           <PriorityRow name={name} nameKey={title} time={time} gap={S["space-1"]} alignTimeRight />
         )}

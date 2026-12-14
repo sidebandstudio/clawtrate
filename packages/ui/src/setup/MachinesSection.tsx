@@ -143,7 +143,12 @@ function State({ tone, children }: { tone?: "ok" | "danger"; children: ReactNode
  */
 function listState(machine: Machine, waiting: string | null) {
   if (machine.state === "connected") return <State tone="ok">{W.connectedWord}</State>;
-  if (machine.state === "trying") return <State>{waiting ?? OTHER_WORDS.trying}</State>;
+  if (machine.state === "trying")
+    return waiting === W.notConnected ? (
+      <State tone="danger">{W.notConnected}</State>
+    ) : (
+      <State>{waiting ?? OTHER_WORDS.trying}</State>
+    );
   if (machine.state === "ended") return <State tone="danger">{W.notConnected}</State>;
   return null;
 }
@@ -503,7 +508,12 @@ export function MachinePage({
     ) : machine.state === "trying" && other ? (
       <WaitCard connection={connection} />
     ) : machine.state === "ended" ? (
-      <EndedCard other={card} ssh={machine.kind === "ssh"} again={machine.current} />
+      <EndedCard
+        other={card}
+        ssh={machine.kind === "ssh"}
+        again={machine.current}
+        connection={connection}
+      />
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
         <div className="settings-card-row">
@@ -762,6 +772,7 @@ export function useEngineMachines({
   toNav,
   onClose,
   announce = null,
+  initialMachine = null,
 }: {
   active: boolean;
   connection: ConnectionState;
@@ -770,9 +781,13 @@ export function useEngineMachines({
   onClose: () => void;
   /** Settings' announcer: what a press on a machine's page did, said once it is known. */
   announce?: ((text: string) => void) | null;
+  /** Open directly on this machine's page when present in the list. */
+  initialMachine?: Machine["kind"] | null;
 }): SectionView {
   const bridge = useBridge();
-  const [at, setAt] = useState<At>({ page: "list" });
+  const [at, setAt] = useState<At>(() =>
+    initialMachine ? { page: "machine", kind: initialMachine } : { page: "list" },
+  );
   const [removed, setRemoved] = useState<Removed | null>(null);
   // Said once: gone when Machines is left, so it isn't there when Machines is opened again.
   const [wasActive, setWasActive] = useState(active);

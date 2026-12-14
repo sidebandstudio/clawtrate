@@ -14,7 +14,6 @@ import {
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
-  newTaskMade,
   quotedMessage,
   refusedLinkState,
   refusedTaskId,
@@ -58,6 +57,7 @@ import {
   questionPending,
   sendName,
   shelfMessages,
+  unconfirmedNewTask,
   type ComposerView,
   type SendMode,
 } from "./live.ts";
@@ -179,6 +179,8 @@ function writeDraftTasks(key: string, keys: string[]): void {
   }
 }
 
+export type AddDraft = (words: string, keys: readonly string[]) => void;
+
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
@@ -193,21 +195,8 @@ export type Notice = {
   wrap?: true;
 };
 
-/**
- * What a Start as new task whose answer never came says, once, in the conversation it was sent
- * from, with no Try again: the message may be in a task already. Whether its task was made comes
- * from the error's own field (`newTaskMade`), never from its words.
- */
-export function unconfirmedNewTask(error: unknown, bot: string): Omit<Notice, "id"> {
-  // Where to check is the point of it: it is said in full, never cut.
-  return {
-    title: "Couldn't confirm your message was sent.",
-    reason: newTaskMade(error)
-      ? "Check the new task before sending again."
-      : `Check ${bot}'s tasks before sending again.`,
-    wrap: true,
-  };
-}
+// A pure module's, so the phone says it in the same words (`live.ts`).
+export { unconfirmedNewTask };
 
 /**
  * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway
@@ -320,6 +309,7 @@ export function Composer({
   onAnnounce,
   focusRef,
   requestFile,
+  addDraft,
   limits,
   holding = null,
 }: {
@@ -340,6 +330,8 @@ export function Composer({
   onAnnounce: (text: string) => void;
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   requestFile?: React.RefObject<RequestFile | null>;
+  /** Adds words and linked tasks to the draft, after what it holds: nothing is sent. */
+  addDraft?: React.RefObject<AddDraft | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -488,6 +480,17 @@ export function Composer({
         return keys;
       }),
     [draftKey],
+  );
+  useImperativeHandle(
+    addDraft,
+    () => (words, keys) => {
+      const next = text && words ? `${text}\n\n${words}` : text || words;
+      caretAt.current = next.length;
+      setText(next);
+      setTaskKeys((current) => [...new Set([...current, ...keys])]);
+      focusRef.current?.focus();
+    },
+    [text, setText, setTaskKeys, focusRef],
   );
   const threadLinks = useContext(ThreadLinksContext);
   const gatewayNow = threadLinks?.gatewayId ?? null;

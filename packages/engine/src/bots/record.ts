@@ -47,6 +47,8 @@ import {
 } from "./bot.ts";
 import {
   BOT_CONTENT_TOO_LARGE,
+  BOT_LABEL_CHANGED,
+  BOT_NAME_CHANGED,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -99,6 +101,13 @@ export interface BotRow {
   commandsRev: number;
   /** Goes up each time its picture changes. */
   pictureRev: number;
+  /** The machine bots work on that it works on, by its session's id; null for this engine's own. */
+  worksOn: string | null;
+  /**
+   * Whether the person chose what it runs on here: false only for one that came here from a machine
+   * with none chosen here before, which starts no work until one is.
+   */
+  subscriptionChosen: boolean;
 }
 
 export interface BotView {
@@ -140,12 +149,14 @@ const toBot = (row: Row): BotRow => ({
   renameId: row.rename_id == null ? null : String(row.rename_id),
   commandsRev: Number(row.commands_rev ?? 0),
   pictureRev: Number(row.picture_rev ?? 0),
+  worksOn: row.works_on == null ? null : String(row.works_on),
+  subscriptionChosen: row.subscription_chosen !== 0,
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
 const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions,
   closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
-  previous_name, rename_id, commands_rev, picture_rev`;
+  previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
 /** Every bot, oldest first. */
 export function listBotRows(db: DatabaseSync): BotRow[] {
@@ -744,9 +755,18 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Its own name in another case is its own.
       const other = namedOther(state, name, botIdOf(command));
       if (other !== undefined) return { refused: nameTaken(other) };
-      return requestWrite(state.bot(botIdOf(command)), ["ready"], (row) => ({
+      const row = state.bot(botIdOf(command));
+      // `was`, the name the field opened on: a rename never overwrites a newer one. Without it
+      // (a bot's own rename, a client before it) whatever the name is now is replaced.
+      // shortcut: compared with the name written, not one a rename still writing will write; a
+      // pending name would need its own column if two renames a few milliseconds apart matter.
+      const { was } = command.payload;
+      if (row !== undefined && was !== undefined && was !== row.name) {
+        return { refused: BOT_NAME_CHANGED };
+      }
+      return requestWrite(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: { botId: row.id, name, rename, requestId: command.id },
+        payload: { botId: id, name, rename, requestId: command.id },
       }));
     }),
 
@@ -785,6 +805,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const closedTo = closing ? checkClosedTo(payload.closedTo, botIdOf(command)) : null;
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
+      // `labelWas`, the label the field opened on (null for none): only the label is held to it.
+      if ("labelWas" in payload && payload.labelWas !== row.label) {
+        return { refused: BOT_LABEL_CHANGED };
+      }
       // A newer build's bot on an agent this one doesn't offer: its row is never changed here, a
       // move between subscriptions included.
       if (!isOffered(row.agent)) return { refused: NOT_OFFERED_LINE };
@@ -819,7 +843,18 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
         if (subscription !== undefined)
           events.push(...cancelRetriesForMove(state, row.id, subscription));
-        events.push({ kind: "bot.set", payload: { botId: row.id, set } });
+        // Only a subscription the person named is chosen. A new agent's default, on a bot working
+        // on another machine, is what it would come back to with nothing chosen.
+        const chosen =
+          "subscription" in payload
+            ? true
+            : subscription !== undefined && row.worksOn !== null
+              ? false
+              : undefined;
+        events.push({
+          kind: "bot.set",
+          payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
+        });
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
       return { ...decided, events };
@@ -929,6 +964,23 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     }
     return { events, effects };
   },
+
+  /**
+   * The engine's own, once a machine bots work on has ended, however it ended: each bot that
+   * worked there works here from its next task. Nothing chooses a subscription for it: one chosen
+   * here before is kept only while `signedIn` names it. A turn waiting for that machine stays bound
+   * to it.
+   */
+  "machine.gone"(state, command) {
+    const { machineId, signedIn } = command.payload;
+    const signed = Array.isArray(signedIn) ? signedIn : [];
+    const back = state.bots().filter((bot) => bot.worksOn === machineId);
+    if (back.length === 0) return { events: [], effects: [] };
+    const botIds = back.map((bot) => bot.id);
+    const unchosen = back.filter((bot) => !signed.includes(bot.subscription)).map((bot) => bot.id);
+    const payload = { machineId, botIds, unchosen };
+    return { events: [{ kind: "machine.gone", payload }], effects: [] };
+  },
 };
 
 /** A new row, open to everyone whatever its `bot.json` says: only `bot.closed` closes one. */
@@ -1029,18 +1081,30 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
   },
   "bot.subscribed"(db, event) {
-    db.prepare("UPDATE bots SET subscription = ? WHERE id = ?").run(
+    db.prepare("UPDATE bots SET subscription = ?, subscription_chosen = 1 WHERE id = ?").run(
       String(event.payload.subscription),
       String(event.payload.botId),
     );
     forgetCommandsOf(db, String(event.payload.botId));
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
+  "machine.gone"(db, event) {
+    db.prepare("UPDATE bots SET works_on = NULL WHERE works_on = ?").run(
+      String(event.payload.machineId),
+    );
+    db.prepare(
+      "UPDATE bots SET subscription_chosen = 0 WHERE id IN (SELECT value FROM json_each(?))",
+    ).run(JSON.stringify(event.payload.unchosen ?? []));
+  },
   /** A person's `bot.update`: the settings it names, in its own commit. */
   "bot.set"(db, event) {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
     setColumns(db, id, set);
+    const { chosen } = event.payload;
+    if (typeof chosen === "boolean") {
+      db.prepare("UPDATE bots SET subscription_chosen = ? WHERE id = ?").run(Number(chosen), id);
+    }
     keepSubscription(db, id);
     if ("model" in set) keepChoice(db, id);
     forgetCommandsOf(db, id);

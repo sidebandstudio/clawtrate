@@ -3,6 +3,9 @@ import {
   canRemoveFolder,
   JOB_CHANGED,
   EDIT_PERSONALITY,
+  LabelChangedError,
+  labelChangedElsewhere,
+  renamedElsewhere,
   jobDigest,
   MAX_INSTRUCTION_EDIT_BYTES,
   PICTURE_REFUSED,
@@ -337,3 +340,130 @@ describe("deleting a bot whose task is running", () => {
 /** A one-pixel PNG. */
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+describe("F-026, F-038, F-039: a name or label changed elsewhere, on the engine", () => {
+  /** Two windows on one engine, both showing the bot `Ada`. */
+  async function two() {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const them = await peer(address);
+    const botId = await bot(me, "Ada");
+    await until(them.client, (state) => state.bots.some((each) => each.id === botId));
+    return { me, them, botId };
+  }
+  const sent = (who: Peer, kind: string) =>
+    who.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === kind);
+  const nameOf = (who: Peer, botId: string) => who.client.bot(botId)?.name;
+  const labelOf = (who: Peer, botId: string) => who.client.bot(botId)?.label;
+  /** Holds every shell sent to `who`: its view stays as it was until `release`. */
+  const stale = (who: Peer) => {
+    who.hold.when = (frame) => frame.t === "shell" || frame.t === "result";
+    return () => {
+      who.hold.when = null;
+      for (const held of who.hold.frames.splice(0)) held.deliver();
+    };
+  };
+  /** Lets `who`'s held frames through once a command's answer is among them. */
+  const releaseOnAnswer = (who: Peer, release: () => void) => {
+    who.hold.onHeld = () => {
+      if (who.hold.frames.some(({ frame }) => frame.t === "result")) release();
+    };
+  };
+
+  it("refuses a rename sent from a view that missed another window's, and keeps that one", async () => {
+    const { me, them, botId } = await two();
+    const release = stale(them);
+    await me.apply({ type: "renameBot", botId, name: "Bea", seen: "Ada", stamp: stamp(me.client) });
+    await until(me.client, () => nameOf(me, botId) === "Bea");
+    expect(nameOf(them, botId)).toBe("Ada");
+
+    // Still showing Ada, the other window's rename goes held to it: the engine refuses it, and
+    // the field is told the name it was renamed to, which the shell before the answer carried.
+    releaseOnAnswer(them, release);
+    const rename = { type: "renameBot", botId, name: "Cleo", stamp: stamp(them.client) } as const;
+    await expect(them.apply({ ...rename, seen: "Ada" })).rejects.toThrow(
+      renamedElsewhere("Ada", "Bea"),
+    );
+    expect(sent(them, "bot.rename")).toMatchObject([{ payload: { name: "Cleo", was: "Ada" } }]);
+    expect(nameOf(them, botId)).toBe("Bea");
+    // Sent again from the same field it is refused before it goes.
+    await expect(them.apply({ ...rename, seen: "Ada" })).rejects.toThrow(
+      renamedElsewhere("Ada", "Bea"),
+    );
+    expect(sent(them, "bot.rename")).toHaveLength(1);
+
+    // The second Enter holds it to the name just shown, and replaces it.
+    await them.apply({ ...rename, seen: "Bea" });
+    await until(me.client, () => nameOf(me, botId) === "Cleo");
+    // A change after that is caught again.
+    await me.apply({
+      type: "renameBot",
+      botId,
+      name: "Dot",
+      seen: "Cleo",
+      stamp: stamp(me.client),
+    });
+    await until(them.client, () => nameOf(them, botId) === "Dot");
+    await expect(them.apply({ ...rename, name: "Eve", seen: "Bea" })).rejects.toThrow(
+      renamedElsewhere("Bea", "Dot"),
+    );
+    expect(nameOf(me, botId)).toBe("Dot");
+  });
+
+  it("refuses a label added, changed or taken away elsewhere since its field opened", async () => {
+    const { me, them, botId } = await two();
+    const label = (who: Peer, to: string, seen: string | null) =>
+      who.apply({ type: "setBotLabel", botId, label: to, seen, stamp: stamp(who.client) });
+    for (const [before, after] of [
+      [null, "Weekly"],
+      ["Weekly", "Daily"],
+      ["Daily", ""],
+    ] as const) {
+      const release = stale(them);
+      await label(me, after, before);
+      await until(me.client, () => labelOf(me, botId) === (after || null));
+      releaseOnAnswer(them, release);
+      const refused = label(them, "Mine", before);
+      await expect(refused).rejects.toBeInstanceOf(LabelChangedError);
+      await expect(refused).rejects.toThrow(labelChangedElsewhere(after || null));
+      expect(labelOf(me, botId)).toBe(after || null);
+    }
+    expect(sent(them, "bot.update").map((frame) => frame.payload)).toEqual([
+      { botId, label: "Mine", labelWas: null },
+      { botId, label: "Mine", labelWas: "Weekly" },
+      { botId, label: "Mine", labelWas: "Daily" },
+    ]);
+    // Held to the label just shown, it is taken.
+    await label(them, "Mine", null);
+    await until(me.client, () => labelOf(me, botId) === "Mine");
+  });
+
+  it("holds each field to its own: a label changed elsewhere doesn't stop a rename", async () => {
+    const { me, them, botId } = await two();
+    await me.apply({
+      type: "setBotLabel",
+      botId,
+      label: "Weekly",
+      seen: null,
+      stamp: stamp(me.client),
+    });
+    await until(them.client, () => labelOf(them, botId) === "Weekly");
+    await them.apply({
+      type: "renameBot",
+      botId,
+      name: "Bea",
+      seen: "Ada",
+      stamp: stamp(them.client),
+    });
+    await until(me.client, () => nameOf(me, botId) === "Bea");
+    await them.apply({
+      type: "setBotLabel",
+      botId,
+      label: "Daily",
+      seen: "Weekly",
+      stamp: stamp(them.client),
+    });
+    await until(me.client, () => labelOf(me, botId) === "Daily");
+    expect(nameOf(me, botId)).toBe("Bea");
+  });
+});

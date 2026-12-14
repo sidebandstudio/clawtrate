@@ -54,6 +54,19 @@ describe("the consent line on the address form", () => {
     );
   });
 
+  it("F-522: What this means sends no one to a Settings page the gateway lacks, and keeps how a pairing ends", () => {
+    // Settings › Computer, with the gateway's paired devices, is gone (#2734); Machines and
+    // Providers are the engine's.
+    for (const point of WHAT_IT_MEANS)
+      expect(point).not.toMatch(/Settings|Computer,|Paired devices|Machines|Providers/);
+    expect(WHAT_IT_MEANS[1]).toBe(
+      "Disconnecting this device leaves its pairing on the gateway. Removing it from another admin device ends that pairing.",
+    );
+    expect(WHAT_IT_MEANS[2]).toBe(
+      "If this device is lost, remove it from another admin connection.",
+    );
+  });
+
   for (const url of ["ws://127.0.0.1:18789", "wss://127.0.0.1:18789", "ws://gateway.example", ""]) {
     it(`asks nothing of the kind for ${url || "no address yet"}, where Clawtrate asks for read`, () => {
       const html = form({ ...base, fullControl: true }, url);

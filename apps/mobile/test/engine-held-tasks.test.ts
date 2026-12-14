@@ -8,7 +8,9 @@
 // the task as the engine lists it then. The rest of the list's touch and hold is in
 // held-tasks.test.ts. Every name and text is invented.
 
+import { REGENERATE_FAILED } from "@clawtrate/core";
 import type { Task } from "@clawtrate/core";
+import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
 import { createElement } from "react";
@@ -19,6 +21,8 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASK_ACTION_WORDS as W } from "../src/presentation/task-actions.ts";
 import type { Runtime } from "../src/runtime.ts";
+import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import {
   drawOver,
@@ -70,6 +74,7 @@ vi.mock("react-native", async () => {
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     Modal: "Modal",
+    StyleSheet: { absoluteFill: {} },
     Animated: {
       View: "Animated.View",
       Value: class {
@@ -114,7 +119,10 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaListener: "SafeAreaListener",
+  SafeAreaView: "SafeAreaView",
+}));
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => {
     native.copied.push(text);
@@ -164,13 +172,18 @@ async function listed(
     send?: (chat: EngineChat) => Runtime["send"];
     turns?: ScriptStep[][];
     pace?: ReturnType<typeof paced>;
+    /** How the bot's agent names a task (`nameTask`); without it, it has none. */
+    nameTask?: () => Promise<string>;
+    shape?: WindowShape;
   } = {},
 ) {
   const { send } = options;
-  const chat = await engineChat(
-    options.turns ?? [],
-    options.pace ? { agent: { clock: options.pace.clock } } : {},
-  );
+  const chat = await engineChat(options.turns ?? [], {
+    agent: {
+      ...(options.pace ? { clock: options.pace.clock } : {}),
+      ...(options.nameTask ? { nameTask: options.nameTask } : {}),
+    },
+  });
   const runtime = chat.runtime({
     redact: (text: string) => text.replaceAll(CREDENTIAL, REDACTED),
     ...(send ? { send: send(chat) } : {}),
@@ -178,18 +191,26 @@ async function listed(
   const renderer = await drawOver(
     chat,
     (state) =>
-      createElement(BotTasks, {
-        state,
-        bot: state.bots.find((each) => each.id === chat.botId)!,
-        seen: {},
-        now: Date.now(),
-        openKey: null,
-        onOpenBeside: options.onOpenBeside,
-        onBack: () => {},
-        onProfile: () => {},
-        onOpenTask: () => {},
-        onTaskGone: () => {},
-      }),
+      createElement(
+        VerticalBarHost.Provider,
+        {
+          value: options.shape
+            ? { shape: options.shape, BarView: () => null, ScrollHeaderGuide: "ScrollHeaderGuide" }
+            : null,
+        },
+        createElement(BotTasks, {
+          state,
+          bot: state.bots.find((each) => each.id === chat.botId)!,
+          seen: {},
+          now: Date.now(),
+          openKey: null,
+          onOpenBeside: options.onOpenBeside,
+          onBack: () => {},
+          onProfile: () => {},
+          onOpenTask: () => {},
+          onTaskGone: () => {},
+        }),
+      ),
     { runtime },
   );
   const title = () => chat.task().title;
@@ -235,6 +256,30 @@ async function rename(renderer: ReactTestRenderer, key: string, label?: string) 
   if (label === undefined) return;
   await act(async () => one(renderer, "rename-field").props.onChangeText(label));
   await press(one(renderer, "rename-save"));
+}
+/** Touch and hold a row, then choose Regenerate name in its sheet, which offers it after Rename. */
+async function regenerate(renderer: ReactTestRenderer, key: string) {
+  const before = native.sheets.length;
+  await act(async () => {
+    const target = one(renderer, `task-${key}`);
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
+  });
+  expect(native.sheets.length).toBe(before + 1);
+  const { options, choose } = native.sheets.at(-1)!;
+  expect(options.options.slice(0, 2)).toEqual(["Rename", "Regenerate name"]);
+  await act(async () => choose(options.options.indexOf("Regenerate name")));
+}
+/** A person's message in the chat, and the bot's reply to it. */
+async function talk(chat: EngineChat) {
+  await chat.session.apply({
+    type: "sendMessage",
+    key: chat.key,
+    text: "How much space is left on the disk?",
+    mode: "auto",
+    attachmentIds: [],
+  });
+  await settle(() => chat.me.client.state.transcripts[chat.key]?.runs[0]?.state === "completed");
 }
 /** The engine refuses the next rename this phone sends: it names no task it has. */
 function refuseNextRename(chat: EngineChat) {
@@ -322,6 +367,40 @@ describe("Rename on the engine (F-056)", () => {
     await act(() => chat.held.release());
     await settle(() => title() === "Disk report");
     expect(titleOf(renderer, key)).toBe("Disk report");
+  });
+
+  it("F-678: on a folded Duo the field starts below the clock and connection mark, not under them", async () => {
+    const { chat, renderer } = await listed({
+      shape: {
+        width: 466,
+        height: 678,
+        hasHinge: true,
+        sizeClass: "compact",
+        verticalBarEdge: "right",
+        nativeBar: true,
+        safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+        regions: [],
+      },
+    });
+    await rename(renderer, chat.key);
+    const guide = renderer.root.find((node) => String(node.type) === "ScrollHeaderGuide");
+    expect(guide.props.bodyID).toBe("rename-sheet");
+    await act(async () => guide.props.onClearanceChange({ nativeEvent: { height: 72 } }));
+    // The header holds the clock's height, so the field below it starts at the clock's foot.
+    const header = guide.parent!;
+    expect(header.props.style).toEqual({ minHeight: 72 });
+    expect(header.findAll((node) => node.props.testID === "rename-field")).toHaveLength(0);
+    // Cancel and Save share the top row; the title takes its own row under them.
+    const row = one(renderer, "rename-header");
+    expect(textOf(row)).not.toContain(W.renameTitle);
+    for (const id of ["rename-cancel", "rename-save"])
+      expect(row.findAll((node) => node.props.testID === id).length).toBeGreaterThan(0);
+    expect(textOf(header)).toContain(W.renameTitle);
+
+    // On the regular iPhone, the one row keeps the title between Cancel and Save.
+    const phone = await listed();
+    await rename(phone.renderer, phone.chat.key);
+    expect(textOf(one(phone.renderer, "rename-header"))).toContain(W.renameTitle);
   });
 
   it("an empty name says so and sends nothing; the same name, or Cancel, closes it and sends nothing", async () => {
@@ -508,6 +587,77 @@ describe("Archive and Restore on the engine (F-277)", () => {
   });
 });
 
+describe("Regenerate name on the engine (F-648)", () => {
+  const REPLY: ScriptStep[][] = [[{ type: "say", pieces: ["About 40 GB is free."] }]];
+
+  it("F-648: names a task with a typed name again from its messages, with the bot's agent: the engine keeps the new name and the list shows it, with no notice", async () => {
+    const { chat, renderer, title } = await listed({
+      turns: REPLY,
+      nameTask: async () => "Free disk space check",
+    });
+    await talk(chat);
+    expect(title()).toBe("Disk space");
+    await regenerate(renderer, chat.key);
+    await settle(() => title() === "Free disk space check");
+    await settle(() => titleOf(renderer, chat.key) === "Free disk space check");
+    expect(chat.task().key).toBe(chat.key);
+    expect(all(renderer, "task-notice-text")).toEqual([]);
+    expect(chat.commands.filter((command) => command.type === "regenerateTaskName")).toEqual([
+      expect.objectContaining({ key: chat.key, sessionId: chat.key }),
+    ]);
+  });
+
+  it("F-648: while a name is on its way, a second press sends nothing, the sheet greys Regenerate name out and VoiceOver doesn't offer it", async () => {
+    const { chat, renderer, title } = await listed({
+      turns: REPLY,
+      nameTask: async () => "Free disk space check",
+    });
+    await talk(chat);
+    const spoken = () =>
+      (one(renderer, `task-${chat.key}`).props.accessibilityActions as { name: string }[]).map(
+        (action) => action.name,
+      );
+    expect(spoken()).toContain("regenerate");
+    // The engine's answer waits until the check lets it go.
+    chat.held.hold();
+    await regenerate(renderer, chat.key);
+    await settle(() => chat.sent("task.name.again").length === 1);
+    expect(spoken()).not.toContain("regenerate");
+    await act(async () => {
+      const target = one(renderer, `task-${chat.key}`);
+      target.props.onPressIn?.({ nativeEvent: {} });
+      target.props.onLongPress?.({ nativeEvent: {} });
+    });
+    const { options, choose } = native.sheets.at(-1)!;
+    const index = options.options.indexOf("Regenerate name");
+    expect(options.disabledButtonIndices).toEqual([index]);
+    await act(async () => choose(index));
+    expect(chat.sent("task.name.again")).toHaveLength(1);
+    await act(() => chat.held.release());
+    await settle(() => title() === "Free disk space check");
+    await settle(() => spoken().includes("regenerate"));
+    expect(chat.sent("task.name.again")).toHaveLength(1);
+    expect(all(renderer, "task-notice-text")).toEqual([]);
+  });
+
+  it("F-648: a task with no messages yet keeps its name and says why in the app's words", async () => {
+    const { chat, renderer, title } = await listed({ nameTask: async () => "Never used" });
+    await regenerate(renderer, chat.key);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(REGENERATE_FAILED.empty);
+    expect(title()).toBe("Disk space");
+  });
+
+  it("F-648: a bot whose agent can't name a task keeps its name and says why in the app's words", async () => {
+    const { chat, renderer, title } = await listed({ turns: REPLY });
+    await talk(chat);
+    await regenerate(renderer, chat.key);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(REGENERATE_FAILED.noModel);
+    expect(title()).toBe("Disk space");
+  });
+});
+
 /**
  * Presses the last alert's button of these words from inside the store's notice of the change
  * `now` sees in the task: the store has it, and the list hasn't drawn it or run its effects yet.
@@ -589,5 +739,102 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
     await answer("Stop and archive");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+  });
+});
+
+describe("Pin and Unpin on the engine (F-715)", () => {
+  const rowKeys = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          typeof node.props.testID === "string" &&
+          node.props.testID.startsWith("task-") &&
+          !node.props.testID.startsWith("task-title-") &&
+          !node.props.testID.startsWith("task-time-") &&
+          !node.props.testID.startsWith("task-pin-") &&
+          !node.props.testID.startsWith("task-notice"),
+      )
+      .map((node) => (node.props.testID as string).slice("task-".length));
+
+  it("F-715: pinning an older task moves it first with its pin and accessible label, unpinning puts it back, and a pin from another device shows live", async () => {
+    const { chat, renderer } = await listed();
+    const older = chat.key;
+    let newer = "";
+    await act(async () => {
+      newer = (
+        await chat.session.apply({
+          type: "newTask",
+          botId: chat.botId,
+          label: "Water the beds",
+        })
+      ).key;
+    });
+    await settle(() => rowKeys(renderer).length === 2);
+    expect(rowKeys(renderer)).toEqual([newer, older]);
+    expect(all(renderer, `task-pin-${older}`)).toHaveLength(0);
+    expect(one(renderer, `task-${older}`).props.accessibilityLabel).not.toContain(", pinned");
+
+    // Pin from the hold menu: moves first, shows pin icon, announces and reads ", pinned".
+    const pinSheet = await hold(renderer, older);
+    expect(pinSheet.options.options).toContain("Pin");
+    await choose(pinSheet, "Pin");
+    await settle(() => all(renderer, `task-pin-${older}`).length === 1);
+    expect(chat.sent("task.pin")).toEqual([{ taskId: older, pinned: true }]);
+    expect(rowKeys(renderer)).toEqual([older, newer]);
+    expect(one(renderer, `task-${older}`).props.accessibilityLabel).toContain(", pinned");
+    expect(native.announced).toContain("Pinned Disk space.");
+
+    // Unpin from the hold menu: offers Unpin, removes pin icon, restores recency order.
+    const unpinSheet = await hold(renderer, older);
+    expect(unpinSheet.options.options).toContain("Unpin");
+    await choose(unpinSheet, "Unpin");
+    await settle(() => all(renderer, `task-pin-${older}`).length === 0);
+    expect(chat.sent("task.pin")).toEqual([
+      { taskId: older, pinned: true },
+      { taskId: older, pinned: false },
+    ]);
+    expect(rowKeys(renderer)).toEqual([newer, older]);
+    expect(one(renderer, `task-${older}`).props.accessibilityLabel).not.toContain(", pinned");
+    expect(native.announced).toContain("Unpinned Disk space.");
+
+    // Pinned on another device: updates live on the iPhone without sending from this device.
+    const other = await peer(chat.address);
+    await connected(other.client);
+    await act(async () => {
+      await other.apply({
+        type: "pinTask",
+        key: older,
+        pinned: true,
+        stamp: stamp(other.client),
+      });
+    });
+    await settle(() => all(renderer, `task-pin-${older}`).length === 1);
+    expect(rowKeys(renderer)).toEqual([older, newer]);
+    expect(one(renderer, `task-${older}`).props.accessibilityLabel).toContain(", pinned");
+    expect(chat.sent("task.pin")).toHaveLength(2);
+  });
+
+  it("F-715: a refused pin says why scrubbed of credentials, and a lost answer says it couldn't confirm the change", async () => {
+    const refused = await listed({
+      send: (chat) => (command) =>
+        command.type === "pinTask"
+          ? Promise.reject(new Error(`rejected for ${CREDENTIAL}`))
+          : chat.session.apply(command),
+    });
+    await choose(await hold(refused.renderer, refused.chat.key), "Pin");
+    await settle(() => all(refused.renderer, "task-notice-text").length === 1);
+    expect(notice(refused.renderer)).toBe(`Couldn't pin it. rejected for ${REDACTED}`);
+    expect(all(refused.renderer, `task-pin-${refused.chat.key}`)).toHaveLength(0);
+
+    const lost = await listed({
+      send: (chat) => (command) =>
+        command.type === "pinTask"
+          ? Promise.reject(new OutcomeUnknownError())
+          : chat.session.apply(command),
+    });
+    await choose(await hold(lost.renderer, lost.chat.key), "Pin");
+    await settle(() => all(lost.renderer, "task-notice-text").length === 1);
+    expect(notice(lost.renderer)).toMatch(/^Couldn't confirm the change\. Showing what .+ has\.$/);
   });
 });

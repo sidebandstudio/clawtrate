@@ -1,4 +1,4 @@
-// Settings' frame (bots.md section 7): six sections, Accounts first; a row that holds more opens a
+// Settings' frame (bots.md section 7): five sections, Accounts first; a row that holds more opens a
 // page one level down, which slides in and back, while a section change cross-fades; the list's
 // foot shows the app's version. Where each way into Settings lands. Pictures: the list with
 // Accounts open (dark and light), General, the Gateway, its Details, and a page once it is in.
@@ -61,7 +61,6 @@ for (const size of [WIDE, PHONE]) {
 
       for (const [name, open_] of [
         ["usage", ["Usage"]],
-        ["machine", ["Computer", "media-box"]],
         ["gateway", ["Gateway"]],
         ["page", ["Accounts", "Default model"]],
       ] as const) {
@@ -83,16 +82,6 @@ for (const size of [WIDE, PHONE]) {
           );
         });
       }
-      // Computer. It fits a phone's height, so its one picture there is the whole section; one
-      // that grows past it needs a picture of the whole scrolled section too.
-      test("Computer", async ({ page }) => {
-        await openFixture(page, ADMIN, theme);
-        const settings = await open(page);
-        await settings.getByRole("button", { name: "Computer", exact: true }).click();
-        await expect(heading(page)).toHaveText("Computer");
-        await picture(page, `settings-sections-computer-${theme}-${size.name}.png`);
-        if (size.phone) expect(await scrolledPast(page)).toBe(0);
-      });
     });
   }
 }
@@ -215,7 +204,6 @@ test.describe("settings sections, how they move and where they open", () => {
   test("the search palette's rows open their sections", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
     for (const [query, section] of [
-      ["machines", "Computer"],
       ["quiet hours", "General"],
       ["default model", "Accounts"],
     ] as const) {
@@ -242,7 +230,7 @@ test.describe("settings sections, how they move and where they open", () => {
     }) => {
       await openFixture(page, query, "dark");
       const settings = await open(page);
-      for (const section of ["Accounts", "General", "Computer", "Usage", "Gateway"]) {
+      for (const section of ["Accounts", "General", "Usage", "Gateway"]) {
         await settings.getByRole("button", { name: section, exact: true }).click();
         await expect(heading(page)).toHaveText(section);
         await settle(page);
@@ -386,22 +374,9 @@ test.describe("settings sections, how they move and where they open", () => {
   });
 
   // One rule for every page one level down: Back returns focus to the row that opened it.
-  test("Back from a machine, Paired devices and an account returns focus to its row", async ({
-    page,
-  }) => {
+  test("Back from an account returns focus to its row", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
-    await settings.getByRole("button", { name: "Computer", exact: true }).click();
-    const machine = settings.locator('[data-machine="media-box"] button');
-    await machine.click();
-    await expect(heading(page)).toHaveText("media-box");
-    await settings.getByRole("button", { name: "Back to Computer" }).click();
-    await expect(machine).toBeFocused();
-    const devices = settings.getByTestId("paired-devices");
-    await devices.click();
-    await expect(heading(page)).toHaveText("Paired devices");
-    await settings.getByRole("button", { name: "Back to Computer" }).click();
-    await expect(devices).toBeFocused();
     await settings.getByRole("button", { name: "Accounts", exact: true }).click();
     const account = settings.locator("[data-account]").first();
     await account.click();

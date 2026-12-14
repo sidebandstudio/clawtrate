@@ -235,6 +235,10 @@
   animation: loading-lift 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 
+.loading-bots[data-stage="stopped"] .loading-crew > .creature {
+  animation: none;
+}
+
 .loading-crew > .creature:nth-child(1) {
   margin: 0 -5px 12px 0;
 }
