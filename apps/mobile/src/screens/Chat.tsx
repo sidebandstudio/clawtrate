@@ -295,8 +295,8 @@ const EARLIER_AT = 400;
 const TRANSCRIPT_START = "transcript-start";
 const rowKey = (row: ConversationRow) => `${row.kind}:${row.id}`;
 
-// A gateway history index changes on prepend. Keep the native view, including the block
-// within a reply or the place of its files, so iOS can measure that same row after the move.
+// A gateway history index changes on prepend. Keep the block within a reply or the place
+// of its files so we can find the same row after the move.
 function historyKey(row: ConversationRow) {
   const key = rowKey(row);
   switch (row.kind) {
@@ -1357,6 +1357,55 @@ export function Chat({
       const box = boxes.current.get(key);
       return box ? [{ key, ...box }] : [];
     });
+  // A page can push the entire old viewport off screen. Keep the measured row even if
+  // iOS drops its native view, and skip the first stamp which can disappear on prepend.
+  const scrollKey = state.connection.engine ? rowKey : historyKey;
+  const previousPage = useRef({ rows, firstItem, loadingEarlier });
+  const earlierAnchor = useRef<{ key: string; y: number; ready: boolean } | null>(null);
+  const moving = useRef(false);
+  useLayoutEffect(() => {
+    const previous = previousPage.current;
+    previousPage.current = { rows, firstItem, loadingEarlier };
+    if (firstItem === previous.firstItem && loadingEarlier === previous.loadingEarlier) return;
+    if (following.current || obscured || returning.current) {
+      earlierAnchor.current = null;
+      return;
+    }
+    // If the line and the page arrive before the same frame, measure from before both.
+    if (earlierAnchor.current) {
+      earlierAnchor.current = { ...earlierAnchor.current, ready: false };
+      return;
+    }
+    const kept = new Set(rows.map(scrollKey));
+    for (const row of previous.rows) {
+      if (row.kind === "stamp" && row === previous.rows[0]) continue;
+      const box = boxes.current.get(rowKey(row));
+      if (!box || box.y + box.height <= scrollY.current + readingTop) continue;
+      const key = scrollKey(row);
+      if (!kept.has(key)) continue;
+      earlierAnchor.current = { key, y: box.y, ready: false };
+      break;
+    }
+  }, [rows, firstItem, loadingEarlier, obscured, readingTop, scrollKey]);
+  const restoreEarlier = () => {
+    const anchor = earlierAnchor.current;
+    if (!anchor?.ready || moving.current) return;
+    earlierAnchor.current = null;
+    if (following.current || obscured || returning.current) return;
+    const row = previousPage.current.rows.find((row) => scrollKey(row) === anchor.key);
+    const box = row && boxes.current.get(rowKey(row));
+    if (!box) return;
+    const y = Math.max(0, scrollY.current + box.y - anchor.y);
+    if (y === scrollY.current) return;
+    scroller.current?.scrollTo({ y, animated: false });
+    scrollY.current = y;
+  };
+  const stopped = (y: number) => {
+    moving.current = false;
+    scrollY.current = y;
+    // A drag can hand off to momentum before the next frame. A scrollTo would end it.
+    if (earlierAnchor.current?.ready) requestAnimationFrame(restoreEarlier);
+  };
   const returnToPlace = () => {
     // With nothing to go back to, the rows are not read: each row's layout calls this.
     if (returning.current === null || place.current === null) return;
@@ -1393,8 +1442,7 @@ export function Chat({
       order.includes(key) && order.indexOf(key) < order.indexOf(at!);
     if (
       was &&
-      // A row that also moved (such as a leading stamp on prepend) is already anchored by iOS.
-      was.y === y &&
+      !earlierAnchor.current &&
       was.height !== height &&
       returning.current === null &&
       at !== null &&
@@ -1745,7 +1793,7 @@ export function Chat({
           const gap = previous || note !== null || loadingEarlier ? 4 : 0;
           return (
             <View
-              key={state.connection.engine ? rowKey(row) : historyKey(row)}
+              key={scrollKey(row)}
               ref={ringed === rowKey(row) ? setRingRow : undefined}
               style={{ marginTop: gap + (changes ? 12 : 0) }}
               onLayout={(event) => measure(rowKey(row), event)}
@@ -1912,6 +1960,7 @@ export function Chat({
   }
 
   const toEnd = () => {
+    earlierAnchor.current = null;
     resumeAt.current = undefined;
     places?.delete(task.key);
     openedEvent.current = null;
@@ -2077,15 +2126,6 @@ export function Chat({
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
           }}
-          // iOS anchors a direct child at the live scroll offset, even during a fling. Skip
-          // the fixed start and any notices or leading stamp that can disappear on prepend.
-          maintainVisibleContentPosition={{
-            minIndexForVisible:
-              1 +
-              Number(note !== null) +
-              Number(loadingEarlier) +
-              Number(rows[0]?.kind === "stamp"),
-          }}
           scrollEventThrottle={64}
           onScroll={({ nativeEvent }) => {
             if (showingInfo) return;
@@ -2120,10 +2160,16 @@ export function Chat({
             );
             look();
           }}
-          onMomentumScrollEnd={() => {
+          onScrollEndDrag={({ nativeEvent }) => stopped(nativeEvent.contentOffset.y)}
+          onMomentumScrollBegin={() => {
+            moving.current = true;
+          }}
+          onMomentumScrollEnd={({ nativeEvent }) => {
             heading.current = false;
+            stopped(nativeEvent.contentOffset.y);
           }}
           onScrollBeginDrag={() => {
+            moving.current = true;
             // A drag on the way to the end stops the following now, not at the next scroll event.
             if (heading.current) following.current = false;
             heading.current = false;
@@ -2209,9 +2255,15 @@ export function Chat({
             else if (!showingInfo) returnToPlace();
             // The rows moved without a scroll (a message grew): once they have
             // reported, read the place again from where the view is.
-            if (returning.current === null) {
+            if (returning.current !== null) earlierAnchor.current = null;
+            else {
               const opened = openedEvent.current;
+              const anchor = earlierAnchor.current;
               requestAnimationFrame(() => {
+                if (anchor && earlierAnchor.current === anchor) {
+                  anchor.ready = true;
+                  restoreEarlier();
+                }
                 if (opened !== null) showOpenedEvent(opened);
                 place.current = keptPlace(
                   returning.current,
@@ -2229,7 +2281,8 @@ export function Chat({
             const top = following.current
               ? Math.max(0, height - extent.current.view)
               : scrollY.current;
-            if (!showingInfo && top < EARLIER_AT) askEarlier(true);
+            // A prepend still has the old offset until its correction scrolls the view.
+            if (!showingInfo && !earlierAnchor.current && top < EARLIER_AT) askEarlier(true);
           }}
         >
           <View

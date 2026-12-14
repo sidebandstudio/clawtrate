@@ -298,10 +298,12 @@ async function phone(
         await options.earlier;
         client.transcript(KEY, (now) => ({
           ...now,
-          items: [...EARLIER, ...now.items].map((item, i) => ({
-            ...item,
-            id: `${item.messageId}:${i}`,
-          })),
+          items: client.state.connection.engine
+            ? [...EARLIER, ...now.items]
+            : [...EARLIER, ...now.items].map((item, i) => ({
+                ...item,
+                id: `${item.messageId}:${i}`,
+              })),
           hasMore: false,
         }));
         return {};
@@ -611,7 +613,7 @@ describe("#2284: a task with history before its latest page", () => {
     { change: "a new reply", offset: 0, height: 1900, expected: 240 },
     { change: "a new reply with the loading line", offset: 0, height: 1680, expected: 20 },
     { change: "a growing live reply", offset: 300, height: 1860, expected: 540 },
-    { change: "a fling", offset: 170, height: 1780, expected: 410 },
+    { change: "a fling", offset: 300, height: 1780, expected: 410 },
   ])(
     "F-694: keeps the reader's row when reading earlier messages during $change",
     async ({ change, offset, height, expected }) => {
@@ -620,6 +622,13 @@ describe("#2284: a task with history before its latest page", () => {
       try {
         const live = change === "a growing live reply";
         const loading = change === "a new reply with the loading line";
+        const fling = change === "a fling";
+        // The engine keeps message ids. Also exercise a gateway renumbering the live chat.
+        if (!live)
+          client.store.update((now) => ({
+            ...now,
+            connection: { ...now.connection, engine: true },
+          }));
         client.transcript(KEY, (now) => ({
           ...now,
           items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
@@ -627,17 +636,23 @@ describe("#2284: a task with history before its latest page", () => {
         }));
         const drawn = await draw(client);
         const view = one(drawn, "transcript");
+        expect(view.props.maintainVisibleContentPosition).toBeUndefined();
         const append = () =>
           client.transcript(KEY, (now) => ({
             ...now,
             items: [...now.items, botSaid("b2:2", "Bring a coat.")],
           }));
-        // Fabric picks the first visible direct child before the update and measures that same
-        // view afterwards. The stamp takes 60 points and each message 120. Below them the reply
-        // can grow independently. The fling has moved past the last offset sent to JavaScript.
-        const frames = () => {
+        const frames: ((time: number) => void)[] = [];
+        vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) =>
+          frames.push(callback),
+        );
+        const frame = () => {
+          for (const callback of frames.splice(0)) callback(0);
+        };
+        // The first stamp disappears on prepend. Each message takes 120 points.
+        const layout = () => {
           let y = 0;
-          return (view.children as ReactTestInstance[]).map((row) => {
+          for (const row of view.children as ReactTestInstance[]) {
             const height =
               row.props.testID === "transcript-start"
                 ? 8
@@ -646,44 +661,35 @@ describe("#2284: a task with history before its latest page", () => {
                   : row.findAllByProps({ testID: "stamp" }).length
                     ? 60
                     : 120;
-            const top = y;
+            row.props.onLayout?.({ nativeEvent: { layout: { y, height } } });
             y += height;
-            return { row, top, bottom: y };
-          });
-        };
-        const anchor = () =>
-          frames()
-            .slice(view.props.maintainVisibleContentPosition?.minIndexForVisible)
-            .find(({ bottom }) => bottom > offset)!;
-        const layout = (content: number) => {
-          for (const { row, top, bottom } of frames())
-            row.props.onLayout?.({ nativeEvent: { layout: { y: top, height: bottom - top } } });
-          view.props.onContentSizeChange(390, content);
+          }
         };
         await act(async () => {
           view.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
-          layout(1540);
+          layout();
+          view.props.onContentSizeChange(390, 1540);
+          frame();
         });
-        const before = anchor();
         scroll.scrollTo.mockClear();
         scroll.scrollToEnd.mockClear();
         await act(async () => {
           view.props.onScrollBeginDrag();
           view.props.onScroll({
             nativeEvent: {
-              contentOffset: { y: change === "a fling" ? 300 : offset },
+              contentOffset: { y: offset },
               contentSize: { height: 1540 },
               layoutMeasurement: { height: 700 },
             },
           });
+          view.props.onScrollEndDrag({ nativeEvent: { contentOffset: { y: offset } } });
+          if (fling) view.props.onMomentumScrollBegin();
           if (loading) append();
         });
         expect(sent("loadEarlier")).toHaveLength(1);
         expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
         expect(all(drawn, "earlier-note")).toHaveLength(0);
         if (!loading) {
-          // At the very top neither the loading line nor the first stamp survives the prepend.
-          if (offset === 0) expect(anchor().row === before.row).toBe(true);
           await act(async () => {
             if (live)
               client.transcript(KEY, (now) => ({
@@ -698,12 +704,44 @@ describe("#2284: a task with history before its latest page", () => {
           expect(all(drawn, "earlier-loading")).toHaveLength(0);
           expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
         }
-        await act(async () => layout(height));
-        expect(sent("loadEarlier")).toHaveLength(1);
-        expect(scroll.scrollTo).not.toHaveBeenCalled();
+        await act(async () => {
+          if (live) layout();
+          view.props.onContentSizeChange(390, height);
+          if (!live) layout();
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+          frame();
+        });
+        if (fling) {
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+          await act(async () => {
+            view.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 170 } } });
+            frame();
+          });
+        }
+        expect(scroll.scrollTo.mock.calls).toEqual([[{ y: expected, animated: false }]]);
         expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-        const after = frames().find(({ row }) => row === before.row);
-        expect(after && offset + after.top - before.top).toBe(expected);
+        expect(sent("loadEarlier")).toHaveLength(1);
+        if (loading) {
+          // As on the Simulator, scroll back to the very top while the loading line is visible.
+          await act(async () => {
+            view.props.onScroll({
+              nativeEvent: {
+                contentOffset: { y: 0 },
+                contentSize: { height },
+                layoutMeasurement: { height: 700 },
+              },
+            });
+            page.resolve();
+            await page.promise;
+          });
+          await act(async () => {
+            layout();
+            view.props.onContentSizeChange(390, height + 220);
+            frame();
+          });
+          expect(scroll.scrollTo).toHaveBeenCalledTimes(2);
+          expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 220, animated: false });
+        }
       } finally {
         client.stop();
       }
