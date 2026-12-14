@@ -292,6 +292,21 @@ describe("a turn on the machine a bot works on", () => {
     expect(at.atHome).toEqual([]);
   });
 
+  it("F-274 the machine's own subscription's limits and usage mark none of the home's", async () => {
+    const agent = scripted([
+      { type: "limits", limits: { windows: [{ id: "five-hour", usedPercent: 100 }] } },
+      { type: "end", outcome: "failed", failure: { kind: "usage_limit" } },
+    ]);
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.subscriptions).toContainEqual(
+      expect.objectContaining({ id: "codex", limits: null, out: null }),
+    );
+  });
+
   it("F-274 nothing runs on a machine whose own switch is off, whatever the home asks", async () => {
     const agent = scripted([{ type: "say", pieces: ["First"] }], [{ type: "say", pieces: ["Never"] }]);
     const at = await machineAndHome(agent);
