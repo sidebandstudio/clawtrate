@@ -50,6 +50,7 @@ import {
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
+import { carriesLinksOut } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
@@ -210,12 +211,28 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   const { record, botsRoot, at = Date.now() } = options;
   const { bots, notBots } = listBots(botsRoot);
   const present = [...bots.map((bot) => bot.id), ...notBots.map((entry) => entry.folder)];
+  const found = bots.filter((bot) => !heldBack(record, botsRoot, bot.id));
   record.commit({
     id: `bots-check:${randomUUID()}`,
     kind: "bot.check",
-    payload: { found: bots, present },
+    payload: { found, present },
     at,
   });
+}
+
+/**
+ * On Windows, whether a folder the check would adopt stays where it is, as it is, not adopted: one
+ * whose places may carry a link out of it once adopted (`carriesLinksOut`). A folder with no row is
+ * adopted at its own path; one with a removed bot's id is moved to a new id. A link to a skill is a
+ * junction there, which holds its target's whole path, so a folder that moves takes along links to
+ * where it was, and a bot put back there later would have its skills reached through them. It is
+ * still among the folders present, so no new bot takes its id; each start decides it again.
+ */
+function heldBack(record: EngineRecord, botsRoot: string, id: string): boolean {
+  if (process.platform !== "win32") return false;
+  const row = record.view((state) => state.bot(id));
+  if (row !== undefined && row.status !== "removed") return false;
+  return carriesLinksOut(join(botsRoot, id), row !== undefined);
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */

@@ -29,7 +29,7 @@ import {
   readlinkSync,
   symlinkSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { BotError, codeOf, isDeviceName, PLAIN_NAME } from "./files.ts";
 import { makeJunctions, type Lacking, type LinkFrom, type Made, type SeenId } from "./junctions.ts";
 
@@ -541,3 +541,43 @@ export const isSkillPlace = (parts: readonly string[]): boolean =>
     (place) => place.length === parts.length && place.every((part, i) => part === parts[i]),
   );
 
+/**
+ * On Windows, whether a bot folder found at start can carry, once adopted, a link out of itself in
+ * one of its places: a place's folder that is a link, or a link in a place whose target, as written,
+ * is not a path inside the folder where it is adopted. A junction holds its target's whole path, so
+ * none stays inside a folder `moving` to another id: the engine's own then lead to the folder's old
+ * path, where another bot can come to be. A relative link that stays inside it is fine either way.
+ * A place that cannot be read whole counts as one. Only the places are read; no target is opened.
+ */
+export function carriesLinksOut(folder: string, moving: boolean): boolean {
+  const home = resolve(folder);
+  const inside = (path: string) => path.startsWith(`${home}\\`);
+  const staysInside = (link: string): boolean => {
+    const target = readlinkSync(link);
+    // A colon but a drive's: a drive-relative path, a stream, a device.
+    if (target.slice(/^[A-Za-z]:\\/.test(target) ? 2 : 0).includes(":")) return false;
+    if (isAbsolute(target)) return !moving && target === resolve(target) && inside(target);
+    return inside(resolve(dirname(link), target));
+  };
+  try {
+    for (const place of SKILL_PLACES) {
+      let at = home;
+      for (const part of place) {
+        at = join(at, part);
+        const entry = entryAt(at);
+        if (entry?.isSymbolicLink()) return true;
+        if (entry?.isDirectory() !== true) break;
+      }
+      if (entryAt(at)?.isDirectory() !== true) continue;
+      const names = listUpTo(at, PLACE_ENTRIES_MAX + 1);
+      if (names.length > PLACE_ENTRIES_MAX) return true;
+      for (const name of names) {
+        const link = join(at, name);
+        if (entryAt(link)?.isSymbolicLink() === true && !staysInside(link)) return true;
+      }
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
