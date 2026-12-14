@@ -43,7 +43,7 @@ import {
   PICKER_VARIATION,
 } from "../components/CreaturePicker.tsx";
 import { BackIcon, CheckIcon, CloseIcon } from "../components/icons.tsx";
-import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
@@ -378,7 +378,13 @@ function NewBot({
         : foot.note;
   return (
     // Keep the React Native root in the window to receive system appearance changes.
-    <Modal presentationStyle="overFullScreen" visible animationType={sheet} onRequestClose={close}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      presentationStyle="overFullScreen"
+      visible
+      animationType={sheet}
+      onRequestClose={close}
+    >
       <ScreenFrame
         testID="new-bot"
         accessibilityViewIsModal

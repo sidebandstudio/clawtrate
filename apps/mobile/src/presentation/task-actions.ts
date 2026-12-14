@@ -26,7 +26,8 @@ import {
 } from "../../../../packages/ui/src/task-menu.ts";
 
 /** What a listed task's sheet offers here, in the desktop's order. */
-export type HeldTaskAction = "rename" | "regenerate" | "mark" | "copy" | "archive" | "delete";
+export type HeldTaskAction =
+  "beside" | "rename" | "regenerate" | "mark" | "copy" | "archive" | "delete";
 
 /**
  * Copy link is available for a conversation the gateway lists, including on read access.
@@ -49,6 +50,8 @@ export function heldTaskActions(
 /** A choice's words on the sheet. */
 export function heldTaskWords(action: HeldTaskAction, task: Task, unread: boolean): string {
   switch (action) {
+    case "beside":
+      return "Open beside";
     case "rename":
       return TASK_MENU_WORDS.rename;
     case "regenerate":

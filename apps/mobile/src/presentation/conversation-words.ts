@@ -39,9 +39,7 @@ export const CONVERSATION_WORDS = {
   /** At the top while the page before what is shown is read: the desktop's words. */
   loadingEarlier: "Loading earlier messages…",
   jumpToLatest: "Jump to latest",
-  /** The chat pane beside the list, with no task open (iPhone Duo unfolded). */
-  noChat: "No chat open",
-  noChatBody: "Choose a bot or a task and its chat opens here.",
+  noChat: "Pick a task or start one",
 } as const;
 
 /** A task with no messages yet, on a connection that reads. */

@@ -959,6 +959,8 @@ describe("the iOS app", () => {
 
   const isDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const canUnfold = isDuo && Boolean(foldTool);
+  const idleChat = new RegExp(`^${lit(CONVERSATION_WORDS.noChat)}$`);
+  const emptyChat = new RegExp(`^${lit(CONVERSATION_WORDS.emptyTitle)}$`);
   const phonePosture = isDuo ? "folded" : "iphone";
   // Capture the same screen on every display that can show it, then return to the cover.
   const shootPostures = async (name: string) => {
@@ -4679,7 +4681,7 @@ describe("the iOS app", () => {
           see({ id: "bot-marlow" }),
           see({ id: "bot-pip" }),
           see({ id: "bot-otto", text: "Otto, .*Home server maintenance and backups, 10:27.PM" }),
-          notSee(lit("No chat open")),
+          notSee(lit(CONVERSATION_WORDS.noChat)),
           notSee({ id: "new-bot-open" }),
         ]);
         await take("home", true);
@@ -4835,7 +4837,6 @@ describe("the iOS app", () => {
           Math.abs(close!.frame.x + close!.frame.width - card!.frame.x - card!.frame.width),
         ).toBeLessThanOrEqual(2);
       };
-      const idleChat = /^Choose a bot or a task and its chat opens here\.$/;
       const welcome = { id: "welcome" };
       const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
       const [linnet] = await engineBots(engine.url, engine.credential, ["Linnet"]);
@@ -4910,7 +4911,7 @@ describe("the iOS app", () => {
           "home-idle",
           [waitFor({ id: "home" }, 120_000), waitFor({ id: `bot-${linnet}` }, 60_000)],
           async () => {
-            if (duoTouchTool) await waitForDuoLabels(/^No chat open$/, idleChat);
+            if (duoTouchTool) await waitForDuoLabels(idleChat);
           },
         );
         await open("search", [
@@ -4945,12 +4946,17 @@ describe("the iOS app", () => {
             waitFor({ id: "task-time-" + lit(key) }),
           ],
           async () => {
-            if (duoTouchTool) await waitForDuoLabels(taskTitle, idleChat);
+            if (duoTouchTool) await waitForDuoLabels(taskTitle, emptyChat);
           },
         );
         await open(
           "new-task",
-          [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })],
+          [
+            // Folding returns to the bot's main chat, with its tasks kept on the inner display.
+            ...(canUnfold ? chatTasks() : []),
+            tap({ id: "new-task-button" }),
+            waitFor({ id: "new-task" }),
+          ],
           async () => {
             if (duoTouchTool) await waitForDuoLabels(taskTitle);
           },
@@ -5189,12 +5195,15 @@ describe("the iOS app", () => {
         title,
       );
 
-      const checkWide = async (row: RegExp) => {
-        const { screen, entries } = await waitForDuoLabels(row, /^No chat open$/);
+      let divider: number;
+      const checkWide = async (row: RegExp, home: boolean) => {
+        const { screen, entries } = await waitForDuoLabels(row, home ? idleChat : emptyChat);
         const listRow = entries[0]!.frame;
-        const idle = entries[1]!.frame;
-        // The chat title is centered in the pane from the divider to the right edge.
-        const divider = 2 * idle.x + idle.width - screen.width;
+        // Measure on Home, before the chat reserves space for the system bar.
+        if (home) {
+          const prompt = entries[1]!.frame;
+          divider = 2 * prompt.x + prompt.width - screen.width;
+        }
         const gutter = divider - (listRow.x + listRow.width);
         expect(gutter).toBeGreaterThanOrEqual(0);
         expect(gutter).toBeLessThanOrEqual(12);
@@ -5208,7 +5217,7 @@ describe("the iOS app", () => {
             await pause(1200);
             if (pictures) await shoot(`${name}-${posture}`, "dark");
             if (canReadInner && posture === "upright") await checkUpright?.();
-            if (canReadInner && posture === "wide") await checkWide(row);
+            if (canReadInner && posture === "wide") await checkWide(row, name === "home-idle");
           }
         } finally {
           await duoPosture("folded");

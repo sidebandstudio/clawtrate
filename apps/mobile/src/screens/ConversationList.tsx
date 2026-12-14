@@ -19,6 +19,7 @@ import {
   type FlatListProps,
   type ListRenderItemInfo,
 } from "react-native";
+import { BackButton } from "../components/Top.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
@@ -71,7 +72,6 @@ const ConversationCell = memo(function ConversationCell({
 }: {
   item: ConversationRow;
   stack: boolean;
-  /** A bot's row after another bot's group: a hairline sets the groups apart. */
   divided: boolean;
   onOpen: OpenConversation;
   /** Absent until the gateway names itself: no chevron. */
@@ -125,6 +125,18 @@ const ConversationCell = memo(function ConversationCell({
         backgroundColor: item.selected ? c["bg-selected"] : pressed ? c["bg-hover"] : "transparent",
       })}
     >
+      {item.nested && divided && (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: S["space-2"] * 2 + 12,
+            right: S["space-2"],
+            height: StyleSheet.hairlineWidth,
+            backgroundColor: c.border,
+          }}
+        />
+      )}
       {item.nested ? (
         // A fixed space whether or not it has a state, so its title lines up with its neighbours'.
         <View style={{ width: 12, alignItems: "center" }}>
@@ -228,6 +240,7 @@ const ConversationCell = memo(function ConversationCell({
 /** A task's row with its bot's actions: held for its sheet, swiped for Archive. */
 function TaskCell({
   item,
+  divided,
   task,
   stack,
   actions,
@@ -237,6 +250,7 @@ function TaskCell({
 }: {
   item: ConversationRow;
   task: Task | undefined;
+  divided: boolean;
   stack: boolean;
   actions: TaskActions | undefined;
   swiped: boolean;
@@ -247,7 +261,7 @@ function TaskCell({
     <ConversationCell
       item={item}
       stack={stack}
-      divided={false}
+      divided={divided}
       onOpen={onOpen}
       {...(actions && task
         ? {
@@ -359,10 +373,12 @@ export function ConversationList({
   selectedKey,
   onOpen,
   onSearch,
+  onBack,
   onNew,
   onNewTask,
   onProfile,
   onTaskGone = () => {},
+  onOpenBeside,
 }: {
   state: ClawtrateState;
   seen: SeenMap;
@@ -371,11 +387,13 @@ export function ConversationList({
   selectedKey: string | null;
   onOpen: OpenConversation;
   onSearch: () => void;
+  onBack?: (() => void) | undefined;
   onNew?: (() => void) | undefined;
   onNewTask: (botId: string) => void;
   onProfile: (botId: string) => void;
   /** This phone archived or deleted the task whose chat is open. */
   onTaskGone?: (key: string) => void;
+  onOpenBeside?: ((task: Task) => void) | undefined;
 }) {
   const { c } = useTheme();
   const { sample } = useRuntime();
@@ -448,6 +466,7 @@ export function ConversationList({
       ) : item.nested ? (
         <TaskCell
           item={item}
+          divided={!item.selected && rows[index - 1]?.key !== selectedKey}
           task={state.tasksByBot[item.bot.id]?.find((task) => task.key === item.key)}
           stack={stack}
           actions={actions.get(item.bot.id)}
@@ -459,12 +478,23 @@ export function ConversationList({
         <ConversationCell
           item={item}
           stack={stack}
-          divided={index > 0}
+          divided={index > 0 && !item.selected && rows[index - 1]?.key !== selectedKey}
           onOpen={open}
           onFold={gatewayId === null ? undefined : toggleFold}
         />
       ),
-    [open, stack, toggleShowAll, toggleFold, gatewayId, state.tasksByBot, swiped, setSwiped],
+    [
+      open,
+      stack,
+      toggleShowAll,
+      toggleFold,
+      gatewayId,
+      state.tasksByBot,
+      swiped,
+      setSwiped,
+      rows,
+      selectedKey,
+    ],
   );
   return (
     <ScreenFrame rail pane="list" style={{ flex: 1, backgroundColor: c.bg }}>
@@ -477,6 +507,14 @@ export function ConversationList({
           paddingVertical: S["space-2"],
         }}
       >
+        {onBack && (
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+            <BackButton label="Back to Home" onPress={onBack} />
+            <Txt accessibilityRole="header" weight="strong" style={{ flex: 1 }}>
+              All tasks
+            </Txt>
+          </View>
+        )}
         <RoundButton testID="pane-search" label="Search" onPress={onSearch}>
           <SearchIcon color={c.text} />
         </RoundButton>
@@ -490,6 +528,7 @@ export function ConversationList({
         ref={list}
         hosts={hosts}
         testID="conversation-list"
+        keyboardShouldPersistTaps="handled"
         accessibilityLabel="Conversations"
         data={rows}
         keyExtractor={(row) => row.key}
@@ -523,6 +562,7 @@ export function ConversationList({
             now={now}
             openKey={selectedKey}
             onTaskGone={onTaskGone}
+            onOpenBeside={onOpenBeside}
           />
         ))}
       </View>
