@@ -1,7 +1,14 @@
 // Reaching the machine a person picked: their own SSH settings, their own known hosts, and one
 // do-nothing command. Each step stops at its first failure, with a fixed state.
 import { boxNamed } from "./box.ts";
-import { callOptions, HOST_NAME_PATTERN, isWhole, portOf, USER_PATTERN } from "./checks.ts";
+import {
+  answered,
+  callOptions,
+  HOST_NAME_PATTERN,
+  isWhole,
+  portOf,
+  USER_PATTERN,
+} from "./checks.ts";
 import type { ReachFailure, ReachResult, StopSignal, Transport } from "./transport.ts";
 
 /** The command that proves the sign-in: it does nothing. */
@@ -58,9 +65,9 @@ export function runOnceLine(name: string): string {
 export async function reach(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
 ): Promise<ReachResult> {
-  const { signal } = options;
+  const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
 
@@ -71,7 +78,8 @@ export async function reach(
   const { user, hostName, port, hostKeyAlias, knownHostsFiles } = settings;
   if (user === "root") return { state: "root" };
 
-  const proof = await box.run(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
+  const proof = await box.run(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal, onCheck));
+  answered(proof, onCheck);
   if (proof.timedOut) return { state: "unreachable" };
   if (!isWhole(proof)) return { state: "ssh-failed" };
   // Any code but ssh's own is the box's: the sign-in worked. A box whose shell has no `true`
@@ -82,7 +90,7 @@ export async function reach(
   // words. The lookup never gates the dial: strict host-key checking is what refuses a key, and a
   // host ssh accepts in a way a lookup cannot see is never refused here. With a host key alias, ssh
   // looks the alias up alone, without the port.
-  if (proof.stderr.includes(SSH_RESOLVE_FAILED)) return { state: "unreachable" };
+  if (sshLines(proof.stderr).includes(SSH_RESOLVE_FAILED)) return { state: "unreachable" };
   const known = await box.known(
     hostKeyAlias ?? hostName,
     hostKeyAlias === null ? port : 22,
@@ -128,8 +136,20 @@ export function keepsNoKey(settings: Resolved): boolean {
 
 /** ssh's own failure, told by the first of its listed phrases in `stderr`, else `ssh-failed`. */
 export function sshFailure(stderr: string): ReachFailure {
-  const found = SSH_PHRASES.find(({ phrase }) => stderr.includes(phrase));
+  const lines = sshLines(stderr);
+  const found = SSH_PHRASES.find(({ phrase }) => lines.includes(phrase));
   return { state: found?.state ?? "ssh-failed" };
+}
+
+/**
+ * `stderr` without Tailscale SSH's banner, whose lines start with `#`: a call that watches for its
+ * check runs at `LogLevel=INFO`, where `ssh` prints a server's banner there too.
+ */
+function sshLines(stderr: string): string {
+  return stderr
+    .split("\n")
+    .filter((line) => !line.startsWith("#"))
+    .join("\n");
 }
 
 /** The most known-hosts files passed on, and the longest path. */

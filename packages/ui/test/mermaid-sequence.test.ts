@@ -15,6 +15,7 @@ import { drawDiagram, kindOf, type DiagramAnswer } from "../src/work/mermaid/dia
 import { drawInWorker } from "../src/work/mermaid/MermaidBlock.tsx";
 import {
   DiagramRefused,
+  type Item,
   layoutSequence,
   parseSequence,
   type SequenceLayout,
@@ -131,6 +132,216 @@ describe("a sequence diagram's source", () => {
     expect(named.participants.map((each) => each.id)).toEqual(["B", "titleService"]);
     expect(parseSequence("sequenceDiagram\ntitle: Nightly backup\nA->>B: x").title).toEqual([
       "Nightly backup",
+    ]);
+  });
+
+  it("F-639: a block or section keyword is one only where no name goes on past it, so `loop.job` and `else.job` are participants", () => {
+    // Each keyword with a dotted name after it: one message between its two participants.
+    for (const word of ["loop", "alt", "opt", "par", "else", "and"]) {
+      const sequence = parseSequence(`sequenceDiagram\n${word}.job->>B: check`);
+      expect(
+        sequence.participants.map((each) => each.id),
+        word,
+      ).toEqual([`${word}.job`, "B"]);
+      expect(sequence.items, word).toEqual([
+        expect.objectContaining({ kind: "message", from: 0, to: 1, text: ["check"] }),
+      ]);
+    }
+    // In capitals, or going on in a letter past ASCII, it is still a name.
+    const other = parseSequence(
+      "sequenceDiagram\nLoop.Job->>B: check\nELSE.job->>B: check\naltér->>B: check",
+    );
+    expect(other.participants.map((each) => each.id)).toEqual([
+      "Loop.Job",
+      "B",
+      "ELSE.job",
+      "altér",
+    ]);
+    expect(other.items.map((item) => item.kind)).toEqual(["message", "message", "message"]);
+    // Inside the blocks they would have opened or divided: a message in that block's section.
+    type Shape = [number, number] | string | { type: string; sections: unknown[] };
+    const shape = (items: Item[]): Shape[] =>
+      items.map((item) =>
+        item.kind === "message"
+          ? [item.from, item.to]
+          : item.kind === "block"
+            ? {
+                type: item.type,
+                sections: item.sections.map((each) => [each.label, ...shape(each.items)]),
+              }
+            : item.kind,
+      );
+    const inside = parseSequence(
+      [
+        "sequenceDiagram",
+        "alt Backup due",
+        "A->>else.job: start",
+        "else.job->>B: check",
+        "else Not due",
+        "A->>A: wait",
+        "end",
+        "par North",
+        "and.job->>B: one",
+        "and South",
+        "opt.job->>B: two",
+        "end",
+        "loop Every hour",
+        "loop.job->>B: check",
+        "end",
+      ].join("\n"),
+    );
+    expect(inside.participants.map((each) => each.id)).toEqual([
+      "A",
+      "else.job",
+      "B",
+      "and.job",
+      "opt.job",
+      "loop.job",
+    ]);
+    expect(shape(inside.items)).toEqual([
+      {
+        type: "alt",
+        sections: [
+          [["Backup due"], [0, 1], [1, 2]],
+          [["Not due"], [0, 0]],
+        ],
+      },
+      {
+        type: "par",
+        sections: [
+          [["North"], [3, 2]],
+          [["South"], [4, 2]],
+        ],
+      },
+      { type: "loop", sections: [[["Every hour"], [5, 2]]] },
+    ]);
+    // Before a space, a tab, a mark no name holds or nothing, each is still a keyword, nested too.
+    const kept = parseSequence(
+      "sequenceDiagram\nloop\tEvery minute\nalt\nA->>B: x\nelse\nA->>B: y\nend\nend\nopt(retry)\nA->>B: z\nend\npar\nA->>B: one\nand\nA->>C: two\nend",
+    );
+    expect(shape(kept.items)).toEqual([
+      {
+        type: "loop",
+        sections: [
+          [
+            ["Every minute"],
+            {
+              type: "alt",
+              sections: [
+                [[""], [0, 1]],
+                [[""], [0, 1]],
+              ],
+            },
+          ],
+        ],
+      },
+      { type: "opt", sections: [[["(retry)"], [0, 1]]] },
+      {
+        type: "par",
+        sections: [
+          [[""], [0, 1]],
+          [[""], [0, 2]],
+        ],
+      },
+    ]);
+    // A keyword alone is a name after an arrow and in a declaration, and at a statement's start
+    // still the keyword, as Mermaid reads it: there it opens a loop that never ends.
+    const bare = parseSequence("sequenceDiagram\nparticipant alt\nA->>loop: hi\nloop.x->>else: ok");
+    expect(bare.participants.map((each) => each.id)).toEqual([
+      "alt",
+      "A",
+      "loop",
+      "loop.x",
+      "else",
+    ]);
+    expect(refused("sequenceDiagram\nparticipant loop\nloop->>B: check")).toEqual({
+      why: "parse",
+      line: 3,
+    });
+    // A dotted name that isn't a whole statement is refused at its own line.
+    expect(refused("sequenceDiagram\nloop.\nA->>B: hi")).toEqual({ why: "parse", line: 2 });
+    expect(refused("sequenceDiagram\nloop.job->>B check\nA->>B: hi")).toEqual({
+      why: "parse",
+      line: 2,
+    });
+    expect(refused("sequenceDiagram\nalt ok\nA->>B: hi\nelse.job\nend")).toEqual({
+      why: "parse",
+      line: 4,
+    });
+    // Each counts as a message, never as a block toward the nesting bound.
+    const many = (count: number) =>
+      ["sequenceDiagram", ...Array(count).fill("loop.job->>B: x")].join("\n");
+    expect(refused(many(MAX_MERMAID_MESSAGES))).toBeNull();
+    expect(refused(many(MAX_MERMAID_MESSAGES + 1))?.why).toBe("bound");
+  });
+
+  it("F-639: a block or section keyword is read in ASCII letters only, so `else` spelled with a long s is a participant and `ELSE` a section", () => {
+    // `el`, U+017F LATIN SMALL LETTER LONG S, `e`: a name, kept as written.
+    const longS = `el${String.fromCodePoint(0x17f)}e`;
+    const message = (from: number, to: number, text: string) =>
+      expect.objectContaining({ kind: "message", from, to, text: [text] });
+    const top = parseSequence(`sequenceDiagram\n${longS}->>B: ping`);
+    expect(top.participants.map((each) => each.id)).toEqual([longS, "B"]);
+    expect(top.items).toEqual([message(0, 1, "ping")]);
+    // Inside a loop: both messages in its one section, and no second section.
+    const inLoop = parseSequence(
+      `sequenceDiagram\nloop retry\nA->>B: ready\n${longS}->>B: ping\nend`,
+    );
+    expect(inLoop.participants.map((each) => each.id)).toEqual(["A", "B", longS]);
+    expect(inLoop.items).toEqual([
+      {
+        kind: "block",
+        type: "loop",
+        sections: [{ label: ["retry"], items: [message(0, 1, "ready"), message(2, 1, "ping")] }],
+      },
+    ]);
+    // Dotted, or where a section's label would follow, it is never a keyword either.
+    const dotted = parseSequence(`sequenceDiagram\n${longS}.job->>B: ping`);
+    expect(dotted.participants.map((each) => each.id)).toEqual([`${longS}.job`, "B"]);
+    expect(dotted.items).toEqual([message(0, 1, "ping")]);
+    expect(refused(`sequenceDiagram\nalt ok\nA->>B: x\n${longS} no\nend`)).toEqual({
+      why: "parse",
+      line: 4,
+    });
+    // In ASCII capitals or mixed case each is still a keyword, after a space, a tab, a mark or
+    // nothing, with a real alternative nested in a loop.
+    const caps = parseSequence(
+      "sequenceDiagram\nLOOP retry\nAlt ok\nA->>B: x\nELSE no\nA->>B: y\neLsE\nA->>B: z\nEnd\nend\nPAR\tone\nA->>B: a\nAND two\nA->>B: b\nend\nOPT(late)\nA->>B: c\nend",
+    );
+    expect(caps.items).toEqual([
+      {
+        kind: "block",
+        type: "loop",
+        sections: [
+          {
+            label: ["retry"],
+            items: [
+              {
+                kind: "block",
+                type: "alt",
+                sections: [
+                  { label: ["ok"], items: [message(0, 1, "x")] },
+                  { label: ["no"], items: [message(0, 1, "y")] },
+                  { label: [""], items: [message(0, 1, "z")] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        kind: "block",
+        type: "par",
+        sections: [
+          { label: ["one"], items: [message(0, 1, "a")] },
+          { label: ["two"], items: [message(0, 1, "b")] },
+        ],
+      },
+      {
+        kind: "block",
+        type: "opt",
+        sections: [{ label: ["(late)"], items: [message(0, 1, "c")] }],
+      },
     ]);
   });
 

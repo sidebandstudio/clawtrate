@@ -1958,7 +1958,6 @@ export function Shell({
                       ? null
                       : () => void send({ type: "requestAccess" }).catch(() => {})
                   }
-                  onOpenMachines={() => onOpenSettings("computer")}
                   onDeleteBot={(each) =>
                     setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
                   }

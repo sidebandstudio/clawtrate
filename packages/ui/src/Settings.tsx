@@ -29,7 +29,6 @@ import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { useMachinesSection } from "./machines/Machines.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
@@ -52,7 +51,6 @@ import {
   LinkIcon,
   MachineIcon,
   RefreshIcon,
-  ScreenIcon,
   SettingsIcon,
   ShieldIcon,
   UsageIcon,
@@ -114,13 +112,12 @@ export function gatewayWords(connection: ConnectionState): string {
   return trying && state === "Offline" ? "Offline, trying again" : state;
 }
 
-export type SettingsSection = "accounts" | "general" | "computer" | "usage" | "gateway" | "updates";
+export type SettingsSection = "accounts" | "general" | "usage" | "gateway" | "updates";
 type Section = SettingsSection;
 /** The sections Settings registers, in its order, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
-  ["computer", "Computer", "The machines the bots run on, and paired devices"],
   ["gateway", "Gateway", "Device access requests"],
   ["general", "General", "Thinking, commands, the turn time limit and quiet hours"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
@@ -133,8 +130,6 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return <LinkIcon />;
     case "usage":
       return <UsageIcon />;
-    case "computer":
-      return <ScreenIcon />;
     case "gateway":
       return engine ? <MachineIcon /> : <ShieldIcon />;
     case "general":
@@ -450,10 +445,7 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  const [chosenSection, setSectionState] = useState<Section>(() => initialSection ?? "accounts");
-  // Computer is the gateway's machines and devices: on the engine, Machines is the section that
-  // stands in the Gateway's place.
-  const section = engine && chosenSection === "computer" ? "gateway" : chosenSection;
+  const [section, setSectionState] = useState<Section>(() => initialSection ?? "accounts");
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -684,14 +676,6 @@ export function Settings({
     toNav,
     shown: sectionShown,
   });
-  const machinesSection = useMachinesSection({
-    active: section === "computer",
-    connection,
-    info,
-    bots,
-    announce,
-    toNav,
-  });
   const pageBack = (
     <button
       type="button"
@@ -779,8 +763,6 @@ export function Settings({
           ),
           foot: null,
         };
-      case "computer":
-        return machinesSection;
       case "usage":
         return usageSection;
       case "updates":
@@ -859,7 +841,7 @@ export function Settings({
     <nav className="b-nav" aria-label="Settings" ref={navRef}>
       {backToChats}
       <h2 id="settings-title">Settings</h2>
-      {SETTINGS_SECTIONS.filter(([id]) => !engine || id !== "computer").map(([id, label]) => (
+      {SETTINGS_SECTIONS.map(([id, label]) => (
         <button
           key={id}
           type="button"

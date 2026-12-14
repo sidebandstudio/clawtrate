@@ -24,6 +24,7 @@ import {
   OTHER_WORDS,
   OtherComputerCover,
   SavedWait,
+  WaitCard,
   WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
@@ -270,6 +271,51 @@ describe("Settings › Machines", () => {
     expect(ended).toContain(">Paste a setup code<");
     expect(ended).not.toContain("Use this Mac instead");
     expect(ended.match(/<button/g)).toHaveLength(1);
+  });
+
+  it("F-716: says Tailscale's check on the cover and the machine's card, with Verify, and Try again once it ended", () => {
+    const machine = (check: "waiting" | "ended") => ({
+      kept: { name: "studio", current: true, revoked: false, removal: null },
+      run: null,
+      check: { state: check, name: "studio", key: 1 },
+    });
+    const drawn = (connection: ConnectionState) =>
+      [
+        createElement(OtherComputerCover, {
+          state: { connection, discovery: initialState.discovery },
+        }),
+        createElement(WaitCard, { connection }),
+      ].map((children) =>
+        unescape(
+          renderToStaticMarkup(
+            createElement(BridgeProvider, {
+              bridge: bridgeOf({ ...initialState, connection }),
+              children,
+            }),
+          ),
+        ),
+      );
+    const wait = { since: Date.now(), failed: 0 };
+    for (const html of drawn(studio({ status: "connecting", wait, machine: machine("waiting") }))) {
+      expect(html).toContain("Tailscale needs you to verify access to studio.");
+      expect(html).toContain(">Verify<");
+      expect(html).not.toContain("login.tailscale.com");
+    }
+    // Connect again on a machine that let this one go: the ended card says the check, with Verify.
+    const revoked = drawn(
+      studio({
+        status: "error",
+        error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+        machine: machine("waiting"),
+      }),
+    )[0]!;
+    expect(revoked).toContain("Tailscale needs you to verify access to studio.");
+    expect(revoked).toContain(">Verify<");
+    expect(revoked).not.toContain(">Connect again<");
+    for (const html of drawn(studio({ status: "connecting", wait, machine: machine("ended") }))) {
+      expect(html).toContain("Tailscale's check for studio ended");
+      expect(html).toContain(">Try again<");
+    }
   });
 
   describe("loading its bots", () => {
