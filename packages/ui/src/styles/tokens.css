@@ -82,6 +82,10 @@
 
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
+  /* A secondary button: in dark its grey shows on every surface, so it needs no line. */
+  --button-fill: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
+  --button-fill-hover: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
+  --button-line: transparent;
 
   --text: #f3f3f2;
   --text-muted: #b4b6b9;
@@ -139,6 +143,10 @@
 
   --border: rgba(17, 18, 19, 0.09);
   --border-strong: rgba(17, 18, 19, 0.16);
+  /* A secondary button: the surface with a hairline, because grey on light reads as disabled. */
+  --button-fill: var(--bg-raised);
+  --button-fill-hover: color-mix(in srgb, var(--bg-raised) 92%, var(--text));
+  --button-line: var(--border-strong);
 
   --text: #111213;
   --text-muted: #55575b;
@@ -197,6 +205,9 @@
 
     --border: rgba(17, 18, 19, 0.09);
     --border-strong: rgba(17, 18, 19, 0.16);
+    --button-fill: var(--bg-raised);
+    --button-fill-hover: color-mix(in srgb, var(--bg-raised) 92%, var(--text));
+    --button-line: var(--border-strong);
 
     --text: #111213;
     --text-muted: #55575b;

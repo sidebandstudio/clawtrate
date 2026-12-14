@@ -148,10 +148,11 @@ const BARE_BUTTON_SCENES: Record<string, string> = {};
 
 /**
  * Rule 8: a button looks like a button at rest. Every visible `.button` that is not `quiet` has a
- * fill that differs from the surface under it. Colours are compared as they land: each fill from
- * the page down to the element is drawn over the one before, so a transparent or half-transparent
- * fill that lets its surface through counts as that surface, and `color-mix()` and `rgb()` of one
- * grey are the same.
+ * fill that differs from the surface under it, or a line of its own, as a secondary button on a
+ * light screen has (#2817). Colours are compared as they land: each fill from the page down to
+ * the element is drawn over the one before, so a transparent or half-transparent fill that lets
+ * its surface through counts as that surface, and `color-mix()` and `rgb()` of one grey are the
+ * same.
  */
 export async function bareButtons(target: Page | Locator, name: string): Promise<string[]> {
   if (Object.keys(BARE_BUTTON_SCENES).some((scene) => name.startsWith(scene))) return [];
@@ -179,8 +180,16 @@ export async function bareButtons(target: Page | Locator, name: string): Promise
         button.matches(".button:not([data-variant='quiet'])") &&
         button.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
     );
+    /** A ring of the button's own: a shadow whose colour is not fully transparent. */
+    const lined = (element: Element) => {
+      const shadow = getComputedStyle(element).boxShadow;
+      return shadow !== "none" && !/^rgba\([^)]*,\s*0\)/.test(shadow);
+    };
     return buttons
-      .filter((button) => button.parentElement && landed(button) === landed(button.parentElement))
+      .filter(
+        (button) =>
+          button.parentElement && landed(button) === landed(button.parentElement) && !lined(button),
+      )
       .map((button) => (button.textContent || button.getAttribute("aria-label") || "").trim());
   });
   return bare.map((words) => `${name}: the button "${words}" has no fill on its surface (rule 8).`);

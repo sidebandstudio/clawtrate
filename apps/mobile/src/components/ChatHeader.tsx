@@ -219,7 +219,12 @@ export function ChatHeader({
           borderRadius: 30,
           backgroundColor: c[pressed ? "bg-selected" : onProfile ? "button-fill" : "bg-raised"],
           borderWidth: 1,
-          borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.07)" : "rgba(17, 18, 19, 0.06)",
+          borderColor:
+            scheme === "dark"
+              ? "rgba(255, 255, 255, 0.07)"
+              : onProfile
+                ? c["button-line"]
+                : "rgba(17, 18, 19, 0.06)",
         })}
       >
         <AvatarMotion

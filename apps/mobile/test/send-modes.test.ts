@@ -219,7 +219,7 @@ type Drawn = {
 };
 
 /** The task's chat over the engine, as the app draws it, with `storage` for the drafts. */
-async function draw(opened: Opened, storage = memoryStorage()): Promise<Drawn> {
+async function draw(opened: Opened, storage = memoryStorage(), dark = false): Promise<Drawn> {
   const { chat, answers } = opened;
   const pickers = fakePickers();
   const drafts = createDrafts(storage, chat.me.client.store);
@@ -238,7 +238,7 @@ async function draw(opened: Opened, storage = memoryStorage()): Promise<Drawn> {
     pickers: pickers as Pickers,
     attached: createAttached(chat.files, pickers),
   });
-  const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock });
+  const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock, dark });
   return { renderer, commands: chat.commands, drafts, pickers, runtime };
 }
 
@@ -513,6 +513,18 @@ describe('F-061 F-096 F-282: the send menu\'s items (conversation.md, section 15
 });
 
 describe("F-061 F-096: the mode word and the send menu", () => {
+  it("keeps the mode word's size in dark, its line drawn outside layout (#2817)", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task, memoryStorage(), true);
+    await type(drawn, "Hello");
+    await press(one(drawn, "send"));
+    await settle(() => running(task) !== undefined);
+    await type(drawn, "Check the logs");
+    const box = one(drawn, "mode-word").props.style({ pressed: false });
+    expect(box).toMatchObject({ paddingHorizontal: S["space-3"], outlineColor: "transparent" });
+    expect(box.borderWidth).toBeUndefined();
+  });
+
   it("during a run whose turn takes a message, with something to send, reads Steer before Stop and Send, and opens the sheet with Request a steer marked and no Queue; VoiceOver has the items on it and on Send; Send steers the turn", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
