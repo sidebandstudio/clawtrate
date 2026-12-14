@@ -1,4 +1,9 @@
 import {
+  AVATAR_ALL_COLOR_NAMES,
+  AVATAR_FAMILIES,
+  AVATAR_PARTS,
+  sameStamp,
+  type ClawtrateState,
   firstChoice,
   pictureWithChoice,
   type AccountsState,
@@ -7,24 +12,56 @@ import {
   type BridgeCommand,
   type GatewayStamp,
 } from "@clawtrate/core";
-import { useState } from "react";
-import { CREATE_AND_SET_UP, setupAskFor } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { useEffect, useRef, useState } from "react";
 import {
+  CREATE_AND_SET_UP,
+  MADE_SETUP_ASK,
+  setupAskFor,
+} from "../../../../packages/ui/src/bots/setup-ask.ts";
+import {
+  engineState,
   defaultRef,
   firstEffort,
   firstModel,
   GATEWAY_CHOICE,
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
+
+/** Any creature, part and colour a person could choose in the picker. */
+export function randomLook(random = Math.random): AvatarChoice {
+  const one = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
+  const family = one(AVATAR_FAMILIES);
+  const parts = Object.entries<readonly string[]>(AVATAR_PARTS[family]).map(
+    ([part, values]) => [part, one(values)] as const,
+  );
+  return {
+    family,
+    ...Object.fromEntries(parts),
+    color: one(AVATAR_ALL_COLOR_NAMES),
+  } as AvatarChoice;
+}
+
+/** The look a new bot starts from: at random, and `STARTER` in the Simulator, whose checks expect it. */
+export const firstLook = (simulator?: true) => (simulator ? STARTER : randomLook());
+
 export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
+export const NO_ACCOUNTS_POINTER =
+  "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
+/** On the engine, `on` its machine. */
+export const noAccountsOn = (on: string) =>
+  `Set up Claude Code or Codex on ${on} from Clawtrate on your computer.`;
+export const READ_ACCOUNTS_AGAIN = "Read again";
+export const READING_ACCOUNTS = "Reading…";
 
 export type NewBotDraft = {
   step: "look" | "account";
   name: string;
   job: string;
   submittedJob: { text: string; gatewayId: string; name: string; botId: string | null } | null;
+  /** Null until New bot opens and gives it `firstLook`. */
   picture: AvatarChoice | null;
   account: string | null;
 };
@@ -38,8 +75,19 @@ export const freshNewBot = (): NewBotDraft => ({
   account: null,
 });
 
-export function newBotSetup(botId: string, job: string, stamp: GatewayStamp, automatic: boolean) {
-  const ask = setupAskFor(botId, job, stamp);
+/**
+ * The ask a bot made with New bot opens with. On the engine (`engine`) its job is already its own
+ * instructions, so the ask doesn't repeat it (`MADE_SETUP_ASK`), as the desktop's New bot sends.
+ */
+export function newBotSetup(
+  botId: string,
+  job: string,
+  stamp: GatewayStamp,
+  automatic: boolean,
+  engine = false,
+) {
+  const made = setupAskFor(botId, job, stamp);
+  const ask = made && engine ? { ...made, text: MADE_SETUP_ASK } : made;
   // Even an ask waiting for a press belongs to the gateway that made the bot.
   return ask && !automatic ? { ...ask, state: "unasked" as const } : ask;
 }
@@ -57,6 +105,44 @@ export function useNewBotDraft(gatewayId: string | null) {
     patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
     reset: () => setDraft(freshNewBot()),
   };
+}
+
+export function useRefreshAccounts(
+  send: (command: { type: "refreshAccounts" }) => Promise<unknown>,
+  connected: boolean,
+  connectedAt: number | null,
+) {
+  const refreshing = useRef(false);
+  const [readingAccounts, setReadingAccounts] = useState(false);
+  const refresh = () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setReadingAccounts(true);
+    void send({ type: "refreshAccounts" })
+      .catch(() => {})
+      .finally(() => {
+        refreshing.current = false;
+        setReadingAccounts(false);
+      });
+  };
+  useEffect(() => {
+    if (connected) void send({ type: "refreshAccounts" }).catch(() => {});
+  }, [connected, connectedAt, send]);
+  return { readingAccounts, refresh };
+}
+
+export function botAccounts({ connection, accounts }: ClawtrateState, stamp: GatewayStamp) {
+  const connected = sameStamp(stamp, connection) && connection.status === "connected";
+  const { connectedAt } = connection;
+  const currentRead =
+    connected && sameStamp(stamp, accounts.readOn) && accounts.readOn?.connectedAt === connectedAt;
+  const failed = connected && accounts.status === "error";
+  const ready = currentRead && accounts.status === "ready";
+  const shared = ready ? sharedAccounts(accounts) : [];
+  // On the engine, its machine's name; there, one account that can answer is chosen for you.
+  const on = engineMachine(connection);
+  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  return { currentRead, failed, ready, shared, on, answering };
 }
 
 export function accountPlan(
@@ -102,6 +188,8 @@ export function newBotFoot(
   pending: boolean,
   failed: boolean,
   ready: boolean,
+  /** On the engine, its machine's name. */
+  on?: string,
 ) {
   const busy = pending || creation?.status === "creating" || creation?.status === "checking";
   return {
@@ -113,7 +201,9 @@ export function newBotFoot(
         ? "Still creating. What you entered is kept."
         : null
       : creation?.status === "failed" && creation.uncertain
-        ? `The gateway didn't confirm whether it made your bot. ${CREATE_AND_SET_UP} checks before trying again.`
+        ? on === undefined
+          ? `The gateway didn't confirm whether it made your bot. ${CREATE_AND_SET_UP} checks before trying again.`
+          : `${atStart(on)} didn't confirm whether it made your bot. Clawtrate checks before trying again.`
         : failed || creation?.status === "failed"
           ? "Could not create the bot. Please try again."
           : null,

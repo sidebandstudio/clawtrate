@@ -1,0 +1,86 @@
+import { z } from "zod";
+import { sameName } from "../bots/record.ts";
+import { cutAtWord } from "../tasks/commands.ts";
+import { MAX_TASK_CHAIN } from "./record.ts";
+import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted } from "./tool.ts";
+
+/** The other bot's reply that `message_bot` returns is cut to this many characters. */
+export const MAX_REPLY_CHARS = 8000;
+/**
+ * At most this many `message_bot` calls wait for a reply at once, across the engine. Each holds
+ * the lane of the turn that made it while the task it waits on needs a lane of its own, so this
+ * stays well below the worker's `MAX_LANES`; past it a call returns the new task's id at once.
+ */
+export const MAX_WAITING_CALLS = 2;
+
+/**
+ * The bot `bot` names, as `message_bot` sends to it: the bot with that id, else the one bot with
+ * that name in any case; undefined for none or several. A card names the bot from this too.
+ */
+export function botNamed<Bot extends { readonly id: string; readonly name: string }>(
+  bots: readonly Bot[],
+  bot: string,
+): Bot | undefined {
+  const named = bots.filter((each) => sameName(each.name, bot));
+  return bots.find((each) => each.id === bot) ?? (named.length === 1 ? named[0] : undefined);
+}
+
+export const messageBot = defineTool({
+  name: "message_bot",
+  description:
+    "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
+    "which that bot works on by itself. With wait, holds until that bot's first turn ends and " +
+    "returns its reply; without, returns the new task's id at once (read_task reads it). When " +
+    "too many calls already wait, it returns the id at once and says it did not wait. Counts " +
+    `against the ${MAX_TASKS_PER_TURN} tasks one turn can start; tasks started from tasks go at ` +
+    `most ${MAX_TASK_CHAIN} deep.`,
+  input: {
+    bot: z.string().min(1).max(256).describe("The other bot's name or id."),
+    message: z.string().min(1).max(20_000).describe("What to say to it."),
+    wait: z.boolean().optional().describe("Whether to wait for its reply."),
+  },
+  async run({ bot, message, wait = false }, context) {
+    const target = botNamed(context.record.shell().bots, bot);
+    if (target === undefined) return refuse(`No bot is named ${bot}.`);
+    if (target.id === context.botId) return refuse("You cannot message yourself.");
+    if (target.status !== "ready")
+      return refuse(`${target.name} is not ready: it is ${target.status}.`);
+    const events = startCounted(context, { botId: target.id, text: message }, "message_bot");
+    const taskId = String(events[0]?.taskId);
+    const started = `Started task ${taskId} of ${target.name}.`;
+    const naming = (text: string) => ({ text, startedTaskId: taskId });
+    if (!wait) return naming(started);
+    const release = context.holdWait();
+    if (release === undefined) {
+      return naming(
+        `${started} It did not wait for the reply: too many calls are waiting already.`,
+      );
+    }
+    const turnId = events.find((event) => event.kind === "message.sent")?.payload.startsTurn;
+    let ended;
+    try {
+      // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
+      ended = await context.nextEvent(
+        (event) =>
+          (event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
+          event.payload.turnId === turnId,
+      );
+    } finally {
+      release();
+    }
+    if (ended === undefined) return naming(`${started} Its reply did not come in time.`);
+    if (ended.kind === "turn.cancelled") {
+      return naming(`${started} Its turn was cancelled before it started, so there is no reply.`);
+    }
+    const reply = context.record
+      .snapshot(taskId, 20)
+      .messages.filter((each) => each.role === "bot" && each.turnId === turnId)
+      .map((each) => each.text)
+      .join("\n\n");
+    if (ended.payload.status !== "finished") {
+      // The task was started, so the call still names it: said, not refused.
+      return naming(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
+    }
+    return naming(cutAtWord(reply, MAX_REPLY_CHARS));
+  },
+});

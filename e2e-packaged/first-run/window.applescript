@@ -1,4 +1,13 @@
 -- System Events reads and presses both Chromium's accessible controls and macOS sheets.
+use framework "AppKit"
+use scripting additions
+
+-- The app in front as the system defines it (the workspace's frontmost application), not as
+-- System Events' process list has it: that list was seen to name another app while this one was
+-- active, its window key.
+on frontPid()
+  return (current application's NSWorkspace's sharedWorkspace()'s frontmostApplication()'s processIdentifier()) as integer
+end frontPid
 on flat(valueText)
   set saved to AppleScript's text item delimiters
   set AppleScript's text item delimiters to " "
@@ -120,7 +129,7 @@ on run argv
       return "ok"
     end if
     if mode is "type" or mode is "enter" then
-      if frontmost of appProcess is false then error "Clawtrate lost focus"
+      if my frontPid() is not pid then error "Clawtrate lost focus"
       if mode is "type" then
         keystroke target
       else
@@ -128,7 +137,20 @@ on run argv
       end if
       return "ok"
     end if
-    set appWindow to front window of appProcess
+    -- The app's main window, its largest: never the pill, a small panel of the same process that
+    -- is its front window while a bot uses this Mac.
+    set appWindow to missing value
+    set biggest to 0
+    repeat with candidate in windows of appProcess
+      try
+        set {candidateWidth, candidateHeight} to size of candidate
+        if candidateWidth * candidateHeight > biggest then
+          set biggest to candidateWidth * candidateHeight
+          set appWindow to contents of candidate
+        end if
+      end try
+    end repeat
+    if appWindow is missing value then set appWindow to front window of appProcess
     if mode is "bounds" then
       set {leftEdge, topEdge} to position of appWindow
       set {windowWidth, windowHeight} to size of appWindow
@@ -153,14 +175,22 @@ on run argv
       on error
         set roleName to ""
       end try
+      -- A tab (the Work pane's Computer), pressed by its name; never part of a read.
+      if mode is "press" and roleName is "AXRadioButton" then
+        if my labelOf(uiItem, roleName) is target then
+          perform action "AXPress" of uiItem
+          return "ok"
+        end if
+      end if
       if mode is "read" and roleName is "AXWebArea" then
         set output to output & roleName & tab & linefeed
       end if
-      if roleName is in {"AXWindow", "AXSheet", "AXDialog", "AXHeading", "AXStaticText", "AXButton", "AXTextField", "AXTextArea", "AXSecureTextField", "AXComboBox", "AXLink", "AXMenuItem", "AXCheckBox", "AXList", "AXLandmarkNavigation"} then
+      if roleName is in {"AXWindow", "AXSheet", "AXDialog", "AXHeading", "AXStaticText", "AXButton", "AXTextField", "AXTextArea", "AXSecureTextField", "AXComboBox", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXList", "AXLandmarkNavigation"} then
         set labelText to my labelOf(uiItem, roleName)
         if mode is "read" then
           set output to output & roleName & tab & my flat(labelText) & linefeed
-        else if mode is "press" and roleName is in {"AXButton", "AXLink", "AXMenuItem"} then
+        -- A toggle button (aria-pressed, the Work pane's own) is a check box to Accessibility.
+        else if mode is "press" and roleName is in {"AXButton", "AXLink", "AXMenuItem", "AXCheckBox"} then
           if labelText is target or (target is "This computer" and labelText starts with "This computer") then
             perform action "AXPress" of uiItem
             return "ok"
@@ -169,6 +199,16 @@ on run argv
           if labelText starts with "Message" then
             set value of attribute "AXFocused" of uiItem to true
             return "ok"
+          end if
+        -- What the composer holds; "value:" first, so an empty one is told from none found.
+        else if mode is "composer-value" and roleName is in {"AXTextField", "AXTextArea"} then
+          if labelText starts with "Message" then
+            set held to ""
+            try
+              set held to value of attribute "AXValue" of uiItem as text
+              if held is "missing value" then set held to ""
+            end try
+            return "value:" & held
           end if
         end if
       end if

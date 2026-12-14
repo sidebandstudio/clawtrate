@@ -69,6 +69,10 @@ public final class ClawtratePreviewModule: Module {
       }
     }.runOnQueue(.main)
 
+    AsyncFunction("picturePixels") { (base64: String, mime: String) -> Int in
+      PictureBudget.pixels(base64, mime: mime)
+    }
+
     AsyncFunction("thumbnail") { (name: String, base64: String, promise: Promise) in
       guard let type = UTType(filenameExtension: (name as NSString).pathExtension.lowercased()),
         type == .pdf || (type.conforms(to: .image) && type != .svg),

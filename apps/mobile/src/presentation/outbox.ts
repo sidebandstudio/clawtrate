@@ -3,8 +3,9 @@
 // shows at once, in the raised fill until the gateway accepts it and in your colour then, with a
 // line under it while its delivery needs saying; once history holds it, core takes it out of the
 // outbox as the history row comes in, so it shows exactly once. Messages that wait (queued, held,
-// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Queued, Send
-// now (not while the run stops or a question is pending) and Cancel; Held, Edit and Cancel; Not
+// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Queued, Edit on
+// the engine, Send now (not while the run stops or a question is pending, nor on the engine while
+// the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
 // sent, Send or Send again and Remove; Couldn't start, Try again and Delete. A new task's first
 // message shows the same way while core creates the task (`creationRow`). VoiceOver hears each
 // message's own state
@@ -30,6 +31,7 @@ import {
   shelfMessages,
   steersOutside,
 } from "../../../../packages/ui/src/live.ts";
+import { atStart } from "../../../../packages/ui/src/format.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
 
@@ -89,6 +91,18 @@ export const OUTBOX_WORDS = {
   started: "Started as a new task",
 } as const;
 
+/** The outbox's words on the engine (`on`, its machine), where they named the gateway. */
+export const outboxWords = (on?: string) =>
+  on === undefined
+    ? OUTBOX_WORDS
+    : {
+        ...OUTBOX_WORDS,
+        checking: `No answer from ${on} yet. Checking whether it was sent…`,
+        unknown: `Not known whether ${on} received it`,
+        unconfirmed: `${atStart(on)} took it, but the chat doesn't show it`,
+        checkingTask: `No answer from ${on} yet. Checking whether the task was made…`,
+      };
+
 const RESEND: OutgoingAction[] = [
   { label: "Resend", command: "retryMessage" },
   { label: "Delete", command: "deleteMessage" },
@@ -97,7 +111,8 @@ const RESEND: OutgoingAction[] = [
 /**
  * One message of the outbox as the chat draws it; `writes` false keeps only what takes it away.
  * A held one says where to answer: above, when `answersHere`, else on the computer. A queued one
- * offers Send now only when `sendNow`: not while the run stops or a question is pending.
+ * offers Send now only when `sendNow`: not while the run stops or a question is pending; on the
+ * engine (`on`), Edit too, when it has no files and replies to no message.
  */
 export function outgoingRow(
   message: OutgoingMessage,
@@ -105,8 +120,10 @@ export function outgoingRow(
   writes = true,
   answersHere = false,
   sendNow = false,
+  /** On the engine, its machine's name. */
+  on?: string,
 ): OutgoingRow {
-  const row = drawnRow(message, connected, answersHere, sendNow);
+  const row = drawnRow(message, connected, answersHere, sendNow, on);
   const W = OUTBOX_WORDS;
   return {
     ...row,
@@ -124,6 +141,7 @@ function drawnRow(
   connected: boolean,
   answersHere: boolean,
   sendNow: boolean,
+  on: string | undefined,
 ): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
@@ -137,7 +155,7 @@ function drawnRow(
     actions: [],
     files: message.attachments,
   };
-  const W = OUTBOX_WORDS;
+  const W = outboxWords(on);
   if (couldNotStart(message))
     return {
       ...row,
@@ -183,6 +201,11 @@ function drawnRow(
         ...row,
         caption: W.queued,
         actions: [
+          // The engine takes a queued message back; a file it keeps can't join this phone's draft,
+          // and a reply's words would come back without the message it answers.
+          ...(on !== undefined && message.attachments.length === 0 && !message.replyToId
+            ? [{ label: "Edit", command: "takeBackMessage" } as const]
+            : []),
           ...(sendNow ? [{ label: "Send now", command: "sendQueuedNow" } as const] : []),
           { label: "Cancel", command: "cancelQueued" },
         ],
@@ -224,11 +247,12 @@ export function spokenState(
   said: string | null,
   historyRead: boolean,
   answersHere = false,
+  on?: string,
 ): string | null {
   // Cancelled: it was never sent, and nothing more is said of it.
   if (message?.status === "cancelled") return null;
-  if (message) return outgoingRow(message, connected, true, answersHere).status;
-  const W = OUTBOX_WORDS;
+  if (message) return outgoingRow(message, connected, true, answersHere, false, on).status;
+  const W = outboxWords(on);
   const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;
   if (onItsWay && !historyRead) return said;
   // Gone on its way: history holds it. Gone otherwise: removed or cancelled.
@@ -245,8 +269,9 @@ export function creationRow(
   creation: TaskCreation,
   connected: boolean,
   writes: boolean,
+  on?: string,
 ): OutgoingRow<CreationCommand> {
-  const W = OUTBOX_WORDS;
+  const W = outboxWords(on);
   const said = (status: string, more: Partial<OutgoingRow<CreationCommand>> = {}) => ({
     kind: "outgoing" as const,
     id: creation.id,
@@ -305,15 +330,20 @@ export function withOutgoing(
   writes = true,
   answersHere = false,
   bots?: readonly Pick<Bot, "id" | "name">[],
+  /** On the engine, its machine's name (`endingRows`). */
+  on?: string,
+  /** The engine takes a queued message's Send now: no turn runs, or the running one takes it. */
+  sendsNow = true,
 ): ShownRow[] {
   const active = activeRun(transcript);
-  const bubbles = outgoingBubbles(transcript);
-  const { foot } = endPlaces(transcript);
+  const { foot, resent } = endPlaces(transcript);
+  const drawn = (message: OutgoingMessage) => !resent.messages.has(message.id);
+  const bubbles = outgoingBubbles(transcript).filter(drawn);
   const joined = new Map<string, string>();
   // Steers whose finished run is already in history go before the live rows.
   const afterHistory: OutgoingMessage[] = [];
   for (const run of foot) {
-    const steers = steersOutside(run, transcript);
+    const steers = steersOutside(run, transcript).filter(drawn);
     for (const steer of steers) joined.set(steer.id, run.id);
     if (run !== active && run.anchorItemId !== null && !heldByEngine(run, transcript))
       afterHistory.push(...steers);
@@ -323,7 +353,8 @@ export function withOutgoing(
   rows.forEach((each, at) => {
     if (each.id.startsWith("live:")) live.set(each.id.slice("live:".length), at);
   });
-  const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes, answersHere);
+  const row = (message: OutgoingMessage) =>
+    outgoingRow(message, connected, writes, answersHere, false, on);
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
   const footStart = live.values().next().value ?? end;
@@ -363,7 +394,7 @@ export function withOutgoing(
     } else put(before, promptPlaces.get(message.id) ?? live.get(owner) ?? reply, message);
   }
   // Send now steers into the run, so not while it stops or a question holds every message.
-  const sendNow = active?.state !== "stopping" && !questionPending(transcript, active);
+  const sendNow = sendsNow && active?.state !== "stopping" && !questionPending(transcript, active);
   const shown: ShownRow[] = [
     ...rows
       .slice(0, end)
@@ -378,10 +409,10 @@ export function withOutgoing(
     ...last,
   ];
   return [
-    ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots),
+    ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots, on),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
-      outgoingRow(message, connected, writes, answersHere, sendNow),
+      outgoingRow(message, connected, writes, answersHere, sendNow, on),
     ),
   ];
 }
@@ -400,6 +431,7 @@ function withFootEndings(
   bot: string,
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] | undefined,
+  on: string | undefined,
 ): ShownRow[] {
   const runOf = new Map(transcript.outbox.map((message) => [message.id, message.runId]));
   const first = new Map<string, number>();
@@ -418,7 +450,7 @@ function withFootEndings(
   });
   const after = new Map<number, ShownRow[]>();
   foot.forEach((run, i) => {
-    const ended = endingRows(run, transcript, bot, writes, bots);
+    const ended = endingRows(run, transcript, bot, writes, bots, on);
     const steers = steersWithoutReply.get(run.id) ?? [];
     if (steers.length === 0 && ended.length === 0) return;
     // Without live text, the joined steers follow the prompt, or end before the next run.

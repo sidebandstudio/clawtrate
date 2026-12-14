@@ -20,6 +20,7 @@ import {
   pictureTypeOf,
 } from "@clawtrate/core";
 import { child, elements, parseXml, xmlText, type XmlNode } from "./xml.ts";
+import { Comments, type CommentRef } from "./comments.ts";
 import { openZip, type Zip } from "./zip.ts";
 
 export type Marks = {
@@ -29,9 +30,11 @@ export type Marks = {
   strike?: true;
   sup?: true;
   sub?: true;
+  highlight?: true;
 };
 
 export type Inline =
+  | CommentRef
   | { kind: "text"; text: string; marks: Marks }
   | { kind: "break" }
   /** `href` only for an address outside the file that is `http:`, `https:` or `mailto:`. */
@@ -56,6 +59,7 @@ export type Block =
 export type Left =
   | "changes"
   | "comments"
+  | "some-comments"
   | "text-boxes"
   | "shapes"
   | "charts"
@@ -71,6 +75,7 @@ export type DocxPicture = { type: string; bytes: Uint8Array };
 export type DocxDocument = {
   blocks: Block[];
   notes: Array<{ number: number; blocks: Block[] }>;
+  comments?: number;
   /** Each picture drawn, by its number in the tree; null for one that isn't drawn. */
   pictures: Array<DocxPicture | null>;
   left: Left[];
@@ -130,21 +135,30 @@ export function safeHref(target: string): string | null {
   }
 }
 
+/** Whether a wrapper's content holds a `name` element or another wrapper as a child of its own. */
+const holds = (content: XmlNode, name: string) =>
+  elements(content).some(
+    (each) => each.name === name || each.name === "w:sdt" || each.name === "w:customXml",
+  );
+
 /**
  * The `name` children of `node`, those inside its content controls and custom XML too, as Word
- * shows them: a table's rows, a row's cells. Nested at most `MAX_DOCX_NESTING` deep.
+ * shows them: a table's rows, a row's cells, put in `out`. Nested at most `MAX_DOCX_NESTING` deep.
+ * A wrapper deeper than that isn't opened: when its own children hold a `name` element or another
+ * wrapper, the walk stops there and returns false, `out` keeping what came before it; one whose
+ * children hold neither shows nothing, and the walk goes on past it.
  */
-function within(node: XmlNode, name: string, depth = 0): XmlNode[] {
-  const out: XmlNode[] = [];
+function within(node: XmlNode, name: string, out: XmlNode[], depth = 0): boolean {
   for (const each of elements(node)) {
+    let inner: XmlNode | undefined;
     if (each.name === name) out.push(each);
-    else if (depth < MAX_DOCX_NESTING && each.name === "w:sdt") {
-      const content = child(each, "w:sdtContent");
-      if (content) out.push(...within(content, name, depth + 1));
-    } else if (depth < MAX_DOCX_NESTING && each.name === "w:customXml")
-      out.push(...within(each, name, depth + 1));
+    else if (each.name === "w:sdt") inner = child(each, "w:sdtContent");
+    else if (each.name === "w:customXml") inner = each;
+    if (!inner) continue;
+    if (depth < MAX_DOCX_NESTING ? !within(inner, name, out, depth + 1) : holds(inner, name))
+      return false;
   }
-  return out;
+  return true;
 }
 
 const isOn = (node: XmlNode | undefined) =>
@@ -155,6 +169,8 @@ function marksOf(rPr: XmlNode | undefined): Marks {
   if (!rPr) return marks;
   if (isOn(child(rPr, "w:b"))) marks.bold = true;
   if (isOn(child(rPr, "w:i"))) marks.italic = true;
+  const highlight = child(rPr, "w:highlight")?.attrs["w:val"];
+  if (highlight && highlight !== "none") marks.highlight = true;
   const u = child(rPr, "w:u");
   if (u && u.attrs["w:val"] !== "none") marks.underline = true;
   if (isOn(child(rPr, "w:strike")) || isOn(child(rPr, "w:dstrike"))) marks.strike = true;
@@ -237,6 +253,7 @@ const BULLETS = ["•", "◦", "▪"];
 
 /** Reads one document's tree, counting against its bounds as it goes. */
 class Builder {
+  readonly comments = new Comments();
   blocks = 0;
   cells = 0;
   chars = 0;
@@ -301,6 +318,10 @@ class Builder {
     for (const node of elements(container)) {
       if (this.cut) break;
       switch (node.name) {
+        case "w:commentRangeStart":
+        case "w:commentRangeEnd":
+          this.comments.boundary(node);
+          break;
         case "w:p": {
           for (const piece of this.paragraph(node)) {
             if (piece.kind === "item") {
@@ -354,7 +375,10 @@ class Builder {
 
   private table(node: XmlNode, depth: number): Block {
     const rows: Row[] = [];
-    for (const tr of within(node, "w:tr")) {
+    // Rows and cells wrapped past the bound aren't read: those before them are, then it is cut.
+    const trs: XmlNode[] = [];
+    const whole = within(node, "w:tr", trs);
+    for (const tr of trs) {
       if (this.cut) break;
       const trPr = child(tr, "w:trPr");
       // A row deleted by a tracked change is read as accepted: gone.
@@ -364,7 +388,11 @@ class Builder {
       }
       const header = child(trPr, "w:tblHeader") !== undefined;
       const cells: Cell[] = [];
-      for (const tc of within(tr, "w:tc")) {
+      const tcs: XmlNode[] = [];
+      const wholeRow = within(tr, "w:tc", tcs);
+      for (const tc of tcs) {
+        // Cut inside a cell before this one (a table in it, its text): the row ends at that cell.
+        if (this.cut) break;
         if (this.cells >= MAX_DOCX_CELLS) {
           this.cut = true;
           break;
@@ -378,7 +406,9 @@ class Builder {
         cells.push({ span, blocks: continued ? [] : this.blocksOf(tc, depth) });
       }
       rows.push({ header, cells });
+      if (!wholeRow) this.cut = true;
     }
+    if (!whole) this.cut = true;
     return { kind: "table", rows };
   }
 
@@ -517,8 +547,13 @@ class Builder {
     const here = pieces[pieces.length - 1]!;
     const last = here[here.length - 1];
     // Runs of the same marks are one run of text.
-    if (last?.kind === "text" && sameMarks(last.marks, marks)) last.text += shown;
-    else here.push({ kind: "text", text: shown, marks });
+    if (!this.comments.split && last?.kind === "text" && sameMarks(last.marks, marks))
+      last.text += shown;
+    else {
+      const own = { ...marks };
+      this.comments.track(own);
+      here.push({ kind: "text", text: shown, marks: own });
+    }
   }
 
   /** The inline content of a paragraph or a link, into `pieces` (a new piece at each page break). */
@@ -534,7 +569,15 @@ class Builder {
           const href = rel?.external ? safeHref(rel.target) : null;
           const inner: Inline[][] = [[]];
           this.inlines(each, marks, inner);
-          pieces[pieces.length - 1]!.push({ kind: "link", href, content: inner.flat() });
+          const content = inner.flat();
+          // A comment opens from a button. Never put that control inside a link.
+          pieces[pieces.length - 1]!.push({
+            kind: "link",
+            href: content.some((piece) => piece.kind === "comment" || piece.kind === "link")
+              ? null
+              : href,
+            content,
+          });
           break;
         }
         case "w:ins":
@@ -559,7 +602,8 @@ class Builder {
           this.inlines(each, marks, pieces);
           break;
         case "w:commentRangeStart":
-          this.left.add("comments");
+        case "w:commentRangeEnd":
+          this.comments.boundary(each);
           break;
         case "m:oMath":
         case "m:oMathPara":
@@ -642,9 +686,11 @@ class Builder {
           here().push({ kind: "note", number });
           break;
         }
-        case "w:commentReference":
-          this.left.add("comments");
+        case "w:commentReference": {
+          const ref = this.comments.reference(each);
+          if (ref) here().push(ref);
           break;
+        }
         case "mc:AlternateContent": {
           const choice = child(each, "mc:Choice");
           if (choice) this.runContent(choice, marks, pieces);
@@ -711,7 +757,8 @@ const sameMarks = (a: Marks, b: Marks) =>
   a.underline === b.underline &&
   a.strike === b.strike &&
   a.sup === b.sup &&
-  a.sub === b.sub;
+  a.sub === b.sub &&
+  a.highlight === b.highlight;
 
 const textOf = (node: XmlNode): string =>
   node.children.map((each) => (typeof each === "string" ? each : "")).join("");
@@ -836,6 +883,7 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     (numId, level) => nums.get(numId)?.starts.get(level) ?? null,
   );
   const blocks = builder.blocksOf(body, 0);
+  builder.comments.finish();
 
   // Notes, numbered in the order the text first refers to them. Each note part has relationships
   // of its own: a note's pictures and links are looked up there, never in the main part's.
@@ -881,6 +929,12 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     pictures.push(picture);
   }
 
+  const comments = builder.comments;
+  if (comments.wanted) {
+    // A missing, invalid or oversized optional part must not hide the document itself.
+    comments.resolve(await load("comments").catch(() => null), builder);
+  }
+  if (comments.omitted) builder.left.add(comments.count ? "some-comments" : "comments");
   const macros =
     zip.has("word/vbaProject.bin") ||
     [...rels.values()].some((rel) => relKind(rel.type) === "vbaProject");
@@ -889,6 +943,7 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
   return {
     blocks,
     notes,
+    ...(comments.count ? { comments: comments.count } : {}),
     pictures,
     left: LEFT_ORDER.filter((each) => builder.left.has(each)),
     cut: builder.cut,
@@ -900,6 +955,7 @@ const emptyNode: XmlNode = { name: "", attrs: {}, children: [] };
 const LEFT_ORDER: Left[] = [
   "changes",
   "comments",
+  "some-comments",
   "text-boxes",
   "shapes",
   "charts",

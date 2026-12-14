@@ -1,15 +1,17 @@
 // A message between bots in a task's chat on iPhone (conversation.md, section 10; F-119 F-121
 // F-122 F-123 F-124 F-125 F-437 F-438 F-439 F-440). Closed, the card is two lines: "Messaged",
 // the recipient's avatar and name and the state on the first, the message's first line on the
-// second; on the receiving side "Message from" and the sender. Tapped, it opens in place and holds
-// the reader's place as an action card does, and tapped again it closes: what was sent, with its
-// time, then what came back (the reply with its time, the recipient's live status while it works,
-// or the desktop's sentence), "Open in <bot>", and Raw a step further, scrubbed as an action's is.
+// second; on the receiving side "Message from" and the sender, or "Routine" alone for a routine's.
+// Tapped, it opens in place and holds the reader's place as an action card does, and tapped again
+// it closes: what was sent, with its time, then what came back (the reply with its time, the
+// recipient's live status while it works, or the desktop's sentence), "Open in <bot>", and Raw a
+// step further, scrubbed as an action's is.
 // Touch and hold offers "Copy message" and "Copy raw", which VoiceOver also has as actions. What is
 // open is kept under the call's id (`view-state.ts`), as an action card's is. The words are the
 // view's (presentation/messaged.ts). Nothing but the avatars moves, and they hold still with Reduce
 // Motion, as everywhere (`Creature`).
 
+import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
@@ -21,7 +23,7 @@ import {
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { callRaw } from "../../../../packages/ui/src/cards/model.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
-import { copiedWords, RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
+import { copiedWords, rawPlace, RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { rawShown } from "../presentation/action-details.ts";
 import {
   MESSAGED_WORDS as W,
@@ -29,6 +31,7 @@ import {
   type MessagedView,
   type RawSource,
 } from "../presentation/messaged.ts";
+import { useMachine } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -136,10 +139,18 @@ function Item({
   );
 }
 
-/** Raw as the card shows it, from the call's payload as the action cards read it, or as kept. */
-function rawContent(source: RawSource, cards: ActionCards | null, panel: Panel): RawContent {
+/**
+ * Raw as the card shows it, from the call's payload as the action cards read it, or as kept. On the
+ * engine, its words name the machine (`on`).
+ */
+function rawContent(
+  source: RawSource,
+  cards: ActionCards | null,
+  panel: Panel,
+  on: string | undefined,
+): RawContent {
   if (source.kind === "incoming") return source.content;
-  if (!cards) return { state: "unavailable", reason: RAW_WORDS.failed };
+  if (!cards) return { state: "unavailable", reason: rawPlace(on).failed };
   return callRaw(
     cards.rawState(source.stepId, panel),
     { toolName: source.toolName, startedAt: source.startedAt, endedAt: source.endedAt },
@@ -153,7 +164,6 @@ function rawContent(source: RawSource, cards: ActionCards | null, panel: Panel):
 export function MessagedCard({
   view,
   viewKey,
-  callId,
   taskKey,
   cards,
   held,
@@ -164,7 +174,6 @@ export function MessagedCard({
   view: MessagedView;
   /** What its open state is kept under: the call's id, as its action card's (`viewKeys.call`). */
   viewKey: string;
-  callId?: string | undefined;
   taskKey: string;
   /** What reads a call's Raw (`useActionCards`). */
   cards: ActionCards | null;
@@ -177,13 +186,14 @@ export function MessagedCard({
   onOpen: ((target: OpenTarget) => void) | null;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const { redact, engine } = useRuntime();
+  const on = useMachine();
   const { fontScale } = useWindowDimensions();
   const [open, setOpen] = useView<boolean>(taskKey, viewKey, false);
   const [rawOpen, setRawOpen] = useView<boolean>(taskKey, `raw:${viewKey}`, false);
   // This card's Raw, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<Panel>(() => ({ asked: null }));
-  const raw = () => rawShown(rawContent(view.raw, cards, panel), redact);
+  const raw = () => rawShown(rawContent(view.raw, cards, panel, on), redact, on);
   const shown = rawOpen ? raw() : null;
   // While Raw shows and nothing is kept for it, it is asked for, as an action's Raw is.
   const loading = shown?.state === "loading";
@@ -194,7 +204,7 @@ export function MessagedCard({
     if (rawOpen && cards) return () => cards.release(panel);
   }, [rawOpen, cards, panel]);
 
-  const message = view.message;
+  const { message, cutIncomingItem } = view;
   const choices = [
     ...(message !== null
       ? [
@@ -273,12 +283,6 @@ export function MessagedCard({
       }}
     >
       <Pressable
-        ref={(node) => {
-          if (!node || !cards || !callId) return;
-          const id = callId;
-          cards.lines.set(id, node);
-          return () => void (cards.lines.get(id) === node && cards.lines.delete(id));
-        }}
         testID="messaged-toggle"
         accessibilityRole="button"
         accessibilityLabel={view.spoken}
@@ -310,11 +314,15 @@ export function MessagedCard({
       >
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: S["space-2"] }}>
           <Txt testID="messaged-who" size={TOUCH.bodyText} color="text-muted" style={{ flex: 1 }}>
-            {`${view.verb} `}
-            <Avatar bot={view.who} size={20} />
-            <Txt size={TOUCH.bodyText} weight="medium">
-              {` ${view.who.name}`}
-            </Txt>
+            {view.who ? `${view.verb} ` : view.verb}
+            {view.who && (
+              <>
+                <Avatar bot={view.who} size={20} />
+                <Txt size={TOUCH.bodyText} weight="medium">
+                  {` ${view.who.name}`}
+                </Txt>
+              </>
+            )}
           </Txt>
           {!stack && state}
           <Chevron open={open} />
@@ -331,16 +339,43 @@ export function MessagedCard({
           testID="messaged-body"
           style={{ paddingHorizontal: 14, paddingBottom: S["space-3"], gap: S["space-3"] }}
         >
-          <Item who={view.sent.who} verb={view.sent.verb} at={view.sent.at}>
-            {view.sent.text !== null ? (
-              <Inset testID="messaged-sent" text={view.sent.text} />
-            ) : (
-              <Txt size={S["text-base"]} color="text-muted">
-                {W.noText}
-              </Txt>
-            )}
-          </Item>
-          {back?.kind === "live" && (
+          {/* A task this phone doesn't list can't be opened: its own line says so, alone. */}
+          {view.only !== undefined && !(view.open && "line" in view.open) && (
+            <Txt testID="messaged-note" size={S["text-base"]} color="text-muted">
+              {view.only}
+            </Txt>
+          )}
+          {view.only === undefined && (
+            <Item who={view.sent.who} verb={view.sent.verb} at={view.sent.at}>
+              {view.sent.text !== null ? (
+                <>
+                  <Inset testID="messaged-sent" text={view.sent.text} />
+                  {cutIncomingItem && (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+                      <Txt testID="messaged-ellipsis" accessibilityLabel={CUT_WORDS.notice}>
+                        …
+                      </Txt>
+                      {held?.canReadWhole && (
+                        <Pressable
+                          testID="messaged-show-all"
+                          accessibilityRole="button"
+                          onPress={() => held.selectIncoming(cutIncomingItem, view.sent.text ?? "")}
+                          style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
+                        >
+                          <Txt color="accent">{CUT_WORDS.showAll}</Txt>
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
+                </>
+              ) : (
+                <Txt size={S["text-base"]} color="text-muted">
+                  {engine ? W.noTextHere : W.noText}
+                </Txt>
+              )}
+            </Item>
+          )}
+          {view.only === undefined && back?.kind === "live" && (
             <View
               testID="messaged-live"
               accessible
@@ -356,12 +391,12 @@ export function MessagedCard({
               </Txt>
             </View>
           )}
-          {back?.kind === "reply" && (
+          {view.only === undefined && back?.kind === "reply" && (
             <Item who={back.who} verb="replied" at={back.at}>
               <Inset testID="messaged-reply" text={back.text} />
             </Item>
           )}
-          {back?.kind === "note" && (
+          {view.only === undefined && back?.kind === "note" && (
             <Item who={back.who} verb="" at="">
               <Txt testID="messaged-note" size={S["text-base"]} color="text-muted">
                 {back.text}

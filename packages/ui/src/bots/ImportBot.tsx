@@ -25,13 +25,15 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
-import { CloseIcon } from "../icons.tsx";
+import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { copyOffer, refusedLine, unconfirmedLine } from "./copy-words.ts";
 import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
 import { Dialog } from "./Dialog.tsx";
 import {
-  ADD_NEEDS_ADMIN,
   DROP_LIMIT,
+  ENGINE_DROP_LIMIT,
+  LABEL_CUT,
+  labelCut,
   DROP_LINE,
   fileRows,
   HIDE,
@@ -43,6 +45,7 @@ import {
   MODELS_UNREAD_LINE,
   NEVER_LINES,
   NO_ACCOUNT_LINE,
+  engineNoAccountLine,
   NOT_CREATED_TITLE,
   PICTURE_TOO_BIG,
   PICTURE_UNDECODED,
@@ -58,8 +61,9 @@ import {
   WITHOUT_MODEL,
 } from "./file-words.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AdminBar, JobField, Note, Wait } from "./parts.tsx";
-import { jobGiven } from "./setup-ask.ts";
+import { JobField, Note, Wait } from "./parts.tsx";
+import { JOB_PROMPT, jobGiven } from "./setup-ask.ts";
+import { engineMachine } from "../format.ts";
 
 type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile };
 type Phase =
@@ -82,6 +86,12 @@ type Phase =
   | { at: "result"; chosen: Chosen; plan: CopyPlan; working?: "check" | "retry"; error?: string };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** On the engine a bot's job is its `SOUL.md`: the file's, when it has one, becomes it. */
+const soulOf = (file: BotFile): string | null => {
+  const soul = file.instructions["SOUL.md"];
+  return soul !== undefined && soul.trim() !== "" ? soul : null;
+};
 
 /** The picture decoded in the page: it must decode, and be no larger than Clawtrate sends one. */
 function pictureCheck(url: string): Promise<string | null> {
@@ -151,6 +161,8 @@ export function ImportBot({
     };
   }, []);
   const offer = copyOffer(connection, info);
+  const engine = connection.engine === true;
+  const on = engineMachine(connection);
 
   // Read a chosen file in its order; nothing of a refused file is used or shown but its reason.
   const take = async (picked: File) => {
@@ -228,6 +240,8 @@ export function ImportBot({
     } else if (outcome.kind === "unconfirmed") {
       setPhase({ at: "unconfirmed", chosen, listed: outcome.listed, botId: outcome.botId });
       setSaid("Couldn't confirm creation");
+    } else if (engine) {
+      onClose(outcome.plan.botId);
     } else {
       setPhase({ at: "result", chosen, plan: outcome.plan });
       setSaid(
@@ -241,7 +255,8 @@ export function ImportBot({
   // Add Bot: the file handed to the host, which reads it again; sent once.
   const add = async (chosen: Chosen) => {
     const named = copyName(name);
-    if (named === null || !jobGiven(job)) return;
+    const soul = engine ? soulOf(chosen.file) : null;
+    if (named === null || (soul === null && !jobGiven(job))) return;
     setPhase({ at: "adding", chosen });
     try {
       const buffer = new ArrayBuffer(chosen.bytes.length);
@@ -257,7 +272,7 @@ export function ImportBot({
         stamp,
         name: named,
         ...(checked.current?.model === "unknown" && withoutModel ? { withoutModel: true } : {}),
-        job: cleanJob(job),
+        job: soul === null ? cleanJob(job) : "",
       });
       ended(chosen, outcome);
     } catch {
@@ -326,8 +341,8 @@ export function ImportBot({
     body = (
       <Note tone="warn" testId="import-elsewhere">
         <p>
-          The connection to the gateway changed since this dialog opened, so it no longer applies.
-          Nothing more was sent.
+          The connection to {on ?? "the gateway"} changed since this dialog opened, so it no longer
+          applies. Nothing more was sent.
         </p>
       </Note>
     );
@@ -372,7 +387,7 @@ export function ImportBot({
               >
                 {phase.refused ? "Choose another file…" : "Choose file…"}
               </button>
-              <p className="b-hint">{DROP_LIMIT}</p>
+              <p className="b-hint">{engine ? ENGINE_DROP_LIMIT : DROP_LIMIT}</p>
             </>
           )}
           <input
@@ -394,7 +409,7 @@ export function ImportBot({
   } else if (phase.at === "unconfirmed") {
     body = (
       <Note tone="warn" testId="copy-unconfirmed">
-        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed)}</p>
+        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed, on)}</p>
       </Note>
     );
     foot = (
@@ -442,13 +457,16 @@ export function ImportBot({
     const file = chosen.file;
     const adding = phase.at === "adding";
     const check = phase.at === "review" ? phase.check : null;
-    const settings = settingsRow(file, check);
+    const settings = settingsRow(file, check, engine);
+    const soul = engine ? soulOf(file) : null;
+    // The file's `SOUL.md` shown as the job is not shown again among its files.
+    const rows = fileRows(file).filter((row) => soul === null || row.name !== "SOUL.md");
     const named = copyName(name);
     const canAdd =
       !adding &&
       offer === "ready" &&
       named !== null &&
-      jobGiven(job) &&
+      (soul !== null || jobGiven(job)) &&
       check !== null &&
       (check.model !== "unknown" || withoutModel) &&
       sameStamp(gatewayStamp(connection), stamp);
@@ -469,7 +487,14 @@ export function ImportBot({
             onChange={(event) => setName(event.target.value)}
           />
         </label>
-        <JobField value={job} onChange={setJob} disabled={adding} testId="import-job" />
+        {soul === null ? (
+          <JobField value={job} onChange={setJob} disabled={adding} testId="import-job" />
+        ) : (
+          <div className="b-field" data-testid="import-job">
+            <span>{JOB_PROMPT}</span>
+            <pre className="b-export-text">{soul}</pre>
+          </div>
+        )}
         {phase.at === "review" && phase.note && (
           <Note tone="danger" testId="import-note">
             <p>
@@ -478,6 +503,7 @@ export function ImportBot({
           </Note>
         )}
         <p className="b-hint b-import-line">{reviewLine(file, chosen.fileName)}</p>
+        {engine && labelCut(file.label) && <p className="b-hint">{LABEL_CUT}</p>}
         <Note>
           <p>{REVIEW_NOTE}</p>
         </Note>
@@ -505,7 +531,7 @@ export function ImportBot({
           </Note>
         )}
         <div className="b-import-rows" data-testid="import-rows">
-          {fileRows(file).map((row) => {
+          {rows.map((row) => {
             const open = shown.has(row.name);
             const info = `b-import-file-${row.name === "AGENTS.md" ? "agents" : "soul"}`;
             return (
@@ -515,7 +541,7 @@ export function ImportBot({
                   {row.text !== null && (
                     <button
                       type="button"
-                      className="link-button"
+                      className="unfold"
                       aria-expanded={open}
                       onClick={() =>
                         setShown((was) => {
@@ -527,6 +553,7 @@ export function ImportBot({
                       }
                     >
                       {open ? HIDE : SHOW}
+                      <ChevronIcon className="unfold-chevron" />
                     </button>
                   )}
                 </p>
@@ -552,7 +579,7 @@ export function ImportBot({
               {NEVER_LINES.map((line) => (
                 <li key={line}>{line}</li>
               ))}
-              <li>{NO_ACCOUNT_LINE}</li>
+              <li>{engine ? engineNoAccountLine(file.name) : NO_ACCOUNT_LINE}</li>
             </ul>
           </details>
         </div>
@@ -560,12 +587,9 @@ export function ImportBot({
     );
     foot = (
       <>
-        {!adding && offer === "needs-admin" && (
-          <AdminBar connection={connection} info={info} need={ADD_NEEDS_ADMIN} />
-        )}
         {!adding && offer === "offline" && (
           <Note tone="warn">
-            <p>Not connected to the gateway. Adding a bot needs the connection.</p>
+            <p>Not connected to {on ?? "the gateway"}. Adding a bot needs the connection.</p>
           </Note>
         )}
         <div className="b-actions b-delete-actions">

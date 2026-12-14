@@ -30,16 +30,16 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, working, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
       - list "Marlow's tasks":
         - listitem:
-          - button "Morning digest, routine run, running": Morning digest
+          - button "Morning digest, routine run": Morning digest
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - main "Routines":
@@ -50,7 +50,7 @@
   - button "Pause"
   - button "Edit"
   - button "More"
-  - status: Running since today 5:40 PM
+  - status: Runs weekdays at 8:00 AM, New York.
   - heading "Instruction" [level=3]
   - paragraph: Summarise the notes I added yesterday, and list anything I need to answer today.
   - heading "When to run" [level=3]
@@ -60,28 +60,20 @@
   - definition: New York America/New_York
   - term: Next run
   - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
-  - term: Runs in
-  - definition: A new conversation each time
-  - term: Results
-  - definition: Kept with the run
-  - term: Triggers
-  - definition: Its schedule only. This gateway's webhooks start a bot directly, not a routine.
   - region "Runs":
     - heading "Runs" [level=3]
     - list "Runs":
-      - listitem: today 5:40 PM Running…
       - listitem:
-        - button "today 8:00 AM, Succeeded · 2.6 s · 200 tokens": Today 8:00 AM Succeeded · 2.6 s · 200 tokens
+        - button "today 8:00 AM, Done": Today 8:00 AM Done
       - listitem:
-        - button "yesterday 4:40 AM, started by hand, Succeeded · 3.1 s · 214 tokens": Yesterday 4:40 AM · started by hand Succeeded · 3.1 s · 214 tokens
+        - button "yesterday 4:40 AM, Done": Yesterday 4:40 AM Done
       - listitem:
-        - 'button "Nov 14 8:00 AM, Failed: Channel is required (no configured channels detected)."': "Nov 14 8:00 AM Failed: Channel is required (no configured channels detected)."
+        - 'button "Nov 14 8:00 AM, Failed: That bot is not ready."': "Nov 14 8:00 AM Failed: That bot is not ready."
       - listitem:
-        - button "Nov 13 8:00 AM, Skipped": Nov 13 8:00 AM Skipped
+        - 'button "Nov 13 8:00 AM, Skipped: Its last run has not finished."': "Nov 13 8:00 AM Skipped: Its last run has not finished."
       - listitem:
-        - button "Nov 12 8:00 AM, Succeeded · 2.6 s · 200 tokens": Nov 12 8:00 AM Succeeded · 2.6 s · 200 tokens
+        - button "Nov 12 8:00 AM, Done": Nov 12 8:00 AM Done
       - listitem:
-        - button "Nov 11 8:00 AM, Succeeded · 2.6 s · 200 tokens": Nov 11 8:00 AM Succeeded · 2.6 s · 200 tokens
-    - paragraph: The list starts with up to 20 runs that finished most recently. By default the gateway keeps 7 days of runs, and each run's conversation for 24 hours; it can be set to keep them longer.
+        - button "Nov 11 8:00 AM, Done": Nov 11 8:00 AM Done
   - status: Queued Morning digest
 - status

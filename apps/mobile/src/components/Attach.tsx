@@ -9,7 +9,14 @@
 // picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
 
 import type { SendLimits } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import type { Picked } from "../host/pickers.ts";
 import {
@@ -191,34 +198,45 @@ export function AttachedFiles({
   line,
   onRemove,
   onHeight,
+  reply,
+  tasks = [],
 }: {
   view: AttachedView;
   line: string | null;
   onRemove: (key: string) => void;
   /** How tall they are drawn. */
   onHeight?: (height: number) => void;
+  reply?: ReactNode;
+  tasks?: ReactNode[];
 }) {
   const { c } = useTheme();
   const { height } = useWindowDimensions();
-  if (view.rows.length === 0 && line === null) return null;
+  if (!reply && view.rows.length === 0 && tasks.length === 0 && line === null) return null;
   return (
     <View
       testID="attached"
       style={{ gap: S["space-2"] }}
       onLayout={({ nativeEvent }) => onHeight?.(nativeEvent.layout.height)}
     >
+      {reply}
       {line !== null && (
         <Txt testID="attach-line" size={S["text-sm"]} color="text-muted">
           {line}
         </Txt>
       )}
-      {view.rows.length > 0 && (
+      {(view.rows.length > 0 || tasks.length > 0) && (
         <ScrollView
           testID="attached-list"
           style={{ maxHeight: chipsMaxHeight(height) }}
-          contentContainerStyle={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}
+          contentContainerStyle={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: S["space-2"],
+          }}
           keyboardShouldPersistTaps="handled"
         >
+          {tasks}
           {view.rows.map((row) => (
             <Chip key={row.key} row={row} onRemove={() => onRemove(row.key)} />
           ))}

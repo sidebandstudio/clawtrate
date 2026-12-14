@@ -29,7 +29,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -195,13 +195,15 @@
       - group: Source
     - paragraph: "The services it touches:"
     - paragraph: This kind of diagram isn't drawn here, so its source is shown.
-    - code: classDiagram Registry <|-- HomeServer
-    - button "Copy the code"
-    - status
+    - group "Mermaid":
+      - button "Copy the code"
+      - code: classDiagram Registry <|-- HomeServer
+      - status
     - paragraph: "A draft that was never finished:"
     - paragraph: This diagram couldn't be read at line 3, so its source is shown.
-    - code: "sequenceDiagram CI->>R: Push CI=>H: Deploy"
-    - button "Copy the code"
-    - status
+    - group "Mermaid":
+      - button "Copy the code"
+      - code: "sequenceDiagram CI->>R: Push CI=>H: Deploy"
+      - status
   - status
 - status

@@ -2,10 +2,11 @@
 // as it was received or kept, each part under its own heading, and a sentence for each part that
 // is not here. Apart from the cards that draw it, so the desktop's and the iPhone's say the same.
 
-import type { ActionCall, Step, StepRaw } from "@clawtrate/core";
+import type { ActionCall, Step, StepRaw, Thought } from "@clawtrate/core";
 import type { RawContent } from "../cards/raw.ts";
 import { formatJson, timeOf, tookOf as tookText } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/raw-reads.ts";
+import { atStart } from "../format.ts";
 
 /** What Raw reads beyond the call: the engine's step and run for it, and its whole payload. */
 export type RawEnv = {
@@ -14,6 +15,8 @@ export type RawEnv = {
   stepOf: (callId: string) => { step: Step; runId: string } | undefined;
   /** A step's raw payload, read whole when needed. */
   rawState: (stepId: string) => StepRawState;
+  /** On the engine, the machine the call ran on, named where the gateway was. */
+  on?: string | undefined;
 };
 
 type Loaded = Extract<RawContent, { state: "loaded" }>;
@@ -123,12 +126,12 @@ export function rawContentOf(
         label: "Result",
         text:
           raw.source === "history"
-            ? "The gateway's history holds no result for this call."
+            ? `${env.on === undefined ? "The gateway" : atStart(env.on)}'s history holds no result for this call.`
             : "No result for this call was received.",
       });
   } else {
     notes.push(
-      "This app no longer holds what the gateway sent; only the texts it keeps of the call are here.",
+      `This app no longer holds what ${env.on ?? "the gateway"} sent; only the texts it keeps of the call are here.`,
     );
     const argsText = found.step.argsText?.text;
     if (argsText !== undefined) {
@@ -164,6 +167,44 @@ export function rawContentOf(
       timing,
       ids,
       ...(notes.length ? { notes } : {}),
+    },
+  };
+}
+
+/** What the gateway sent for reasoning: each segment's event as received. */
+export function thoughtRaw(
+  thought: Thought,
+  env: Pick<RawEnv, "rawState" | "sessionKey" | "on">,
+): { content: RawContent; load: () => void } {
+  const states = thought.segments.map((segment) => env.rawState(segment.id));
+  const pending = states.find((s) => s.state === "pending");
+  const load = () => states.forEach((s) => s.load());
+  if (pending && pending.state === "pending") return { content: pending.content, load };
+  const events: Array<[string, unknown]> = [];
+  states.forEach((s, i) => {
+    if (s.state !== "available" || !s.raw) return;
+    const label =
+      s.raw.source === "live"
+        ? `Reasoning event as received${states.length > 1 ? ` (${i + 1})` : ""}`
+        : `Reasoning as ${env.on ?? "the gateway"}'s history returned it${states.length > 1 ? ` (${i + 1})` : ""}`;
+    events.push([label, s.raw.call]);
+  });
+  return {
+    load,
+    content: {
+      state: "loaded",
+      events,
+      ids: [
+        { label: "Reasoning", value: thought.id },
+        { label: "Session", value: env.sessionKey },
+      ],
+      ...(events.length
+        ? {}
+        : {
+            notes: [
+              `${env.on === undefined ? "The gateway" : atStart(env.on)} did not keep this event.`,
+            ],
+          }),
     },
   };
 }

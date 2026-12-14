@@ -2,7 +2,7 @@
 // 1440 and phone width in both themes, loaded and failed, and it is drawn only
 // from what the host read through the gateway's download. The scene is written
 // in the gateway's own shapes (apps/desktop/src/fixture/pictures.ts); the live
-// check is e2e/ui-pictures.spec.ts.
+// check, on the engine, is e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
@@ -13,6 +13,18 @@ const ALT = "Picture made from the description: A sun over a green hill, in flat
 const open = (page: Page, scene: string, theme: "light" | "dark") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
 const picture = (page: Page) => page.getByTestId("picture");
+/** The gateway the page drew its pictures from, as a read is held to it. */
+const drawnOn = (page: Page) =>
+  page.evaluate(() => {
+    const { connection } = (
+      window as unknown as {
+        clawtrateFixture: {
+          getState(): { connection: { gatewayId: string | null; target: number } };
+        };
+      }
+    ).clawtrateFixture.getState();
+    return { gatewayId: connection.gatewayId, target: connection.target };
+  });
 const sent = (page: Page) =>
   page.evaluate(() =>
     (
@@ -52,6 +64,30 @@ for (const size of [WIDE, PHONE]) {
   }
 }
 
+test.describe("a picture the bot drew", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-535: a table the bot drew with code as a PNG and handed over with a MEDIA: line is drawn in the chat as a picture", async ({
+    page,
+  }) => {
+    await open(page, "pictures-drawn", "dark");
+    await expect(picture(page)).toHaveAttribute("data-state", "shown");
+    await expect
+      .poll(() =>
+        picture(page)
+          .getByRole("img")
+          .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth === 640),
+      )
+      .toBe(true);
+    // The gateway took the MEDIA: line out of the reply's text: only its words are left.
+    await expect(page.getByText("Here it is as a picture.")).toBeVisible();
+    await expect(page.getByText("MEDIA:", { exact: false })).toHaveCount(0);
+    await picture(page).scrollIntoViewIfNeeded();
+    await settle(page);
+    await expect(page).toHaveScreenshot("pictures-pictures-drawn-dark-1440.png");
+  });
+});
+
 test.describe("pictures behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
@@ -75,6 +111,7 @@ test.describe("pictures behaviour", () => {
         type: "readChatPicture",
         key: "agent:otto:disk-space",
         artifactId: "artifact_managed_image_2de197ca-510c-4299-bd7a-ded7fe92de0c",
+        stamp: await drawnOn(page),
       },
     ]);
     expect(media).toEqual([]);
@@ -106,6 +143,7 @@ test.describe("pictures behaviour", () => {
         type: "readChatPicture",
         key: "agent:otto:disk-space",
         artifactId: "artifact_managed_image_fbabd0fe-ab39-4db6-88ba-6bb4bb348ea3",
+        stamp: await drawnOn(page),
       },
     ]);
   });

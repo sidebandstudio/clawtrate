@@ -5,13 +5,15 @@
 // values are facts and nothing is offered. A bot's own model and effort stay in its settings.
 
 import {
+  FAST_MODE_COST,
+  isFast,
   parseModelRef,
+  taskFastLine,
+  taskFastAnnouncement,
+  offersFastMode,
   type Bot,
   type CatalogModel,
-  type ClawtrateBridge,
-  type ClawtrateState,
   type ConnectionState,
-  type GatewayStamp,
   type ReadStamp,
   type Task,
   type TaskModelPatch,
@@ -22,14 +24,42 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
-import { levelWord } from "./bots/words.ts";
-import { modelChangeWords, nextMade, rememberModelChange } from "./task-model.ts";
+import { FastSwitch } from "./bots/FastModeSwitch.tsx";
+import { levelWord, modelsOf, todayNote } from "./bots/words.ts";
+import {
+  liveRead,
+  modelChangeWords,
+  nextMade,
+  rememberModelChange,
+  rowAfter,
+  unconfirmed,
+  type PaneRead,
+} from "./task-model.ts";
 import { TASK_TURN_UNREAD } from "@clawtrate/core";
+import { engineMachine } from "./format.ts";
+
+export { liveRead, rowAfter, shows, UNCONFIRMED } from "./task-model.ts";
+export type { PaneRead } from "./task-model.ts";
 
 /** The task's model as its session row reports it: its own, else the one it inherits. */
 export function taskModelRef(task: Pick<Task, "modelOverride" | "inheritedModel">) {
   return parseModelRef(task.modelOverride ?? task.inheritedModel ?? null);
+}
+
+/**
+ * What choosing a model in the menu writes: the model alone, the task's own effort kept. On the
+ * engine the model the task inherits is its bot's choice again.
+ */
+export function chosenModel(
+  engine: boolean,
+  provider: string,
+  value: string,
+  inherited: string | undefined,
+): TaskModelPatch {
+  const model = `${provider}/${value}`;
+  return { model: engine && model === inherited ? null : model };
 }
 
 /** Whether a turn of the task is under way, waiting on the person included, so a change waits. */
@@ -43,31 +73,6 @@ type Status =
   /** `unread`: the gateway couldn't say whether a turn runs; asked again at the next list read. */
   | { kind: "saving"; held: boolean; unread?: boolean; patch: TaskModelPatch; order: number }
   | { kind: "failed"; text: string };
-
-/** A pane's read stamp: the gateway, the connection's target, and the hello it was read on. */
-export type PaneRead = GatewayStamp & { connectedAt: number | null };
-
-/** The words when the gateway's answer, or a read after it, doesn't show the change. */
-export const UNCONFIRMED = "Couldn't confirm the change. Showing what the gateway has.";
-
-/**
- * Where the task's row on screen was read, when that is the live connection: the gateway that
- * named itself, the connection's target and its hello. Null while the rows on screen are kept
- * from before (after a reconnect, until the new list arrives), so nothing is offered then.
- */
-export function liveRead(
-  read: ReadStamp | null,
-  connection: Pick<ConnectionState, "status" | "gatewayId" | "target" | "connectedAt">,
-): PaneRead | null {
-  if (connection.status !== "connected" || read === null || read.gatewayId === null) return null;
-  if (
-    read.gatewayId !== connection.gatewayId ||
-    read.target !== connection.target ||
-    read.connectedAt !== connection.connectedAt
-  )
-    return null;
-  return { gatewayId: read.gatewayId, target: read.target, connectedAt: read.connectedAt };
-}
 
 /** The pane's read for a task: none for a row with no session id, which the write's guard needs. */
 export function paneRead(
@@ -93,77 +98,27 @@ export function scopeOf(target: TaskModelTarget, read: PaneRead | null): string 
 }
 
 /** The words of a change that failed: the gateway's reason, or that its answer didn't come. */
-export function failedWords(error: unknown): string {
+export function failedWords(error: unknown, on?: string): string {
   const message = error instanceof Error ? error.message : String(error);
   if (
     (error instanceof Error && error.name === "OutcomeUnknownError") ||
     /didn't confirm/.test(message)
   )
-    return UNCONFIRMED;
+    return unconfirmed(on);
   return `Couldn't change the model: ${message}`;
 }
 
-/** How long a save waits for a read of the row that shows its change, after the gateway took it. */
-const SNAPSHOT_WAIT_MS = 3_000;
-
-/** Whether a row, of the change's own task and session, shows what a patch set. */
-export function shows(
-  row: Task | undefined,
-  patch: TaskModelPatch,
-  target?: TaskModelTarget,
-): boolean {
-  if (!row) return false;
-  if (target && (row.key !== target.key || (row.sessionId ?? null) !== target.sessionId))
-    return false;
-  if (patch.model !== undefined && (row.modelOverride ?? null) !== patch.model) return false;
-  if (patch.thinkingLevel !== undefined && (row.effort ?? null) !== patch.thinkingLevel)
-    return false;
-  return true;
-}
-
 /**
- * The task's row once a read shows the change (the answer to the command can come before the
- * snapshot that follows it): a row of the same task and session, in rows read on the connection
- * the change was made on. Undefined when none comes within the wait: the change is then not
- * confirmed, and nothing is said of it.
+ * The Details group's form: selects where the connection writes; else the task's model and effort
+ * as facts. `unavailable` is facts too, with the grey line, while the engine doesn't list a task's
+ * models: the selects that read fills are left out.
  */
-export function rowAfter(
-  bridge: Pick<ClawtrateBridge, "getState" | "subscribe">,
-  target: TaskModelTarget,
-  patch: TaskModelPatch,
-  read: PaneRead,
-  waitMs = SNAPSHOT_WAIT_MS,
-): Promise<Task | undefined> {
-  const find = (state: ClawtrateState) => {
-    const here = liveRead(state.discovery.tasksRead, state.connection);
-    // Rows read on the connection the change was made on, never a later one.
-    if (
-      here?.gatewayId !== read.gatewayId ||
-      here.target !== read.target ||
-      here.connectedAt !== read.connectedAt
-    )
-      return undefined;
-    const row = state.tasksByBot[target.botId]?.find((each) => each.key === target.key);
-    return shows(row, patch, target) ? row : undefined;
-  };
-  return new Promise((resolve) => {
-    let done = false;
-    let unsubscribe = () => {};
-    const finish = (row: Task | undefined) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      unsubscribe();
-      resolve(row);
-    };
-    const timer = setTimeout(() => finish(undefined), waitMs);
-    const now = find(bridge.getState());
-    if (now) return finish(now);
-    unsubscribe = bridge.subscribe((state) => {
-      const row = find(state);
-      if (row) finish(row);
-    });
-  });
+export function modelForm(
+  interactive: boolean,
+  models: { status: string; failure?: unknown },
+): "selects" | "facts" | "unavailable" {
+  if (!interactive) return "facts";
+  return models.status === "error" && isNotAvailable(models.failure) ? "unavailable" : "selects";
 }
 
 export function TaskModel({
@@ -186,13 +141,20 @@ export function TaskModel({
   announce: (text: string) => void;
 }) {
   const bridge = useBridge();
-  const { discovery } = useClawtrateState();
+  const { discovery, accounts } = useClawtrateState();
   const ref = taskModelRef(task);
+  // On the engine a model goes by the name its agent gives it; on a gateway, by its id.
+  const engine = connection.engine === true;
+  const nameOf = (model: string) => {
+    if (!engine) return model;
+    const id = parseModelRef(model)?.model ?? model;
+    return modelsOf(accounts, ref?.provider ?? "").find((m) => m.id === id)?.name ?? id;
+  };
   // The models read for this task on this connection, by the key they were read under: an answer
   // under another key is not this one's, and reads as loading.
   const [held, setHeld] = useState<{
     key: string;
-    answer: TaskModels | { status: "error" };
+    answer: TaskModels | { status: "error"; failure: unknown };
   } | null>(null);
   const target: TaskModelTarget = {
     key: task.key,
@@ -222,7 +184,8 @@ export function TaskModel({
     const stamp = { gatewayId: read.gatewayId, target: read.target };
     bridge.invoke({ type: "listTaskModels", task: target, stamp }).then(
       (answer) => n === reads.current && setHeld({ key, answer }),
-      () => n === reads.current && setHeld({ key, answer: { status: "error" } }),
+      (failure: unknown) =>
+        n === reads.current && setHeld({ key, answer: { status: "error", failure } }),
     );
     return () => {
       reads.current += 1;
@@ -243,8 +206,10 @@ export function TaskModel({
     const held = running(transcript);
     // The turns there are now: one that starts before the change is written ran on the old model.
     const before = new Set((transcript?.runs ?? []).map((run) => run.id));
-    setStatus({ kind: "saving", held, patch, order });
-    if (held) announce(`Held until ${bot.name}'s turn ends`);
+    // On the engine nothing waits: the change lands at once and the running turn keeps its model.
+    const waits = held && !engine;
+    setStatus({ kind: "saving", held: waits, patch, order });
+    if (waits) announce(`Held until ${bot.name}'s turn ends`);
     try {
       const receipt = await bridge.invoke({
         type: "setTaskModel",
@@ -257,7 +222,7 @@ export function TaskModel({
       const now = await rowAfter(bridge, target, patch, read);
       if (scopeNow.current !== mine) return;
       if (!now) {
-        setStatus({ kind: "failed", text: UNCONFIRMED });
+        setStatus({ kind: "failed", text: unconfirmed(engineMachine(connection)) });
         return;
       }
       const after = bridge.getState().transcripts[target.key]?.runs ?? [];
@@ -268,22 +233,28 @@ export function TaskModel({
         stamp,
         at: receipt.at,
         text: modelChangeWords(
-          patch,
+          // On the engine a model goes by its name (rule 18).
+          engine && patch.model ? { ...patch, model: nameOf(patch.model) } : patch,
           bot.name,
           receipt.previousEffort,
           now.effort ?? null,
           overtaken,
+          now.fast?.mode ?? null,
         ),
       });
       setStatus({ kind: "idle" });
       announce(
-        patch.model !== undefined ? "Model changed for this task" : "Effort changed for this task",
+        patch.model !== undefined
+          ? "Model changed for this task"
+          : patch.fastMode !== undefined
+            ? taskFastAnnouncement(now.fast?.mode)
+            : "Effort changed for this task",
       );
     } catch (error) {
       // The gateway couldn't say whether a turn runs: the change waits for the next list read.
       if (error instanceof Error && error.message === TASK_TURN_UNREAD)
         setStatus({ kind: "saving", held: true, unread: true, patch, order });
-      else setStatus({ kind: "failed", text: failedWords(error) });
+      else setStatus({ kind: "failed", text: failedWords(error, engineMachine(connection)) });
     }
   };
 
@@ -300,6 +271,34 @@ export function TaskModel({
   }, [listRead]);
 
   if (!ref) return null;
+  // The task's fast mode, as its row says, and where from: the bot's own default or the
+  // gateway's is told apart only from a config this device read (its bots' settings).
+  const binding = accounts.bindings.find((each) => each.botId === task.botId);
+  // What it costs, under every fast switch, after where the task's setting comes from.
+  const from = taskFastLine(task.fast, bot.name, binding);
+  const fastLine = from ? `${from}. ${FAST_MODE_COST}` : FAST_MODE_COST;
+  const fastSwitch = (modelRow: CatalogModel | undefined, offered: boolean) => {
+    // No switch where the gateway reports no fast mode, or confirms it does nothing for the model;
+    // on the engine, only where its agent's list says the model can run fast.
+    const offers = engine
+      ? modelsOf(accounts, ref.provider).find((m) => m.id === ref.model)?.supportsFast === true
+      : offersFastMode(modelRow);
+    if (!task.fast || !offers) return null;
+    const fast = task.fast;
+    const going = status.kind === "saving" ? status.patch.fastMode : undefined;
+    // While a press goes, what was chosen.
+    const on = typeof going === "boolean" ? going : isFast(fast.mode);
+    return (
+      <FastSwitch
+        id="task-fast"
+        testId="task-fast-mode"
+        on={on}
+        line={fastLine}
+        disabled={!offered || busy || read === null}
+        onSwitch={(next) => void save({ fastMode: next })}
+      />
+    );
+  };
   const effortWord = task.effort ? levelWord(task.effort) : `${bot.name}'s own`;
   const own = task.modelOverride === undefined && task.effort === undefined;
   const info = (
@@ -314,7 +313,8 @@ export function TaskModel({
     </h3>
   );
 
-  if (!interactive)
+  const form = modelForm(interactive, models);
+  if (form !== "selects")
     return (
       <>
         {head}
@@ -322,13 +322,21 @@ export function TaskModel({
         <dl className="facts" data-testid="task-model">
           <div>
             <dt>Model</dt>
-            <dd>{`${ref.provider}/${ref.model}`}</dd>
+            {/* Its short name, as the menu shows it where it can be changed (rule 18). */}
+            <dd>{nameOf(ref.model)}</dd>
           </div>
           <div>
             <dt>Effort</dt>
             <dd>{effortWord}</dd>
           </div>
         </dl>
+        {form === "unavailable"
+          ? notAvailable("Choosing a model", models.status === "error" ? models.failure : null)
+          : // No model list is read here: the gateway's picker says whether the model takes it.
+            fastSwitch(
+              modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
+              false,
+            )}
       </>
     );
 
@@ -337,11 +345,13 @@ export function TaskModel({
   const row = list.find((m) => m.id === ref.model);
   const modelChoices = [
     // The chosen model always has a checked row, listed or not.
-    ...(row ? [] : [{ value: ref.model, label: ref.model }]),
+    ...(row ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
     ...list.map((m) => ({
       value: m.id,
-      label: m.id,
+      label: (engine && m.name) || m.id,
       ...(m.available ? {} : { disabled: true, note: "Not available" }),
+      // On the engine, the agent's default names the model it runs today.
+      ...(m.available && m.today ? { note: todayNote(m.today) } : {}),
     })),
   ];
   const levels = row?.levels ?? [];
@@ -378,8 +388,8 @@ export function TaskModel({
           disabled={busy || read === null || models.status !== "ready"}
           testId="task-model-select"
           onChoose={(value) => {
-            if (value === ref.model) return;
-            void save({ model: `${ref.provider}/${value}` });
+            if (value !== ref.model)
+              void save(chosenModel(engine, ref.provider, value, task.inheritedModel));
           }}
         />
         <Select
@@ -393,6 +403,7 @@ export function TaskModel({
           }}
         />
       </div>
+      {fastSwitch(row, models.status === "ready")}
       {status.kind === "saving" && (
         <p className="b-hint" data-testid="task-model-line">
           {status.unread

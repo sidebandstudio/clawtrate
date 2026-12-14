@@ -1,0 +1,38 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - strong: No bots
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "No bots to show" [level=1]
+  - status
+- dialog "Undo stopped":
+  - heading "Undo stopped" [level=2]
+  - button "Close"
+  - list:
+    - listitem:
+      - paragraph: Juniper
+      - paragraph: Removal unconfirmed
+    - listitem:
+      - paragraph: Marlow
+      - paragraph: 9 chats
+      - button "Open"
+    - listitem:
+      - paragraph: Pip
+      - paragraph: 2 routines, paused · 1 skill
+      - button "Open"
+  - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
+  - status: We couldn't confirm whether Juniper was removed. Check the bot list before trying Undo again.
+  - button "6 things stayed behind"
+  - button "Undo"
+  - button "Done"
+- status

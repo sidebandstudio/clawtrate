@@ -10,23 +10,18 @@ import {
   CLI_PAST_TIMEOUT_S,
   F017_RUN,
   f020Runs,
+  LOAD_WAIT_MS,
   MAESTRO_LOOKUP_MS,
   MIN_TIMEOUT_S,
   runLimit,
   startHeld,
-  statusLineRun,
   type Flows,
   type HeldRun,
 } from "../simulator/held-runs.ts";
 
 const f020 = f020Runs("agent:marlow:ios-anything-new-c62c", "Anything new c62c");
 /** Every run a check holds open. */
-const HELD_RUNS: HeldRun[] = [
-  f020.first,
-  f020.second,
-  F017_RUN,
-  statusLineRun("agent:marlow:ios-status-line-c62c"),
-];
+const HELD_RUNS: HeldRun[] = [f020.first, f020.second, F017_RUN];
 
 /** A command's limit as Maestro keeps it: its own `timeout`, else its lookup limit. */
 function ownLimitMs(command: Step): number {
@@ -50,6 +45,53 @@ function longer(run: HeldRun, part: "held" | "released", ms: number): HeldRun {
 }
 
 describe("a run a check holds open", () => {
+  it("F-020: after the Disconnect tap, waits for the Settings top level's gateway state", () => {
+    const flow = f020.first.held["disconnect-during-run"]!;
+    const at = flow.findIndex((step) => JSON.stringify(step) === '{"tapOn":{"id":"disconnect"}}');
+    expect(at).toBeGreaterThanOrEqual(0);
+    // Only Gateway details draws `gateway-state-text`; the check stays on the top level (#1949).
+    expect(flow[at + 1]).toEqual({
+      extendedWaitUntil: {
+        visible: { id: "settings-gateway-state", text: "Disconnected" },
+        timeout: 30_000,
+      },
+    });
+  });
+
+  it("F-020: after Reconnect clears the strip, waits for the restored reply before scrolling to the live avatar", () => {
+    const flow = f020.first.held["reconnect-during-run"]!;
+    const cleared = flow.findIndex(
+      (step) =>
+        JSON.stringify(step) ===
+        '{"extendedWaitUntil":{"notVisible":{"id":"status-strip"},"timeout":120000}}',
+    );
+    expect(cleared).toBeGreaterThanOrEqual(0);
+    // Reconnect clears the strip before chat.history returns; scrolling before then burns a short
+    // budget on the loading state and three screens of text (#1711).
+    expect(flow[cleared + 1]).toEqual({
+      extendedWaitUntil: {
+        visible: { id: "turn-bot" },
+        timeout: LOAD_WAIT_MS,
+      },
+    });
+    expect(flow[cleared + 2]).toEqual({
+      scrollUntilVisible: {
+        element: { id: "running-avatar-live" },
+        direction: "DOWN",
+        timeout: 180_000,
+      },
+    });
+  });
+
+  it("F-020: reopened in the task, waits for its history before scrolling six screens to the working line", () => {
+    const flow = f020.second.held.reopened!;
+    expect(flow.at(-3)).toHaveProperty("tapOn");
+    expect(flow.slice(-2)).toEqual([
+      { extendedWaitUntil: { visible: { id: "turn-bot" }, timeout: LOAD_WAIT_MS } },
+      { scrollUntilVisible: { element: { id: "running" }, direction: "DOWN", timeout: 180_000 } },
+    ]);
+  });
+
   it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
     "%s: its --timeout covers its flows' limits while held and after release",
     (_, run) => {
@@ -94,8 +136,8 @@ describe("a run a check holds open", () => {
     },
   );
 
-  it("looks once in F-020's first run, twice in F-017's and once in the status line check's", () => {
-    expect(HELD_RUNS.map((run) => run.looks ?? 0)).toEqual([1, 0, 2, 1]);
+  it("looks once in F-020's first run and twice in F-017's", () => {
+    expect(HELD_RUNS.map((run) => run.looks ?? 0)).toEqual([1, 0, 2]);
   });
 
   // The scripted model ends a held stream by itself after its own limit: one shorter than a

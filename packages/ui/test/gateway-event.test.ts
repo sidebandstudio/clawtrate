@@ -86,3 +86,33 @@ describe("#637: a system item in the conversation (SystemLine)", () => {
       );
   });
 });
+
+describe("#1061: the gateway's notice that a task changed", () => {
+  const NOTICE =
+    'Session "agent:marlow:newsletter-intro" changed (other actor). Reconcile before acting: session_status sessionKey "agent:marlow:newsletter-intro" changesSince 7.';
+  // As OpenClaw 2026.10.6 stores it: its delivery names the event's occurrence, not its key.
+  const notice = {
+    ...row(NOTICE),
+    provenance: { kind: "internal_system", sourceTool: "session" },
+    idempotencyKey: "r2:user",
+    __openclaw: {
+      senderIsOwner: false,
+      transport: { channel: "webchat", messageId: "occurrence-1" },
+      id: "ev-2",
+      idempotencyKey: "r2:user",
+      seq: 3,
+    },
+  };
+
+  it("is the gateway's line on 2026.10.6 too, with the notice behind the disclosure, said to be the gateway's own", () => {
+    const [item] = mapHistory([notice]);
+    const markup = renderToStaticMarkup(createElement(SystemLine, { item: item! }));
+    expect(markup).toContain('data-testid="gateway-event"');
+    expect(markup).toContain(
+      `<p class="gateway-event-note">OpenClaw&#x27;s own notice to the bot that another task changed.</p><p class="gateway-event-text">${NOTICE.replaceAll('"', "&quot;")}</p>`,
+    );
+    expect(markup).not.toContain("Written by whatever started this turn");
+    for (const part of ["avatar", "bubble", "msg-actions", "You"])
+      expect(markup).not.toContain(part);
+  });
+});

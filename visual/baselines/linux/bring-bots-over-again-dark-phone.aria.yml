@@ -1,0 +1,49 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on Claude Code or Codex, on a plan you already pay for.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Not on this Mac.
+      - button "Set up"
+  - heading "Bring your bots over" [level=3]
+  - paragraph: Found 1 in OpenClaw
+  - paragraph: Copies them here. Nothing changes where they are now.
+  - button "Bring them over"
+  - button "Make a new bot"
+- dialog "From OpenClaw":
+  - button "Back"
+  - heading "From OpenClaw" [level=2]
+  - button "Close"
+  - paragraph: Runs on
+  - list:
+    - listitem:
+      - checkbox "Otto" [checked]
+      - paragraph: Otto
+      - paragraph: Already here · 6 new chats
+      - text: Claude Code
+    - listitem:
+      - checkbox "Juniper"
+      - paragraph: Juniper
+      - paragraph: Already here · nothing new
+    - listitem:
+      - checkbox "Wren" [checked]
+      - paragraph: Wren
+      - paragraph: New · 3 chats · 1 skill
+      - text: Claude Code
+  - paragraph: Changes you made to a bot here are kept.
+  - button "Bring over what's new"
+- status

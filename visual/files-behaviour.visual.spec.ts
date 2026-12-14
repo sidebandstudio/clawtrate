@@ -162,6 +162,11 @@ test.describe("the Files tab", () => {
     await expect(page.getByTestId("reader-writing")).toContainText(
       "Otto is writing this file. It updates when the write finishes.",
     );
+    // The writing banner can appear while the first preview is still loading. A change
+    // needs a displayed version to compare with the one that arrives next.
+    const preview = page.locator(".reader-preview");
+    await expect(preview).toContainText("61% after the move.");
+    await expect(preview).not.toContainText("Checked again");
     const lists = async () => (await sent(page)).filter((c) => c.type === "listTaskFiles").length;
     const reads = async () => (await sent(page)).filter((c) => c.type === "readTaskFile").length;
     const listsBefore = await lists();
@@ -206,9 +211,7 @@ test.describe("the Files tab", () => {
     // The open file is read again when its write lands.
     await expect.poll(reads).toBe(readsBefore + 1);
     // What the write made replaces the open preview in place, and says so.
-    await expect(page.locator(".reader-preview")).toContainText(
-      "Checked again at 5:39 PM: still 61%.",
-    );
+    await expect(preview).toContainText("Checked again at 5:39 PM: still 61%.");
     await expect(page.getByTestId("reader-note")).toHaveText("Updated just now");
     await expect(page.getByTestId("work-announcer")).toHaveText("disk-2026-11-16.md updated");
     // The list is fetched once, after the burst.

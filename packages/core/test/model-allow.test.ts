@@ -586,6 +586,7 @@ function engineOn(
       return fake.gateway.handlers[method]!(params);
     },
     readAgain: (read) => read(),
+    supersededAgain: (read) => read(),
     get: () => state,
     update: (change) => {
       state = change(state);

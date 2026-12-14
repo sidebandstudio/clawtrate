@@ -22,6 +22,7 @@ on:
       # The assembler and every file it loads (apps/desktop/test/site-workflow.test.ts).
       - "apps/desktop/packaging/site-feed.ts"
       - "apps/desktop/packaging/beta-files.ts"
+      - "apps/desktop/packaging/engine-pins.ts"
       - "apps/desktop/packaging/feed.ts"
       - "apps/desktop/packaging/update-defines.ts"
       - "apps/desktop/packaging/signing.ts"
@@ -30,6 +31,8 @@ on:
       - "apps/desktop/src/main/update/feed.ts"
       - "apps/desktop/src/main/update/version.ts"
       - "apps/desktop/src/main/update/whats-new.ts"
+      - "packages/engine/src/update-keys.ts"
+      - "packages/engine/src/version.ts"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -52,6 +55,7 @@ jobs:
     outputs:
       tag: ${{ steps.assemble.outputs.tag }}
       pinned: ${{ steps.assemble.outputs.pinned }}
+      engine: ${{ steps.assemble.outputs.engine }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -87,14 +91,16 @@ jobs:
       # A beta may have been withdrawn since the build job assembled it: GitHub
       # answers 404 for a draft's tag, so a withdrawn beta fails here and the
       # last deployment stays. The withdrawal's own run then deploys what is left.
-      # Both feeds are checked: the newest beta, and the pinned one when there is one.
+      # Every feed is checked: the newest beta, the pinned one when there is one, and the one
+      # the engine feed comes from when there is one.
       - name: Check the assembled beta is still published
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
           PINNED: ${{ needs.build.outputs.pinned }}
+          ENGINE: ${{ needs.build.outputs.engine }}
         run: |
-          for TAG in $TAG $PINNED; do
+          for TAG in $TAG $PINNED $ENGINE; do
             state=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '"\(.draft) \(.prerelease)"')
             if [ "$state" != "false true" ]; then
               echo "::error::$TAG is no longer a published beta, so nothing deploys."

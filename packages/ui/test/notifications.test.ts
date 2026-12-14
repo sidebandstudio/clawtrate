@@ -8,9 +8,12 @@ import {
   QUIET_HOURS_DEFAULT,
   type Bot,
   type ClawtrateBridge,
+  type DesktopNotifications,
   type NoticeTarget,
   type NotificationsSnapshot,
+  type NotifyTask,
   type Task,
+  type TaskNotify,
 } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
@@ -23,16 +26,22 @@ import {
   arriveAtCard,
   botOnScreen,
   clockText,
+  listenTaskSaves,
   NOT_KEPT,
   noticeOpening,
   notificationsNote,
   parseClockText,
+  pendingTaskChoice,
   QUIET_HOURS_NOTE,
+  saveTaskChoice,
   takeCardArrival,
   TASK_CHOICES_FULL,
   TASK_NOTIFY_NOTE,
+  taskIdentity,
   taskNotifyChoice,
   taskNotifyTarget,
+  taskRefusal,
+  type TaskSaveEnd,
 } from "../src/notify.ts";
 import { shownConversation } from "../src/selection.ts";
 
@@ -50,9 +59,10 @@ const row = (snapshot: NotificationsSnapshot, error: string | null = null) =>
   );
 
 describe("a bot's Notifications row", () => {
-  it("F-202 is a switch named Notifications, on for every bot, under its own heading", () => {
+  it("F-202 is a switch named Notifications, on for every bot, in a card with no label above it", () => {
     const html = row(ON);
-    expect(html).toContain('<h3 class="b-tabgroup">Notifications</h3>');
+    // One row that carries the card's name: no label above it (rule 14).
+    expect(html).not.toContain('<h3 class="b-tabgroup">Notifications</h3>');
     expect(html).toContain('<span id="bot-notify-label">Notifications</span>');
     expect(html).toContain('role="switch" aria-checked="true" aria-labelledby="bot-notify-label"');
     expect(html).toContain('aria-describedby="bot-notify-note"');
@@ -155,6 +165,26 @@ describe("what a chosen notification opens", () => {
     expect(shownConversation([main, newer], opened.key, null, main)).toBe(newer);
   });
 
+  it("on the engine, where a task's session is the task itself, it opens that task", () => {
+    const main = { key: "main-1", botId: "otto", sessionId: "main-1", isMain: true } as Task;
+    const notes = { key: "task-1", botId: "otto", sessionId: "task-1" } as Task;
+    const chosen: NoticeTarget = {
+      gatewayId: "engine-1",
+      botId: "otto",
+      taskKey: notes.key,
+      sessionId: notes.key,
+      card: "question",
+    };
+    const state = {
+      connection: { ...initialState.connection, gatewayId: "engine-1", engine: true },
+      tasksByBot: { otto: [main, notes] },
+    } as Parameters<typeof noticeOpening>[1];
+    expect(noticeOpening(chosen, state)).toEqual(chosen);
+    expect(shownConversation([main, notes], chosen.taskKey, null, main, chosen.sessionId)).toBe(
+      notes,
+    );
+  });
+
   it("F-207 its card is brought into view once, and only in its own task", () => {
     arriveAtCard("agent:otto:disk");
     expect(takeCardArrival("agent:pip:other")).toBe(false);
@@ -227,6 +257,27 @@ describe("quiet hours and a task's own setting, by their exact words", () => {
     expect(taskNotifyTarget({ ...otto, sessionId: null }, read, connection)).toBeNull();
   });
 
+  it("F-367 not offered for a task whose ids the host keeps no setting for", () => {
+    const at = (gatewayId: string) => ({ ...connection, gatewayId });
+    const readOn = (gatewayId: string) => ({ ...read, gatewayId });
+    // At their longest, in plain printable characters: offered.
+    const longKey = { key: "k".repeat(256), sessionId: "s".repeat(256) };
+    expect(taskNotifyTarget(longKey, read, connection)).not.toBeNull();
+    expect(taskNotifyTarget(otto, readOn("g".repeat(128)), at("g".repeat(128)))).not.toBeNull();
+    // Longer, or with a space, a quote, a backslash, a control character or one past plain ASCII:
+    // not offered, as the host would refuse it.
+    expect(taskNotifyTarget({ ...longKey, key: "k".repeat(257) }, read, connection)).toBeNull();
+    expect(
+      taskNotifyTarget({ ...longKey, sessionId: "s".repeat(257) }, read, connection),
+    ).toBeNull();
+    expect(taskNotifyTarget(otto, readOn("g".repeat(129)), at("g".repeat(129)))).toBeNull();
+    for (const odd of ["disk space", 'disk"space', "disk\\space", "disk\tspace", "café"]) {
+      expect(taskNotifyTarget({ ...otto, key: `agent:otto:${odd}` }, read, connection)).toBeNull();
+      expect(taskNotifyTarget({ ...otto, sessionId: `s-${odd}` }, read, connection)).toBeNull();
+      expect(taskNotifyTarget(otto, readOn(`g-${odd}`), at(`g-${odd}`))).toBeNull();
+    }
+  });
+
   it("F-367 the choice drawn is the one kept for that gateway, task and session; else the bot's own", () => {
     const target = { gatewayId: "g1", taskKey: "agent:otto:disk", sessionId: "s-1" };
     expect(taskNotifyChoice(ON, target)).toBe("bot");
@@ -240,18 +291,74 @@ describe("quiet hours and a task's own setting, by their exact words", () => {
       expect(taskNotifyChoice({ tasks: [{ ...other, on: false }] }, target)).toBe("bot");
   });
 
+  /** A host whose saves end only when the test ends them. */
+  const heldHost = () => {
+    const saves: { choice: TaskNotify; end(failure?: Error): void }[] = [];
+    const host = {
+      setTask: (_task: NotifyTask, choice: TaskNotify) =>
+        new Promise((resolve, reject) =>
+          saves.push({ choice, end: (failure) => (failure ? reject(failure) : resolve(ON)) }),
+        ),
+    } as unknown as DesktopNotifications;
+    return { host, saves };
+  };
+  const inElectron = (words: string) =>
+    new Error(`Error invoking remote method 'clawtrate:notifications:task': Error: ${words}`);
+
+  it("F-367 the newest choice for each task is kept while its save is under way, and only its end is told", async () => {
+    const { host, saves } = heldHost();
+    const ends: (TaskSaveEnd | null)[] = [];
+    const stop = listenTaskSaves(host, (end) => ends.push(end));
+    const a = { gatewayId: "g1", taskKey: "agent:otto:a", sessionId: "s-1" };
+    const b = { ...a, taskKey: "agent:otto:b" };
+    saveTaskChoice(host, a, "on");
+    saveTaskChoice(host, b, "off");
+    saveTaskChoice(host, a, "bot");
+    expect(saves.map((each) => each.choice)).toEqual(["on", "off", "bot"]);
+    expect(pendingTaskChoice(host, a)).toBe("bot");
+    expect(pendingTaskChoice(host, b)).toBe("off");
+    // The same key and session on another gateway is another task; another host has none.
+    expect(pendingTaskChoice(host, { ...a, gatewayId: "g2" })).toBeNull();
+    expect(pendingTaskChoice(heldHost().host, a)).toBeNull();
+    saves[0]!.end();
+    saves[1]!.end(inElectron(TASK_CHOICES_FULL));
+    saves[2]!.end(new Error("disk full"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ends).toEqual([
+      null,
+      null,
+      null,
+      { task: taskIdentity(b), choice: "off", refused: TASK_CHOICES_FULL },
+      { task: taskIdentity(a), choice: "bot", refused: NOT_KEPT },
+    ]);
+    expect(pendingTaskChoice(host, a)).toBeNull();
+    expect(pendingTaskChoice(host, b)).toBeNull();
+    stop();
+    saveTaskChoice(host, a, "on");
+    expect(ends).toHaveLength(5);
+  });
+
+  it("F-367 a refused save says the bound only when the host refused it for the bound", () => {
+    expect(taskRefusal(inElectron(TASK_CHOICES_FULL))).toBe(TASK_CHOICES_FULL);
+    for (const other of [
+      inElectron("That task isn't listed on the gateway connected now."),
+      inElectron("invalid task notification setting"),
+      new Error("disk full"),
+      "not kept",
+    ])
+      expect(taskRefusal(other)).toBe(NOT_KEPT);
+  });
+
   it("F-203 F-367 where the host shows no notifications (web preview, iPhone), neither row is drawn", () => {
     const bridge = { getState: () => initialState } as unknown as ClawtrateBridge;
     const bot = { id: "otto", name: "Otto" } as Bot;
     const task = { key: "agent:otto:disk", botId: "otto", sessionId: "s-1" } as Task;
+    // A task read from the gateway connected now, so offered a choice; still not drawn.
+    const target = taskNotifyTarget(task, read, connection);
+    expect(target).not.toBeNull();
     for (const child of [
       createElement(QuietHoursRow, { announce: () => {} }),
-      createElement(TaskNotificationsRow, {
-        bot,
-        task,
-        connection,
-        announce: () => {},
-      }),
+      createElement(TaskNotificationsRow, { bot, target, announce: () => {} }),
     ])
       expect(renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: child }))).toBe(
         "",

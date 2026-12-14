@@ -1,0 +1,260 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { MakeView } from "./bots/make.ts";
+import type { BotView } from "./bots/record.ts";
+import type { CheckInView } from "./checkins/state.ts";
+import type { ImportView } from "./import/record.ts";
+import type { SettingsView } from "./settings.ts";
+import type { SubscriptionView } from "./subscriptions/record.ts";
+import type { StoredFile } from "./tools/put.ts";
+import type { Retry } from "./turns/retry.ts";
+import type {
+  AgentRequest,
+  HandoffStop,
+  LinkState,
+  Message,
+  Payload,
+  StoredEvent,
+  Task,
+  Turn,
+  WorkItem,
+} from "./wire/frames.ts";
+
+export type {
+  AgentRequest,
+  FailureKind,
+  HandoffOutcome,
+  HandoffStop,
+  Message,
+  RetryWhy,
+  TurnRetry,
+  Payload,
+  Shell,
+  ShellTask,
+  StoredEvent,
+  Task,
+  TaskFile,
+  TaskLine,
+  TaskLink,
+  LinkState,
+  Turn,
+  TurnStatus,
+  WorkItem,
+} from "./wire/frames.ts";
+
+/** Something someone asked for. The caller gives the id and the time; the same id is decided once. */
+export interface Command {
+  id: string;
+  kind: string;
+  payload: Payload;
+  /** Milliseconds since the epoch. */
+  at: number;
+}
+
+export interface NewEvent {
+  kind: string;
+  taskId?: string;
+  payload: Payload;
+}
+
+export interface NewEffect {
+  kind: string;
+  taskId?: string;
+  payload: Payload;
+  /** Set for work that runs inside the agent process, so it cannot outlive that process. */
+  diesWithAgent?: boolean;
+  /** Held until this time; due at once without it. */
+  availableAt?: number;
+}
+
+export type EffectStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
+
+export interface Effect {
+  effectId: string;
+  commandId: string;
+  taskId: string | null;
+  kind: string;
+  payload: Payload;
+  status: EffectStatus;
+  attemptCount: number;
+  availableAt: number;
+  diesWithAgent: boolean;
+  lastError: string | null;
+}
+
+export interface Receipt {
+  commandId: string;
+  kind: string;
+  acceptedAt: number;
+  resultSequence: number;
+  status: "accepted" | "refused";
+  error: string | null;
+  /** The ids the command's decider made, in order (a new task's id, a message's); empty when refused. */
+  made: string[];
+  /** For a refusal of one of the ids the command sent, that id; null otherwise. */
+  refusedFor: string | null;
+}
+
+/** What a decider may read. */
+export interface StateView
+  extends BotView, MakeView, CheckInView, ImportView, SubscriptionView, SettingsView {
+  task(id: string): Task | undefined;
+  /** The bot's main task, if it has one. */
+  mainTask(botId: string): Task | undefined;
+  messages(taskId: string): Message[];
+  message(id: string): Message | undefined;
+  /** The receipt kept for the command `commandId`, if one came. */
+  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made"> | undefined;
+  /**
+   * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
+   * the one record of a started task's brief from before handoffs were kept.
+   */
+  startOf(messageId: string): readonly string[] | undefined;
+  /**
+   * Whether a client sent the message with `message.send`: what the person wrote, never a
+   * bot's, a check-in's, an import's or the first message of a task a bot started.
+   */
+  sentByClient(id: string): boolean;
+  /**
+   * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
+   * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
+   * undefined when none links it, or the task is archived or its bot removed.
+   */
+  linkReach(botId: string, taskId: string, linkedId: string): LinkState | undefined;
+  /** What has become of a task a message links, by the rule `linkStates` holds. */
+  linkState(taskId: string): LinkState;
+  /** The links the person unlinked in the task's messages that no turn's note has told yet. */
+  untoldUnlinks(taskId: string): UntoldUnlink[];
+  turn(id: string): Turn | undefined;
+  /** The task's running turn, if it has one. */
+  runningTurn(taskId: string): Turn | undefined;
+  /** The task's turns running or queued, oldest first. */
+  activeTurns(taskId: string): Turn[];
+  /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
+  turnOfMessage(messageId: string): Turn | undefined;
+  /** The task's latest turn, of any status, a retry included. */
+  lastTurn(taskId: string): Turn | undefined;
+  /** A failed turn's retry, if a person asked for one. */
+  retryOf(turnId: string): Retry | undefined;
+  /** The retries not yet run, of a task, of a bot's tasks or of one message, oldest first. */
+  pendingRetries(
+    of: { taskId: string } | { botId: string } | { messageId: string } | { subscriptionId: string },
+  ): Retry[];
+  /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
+  turnHome(turnId: string): string | null;
+  /**
+   * The folder the task's saved conversation was made in: its named subscription's confirmed one
+   * when its session was opened; null on a default, and for a conversation kept before this was.
+   */
+  agentHome(taskId: string): string | null;
+  /** Every attempt of a message: its own turn, then each retry of it, in order. */
+  turnsOfMessage(messageId: string): Turn[];
+  /** How many calls the turn holds: its work items but its thinking. */
+  callCount(turnId: string): number;
+  /** The tasks the turn's tools started, as each was bound when made, in the order made. */
+  handoffsOf(turnId: string): Handoff[];
+  /** The started task whose first turn this is, if a tool started one with it. */
+  handoffTo(turnId: string): Handoff | undefined;
+  /** The bot's started tasks whose first turn a Stop asked to stop and has not ended yet. */
+  pendingHandoffsTo(botId: string): Handoff[];
+  /** The task's own binding, if a tool started it. */
+  handoffOf(taskId: string): Handoff | undefined;
+  /**
+   * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
+   * The same condition the reach of its links goes by.
+   */
+  personWrote(id: string): boolean;
+  /** Whether the message was given to the agent's program: it has the handover mark. */
+  given(id: string): boolean;
+  request(turnId: string, id: string): AgentRequest | undefined;
+  /** The task's requests still open, oldest first. */
+  openRequests(taskId: string): AgentRequest[];
+  /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
+  unfinishedTurns(): Turn[];
+  /** The bytes of the files handed over or put in the task so far. */
+  taskFileBytes(taskId: string): number;
+  /** A file of a task by its id: handed over, put, or sent with a person's message. */
+  storedFile(id: string): StoredFile | undefined;
+  /**
+   * A file of the task `taskId` that a message of that task carries, where the message is a
+   * person's own that a client sent; undefined for any other id.
+   */
+  heldFile(taskId: string, id: string): StoredFile | undefined;
+  /** The files put before `before` and not sent with a message, oldest first. */
+  unsentFiles(before: number): StoredFile[];
+  /** The bytes of every file put and not sent with a message, across the engine. */
+  unsentFileBytes(): number;
+}
+
+/**
+ * A task a bot's tool started, bound when it was made: the turn whose call made it and the tool,
+ * the bot it went to and that bot's first turn for it; and what a Stop of that turn did to that
+ * first turn, null until a Stop reached it.
+ */
+export interface Handoff {
+  taskId: string;
+  sourceTaskId: string;
+  sourceTurnId: string;
+  tool: "message_bot" | "start_task";
+  botId: string;
+  turnId: string | null;
+  stop: HandoffStop | null;
+}
+
+/** A link the person unlinked, by its message and the task it linked, with that task's name. */
+export interface UntoldUnlink {
+  messageId: string;
+  taskId: string;
+  name: string;
+}
+
+export type Decision =
+  /**
+   * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
+   * `import.settle` alone, the start id whose receipt is written now as settled; any other kind
+   * that gives one fails its commit, and nothing of it is written.
+   */
+  | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
+  /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
+  | { refused: string; refusedFor?: string };
+
+/** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
+export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;
+
+/** Changes the state rows for one event, inside the command's transaction. */
+export type Projector = (db: DatabaseSync, event: StoredEvent) => void;
+
+export interface CommitResult {
+  /** False when the command id was already decided; the result is the earlier one. */
+  committed: boolean;
+  receipt: Receipt;
+  events: StoredEvent[];
+}
+
+export interface Snapshot {
+  /** The last event sequence this snapshot reflects. */
+  sequence: number;
+  task: Task | undefined;
+  messages: Message[];
+  turns: Turn[];
+  items: WorkItem[];
+  requests: AgentRequest[];
+  /** True when older messages were left out: `task.history` reads them. */
+  earlier: boolean;
+}
+
+export interface FollowCursor {
+  taskId: string;
+  /** The last sequence the follower has. */
+  after: number;
+  /** When a snapshot is sent, only the newest this many messages are in it. */
+  limit?: number;
+}
+
+/** Answers one read kind from the state rows. */
+export type Reader = (
+  db: DatabaseSync,
+  payload: Payload,
+) => { value: unknown } | { refused: string };
+
+export type FollowResult =
+  { mode: "events"; events: StoredEvent[] } | { mode: "snapshot"; snapshot: Snapshot };

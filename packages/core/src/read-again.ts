@@ -119,3 +119,61 @@ export async function readAgain<T>(
     if (!current() || stopped()) return answer;
   }
 }
+
+/**
+ * OpenClaw 2026.12.1's refusal of an account read while its worker rebuilds the model catalogue
+ * the read began on, for about a quarter of a second after a sign-in saves: `UNAVAILABLE`, not
+ * marked retryable, no reason, in the words "prepared model runtime catalog generation was
+ * superseded for <the bot's folder>". The same read asked again is answered. 2026.11's
+ * "prepared model runtime publication was superseded" is not this: 2026.11.11 and 2026.11.12
+ * keep refusing it for minutes after a sign-in (docs/decisions.md, #1008), so it is not asked
+ * again.
+ */
+const SUPERSEDED = /\bprepared model runtime catalog generation was superseded\b/;
+
+export function supersededRefusal(error: unknown): boolean {
+  return (
+    error instanceof GatewayProtocolRequestError &&
+    error.gatewayCode === "UNAVAILABLE" &&
+    SUPERSEDED.test(error.message)
+  );
+}
+
+/** How many more times a read refused as superseded is asked. */
+export const SUPERSEDED_TRIES = 3;
+/** The wait before each of them. */
+export const SUPERSEDED_WAIT_MS = 500;
+
+/**
+ * Read, and while the gateway refuses it as superseded (`supersededRefusal`) and `current()`
+ * holds, read again after `waitMs`, at most `tries` more times. Any other answer, or the last
+ * refusal, is returned or thrown as it came. A wait ends early when `ended` is aborted, and no try
+ * is made after it.
+ */
+export async function askedAgainWhenSuperseded<T>(
+  read: () => Promise<T>,
+  current: () => boolean,
+  options: { tries?: number; waitMs?: number; ended?: AbortSignal | undefined } = {},
+): Promise<T> {
+  const tries = options.tries ?? SUPERSEDED_TRIES;
+  const waitMs = options.waitMs ?? SUPERSEDED_WAIT_MS;
+  const ended = options.ended;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await read();
+    } catch (error) {
+      if (attempt >= tries || !supersededRefusal(error) || !current() || ended?.aborted)
+        throw error;
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          ended?.removeEventListener("abort", done);
+          resolve();
+        };
+        const timer = setTimeout(done, waitMs);
+        ended?.addEventListener("abort", done, { once: true });
+      });
+      if (!current() || ended?.aborted) throw error;
+    }
+  }
+}

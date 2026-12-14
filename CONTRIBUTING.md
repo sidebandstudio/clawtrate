@@ -5,6 +5,7 @@ Clawtrate is young and moves fast. A small team builds most of it, a lot of it w
 ## Where things stand
 
 - Clawtrate is in beta on macOS. Windows builds are not published yet, and the iPhone app is in development in `apps/mobile` on `main` with no release yet.
+- The app runs bots on its own engine (`packages/engine`), which drives the agent program a person already has, Claude Code or Codex. [docs/engine-v2.md](docs/engine-v2.md) describes it. The older code that made the app a client of an OpenClaw gateway is being removed; build nothing new on it.
 - The plan is [docs/roadmap.md](docs/roadmap.md). It splits the work into milestones, and each piece is an issue.
 - The definition of done is [docs/parity.md](docs/parity.md). Each row is one behavior with a stable id such as `F-012`, and a row is done when an automated check whose title starts with that id passes.
 - The maintainers merge their own work once its checks pass. Review time for outside pull requests is limited for now, so talk on the issue before you start anything large.
@@ -19,27 +20,19 @@ For a bug, open a bug report. For something new, open an idea first. A pull requ
 
 ## Setup
 
-You need Node.js 26, pnpm 11 and, for anything that talks to a gateway, the OpenClaw CLI (`openclaw`, version 2026.10.6) on your `PATH`.
+You need Node.js 26 and pnpm 11. No agent program is needed: the checks and the web preview run a scripted agent in place of Claude Code and Codex.
 
 ```bash
 pnpm install
 pnpm exec playwright install chromium   # once, for the end-to-end and visual tests
-pnpm dev-gateway start
-pnpm preview:web
+pnpm preview:web                        # the interface on an engine of its own
 ```
 
-[docs/development](docs/development/README.md) covers the web preview, the desktop app, the development gateway, the tests and packaging. On Windows, clone with `git clone -c core.autocrlf=false` so that Prettier sees the LF line endings it checks for.
+A few unit tests of the gateway code still read OpenClaw's own package from `OPENCLAW_PACKAGE_DIR`; [Testing](docs/development/testing.md) says how to set it. They go with that code.
 
-## The development gateway
+[docs/development](docs/development/README.md) covers the web preview, the desktop app, the tests and packaging. On Windows, clone with `git clone -c core.autocrlf=false` so that Prettier sees the LF line endings it checks for.
 
-Develop only against development gateway instances started by `pnpm dev-gateway`. Never run `openclaw` without `--dev` or `--profile clawtrate-dev-<name>`, never against your default profile, and never read or write `~/.openclaw`. If another checkout may be running the default instance on port 19001, use a named instance of your own:
-
-```bash
-pnpm dev-gateway start --instance <name>
-pnpm dev-gateway reset --instance <name>   # when you are done
-```
-
-`pnpm e2e` and `pnpm check:packaged` always create, and remove, their own instances. Never copy credentials from another OpenClaw profile. The development gateway uses a scripted model. Stop only processes you started, by PID.
+Never point a check or a development run at your own agent programs, their homes or their sign-ins. Stop only processes you started, by PID.
 
 ## Checks
 
@@ -49,11 +42,11 @@ All of these must pass before work is handed over:
 pnpm lint        # ESLint and Prettier
 pnpm typecheck
 pnpm test        # unit tests
-pnpm e2e         # end-to-end tests against a development gateway of their own
-pnpm visual:linux  # screenshots and behavior of the fixture mode, in the pinned Linux image (needs Docker)
+pnpm e2e:engine  # end-to-end tests: the app on an engine of its own, with the scripted agent
+pnpm visual      # the fixture mode's screens: their words, rule checks and behavior (no Docker)
 ```
 
-Run `pnpm scenarios` too when you change the development gateway or its scenarios. The screenshot baselines that gate a change are Linux ones, and `pnpm visual:linux` draws them the same way on any system. A small macOS set also has macOS baselines: on a Mac, `pnpm visual` runs it, and elsewhere CI's `macos` job checks it. [Testing](docs/development/testing.md) explains what each check covers and what CI runs.
+The older end-to-end suite, `pnpm e2e`, and the iPhone's Simulator checks still run against a development OpenClaw gateway (`pnpm dev-gateway`, which needs the OpenClaw CLI). That gateway is being removed, and new work must not use it. The screenshot tests gate on each screen's text record and rule checks, with no picture: `pnpm visual:update <spec>` writes the records, and the `pictures` label on a pull request makes pictures to look at. [Testing](docs/development/testing.md) explains what each check covers and what CI runs.
 
 ## Signing and releases
 
@@ -92,12 +85,12 @@ Keep your branch mergeable. When `main` moves under it and it conflicts, merge `
 
 ## Publication
 
-The repository is public, so every commit, pull request and issue is published. Commit no secrets or tokens, no private hostnames or IP addresses, no usernames or home-directory paths, no email addresses, no personal data, and no third-party images or copied assets. The same goes for pull request titles and bodies. Describe Clawtrate on its own terms: never describe a feature as matching, copying or improving on another product, whether that product is named or not. Naming what Clawtrate works with, such as OpenClaw, model providers and T3 Code, is fine. Never use another product's logos, icons or copied assets. These two rules, on third-party images and on other products' logos, have one exception: each model provider's own logo on its tile in Connect an account (`docs/decisions.md`, Brand), with its source recorded in `packages/ui/src/bots/logos/SOURCES.md`. Commits on your branch are small and describe the change.
+The repository is public, so every commit, pull request and issue is published. Commit no secrets or tokens, no private hostnames or IP addresses, no usernames or home-directory paths, no email addresses and no personal data. The same goes for pull request titles and bodies. Describe Clawtrate on its own terms: never describe a feature as matching, copying or improving on another product, whether that product is named or not. Naming what Clawtrate works with, such as Claude Code, Codex, OpenClaw and T3 Code, is fine. Clawtrate is an independent project and is not affiliated with OpenClaw. Third-party logos, icons and SVGs are welcome in the apps, documentation and website. The sources for model provider logos are in `packages/ui/src/bots/logos/SOURCES.md`. Commits on your branch are small and describe the change.
 
 ## Security
 
 Report security problems privately, as [SECURITY.md](SECURITY.md) describes, and never in a public issue.
 
-## License
+## License and credits
 
-Clawtrate is MIT licensed, and so is everything you contribute to it.
+Clawtrate is MIT licensed, and so is everything you contribute to it. When you add or update ported code, third-party marks, embedded fonts, or runtime dependencies, update `tools/credits/manual.json` when needed and run `pnpm credits:build` to refresh [CREDITS.md](CREDITS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the shipped app notices.

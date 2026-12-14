@@ -8,7 +8,10 @@ import {
   type SetupCodeOutcome,
   type WebSocketFactory,
 } from "@clawtrate/core";
+import type { EngineLink } from "./engine-link.ts";
 import { uprightFold, type WindowShape } from "./presentation/panes.ts";
+
+export const SETUP_CODE_PROOF_ARG = "ClawtrateSetupCodeProof";
 
 // The phone's UI contract for shared setup-code validation and redemption.
 export type SetupCodeSource = "scan" | "paste";
@@ -17,10 +20,17 @@ export type SetupCodeProblem =
   | Exclude<SetupCodeOutcome["kind"], "waiting" | "paired" | "cancelled">
   | "unavailable"
   | "switch-waiting"
-  | "gateway-limit";
+  | "gateway-limit"
+  /** An engine's code went, and the connection dropped before the engine let the phone in. */
+  | "join-dropped";
 
 export type SetupCodeReview = {
   url: string;
+  /**
+   * An engine's link as it was read (`engine-join.ts`), not a gateway's setup code: what the review
+   * shows, checks and dials all come from it.
+   */
+  engine?: EngineLink;
   expiresAtMs: number;
   discard?: () => void;
   redeem(): Promise<SetupCodeProblem | "paired" | void>;
@@ -29,8 +39,11 @@ export type SetupCodeReview = {
 type Inspection = { review: SetupCodeReview } | { problem: SetupCodeProblem };
 export type SetupCodes = {
   inspect(value: string): Inspection;
-  /** End only the temporary setup connection. Keep previously saved gateways and drafts. */
-  cancel(): Promise<void>;
+  /**
+   * End only the temporary setup connection. Keep previously saved gateways and drafts. True when
+   * the code page stays to say why: an engine's code went before the join was cut short.
+   */
+  cancel(): Promise<boolean | void>;
 };
 
 /** Keep parser failures independent of the input. */
@@ -86,6 +99,8 @@ export function setupCodeConnectionProblem(code: string): SetupCodeProblem {
       return "pairing-ended";
     case "UNREACHABLE":
       return "unreachable";
+    case "UNFINISHED":
+      return "unfinished";
     default:
       return "failed";
   }

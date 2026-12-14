@@ -15,6 +15,8 @@
 // the same bubble, with the excerpt the composer already shows.
 
 import {
+  DRAFT_DISCARD_EMOJI,
+  draftDiscarded,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
   sameStamp,
@@ -35,6 +37,7 @@ import {
 import {
   AccessibilityInfo,
   AppState,
+  Keyboard,
   Pressable,
   View,
   type AccessibilityActionEvent,
@@ -43,7 +46,9 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { shownSource } from "../markdown.ts";
+import { inlineText, sentThreadLinks, shownSource } from "../markdown.ts";
+import { draftKey } from "../drafts.ts";
+import type { ChatShownRow } from "../presentation/questions.ts";
 import {
   CUT_WORDS,
   messageOf,
@@ -57,6 +62,9 @@ import {
 import { elsewhere, refusalWords } from "../presentation/composer.ts";
 import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
 import { createLast, useCurrent } from "../presentation/kept.ts";
+import { incomingMessageOf, wholeIncomingText } from "../presentation/messaged.ts";
+import { ThreadLine } from "./ThreadLink.tsx";
+import { ThreadLinksContext } from "../thread-links.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
@@ -72,12 +80,16 @@ import {
   type PendingReaction,
   type ReplyTarget,
 } from "../presentation/message-actions.ts";
+import { reactionBadges } from "../presentation/draft-card.ts";
+import { replyThreads, threadRowWords } from "../presentation/reply-thread.ts";
+import { ReplyThread } from "../screens/ReplyThread.tsx";
+import { VerticalBarHost } from "./VerticalBar.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
-import { CloseIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
 
 /** How long a finger holds a message before its menu opens, as iOS's own long press. */
@@ -94,16 +106,22 @@ export type MessageEnv = {
   botName: string;
   /** The connection writes: Reply, React and Add to Chat can be offered. */
   writes: boolean;
+  /** The composer can show what a reply answers: Reply can be offered. */
+  replies: boolean;
   /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
   scrolls: () => number;
   reply: (target: ReplyTarget) => void;
+  openThread: (messageId: string) => void;
+  threads: ReturnType<typeof replyThreads>;
   /**
    * What each reply sent from here names, by its message's id in the outbox: the bubble it was
    * chosen on as Send was pressed, of a row that shows several, for the line above it there.
    */
   quoted: ReadonlyMap<string, ReplyTarget>;
   copy: (messageId: string, text: string, bubbleKey?: string) => void;
+  canReadWhole: boolean;
   select: (messageId: string, text: string, bubbleKey?: string) => void;
+  selectIncoming: (itemId: string, text: string) => void;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
   /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
@@ -130,6 +148,7 @@ type Selection = {
   draft: string;
   messageId: string;
   bubbleKey?: string | undefined;
+  incoming?: boolean;
   result: ReadResult | null;
   whole?: MessageRead;
 };
@@ -152,18 +171,24 @@ export function useMessageActions({
   connection,
   opened,
   covered,
+  replies,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
   botName: string;
   writes: boolean;
+  /**
+   * The composer can show a reply's parent: not while a question's answer bar or Answer holds its
+   * top, where a reply would go unseen or be sent as the answer.
+   */
+  replies: boolean;
   /** The connection, whose gateway the composer's draft belongs to. */
-  connection: Pick<ConnectionState, "gatewayId" | "target">;
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "status">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
   opened: GatewayStamp;
   covered: boolean;
 }) {
-  const { client, drafts, redact, redactExcerpt, send } = useRuntime();
+  const { client, drafts, redact, redactExcerpt, send, engine } = useRuntime();
   const { scheme } = useTheme();
   const scrolls = useRef(0);
   // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
@@ -173,7 +198,17 @@ export function useMessageActions({
     [taskKey, covered, connection.target, connection.gatewayId, transcript?.sessionId],
     () => ({}),
   );
-  const where = { taskKey, connection, transcript, opened, writes, scheme, covered, visit };
+  const where = {
+    taskKey,
+    connection,
+    transcript,
+    opened,
+    writes,
+    replies,
+    scheme,
+    covered,
+    visit,
+  };
   const latest = useRef(where);
   const [selecting, setSelecting] = useState<Selection | null>(null);
   const mounted = useRef(false);
@@ -231,6 +266,22 @@ export function useMessageActions({
       },
     );
   };
+  const items = transcript?.items;
+  const outbox = transcript?.outbox;
+  const [lastThreads] = useState(() => createLast<ReturnType<typeof replyThreads>>());
+  const threads = lastThreads([items, outbox], () => replyThreads(items ?? [], outbox ?? []));
+  const [thread, setThread] = useState<{
+    id: string;
+    taskKey: string;
+    sessionId: Transcript["sessionId"];
+  } | null>(null);
+  // The loaded thread stays readable while the same target identifies itself again.
+  const openThread =
+    thread?.taskKey === taskKey && thread.sessionId === transcript?.sessionId && !left && !covered
+      ? thread
+      : null;
+  if (thread && !openThread) setThread(null);
+  const sameGateway = sameStamp(opened, gatewayStamp(connection));
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const copyInFlight = useRef<object | null>(null);
   const [copying, setCopying] = useState<object | null>(null);
@@ -244,13 +295,19 @@ export function useMessageActions({
   const staleSelection =
     selecting !== null &&
     (!transcript ||
-      !messageOf(transcript, selecting.messageId, selecting.bubbleKey) ||
+      !(selecting.incoming
+        ? incomingMessageOf(transcript, selecting.messageId)
+        : messageOf(transcript, selecting.messageId, selecting.bubbleKey)) ||
       (selecting.whole !== undefined && selecting.whole.visit !== visit));
   if (staleSelection) setSelecting(null);
   const open = selecting && !staleSelection && selecting.draft === here() ? selecting : null;
   const retry = open?.whole;
 
-  const messageAtPress = (messageId: string, bubbleKey: string | undefined) => {
+  const messageAtPress = (
+    messageId: string,
+    bubbleKey: string | undefined,
+    lookup: typeof messageOf | typeof incomingMessageOf = messageOf,
+  ) => {
     const at = latest.current;
     const state = client.store.get();
     const live = state.transcripts[at.taskKey];
@@ -259,19 +316,22 @@ export function useMessageActions({
       !live ||
       live.sessionId !== at.transcript.sessionId ||
       elsewhere(at.opened, gatewayStamp(state.connection)) ||
-      !messageOf(live, messageId, bubbleKey)
+      !lookup(live, messageId, bubbleKey)
     )
       return null;
-    return messageOf(at.transcript, messageId, bubbleKey);
+    return lookup(at.transcript, messageId, bubbleKey);
   };
 
   const prepareRead = (
     messageId: string,
     bubbleText: string,
     bubbleKey: string | undefined,
+    priority?: "low",
+    incoming?: boolean,
   ): MessageRead | { text: string } | null => {
     const at = latest.current;
-    const message = messageAtPress(messageId, bubbleKey);
+    const lookup = incoming ? incomingMessageOf : messageOf;
+    const message = messageAtPress(messageId, bubbleKey, lookup);
     if (!message) return null;
     if (!message.cut) return { text: shownSource(bubbleText, redact) };
     const cut = message.cut;
@@ -284,7 +344,7 @@ export function useMessageActions({
       if (transcript === undefined || transcript.sessionId !== at.transcript?.sessionId)
         return false;
       if (transcript === at.transcript) return true;
-      const shown = messageOf(transcript, messageId, bubbleKey);
+      const shown = lookup(transcript, messageId, bubbleKey);
       return (
         shown?.role === message.role &&
         shown.text === message.text &&
@@ -314,9 +374,20 @@ export function useMessageActions({
       read: async () => {
         if (!current()) return null;
         try {
-          const text = await wholeMessageText(message, {
-            read: (itemId) => send({ type: "readHistoryItem", key: at.taskKey, itemId }),
-          });
+          const reads = {
+            engine,
+            read: (itemId: string) =>
+              send({
+                type: "readHistoryItem",
+                key: at.taskKey,
+                itemId,
+                ...(priority ? { priority } : {}),
+              }),
+          };
+          const text =
+            message.role === "incoming"
+              ? await wholeIncomingText(message, reads)
+              : await wholeMessageText(message, reads);
           return current() ? { text: shownSource(text, redact) } : null;
         } catch (error: unknown) {
           const reason = error instanceof Error ? error.message : String(error);
@@ -373,16 +444,20 @@ export function useMessageActions({
         setSelecting((now) => (now === pending ? (result ? { ...now, result } : null) : now));
     });
   };
-  const select = (messageId: string, text: string, bubbleKey?: string) => {
+  const select = (messageId: string, text: string, bubbleKey?: string, incoming = false) => {
     const draft = here(latest.current);
-    const whole = prepareRead(messageId, text, bubbleKey);
+    const whole = prepareRead(messageId, text, bubbleKey, undefined, incoming);
     if (!whole) return;
-    const selection = { draft, messageId, bubbleKey, result: null };
+    const selection = { draft, messageId, bubbleKey, incoming, result: null };
     if ("text" in whole) setSelecting({ ...selection, result: whole });
     else if (whole.current()) readSelection(selection, whole);
   };
   const [last] = useState(() => createLast<object>());
-  const drawn = last([botName, writes, transcript?.reactions, quoted], () => ({}));
+  const canReadWhole = sameGateway && connection.status === "connected";
+  const drawn = last(
+    [botName, writes, replies, canReadWhole, transcript?.reactions, quoted],
+    () => ({}),
+  );
   const env = useCurrent<MessageEnv>(
     transcript
       ? {
@@ -390,11 +465,22 @@ export function useMessageActions({
           transcript,
           botName,
           writes,
+          replies,
           scrolls: () => scrolls.current,
-          reply: (target) => setReplying({ draft: here(latest.current), target }),
+          reply: (target) => {
+            if (latest.current.replies) setReplying({ draft: here(latest.current), target });
+          },
+          threads,
+          openThread: (id) => {
+            if (covered || left || !threads.has(id)) return;
+            Keyboard.dismiss();
+            setThread({ id, taskKey, sessionId: transcript.sessionId });
+          },
           quoted,
           copy: (id, text, key) => void copy(id, text, key),
+          canReadWhole,
           select,
+          selectIncoming: (id, text) => select(id, text, undefined, true),
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),
           drawn,
@@ -403,8 +489,44 @@ export function useMessageActions({
   );
   return {
     env,
+    threads,
+    renderThread: (rows: readonly ChatShownRow[]) =>
+      openThread && (
+        <ReplyThread
+          chatRows={rows}
+          taskReadKey={draftKey(opened, taskKey)}
+          messageId={openThread.id}
+          thread={threads.get(openThread.id)}
+          botName={botName}
+          connected={connection.status === "connected"}
+          hasMore={transcript?.hasMore ?? false}
+          prepareRead={
+            sameGateway && connection.status === "connected"
+              ? (id, text, key) => {
+                  const read = prepareRead(id, text, key, "low");
+                  return read && "read" in read ? read : null;
+                }
+              : null
+          }
+          onClose={() => setThread(null)}
+          onReply={
+            sameGateway && writes && replies
+              ? (target) => {
+                  if (
+                    latest.current.visit !== visit ||
+                    !env?.writable() ||
+                    !messageAtPress(target.messageId, undefined)
+                  )
+                    return;
+                  env.reply(target);
+                  setThread(null);
+                }
+              : null
+          }
+        />
+      ),
     /** The message the composer replies to, where the connection writes. */
-    replying: writes && replying && replying.draft === here() ? replying.target : null,
+    replying: writes && replies && replying && replying.draft === here() ? replying.target : null,
     /** A reply went into the outbox as this message, naming what was chosen as Send was pressed. */
     sent: (messageId: string, target: ReplyTarget) =>
       setQuoted((all) => new Map(all).set(messageId, target)),
@@ -495,6 +617,14 @@ export function HeldMessage(
   return <HeldBubble {...props} env={env} messageId={messageId} />;
 }
 
+type DraftControls = {
+  discarded: boolean;
+  busy: boolean;
+  change?: ((remove: boolean) => void) | undefined;
+};
+
+export const DraftReaction = createContext<DraftControls | undefined>(undefined);
+
 type Held = {
   env: MessageEnv;
   messageId: string;
@@ -508,6 +638,7 @@ type Held = {
   testID: string;
   style: StyleProp<ViewStyle>;
   children: ReactNode;
+  hasDraft?: boolean;
 };
 
 function HeldBubble(props: Held) {
@@ -521,12 +652,14 @@ function HeldBubble(props: Held) {
     testID,
     style,
     children,
+    hasDraft = false,
   } = props;
   const parts = props.parts ?? side === "bot";
   const { send, redact } = useRuntime();
   const [pending, setPending] = useState<PendingReaction[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
   const counter = useRef(0);
+  const writingDraft = useRef(false);
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
   // What this bubble does as last drawn, for a sheet's choice made after: a reaction added or
@@ -543,16 +676,23 @@ function HeldBubble(props: Held) {
   const actions = messageActions({
     writes: env.writes,
     reacts: reactsIn(env.transcript),
+    replies: env.replies,
     words: bubbleText.trim() !== "",
   });
   const text = () => shownSource(bubbleText, redact);
 
-  const react = (emoji: string) => {
-    const remove = shown.some((reaction) => reaction.emoji === emoji && reaction.mine);
+  const react = (
+    emoji: string,
+    remove = shown.some((reaction) => reaction.emoji === emoji && reaction.mine),
+    done?: () => void,
+  ) => {
     const id = (counter.current += 1);
     setRefused(null);
     setPending((all) => [...all, { id, emoji, remove }]);
-    const settled = () => setPending((all) => all.filter((each) => each.id !== id));
+    const settled = () => {
+      done?.();
+      setPending((all) => all.filter((each) => each.id !== id));
+    };
     send({ type: "setReaction", key: env.taskKey, messageId, emoji, remove }).then(
       () => {
         settled();
@@ -575,6 +715,13 @@ function HeldBubble(props: Held) {
         act: () => live.current?.react(emoji),
       })),
     );
+  const changeDraft = (remove: boolean) => {
+    if (writingDraft.current || !env.writable()) return;
+    writingDraft.current = true;
+    react(DRAFT_DISCARD_EMOJI, remove, () => {
+      writingDraft.current = false;
+    });
+  };
   const act = (action: MessageAction) => {
     if (action === "reply") {
       const target = replyTarget(env.transcript, messageId, env.botName);
@@ -626,11 +773,25 @@ function HeldBubble(props: Held) {
         style={style}
       >
         <HeldText.Provider value={parts ? spoken : null}>
-          <HeldPress.Provider value={parts ? press : null}>{children}</HeldPress.Provider>
+          <HeldPress.Provider value={parts ? press : null}>
+            {hasDraft ? (
+              <DraftReaction.Provider
+                value={{
+                  discarded: draftDiscarded(listed),
+                  busy: pending.some(({ emoji }) => emoji === DRAFT_DISCARD_EMOJI),
+                  change: reacts ? changeDraft : undefined,
+                }}
+              >
+                {children}
+              </DraftReaction.Provider>
+            ) : (
+              children
+            )}
+          </HeldPress.Provider>
         </HeldText.Provider>
       </Pressable>
       <Reactions
-        shown={shown}
+        shown={reactionBadges(shown, hasDraft)}
         side={side}
         reacts={reacts}
         onPress={(emoji) => env.writable() && react(emoji)}
@@ -693,7 +854,7 @@ function Reactions({
           borderRadius: 999,
           borderWidth: 1,
           borderColor: reaction.mine ? c["accent-line"] : c.border,
-          backgroundColor: reaction.mine ? c["accent-soft"] : c["bg-bubble"],
+          backgroundColor: c[reaction.mine ? "accent-soft" : reacts ? "button-fill" : "bg-bubble"],
         };
         const inside = (
           <>
@@ -732,42 +893,25 @@ function Reactions({
   );
 }
 
-/** A quote's rule and text, beside each other. */
-function Quoted({
-  words,
-  color,
-  rule,
-  lines,
-}: {
-  words: string;
-  color: ColorToken;
-  rule: ColorToken;
-  lines?: number;
-}) {
-  const { c } = useTheme();
-  return (
-    <View style={{ borderLeftWidth: 2, borderLeftColor: c[rule], paddingLeft: S["space-2"] }}>
-      <Txt size={S["text-sm"]} color={color} numberOfLines={lines}>
-        {words}
-      </Txt>
-    </View>
-  );
-}
-
 /** Above a reply: what it answers, in the desktop's words. */
 export function ReplyQuote({
   reference,
+  env,
 }: {
-  reference: { text: string | null; sender: string | null };
+  reference: { id: string; text: string | null; sender: string | null };
+  env: MessageEnv | null | undefined;
 }) {
-  const { redact } = useRuntime();
-  const words = redact(
-    replyQuoteWords({
-      sender: reference.sender,
-      text: reference.text === null ? null : shownSource(reference.text, redact),
-    }),
-  );
-  return <QuoteLine words={words} />;
+  const { redact, redactExcerpt = redact } = useRuntime();
+  const parent = reference.text === null ? env?.threads.get(reference.id)?.parent[0] : undefined;
+  let text = reference.text === null ? null : shownSource(redactExcerpt(reference.text), redact);
+  let sender = reference.sender;
+  if (parent && env) {
+    const words = threadRowWords(parent, redact, redactExcerpt);
+    text = words.text || words.files.join(", ") || null;
+    sender ??= parent.item.role === "user" ? "You" : env.botName;
+  }
+  const words = replyQuoteWords({ text, sender: sender && redactExcerpt(sender) });
+  return <QuoteLine words={words} onPress={() => env?.openThread(reference.id)} />;
 }
 
 /** Above a reply still in the outbox: what it answers, as this device shows that message. */
@@ -785,6 +929,7 @@ export function OutboxQuote({
   const chosen = env.quoted.get(messageId);
   return (
     <QuoteLine
+      onPress={() => env.openThread(replyToId)}
       words={redact(
         chosen
           ? replyQuoteWords(chosen)
@@ -794,54 +939,97 @@ export function OutboxQuote({
   );
 }
 
-function QuoteLine({ words }: { words: string }) {
+function QuoteLine({ words, onPress }: { words: string; onPress: () => void }) {
+  const { c } = useTheme();
   return (
-    <View
+    <Pressable
       testID="reply-quote"
-      accessible
+      accessibilityRole="button"
       accessibilityLabel={`Replying to ${words}`}
-      style={{ alignSelf: "flex-end", maxWidth: "78%", marginBottom: 2 }}
+      accessibilityHint="Opens the thread"
+      onPress={() => onPress()}
+      style={{
+        alignSelf: "flex-end",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: S["space-1"],
+        minHeight: TOUCH.taskRow,
+        maxWidth: "78%",
+      }}
     >
-      <Quoted words={words} color="text-faint" rule="border-strong" lines={2} />
-    </View>
+      <View
+        style={{
+          flexShrink: 1,
+          borderLeftWidth: 2,
+          borderLeftColor: c["border-strong"],
+          paddingLeft: S["space-2"],
+        }}
+      >
+        <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
+          {words}
+        </Txt>
+      </View>
+      <ChevronIcon size={14} color={c["text-muted"]} />
+    </Pressable>
   );
 }
 
 /** Above the composer while a reply is written: the message it answers, and Clear. */
-export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: () => void }) {
+export function ReplyBar({
+  target,
+  answer,
+  disabled = false,
+  onClear,
+}: (
+  | {
+      target: ReplyTarget;
+      answer?: never;
+    }
+  | { answer: { title: string; text: string }; target?: never }
+) & { onClear: () => void; disabled?: boolean }) {
+  const shape = useContext(VerticalBarHost)?.shape;
+  const folded = shape?.hasHinge && shape.sizeClass === "compact";
+  const title = answer ? answer.title : replyingTo(target);
+  const text = answer ? answer.text : target.text;
   const { c } = useTheme();
   return (
     <View
-      testID="reply-bar"
+      testID={answer ? "answer-bar-row" : "reply-bar"}
       style={{
         flexDirection: "row",
         alignItems: "center",
         gap: S["space-2"],
-        marginHorizontal: S["space-4"],
-        marginBottom: S["space-2"],
       }}
     >
       <View
         accessible
-        accessibilityLabel={`${replyingTo(target)}: ${target.text}`}
+        testID={answer ? "answer-bar" : undefined}
+        accessibilityLabel={`${title}: ${text}`}
         style={{
           flex: 1,
-          borderLeftWidth: 2,
+          borderLeftWidth: answer ? 0 : 2,
           borderLeftColor: c["accent-line"],
-          paddingLeft: S["space-2"],
+          paddingLeft: answer ? 0 : S["space-2"],
         }}
       >
-        <Txt size={S["text-sm"]} weight="medium" color="text-muted">
-          {replyingTo(target)}
+        <Txt size={S["text-sm"]} weight="medium" color={answer ? "text" : "text-muted"}>
+          {title}
         </Txt>
-        <Txt testID="reply-bar-text" size={S["text-sm"]} color="text-faint" numberOfLines={2}>
-          {target.text}
+        <Txt
+          testID="reply-bar-text"
+          size={S["text-sm"]}
+          color={answer ? "text-muted" : "text-faint"}
+          numberOfLines={answer && folded ? 1 : 2}
+        >
+          {text}
         </Txt>
       </View>
       <Pressable
-        testID="reply-clear"
+        testID={answer ? "answer-clear" : "reply-clear"}
+        disabled={disabled}
+        accessibilityState={{ disabled }}
         accessibilityRole="button"
-        accessibilityLabel={W.clearReply}
+        accessibilityLabel={answer ? "Send a separate message" : W.clearReply}
         hitSlop={(TOUCH.taskRow - 32) / 2}
         onPress={() => onClear()}
         style={({ pressed }) => ({
@@ -853,7 +1041,7 @@ export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: ()
           backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
         })}
       >
-        <CloseIcon color={c["text-muted"]} />
+        <CloseIcon color={c[disabled ? "text-faint" : "text-muted"]} />
       </Pressable>
     </View>
   );
@@ -871,11 +1059,7 @@ export function SentText({
 }) {
   const parts = quoteParts(text);
   if (parts.length === 1 && !parts[0]!.quote)
-    return (
-      <Txt size={TOUCH.bodyText} color={color} selectable={selectable}>
-        {text}
-      </Txt>
-    );
+    return <SentTextBody text={text} color={color} selectable={selectable} />;
   return (
     <View style={{ gap: S["space-2"] }}>
       {parts.map((part, index) =>
@@ -884,9 +1068,7 @@ export function SentText({
             <QuotedBody text={part.text} color={color} selectable={selectable} />
           </View>
         ) : (
-          <Txt key={index} size={TOUCH.bodyText} color={color} selectable={selectable}>
-            {part.text}
-          </Txt>
+          <SentTextBody key={index} text={part.text} color={color} selectable={selectable} />
         ),
       )}
     </View>
@@ -913,9 +1095,37 @@ function QuotedBody({
         opacity: 0.85,
       }}
     >
-      <Txt size={TOUCH.bodyText} color={color} selectable={selectable}>
-        {text}
-      </Txt>
+      <SentTextBody text={text} color={color} selectable={selectable} />
     </View>
+  );
+}
+
+function SentTextBody({
+  text,
+  color,
+  selectable,
+}: {
+  text: string;
+  color: ColorToken;
+  selectable: boolean;
+}) {
+  const links = useContext(ThreadLinksContext);
+  const held = useHeldText();
+  const nodes = links && color === "bubble-user-text" ? sentThreadLinks(text) : null;
+  return nodes ? (
+    <ThreadLine
+      nodes={nodes}
+      mine
+      spoken={held}
+      renderText={(nodes) => (
+        <Txt size={TOUCH.bodyText} color={color} selectable={selectable} {...held}>
+          {inlineText(nodes)}
+        </Txt>
+      )}
+    />
+  ) : (
+    <Txt size={TOUCH.bodyText} color={color} selectable={selectable} {...held}>
+      {text}
+    </Txt>
   );
 }

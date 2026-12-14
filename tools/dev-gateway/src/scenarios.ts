@@ -13,7 +13,11 @@ import { createHash } from "node:crypto";
 import type { ReplyStep } from "./scripts.ts";
 import { MESSAGING_PAIR, messagingPartner, SEED_BOTS } from "./seed-data.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
-import { PICTURE_PATH } from "./seed-files.ts";
+import { T3_CODE_SERVER, T3_MISSING_THREAD, T3_THREADS } from "./t3-code-mcp.ts";
+import { LOOKED_AT_PATHS, MADE_PATH, PICTURE_PATH } from "./seed-files.ts";
+
+/** What the bot says above the pictures `#looked-at` hands over. */
+export const LOOKED_AT_TEXT = "Here is the map I made, from the two sheets I looked at.";
 import {
   ATTACH_CODE,
   ATTACH_CODE_PATH,
@@ -71,10 +75,37 @@ export const SEND_PICTURE_AFTER = "That is the route for Saturday.";
 export const SEND_KEYED_TEXT = "The Saturday hike moved to Sunday at 9.";
 export const SEND_KEYED_KEY =
   "skill-workshop-notice:skill-workshop-review:5e1f0c2a-7b3d-4e8f-9a6b-1c2d3e4f5a6b";
-/** An address outside loopback, in a documentation range nothing answers. */
-export const OUTSIDE_ADDRESS = "http://192.0.2.1/";
-/** Another loopback port than the scripted pages' (one Chromium does not refuse itself): not theirs, so refused. */
-export const OTHER_LOOPBACK = "http://127.0.0.1:2/scripted/pages/sign-in";
+/** What `#computer` types. */
+export const COMPUTER_TEXT = "typed by the bot";
+/** The `computer` tool's latest screenshot, from its result text: its size and frame id. */
+type Shot = { width: number; height: number; frameId: string };
+const SHOT = /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/;
+/** OpenClaw's answer when the screen is as its previous frame was: no picture, no size. */
+const UNCHANGED = /screen unchanged since previous frame \(frameId ([0-9a-f-]{36})\)/;
+const shotIn = (text: string): Shot | undefined => {
+  const found = SHOT.exec(text);
+  return found
+    ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
+    : undefined;
+};
+/**
+ * This turn's latest screenshot. When OpenClaw answered that the screen is unchanged, it is the
+ * frame it names, whose size is that frame's screenshot earlier in the conversation, as a model
+ * would read it there.
+ */
+export const latestShot = (ctx: PlanContext): Shot | undefined => {
+  const latest = [...ctx.results]
+    .reverse()
+    .find(({ name, text }) => name === "computer" && (SHOT.test(text) || UNCHANGED.test(text)));
+  if (!latest) return undefined;
+  const shot = shotIn(latest.text);
+  if (shot) return shot;
+  const frameId = UNCHANGED.exec(latest.text)![1];
+  return [...(ctx.history ?? [])]
+    .reverse()
+    .map(({ name, text }) => (name === "computer" ? shotIn(text) : undefined))
+    .find((earlier) => earlier?.frameId === frameId);
+};
 
 const isToolStep = (step: Step) =>
   typeof step !== "function" && (step.kind === "tool" || step.kind === "tool-from");
@@ -138,6 +169,10 @@ const tool = (name: string, args: Record<string, unknown>): ReplyStep => ({
 });
 const mcp = (name: string, args: Record<string, unknown>) =>
   tool(`${CODING_AGENT_SERVER}__${name}`, args);
+/** T3 Code's send tool on the stand-in (`--with-t3-code-sign-in`), as the gateway names it. */
+export const T3_SEND_TOOL = `${T3_CODE_SERVER}__t3_thread_send`;
+/** What `#t3-send` and `#t3-refused` ask the thread to do. */
+export const T3_SEND_MESSAGE = "Add a dark mode toggle to the settings page.";
 
 /**
  * The latest result of a tool, parsed as JSON. Some tools put a summary
@@ -370,7 +405,7 @@ export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
  */
 const lineArg = (after: string) => {
   const rest = after.match(/^[ \t]+([^\r\n]+)/)?.[1] ?? "";
-  const next = [...rest.matchAll(/(?:^|\s)#([a-z][a-z-]*)/g)].find((m) => BY_NAME.has(m[1]!));
+  const next = [...rest.matchAll(DIRECTIVE)].find((m) => knownName(m[1]!) !== null);
   return (next ? rest.slice(0, next.index) : rest).trim() || null;
 };
 
@@ -387,6 +422,46 @@ export const HAND_OFF_SNAKE = {
 function answerOf(ctx: PlanContext, name: string, lines: number): string {
   const found = [...ctx.results].reverse().find((result) => result.name === name);
   return found ? found.text.split("\n").slice(0, lines).join("\n") : "";
+}
+
+/**
+ * The session key a thread's link in a message carries, read as Clawtrate's guide tells a bot to:
+ * the last part of `clawtrate://thread/<identity>/<key>`, its `%XX` escapes read as the characters
+ * they stand for. Null when the message holds none, or its escapes aren't UTF-8.
+ */
+export function linkedThread(prompt: string | undefined): string | null {
+  const tail = /clawtrate:\/\/thread\/[0-9a-f]{64}\/([^\s)]+)/.exec(prompt ?? "")?.[1];
+  if (!tail) return null;
+  try {
+    return decodeURIComponent(tail);
+  } catch {
+    return null;
+  }
+}
+
+/** What `#read-thread` says: the read thread's last answer, or the first line of what it got instead. */
+export function threadSaid(ctx: PlanContext): string {
+  const text = [...ctx.results].reverse().find((r) => r.name === "sessions_history")?.text ?? "";
+  let read: { error?: unknown; messages?: unknown } = {};
+  try {
+    read = JSON.parse(text) as typeof read;
+  } catch {
+    // Not JSON: said as it came.
+  }
+  if (!Array.isArray(read.messages))
+    return `I couldn't read that thread: ${String(read.error ?? text).split("\n")[0]}`;
+  const last = (read.messages as Record<string, unknown>[])
+    .filter((message) => message.role === "assistant")
+    .at(-1)?.content;
+  const words = Array.isArray(last)
+    ? last
+        .map((part) => String((part as { text?: unknown }).text ?? ""))
+        .join(" ")
+        .trim()
+    : typeof last === "string"
+      ? last
+      : "";
+  return words ? `That thread's last answer: ${words}` : "That thread has no answer yet.";
 }
 
 /** A scheduler call on the kept routine, by the id its latest list found. */
@@ -438,11 +513,6 @@ export const HAND_OFF_ONWARD = {
 export const HAND_OFF_HIDDEN = {
   label: "Check the forecast",
   task: "Check the forecast for Saturday on the ridge. Reply in plain text.",
-} as const;
-/** What `#hand-off-read` starts: a task whose brief is a read of the bot's own instructions. */
-export const HAND_OFF_READ = {
-  label: "Read the instructions",
-  task: "#read Check your instructions file. Reply in plain text.",
 } as const;
 export const HAND_OFF_PARTNER = {
   label: "Review the route",
@@ -569,11 +639,15 @@ const NEW_BOT_JOB = {
   ],
 };
 
-const ask = (questions: unknown[]): Step[] => [
+const ask = (questions: unknown[], timeoutSeconds = 600): Step[] => [
   think("I need a decision from you before I go on."),
-  tool("ask_user", { questions, timeoutSeconds: 600 }),
+  tool("ask_user", { questions, timeoutSeconds }),
   answerText,
 ];
+
+/** `#draft-reply`'s answer: a reply drafted for X, marked as the guide teaches (`drafts.ts`). */
+export const DRAFT_REPLY =
+  "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\nFair. Mine sits on two open projects and says so in the readme.\n\nEnd draft\n\nWant it shorter?";
 
 export const SCENARIOS: Scenario[] = [
   {
@@ -717,6 +791,13 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "draft-reply",
+    phrase: "draft a reply for me",
+    summary:
+      "A reply drafted for somewhere else, marked as Clawtrate's guide teaches, between two lines of the bot's own.",
+    steps: () => [say(DRAFT_REPLY)],
+  },
+  {
     name: "read-six",
     phrase: "read six files",
     summary: "Six file reads in a row, with nothing between them.",
@@ -814,6 +895,21 @@ export const SCENARIOS: Scenario[] = [
     steps: () => [
       tool("read", { path: PICTURE_PATH }),
       say("That is the trail map in my workspace."),
+    ],
+  },
+  {
+    name: "looked-at",
+    phrase: "show what you looked at",
+    summary: `Ends its answer with a \`MEDIA:\` line for a picture Codex made (${MADE_PATH}) and two it only looked at (${LOOKED_AT_PATHS.join(", ")}), seeded in Pip's workspace as OpenClaw's Codex plugin saves them: the gateway hands all three over as pictures on the reply, each named after its file.`,
+    bots: "Pip",
+    steps: () => [
+      say(
+        [
+          LOOKED_AT_TEXT,
+          `MEDIA:./${MADE_PATH}`,
+          ...LOOKED_AT_PATHS.map((p) => `MEDIA:./${p}`),
+        ].join("\n"),
+      ),
     ],
   },
   {
@@ -987,6 +1083,24 @@ export const SCENARIOS: Scenario[] = [
           ),
         ];
       },
+    ],
+  },
+  {
+    name: "read-thread",
+    phrase: "what happened in this thread",
+    summary:
+      "Reads the thread a `clawtrate://thread/…` link in the message names (`sessions_history`, its key the link's last part with its `%XX` escapes read), then says its last answer or what the gateway answered instead.",
+    // The link after this occurrence of the directive, else any in the message.
+    steps: (_arg, rest) => [
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("sessions_history", {
+            sessionKey: linkedThread(rest) ?? linkedThread(ctx.prompt) ?? "",
+            limit: 3,
+          }),
+      },
+      (ctx) => [say(threadSaid(ctx))],
     ],
   },
   {
@@ -1263,7 +1377,7 @@ export const SCENARIOS: Scenario[] = [
     name: "schedule",
     phrase: "schedule a reminder",
     summary:
-      'Creates a routine, then removes it (automations). The gateway offers this tool only in runs started as its owner, as the scenario check does through the CLI; a paired client\'s run gets "Tool automations not found".',
+      'Creates a routine, then removes it (automations). The gateway offers this tool only in runs started as its owner, as one started through the CLI is; a paired client\'s run gets "Tool automations not found".',
     steps: () => [
       think("I will set up a routine, then remove it again."),
       tool("automations", {
@@ -1392,6 +1506,55 @@ export const SCENARIOS: Scenario[] = [
     steps: () => ask([QUESTION_ROUTE]),
   },
   {
+    name: "ask-needs",
+    phrase: "ask me what you need to know",
+    summary:
+      "One question that needs an answer (`id` `needs_route`), waiting 30 seconds. With no answer it says it is waiting and stops.",
+    steps: () => [
+      tool("ask_user", {
+        questions: [{ ...QUESTION_ROUTE, id: "needs_route" }],
+        timeoutSeconds: 30,
+      }),
+      (ctx) =>
+        lastResult(ctx, "ask_user")?.status === "answered"
+          ? answerText(ctx)
+          : [say("I'll wait for your answer before I plan the route.")],
+    ],
+  },
+  {
+    name: "ask-default",
+    phrase: "ask me how long to keep the cache",
+    summary: "One question with a named default, waiting 30 seconds.",
+    steps: () => [
+      tool("ask_user", {
+        questions: [
+          {
+            id: "default_cache",
+            header: "Old cache",
+            question: "How long should I keep the old cache?",
+            options: [{ label: "A week" }, { label: "Two weeks" }],
+          },
+        ],
+        timeoutSeconds: 30,
+      }),
+      (ctx) =>
+        lastResult(ctx, "ask_user")?.status === "answered"
+          ? answerText(ctx)
+          : [say("I'll keep the old cache for a week.")],
+    ],
+  },
+  {
+    name: "late-answer",
+    phrase: "About your question",
+    summary: "A late answer to a question: says which answer it got.",
+    steps: () => [
+      (ctx) => {
+        const answer = /About your question "[^"\n]*": ([^\n]*)/.exec(ctx.prompt ?? "")?.[1];
+        return [say(answer ? `Got it: ${answer.trim()}. Planning that now.` : "Which answer?")];
+      },
+    ],
+  },
+  {
     name: "ask-many",
     phrase: "ask me several questions",
     summary: "Three questions in one card.",
@@ -1437,15 +1600,20 @@ export const SCENARIOS: Scenario[] = [
     phrase: "ask me to type an answer",
     summary:
       "A question meant to be answered in free text (every question also accepts typed text).",
-    steps: () =>
-      ask([
-        {
-          id: "trip_name",
-          header: "Name",
-          question: "What should I call this trip? Type any name.",
-          options: [{ label: "Mountain weekend" }, { label: "Lake getaway" }],
-        },
-      ]),
+    defaultArg: 600,
+    maxArg: 3600,
+    steps: (seconds) =>
+      ask(
+        [
+          {
+            id: "trip_name",
+            header: "Name",
+            question: "What should I call this trip? Type any name.",
+            options: [{ label: "Mountain weekend" }, { label: "Lake getaway" }],
+          },
+        ],
+        seconds,
+      ),
   },
   {
     name: "reply",
@@ -1490,22 +1658,6 @@ export const SCENARIOS: Scenario[] = [
     bots: "Marlow or Pip",
     summary: "A message to the other bot, which asks its own user a question before replying.",
     steps: () => message("#ask", "Which route should we plan for?", 5),
-  },
-  {
-    name: "message-read",
-    phrase: "message your partner who reads",
-    bots: "Marlow or Pip",
-    summary:
-      "A message to the other bot, which reads its own instructions file before replying: a tool call in a run another bot's message started.",
-    steps: () => message("#read", "Could you check your instructions?", 30),
-  },
-  {
-    name: "message-steer-read",
-    phrase: "steer your busy partner to read",
-    bots: "Marlow or Pip",
-    summary:
-      'A message to the other bot steered into the run it has under way (`mode: "steer"`), asking it to read its own instructions file; the call returns once the gateway has taken the steer in, without waiting for the reply, and fails when no run is under way.',
-    steps: () => message("#read", "Could you check your instructions?", 0, { mode: "steer" }),
   },
   {
     name: "message-here",
@@ -1590,15 +1742,6 @@ export const SCENARIOS: Scenario[] = [
       think("This is worth a task of its own. I will start one with a brief."),
       spawn(HAND_OFF, { visible: true }),
       afterSpawn(() => `I started a task for it: ${HAND_OFF.label}.`),
-    ],
-  },
-  {
-    name: "hand-off-read",
-    phrase: "put a read in a task",
-    summary: `Starts a task of the bot's own with \`sessions_spawn\` (\`visible: true\`), labelled "${HAND_OFF_READ.label}", whose brief has it read its own instructions file: a tool call in a run the bot's own task started.`,
-    steps: () => [
-      spawn(HAND_OFF_READ, { visible: true }),
-      afterSpawn(() => `I started a task for it: ${HAND_OFF_READ.label}.`),
     ],
   },
   {
@@ -1718,6 +1861,48 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "t3-send",
+    phrase: "hand this to the t3 code thread",
+    bots: "any bot, on an instance with T3 Code's tools (`--with-t3-code-sign-in`)",
+    summary: `Sends work to a seeded T3 Code thread with the stand-in's \`t3_thread_send\` (mode \`queue\`); the result carries T3 Code's fields and a link on the reserved \`.example\` domain. \`#t3-send <thread> <message>\` sends that one word to that thread instead, as the hosted check does on a real T3 Code.`,
+    steps: () => [
+      think("This is a coding change. I will send it to the T3 Code thread."),
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          const [, threadId, message] = /#t3-send\s+(\S+)\s+(\S+)/.exec(ctx.prompt ?? "") ?? [];
+          return tool(T3_SEND_TOOL, {
+            threadId: threadId ?? T3_THREADS[0],
+            message: message ?? T3_SEND_MESSAGE,
+            mode: "queue",
+          });
+        },
+      },
+      (ctx) => {
+        const result = lastResult(ctx, T3_SEND_TOOL);
+        return [
+          say(
+            `T3 Code took it (${String(result?.delivery ?? "no delivery")}): ${String(result?.link ?? "no link returned")}`,
+          ),
+        ];
+      },
+    ],
+  },
+  {
+    name: "t3-refused",
+    phrase: "hand this to a t3 code thread that is gone",
+    bots: "any bot, on an instance with T3 Code's tools (`--with-t3-code-sign-in`)",
+    summary:
+      "Sends work to a T3 Code thread the stand-in does not hold; T3 Code's failure (`thread_not_found`) comes back as an error result, and nothing is sent again.",
+    steps: () => [
+      tool(T3_SEND_TOOL, { threadId: T3_MISSING_THREAD, message: T3_SEND_MESSAGE, mode: "queue" }),
+      (ctx) => {
+        const result = lastResult(ctx, T3_SEND_TOOL);
+        return [say(`T3 Code refused it (${String(result?.code ?? "no code")}).`)];
+      },
+    ],
+  },
+  {
     name: "model-error",
     phrase: "fail with a model error",
     summary: "The model request fails, so the run ends in an error.",
@@ -1734,13 +1919,6 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
-    name: "browse-read",
-    phrase: "read the open page",
-    summary: "Reads the text of the bot's current tab.",
-    bots: "a bot with a browser of its own",
-    steps: () => [browserCall(() => ({ action: "text" })), afterBrowser("Read the page.")],
-  },
-  {
     name: "browse-slow",
     phrase: "open the slow scripted page",
     summary: "Navigates the current tab to a scripted page that takes eight seconds to load.",
@@ -1751,27 +1929,101 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
-    name: "browse-download",
-    phrase: "download the scripted file",
+    name: "computer",
+    phrase: "use the computer at the test points",
     summary:
-      "Navigates the current tab to a scripted file that downloads slowly, over eight seconds.",
-    bots: "a bot with a browser of its own",
-    steps: () => [
-      browserCall((origin) => ({ action: "navigate", url: `${origin}${PAGES}download` })),
-      afterBrowser("Started the download."),
-    ],
+      "Takes a screenshot with the `computer` tool, then at the points after it, in thousandths of the screenshot (`#computer <x> <y> <to x> <to y>`), clicks, types the computer text, scrolls down and drags to the second point.",
+    bots: "a bot on an instance started with --with-computer, with a computer node paired",
+    steps: (arg, rest) => {
+      const [x, y, toX, toY] = (rest ?? "").match(/\d+/g)?.map(Number) ?? [arg];
+      if ([x, y, toX, toY].some((n) => n === undefined || n > 1000))
+        return [say("Name the points: #computer <x> <y> <to x> <to y>, in thousandths.")];
+      const act = (args: (at: Shot) => Record<string, unknown>): Step => ({
+        kind: "tool-from",
+        build: (ctx) => {
+          const shot = latestShot(ctx);
+          return shot ? tool("computer", args(shot)) : say("The screenshot had no size.");
+        },
+      });
+      const px = (shot: Shot, mx: number, my: number) => [
+        Math.round((shot.width * mx) / 1000),
+        Math.round((shot.height * my) / 1000),
+      ];
+      return [
+        tool("computer", { action: "screenshot" }),
+        act((s) => ({ action: "left_click", coordinate: px(s, x!, y!), frameId: s.frameId })),
+        act(() => ({ action: "type", text: COMPUTER_TEXT })),
+        act((s) => ({
+          action: "scroll",
+          coordinate: px(s, x!, y!),
+          scrollDirection: "down",
+          scrollAmount: 3,
+          frameId: s.frameId,
+        })),
+        act((s) => ({
+          action: "left_click_drag",
+          startCoordinate: px(s, x!, y!),
+          coordinate: px(s, toX!, toY!),
+          frameId: s.frameId,
+        })),
+        (ctx) => {
+          const calls = ctx.results.filter((r) => r.name === "computer");
+          const refused = calls.find((r) => /COMPUTER_[A-Z_]+:|_REQUIRED:/.test(r.text));
+          return [
+            say(
+              refused
+                ? `The computer refused: ${refused.text.slice(0, 200)}`
+                : `Used the computer: ${calls.length} calls.`,
+            ),
+          ];
+        },
+      ];
+    },
   },
   {
-    name: "browse-outside",
-    phrase: "open an outside address",
-    summary: `Navigates to ${OUTSIDE_ADDRESS}, then to another loopback port (${OTHER_LOOPBACK}), and reads what the tab shows; both are refused.`,
-    bots: "a bot with a browser of its own",
-    steps: () => [
-      browserCall(() => ({ action: "navigate", url: OUTSIDE_ADDRESS })),
-      browserCall(() => ({ action: "navigate", url: OTHER_LOOPBACK })),
-      browserCall(() => ({ action: "text" })),
-      afterBrowser("Tried both addresses."),
-    ],
+    name: "computer-hold",
+    phrase: "hold the computer at the test points",
+    summary:
+      "Takes a screenshot with the `computer` tool, presses the left button at the first point (thousandths of the screenshot), moves to the second with it held, waits 20 seconds, then lets go: a drag held across turns, for a Stop to end.",
+    bots: "a bot on an instance started with --with-computer, with a computer node paired",
+    steps: (_arg, rest) => {
+      const [x, y, toX, toY] = (rest ?? "").match(/\d+/g)?.map(Number) ?? [];
+      if ([x, y, toX, toY].some((n) => n === undefined || n > 1000))
+        return [say("Name the points: #computer-hold <x> <y> <to x> <to y>, in thousandths.")];
+      const at = (mx: number, my: number, action: string): Step => ({
+        kind: "tool-from",
+        build: (ctx) => {
+          const shot = latestShot(ctx);
+          return shot
+            ? tool("computer", {
+                action,
+                coordinate: [
+                  Math.round((shot.width * mx) / 1000),
+                  Math.round((shot.height * my) / 1000),
+                ],
+                frameId: shot.frameId,
+              })
+            : say("The screenshot had no size.");
+        },
+      });
+      return [
+        tool("computer", { action: "screenshot" }),
+        at(x!, y!, "left_mouse_down"),
+        at(toX!, toY!, "mouse_move"),
+        tool("computer", { action: "wait", duration: 20 }),
+        at(toX!, toY!, "left_mouse_up"),
+        (ctx) => {
+          const refused = ctx.results.find(
+            (r) => r.name === "computer" && /COMPUTER_[A-Z_]+:|_REQUIRED:/.test(r.text),
+          );
+          return [
+            say(
+              refused ? `The computer refused: ${refused.text.slice(0, 200)}` : "Held and let go.",
+            ),
+          ];
+        },
+      ];
+    },
   },
   {
     name: "image",
@@ -1798,6 +2050,18 @@ export const SCENARIOS: Scenario[] = [
 ];
 
 const BY_NAME = new Map(SCENARIOS.map((scenario) => [scenario.name, scenario]));
+/** A `#` word that may be a directive: letters, digits and hyphens, after a space or at the start. */
+const DIRECTIVE = /(?:^|\s)#([a-z][a-z0-9-]*)/g;
+
+/**
+ * The scenario a `#` word names: the whole word (`#t3-send`), or else, as before a name could hold
+ * digits, the letters and hyphens it starts with (`#steps2` is `#steps`). Null for neither.
+ */
+function knownName(word: string): string | null {
+  if (BY_NAME.has(word)) return word;
+  const letters = /^[a-z][a-z-]*/.exec(word)?.[0];
+  return letters && BY_NAME.has(letters) ? letters : null;
+}
 const BY_PHRASE = [...SCENARIOS].sort((a, b) => b.phrase.length - a.phrase.length);
 
 export type Selection = {
@@ -1813,15 +2077,18 @@ export type Selection = {
  */
 export function selectScenarios(prompt: string): Selection[] {
   const selected: Selection[] = [];
-  for (const match of prompt.matchAll(/(?:^|\s)#([a-z][a-z-]*)(?:\s+(\d+))?/g)) {
-    const scenario = BY_NAME.get(match[1]!);
-    if (!scenario) continue;
-    const raw = match[2] === undefined ? (scenario.defaultArg ?? 0) : Number(match[2]);
+  for (const match of prompt.matchAll(DIRECTIVE)) {
+    const name = knownName(match[1]!);
+    if (!name) continue;
+    const scenario = BY_NAME.get(name)!;
+    const at = match.index + match[0].indexOf("#") + 1 + name.length;
+    // A number directly after the name, past a space.
+    const number = /^\s+(\d+)/.exec(prompt.slice(at))?.[1];
+    const raw = number === undefined ? (scenario.defaultArg ?? 0) : Number(number);
     const arg = Math.min(
       scenario.maxArg ?? raw,
       Math.max(scenario.defaultArg === undefined ? 0 : 1, raw),
     );
-    const at = match.index + match[0].indexOf("#") + 1 + match[1]!.length;
     selected.push({ scenario, arg, rest: prompt.slice(at) });
   }
   if (selected.length > 0) return selected;

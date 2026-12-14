@@ -226,7 +226,11 @@ export function gatewayPreviewOf(text: string): string | null {
   if (UNMIRRORED_MARKDOWN.test(text)) return null;
   const code = text.trim().replace(/`([^`]*)`/g, "$1");
   if (UNMIRRORED_MARKDOWN.test(code)) return null;
-  const flat = code.replace(/\s+/g, " ").trim();
+  return listPreviewCut(code.replace(/\s+/g, " ").trim());
+}
+
+/** A one-line text cut as the gateway cuts a list preview: 240 characters with "...". Null when empty. */
+export function listPreviewCut(flat: string): string | null {
   if (!flat) return null;
   if (flat.length <= LIST_PREVIEW_MAX_CHARS) return flat;
   let end = LIST_PREVIEW_MAX_CHARS - 3;

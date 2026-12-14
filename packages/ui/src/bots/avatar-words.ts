@@ -49,4 +49,10 @@ export const COLOR_WORDS: Record<string, string> = {
   pink: "Pink",
   sky: "Sky",
   lime: "Lime",
+  black: "Black",
+  white: "White",
+  grey: "Grey",
+  teal: "Teal",
+  navy: "Navy",
+  magenta: "Magenta",
 };

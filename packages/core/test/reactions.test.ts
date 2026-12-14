@@ -62,6 +62,28 @@ describe("reactions (F-283)", () => {
     client.stop();
   });
 
+  it("keeps the person's own discard of a draft past the cap on what a message shows", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = history(["m1"]);
+    gateway.handlers["users.self"] = () => ({ profile: { id: "me" } });
+    const others = ["😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😇", "🙂", "🙃"];
+    gateway.handlers["session.reactions.list"] = () => ({
+      reactions: {
+        m1: [
+          ...others.map((emoji) => ({ emoji, count: 5, identities: [{ id: "someone" }] })),
+          { emoji: "🗑️", count: 1, identities: [{ id: "me" }] },
+        ],
+      },
+    });
+    const { client, transcript } = await openTask({ gateway });
+    await until(() => transcript().reactions?.m1 !== undefined);
+    const kept = transcript().reactions!.m1!;
+    expect(kept).toHaveLength(12);
+    expect(kept).toContainEqual({ emoji: "🗑️", count: 1, mine: true });
+    expect(kept.slice(0, 11).map((each) => each.emoji)).toEqual(others.slice(0, 11));
+    client.stop();
+  });
+
   it("F-283: reactions leave with the history they belonged to", async () => {
     const gateway = grantingGateway();
     let rows = ["m1", "m2"];

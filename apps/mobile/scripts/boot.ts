@@ -1,19 +1,21 @@
-// Booting the checks' Simulator device, and keeping it booted until its first command has run
-// (#1077). On a hosted runner `simctl bootstatus -b` once said the device was already booted, and
-// the next command found it shut down; another time it found it shutting down (#1226). So that
-// first command is watched for CoreSimulator's "Shutdown" and "Shutting Down" errors. When it
-// finds the device shut down, the device is booted once more, once per run, and the command is run
-// once more. One found shutting down is first waited for until it has shut down, within a
-// shutdown's limit. A device that still is not booted fails the run with every state it was found
-// in. The device's state is not read before the command: the device can shut down just after a
-// read that found it booted, and the only states a second boot recovers from are `Shutdown` and
-// `Shutting Down`, which the command finds too. A wait that its limit stopped means a boot that
-// stuck, so it spends the same one boot more: the device is shut down, booted and waited for again.
-// Every step has a time limit, and a run that did not end by itself is never an answer. The
-// command gives the same result however often it runs, so it runs once more when its limit
-// stopped it, once per run. Any other stop, or a second one, fails the run, naming every step that
-// was stopped. The whole boot also has a budget, and each step's limit is cut to the time left in
-// it; a boot that runs out of it fails the same way.
+// Booting the checks' Simulator device, and keeping it booted until its post-boot setup commands
+// have run (#1077). On a hosted runner `simctl bootstatus -b` once said the device was already
+// booted, and the next command found it shut down; another time it found it shutting down (#1226);
+// another time the first command finished and a following `simctl spawn` was refused by launchd
+// because the device was not booted (#2043). So every post-boot command is watched for
+// CoreSimulator's "Shutdown" and "Shutting Down" errors and for launchd's not-booted refusal. For
+// launchd's refusal, `simctl list devices <udid> -j` reads the device's state so both recovery and
+// any failure say what state it was in. When the device is shut down, it is booted once more, once
+// per run, and all post-boot commands are run again. When it is shutting down (or in any other
+// non-Shutdown state after a launchd refusal), it is shut down first within a shutdown's limit. A
+// device that still is not booted fails the run with every state it was found in. The device's
+// state is not read before a command: it can change just after a read. A wait that its limit
+// stopped means a boot that stuck, so it spends the same one boot more: the device is shut down,
+// booted and waited for again. Every step has a time limit, and a run that did not end by itself
+// is never an answer. The post-boot commands give the same result however often they run, so one
+// stopped at its limit runs once more, once per run. Any other stop, or a second one, fails the
+// run, naming every step that was stopped. The whole boot also has a budget, and each step's limit
+// is cut to the time left in it; a boot that runs out of it fails the same way.
 //
 // Installing the app comes after the boot, outside its budget, with a limit of its own (#1085).
 // `simctl install` once crashed in CoreSimulator before the install began, so that one crash runs
@@ -176,31 +178,71 @@ function waitForBoot(udid: string, run: Attempt, log: (line: string) => void): b
   return true;
 }
 
+type NotBooted = { state: "Shutdown" | "Shutting Down" } | { state: undefined };
+
 /**
- * The state CoreSimulator found the device in when a command failed because it was shut down,
- * `Shutdown`, or on its way there, `Shutting Down`.
+ * Whether a command failed because the device was not booted: either CoreSimulator's lookup
+ * refusal (which already names `Shutdown` or `Shutting Down`) or launchd's spawn refusal (#2043),
+ * which does not name the state so `simctl list` must read it.
  */
-function foundShutDown(result: SimctlResult): string | undefined {
+function foundNotBooted(result: SimctlResult): NotBooted | undefined {
   if (result.status === 0) return undefined;
-  return /Unable to lookup in current state: (Shutdown|Shutting Down)\b/.exec(result.stderr)?.[1];
+  const lookup = /Unable to lookup in current state: (Shutdown|Shutting Down)\b/.exec(
+    result.stderr,
+  );
+  if (lookup) return { state: lookup[1] as "Shutdown" | "Shutting Down" };
+  if (/Process spawn via launchd failed because device is not booted\b/.test(result.stderr))
+    return { state: undefined };
+  return undefined;
 }
 
 /**
- * Boot the device, wait for it, and run `command`, the first one that uses it, which must give the
- * same result however often it runs. If the wait is stopped at its limit, shut the device down,
- * boot it once more and wait again before running `command`. If `command` finds the device shut
- * down, boot it once more, wait, and run `command` once more; if it finds it shutting down, first
- * wait until it has shut down. A run has one boot more, for whichever of these comes first; a
- * device that still is not booted, one that does not reach `Shutdown`, or a second wait that is
- * stopped, fails with every state and stop. `command` stopped at its limit runs once
- * more, once per run; a boot or a shutdown stopped at its limit, or `command` stopped twice, fails
- * with every stop. Each step runs within its own limit or the time left in the boot's budget,
- * whichever is less, and logs how long it took. A step the budget stopped, or one with no time
- * left, fails with every state and stop.
+ * The device's state from `simctl list devices <udid> -j`, `"not listed"` when valid JSON omits
+ * it, or `undefined` when the output could not be read.
+ */
+function listedState(stdout: string, udid: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || !("devices" in parsed)) return undefined;
+  const { devices } = parsed as { devices?: unknown };
+  if (!devices || typeof devices !== "object") return undefined;
+  const target = udid.toUpperCase();
+  for (const list of Object.values(devices as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue;
+      const { udid: id, state } = entry as { udid?: unknown; state?: unknown };
+      if (typeof id !== "string" || id.toUpperCase() !== target) continue;
+      if (typeof state !== "string") return undefined;
+      const trimmed = state.trim();
+      // Only CoreSimulator's plain state names may be quoted in CI logs.
+      return /^[A-Za-z][A-Za-z ]*$/.test(trimmed) ? trimmed : undefined;
+    }
+  }
+  return "not listed";
+}
+
+/**
+ * Boot the device, wait for it, and run `commands` in order, each of which must give the same
+ * result however often it runs. If the wait is stopped at its limit, shut the
+ * device down, boot it once more and wait again before running the commands. If a command finds the
+ * device not booted, read its state with `simctl list` when stderr did not name it, wait for or run
+ * a shutdown unless it is already `Shutdown`, boot it once more, wait, and redo the commands from
+ * the first. A run has one boot more, for whichever of these comes first; a device that still is
+ * not booted, one that does not reach `Shutdown`, or a second wait that is stopped, fails with
+ * every state and stop. A post-boot command stopped at its limit runs once more, once per run; a
+ * boot, list, or shutdown stopped at its limit, or a second stopped command, fails with every stop.
+ * Each step runs within its own limit or the time left in the boot's budget, whichever is less, and
+ * logs how long it took. A step the budget stopped, or one with no time left, fails with every
+ * state and stop.
  */
 export function bootDevice(
   udid: string,
-  command: string[],
+  commands: readonly string[][],
   run: SimctlRun,
   log: (line: string) => void = console.log,
   // Monotonic, so a change of the system clock can't move the budget, in whole milliseconds.
@@ -287,6 +329,13 @@ export function bootDevice(
     }
   };
 
+  const readState = (): string | undefined => {
+    const result = runStep(["list", "devices", udid, "-j"]);
+    if (!result) throw noAnswer();
+    if (result.status !== 0) return undefined;
+    return listedState(result.stdout, udid);
+  };
+
   // At most twice: the second time round is the one boot more.
   let rebooted = false;
   const bootAndRun = (): boolean => {
@@ -301,25 +350,43 @@ export function bootDevice(
       shutDown(udid, step);
       return false;
     }
-    const result = step(command, true);
-    const state = foundShutDown(result);
-    if (!state) {
-      output(command, result);
-      return true;
+    for (const args of commands) {
+      const result = step(args, true);
+      const refusal = foundNotBooted(result);
+      if (!refusal) {
+        output(args, result);
+        continue;
+      }
+      const when = rebooted ? "booting once more" : "its boot";
+      let state: string | undefined;
+      if (refusal.state) {
+        state = refusal.state;
+        seen.push(
+          `simctl ${args.join(" ")} found it ${state === "Shutting Down" ? "shutting down" : "shut down"} ` +
+            `after ${when}`,
+        );
+      } else {
+        // Record the refusal before reading the state so a timeout or error in `simctl list` keeps it.
+        seen.push(`simctl ${args.join(" ")} found it not booted after ${when}`);
+        state = readState();
+        const detail =
+          state === "not listed" ? "not listed" : state ? `state: ${state}` : "state unknown";
+        seen[seen.length - 1] =
+          `simctl ${args.join(" ")} found it not booted (${detail}) after ${when}`;
+      }
+      if (rebooted) throw notBooted();
+      rebooted = true;
+      const action =
+        state === "Shutdown"
+          ? ""
+          : state === "Shutting Down"
+            ? "waiting for it to shut down and "
+            : "shutting it down and ";
+      log(`The device ${udid} is not booted (${seen.at(-1)}); ${action}booting it once more…`);
+      if (state !== "Shutdown") waitForShutdown();
+      return false;
     }
-    const shuttingDown = state === "Shutting Down";
-    seen.push(
-      `simctl ${command.join(" ")} found it ${shuttingDown ? "shutting down" : "shut down"} ` +
-        `after ${rebooted ? "booting once more" : "its boot"}`,
-    );
-    if (rebooted) throw notBooted();
-    rebooted = true;
-    log(
-      `The device ${udid} is not booted (${seen.at(-1)}); ` +
-        `${shuttingDown ? "waiting for it to shut down and " : ""}booting it once more…`,
-    );
-    if (shuttingDown) waitForShutdown();
-    return false;
+    return true;
   };
   try {
     while (!bootAndRun());

@@ -2,10 +2,12 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
-import type { ReactNode } from "react";
+import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
   Pressable,
   Text,
+  type ModalProps,
+  useWindowDimensions,
   View,
   type StyleProp,
   type TextProps,
@@ -14,6 +16,13 @@ import {
 } from "react-native";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
+
+/**
+ * The ways a sheet may turn: whatever its window allows. A `Modal` that names none is upright only on
+ * an iPhone, so a sheet opened on the open Duo held sideways turned the whole screen upright. Every
+ * other window stays upright all the same (`ClawtrateOrientation`).
+ */
+export const SHEET_TURNS: ModalProps["supportedOrientations"] = ["portrait", "landscape"];
 
 type Weight = "regular" | "medium" | "strong";
 
@@ -28,6 +37,7 @@ export function Txt({
   style,
   ...props
 }: TextProps & {
+  ref?: Ref<ComponentRef<typeof Text>>;
   size?: number;
   weight?: Weight;
   color?: ColorToken;
@@ -50,32 +60,112 @@ export function Txt({
   );
 }
 
+export function PageTitle(props: Parameters<typeof Txt>[0]) {
+  return (
+    <Txt
+      accessibilityRole="header"
+      size={22}
+      weight="strong"
+      maxFontSizeMultiplier={3}
+      minimumFontScale={0.5}
+      adjustsFontSizeToFit
+      numberOfLines={1}
+      {...props}
+    />
+  );
+}
+
+export function Choice({
+  label,
+  detail,
+  selected,
+  disabled = false,
+  unavailable = false,
+  selectedAccessory,
+  onPress,
+  testID,
+}: {
+  label: string;
+  /** One grey line under the label, saying what the choice is. */
+  detail?: string | undefined;
+  selected: boolean;
+  disabled?: boolean;
+  unavailable?: boolean;
+  selectedAccessory?: ReactNode;
+  onPress: () => void;
+  testID: string;
+}) {
+  const { c } = useTheme();
+  const checkAtEnd = selectedAccessory !== undefined;
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected, disabled }}
+      accessibilityLabel={
+        unavailable ? `${label}, Not available` : detail ? `${label}, ${detail}` : label
+      }
+      disabled={disabled}
+      onPress={() => onPress()}
+      testID={testID}
+      style={({ pressed }) => ({
+        backgroundColor: pressed || selected ? c["bg-selected"] : c["bg-bubble"],
+        paddingHorizontal: S["space-3"],
+        paddingVertical: S["space-2"],
+        minHeight: TOUCH.taskRow,
+        borderRadius: S["radius-md"],
+        justifyContent: "center",
+      })}
+    >
+      <View style={checkAtEnd && { flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+        <Txt color={unavailable ? "text-muted" : "text"} style={checkAtEnd && { flex: 1 }}>
+          {selected && !checkAtEnd ? "✓ " : ""}
+          {label}
+        </Txt>
+        {selected && selectedAccessory}
+      </View>
+      {(unavailable || !!detail) && (
+        <Txt size={S["text-sm"]} color="text-muted">
+          {unavailable ? "Not available" : detail}
+        </Txt>
+      )}
+    </Pressable>
+  );
+}
+
 export type ButtonVariant = "primary" | "default" | "quiet";
 
 /** A pill button. Disabled, it takes the raised fill and faint text, never a faded fill. */
 export function Button({
   label,
   onPress,
-  variant = "default",
+  checked,
+  variant = checked ? "primary" : "default",
   disabled = false,
   busy = false,
   large = false,
+  small = false,
   spoken = label,
   labelProps,
+  labelColor,
   hint,
   testID,
   style,
 }: {
   label: string;
   onPress: () => void;
+  /** A pill in a radio group. */
+  checked?: boolean;
   variant?: ButtonVariant;
   disabled?: boolean;
   /** Working on it: the label says so, and assistive technology hears it is busy. */
   busy?: boolean;
   large?: boolean;
+  /** The small text size, for a pill inside a strip or a card. */
+  small?: boolean;
   /** The accessible name, when the label alone doesn't say what it acts on. */
   spoken?: string;
   labelProps?: Pick<TextProps, "numberOfLines" | "maxFontSizeMultiplier">;
+  labelColor?: ColorToken;
   hint?: string;
   testID?: string;
   style?: StyleProp<ViewStyle>;
@@ -86,28 +176,26 @@ export function Button({
     : variant === "primary"
       ? c["bg-inverse"]
       : variant === "default"
-        ? c["bg-bubble"]
+        ? c["button-fill"]
         : "transparent";
   const text: ColorToken = disabled
     ? "text-faint"
     : variant === "primary"
       ? "text-inverse"
-      : variant === "quiet"
-        ? "text-muted"
-        : "text";
+      : (labelColor ?? (variant === "quiet" ? "text-muted" : "text"));
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={checked === undefined ? "button" : "radio"}
       accessibilityLabel={spoken}
       accessibilityHint={hint}
-      accessibilityState={{ disabled, busy }}
+      accessibilityState={{ disabled, busy, checked }}
       disabled={disabled}
       testID={testID}
       onPress={() => onPress()}
       style={({ pressed }) => [
         {
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
-          paddingHorizontal: S["space-5"],
+          paddingHorizontal: small ? S["space-4"] : S["space-5"],
           borderRadius: 999,
           backgroundColor: pressed && !disabled ? c["bg-selected"] : fill,
           alignItems: "center",
@@ -117,7 +205,13 @@ export function Button({
         style,
       ]}
     >
-      <Txt weight="medium" size={S["text-base"]} color={text} {...labelProps}>
+      <Txt
+        weight="medium"
+        size={small ? S["text-sm"] : S["text-base"]}
+        color={text}
+        style={{ textAlign: "center" }}
+        {...labelProps}
+      >
         {label}
       </Txt>
     </Pressable>
@@ -127,30 +221,48 @@ export function Button({
 /** A round icon button: the raised fill with its hairline shadow, 40 points on touch. */
 export function RoundButton({
   label,
+  value,
   onPress,
   children,
   testID,
+  ref,
+  expanded,
+  disabled = false,
+  small = false,
+  fill = "bg-raised",
 }: {
   label: string;
+  /** What VoiceOver reads after the label, such as a state the button carries. */
+  value?: string | undefined;
   onPress: () => void;
   children: ReactNode;
   testID?: string;
+  ref?: Ref<ComponentRef<typeof Pressable>> | undefined;
+  expanded?: boolean;
+  disabled?: boolean;
+  small?: boolean;
+  fill?: "bg-raised" | "button-fill";
 }) {
   const { c, scheme } = useTheme();
+  const size = small ? 28 : TOUCH.roundButton;
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...(value !== undefined && { accessibilityValue: { text: value } })}
+      accessibilityState={{ disabled, ...(expanded !== undefined && { expanded }) }}
+      disabled={disabled}
       testID={testID}
       onPress={() => onPress()}
-      hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
+      hitSlop={(TOUCH.taskRow - size) / 2}
       style={({ pressed }) => ({
-        width: TOUCH.roundButton,
-        height: TOUCH.roundButton,
-        borderRadius: TOUCH.roundButton / 2,
+        width: size,
+        height: size,
+        borderRadius: size / 2,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: pressed ? c["bg-selected"] : c["bg-raised"],
+        backgroundColor: pressed ? c["bg-selected"] : c[fill],
         // --shadow-button: a hairline ring and, in light, a soft drop.
         borderWidth: 1,
         borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.06)" : "rgba(17, 18, 19, 0.06)",
@@ -162,6 +274,41 @@ export function RoundButton({
     >
       {children}
     </Pressable>
+  );
+}
+
+export function EmptyPane({
+  title,
+  body,
+  testID,
+  children,
+}: {
+  title?: string;
+  body: string;
+  testID: string;
+  children?: ReactNode;
+}) {
+  return (
+    <View
+      testID={testID}
+      style={{
+        flex: 1,
+        justifyContent: "center",
+        alignItems: "center",
+        gap: S["space-1"],
+        padding: S["space-3"],
+      }}
+    >
+      {title && (
+        <Txt weight="medium" accessibilityRole="header" style={{ textAlign: "center" }}>
+          {title}
+        </Txt>
+      )}
+      <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
+        {body}
+      </Txt>
+      {children}
+    </View>
   );
 }
 
@@ -190,4 +337,70 @@ export function Dot({ tone, size = 8, testID }: { tone: DotTone; size?: number; 
 export function UnreadDot() {
   const { c } = useTheme();
   return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />;
+}
+
+/** A space in Figtree, in ems, at each of the app's weights (about 0.24). */
+const SPACE_EM = 0.245;
+
+/**
+ * Letters read right to left (Hebrew, Arabic and their neighbours), or written without spaces
+ * between words (Thai, Lao, Myanmar, Khmer, Japanese, Chinese). A name holding any stays one
+ * text: iOS orders and breaks those lines itself, and its words can't be laid out one by one.
+ */
+const WHOLE_TEXT =
+  /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+/**
+ * A name a person or a bot gave: a bot's, a task's, a routine's or a gateway's. Given
+ * `numberOfLines`, it is plain text that ends in "…". Otherwise it wraps only at a space, and a
+ * word longer than its line ends in "…": iOS would break that word by character, whatever the
+ * line break mode, so each word is its own line of text in a wrapping row. It never shrinks.
+ * Wrapping, the row is read as one text with the whole name, and `style` lays out the row.
+ */
+export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
+  const {
+    children,
+    numberOfLines,
+    testID,
+    style,
+    onLayout,
+    maxFontSizeMultiplier,
+    accessibilityRole = "text",
+    ...text
+  } = props;
+  const { fontScale } = useWindowDimensions();
+  const words = children.split(/\s+/).filter(Boolean);
+  if (numberOfLines !== undefined || words.length === 0 || WHOLE_TEXT.test(children)) {
+    return <Txt {...props} />;
+  }
+  const scale = Math.min(fontScale, maxFontSizeMultiplier || fontScale);
+  const space = (text.size ?? S["text-base"]) * scale * SPACE_EM;
+  const centered = !Array.isArray(style) && (style as TextStyle | null)?.textAlign === "center";
+  return (
+    <View
+      testID={testID}
+      accessible
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={children}
+      onLayout={onLayout}
+      style={[
+        { flexDirection: "row", flexWrap: "wrap", columnGap: space },
+        centered && { justifyContent: "center" },
+        style,
+      ]}
+    >
+      {words.map((word, index) => (
+        <Txt
+          key={index}
+          {...text}
+          maxFontSizeMultiplier={maxFontSizeMultiplier}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={{ maxWidth: "100%" }}
+        >
+          {word}
+        </Txt>
+      ))}
+    </View>
+  );
 }

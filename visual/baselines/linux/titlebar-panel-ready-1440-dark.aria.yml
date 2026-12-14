@@ -1,0 +1,10 @@
+- dialog "Clawtrate 0.2.0-beta.20261116.1":
+  - heading "Clawtrate 0.2.0-beta.20261116.1" [level=2]
+  - paragraph: 2 updates newer than yours
+  - list:
+    - listitem: Settings shows what an update adds (#457)
+    - listitem: The download page lists what each beta added (#456)
+    - listitem: Conversations hide a bot's thinking unless you turn it on (#447)
+    - listitem: iPhone Settings can show chats from Discord, Telegram and others (#441)
+  - paragraph: Your bots keep working while Clawtrate updates.
+  - button "Restart"

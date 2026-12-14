@@ -9,7 +9,7 @@ import { LONG_CODE, ROUTE_SCRIPT } from "../apps/desktop/src/fixture/bot-pages.t
 import {
   contextFor,
   expect,
-  hold,
+  holdFromStart,
   openFixture,
   OTTO_DISK,
   release,
@@ -79,9 +79,10 @@ for (const size of [WIDE, PHONE]) {
     });
 
     test("loading matches its baseline", async ({ page }) => {
+      // Held from the start: the task opens at its end, where the code's read goes out as it
+      // opens, before a hold made after the opening could catch it (#1716, #1991).
+      await holdFromStart(page);
       await open(page);
-      // Held before the page is on screen, so its read waits.
-      await hold(page);
       const first = page.getByTestId("handed-page").first();
       await first.scrollIntoViewIfNeeded();
       await expect(first).toHaveAttribute("data-state", "loading");
@@ -163,20 +164,51 @@ test.describe("bot pages behaviour", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ROUTE_SCRIPT);
   });
 
-  test("a reply's block past three lines is numbered; its Copy shows on focus", async ({
+  test("when Copy can't reach the clipboard, cut code is shown whole and selected for Ctrl+C", async ({
+    page,
+  }) => {
+    await open(page);
+    const code = page.getByTestId("handed-code");
+    await code.scrollIntoViewIfNeeded();
+    const total = ROUTE_SCRIPT.trimEnd().split("\n").length;
+    const copy = code.getByRole("button", { name: "Copy the text of legs.json" });
+    // Copied: the block stays cut, and nothing is selected.
+    await copy.click();
+    await expect(page.getByTestId("announcer")).toHaveText("Copied legs.json");
+    await expect(code.locator(".code-line")).toHaveCount(15);
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
+    // Neither of Copy's ways reaches the clipboard. The person's own Ctrl+C is the browser's.
+    await page.evaluate(async () => {
+      await navigator.clipboard.writeText("before Ctrl+C");
+      Clipboard.prototype.writeText = () =>
+        Promise.reject(new DOMException("Denied", "NotAllowedError"));
+      const exec = document.execCommand.bind(document);
+      document.execCommand = (command, showUI, value) =>
+        command !== "copy" && exec(command, showUI, value);
+    });
+    await copy.click();
+    await expect(page.getByTestId("announcer")).toHaveText("Couldn't copy. The text is selected.");
+    await expect(code.locator(".code-line")).toHaveCount(total);
+    await page.keyboard.press("ControlOrMeta+c");
+    // Windows reads the clipboard's line breaks back as \r\n, and the browser copies a selection
+    // without its last line's break.
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied.replace(/\r\n/g, "\n")).toBe(ROUTE_SCRIPT.replace(/\n$/, ""));
+  });
+
+  test("a reply's block is named by its language, never numbered; Copy shows a check", async ({
     page,
   }) => {
     await open(page);
     const block = page.getByTestId("reply-code");
     await block.scrollIntoViewIfNeeded();
-    // Four lines: numbered, past three.
-    await expect(block.locator(".ln")).toHaveCount(4);
+    await expect(block.locator(".reply-code-name")).toHaveText("Python");
+    await expect(block.locator(".ln")).toHaveCount(0);
     const copy = block.getByRole("button", { name: "Copy the code" });
-    await expect(copy).toHaveCSS("opacity", "0");
-    await copy.focus();
     await expect(copy).toHaveCSS("opacity", "1");
     await copy.click();
     await expect(page.getByTestId("announcer")).toHaveText("Copied");
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
       "for leg in legs(STOPS, parts=3):",
     );

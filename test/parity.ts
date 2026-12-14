@@ -19,16 +19,24 @@
 // objects in any form. If a check cannot run somewhere, its row is not done.
 
 import { execFile } from "node:child_process";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { tempDir } from "./temp-dir.ts";
 
 const execFileAsync = promisify(execFile);
 
-export const STATUSES = ["todo", "done", "desktop done", "gap"] as const;
+export const STATUSES = ["todo", "done", "desktop done", "gap", "retired"] as const;
 
-export type ParityRow = { id: string; platform: string; status: string };
+/** A row as the checks read it. `target` is the target cell, which a retired row's evidence is in. */
+export type ParityRow = { id: string; platform: string; status: string; target?: string };
+
+/**
+ * A retired row's target cell: the pull request that removed the behaviour, what went away, and
+ * either the live row that carries it now or a product decision that it has none.
+ */
+const RETIRED =
+  /^retired: removed in #([1-9]\d*); (.*?); (?:successor (F-\d{3})|no successor, decided by (lead|product desk) on (\d{4}-\d{2}-\d{2}))$/;
 
 /** A check that will run, as the titles from its outermost group down to the test. */
 export type CheckPath = string[];
@@ -39,9 +47,10 @@ export function parseTable(markdown: string): ParityRow[] {
     .split("\n")
     .filter((line) => /^\| F-\d{3} \|/.test(line))
     .map((line) => {
-      const cells = line.split("|").map((cell) => cell.trim());
-      // A row starts and ends with a pipe, so the first and last cells are empty.
-      return { id: cells[1]!, platform: cells[3]!, status: cells.at(-2)! };
+      // A pipe inside a cell is written \|, so the cells are split only at unescaped pipes. A row
+      // starts and ends with a pipe, so the first and last cells are empty.
+      const cells = line.split(/(?<!\\)\|/).map((cell) => cell.trim());
+      return { id: cells[1]!, platform: cells[3]!, status: cells.at(-2)!, target: cells[5]! };
     });
 }
 
@@ -85,12 +94,12 @@ export function playwrightChecks(json: string): CheckPath[] {
   return checks;
 }
 
-/** The ids at the start of each title in each check's path. */
+/** The ids at the start of each title in each check's path, or right after a leading "on the engine: ". */
 export function checkIds(checks: CheckPath[]): string[] {
   const ids: string[] = [];
   for (const path of checks) {
     for (const title of path) {
-      const lead = /^((?:F-\d{3}[ ,]*)+):/.exec(title);
+      const lead = /^(?:on the engine: )?((?:F-\d{3}[ ,]*)+):/.exec(title);
       if (lead) ids.push(...lead[1]!.match(/F-\d{3}/g)!);
     }
   }
@@ -119,9 +128,63 @@ async function list(root: string, cwd: string, bin: string, args: string[]): Pro
   return stdout;
 }
 
+const ROW_ID = /F-\d{3}/;
+const LOCAL_IMPORT = /(?:from\s+|import\s*\(\s*)["'](\.[^"']+)["']/g;
+
+/**
+ * `.test.ts` files under `dir` that mention a row id directly or reach one through local imports.
+ * Passing only these to `vitest list --staticParse=false` skips hundreds of files that cannot
+ * register a parity row while still executing every candidate through Vitest's real collector.
+ */
+function parityVitestFiles(root: string, dir: string): string[] {
+  const memo = new Map<string, boolean>();
+  const mentionsRow = (file: string, seen: Set<string>): boolean => {
+    const cached = memo.get(file);
+    if (cached !== undefined) return cached;
+    if (seen.has(file)) return false;
+    seen.add(file);
+    let source: string;
+    try {
+      source = readFileSync(file, "utf8");
+    } catch {
+      return false;
+    }
+    if (ROW_ID.test(source)) {
+      memo.set(file, true);
+      return true;
+    }
+    for (const [, spec] of source.matchAll(LOCAL_IMPORT)) {
+      const base = join(dirname(file), spec!);
+      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts")]) {
+        if (mentionsRow(candidate, seen)) {
+          memo.set(file, true);
+          return true;
+        }
+      }
+    }
+    memo.set(file, false);
+    return false;
+  };
+  const simulatorDir = join(root, "apps", "mobile", "simulator");
+  return testFiles(dir)
+    .filter((file) => file.endsWith(".test.ts"))
+    .filter((file) => dir !== root || !file.startsWith(simulatorDir))
+    .filter((file) => mentionsRow(file, new Set()))
+    .map((file) => relative(dir, file));
+}
+
 /** Raw JSON from Vitest's listing in `dir`, so one run can be split by file without re-collecting. */
-export function listVitestJson(root: string, dir = root): Promise<string> {
-  return list(root, dir, "vitest", ["list", "--json", "--staticParse=false", "--root", dir]);
+export async function listVitestJson(root: string, dir = root): Promise<string> {
+  const files = parityVitestFiles(root, dir);
+  if (files.length === 0) return "[]";
+  return list(root, dir, "vitest", [
+    "list",
+    "--json",
+    "--staticParse=false",
+    "--root",
+    dir,
+    ...files,
+  ]);
 }
 
 /** The checks Vitest will run in `dir`, with the config found there; `keep` chooses by test file. */
@@ -140,8 +203,9 @@ export async function listPlaywright(root: string, config: string): Promise<Chec
   );
 }
 
-/** A check title that starts with a row id. */
-const PARITY_TITLE = /\b(?:test|it|describe)(?:\.\w+)*\(\s*[`'"](?:F-\d{3}[ ,]*)+:/;
+/** A check title that starts with a row id, or with "on the engine: " and a row id. */
+const PARITY_TITLE =
+  /\b(?:test|it|describe)(?:\.\w+)*\(\s*[`'"](?:on the engine: )?(?:F-\d{3}[ ,]*)+:/;
 /** `skip`, `fixme`, `todo` or `only` on a test or describe object, as a modifier or a call. */
 const SKIPPING = /\b(?:test|it|describe)(?:\.\w+)*\.(?:skip|fixme|todo|only)\b/;
 
@@ -156,7 +220,15 @@ export function skipProblems(file: string, source: string): string[] {
   });
 }
 
-const SKIP_DIRS = new Set(["node_modules", "dist", "out", ".run", "test-results", "baselines"]);
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".cache",
+  "dist",
+  "out",
+  ".run",
+  "test-results",
+  "baselines",
+]);
 
 /**
  * Folders a build writes, which hold no test of ours: the iOS app's native
@@ -194,6 +266,10 @@ export function parityProblems(
     if (row.status === "desktop done" && row.platform !== "both") {
       problems.push(`${row.id}: "desktop done" is only for rows whose platform is both`);
     }
+    if (row.status === "retired") {
+      problems.push(...retiredProblems(row, rows, desktop, ios));
+      continue;
+    }
     if (row.status !== "done" && row.status !== "desktop done") continue;
     if (!desktop.has(row.id) && !ios.has(row.id)) {
       problems.push(`${row.id}: marked ${row.status}, but no check that runs names it`);
@@ -208,5 +284,57 @@ export function parityProblems(
   }
   for (const id of new Set([...desktop, ...ios]))
     if (!ids.has(id)) problems.push(`${id}: a check names it, but the table has no such row`);
+  return problems;
+}
+
+/** A date that is real, written as YYYY-MM-DD. */
+function isIsoDate(text: string): boolean {
+  const date = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
+}
+
+/**
+ * What is wrong with a retired row. Its target cell must name the pull request that removed the
+ * behaviour and what went away, then either a successor row that is not retired and has a check
+ * that runs on each platform the retired row covered, or a dated product decision that it has none.
+ */
+function retiredProblems(
+  row: ParityRow,
+  rows: ParityRow[],
+  desktop: Set<string>,
+  ios: Set<string>,
+): string[] {
+  const found = RETIRED.exec(row.target ?? "");
+  if (!found)
+    return [
+      `${row.id}: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"`,
+    ];
+  const [, , what, successor, , decided] = found;
+  const problems: string[] = [];
+  if (what!.trim().length === 0)
+    problems.push(`${row.id}: retired, but says nothing of what went away`);
+  if (decided !== undefined) {
+    if (!isIsoDate(decided))
+      problems.push(`${row.id}: retired, but "${decided}" is not a real date`);
+    return problems;
+  }
+  if (successor === row.id)
+    return [...problems, `${row.id}: retired, but names itself as its successor`];
+  const next = rows.find((each) => each.id === successor);
+  if (!next)
+    return [...problems, `${row.id}: retired, but its successor ${successor} is not a row`];
+  if (next.status === "retired")
+    return [...problems, `${row.id}: retired, but its successor ${successor} is retired too`];
+  if (next.status !== "done" && next.status !== "desktop done")
+    return [
+      ...problems,
+      `${row.id}: retired, but its successor ${successor} has no check (${next.status})`,
+    ];
+  const coversDesktop = (platform: string) => platform === "desktop" || platform === "both";
+  const coversIos = (platform: string) => platform === "iOS" || platform === "both";
+  if (coversDesktop(row.platform) && (!coversDesktop(next.platform) || !desktop.has(successor!)))
+    problems.push(`${row.id}: retired, but its successor ${successor} has no desktop check`);
+  if (coversIos(row.platform) && (!coversIos(next.platform) || !ios.has(successor!)))
+    problems.push(`${row.id}: retired, but its successor ${successor} has no iOS check`);
   return problems;
 }

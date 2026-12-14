@@ -49,6 +49,8 @@ async function host(
   const interest = new Map<string, number>();
   // Tasks the client refuses to open, as with every task slot taken.
   const refusing = new Set<string>();
+  // What the next messages sent fail with, in order.
+  const failures: Error[] = [];
   const client = {
     store: state,
     get state() {
@@ -59,7 +61,11 @@ async function host(
       interest.set(key, (interest.get(key) ?? 0) + 1);
     },
     closeSession: (key: string) => interest.set(key, (interest.get(key) ?? 1) - 1),
-    sendMessage: () => "m-1",
+    sendMessage: () => {
+      const failure = failures.shift();
+      if (failure) throw failure;
+      return "m-1";
+    },
     withdraw: () => {},
   } as unknown as ClawtrateClient;
   const runtime: HostRuntime = {
@@ -78,7 +84,7 @@ async function host(
   hosts.push(started);
   await new Promise((resolve) => started.server.once("listening", resolve));
   const base = `http://127.0.0.1:${(started.server.address() as AddressInfo).port}`;
-  return { base, interest, refusing, store: state };
+  return { base, interest, refusing, failures, store: state };
 }
 
 const until = async (check: () => boolean, ms = 3_000) => {
@@ -121,6 +127,53 @@ describe("browser reconnect (F-104)", () => {
     });
     expect(sent).toEqual({ messageId: "m-1" });
     sockets[1]!.close();
+  });
+});
+
+describe("a refused command, through the web host", () => {
+  it("names the one task its refusal is for, and why when it is its state; nothing else crosses", async () => {
+    const { base, failures } = await host();
+    const bridge = await createRemoteBridge({
+      open: () =>
+        new WebSocket(`${base.replace("http", "ws")}/bridge`, {
+          headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
+        }) as unknown as WebSocketLike,
+      attach: async () => {
+        throw new Error("unused");
+      },
+    });
+    const key = "agent:otto:task";
+    await bridge.send({ type: "openSession", key });
+    const send = () =>
+      bridge.invoke({ type: "sendMessage", key, text: "hi", mode: "auto", attachmentIds: [] }).then(
+        () => new Error("sent") as Error & { taskId?: string },
+        (error: unknown) => error as Error & { taskId?: string },
+      );
+    const linked = "agent:otto:linked";
+    failures.push(
+      Object.assign(new Error("That thread is archived."), {
+        taskId: linked,
+        linkState: "archived",
+        other: "x",
+      }),
+      Object.assign(new Error("A message can't link its own thread."), {
+        taskId: linked,
+        linkState: "open",
+      }),
+      Object.assign(new Error("A message links at most 8 threads."), { linkState: "gone" }),
+      Object.assign(new Error("Not sent."), { taskId: "not a task key", linkState: "gone" }),
+      Object.assign(new Error("Not sent either."), { taskId: 7 }),
+    );
+    const named = await send();
+    expect(named.message).toBe("That thread is archived.");
+    expect({ ...named }).toEqual({ taskId: linked, linkState: "archived" });
+    const own = await send();
+    expect({ ...own }).toEqual({ taskId: linked });
+    for (const words of ["A message links at most 8 threads.", "Not sent.", "Not sent either."]) {
+      const other = await send();
+      expect(other.message).toBe(words);
+      expect(Object.keys(other)).toEqual([]);
+    }
   });
 });
 

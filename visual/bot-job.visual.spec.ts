@@ -1,7 +1,10 @@
 // A bot made with a job (#1444, F-627) in the fixture mode: New bot's field for what the bot is
 // for, refused while empty and filled; the new bot's first conversation, which opens with its
-// setup message sent; the line when that message wasn't sent; and the job's row in Settings.
+// setup message sent; the line when that message wasn't sent; and the job's row in Settings. The
+// fixture is made the engine's (visual/bots-helpers.ts).
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateBridge, BridgeCommand } from "../packages/core/src/index.ts";
+import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
   expect,
@@ -14,6 +17,19 @@ import {
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 const JOB = "Keeps my reading list and tells me what to read next.";
+const PERSONALITY =
+  [
+    "# Trail planner",
+    "Plan **day hikes** for our walking group. Find a route that everyone can finish before sunset.",
+    "## Before we leave",
+    "- Check the latest trail notices.\n- Flag closed footbridges and any change in the weather.\n- Include distance and ascent.",
+    "## How to describe the route",
+    "Start with the best option and say why. Compare alternatives in a table when there are several good choices. Include a map if a junction might be confusing.",
+    "If the park has not published a current report, say when the last update was.",
+  ].join("\n\n") + "\n";
+
+type Fixture = { clawtrateFixture: ClawtrateBridge & { sent: BridgeCommand[] } };
+
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
@@ -27,7 +43,7 @@ async function toAccount(page: Page) {
   await dialog(page).getByRole("button", { name: "Next" }).click();
   await expect(dialog(page).getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
   await dialog(page)
-    .getByRole("radio", { name: /^OpenAI · Work/ })
+    .getByRole("radio", { name: /^Your ChatGPT plan/ })
     .click();
 }
 
@@ -39,6 +55,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
+      await onEngine(page);
       await page.keyboard.press("ControlOrMeta+n");
       const job = dialog(page).getByRole("textbox", { name: "What is it for?" });
       await expect(job).toHaveAttribute(
@@ -62,13 +79,14 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
+      await onEngine(page);
       await toAccount(page);
       await dialog(page).getByRole("button", { name: "Create and set up" }).click();
       await expect(dialog(page)).toHaveCount(0);
       const mine = page.locator('.msg[data-role="user"]');
       await expect(mine).toHaveCount(1);
-      await expect(mine).toContainText(`What you're for: ${JOB}`);
-      await expect(mine).toContainText("Please set yourself up for this.");
+      // The job is the bot's own instructions already: the ask doesn't repeat it.
+      await expect(mine).toHaveText("Set yourself up for the job you were made for.");
       const sent = await page.evaluate(
         () =>
           (
@@ -84,6 +102,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, `${ADMIN}&firstmsg=refused`, "dark");
+      await onEngine(page);
       await toAccount(page);
       await dialog(page).getByRole("button", { name: "Create and set up" }).click();
       await expect(dialog(page)).toHaveCount(0);
@@ -96,8 +115,76 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-job-not-asked-dark-${size.name}.png`);
     });
 
+    test("F-627 F-040: a long personality opens in Instructions and keeps the full draft", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ADMIN}&job=${encodeURIComponent(PERSONALITY.trimEnd())}`, "dark");
+      await onEngine(page);
+      await page.evaluate(async (content) => {
+        const { clawtrateFixture: bridge } = window as unknown as Fixture;
+        const { gatewayId, target } = bridge.getState().connection;
+        const stamp = { gatewayId, target };
+        const instructions = await bridge.invoke({
+          type: "readBotInstructions",
+          botId: "otto",
+          stamp,
+        });
+        await bridge.invoke({
+          type: "writeBotInstruction",
+          botId: "otto",
+          name: "SOUL.md",
+          content,
+          expectedHash: instructions.find((read) => read.name === "SOUL.md")!.hash,
+          stamp,
+        });
+      }, PERSONALITY);
+      if (!(await page.getByTestId("work-panel").isVisible()))
+        await page.keyboard.press("ControlOrMeta+\\");
+      await page.getByRole("tab", { name: "Settings" }).click();
+      const row = page.getByTestId("bot-job");
+      await expect(row).toContainText("for our walking group.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`personality-row-dark-${size.name}.png`);
+      await expect(row).not.toContainText("**");
+      await expect(row).not.toContainText("footbridges");
+      await row.getByRole("button", { name: "View personality" }).click();
+      const preview = page.getByRole("region", { name: "Personality preview" });
+      await expect(preview.getByRole("heading", { name: "Trail planner" })).toBeVisible();
+      await expect(preview.getByRole("listitem")).toHaveCount(3);
+      await expect(preview).toContainText("last update was.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`personality-preview-dark-${size.name}.png`);
+      const file = page.getByTestId("instructions-SOUL.md");
+      await file.getByRole("button", { name: "Source" }).click();
+      const source = file.getByRole("textbox", { name: "Personality" });
+      await expect(source).toHaveValue(PERSONALITY);
+      const next = PERSONALITY.replace("day hikes", "weekend walks");
+      await source.fill(next);
+      await file.getByRole("button", { name: "Preview" }).click();
+      await expect(preview.locator("strong")).toHaveText("weekend walks");
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      await save.click();
+      await expect(save).toBeDisabled();
+      const sent = await page.evaluate(() =>
+        (window as unknown as Fixture).clawtrateFixture.sent.filter(
+          (c) => c.type === "writeBotInstruction" || c.type === "setBotJob",
+        ),
+      );
+      expect(sent).toHaveLength(2);
+      expect(sent.at(-1)).toMatchObject({
+        type: "writeBotInstruction",
+        name: "SOUL.md",
+        content: next,
+      });
+      await page.getByRole("button", { name: "Back to settings" }).click();
+      await expect(row.getByRole("button", { name: "View personality" })).toBeFocused();
+    });
+
     test("F-627: the job shows in the bot's Settings, and changes in place", async ({ page }) => {
       await openFixture(page, `${ADMIN}&job=${encodeURIComponent(JOB)}`, "dark");
+      await onEngine(page);
       if (!(await page.getByTestId("work-panel").isVisible()))
         await page.keyboard.press("ControlOrMeta+\\");
       await page.getByRole("tab", { name: "Settings" }).click();
@@ -121,6 +208,7 @@ for (const size of [WIDE, PHONE]) {
         "scene=main&access=admin&nojob=1&bot=marlow&task=agent:marlow:main&panel=closed",
         "dark",
       );
+      await onEngine(page);
       const line = page.getByTestId("job-line");
       await expect(line).toContainText("Marlow has no job yet.");
       // Quiet: the composer is there to send from.
@@ -128,16 +216,15 @@ for (const size of [WIDE, PHONE]) {
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-no-job-line-dark-${size.name}.png`);
 
+      // One press and the person can type: the job's field open, with the cursor in it (#1647).
       await line.getByRole("button", { name: "Set what it's for" }).click();
       const row = page.getByTestId("bot-job");
-      await expect(row).toContainText("Not set yet");
-      const empty = row.getByRole("button", { name: "What it's for: Not set yet. Change" });
-      await expect(empty).toBeFocused();
+      const field = page.getByRole("textbox", { name: "What Marlow is for" });
+      await expect(field).toBeFocused();
+      await expect(field).toBeInViewport();
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-not-set-dark-${size.name}.png`);
 
-      await empty.click();
-      const field = page.getByRole("textbox", { name: "What Marlow is for" });
       await field.fill(JOB);
       await field.press("Enter");
       await expect(row).toContainText(JOB);
@@ -162,6 +249,36 @@ for (const size of [WIDE, PHONE]) {
       );
       await expect.poll(asks).toBe(1);
       await expect(ask).toHaveCount(0);
+    });
+
+    // A first read that fails is asked again (#1996): the line and the row are drawn as they are
+    // when it doesn't, so each is held to that picture.
+    test("F-627: a job read that fails once still says the bot has no job", async ({ page }) => {
+      await openFixture(
+        page,
+        "scene=main&access=admin&nojob=1&jobfail=1&bot=marlow&task=agent:marlow:main&panel=closed",
+        "dark",
+      );
+      await onEngine(page);
+      await expect(page.getByTestId("job-line")).toContainText("Marlow has no job yet.");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-no-job-line-dark-${size.name}.png`);
+    });
+
+    test("F-627: a Settings job read that fails once still shows the job, to change", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ADMIN}&job=${encodeURIComponent(JOB)}&jobfail=1`, "dark");
+      await onEngine(page);
+      if (!(await page.getByTestId("work-panel").isVisible()))
+        await page.keyboard.press("ControlOrMeta+\\");
+      await page.getByRole("tab", { name: "Settings" }).click();
+      const row = page.getByTestId("bot-job");
+      await expect(
+        row.getByRole("button", { name: `What it's for: ${JOB}. Change` }),
+      ).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-settings-dark-${size.name}.png`);
     });
   });
 }

@@ -1,0 +1,97 @@
+import type { EngineRecord } from "../record.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
+
+/** How often `start()` looks for runs that are due. */
+export const TICK_MS = 5000;
+
+/** The time and the timers the scheduler uses; tests pass one they move by hand. */
+export interface SchedulerClock {
+  now(): number;
+  /** Calls `fn` after `ms`; what it returns cancels that. */
+  after(ms: number, fn: () => void): () => void;
+}
+
+export interface CheckInScheduler {
+  /** Fires every check-in that is due now; returns how many runs it sent. */
+  tick(): number;
+  start(): void;
+  stop(): void;
+  /** The last error a tick threw; the next tick tries again. */
+  readonly lastError: unknown;
+}
+
+/**
+ * The id a run is committed under: made from the check-in and its slot, so a tick that runs twice,
+ * or two engines on one record, decide it once. Its prefix is one no client may use.
+ */
+export const fireCommandId = (checkInId: string, slot: number): string =>
+  `${REPORT_ID_PREFIX}checkin:${checkInId}:${slot}`;
+
+interface Due {
+  id: string;
+  nextRunAt: number;
+}
+
+export function createCheckInScheduler(options: {
+  record: EngineRecord;
+  clock: SchedulerClock;
+}): CheckInScheduler {
+  const { record, clock } = options;
+  let cancel: (() => void) | undefined;
+  let lastError: unknown;
+
+  const tick = (): number => {
+    const now = clock.now();
+    const answer = record.readers()["checkins.due"]?.({ now });
+    const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
+    let sent = 0;
+    for (const { id, nextRunAt: slot } of due) {
+      try {
+        const payload = { checkInId: id, slot };
+        const fired = record.commit({
+          id: fireCommandId(id, slot),
+          kind: "checkin.fire",
+          payload,
+          at: now,
+        });
+        if (!fired.committed) {
+          // That slot was decided before (the clock went back, say): move past it, so it cannot
+          // hold the check-in still.
+          const advance = `${fireCommandId(id, slot)}:advance:${now}`;
+          record.commit({ id: advance, kind: "checkin.advance", payload, at: now });
+          continue;
+        }
+        const ran = fired.events.find((event) => event.kind === "checkin.ran");
+        if ((ran?.payload.run as { status?: string } | undefined)?.status === "sent") sent += 1;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    return sent;
+  };
+
+  const loop = (): void => {
+    cancel = clock.after(TICK_MS, () => {
+      try {
+        tick();
+      } catch (error) {
+        lastError = error;
+      }
+      if (cancel !== undefined) loop();
+    });
+  };
+
+  return {
+    tick,
+    start() {
+      if (cancel === undefined) loop();
+    },
+    stop() {
+      cancel?.();
+      cancel = undefined;
+    },
+    get lastError() {
+      return lastError;
+    },
+  };
+}

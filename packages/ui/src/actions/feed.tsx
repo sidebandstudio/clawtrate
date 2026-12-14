@@ -10,6 +10,7 @@
 
 import {
   actionWords,
+  drawsDraftCard,
   askUserQuestionId,
   callFromBlock,
   callsOf,
@@ -54,14 +55,17 @@ import {
   CardThoughtContext,
   PlacedCardsContext,
   codingCalls,
+  coversQuestion,
   refKey,
   useScopeCards,
   useStepHandover,
   type CardRef,
 } from "../cards/index.ts";
+import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MessageUnit } from "../Messages.tsx";
+import { ChevronIcon } from "../icons.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
 import { Pictures } from "../Pictures.tsx";
@@ -81,6 +85,7 @@ import {
   actionDomId,
   type ActionEnv,
 } from "./ActionCards.tsx";
+import { useEngineMachine } from "../bridge.tsx";
 
 /** What a non-action entry of a record is. */
 export type FeedRef =
@@ -139,7 +144,10 @@ function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
   return index;
 }
 
-/** The run an assistant history item belongs to: by its calls, else by the user message before it. */
+/**
+ * The run an assistant history item belongs to: by its calls, else by the run it names, else by
+ * the user message before it, which after a steer is the steer, never the run's own message.
+ */
 function runOfItem(
   item: TranscriptItem,
   previousUser: string | null,
@@ -152,11 +160,13 @@ function runOfItem(
       if (found) return found.run;
     }
   }
+  const named = item.runId === undefined ? undefined : runs.find((run) => run.id === item.runId);
+  if (named) return named;
   return previousUser ? runs.find((run) => run.anchorItemId === previousUser) : undefined;
 }
 
 type CardsFor = {
-  card: (callId: string) => CardRef | null;
+  card: (callId: string, runId: string | null) => CardRef | null;
   approvals: (callId: string) => CardRef[];
   /**
    * The question card an `ask_user` call asked, by the gateway's question id
@@ -180,7 +190,7 @@ function callEntries(
   cards: CardsFor,
   runId: string | null,
 ): FeedEntry<FeedRef>[] {
-  const card = cards.card(callId);
+  const card = cards.card(callId, runId);
   const out: FeedEntry<FeedRef>[] = [];
   if (card && cards.taken.has(refKey(card))) return out;
   if (card) cards.taken.add(refKey(card));
@@ -334,7 +344,7 @@ function itemEntries(
   tally: Tally,
   fromEngine = false,
   record: EngineRecord | null = null,
-  /** The text block that holds the reply the engine still draws (`replyRow`), or -1. */
+  /** The text block that holds the run's reply (`replyRow`), or -1. */
   reply = -1,
 ): FeedEntry<FeedRef>[] {
   const reasoningSteps = run ? run.steps.filter((s) => s.kind === "reasoning") : [];
@@ -345,11 +355,15 @@ function itemEntries(
   let r = 0;
   // A bubble is keyed by its text, not its place, so a block history adds before it keeps it.
   const seen = new Map<string, number>();
+  // The calls the engine's record places before this message come first (`followsCall`).
+  if (record && item.followsCall) record.through(item.followsCall, entries);
   item.blocks.forEach((block, i) => {
     if (block.kind === "text") {
       // The engine already shows this text for its run, before the call it came with, or as its
       // reply.
       if (fromEngine && run && (i === reply || shownByEngine(run, item.blocks, i))) return;
+      // The calls no row holds come before the reply, where the run made them.
+      if (record && i === reply) record.rest(entries);
       const head = block.text.slice(0, 64);
       const n = (seen.get(head) ?? 0) + 1;
       seen.set(head, n);
@@ -400,12 +414,15 @@ function itemEntries(
  * calls their rows no longer hold (an item keeps at most
  * `MAX_BLOCKS_PER_ITEM` blocks) are drawn from the engine's steps in the
  * run's order, so nothing it kept is dropped silently, and where it kept
- * nothing a line says how many actions are not kept.
+ * nothing a line says how many actions are not kept. On the engine, whose
+ * rows hold no reasoning, the run's reasoning is drawn with its calls.
  */
 type EngineRecord = {
   drawn: Set<string>;
   /** Draw the run's calls not in any row, before this step, not drawn yet. */
   before: (step: Step, entries: FeedEntry<FeedRef>[]) => void;
+  /** Draw the run's calls not in any row, up to and with this call and its reasoning after, not drawn yet. */
+  through: (callId: string, entries: FeedEntry<FeedRef>[]) => void;
   /** Draw every call not drawn yet: after the run's last item. */
   rest: (entries: FeedEntry<FeedRef>[]) => void;
   /** This item is the run's last. */
@@ -418,22 +435,37 @@ function engineRecord(
   drawn: Set<string>,
   last: boolean,
   tally: Tally,
+  reasoning: boolean,
 ): EngineRecord {
-  const tools = run.steps.filter((step) => step.kind === "tool" && step.toolCallId);
-  const draw = (steps: Step[], entries: FeedEntry<FeedRef>[]) => {
-    for (const step of steps) {
-      drawn.add(step.toolCallId!);
+  const steps = run.steps.filter(
+    (step) => (step.kind === "tool" && step.toolCallId) || (reasoning && step.kind === "reasoning"),
+  );
+  const key = (step: Step) => step.toolCallId ?? step.id;
+  const draw = (these: Step[], entries: FeedEntry<FeedRef>[]) => {
+    for (const step of these) {
+      drawn.add(key(step));
+      if (step.kind === "reasoning") {
+        entries.push({ type: "reasoning", segment: segmentFromStep(step) });
+        continue;
+      }
       const entry: FeedEntry<FeedRef> = { type: "action", call: callFromStep(step, run) };
       tally.add(run.id, step.toolCallId!, entries, entry);
       entries.push(entry);
     }
   };
-  const missing = (step: Step) => !inRows.has(step.toolCallId!) && !drawn.has(step.toolCallId!);
+  const missing = (step: Step) => !inRows.has(key(step)) && !drawn.has(key(step));
   return {
     drawn,
     last,
-    before: (step, entries) => draw(tools.slice(0, tools.indexOf(step)).filter(missing), entries),
-    rest: (entries) => draw(tools.filter(missing), entries),
+    before: (step, entries) => draw(steps.slice(0, steps.indexOf(step)).filter(missing), entries),
+    through: (callId, entries) => {
+      const at = steps.findIndex((step) => step.toolCallId === callId);
+      if (at === -1) return;
+      // The reasoning after the call came before the message too: an agent thinks, then writes.
+      const next = steps.findIndex((step, i) => i > at && step.kind === "tool");
+      draw(steps.slice(0, next === -1 ? undefined : next).filter(missing), entries);
+    },
+    rest: (entries) => draw(steps.filter(missing), entries),
   };
 }
 
@@ -652,7 +684,7 @@ export function ActionScope({
   children: ReactNode;
 }) {
   // The gateway's name map, tool inventory and workspace root: what the reading may know at a start.
-  const { mcpTools, builtinTools, workspaceRoot } = transcript;
+  const { mcpTools, builtinTools, workspaceRoot, runsOn } = transcript;
   // Commands and raw calls only when the person chose to see them (7.11).
   const [commandsShown] = useShowCommands();
   const quiet = !commandsShown;
@@ -661,15 +693,17 @@ export function ActionScope({
   const ctx = useMemo(
     () => ({
       ...given,
-      ...readingContextOf({ mcpTools, builtinTools, workspaceRoot }),
+      ...readingContextOf({ mcpTools, builtinTools, workspaceRoot, runsOn }),
       ...(quiet ? { quiet: true } : {}),
     }),
-    [given, mcpTools, builtinTools, workspaceRoot, quiet],
+    [given, mcpTools, builtinTools, workspaceRoot, runsOn, quiet],
   );
   const scope = useScopeCards();
   const handover = useStepHandover();
+  // On the engine no history row holds a call: where its record places a reply, the calls go first.
+  const onEngine = useEngineMachine() !== undefined;
   const { selected, rawState } = scope.cards;
-  const { placement, startedTasks } = scope;
+  const { placement, startedTasks, lateQuestions } = scope;
 
   const feeds = useMemo(() => {
     const index = stepIndex(transcript.runs);
@@ -683,11 +717,17 @@ export function ActionScope({
           : ref.kind === "question"
             ? (transcript.questions.find((card) => card.id === ref.id)?.createdAt ?? null)
             : null,
-      card: (callId) => {
+      card: (callId, runId) => {
         const message = selected.botMessages.find((card) => card.toolCallId === callId);
         if (message) return { kind: "bot-message", id: message.id };
         const started = startedTasks.find((card) => card.toolCallId === callId);
         if (started) return { kind: "started-task", id: started.id };
+        // A question past the gateway's wait is its late card, drawn from the call itself: by its
+        // run and call, since a call's id can repeat in another run.
+        const late = lateQuestions.find(
+          (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
+        );
+        if (late) return { kind: "late-question", id: late.id };
         // A T3 Code call is its card once the card is drawn, and nothing else.
         const coding = t3.find((card) => card.toolCallId === callId);
         if (coding && handover?.isCard(callId)) return { kind: "t3-code", id: coding.id };
@@ -703,11 +743,26 @@ export function ActionScope({
             (identity) => identity && q.id === askUserQuestionId(identity, callId),
           ),
         );
+        // The gateway's ended card of a call that has a late card gives way to it.
+        if (
+          card &&
+          card.status !== "pending" &&
+          lateQuestions.some((late) => coversQuestion(late, card))
+        )
+          return null;
         return card ? { kind: "question", id: card.id } : null;
       },
       questions: (runId) =>
         transcript.questions
-          .filter((card) => card.runId === runId && !taken.has(`question:${card.id}`))
+          .filter(
+            (card) =>
+              card.runId === runId &&
+              !taken.has(`question:${card.id}`) &&
+              !(
+                card.status !== "pending" &&
+                lateQuestions.some((late) => coversQuestion(late, card))
+              ),
+          )
           .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
           .map((card) => ({ kind: "question" as const, id: card.id })),
     };
@@ -715,9 +770,11 @@ export function ActionScope({
       engineRuns.flatMap((run) => run.steps.flatMap((s) => (s.toolCallId ? [s.toolCallId] : []))),
     );
     const engineRunIds = new Set(engineRuns.map((run) => run.id));
-    // The block history holds an engine run's reply in, known by where it stands (`replyRow`).
+    // The block history holds a run's reply in, known by where it stands (`replyRow`): a run the
+    // engine draws, and on the engine any run, whose calls are then drawn before it. A gateway's
+    // row that lost its calls doesn't say where they were: they stay after its rows.
     const replies = new Map<string, { run: string; block: number }>();
-    for (const run of engineRuns) {
+    for (const run of onEngine ? transcript.runs : engineRuns) {
       const row = replyRow(run, transcript.items);
       if (row) replies.set(row.itemId, { run: run.id, block: row.block });
     }
@@ -756,7 +813,7 @@ export function ActionScope({
       if (run && drawn) drawnOf.set(run.id, drawn);
       const record =
         run && drawn && !fromEngine
-          ? engineRecord(run, inRows, drawn, lastItem.get(run.id) === item.id, tally)
+          ? engineRecord(run, inRows, drawn, lastItem.get(run.id) === item.id, tally, onEngine)
           : null;
       const reply = replies.get(item.id);
       const entries = itemEntries(
@@ -852,11 +909,13 @@ export function ActionScope({
     engineRuns,
     selected,
     startedTasks,
+    lateQuestions,
     handover,
     placement,
     ctx,
     quiet,
     thinkingShown,
+    onEngine,
   ]);
 
   const placed = useMemo(() => {
@@ -868,6 +927,7 @@ export function ActionScope({
     return keys;
   }, [feeds]);
 
+  const on = useEngineMachine();
   const env: ActionEnv = useMemo(() => {
     const index = stepIndex(transcript.runs);
     return {
@@ -883,9 +943,13 @@ export function ActionScope({
       readOnly,
       effort,
       ...(runEfforts ? { runEfforts } : {}),
-      arriving: () => drawn.current,
+      arriving: (callId: string) =>
+        arrived.current.has(callId) ? "again" : drawn.current ? "new" : "first",
+      drew: (callId: string) => void arrived.current.add(callId),
+      on,
     };
   }, [
+    on,
     taskKey,
     transcript.runs,
     transcript.sessionKey,
@@ -898,8 +962,9 @@ export function ActionScope({
   ]);
 
   useKeepFocus(env.stepOf);
-  // Cards drawn with the feed's first drawing are not arrivals; later ones are.
+  // Cards drawn with the feed's first drawing are not arrivals; later ones are, once.
   const drawn = useRef(false);
+  const arrived = useRef(new Set<string>());
   useEffect(() => {
     drawn.current = true;
   }, []);
@@ -1040,9 +1105,22 @@ function GroupView({
                   : null
               }
             >
-              <Bubble title={ref.title}>
-                <CutMarkdown text={ref.text} cut={ref.cut} />
-              </Bubble>
+              {drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
+                // Its drafts are cards between bubbles of the bot's own words.
+                <WithDrafts
+                  text={ref.text}
+                  messageId={ref.messageId ?? null}
+                  bubble={(text, first) => (
+                    <Bubble title={first ? ref.title : undefined}>
+                      <Markdown text={text} reply />
+                    </Bubble>
+                  )}
+                />
+              ) : (
+                <Bubble title={ref.title}>
+                  <CutMarkdown text={ref.text} cut={ref.cut} />
+                </Bubble>
+              )}
               <CutNotice text={ref.text} cut={ref.cut} />
               {ref.pictures && <BubblePictures pictures={ref.pictures} />}
               {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
@@ -1051,7 +1129,7 @@ function GroupView({
         case "preamble":
           return (
             <Bubble live={!ref.preamble.ended}>
-              <Markdown text={ref.preamble.text} />
+              <Markdown text={ref.preamble.text} reply />
             </Bubble>
           );
         case "reply":
@@ -1121,6 +1199,71 @@ export function TurnPictures({ taskKey, item }: { taskKey: string; item: Transcr
       <Pictures taskKey={taskKey} pictures={rest} />
       <BotFiles taskKey={taskKey} files={files} sentAt={item.timestamp} />
     </>
+  );
+}
+
+/**
+ * Earlier, short messages of one completed turn. Decide after placing the run's cards so a
+ * question, an action the person kept in view, or a file can never disappear into the fold.
+ * Leave the actual rows in the document for Find, selection and each message's own actions.
+ */
+export function ReplyUpdates({
+  earlier,
+  final,
+  responded,
+  children,
+}: {
+  earlier: TranscriptItem[];
+  final: TranscriptItem;
+  responded: ReadonlySet<string>;
+  children: ReactNode;
+}) {
+  const feeds = useFeeds();
+  const { placement } = useScopeCards();
+  const finalGroups = feeds.items.get(final.id)?.groups ?? [];
+  const simple = (item: TranscriptItem) => {
+    if (
+      item.files?.length ||
+      item.pictures?.length ||
+      item.truncated ||
+      item.replyTo ||
+      item.blocks.some((block) => block.kind === "text" && block.replyToId) ||
+      item.sender ||
+      item.engineLine ||
+      item.skillNote ||
+      item.reportRunId ||
+      item.updateRunId ||
+      placement.incoming.has(item.id) ||
+      placement.afterItem.get(item.id)?.length
+    )
+      return false;
+    const groups = feeds.items.get(item.id)?.groups;
+    const one = groups?.length === 1 ? groups[0] : null;
+    if (one?.type !== "bubble" || one.ref.t !== "text") return false;
+    const { messageId, text, cut } = one.ref;
+    if (
+      cut ||
+      text.length > 400 ||
+      /[\n\r<[?`]|https?:\/\/|^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s/i.test(text)
+    )
+      return false;
+    const id = messageId ?? item.messageId;
+    if (id && responded.has(id)) return false;
+    return !drawsDraftCard({ role: "assistant", text, cut });
+  };
+  if (
+    !finalGroups.some((group) => group.type === "bubble" && group.ref.t === "text") ||
+    !earlier.every(simple)
+  )
+    return <>{children}</>;
+  return (
+    <details className="reply-updates" data-testid="reply-updates">
+      <summary>
+        {earlier.length} updates
+        <ChevronIcon />
+      </summary>
+      {children}
+    </details>
   );
 }
 

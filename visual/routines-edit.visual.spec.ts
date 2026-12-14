@@ -1,12 +1,13 @@
-// Changing routines (docs/design/automation.md sections 9 to 11) against
+// Changing routines on the engine (docs/design/automation.md sections 9 to 11) against
 // approved baselines, in light and dark at 1440, 1100 and 800 px and at phone
 // width: the list and a page with admin access, the editor empty, filled, with
-// a validation error, refused, in doubt, changed elsewhere and with a
-// schedule it doesn't write, Run now, the delete confirmation and the row's
-// menu. The read-only list and page are in routines.visual.spec.ts. The
+// a cron expression typed on Once, with a validation error, refused, in doubt,
+// changed elsewhere and with a schedule it doesn't write, Run now, the delete
+// confirmation and the row's menu. The read-only list and page are in routines.visual.spec.ts. The
 // fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 type Scene = { name: string; query?: string; ready: (page: Page, phone: boolean) => Promise<void> };
 
@@ -70,6 +71,19 @@ const SCENES: Scene[] = [
     },
   },
   {
+    // A cron expression typed under More on Once: its zone is shown, and named in the preview.
+    name: "editor-typed",
+    ready: async (page, phone) => {
+      await newRoutine(page, phone);
+      await fill(page);
+      await editor(page).getByRole("radio", { name: "Once" }).click();
+      await editor(page).getByText("More", { exact: true }).click();
+      await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
+      await expect(editor(page).getByTestId("preview")).toContainText("New York time");
+      await editor(page).getByLabel("Time zone").scrollIntoViewIfNeeded();
+    },
+  },
+  {
     name: "editor-invalid",
     ready: async (page, phone) => {
       await newRoutine(page, phone);
@@ -126,7 +140,7 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await routinePage(page, phone);
       await view(page).getByRole("button", { name: "Run now" }).click();
-      await expect(view(page).getByTestId("routine-state")).toContainText("Running since");
+      await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest");
     },
   },
   {
@@ -155,6 +169,7 @@ for (const size of SIZES) {
       for (const scene of SCENES) {
         test(`routines: ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query ?? ADMIN, theme);
+          await onEngine(page);
           await scene.ready(page, size.phone === true);
           await settle(page);
           await expect(page).toHaveScreenshot(`routines-${scene.name}-${theme}-${size.name}.png`);
@@ -167,6 +182,7 @@ for (const size of SIZES) {
       test.use(contextFor(size, "light"));
       test("routines: row-menu", async ({ page }) => {
         await openFixture(page, ADMIN, "light");
+        await onEngine(page);
         await routines(page, false);
         await row(page, "Morning digest").locator(".r-row-main").click({ button: "right" });
         await expect(page.getByRole("menu")).toBeVisible();

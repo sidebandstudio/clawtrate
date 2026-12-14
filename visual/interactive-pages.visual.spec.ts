@@ -1,0 +1,66 @@
+import { test } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
+  test.describe("Interactive pages " + size.name, () => {
+    test.use(contextFor(size, "dark"));
+    test("F-065 a published study page fits the conversation and expansion keeps the current answer", async ({
+      page,
+    }) => {
+      const open = (scene: string) =>
+        openFixture(page, `scene=${scene}&${OTTO_DISK}&access=admin&panel=closed`, "dark");
+      await open("page-static");
+      await expect(page.getByTestId("handed-page")).toHaveAttribute("data-state", "drawn");
+      const staticFrame = page.getByTestId("handed-page").locator("iframe");
+      await expect(staticFrame).toHaveAttribute("sandbox", "");
+      await page.getByRole("button", { name: "Run in chat" }).click();
+      await expect(staticFrame).toHaveCount(0);
+      await page
+        .getByTestId("interactive-page")
+        .frameLocator("iframe")
+        .getByRole("button", { name: "Reveal answer" })
+        .click();
+      await expect(
+        page.getByTestId("interactive-page").frameLocator("iframe").getByRole("heading"),
+      ).toHaveText("Mostly water ice.");
+      await page.getByRole("button", { name: "Return to static preview" }).click();
+      await expect(staticFrame).toHaveAttribute("sandbox", "");
+      await open("page-study");
+      const sheet = page.getByTestId("interactive-page");
+      const surface = sheet.frameLocator("iframe");
+      const face = surface.getByRole("heading");
+      const reveal = surface.getByRole("button", { name: "Reveal answer" });
+      await expect(face).toHaveText("What are Saturn’s rings made of?");
+      await expect(surface.locator("svg defs > *")).toHaveCount(2);
+      await expect(page.getByTestId("bot-file")).toHaveCount(0);
+      await expect(sheet.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+      await expect(reveal).toBeInViewport();
+      await settle(page);
+      await expect(page).toHaveScreenshot("interactive-page-dark-" + size.name + ".png");
+      await expect
+        .poll(() =>
+          surface
+            .locator("html")
+            .evaluate(
+              (root) =>
+                root.scrollWidth <= root.clientWidth + 1 &&
+                root.scrollHeight <= root.clientHeight + 1,
+            ),
+        )
+        .toBe(true);
+      await reveal.click();
+      await expect(face).toHaveText("Mostly water ice.");
+      await sheet.getByRole("button", { name: "Expand page" }).click();
+      await expect(sheet.locator("dialog:modal")).toBeVisible();
+      await expect(face).toHaveText("Mostly water ice.");
+      await surface.getByRole("button", { name: "Got it" }).click();
+      await expect(face).toHaveText("Is Saturn denser than water?");
+      await page.keyboard.press("Escape");
+      await expect(sheet.locator("dialog:modal")).toHaveCount(0);
+      await expect(sheet.getByRole("button", { name: "Expand page" })).toBeFocused();
+      await expect(face).toHaveText("Is Saturn denser than water?");
+      await sheet.getByRole("button", { name: "Restart page" }).click();
+      await expect(face).toHaveText("What are Saturn’s rings made of?");
+    });
+  });
+}

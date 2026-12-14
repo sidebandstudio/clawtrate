@@ -19,6 +19,9 @@ import {
   folderOption,
   newestOnly,
   LEFT_LINE,
+  removalAgainLine,
+  removalPendingLead,
+  removalPendingLine,
   resultView,
   sharedLine,
 } from "../src/bots/delete-words.ts";
@@ -457,6 +460,84 @@ describe("Delete bot…: typing the name to confirm", () => {
     );
     expect(finalLine("Pip", true)).toBe(
       "This can't be undone. Pip and its tasks won't come back; folders the gateway removes go to the Trash on its machine.",
+    );
+  });
+});
+
+describe("#1648: a delete whose cleanup the gateway couldn't finish", () => {
+  const unfinished = (
+    over: Partial<Extract<BotDeleteOutcome, { kind: "unfinished" }>> = {},
+  ): BotDeleteOutcome => ({
+    kind: "unfinished",
+    deleteFiles: false,
+    again: false,
+    conversations: true,
+    failed: [],
+    failedOmitted: 0,
+    detail:
+      'Agent "pip" was removed from configuration, but deletion cleanup is still pending: session-store cleanup failed; ~/.openclaw/agents/pip/agent/sessions.sqlite: purge session entries.',
+    listed: false,
+    ...over,
+  });
+
+  it("the outcome first: deleted; then what is left; then Finish removing, once; the gateway's words only behind the i", () => {
+    expect(resultView("Pip", unfinished())).toEqual({
+      title: "Pip was deleted",
+      tone: "warn",
+      lines: [
+        { text: "The gateway couldn't finish removing Pip's stored conversations.", tone: "warn" },
+        { text: "Finish removing asks the gateway to try once more." },
+      ],
+      check: false,
+      finish: true,
+      detail: unfinished().kind === "unfinished" ? (unfinished() as { detail: string }).detail : "",
+    });
+    // Closing lands on the Main Bot, as after any delete the gateway answered.
+    expect(deletedOnClose(unfinished())).toBe(true);
+  });
+
+  it("refused the same way after Finish removing: OpenClaw has to restart, and no button that can't help", () => {
+    const view = resultView("Pip", unfinished({ again: true }))!;
+    expect(view.finish).toBe(false);
+    expect(view.lines.at(-1)).toEqual({
+      text: "OpenClaw has to restart to finish removing Pip. Restart OpenClaw on the gateway's machine; it finishes removing Pip as it starts.",
+      tone: "warn",
+    });
+  });
+
+  it("a folder it couldn't move is said with its path; a bot listed again under the id is never offered Finish removing", () => {
+    const folder = resultView(
+      "Pip",
+      unfinished({
+        conversations: false,
+        failed: [{ path: "~/claw/pip", reason: "Trash unavailable" }],
+      }),
+    )!;
+    expect(folder.lines[0]).toEqual({
+      text: "Couldn't move to the Trash: ~/claw/pip. Trash unavailable",
+      tone: "warn",
+    });
+    expect(resultView("Pip", unfinished({ listed: true }))!.finish).toBe(false);
+  });
+
+  it("Finish removing ended it", () => {
+    expect(resultView("Pip", { kind: "finished", nothingLeft: false })).toEqual({
+      title: "Pip was deleted",
+      tone: null,
+      lines: [{ text: "The gateway removed what was left of Pip." }],
+      check: false,
+    });
+    expect(resultView("Pip", { kind: "finished", nothingLeft: true })!.lines).toEqual([
+      { text: "Nothing of Pip was left on the gateway to remove." },
+    ]);
+  });
+
+  it("New bot refused for a removal still pending says why, and never Please try again", () => {
+    expect(`${removalPendingLead("Pip")} ${removalPendingLine("Pip")}`).toBe(
+      "A bot named Pip is still being removed from the gateway. Finish removing it, and Clawtrate creates Pip once it is gone.",
+    );
+    expect(removalAgainLine("Pip")).toBe(
+      "The gateway still couldn't finish removing the earlier Pip. OpenClaw has to restart to finish; restart it on the gateway's machine, then create Pip again.",
     );
   });
 });

@@ -26,7 +26,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -65,7 +65,7 @@
       - textbox "Type your own answer Send this answer":
         - /placeholder: Type your own answer
       - button "Send this answer" [disabled]
-    - group "Juniper, waiting for you.": Waiting for you
+    - group "Juniper, waiting for you.": Waiting for you · 2 actions
     - status
   - text: Juniper asked you a question
   - button "Review"

@@ -1,0 +1,77 @@
+// Task details marks the files a run changed, and reads a file again when a later run changes it,
+// from what the engine recorded of each change: the files of the run's file-change steps. The
+// agent is the file's own engine's (script-engine.ts), which writes the plan as its message asks
+// and holds its run open until the check releases it; the check writes the plan's words into the
+// bot's folder as the agent would.
+
+import { expect, test, type Page } from "@playwright/test";
+import { seedBot, seedTask } from "./seed.ts";
+import { PLAN, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
+
+let own: ScriptEngine;
+test.beforeAll(async () => {
+  own = await startScriptEngine();
+});
+test.afterAll(async () => {
+  await own?.stop();
+});
+
+const field = (page: Page) => page.getByTestId("composer-input");
+const pane = (page: Page) => page.getByTestId("work-panel");
+const files = (page: Page) => pane(page).getByRole("tabpanel", { name: "Files" });
+const plan = (page: Page) => files(page).getByRole("button", { name: /^plan\.md,/ });
+const mark = (page: Page, which: "this-run" | "last-run") =>
+  plan(page).locator(`[data-mark="${which}"]`);
+
+async function send(page: Page, text: string): Promise<void> {
+  await field(page).fill(text);
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+}
+
+test("F-321: on the engine, the file a run changed is marked Changed this run, then Changed last run, and an open file is read again when a later run changes it", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Pip");
+  await seedTask(own.url, botId, "Garden plan");
+  await page.goto(own.url);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Pip(,|$)/ });
+  if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+  await page
+    .getByRole("list", { name: "Pip's tasks" })
+    .getByTestId("task")
+    .filter({ hasText: "Garden plan" })
+    .click();
+  await expect(field(page)).toBeVisible();
+  if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane(page).getByRole("tab", { name: "Files" }).click();
+
+  own.write(botId, { [PLAN]: "Beans by the fence.\n" });
+  await send(page, "Write the plan.");
+  await expect(mark(page, "this-run")).toHaveText(/Changed this run$/);
+  own.release();
+  await expect(page.getByTestId("transcript").getByText(SAID.planned)).toBeVisible();
+  await expect(mark(page, "last-run")).toHaveText(/Changed last run$/);
+
+  // Open while the next run rewrites it: it says so, then shows the new words once the change is done.
+  await plan(page).click();
+  const reader = pane(page).getByTestId("file-reader");
+  await expect(reader).toContainText("Beans by the fence.");
+  await send(page, "Revise the plan.");
+  await expect(reader).toContainText("Pip is writing this file.");
+  own.write(botId, { [PLAN]: "Beans by the fence, peas by the gate.\n" });
+  own.release();
+  await expect(reader).toContainText("peas by the gate");
+  await expect(reader).toContainText("Updated just now");
+  // Each change the engine recorded is a row of its own: the engine keeps no patch, and nothing
+  // went wrong to say so.
+  await reader.getByRole("tab", { name: "Changes" }).click();
+  const changes = reader.getByTestId("changes");
+  await expect(changes.locator(".change-summary")).toHaveText("2 changes in this task");
+  await expect(changes.getByRole("button", { name: "Show in chat" })).toHaveCount(2);
+  await expect(changes.locator(".change-note")).toHaveCount(0);
+  await reader.getByRole("button", { name: "Back to this task's files" }).click();
+  await expect(mark(page, "this-run")).toHaveText(/Changed this run$/);
+  own.release();
+  await expect(page.getByTestId("transcript").getByText(SAID.revised)).toBeVisible();
+});

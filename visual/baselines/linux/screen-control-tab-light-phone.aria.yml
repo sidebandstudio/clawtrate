@@ -1,0 +1,49 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:10 PM
+    - paragraph: Take a screenshot of the computer's screen and tell me what's open.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: "I can't see the screen: this gateway has nothing set up to control it."
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action 1 failed
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer" [selected]
+    - tab "Settings"
+  - tabpanel "Computer":
+    - region "This gateway can't control its computer's screen yet.":
+      - alert:
+        - text: This gateway can't control its computer's screen yet.
+        - button "Get help"
+      - paragraph: "To turn it on, do this on the Mac the bot should use:"
+      - list:
+        - listitem:
+          - paragraph: Install the OpenClaw app, open it and pair it with your gateway.
+        - listitem:
+          - paragraph: In the app, open Settings › This Mac › Capabilities and turn on Allow Computer Control.
+        - listitem:
+          - paragraph: Under This Mac › Permissions, allow Accessibility, Screen Recording and Event Posting.
+        - listitem:
+          - paragraph: Approve the app's pairing update on your gateway, and keep the Mac unlocked.
+  - status
+- status

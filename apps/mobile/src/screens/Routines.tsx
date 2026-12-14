@@ -6,12 +6,29 @@ import {
   type ClawtrateState,
   type Routine,
   type RoutineRun,
+  type RoutineRunNow,
   type RoutineRuns,
 } from "@clawtrate/core";
-import { useRef, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Switch, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  AccessibilityInfo,
+  Pressable,
+  ScrollView,
+  Switch,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
+import { PlusIcon } from "../components/icons.tsx";
+import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { runTask, useRunRefresh } from "../../../../packages/ui/src/routines/runHistory.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
+import {
+  notSentNote,
+  runNoteWords,
+  type RunNote,
+} from "../../../../packages/ui/src/routines/refusals.ts";
 import {
   runKey,
   runOutcome,
@@ -19,22 +36,28 @@ import {
   when,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { Button, EmptyPane, Name, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
+  canActOnRoutine,
+  routineActionTarget,
   routineList,
   routineRow,
-  routineToggle,
   runReadKey,
-  runTask,
   runTime,
   sameRoutineConnection,
   toggleRoutine,
+  type RoutineActionTarget,
 } from "../presentation/routines.ts";
+import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 function useRoutineRead<T>(
   key: string | null,
@@ -66,13 +89,14 @@ export function Routines({
   now: number;
   onBack: () => void;
   listBackLabel?: string;
-  onRoutine: (id: string) => void;
+  onRoutine: (id: string, botId?: string) => void;
   onTask: (target: { botId: string; key: string }) => void;
   backSwipe?: SwipeBackProps;
   covered?: boolean;
 }) {
   const { c } = useTheme();
-  const { client, send, redact, redactExcerpt } = useRuntime();
+  const foldedBar = useFoldedVerticalBar(!covered);
+  const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection, routines } = state;
   const scoped = routines.omitted > 0;
   const drawn = shownStamp(connection);
@@ -90,13 +114,24 @@ export function Routines({
   if (connection.connectedAt !== hello.at || routines.listedOn !== hello.listedOn)
     setHello({ at: connection.connectedAt, listedOn: routines.listedOn, stale });
   const listConnection = JSON.stringify([drawn, bot.id]);
+  // The engine lists no routines by itself: the page asks, and a refusal is its one quiet line.
+  const [engineList] = useKeyedRead(
+    engine && routines.status === "idle" ? listConnection : null,
+    () => send({ type: "refreshRoutines" }),
+  );
+  const notYet =
+    engineList.status === "error" ? notAvailable("Routines", engineList.error, true) : null;
   const [botRead, retryBot] = useRoutineRead(
     scoped && connection.status === "connected" && connection.gatewayId !== null && !stale
       ? JSON.stringify([listConnection, routines.revision])
       : null,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
-        return Promise.reject(new Error("The connection to the gateway changed."));
+        return Promise.reject(
+          new Error(
+            `The connection to ${engineMachine(client.store.get().connection) ?? "the gateway"} changed.`,
+          ),
+        );
       return send({ type: "readBotRoutines", botId: bot.id });
     },
     covered,
@@ -110,6 +145,7 @@ export function Routines({
     bot.id,
     botRead,
     keptList?.key === listConnection ? keptList.value : undefined,
+    engineMachine(connection),
   );
   const confirmed =
     connection.gatewayId !== null &&
@@ -126,80 +162,143 @@ export function Routines({
     (routines.removed?.id === id ||
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
+  const admin = connection.status === "connected" && connection.canAdmin;
+  const canCreate =
+    admin && connection.gatewayId !== null && !stale && routines.status === "loaded" && !notYet;
+  const [editor, setEditor] = useState<RoutineEditorTarget | null>(null);
+  const [deleting, setDeleting] = useState<Routine | null>(null);
+  const listKey = `${routines.listedOn}:${connection.target}`;
+  const [openedOn, setOpenedOn] = useState(listKey);
+  if (openedOn !== listKey) {
+    setOpenedOn(listKey);
+    if (deleting) setDeleting(null);
+  }
+  if (!admin && deleting) setDeleting(null);
+  const openNew = () => {
+    if (canCreate) setEditor({ mode: "new", botId: bot.id });
+  };
+  const openEdit = (item: Routine) => {
+    if (admin) setEditor({ mode: "edit", routine: item });
+  };
+  const openDelete = (item: Routine) => {
+    if (admin) setDeleting(item);
+  };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
+  const backToList = listBackLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const page = (id: string | null, content: ReactNode) => (
-    <SafeAreaView
-      edges={["top", "left", "right", "bottom"]}
+    <ScreenFrame
+      rail={foldedBar}
+      pane={backSwipe?.left ? "detail" : undefined}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"
     >
-      <View
+      <ClockRow
         style={{
           flexDirection: "row",
           alignItems: "center",
           gap: S["space-3"],
-          padding: S["space-3"],
+          padding: S["space-4"],
         }}
       >
-        <BackButton
-          label={
-            id === null ? (listBackLabel ?? redact(`Back to ${bot.name}'s tasks`)) : ROUTINES_BACK
-          }
-          onPress={onBack}
-        />
+        {!foldedBar && (
+          <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
+        )}
         <View style={{ flex: 1 }}>
-          <Txt
-            accessibilityRole="header"
-            size={TOUCH.bodyText}
-            weight="medium"
-            testID="routines-title"
-          >
-            {id === null ? "Routines" : title}
-          </Txt>
-          <Txt color="text-muted">{redact(bot.name)}</Txt>
+          {id === null ? (
+            <PageTitle size={TOUCH.bodyText} weight="medium" testID="routines-title">
+              Routines
+            </PageTitle>
+          ) : (
+            // A routine's name is the person's own words: it wraps at its size, never shrinks.
+            <Name
+              accessibilityRole="header"
+              size={TOUCH.bodyText}
+              weight="medium"
+              testID="routines-title"
+            >
+              {title}
+            </Name>
+          )}
+          <Name color="text-muted">{redact(bot.name)}</Name>
         </View>
-      </View>
+        {!foldedBar && id === null && canCreate && (
+          <RoundButton label="New routine" testID="new-routine" onPress={openNew}>
+            <PlusIcon color={c.text} />
+          </RoundButton>
+        )}
+      </ClockRow>
       <ScrollView
         key={id ?? "list"}
-        contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
+        contentContainerStyle={{
+          padding: S["space-4"],
+          gap: S["space-3"],
+          ...(id === null && list.empty && { flexGrow: 1 }),
+        }}
       >
         {routines.schedulerOn === false && (
-          <Txt color="text-muted">
-            The gateway's scheduler is off. Routines don't run on their schedule until it is turned
-            on.
-          </Txt>
+          <ClockRow>
+            <Txt color="text-muted">
+              The gateway's scheduler is off. Routines don't run on their schedule until it is
+              turned on.
+            </Txt>
+          </ClockRow>
         )}
         {list.omitted && <Txt color="text-muted">{list.omitted}</Txt>}
         {list.error && (
           <Retry
             text={list.error.text}
             reason={list.error.reason}
+            thing="Routines"
+            plural
             onPress={list.error.scoped ? retryBot : refresh}
           />
         )}
-        {content}
+        {notYet ? (
+          <Txt color="text-muted" testID="routines-not-yet">
+            {notYet}
+          </Txt>
+        ) : (
+          content
+        )}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
   const rows = () => (
     <>
       {list.loading && <Txt>Loading routines…</Txt>}
-      {list.empty && <Txt>No routines yet</Txt>}
-      {list.rows.map((row) => {
-        const words = routineRow(row, now, redact, redactExcerpt);
+      {list.empty && (
+        <EmptyPane testID="routines-empty" {...ROUTINES_EMPTY}>
+          {canCreate && (
+            <Button
+              testID="new-routine-empty"
+              label="New routine"
+              variant="primary"
+              onPress={openNew}
+              style={{ alignSelf: "center", minHeight: TOUCH.taskRow, marginTop: S["space-3"] }}
+            />
+          )}
+        </EmptyPane>
+      )}
+      {list.rows.map((row, index) => {
+        const words = routineRow(row, now, redact, redactExcerpt, engineMachine(connection));
+        const hasNextTime = words.status === null && row.nextRunAt !== null;
         return (
-          <Row
-            key={row.id}
-            testID={`routine-${redact(row.id)}`}
-            spoken={words.spoken}
-            onPress={() => onRoutine(row.id)}
-          >
-            <Txt weight="medium">{words.title}</Txt>
-            <Txt color="text-muted">{words.schedule}</Txt>
-            <Txt color={words.status ? "text-faint" : "text-muted"}>
-              {words.status ?? (row.nextRunAt === null ? words.next : `Next ${words.next}`)}
-            </Txt>
-          </Row>
+          <ClockRow key={row.id} clear={index === 0}>
+            <Row
+              testID={`routine-${redact(row.id)}`}
+              spoken={words.spoken}
+              onPress={() => onRoutine(row.id)}
+            >
+              <Name weight="strong">{words.title}</Name>
+              <Txt color="text-muted">{words.schedule}</Txt>
+              <Txt
+                size={hasNextTime ? S["text-xs"] : S["text-base"]}
+                color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+              >
+                {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
+              </Txt>
+            </Row>
+          </ClockRow>
         );
       })}
     </>
@@ -218,6 +317,8 @@ export function Routines({
         deleted={deleted}
         now={now}
         onTask={onTask}
+        onEdit={() => openEdit(detail)}
+        onDelete={() => openDelete(detail)}
         rereadBot={scoped ? retryBot : undefined}
         covered={covered}
       />
@@ -227,7 +328,7 @@ export function Routines({
       <Txt>This routine is no longer listed.</Txt>
     ) : null,
   );
-  return backSwipe ? (
+  const screen = backSwipe ? (
     <SwipeBack
       {...backSwipe}
       onBack={covered ? undefined : onBack}
@@ -237,6 +338,69 @@ export function Routines({
     </SwipeBack>
   ) : (
     current
+  );
+  const modals = (
+    <>
+      {editor && (
+        <RoutineEditor
+          state={state}
+          target={editor}
+          now={now}
+          onClose={() => setEditor(null)}
+          onSaved={(saved, created) => {
+            setEditor(null);
+            setHeld(saved);
+            AccessibilityInfo.announceForAccessibilityWithOptions(
+              created ? "Routine created" : "Saved",
+              { queue: true },
+            );
+            if (scoped) retryBot();
+            if (created) {
+              if (saved.botId === bot.id) onRoutine(saved.id);
+              else onRoutine(saved.id, saved.botId);
+            }
+          }}
+        />
+      )}
+      {deleting && (
+        <DeleteRoutineSheet
+          state={state}
+          routine={deleting}
+          listedOn={routines.listedOn}
+          now={now}
+          onCancel={() => setDeleting(null)}
+          onDeleted={() => {
+            const removedRoutine = deleting;
+            setDeleting(null);
+            AccessibilityInfo.announceForAccessibilityWithOptions(
+              `Deleted ${redact(removedRoutine.name)}`,
+              { queue: true },
+            );
+            if (scoped) retryBot();
+            if (id === removedRoutine.id) onBack();
+          }}
+        />
+      )}
+    </>
+  );
+  return foldedBar ? (
+    <View style={{ flex: 1 }}>
+      <VerticalBar
+        actions={[
+          barBack(id === null ? backToList : ROUTINES_BACK, onBack),
+          ...(id === null && canCreate
+            ? [barAction("new-routine", "plus", "New routine", "pinned", openNew)]
+            : []),
+        ]}
+      />
+      {screen}
+      {modals}
+    </View>
+  ) : (
+    <>
+      {screen}
+      {modals}
+    </>
   );
 }
 
@@ -248,6 +412,8 @@ function RoutineDetail({
   deleted,
   now,
   onTask,
+  onEdit,
+  onDelete,
   rereadBot,
   covered,
 }: {
@@ -258,15 +424,17 @@ function RoutineDetail({
   deleted: boolean;
   now: number;
   onTask: (target: { botId: string; key: string }) => void;
+  onEdit: () => void;
+  onDelete: () => void;
   rereadBot: (() => void) | undefined;
   covered: boolean;
 }) {
   const { c } = useTheme();
-  const { client, send, redact, redactExcerpt } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { id } = routine;
   const { connection } = state;
-  const words = routineRow(routine, now, redact, redactExcerpt);
-  const target = listed && confirmed ? routineToggle(state, routine) : null;
+  const words = routineRow(routine, now, redact, redactExcerpt, engineMachine(connection));
+  const target = listed && confirmed ? routineActionTarget(state, routine) : null;
   const drawn = shownStamp(connection);
   const [change, setChange] = useState<{
     enabled: boolean | null;
@@ -314,7 +482,11 @@ function RoutineDetail({
     connection.status === "connected" && listed && confirmed && !gone ? readKey : null,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
-        return Promise.reject(new Error("The connection to the gateway changed."));
+        return Promise.reject(
+          new Error(
+            `The connection to ${engineMachine(client.store.get().connection) ?? "the gateway"} changed.`,
+          ),
+        );
       return send({ type: "readRoutineRuns", id, offset: 0 });
     },
     covered,
@@ -330,8 +502,11 @@ function RoutineDetail({
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
   if (readHistory && (kept?.history !== readHistory || kept.connection !== historyConnection))
     setKept({ connection: historyConnection, history: readHistory });
+  const previous = useRunRefresh(engine ? state : undefined, readKey, readHistory, retry);
+  const refreshing = first.status === "loading" && previous !== null;
   const history =
-    readHistory ?? (ranOnce && kept?.connection === historyConnection ? kept.history : null);
+    readHistory ??
+    ((ranOnce || refreshing) && kept?.connection === historyConnection ? kept.history : null);
   const running =
     !gone && routine.runningAt !== null ? runTime(routine.runningAt, now, viewerZone()) : null;
   const loadOlder = () => {
@@ -368,6 +543,16 @@ function RoutineDetail({
         </Txt>
       ) : (
         gone && <Txt>This routine was deleted. It won't run again.</Txt>
+      )}
+      {!gone && (
+        <RunNow
+          key={historyConnection}
+          routine={routine}
+          target={target}
+          covered={covered}
+          onEdit={onEdit}
+          onDelete={onDelete}
+        />
       )}
       {target && (
         <Pressable
@@ -417,13 +602,18 @@ function RoutineDetail({
           <Txt color="text-muted">Running…</Txt>
         </Row>
       )}
-      {first.status === "loading" && !gone && (
+      {first.status === "loading" && !gone && !refreshing && (
         <Txt color="text-muted">
           {connection.status === "connected" ? "Loading runs…" : "Couldn't load runs."}
         </Txt>
       )}
       {first.status === "error" && (
-        <Retry text="Couldn't load runs." reason={first.error} onPress={retry} />
+        <Retry
+          text="Couldn't load runs."
+          reason={first.error}
+          thing="Run history"
+          onPress={retry}
+        />
       )}
       {history && (
         <>
@@ -432,7 +622,8 @@ function RoutineDetail({
           )}
           {history.runs.map((run) => {
             const at = runTime(run.runAt, now, viewerZone());
-            const outcome = runOutcome(run);
+            // On the engine a run that sent its message says it started, not how the turn went.
+            const outcome = runOutcome(run, engine === true);
             const how = redactExcerpt(outcome.text);
             const key = runKey(run.jobId, run.runId, run.runAt);
             return (
@@ -451,7 +642,12 @@ function RoutineDetail({
             );
           })}
           {page?.error ? (
-            <Retry text="Couldn't load older runs." reason={page.error} onPress={loadOlder} />
+            <Retry
+              text="Couldn't load older runs."
+              reason={page.error}
+              thing="Run history"
+              onPress={loadOlder}
+            />
           ) : (
             !gone &&
             history.nextOffset !== null && (
@@ -468,6 +664,126 @@ function RoutineDetail({
           )}
         </>
       )}
+    </>
+  );
+}
+
+function RunNow({
+  routine,
+  target,
+  covered,
+  onEdit,
+  onDelete,
+}: {
+  routine: Routine;
+  target: RoutineActionTarget | null;
+  covered: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const { fontScale } = useWindowDimensions();
+  const stack = stacked(fontScale);
+  const { client, send, redact } = useRuntime();
+  const [note, setNote] = useState<RunNote | { status: "queued"; lastRunAt: number | null } | null>(
+    null,
+  );
+  const sending = useRef(false);
+  const running = routine.runningAt !== null;
+  // Events may reach the phone before the queue acknowledgement, even for a finished run.
+  if (note?.status === "queued" && (running || routine.lastRunAt !== note.lastRunAt)) setNote(null);
+  useEffect(() => {
+    if (note?.status !== "already") return;
+    const timer = setTimeout(() => setNote(null), 4000);
+    return () => clearTimeout(timer);
+  }, [note]);
+
+  const start = async () => {
+    if (sending.current || !target || !canActOnRoutine(target, client.store.get())) return;
+    sending.current = true;
+    setNote({ status: "starting" });
+    let result: RoutineRunNow;
+    try {
+      result = await send({
+        type: "runRoutineNow",
+        id: target.id,
+        stamp: target.stamp,
+        listedOn: target.listedOn,
+      });
+    } catch (error) {
+      result = { status: "unknown", error: error instanceof Error ? error.message : String(error) };
+    }
+    sending.current = false;
+    switch (result.status) {
+      case "started":
+        setNote({ status: "queued", lastRunAt: routine.lastRunAt });
+        break;
+      case "already-running":
+        setNote({ status: "already" });
+        break;
+      case "unknown":
+        setNote({ status: "unknown", error: redact(result.error) });
+        break;
+      case "not-sent":
+      case "refused":
+        setNote({
+          status: "failed",
+          error: result.status === "not-sent" ? notSentNote(result.reason) : redact(result.error),
+        });
+    }
+  };
+
+  const starting = note?.status === "starting";
+  const runLine =
+    running && target ? (routine.enabled ? "Running…" : "Running once. It stays paused.") : null;
+  const message =
+    note?.status === "queued"
+      ? "Queued"
+      : note && !(starting && runLine)
+        ? runNoteWords(note, !routine.enabled)
+        : null;
+  const spoken = message ?? runLine;
+  useEffect(() => {
+    if (spoken && !covered)
+      AccessibilityInfo.announceForAccessibilityWithOptions(spoken, { queue: true });
+  }, [spoken, covered]);
+  return (
+    <>
+      {target && (
+        <View
+          style={{
+            flexDirection: stack ? "column" : "row",
+            flexWrap: "wrap",
+            gap: S["space-2"],
+          }}
+        >
+          <Button
+            testID="routine-run-now"
+            label={starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
+            busy={starting}
+            disabled={starting}
+            large={stack}
+            onPress={() => void start()}
+            style={{ minHeight: TOUCH.taskRow }}
+          />
+          <Button
+            testID="routine-edit"
+            label="Edit"
+            large={stack}
+            onPress={onEdit}
+            style={{ minHeight: TOUCH.taskRow }}
+          />
+          <Button
+            testID="routine-delete"
+            label="Delete"
+            labelColor="danger"
+            large={stack}
+            onPress={onDelete}
+            style={{ minHeight: TOUCH.taskRow }}
+          />
+        </View>
+      )}
+      {runLine && <Txt color="text-muted">{runLine}</Txt>}
+      {message && <Txt color={note?.status === "failed" ? "danger" : "text-muted"}>{message}</Txt>}
     </>
   );
 }
@@ -526,13 +842,20 @@ function Row({
 function Retry({
   text,
   reason,
+  thing,
+  plural = false,
   onPress,
 }: {
   text: string;
   reason: string | null;
+  /** What the page calls what failed, for the engine's refusal (`not-available.ts`). */
+  thing: string;
+  plural?: boolean;
   onPress: () => void;
 }) {
   const { redact } = useRuntime();
+  const quiet = notAvailable(thing, reason, plural);
+  if (quiet) return <Txt color="text-muted">{quiet}</Txt>;
   return (
     <View style={{ gap: S["space-2"] }}>
       <Txt accessibilityRole="alert">{reason ? `${text} ${redact(reason)}` : text}</Txt>

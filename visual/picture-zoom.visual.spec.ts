@@ -135,7 +135,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(open).toBeFocused();
     });
 
-    test("F-117: Tab reaches the zoom group's buttons, and in the large view goes round them and Close", async ({
+    test("F-117: Tab reaches the zoom group's buttons, and in the large view goes round them, More and Close", async ({
       page,
     }) => {
       await inPane(page);
@@ -153,15 +153,20 @@ for (const size of [WIDE, PHONE]) {
       await body(page).focus();
       await page.keyboard.press("Enter");
       const close = viewer(page).getByRole("button", { name: "Close" });
+      const more = viewer(page).getByRole("button", { name: "More" });
       await expect(close).toBeFocused();
       await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeVisible();
-      // From Close, the last control, Tab goes round to Fit, then Actual size; Shift+Tab back.
+      // From Close, the last control, Tab goes round to Fit, Actual size and More; Shift+Tab back.
       await page.keyboard.press("Tab");
       await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(viewer(page).getByRole("button", { name: "Actual size" })).toBeFocused();
       await page.keyboard.press("Tab");
+      await expect(more).toBeFocused();
+      await page.keyboard.press("Tab");
       await expect(close).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(more).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(viewer(page).getByRole("button", { name: "Actual size" })).toBeFocused();
       // Zoomed to 200%, Escape still closes it, and focus goes back to the picture.
@@ -253,10 +258,22 @@ test.describe("picture zoom reopened", () => {
     await card.click();
     await expect(level(page, "body")).toHaveText("100%");
     await rest(page);
-    expect(await picture.evaluate((img) => img.style.transform)).toBe(was);
-    expect(await page.evaluate(() => (window as unknown as { views: string[] }).views)).toEqual([
-      was,
-    ]);
+    // The same view, within half a pixel and a thousandth of the scale: never compared as text.
+    const numbers = (view: string) => (view.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g) ?? []).map(Number);
+    const sameView = (view: string) => {
+      const [x, y, scale] = numbers(view);
+      const [wasX, wasY, wasScale] = numbers(was);
+      return (
+        numbers(view).length === 3 &&
+        Math.abs(x! - wasX!) < 0.5 &&
+        Math.abs(y! - wasY!) < 0.5 &&
+        Math.abs(scale! - wasScale!) < 0.001
+      );
+    };
+    expect(sameView(await picture.evaluate((img) => img.style.transform))).toBe(true);
+    const views = await page.evaluate(() => (window as unknown as { views: string[] }).views);
+    expect(views.length).toBeGreaterThan(0);
+    expect(views.filter((view) => !sameView(view))).toEqual([]);
     // The large view is a fresh look: at fit.
     await body(page).getByRole("button", { name: "Open larger", exact: true }).click();
     await expect(viewer(page).getByRole("button", { name: "Fit" })).toHaveAttribute(

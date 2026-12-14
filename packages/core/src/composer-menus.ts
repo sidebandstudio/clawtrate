@@ -24,23 +24,39 @@
 // "@" lists the gateway's bots (`agents.list`, already in the state) and its
 // routines (`cron.list`). OpenClaw's structured `chat.send` `mentions` are
 // human profiles only, so a bot or routine is inserted as text ("@Marlow").
+// Then the threads the list holds (`atMenuRows`), with room kept for the
+// task's own bot's when there are more rows than a menu shows. One chosen is
+// linked, as a thread dragged onto the composer is.
 //
 // What a row shows is scrubbed of the credentials the client holds (`scrub`) before it is cut to
 // its bound, so no part of one is left; a row whose inserted text carries one is left out.
 
 import { asRecord, type RawRecord } from "./mapping.ts";
+import { threadLinkMarkdown, UNTITLED_THREAD } from "./thread-link.ts";
+import type { Task } from "./types.ts";
 
 /** One row of a composer menu. */
 export type MenuRow = {
-  /** `skill` is the bot's; `your-skill` and `team-skill` are from the gateway's skill library. */
-  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine";
+  /**
+   * `skill` is the bot's; `your-skill` and `team-skill` are from the gateway's skill library. On the
+   * engine, `file` is a file of the bot's folder: its name, the folder it is in as `description`,
+   * and its path there as `insert`.
+   */
+  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine" | "thread" | "file";
   /** What the row shows: a library skill's slug, which is not what runs it. */
   name: string;
   description: string | null;
   /** The text the row puts in the message when chosen, a space after it. */
   insert: string;
+  /** Other text aliases the gateway declares for this command or skill. */
+  aliases?: readonly string[];
   /** The person's own library skill the task doesn't have yet: choosing it attaches it first. */
   attach?: { skillId: string; revision: string };
+  /**
+   * On the engine, whose a "/" row is: `bot` for a skill in the bot's own folder, `agent` for the
+   * agent program's skill or command. Absent on a gateway.
+   */
+  source?: "bot" | "agent";
 };
 
 /** The most rows one menu answer carries, and the longest description, so it fits one frame. */
@@ -49,6 +65,23 @@ const MAX_DESCRIPTION_CHARS = 160;
 const MAX_NAME_CHARS = 120;
 /** The longest text a row inserts. */
 export const MAX_INSERT_CHARS = 256;
+/** The longest menu filter query: nothing longer can match a row's name or inserted text. */
+export const MAX_MENU_QUERY_CHARS = MAX_INSERT_CHARS;
+
+/** Whether a row matches what the person typed after "/" or "@". */
+export function matchesMenuQuery(row: MenuRow, query: string): boolean {
+  const needle = query.toLowerCase();
+  return (
+    !needle ||
+    row.name.toLowerCase().includes(needle) ||
+    (row.kind !== "thread" && row.kind !== "file" && row.insert.toLowerCase().includes(needle))
+  );
+}
+
+function takeMatches(rows: MenuRow[], query: string): MenuRow[] {
+  const matched = query ? rows.filter((row) => matchesMenuQuery(row, query)) : rows;
+  return matched.slice(0, MAX_MENU_ROWS);
+}
 
 const cut = (text: string | null, max: number) =>
   text === null ? null : text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -134,6 +167,7 @@ export function slashRows(
   libraryAnswer: unknown = null,
   canAttach = false,
   scrub: Scrub = none,
+  query = "",
 ): MenuRow[] {
   const commands = (
     Array.isArray(asRecord(metadataAnswer)?.commands) ? asRecord(metadataAnswer)!.commands : []
@@ -144,9 +178,15 @@ export function slashRows(
     const name = str(command?.name);
     if (command && name) commandOf.set(name, command);
   }
-  const alias = (command: RawRecord | undefined) => {
+  const aliasesOf = (command: RawRecord | undefined) => {
     const aliases = Array.isArray(command?.textAliases) ? command.textAliases : [];
-    return aliases.map(str).find((each): each is string => each?.startsWith("/") === true) ?? null;
+    return aliases.map(str).filter((each): each is string => each?.startsWith("/") === true);
+  };
+  const otherAliases = (aliases: string[]) => {
+    const other = aliases
+      .slice(1)
+      .filter((each) => each.length <= MAX_INSERT_CHARS && scrub(each) === each);
+    return other.length > 0 ? { aliases: other } : {};
   };
   const rows = libraryRows(libraryAnswer, canAttach, scrub);
   // A library skill's command, should the gateway list it, is that skill's row, not a Command.
@@ -162,7 +202,8 @@ export function slashRows(
     // The gateway names a skill's command with its dashes as underscores.
     const commandName = name.replace(/-/g, "_");
     skillCommands.add(commandName);
-    const insert = alias(commandOf.get(commandName)) ?? `/skill ${name}`;
+    const aliases = aliasesOf(commandOf.get(commandName));
+    const insert = aliases[0] ?? `/skill ${name}`;
     // A row is chosen by its text: one too long to keep whole is left out, never cut.
     if (insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
     rows.push({
@@ -170,20 +211,23 @@ export function slashRows(
       name: cut(scrub(name), MAX_NAME_CHARS)!,
       description: cut(scrubbed(str(skill.description), scrub), MAX_DESCRIPTION_CHARS),
       insert,
+      ...otherAliases(aliases),
     });
   }
   for (const [name, command] of commandOf) {
     if (skillCommands.has(name)) continue;
-    const insert = alias(command);
+    const aliases = aliasesOf(command);
+    const insert = aliases[0];
     if (!insert || insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
     rows.push({
       kind: "command",
       name: cut(insert.slice(1), MAX_NAME_CHARS)!,
       description: cut(scrubbed(str(command.description), scrub), MAX_DESCRIPTION_CHARS),
       insert,
+      ...otherAliases(aliases),
     });
   }
-  return rows.slice(0, MAX_MENU_ROWS);
+  return takeMatches(rows, query);
 }
 
 /** The "@" menu: the bots the state lists, then the routines a `cron.list` answer names. */
@@ -191,6 +235,7 @@ export function mentionRows(
   bots: Array<{ id: string; name: string }>,
   cronAnswer: unknown,
   scrub: Scrub = none,
+  query = "",
 ): MenuRow[] {
   // A row whose inserted text carries a credential is left out.
   const rows: MenuRow[] = bots
@@ -217,5 +262,71 @@ export function mentionRows(
       insert: `@${name}`,
     });
   }
-  return rows.slice(0, MAX_MENU_ROWS);
+  return takeMatches(rows, query);
+}
+
+/**
+ * The "@" menu's threads: each task the list holds on the gateway of `gatewayId`, but the one the
+ * message goes to, most recent first, with its bot's name. None while the identity isn't known; a
+ * task whose title carries a credential the client holds is left out, as its link would carry it.
+ */
+export function threadMentionRows(
+  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[],
+  gatewayId: string | null,
+  current: string,
+  botName: (botId: string) => string | null,
+  scrub: Scrub = none,
+): MenuRow[] {
+  if (gatewayId === null) return [];
+  return [...tasks]
+    .filter((task) => task.key !== current && scrub(task.title) === task.title)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    .flatMap((task) => {
+      const thread = { link: { gateway: gatewayId, key: task.key }, title: task.title };
+      const insert = threadLinkMarkdown(thread.link, thread.title);
+      if (insert === null) return [];
+      return [
+        {
+          kind: "thread" as const,
+          name: cut(task.title || UNTITLED_THREAD, MAX_NAME_CHARS)!,
+          description: botName(task.botId),
+          insert,
+          thread,
+        },
+      ];
+    });
+}
+
+/** The most rows a composer's menu shows at once. */
+export const MAX_SHOWN = 50;
+/** The most of the bot's own tasks a long "@" menu makes room for among the rows it shows. */
+const OWN_TASKS_SHOWN = 10;
+
+/**
+ * The "@" menu the composer shows: the menu's answer (its bots, routines and files), then the
+ * tasks, as `threadMentionRows` lists them. When that is more than `MAX_SHOWN` rows, the tasks of
+ * the bot the message is for (`botId`) go in among the answer's rows, so that up to
+ * `OWN_TASKS_SHOWN` of them are shown however many bots there are; the other bots' tasks follow.
+ */
+export function atMenuRows(
+  answer: readonly MenuRow[],
+  botId: string,
+  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[],
+  gatewayId: string | null,
+  current: string,
+  botName: (botId: string) => string | null,
+  scrub: Scrub = none,
+): MenuRow[] {
+  const taskRows = (pick: (task: Pick<Task, "botId">) => boolean) =>
+    threadMentionRows(tasks.filter(pick), gatewayId, current, botName, scrub);
+  const rows = [...answer, ...taskRows(() => true)];
+  if (rows.length <= MAX_SHOWN) return rows;
+  const own = taskRows((task) => task.botId === botId);
+  const head = MAX_SHOWN - Math.min(own.length, OWN_TASKS_SHOWN);
+  return [
+    ...answer.slice(0, head),
+    ...own,
+    ...answer.slice(head),
+    ...taskRows((task) => task.botId !== botId),
+  ];
 }

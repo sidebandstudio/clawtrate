@@ -1,21 +1,7 @@
 import { createPrivateKey, createPublicKey, createHash, sign, verify } from "node:crypto";
-import {
-  ClawtrateClient,
-  createBridgeSession,
-  type ClawtrateState,
-  type KeyValueStore,
-  type Task,
-} from "@clawtrate/core";
+import type { MenuRow } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
-import {
-  deferred,
-  FakeGateway,
-  helloOk,
-  testHost,
-  tokenKey,
-  until,
-} from "../../../packages/core/test/fake-gateway.ts";
-import { checkPairing, forgetGateway } from "../src/gateway-actions.ts";
+import { forgetGateway } from "../src/gateway-actions.ts";
 import {
   DEVICE_SERVICE,
   itemName,
@@ -27,8 +13,7 @@ import { createKeychainSigner, DEVICE_KEY_ITEM } from "../src/host/signer.ts";
 import { createSocketFactory, type WebSocketConstructor } from "../src/host/socket.ts";
 import { createSecrets, learningStore, REDACTED } from "../src/host/secrets.ts";
 import { createKeychainStore } from "../src/host/store.ts";
-import { homeModel } from "../src/lists.ts";
-import { DEVICE_SWITCHES } from "../src/presentation/gateway-state.ts";
+import { shownRows } from "../src/presentation/composer-menus.ts";
 
 /** A Keychain of generic-password items, keyed by service and name, as expo-secure-store keeps them. */
 function fakeKeychain() {
@@ -59,228 +44,33 @@ function fakeKeychain() {
 const ACCESSIBLE = 7;
 const GATEWAY = "wss://gateway.example";
 
-function fakePairingGateway() {
-  const gateway = new FakeGateway();
-  gateway.connectReply = () => ({
-    ok: false,
-    error: {
-      code: "NOT_PAIRED",
-      message: "pairing required",
-      details: { code: "PAIRING_REQUIRED", requestId: "req-123" },
-    },
-  });
-  return gateway;
-}
-
-function readOnlyClient(gateway: FakeGateway, storage: KeyValueStore) {
-  return new ClawtrateClient(
-    { ...testHost(gateway), storage },
-    { readOnly: true, reconnect: { initialMs: 60_000, maxMs: 60_000 } },
+it("F-071: the phone host scrubs a library skill before display and excludes a row whose command or attachment identifiers carry a saved credential", async () => {
+  const secrets = createSecrets();
+  const storage = learningStore(createKeychainStore(fakeKeychain(), ACCESSIBLE), secrets);
+  await storage.set(
+    // A device credential, saved under the key the store learns secrets from.
+    `deviceToken:${encodeURIComponent(GATEWAY)}:device-1:operator`,
+    JSON.stringify({ token: "sample-device-token", grantedScopes: ["operator.write"] }),
   );
-}
-
-describe("F-562: the gateway's own bot on iPhone", () => {
-  function setup() {
-    const setting = DEVICE_SWITCHES.find((entry) => entry.id === "gateway-bot");
-    const gateway = new FakeGateway();
-    gateway.handlers["agents.list"] = () => ({
-      defaultId: "atlas",
-      agents: [{ id: "atlas" }, { id: "pip" }],
-    });
-    const keychain = fakeKeychain();
-    const open = () => {
-      const storage = learningStore(createKeychainStore(keychain, ACCESSIBLE), createSecrets());
-      const client = readOnlyClient(gateway, storage);
-      const session = createBridgeSession(client);
-      return {
-        client,
-        session,
-        close: () => {
-          session.dispose();
-          client.stop();
-        },
-      };
-    };
-    return { setting, gateway, open };
-  }
-
-  const ready = (client: ClawtrateClient) =>
-    until(
-      () =>
-        client.state.connection.status === "connected" && client.state.discovery.status === "ready",
-    );
-  const homeIds = (state: ClawtrateState) =>
-    homeModel(state, {}, Date.now()).rows.map((row) => row.bot.id);
-
-  it("F-562: Advanced starts off, and turning the switch on and off changes Home on a read-only connection", async () => {
-    const { setting, gateway, open } = setup();
-    expect(setting).toMatchObject({ heading: "Advanced", label: "Show the gateway's own bot" });
-    const app = open();
-    const { client, session } = app;
-    try {
-      await client.start();
-      await session.apply({ type: "connect", url: GATEWAY });
-      await ready(client);
-      expect(client.state.connection.scopes).toEqual(["operator.read"]);
-      expect(client.state[setting!.stateKey]).toBe(false);
-      expect(homeIds(client.state)).toEqual(["pip"]);
-
-      const requests = gateway.requests.length;
-      await session.apply({ type: setting!.command, on: true });
-      expect(client.state[setting!.stateKey]).toBe(true);
-      expect(homeIds(client.state)).toEqual(["atlas", "pip"]);
-      await session.apply({ type: setting!.command, on: false });
-      expect(client.state[setting!.stateKey]).toBe(false);
-      expect(homeIds(client.state)).toEqual(["pip"]);
-      expect(gateway.requests).toHaveLength(requests);
-    } finally {
-      app.close();
-    }
-  });
-
-  it("F-562: keeps the choice in the iPhone Keychain across a restart and a reconnect", async () => {
-    const { setting, open } = setup();
-    expect(setting).toBeDefined();
-    const first = open();
-    try {
-      await first.client.start();
-      await first.session.apply({ type: "connect", url: GATEWAY });
-      await ready(first.client);
-      await first.session.apply({ type: setting!.command, on: true });
-    } finally {
-      first.close();
-    }
-
-    const reopened = open();
-    const { client, session } = reopened;
-    try {
-      await client.start();
-      await ready(client);
-      expect(client.state[setting!.stateKey]).toBe(true);
-      expect(homeIds(client.state)).toContain("atlas");
-
-      await session.apply({ type: "suspend" });
-      expect(client.state.connection.status).toBe("disconnected");
-      await session.apply({ type: "retry" });
-      await ready(client);
-      expect(client.state[setting!.stateKey]).toBe(true);
-      expect(homeIds(client.state)).toContain("atlas");
-    } finally {
-      reopened.close();
-    }
-  });
-
-  it("F-562: either switch setting keeps the gateway's only bot and a bot with a waiting task on Home", async () => {
-    const { setting, open } = setup();
-    expect(setting).toBeDefined();
-    const app = open();
-    const { client, session } = app;
-    const waiting: Task = {
-      key: "agent:atlas:main",
-      botId: "atlas",
-      sessionId: null,
-      title: "Main",
-      preview: null,
-      updatedAt: null,
-      status: "waiting",
-      unread: false,
-    };
-    try {
-      await client.start();
-      await session.apply({ type: "connect", url: GATEWAY });
-      await ready(client);
-      for (const on of [true, false]) {
-        await session.apply({ type: setting!.command, on });
-        expect(client.state[setting!.stateKey]).toBe(on);
-        const solo = { ...client.state, bots: client.state.bots.filter((bot) => bot.isDefault) };
-        expect(homeIds(solo)).toEqual(["atlas"]);
-        const tasksByBot = { ...client.state.tasksByBot, atlas: [waiting] };
-        expect(homeIds({ ...client.state, tasksByBot })).toContain("atlas");
-      }
-    } finally {
-      app.close();
-    }
-  });
-});
-
-describe("gateway actions when the iOS Keychain is unavailable", () => {
-  it("reports a failed manual pairing check and lets the next check connect", async () => {
-    const keychain = fakeKeychain();
-    const gateway = fakePairingGateway();
-    const client = readOnlyClient(gateway, createKeychainStore(keychain, ACCESSIBLE));
-    const session = createBridgeSession(client);
-    const send = session.apply.bind(session);
-    const read = keychain.getItemAsync;
-    const get = vi.spyOn(keychain, "getItemAsync");
-    try {
-      await send({ type: "connect", url: GATEWAY });
-      await until(() => {
-        const connection = client.state.connection;
-        return connection.status === "pairing" && connection.retryAt !== null;
-      });
-      expect(gateway.connects).toHaveLength(1);
-      get.mockImplementation(async (key, options) => {
-        if (key === itemName(tokenKey(GATEWAY))) throw new Error("Keychain unavailable");
-        return read(key, options);
-      });
-
-      await expect(checkPairing(send)).resolves.toBe("failed");
-      expect(client.state.connection.status).toBe("pairing");
-      expect(gateway.connects).toHaveLength(1);
-
-      get.mockRestore();
-      gateway.connectReply = () => ({ ok: true, payload: helloOk() });
-      await expect(checkPairing(send)).resolves.toBe("checked");
-      await until(() => client.state.connection.status === "connected");
-      expect(gateway.connects).toHaveLength(2);
-    } finally {
-      session.dispose();
-      client.stop();
-    }
-  });
-
-  it.each(["pairing", "connected"] as const)(
-    "keeps the %s gateway, and its drafts, until forgetting it succeeds",
-    async (status) => {
-      const keychain = fakeKeychain();
-      const storage = createKeychainStore(keychain, ACCESSIBLE);
-      const gateway = status === "pairing" ? fakePairingGateway() : new FakeGateway();
-      const client = readOnlyClient(gateway, storage);
-      const session = createBridgeSession(client);
-      const send = session.apply.bind(session);
-      const showAddress = vi.fn();
-      const deletion = deferred<void>();
-      const remove = vi.spyOn(keychain, "deleteItemAsync").mockReturnValueOnce(deletion.promise);
-      try {
-        await send({ type: "connect", url: GATEWAY });
-        await until(() => client.state.connection.status === status);
-        const saved = await storage.get("connection");
-        expect(saved).not.toBeNull();
-
-        // Its drafts go with it, and stay with a gateway that stays.
-        const drafts = { forget: vi.fn() };
-        const attempt = forgetGateway(send, GATEWAY, showAddress, drafts);
-        await until(() => remove.mock.calls.length > 0);
-        expect(showAddress).not.toHaveBeenCalled();
-        deletion.reject(new Error("Keychain unavailable"));
-        await expect(attempt).resolves.toBe(false);
-        expect(showAddress).not.toHaveBeenCalled();
-        expect(drafts.forget).not.toHaveBeenCalled();
-        expect(await storage.get("connection")).toBe(saved);
-        expect(client.state.connection).toMatchObject({ status, gatewayUrl: GATEWAY });
-
-        await expect(forgetGateway(send, GATEWAY, showAddress, drafts)).resolves.toBe(true);
-        expect(showAddress).toHaveBeenCalledTimes(1);
-        expect(drafts.forget).toHaveBeenCalledTimes(1);
-        expect(await storage.get("connection")).toBeNull();
-        expect(client.state.connection.gatewayUrl).toBeNull();
-      } finally {
-        deletion.resolve();
-        session.dispose();
-        client.stop();
-      }
-    },
-  );
+  const row: MenuRow = {
+    kind: "your-skill",
+    name: "moon-phase",
+    description: "Read sample-device-token",
+    insert: "/skill s_moon",
+    attach: { skillId: "moon", revision: "first" },
+  };
+  expect(
+    shownRows(
+      [
+        row,
+        { ...row, insert: "/skill sample-device-token" },
+        { ...row, attach: { skillId: "sample-device-token", revision: "first" } },
+        { ...row, attach: { skillId: "moon", revision: "sample-device-token" } },
+      ],
+      "",
+      secrets.redact,
+    ),
+  ).toEqual([{ ...row, description: "Read " + REDACTED }]);
 });
 
 describe("forgetting the gateway on iOS", () => {
@@ -494,5 +284,53 @@ describe("the iOS host's credential scrubbing", () => {
     expect(json).not.toContain(token);
     expect(secrets.redact(json)).toBe(`{"args":{"password":"${REDACTED}"}}`);
     expect(secrets.redact(`said ${token}`)).toBe(`said ${REDACTED}`);
+  });
+
+  it("scrubs a token the gateway's redaction shortened around an ellipsis (#1944)", () => {
+    const secrets = createSecrets();
+    // Made up, and put together here: "AKID" six characters in looks like a vendor key's start.
+    const token = ["Qx7pZm", "AKIDn3", "Rt5uVw8y", "Ab3dEf6g", "pL2e"].join("");
+    secrets.learn("connection", JSON.stringify({ token }));
+    // The stretch from "AKID" kept its first 6 and last 4, so 12 of the token's start show.
+    const cut = `${token.slice(0, 12)}…${token.slice(-4)}`;
+    expect(secrets.redact(`The setup token was ${cut}.`)).toBe(`The setup token was ${REDACTED}.`);
+    // A stretch from the token's start keeps 6; one past its end, or from before it, one side.
+    expect(secrets.redact(`${token.slice(0, 6)}…${token.slice(-4)}`)).toBe(REDACTED);
+    expect(secrets.redact(`was ${token.slice(0, 10)}…9xQ2 then`)).toBe(`was ${REDACTED}…9xQ2 then`);
+    expect(secrets.redact(`was QQ7v…${token.slice(-8)}.`)).toBe(`was QQ7v…${REDACTED}.`);
+    // An ellipsis next to other words, or fewer of the token's characters, is left alone.
+    expect(secrets.redact("Loading… pL2e is a word here")).toBe("Loading… pL2e is a word here");
+    expect(secrets.redact(`${token.slice(0, 5)}… and …${token.slice(-3)}`)).toBe(
+      `${token.slice(0, 5)}… and …${token.slice(-3)}`,
+    );
+  });
+
+  it("scrubs every held token whole before any shortened piece, so a piece of one never takes part of another (#1944)", () => {
+    const pair = ["abcdef-middle-WXYZ", "WXYZ12345678"];
+    for (const order of [pair, [...pair].reverse()]) {
+      const secrets = createSecrets();
+      order.forEach((token, n) => secrets.learn(`deviceToken:${n}`, JSON.stringify({ token })));
+      const shown = secrets.redact("…WXYZ12345678 and abcdef…WXYZ");
+      expect(shown).toBe(`…${REDACTED} and ${REDACTED}`);
+      for (const piece of ["WXYZ", "1234", "abcdef"]) expect(shown).not.toContain(piece);
+    }
+  });
+
+  it("finds every shortened and edge piece in the text as the gateway sent it, so one taken out never hides another (#1944)", () => {
+    const shared = [
+      ["Qx7pZm", "AKIDn3", "Rt5uVw8y", "Ab3dEf6g", "pL2e"].join(""),
+      "AKIDn3-more-padding-than-the-other-secret-WXYZ",
+    ];
+    const edge = ["AKIDn3-more-padding-than-the-other-secret-WXYZ", "other-secret-Qx7pZmAKIDn3"];
+    for (const order of [shared, [...shared].reverse()]) {
+      const secrets = createSecrets();
+      order.forEach((token, n) => secrets.learn(`deviceToken:${n}`, JSON.stringify({ token })));
+      expect(secrets.redact("was Qx7pZmAKIDn3…pL2e then")).toBe(`was ${REDACTED} then`);
+    }
+    for (const order of [edge, [...edge].reverse()]) {
+      const secrets = createSecrets();
+      order.forEach((token, n) => secrets.learn(`deviceToken:${n}`, JSON.stringify({ token })));
+      expect(secrets.excerpt("Qx7pZmAKIDn3… more")).toBe(`${REDACTED}… more`);
+    }
   });
 });

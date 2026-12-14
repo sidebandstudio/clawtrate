@@ -3,13 +3,12 @@ import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { barBack, barTaskInfo, barTasks } from "../src/presentation/vertical-bar.ts";
+import { chatMenuRows } from "../src/presentation/chat-menu.ts";
+import { barBack, barTaskInfo, chatBarActions } from "../src/presentation/vertical-bar.ts";
 
-it("F-622: the native items carry their test IDs, placement, task count and actions", () => {
+it("F-622: the native Back item carries its test ID, placement and action", () => {
   const back = vi.fn();
-  const tasks = vi.fn();
   const leading = barBack("Back to bots", back);
-  const pinned = barTasks(3, "Pip's tasks, 3", tasks);
 
   expect(leading).toMatchObject({
     id: "back",
@@ -18,19 +17,25 @@ it("F-622: the native items carry their test IDs, placement, task count and acti
     group: "leading",
     enabled: true,
   });
-  expect(pinned).toMatchObject({
-    id: "conversation-tasks",
-    symbol: "list.bullet",
-    title: "Tasks",
-    label: "Pip's tasks, 3",
-    group: "pinned",
-    badge: 3,
-    enabled: true,
-  });
   leading.press();
-  pinned.press();
   expect(back).toHaveBeenCalledOnce();
-  expect(tasks).toHaveBeenCalledOnce();
+});
+
+it("F-668: a chat puts quiet Back and More controls in the same order on the rail", () => {
+  const back = vi.fn();
+  const more = vi.fn();
+  const menu = { offer: 1, rows: chatMenuRows(3, true, (text) => text) };
+  const items = chatBarActions("Back to bots", back, "More chat actions", menu, more);
+  expect(items.map(({ id, group, quiet }) => ({ id, group, quiet }))).toEqual([
+    { id: "back", group: "leading", quiet: true },
+    { id: "chat-more", group: "leading", quiet: true },
+  ]);
+  expect(items[1]?.menu).toEqual(menu);
+  items[0]!.press();
+  const choice = { offer: 1, id: "details" } as const;
+  items[1].choose(choice);
+  expect(back).toHaveBeenCalledOnce();
+  expect(more).toHaveBeenCalledExactlyOnceWith(choice);
 });
 
 it("F-622: Task info carries the redacted bot name and the title pill's hint", () => {

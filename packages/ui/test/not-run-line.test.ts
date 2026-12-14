@@ -11,6 +11,8 @@ import {
   mapHistory,
   mergeHistoryRuns,
   newRun,
+  notRunRetryKey,
+  type OutgoingMessage,
   RawTable,
   registerRunAlias,
   runsFromHistory,
@@ -21,6 +23,7 @@ import {
   type Run,
   type TaskActivity,
   type Transcript,
+  userMessageAfter,
   wordsCut,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -39,7 +42,6 @@ import {
   forEarlierMessage,
   notRunWords,
   type RunEnding,
-  userMessageAfter,
 } from "../src/live.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
@@ -121,15 +123,26 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
           'Auth profile "acme:me" uses oauth auth, but acme/acme-responses requires token-sharing consent. Sign in again and enable sharing, or explicitly choose another inference credential.',
         ),
       ),
-    ).toBe(
-      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
-    );
+    ).toBe("The gateway couldn't run this message | The gateway's reason is under Details.");
   });
 
   it("an unknown reason gives a recovery action, and a reason the gateway did not keep stays absent", () => {
+    // Words that don't name a model never point at it.
     expect(words(failed("Error: The session is locked by another device."))).toBe(
-      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
+      "The gateway couldn't run this message | The gateway's reason is under Details.",
     );
+    // Words that do keep the way to change it; the settings' Models section is no model.
+    for (const said of ["Error: The model is overloaded.", "Model overloaded."])
+      expect(words(failed(said))).toBe(
+        "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
+      );
+    expect(
+      words(
+        failed(
+          "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
+        ),
+      ),
+    ).toBe("The gateway couldn't run this message | The gateway's reason is under Details.");
     // 2026.11.10's history, after a reload, for a message it failed at dispatch.
     expect(
       words(
@@ -165,7 +178,7 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
     expect(endingOf(failed("401 Invalid API key", { origin: "history" }))?.kind).toBe("failed");
   });
 
-  it("a request settles on its own bot's page only, once drawn, focusing what can take focus", () => {
+  it("a request settles on its own bot's page only, once drawn, pressing what opens its part", () => {
     const model: BotSettingsRequest = { botId: "otto", part: "model", seq: 1 };
     const account: BotSettingsRequest = { botId: "otto", part: "account", seq: 2 };
     const page =
@@ -176,7 +189,11 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
       "[data-bs='account']": "usable",
       '[data-testid="model-select"]': "usable",
     });
-    expect(settlement(model, "otto", first)).toEqual({ focus: '[data-testid="model-select"]' });
+    // The model menu, pressed open (#1647).
+    expect(settlement(model, "otto", first)).toEqual({
+      focus: '[data-testid="model-select"]',
+      press: true,
+    });
     // Another bot's page, drawn with an enabled model menu: Otto's request is not settled there.
     expect(settlement(model, "pip", first)).toBeNull();
     expect(settlement(account, "pip", page({ "[data-bs='change']": "usable" }))).toBeNull();
@@ -189,13 +206,16 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
         "otto",
         page({ "[data-bs='account']": "usable", '[data-testid="model-select"]': "disabled" }),
       ),
-    ).toEqual({ focus: null });
-    // The Account page: its Change button, else its heading.
+    ).toEqual({ focus: null, press: false });
+    // The Account page: its Change button pressed, so the Change account page opens; else its
+    // heading.
     expect(settlement(account, "otto", page({ "[data-bs='change']": "usable" }))).toEqual({
       focus: "[data-bs='change']",
+      press: true,
     });
     expect(settlement(account, "otto", page({ "[data-bs-focus]": "usable" }))).toEqual({
       focus: "[data-bs-focus]",
+      press: false,
     });
   });
 
@@ -419,8 +439,8 @@ describe("#686: a not-run line sits only under the message its run is known to h
       "This device can no longer resend the files. To try again, attach them to a new message.",
     );
     expect(html).not.toContain(">Try again</button>");
-    expect(html).not.toContain("Try again, or choose another model");
-    expect(html).toContain("Choose another model for this bot.");
+    expect(html).not.toContain("hoose another model");
+    expect(html).toContain("The gateway&#x27;s reason is under Details.");
   });
 
   it("words alone go again only when the message is known to have had no files", () => {
@@ -932,9 +952,7 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
           "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request",
         ),
       ),
-    ).toBe(
-      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
-    );
+    ).toBe("The gateway couldn't run this message | The gateway's reason is under Details.");
     expect(words(failed("Unknown model: acme/SessionMutationAuthorizationChangedError"))).toBe(
       "The gateway couldn't run this message | The gateway doesn't know Otto's model. Choose another model. | Change model",
     );
@@ -997,5 +1015,117 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
     );
     expect(other).toContain("Choose another model for this bot.");
     expect(other).toContain("Change model");
+  });
+});
+
+describe("a passing fault of the gateway's own is never blamed on the model", () => {
+  // The Codex plugin's `ProcessInspectionError` (OpenClaw 2026.11.10), as the gateway reports a
+  // turn it failed before reply.
+  const UNAVAILABLE =
+    "Embedded agent failed before reply: Cannot inspect Codex processes. Process identity is unavailable or invalid. Check /proc on Linux or native process inspection on macOS, then retry.";
+  const PERMISSION =
+    "Embedded agent failed before reply: Cannot inspect Codex processes. Check process inspection permissions (/proc on Linux, native process inspection on macOS), then retry.";
+  const sent = (id: string, status: OutgoingMessage["status"]): OutgoingMessage => ({
+    id,
+    text: "Check the disk.",
+    mode: "new",
+    status,
+    runId: id,
+    messageSeq: null,
+    leftAt: NOW,
+    createdAt: NOW,
+    error: null,
+    attachments: [],
+  });
+  /** This device's message `run-1`, failed with `said`, and what else its outbox holds. */
+  const transcriptOf = (said: string, outbox: OutgoingMessage[] = []): Transcript =>
+    ({
+      ...emptyActivity,
+      sessionKey: KEY,
+      status: "ready",
+      runs: [failed(said, { messageId: "run-1", requestId: "req-1" })],
+      outbox: [sent("run-1", "sent"), ...outbox],
+      items: [],
+      error: null,
+      hasMore: false,
+    }) as unknown as Transcript;
+  const card = (transcript: Transcript) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          getState: () => ({
+            ...initialState,
+            connection: { ...initialState.connection, status: "connected", gatewayId: "gw" },
+          }),
+        } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run: transcript.runs.find((each) => each.id === "run-1")!,
+          bot: { id: "otto", name: "Otto" } as Bot,
+          transcript,
+          taskKey: KEY,
+        }),
+      }),
+    );
+  const retry = notRunRetryKey(KEY, "run-1");
+
+  it("says the gateway had a passing fault, with Try again, Details and Copy request ID, and no model", () => {
+    expect(words(failed(UNAVAILABLE))).toBe(
+      "The gateway couldn't run this message | The gateway had a passing fault, so this message didn't run.",
+    );
+    const html = card(transcriptOf(UNAVAILABLE));
+    expect(html).toContain(
+      "The gateway had a passing fault, so this message didn&#x27;t run. Try again.",
+    );
+    expect(html).toContain(">Try again</button>");
+    expect(html).toContain(">Copy request ID</button>");
+    expect(html).toContain(">Details</button>");
+    expect(html).not.toContain("odel");
+  });
+
+  it("no card while its send again is on its way or in history; the card when that send failed to go", () => {
+    expect(card(transcriptOf(UNAVAILABLE, [sent(retry, "sending")]))).toBe("");
+    expect(card(transcriptOf(UNAVAILABLE, [sent(retry, "sent")]))).toBe("");
+    // Its own message in history speaks for it now, its run failed or not; its run alone doesn't.
+    const recorded = transcriptOf(UNAVAILABLE);
+    const runOnly = {
+      ...recorded,
+      runs: [...recorded.runs, { ...failed(UNAVAILABLE), id: retry, messageId: retry }],
+    };
+    expect(card(runOnly)).toContain("passing fault");
+    const row = {
+      id: "u-again:0",
+      role: "user",
+      timestamp: NOW,
+      blocks: [{ kind: "text", text: "Check the disk." }],
+      model: null,
+      idempotencyKey: `${retry}:user`,
+    } as Transcript["items"][number];
+    expect(card({ ...runOnly, items: [row] })).toBe("");
+    for (const status of ["failed", "unknown", "not-sent", "cancelled"] as const)
+      expect(card(transcriptOf(UNAVAILABLE, [sent(retry, status)]))).toContain("passing fault");
+    // Any message the gateway couldn't run gives way to its Try again's send the same way.
+    expect(card(transcriptOf(PERMISSION, [sent(retry, "sending")]))).toBe("");
+    expect(card(transcriptOf(PERMISSION, [sent(retry, "failed")]))).toContain(
+      ">Try again</button>",
+    );
+  });
+
+  it("a second passing fault says the same, never that sending again is unlikely to help", () => {
+    const first = { ...failed(UNAVAILABLE), id: "run-0", messageId: "run-0", startedAt: NOW - 1 };
+    const transcript = transcriptOf(UNAVAILABLE);
+    const html = card({ ...transcript, runs: [first, ...transcript.runs] });
+    expect(html).toContain(">Try again</button>");
+    expect(html).not.toContain("previous attempt");
+    expect(html).not.toContain("odel");
+  });
+
+  it("a gateway that may not inspect its Codex processes says so, and points at no model", () => {
+    expect(words(failed(PERMISSION))).toBe(
+      "The gateway couldn't run this message | The gateway isn't allowed to inspect its own Codex processes, so this message didn't run.",
+    );
+    const html = card(transcriptOf(PERMISSION));
+    expect(html).toContain(">Details</button>");
+    expect(html).not.toContain("passing fault");
+    expect(html).not.toContain("odel");
   });
 });

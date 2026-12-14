@@ -1,0 +1,314 @@
+// The task list's commands, search and earlier messages through the session, against a real
+// engine in this process.
+import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const row = (me: Peer, botId: string, key: string): Task | undefined =>
+  me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
+
+/** Sends `texts` to an open task, one message each, in order. */
+async function sendAll(me: Peer, key: string, texts: string[]) {
+  for (const text of texts) {
+    await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  }
+}
+
+const notes = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => `Note ${from + i}`);
+
+/** Each of these tasks has its first turn done, in its transcript and in the list. */
+const settled = (me: Peer, botId: string, keys: string[]) =>
+  until(me.client, (state) =>
+    keys.every(
+      (key) =>
+        state.transcripts[key]?.runs[0]?.state === "completed" &&
+        row(me, botId, key)?.status === "done",
+    ),
+  );
+
+describe("the task list on the engine", () => {
+  it("renames, pins and marks a task, keeping what did not change the same objects", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const first = (await me.apply({ type: "createTask", botId, text: "One", label: null })).key;
+    const second = (await me.apply({ type: "createTask", botId, text: "Two", label: null })).key;
+    await settled(me, botId, [first, second]);
+    // A task's session is the task itself: an engine never gives its id to another.
+    const rows = me.client.state.tasksByBot[botId] ?? [];
+    expect(rows.map((task) => task.sessionId)).toEqual(rows.map((task) => task.key));
+
+    const before = me.client.state;
+    await me.apply({
+      type: "renameTask",
+      key: first,
+      label: "  Seed  list ",
+      stamp: stamp(me.client),
+    });
+    expect(row(me, botId, first)?.title).toBe("Seed list");
+    const after = me.client.state;
+    expect(after.bots).toBe(before.bots);
+    expect(after.transcripts[second]).toBe(before.transcripts[second]);
+
+    // The older task, pinned, is listed first.
+    expect(me.client.state.tasksByBot[botId]?.[0]?.key).toBe(second);
+    await me.apply({ type: "pinTask", key: first, pinned: true, stamp: stamp(me.client) });
+    const listed = tasksUnderBot(me.client.state.tasksByBot[botId] ?? []);
+    expect(listed.map((task) => [task.key, task.pinned])).toEqual([
+      [first, true],
+      [second, undefined],
+    ]);
+
+    const mark = { type: "markTask", key: second, opened: false, stamp: stamp(me.client) } as const;
+    await me.apply({ ...mark, unread: true });
+    expect(row(me, botId, second)?.unread).toBe(true);
+    await me.apply({ type: "markTask", key: second, unread: false, opened: true });
+    expect(row(me, botId, second)?.unread).toBe(false);
+  });
+
+  it("archives a task out of the list and into Archived, and restores it", async () => {
+    const { address } = await engine([
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Water", label: "Beds" });
+    await until(me.client, () => row(me, botId, key)?.waitingFor === "question");
+
+    // A task waiting on the person is archived only with "Stop and archive".
+    const archive = { type: "archiveTask", key, stamp: stamp(me.client) } as const;
+    await expect(me.apply({ ...archive, stop: false })).rejects.toBeInstanceOf(ActiveRunError);
+    expect(row(me, botId, key)).toBeDefined();
+    expect(await me.apply({ ...archive, stop: true })).toEqual({ stoppedRun: false });
+    expect(row(me, botId, key)).toBeUndefined();
+
+    const { tasks, more } = await me.apply({ type: "listArchived", botId });
+    expect(more).toBe(false);
+    expect(tasks).toEqual([
+      {
+        key,
+        botId,
+        sessionId: key,
+        title: "Beds",
+        preview: null,
+        archivedAt: expect.any(Number),
+        updatedAt: expect.any(Number),
+      },
+    ]);
+
+    await me.apply({ type: "restoreTask", key, stamp: stamp(me.client) });
+    expect(row(me, botId, key)?.title).toBe("Beds");
+    expect((await me.apply({ type: "listArchived", botId })).tasks).toEqual([]);
+  });
+
+  it("deletes a task with its transcript", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Prune", label: null });
+    await settled(me, botId, [key]);
+    expect(me.client.state.transcripts[key]?.items).toHaveLength(2);
+
+    await me.apply({ type: "deleteTask", key, stamp: stamp(me.client) });
+    expect(row(me, botId, key)).toBeUndefined();
+    const gone = await until(
+      me.client,
+      (state) => state.transcripts[key]?.status === "error" && state.transcripts[key],
+    );
+    expect([gone.items, gone.runs, gone.error]).toEqual([[], [], NO_SUCH_TASK]);
+    expect((await me.apply({ type: "listArchived", botId })).tasks).toEqual([]);
+  });
+
+  it("finds a sent message and its reply, in the shape the palette reads", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Tomatoes like ", "sun."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({
+      type: "createTask",
+      botId,
+      text: "Plant the TOMATOES by the wall",
+      label: "Planting",
+    });
+    await settled(me, botId, [key]);
+
+    const found = await me.apply({ type: "searchMessages", query: "tomato", botId: null });
+    const [sent, reply] = me.client.state.transcripts[key]!.items;
+    const hit = (item: typeof sent, role: string, snippet: string) => ({
+      sessionKey: key,
+      sessionId: key,
+      messageId: item!.messageId,
+      botId,
+      role,
+      timestamp: item!.timestamp,
+      snippet,
+    });
+    // Both were stored at one time on this engine's clock: their order is not the point here.
+    expect(found).toEqual({
+      hits: expect.arrayContaining([
+        hit(sent, "user", "Plant the TOMATOES by the wall"),
+        hit(reply, "assistant", "Tomatoes like sun."),
+      ]),
+      titles: { [key]: "Planting" },
+      truncated: false,
+      indexing: false,
+      archivedExcluded: 0,
+    });
+    expect(found.hits).toHaveLength(2);
+    const other = await me.apply({ type: "searchMessages", query: "tomato", botId: "nobody" });
+    expect(other.hits).toEqual([]);
+  });
+
+  it("brings in a long task's earlier messages in order, each once", async () => {
+    const count = 120;
+    const { address } = await engine(Array.from({ length: count }, () => []));
+    const writer = await peer(address);
+    const botId = await bot(writer);
+    const { key } = await writer.apply({ type: "createTask", botId, text: "Note 1", label: null });
+    for (let n = 2; n <= count; n += 1) {
+      const text = `Note ${n}`;
+      await writer.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    }
+    const whole = await until(writer.client, (state) => {
+      const runs = state.transcripts[key]?.runs ?? [];
+      return runs.length === count && runs.every((run) => run.state === "completed") && runs;
+    });
+    expect(whole).toHaveLength(count);
+    const texts = (me: Peer) =>
+      me.client.state.transcripts[key]!.items.map((item) =>
+        item.blocks[0]?.kind === "text" ? item.blocks[0].text : "",
+      );
+    expect(texts(writer)).toEqual(Array.from({ length: count }, (_, i) => `Note ${i + 1}`));
+
+    const reader = await peer(address);
+    await reader.apply({ type: "openSession", key });
+    const page = await until(
+      reader.client,
+      (state) => state.transcripts[key]?.status === "ready" && state.transcripts[key],
+    );
+    expect(page.hasMore).toBe(true);
+    expect(page.items.length).toBeLessThan(count);
+    const newest = page.items.at(-1);
+
+    await reader.apply({ type: "loadEarlier", key });
+    const joined = reader.client.state.transcripts[key]!;
+    expect(texts(reader)).toEqual(texts(writer));
+    expect(joined.hasMore).toBe(false);
+    expect(joined.items.at(-1)).toBe(newest);
+    expect(joined.runs.map((run) => run.id)).toEqual(whole.map((run) => run.id));
+    // Nothing older is left: asked again, nothing changes.
+    await reader.apply({ type: "loadEarlier", key });
+    expect(reader.client.state.transcripts[key]).toBe(joined);
+  });
+
+  it("calls a new task with no title what the list calls one made empty", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: null });
+    expect(row(me, botId, key)?.title).toBe("New task");
+  });
+
+  it("stops reading earlier messages at what a transcript keeps, and says so", async () => {
+    const count = MAX_HISTORY_ITEMS + 50;
+    const { address } = await engine(Array.from({ length: count }, () => []));
+    const writer = await peer(address);
+    const botId = await bot(writer);
+    const { key } = await writer.apply({ type: "createTask", botId, text: "Note 1", label: null });
+    await sendAll(writer, key, notes(2, count));
+    await until(writer.client, (state) => {
+      const runs = state.transcripts[key]?.runs ?? [];
+      return runs.length === count && runs.every((run) => run.state === "completed");
+    });
+
+    const reader = await peer(address);
+    await reader.apply({ type: "openSession", key });
+    let shown = await until(
+      reader.client,
+      (state) => state.transcripts[key]?.status === "ready" && state.transcripts[key],
+    );
+    for (let asked = 0; asked < 10 && shown.earlierLimit !== true; asked += 1) {
+      await reader.apply({ type: "loadEarlier", key });
+      shown = reader.client.state.transcripts[key]!;
+    }
+    expect(shown.earlierLimit).toBe(true);
+    expect(shown.hasMore).toBe(true);
+    expect(shown.items).toHaveLength(MAX_HISTORY_ITEMS);
+    expect(shown.items.at(-1)?.blocks[0]).toMatchObject({ text: `Note ${count}` });
+    // Asked again, nothing is read.
+    await reader.apply({ type: "loadEarlier", key });
+    expect(reader.client.state.transcripts[key]).toBe(shown);
+  }, 30_000);
+
+  it("keeps runs in their order when an old turn still at work is joined by older messages", async () => {
+    const { address } = await engine([
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],
+    ]);
+    const writer = await peer(address);
+    const botId = await bot(writer);
+    const { key } = await writer.apply({ type: "createTask", botId, text: "Note 1", label: null });
+    await until(writer.client, (state) => state.transcripts[key]?.questions.length === 1);
+    await sendAll(writer, key, notes(2, 120));
+    const runs = await until(
+      writer.client,
+      (state) => state.transcripts[key]?.runs.length === 120 && state.transcripts[key]!.runs,
+    );
+
+    const reader = await peer(address);
+    await reader.apply({ type: "openSession", key });
+    await until(reader.client, (state) => state.transcripts[key]?.hasMore === true);
+    await reader.apply({ type: "loadEarlier", key });
+    const joined = reader.client.state.transcripts[key]!;
+    expect(joined.hasMore).toBe(false);
+    expect(joined.runs.map((run) => run.id)).toEqual(runs.map((run) => run.id));
+  }, 20_000);
+
+  it("finds a word older than one read of the engine's search scans", async () => {
+    const { address } = await engine([
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({
+      type: "createTask",
+      botId,
+      text: "Where did the turnip go",
+      label: "Roots",
+    });
+    // More messages after it than one search read scans (the engine's 2,000), in tasks of their
+    // own this client does not follow, so it folds none of them, and as many at once as a session
+    // takes: their order does not matter here.
+    for (let task = 0; task < 21; task += 1) {
+      const { made } = await me.client.command("task.create", { botId, title: "" });
+      const texts = notes(1, 100);
+      for (let at = 0; at < texts.length; at += 16) {
+        const batch = texts.slice(at, at + 16);
+        await Promise.all(
+          batch.map((text) => me.client.command("message.send", { taskId: made[0], text })),
+        );
+      }
+    }
+
+    const found = await me.apply({ type: "searchMessages", query: "turnip", botId: null });
+    expect(found.hits.map((hit) => [hit.sessionKey, hit.snippet])).toEqual([
+      [key, "Where did the turnip go"],
+    ]);
+    expect(found.truncated).toBe(false);
+  }, 30_000);
+
+  it("leaves archived tasks out of a search and counts them", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Carrots", label: null });
+    const kept = (await me.apply({ type: "createTask", botId, text: "Carrot cake", label: null }))
+      .key;
+    await settled(me, botId, [key, kept]);
+    await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+
+    const found = await me.apply({ type: "searchMessages", query: "carrot", botId: null });
+    expect(found.hits.map((hit) => hit.sessionKey)).toEqual([kept]);
+    expect(found.archivedExcluded).toBe(1);
+  });
+});

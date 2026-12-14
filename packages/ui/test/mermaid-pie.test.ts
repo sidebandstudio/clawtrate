@@ -129,24 +129,25 @@ describe("a pie chart's shares", () => {
   const sum = (list: number[]) => list.reduce((total, each) => total + each, 0);
 
   it("F-639: the shares shown add up to exactly 100.0%, each within a tenth of its own, a thin slice never shown as nothing", () => {
-    expect(sharesOf([40, 35])).toEqual([533, 467]);
-    expect(sharesOf([1, 1, 1])).toEqual([334, 333, 333]);
-    expect(sharesOf([2, 0, 0])).toEqual([1000, 0, 0]);
-    // 0.5 of 551 is 0.09%: shown as 0.1%, the tenth taken from the largest.
-    const folders = sharesOf([212, 148, 61, 57.5, 40, 23, 9, 0.5]);
-    expect(sum(folders)).toBe(1000);
-    expect(folders.at(-1)).toBe(1);
+    expect(sharesOf(["40", "35"])).toEqual([533, 467]);
+    expect(sharesOf(["1", "1", "1"])).toEqual([334, 333, 333]);
+    expect(sharesOf(["2", "0", "0"])).toEqual([1000, 0, 0]);
+    // 0.5 of 551 is 0.09%: shown as 0.1%. 995 whole tenths; the five left go to the remainders
+    // .907, .755, .742, .708 and .603, so Scratch's own makes it 0.1%.
+    const folders = sharesOf(["212", "148", "61", "57.5", "40", "23", "9", "0.5"]);
+    expect(folders).toEqual([385, 269, 111, 104, 72, 42, 16, 1]);
     let seed = 7;
     const random = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return seed / 2147483648;
     };
     for (let trial = 0; trial < 500; trial += 1) {
-      const amounts = Array.from({ length: 1 + Math.floor(random() * MAX_MERMAID_SLICES) }, () =>
-        random() < 0.15 ? 0 : random() < 0.2 ? random() / 100 : random() * 1000,
+      const written = Array.from({ length: 1 + Math.floor(random() * MAX_MERMAID_SLICES) }, () =>
+        random() < 0.15 ? "0" : (random() < 0.2 ? random() / 100 : random() * 1000).toFixed(6),
       );
+      const amounts = written.map(Number);
       if (sum(amounts) === 0) continue;
-      const shares = sharesOf(amounts);
+      const shares = sharesOf(written);
       expect(sum(shares)).toBe(1000);
       const total = sum(amounts);
       const thin = amounts.filter((each) => each > 0 && (each / total) * 1000 < 1).length;
@@ -157,6 +158,75 @@ describe("a pie chart's shares", () => {
         // largest gave at most one tenth for each.
         expect(Math.abs(shares[at]! - (each / total) * 1000)).toBeLessThan(1 + thin);
       });
+    }
+  });
+
+  it("F-639: the tenths left go to the largest remainders of the counts as written, equal ones in the source's order", () => {
+    // 1 : 4 : 1 is 166.7, 666.7 and 166.7 tenths, every remainder two thirds: 998 whole tenths,
+    // and the two left go to the first two.
+    expect(sharesOf(["1", "4", "1"])).toEqual([167, 667, 166]);
+    expect(sharesOf(["1", "1", "4"])).toEqual([167, 167, 666]);
+    expect(sharesOf(["4", "1", "1"])).toEqual([667, 167, 166]);
+    // The same, written with a fraction, with zeros after it, or scaled up.
+    expect(sharesOf(["0.3", "1.2", "0.3"])).toEqual([167, 667, 166]);
+    expect(sharesOf(["1.000000", "4.0", "1"])).toEqual([167, 667, 166]);
+    expect(sharesOf(["100000", "400000", "100000"])).toEqual([167, 667, 166]);
+    // 1 : 10 : 1, every remainder a third: 999 whole tenths, and the one left goes to the first,
+    // in millionths as in whole counts.
+    expect(sharesOf(["1", "10", "1"])).toEqual([84, 833, 83]);
+    expect(sharesOf(["0.000003", "0.00003", "0.000003"])).toEqual([84, 833, 83]);
+    // Seven equal slices, every remainder six sevenths: the six left go to the first six.
+    expect(sharesOf(Array<string>(7).fill("2"))).toEqual([143, 143, 143, 143, 143, 143, 142]);
+    // A larger remainder comes first however late: 1 : 2 is 333.3 and 666.7.
+    expect(sharesOf(["1", "2"])).toEqual([333, 667]);
+    // And however little larger: a millionth more than fifteen digits, past what a Number keeps,
+    // is the larger remainder, wherever it is.
+    const even = "999999999999999";
+    const more = "999999999999999.000001";
+    expect(sharesOf([even, more, even])).toEqual([333, 334, 333]);
+    expect(sharesOf([even, even, more])).toEqual([333, 333, 334]);
+    expect(sharesOf([more, even, even])).toEqual([334, 333, 333]);
+    // And whatever the counts: each share is its whole tenths or one more, a slice given one more
+    // has a larger remainder than a slice not, or an equal one earlier in the source, and the
+    // same counts written at another scale have the same shares. Counts of 1 to 9, eight at most,
+    // are never thin, and their remainders are whole numbers out of the total.
+    let seed = 11;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const scaled = (count: number, places: number, zeros: number) => {
+      const digits = `${count}${"0".repeat(zeros)}`.padStart(places + 1, "0");
+      const whole = digits.slice(0, digits.length - places);
+      return places === 0 ? whole : `${whole}.${digits.slice(digits.length - places)}`;
+    };
+    for (let trial = 0; trial < 500; trial += 1) {
+      const counts = Array.from(
+        { length: 1 + Math.floor(random() * MAX_MERMAID_SLICES) },
+        () => 1 + Math.floor(random() * 9),
+      );
+      const total = sum(counts);
+      const shares = sharesOf(counts.map(String));
+      expect(sum(shares)).toBe(1000);
+      const rest = counts.map((count) => (count * 1000) % total);
+      const more = shares.map((share, at) => share - Math.floor((counts[at]! * 1000) / total));
+      expect(
+        more.filter((each) => each !== 0 && each !== 1),
+        counts.join(),
+      ).toEqual([]);
+      more.forEach((given, at) =>
+        more.forEach((other, o) => {
+          if (given === 1 && other === 0)
+            expect(rest[at]! > rest[o]! || (rest[at] === rest[o] && at < o), counts.join()).toBe(
+              true,
+            );
+        }),
+      );
+      const places = Math.floor(random() * 7);
+      const zeros = Math.floor(random() * 9);
+      expect(sharesOf(counts.map((count) => scaled(count, places, zeros))), counts.join()).toEqual(
+        shares,
+      );
     }
   });
 

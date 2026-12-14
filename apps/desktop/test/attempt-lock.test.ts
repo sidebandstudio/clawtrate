@@ -184,6 +184,9 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     expect(await runner.keepersLetGo()).toBe(false);
     expect(await testLock(file, platform)).toBe("held");
     await until("free", file);
+    // Said once: without the fix, the keeper's own count ran out after the wait's and said it
+    // again to the next wait (#1274).
+    expect(await runner.keepersLetGo()).toBe(true);
   }, 20_000);
 
   /** A keeper whose start fails late: a child that only ever says `error`, as on EAGAIN. */

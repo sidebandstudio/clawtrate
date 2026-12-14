@@ -10,7 +10,6 @@
 // nothing, so it counts as unavailable there.
 
 import type { SecretBox } from "@clawtrate/core/node";
-import { rename, stat } from "node:fs/promises";
 
 /** The safeStorage calls the box uses. */
 export type SafeStorageLike = {
@@ -73,78 +72,34 @@ export function usesSecureStorage(
   return platform === "darwin" && (launch.kind === "production" || keychainCheck !== null);
 }
 
-/** The switch that gives Chromium an in-memory stand-in for the Keychain. */
-export const MOCK_KEYCHAIN_SWITCH = "use-mock-keychain";
+/**
+ * The only lines a packaged launch check's app adds to its output: that the real secure-storage
+ * box is in use, and that its availability was asked. Constants: nothing asked or answered,
+ * and no path, name or value, is ever in them.
+ */
+export const KEYCHAIN_CHECK_SIGNALS = {
+  box: "clawtrate keychain check: the secure storage box is in use",
+  asked: "clawtrate keychain check: secure storage availability asked",
+} as const;
 
 /**
- * What the app says when it can't start because of this device's credentials: fixed words
- * for each case, never the error's own message, its cause or anything read from a file.
+ * safeStorage as it is, for a packaged launch check only (`keychainCheckName`): each call goes
+ * straight to it, and each availability ask first writes its constant line with `say`.
  */
-export function startupFailure(error: unknown): {
-  title: string;
-  message: string;
-  /**
-   * What starting fresh sets aside (`keepAside`), kept unchanged: the whole data folder for a
-   * damaged record, only `state.json` for unreadable settings, so a good record stays in use.
-   * False when the app offers no such choice.
-   */
-  recover: false | "folder" | "settings";
-} {
-  const name = error instanceof Error ? error.name : "";
-  if (name === "SecureStorageUnavailableError")
-    return {
-      title: "Clawtrate couldn't open your keychain",
-      message:
-        "Clawtrate keeps this device's credentials in your keychain, and couldn't read them. Unlock your keychain, then open Clawtrate again.",
-      recover: false,
-    };
-  if (name === "CredentialRecordInvalidError")
-    return {
-      title: "Clawtrate couldn't use this device's credentials",
-      message:
-        "This device's saved credentials are damaged or were changed, so Clawtrate didn't use them. Start fresh makes this device a new device with a new identity: its saved files are set aside, unchanged, in a folder next to them, and its old tokens and settings are no longer used. Then pair this device again. Or quit and restore the files from a backup.",
-      recover: "folder",
-    };
-  if (name === "SavedSettingsInvalidError")
-    return {
-      title: "Clawtrate couldn't read its saved settings",
-      message:
-        "This device's saved settings can't be read, so Clawtrate didn't use them. Start fresh to set the settings file aside, unchanged, next to it: this device's saved credentials stay in place, so choose its gateway again and it reconnects with them. Or quit and restore the file from a backup.",
-      recover: "settings",
-    };
+export function observedForKeychainCheck(
+  safeStorage: SafeStorageLike,
+  say: (line: string) => void,
+): SafeStorageLike {
   return {
-    title: "Clawtrate couldn't start",
-    message: "Something went wrong while Clawtrate was starting. Open Clawtrate again.",
-    recover: false,
+    isAsyncEncryptionAvailable: () => {
+      say(KEYCHAIN_CHECK_SIGNALS.asked);
+      return safeStorage.isAsyncEncryptionAvailable();
+    },
+    encryptStringAsync: (text) => safeStorage.encryptStringAsync(text),
+    decryptStringAsync: (data) => safeStorage.decryptStringAsync(data),
+    getSelectedStorageBackend: () => safeStorage.getSelectedStorageBackend(),
   };
 }
 
-/** The button that starts fresh, and the one that quits, in the recovery dialog. */
-export const RECOVERY_BUTTONS = ["Start fresh and keep the old files", "Quit"] as const;
-
-/**
- * Starting fresh: renames the data folder, or one file in it, to a sibling,
- * `<path>-kept-<date>` (with `-2`, `-3` … if taken), so nothing in it changes and none of it is
- * read, and returns that path. The next start makes what is missing afresh.
- */
-export async function keepAside(dir: string, now: Date): Promise<string> {
-  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
-  for (let n = 1; ; n += 1) {
-    const target = `${dir}-kept-${stamp}${n === 1 ? "" : `-${n}`}`;
-    try {
-      await stat(target);
-      continue;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    await rename(dir, target);
-    return target;
-  }
-}
-
-/** Said once when secure storage couldn't be used before this device's credentials moved there. */
-export const SESSION_ONLY = {
-  title: "Clawtrate couldn't save this device securely",
-  message:
-    "Your keychain couldn't be used, so this session keeps changes to this device's pairing in memory only, and full control stays off. Reopening Clawtrate discards those changes: unlock your keychain, open Clawtrate again, and repeat any pairing changes you want to keep.",
-};
+/** The switch that gives Chromium an in-memory stand-in for the Keychain. */
+export const MOCK_KEYCHAIN_SWITCH = "use-mock-keychain";

@@ -27,7 +27,8 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { copyText, selectContents } from "../clipboard.ts";
+import { selectContents } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { stampTime } from "../format.ts";
 import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
 import { reopenedView } from "../zoom.ts";
@@ -41,6 +42,7 @@ import {
   MoreIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import type { Root as MarkdownRoot } from "mdast";
 import { Markdown } from "../Markdown.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
@@ -59,8 +61,14 @@ import {
 } from "./artifact.ts";
 import type { ArtifactBody, Kind, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
+import { useCopyForm } from "./copy-form.ts";
+import { parseOffThread, readMarkdownPhase } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
+import { currentReadingAsk, setReadingAsk } from "./reading-ask.ts";
+import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./ReadingBar.tsx";
+import type { ReaderPlace } from "./reader-steps.ts";
+import type { Step } from "./ReaderSteps.tsx";
 import { AskCells } from "./cells-quote.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
@@ -184,6 +192,8 @@ export type ArtifactPhase =
       xlsx?: Workbook;
       /** A presentation's deck, once read (F-652). */
       pptx?: Deck;
+      /** A Markdown file's Preview, parsed off the page's thread; null: it couldn't be (#1632). */
+      markdown?: MarkdownRoot | null;
       /** Why a file with no preview has none, when it isn't just its kind. */
       why?: string;
     };
@@ -202,7 +212,10 @@ const VIEWED_BODIES = new Set<ArtifactBody>(["markdown", "html", "table", "json"
 
 /** Whether the pane offers Preview and Source for this content. */
 export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>): boolean =>
-  VIEWED_BODIES.has(content.body) && !content.sourceOnly;
+  content.mimeType !== "application/vnd.clawtrate.page" &&
+  VIEWED_BODIES.has(content.body) &&
+  !content.sourceOnly &&
+  content.markdown !== null;
 
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
@@ -289,7 +302,12 @@ export async function readArtifact(
         ? readXlsxPhase(phase, readXlsxOffThread, current)
         : phase.status === "content" && phase.body === "pptx"
           ? readPptxPhase(phase, readPptxOffThread, current)
-          : phase;
+          : phase.status === "content" &&
+              phase.body === "markdown" &&
+              !phase.sourceOnly &&
+              phase.preview !== null
+            ? readMarkdownPhase(phase, parseOffThread, current)
+            : phase;
   } catch (error) {
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
@@ -308,7 +326,13 @@ export function ArtifactReader({
   onWide,
   steps,
   others = [],
+  creature = null,
+  stepper = null,
 }: {
+  /** The bot's creature, for the reading view's title pill. */
+  creature?: ReactNode;
+  /** Where the file stands among the task's files, and the step: the reading view's menu and keys. */
+  stepper?: { place: ReaderPlace; onStep: (step: Step) => void } | null;
   bridge: ClawtrateBridge;
   request: ArtifactRequest;
   bot: string;
@@ -318,7 +342,8 @@ export function ArtifactReader({
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   wide: boolean;
-  onWide: (wide: boolean) => void;
+  /** `asked` when a question about the file was just sent from the reading view. */
+  onWide: (wide: boolean, asked?: boolean) => void;
   steps?: ReactNode;
   /** The other text files handed over in this task, to compare this one with (F-638). */
   others?: readonly Handed[];
@@ -353,7 +378,10 @@ export function ArtifactReader({
 
   const [actionNote, setActionNote] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const content = phase.status === "content" ? phase : null;
+  // A Markdown file's clean form for Copy, built off the page's thread once it is open.
+  const copyForm = useCopyForm(content?.body === "markdown" ? content.text : null);
   // A PDF's zoom: Fit width until the person chooses another, and the scale it draws at.
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [scale, setScale] = useState(1);
@@ -361,6 +389,12 @@ export function ArtifactReader({
   const [pdfPlace, setPdfPlace] = useState<"head" | "row">("head");
   // Where the page indicator goes when the head has room for it (`PdfPages` puts it there).
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  // The reading view: its strip of pages, closed at first; the page on screen, for the composer's
+  // chip; and where the conversation's composer floats over it.
+  const [stripOpen, setStripOpen] = useState(false);
+  const [page, setPage] = useState(0);
+  const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
+  if (!wide && stripOpen) setStripOpen(false);
   // The content's own digest, so a changed file of the same length doesn't take its place (F-634).
   const version = useMemo(() => (content ? contentDigest(content.data) : null), [content]);
   // A PDF reopens at the zoom it was read at, for the same content (F-634): set as its content
@@ -451,10 +485,11 @@ export function ArtifactReader({
         pdfOpen !== null && pdfField && pdfClose
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
-      strip: wide,
+      reading: wide ? { stripOpen, onCount: () => setStripOpen((open) => !open) } : null,
+      onPage: setPage,
       onPlace: setPdfPlace,
     }),
-    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide],
+    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide, stripOpen],
   );
   // A selection here is quoted in the message field of the task the file belongs to.
   const { taskKey, openedOn } = request;
@@ -472,9 +507,68 @@ export function ArtifactReader({
     onAsked: asked,
   });
 
+  // The reading view's ask for the chat's composer: this file, the page on screen for a kind with
+  // pages, and the file handed to the host as a chosen file is when a message goes.
+  const paged = content?.body === "pdf";
+  useEffect(() => {
+    if (!wide || !content) {
+      setReadingAsk(null);
+      return;
+    }
+    const now = currentReadingAsk();
+    setReadingAsk({
+      gatewayId: openedOn.gatewayId,
+      taskKey,
+      page: paged ? page + 1 : null,
+      chip: now && now.taskKey === taskKey ? now.chip : true,
+      file: {
+        key: `${file.messageId ?? ""}:${file.artifactId ?? ""}:${file.name}`,
+        name: file.name,
+        type: file.mimeType ?? "application/octet-stream",
+        bytes: content.data.byteLength,
+      },
+      attach: () =>
+        bridge.attach({
+          name: file.name,
+          type: file.mimeType ?? "application/octet-stream",
+          data: content.data.slice().buffer,
+        }),
+      onSent: () => onWide(false, true),
+      slot: composerSlot,
+    });
+  }, [wide, content, paged, page, taskKey, openedOn.gatewayId, bridge, file, onWide, composerSlot]);
+  useEffect(() => () => setReadingAsk(null), []);
+  // The view's file has focus when it shows with none (its opener has gone, and a step to the next
+  // file is a new reader), so its keys, Escape among them, work at once: the reader while the file
+  // loads, then the file.
+  useEffect(() => {
+    if (!wide) return;
+    const at = document.activeElement;
+    if (!at || at === document.body || at === rootRef.current)
+      (bodyRef.current ?? rootRef.current)?.focus({ preventScroll: true });
+  }, [wide, content]);
+  // Closing the view returns to the pane, with focus on what opened it.
+  const wasWide = useRef(wide);
+  useEffect(() => {
+    if (wasWide.current && !wide) {
+      const opener = document.querySelector<HTMLElement>('[data-testid="artifact-wide"]');
+      const lost = document.activeElement === document.body || !document.activeElement;
+      if (opener && (lost || opener.closest(".artifact-reader")?.contains(document.activeElement)))
+        opener.focus();
+    }
+    wasWide.current = wide;
+  }, [wide]);
+
+  const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
     if (content?.text == null) return;
-    const result = await copyText(content.text);
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
+    // it is ready; the press never waits for it. Not while a comparison shows in its place.
+    const html =
+      content.body === "markdown" && hasViews(content) && view === "preview" && !comparing
+        ? copyForm(content.text)
+        : null;
+    const result = await copyNow(content.text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${file.name}`);
@@ -505,7 +599,9 @@ export function ArtifactReader({
   return (
     <AskCells.Provider value={cells}>
       <div
+        ref={rootRef}
         className="reader artifact-reader"
+        tabIndex={wide ? -1 : undefined}
         data-testid="artifact-reader"
         data-state={phase.status}
         data-body={content?.body}
@@ -519,7 +615,32 @@ export function ArtifactReader({
             return;
           }
           if (tools.onKeyDown(event)) return;
-          // Escape gives the window back first; Back is the next Escape.
+          // The reading view's keys: the previous and next file; select-all takes the page's
+          // text, never the bar's words (rule 7).
+          if (wide) {
+            const step = stepKey(event);
+            const off =
+              step &&
+              stepper &&
+              (step === "previous" ? stepper.place.previous : stepper.place.next) === null;
+            if (step && stepper && !off) {
+              event.preventDefault();
+              stepper.onStep(step);
+              return;
+            }
+            if (selectAllKey(event) && !editable(event.target)) {
+              event.preventDefault();
+              selectPageText(bodyRef.current);
+              return;
+            }
+          }
+          // Escape closes the strip of pages first, then gives the window back; Back is the next.
+          if (event.key === "Escape" && wide && stripOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            setStripOpen(false);
+            return;
+          }
           if (event.key === "Escape" && wide) {
             event.preventDefault();
             event.stopPropagation();
@@ -543,6 +664,7 @@ export function ArtifactReader({
           onWide={onWide}
           onDownload={() => void download()}
           onCopy={() => void copy()}
+          copied={copied}
           onRetry={load}
           pdfZoom={pdfZoom}
           {...(picturePlace ? { picturePlace } : {})}
@@ -553,6 +675,8 @@ export function ArtifactReader({
           onShowInChat={() => onShowInChat(request.rowId)}
           tools={tools}
           steps={steps}
+          reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
+          composerSlot={setComposerSlot}
           {...(canCompare ? { onCompare: startCompare } : {})}
           compare={
             comparing && content?.preview ? (
@@ -590,6 +714,8 @@ export function ArtifactReader({
 
 /** The pane's view of a handed-over file in one phase: drawn from its props alone. */
 export function ArtifactView({
+  reading = null,
+  composerSlot,
   file,
   bot,
   sentAt,
@@ -605,6 +731,7 @@ export function ArtifactView({
   onWide,
   onDownload,
   onCopy,
+  copied = false,
   onRetry,
   onShowInChat,
   onCannotDraw,
@@ -619,6 +746,14 @@ export function ArtifactView({
   onCompare,
   compare = null,
 }: {
+  /** The reading view (the file in the whole window): its bar replaces the head. */
+  reading?: {
+    creature: ReactNode;
+    steps: { place: ReaderPlace; onStep: (step: Step) => void } | null;
+    onClose: () => void;
+  } | null;
+  /** Where the conversation's composer floats in the reading view. */
+  composerSlot?: (node: HTMLElement | null) => void;
   file: ChatFile;
   bot: string;
   sentAt: number | null;
@@ -634,6 +769,8 @@ export function ArtifactView({
   onWide: (wide: boolean) => void;
   onDownload: () => void;
   onCopy: () => void;
+  /** Copy has just copied: its check shows. */
+  copied?: boolean;
   onRetry: () => void;
   onShowInChat: () => void;
   onCannotDraw: () => void;
@@ -753,7 +890,9 @@ export function ArtifactView({
           title="Copy"
           onClick={onCopy}
         >
-          <CopyIcon />
+          <CopyFace copied={copied}>
+            <CopyIcon />
+          </CopyFace>
         </button>
       ),
       entries: [{ kind: "item", label: "Copy text", onSelect: onCopy }],
@@ -783,49 +922,81 @@ export function ArtifactView({
     });
   }
   const wideName = wide ? "Show beside the conversation" : "Show in the whole window";
+  const downloadButton = content && (
+    <button
+      type="button"
+      className="icon-button"
+      data-variant="quiet"
+      aria-label={`Download ${name}`}
+      title="Download"
+      onClick={onDownload}
+    >
+      <DownloadIcon />
+    </button>
+  );
+  const top = reading ? (
+    <ReadingBar
+      creature={reading.creature}
+      bot={bot}
+      title={name}
+      facts={factRows(factsOf(file, phase), sentAt, undefined, bot)}
+      onShowInChat={onShowInChat}
+      steps={reading.steps}
+      slot={(pdf || paged) && onPdfSlot ? onPdfSlot : null}
+      find={tools?.find ?? null}
+      zoom={pdf ? <ZoomGroup zoom={pdf} scale={pdfScale} /> : null}
+      download={downloadButton}
+      onClose={reading.onClose}
+    />
+  ) : null;
   return (
     <>
-      <div className="files-head" ref={headRef}>
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
-          onClick={onBack}
-        >
-          <BackIcon />
-        </button>
-        <h3 tabIndex={-1} ref={headingRef} title={name}>
-          {name}
-        </h3>
-        <InfoTip id={factsId} about={name} describes={false} />
-        <HeadActions actions={headActions} width={headWidth} />
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label={wideName}
-          aria-pressed={wide}
-          title={wide ? `${wideName} (Esc)` : wideName}
-          onClick={() => onWide(!wide)}
-          data-testid="artifact-wide"
-        >
-          {wide ? <CollapseIcon /> : <ExpandIcon />}
-        </button>
-      </div>
-      {/* Its facts, one press away: what it is, its size, who sent it and when. */}
-      <InfoCard id={factsId} block>
-        <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} bot={bot} />
-      </InfoCard>
-      <div className="reader-source-row">
-        <p className="reader-source">
-          <button type="button" className="link-button" onClick={onShowInChat}>
-            Show in chat
-          </button>
-        </p>
-        {steps}
-      </div>
+      {top}
+      {!reading && (
+        <>
+          <div className="files-head" ref={headRef}>
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label={backLabel}
+              title={`${backLabel} (⌘[)`}
+              onClick={onBack}
+            >
+              <BackIcon />
+            </button>
+            <h3 tabIndex={-1} ref={headingRef} title={name}>
+              {name}
+            </h3>
+            <InfoTip id={factsId} about={name} describes={false} />
+            <HeadActions actions={headActions} width={headWidth} />
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label={wideName}
+              aria-pressed={wide}
+              title={wide ? `${wideName} (Esc)` : wideName}
+              onClick={() => onWide(!wide)}
+              data-testid="artifact-wide"
+            >
+              {wide ? <CollapseIcon /> : <ExpandIcon />}
+            </button>
+          </div>
+          {/* Its facts, one press away: what it is, its size, who sent it and when. */}
+          <InfoCard id={factsId} block>
+            <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} bot={bot} />
+          </InfoCard>
+          <div className="reader-source-row">
+            <p className="reader-source">
+              <button type="button" className="button" data-size="sm" onClick={onShowInChat}>
+                Show in chat
+              </button>
+            </p>
+            {steps}
+          </div>
+        </>
+      )}
       {actionNote && (
         <p className="files-alert" role="status">
           {actionNote}
@@ -888,6 +1059,8 @@ export function ArtifactView({
         </div>
       )}
       {compare}
+      {/* The conversation's own composer floats here, over the view (rule 6). */}
+      {reading && <div className="reading-composer" ref={composerSlot} />}
     </>
   );
 }
@@ -992,19 +1165,14 @@ export const factsOf = (file: ChatFile, phase: ArtifactPhase): ChatFile =>
   phase.status === "content" && phase.mimeType ? { ...file, mimeType: phase.mimeType } : file;
 
 /** Name, Type, Size and Sent, as the facts block of Details draws them. */
-function ArtifactFacts({
-  file,
-  sentAt,
-  from,
-  bot,
-}: {
-  file: ChatFile;
-  sentAt: number | null;
-  from?: string;
-  /** Who sent it, beside when: in the head's "i". */
-  bot?: string;
-}) {
-  const rows: Array<[string, ReactNode]> = [
+/** A file's facts, label and value: what its "i" says, and the reading view's pill menu. */
+function factRows(
+  file: ChatFile,
+  sentAt: number | null,
+  from?: string,
+  bot?: string,
+): Array<[string, string]> {
+  const rows: Array<[string, string]> = [
     ["Name", file.name],
     [
       "Type",
@@ -1017,6 +1185,22 @@ function ArtifactFacts({
   if (bot !== undefined)
     rows.push(["Sent", sentAt === null ? `By ${bot}` : `By ${bot}, ${stampTime(sentAt)}`]);
   else if (sentAt !== null) rows.push(["Sent", stampTime(sentAt)]);
+  return rows;
+}
+
+function ArtifactFacts({
+  file,
+  sentAt,
+  from,
+  bot,
+}: {
+  file: ChatFile;
+  sentAt: number | null;
+  from?: string;
+  /** Who sent it, beside when: in the head's "i". */
+  bot?: string;
+}) {
+  const rows = factRows(file, sentAt, from, bot);
   return (
     <dl className="facts reader-facts">
       {rows.map(([label, value]) => (
@@ -1205,10 +1389,10 @@ export function ArtifactBodyView({
       return (
         <>
           {note}
-          {phase.sourceOnly ? (
+          {phase.sourceOnly || phase.markdown === null ? (
             <>
               <p className="reader-why artifact-cut" data-testid="artifact-source-only">
-                {ARTIFACT_WORDS.markdownNesting}
+                {phase.sourceOnly ? ARTIFACT_WORDS.markdownNesting : ARTIFACT_WORDS.markdownFailed}
               </p>
               <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
             </>
@@ -1216,7 +1400,7 @@ export function ArtifactBodyView({
             // Whatever the renderer throws ends here, with the source shown.
             <MarkdownBoundary source={<CodeView text={text ?? ""} wrap={wrap} lines={lines} />}>
               <div className="reader-preview">
-                <Markdown text={text ?? ""} />
+                <Markdown text={text ?? ""} tree={phase.markdown} />
               </div>
             </MarkdownBoundary>
           ) : (
@@ -1225,6 +1409,17 @@ export function ArtifactBodyView({
         </>
       );
     case "html":
+      // One live instance belongs to its conversation. In Files, expose the
+      // original and its existing Show in chat action without starting over.
+      if (mimeType === "application/vnd.clawtrate.page")
+        return (
+          <>
+            <p className="reader-why">
+              This page runs in the conversation. Choose Show in chat to use it.
+            </p>
+            {source}
+          </>
+        );
       return view === "preview" ? (
         // The whole page, not the cut preview: a page over what a frame draws isn't drawn.
         <ArtifactPage text={phase.text ?? ""} name={name} bytes={data.length} />

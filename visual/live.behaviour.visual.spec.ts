@@ -5,7 +5,7 @@
 // gateway is proven in e2e/. Each title starts with the rows it covers.
 import type { OutgoingMessage, Run } from "../packages/core/src/runs.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
@@ -599,7 +599,7 @@ test.describe("the status line", () => {
     expect(await shimmer(page)).not.toContain("shimmer");
   });
 
-  test("F-291 F-086: with reduced motion nothing loops: the avatar, the phrase and the caret keep still forms", async ({
+  test("F-291 F-086: with reduced motion nothing loops or moves: the avatar, the phrase, and a reply arriving whole", async ({
     page,
   }) => {
     await open(page, "run-working", "&motion=reduce");
@@ -619,16 +619,12 @@ test.describe("the status line", () => {
         .locator(".status-line .presence")
         .evaluate((el) => getComputedStyle(el, "::before").opacity),
     ).toBe("1");
+    // A reply that arrives whole takes the dots' place at once: no fade.
     await open(page, "run-streaming", "&motion=reduce");
-    expect(
-      await page.locator(".stream-caret").evaluate((el) => getComputedStyle(el).animationName),
-    ).toBe("none");
-    expect(
-      await page
-        .locator("[data-testid=live-turn] .md > p")
-        .last()
-        .evaluate((p) => getComputedStyle(p, "::after").animationName),
-    ).toBe("none");
+    await expect(page.getByTestId("reply-writing")).toBeVisible();
+    await setRun(page, { textComplete: true });
+    const arrived = page.locator("[data-testid=live-turn][data-arrived] .bubble").first();
+    expect(await arrived.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
   });
 
   test("F-292: a pending card reads Waiting for you, and the running phrase returns when it settles", async ({
@@ -963,32 +959,41 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("stop-note")).toHaveCount(0);
   });
 
-  test("F-095 F-433: the reply streams with a caret and aria-busy until the gateway says it is complete", async ({
+  test("F-095 F-433: a reply waits behind three dots until the gateway says it is complete, then shows whole", async ({
     page,
   }) => {
     await open(page, "run-streaming");
-    const bubble = page.getByTestId("live-turn").locator(".bubble");
-    await expect(bubble).toHaveAttribute("aria-busy", "true");
-    await expect(bubble.locator(".stream-caret")).toHaveCount(1);
+    const turn = page.getByTestId("live-turn");
+    await expect(turn.getByTestId("reply-writing")).toBeVisible();
+    await expect(turn).not.toContainText("The backup finished");
     await setRun(page, { text: "The backup finished at 02:14 and wrote 41 GB in all." });
-    await expect(bubble).toContainText("wrote 41 GB in all.");
+    await expect(turn).not.toContainText("41 GB");
     await setRun(page, { textComplete: true });
-    await expect(bubble).toHaveAttribute("aria-busy", "false");
-    await expect(bubble.locator(".stream-caret")).toHaveCount(0);
+    await expect(turn.getByTestId("reply-writing")).toHaveCount(0);
+    await expect(turn).toContainText("wrote 41 GB in all.");
+    // It takes the dots' place in one short fade.
+    await expect(turn).toHaveAttribute("data-arrived", "true");
+    expect(
+      await turn
+        .locator(".bubble")
+        .first()
+        .evaluate((el) => getComputedStyle(el).animationName),
+    ).toBe("reply-arrives");
   });
 
-  test("F-433: the streaming marker lasts until the gateway says the reply is complete, through Stopping…", async ({
+  test("F-433: the dots last until the gateway says the reply is complete, through Stopping…", async ({
     page,
   }) => {
     await open(page, "run-streaming");
-    const bubble = page.getByTestId("live-turn").locator(".bubble");
+    const turn = page.getByTestId("live-turn");
     await setRun(page, { state: "stopping", stopRequestedAt: Date.now() });
     await expect(page.getByTestId("status-phrase")).toHaveText("Stopping…");
-    await expect(bubble).toHaveAttribute("aria-busy", "true");
-    await expect(bubble).toHaveAttribute("data-streaming", "true");
+    await expect(turn.getByTestId("reply-writing")).toBeVisible();
     await setRun(page, { state: "stopped", endedAt: Date.now() });
-    await expect(bubble).toHaveAttribute("aria-busy", "false");
-    await expect(page.getByTestId("incomplete")).toHaveText("Incomplete");
+    await expect(turn.getByTestId("reply-writing")).toHaveCount(0);
+    await expect(turn).toContainText("Two folders were skipped because they were");
+    await expect(page.getByTestId("stop-note")).toHaveCount(1);
+    await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
   test("F-433: a reply the gateway reported complete is never called Incomplete when the run then fails", async ({
@@ -1005,41 +1010,18 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: the caret follows the last character when the reply ends with a list", async ({
+  test("F-433: a reply cut off by a stop or a failure keeps its text; a failure's is captioned Incomplete, a stop's ends in its note alone", async ({
     page,
   }) => {
-    await open(page, "run-streaming");
-    await setRun(page, { text: "Two folders were skipped:\n\n- photos\n- videos" });
-    const bubble = page.getByTestId("live-turn").locator(".bubble");
-    await expect(bubble.locator("li").last()).toHaveText("videos");
-    const caret = await bubble
-      .locator("li")
-      .last()
-      .evaluate((li) => {
-        const after = getComputedStyle(li, "::after");
-        return { content: after.content, width: after.width, display: after.display };
-      });
-    expect(caret).toEqual({ content: '""', width: "2px", display: "inline-block" });
-    // The stand-in caret after the block is not drawn.
-    await expect(bubble.locator(".stream-caret")).toBeHidden();
-    // A paragraph ending carries it the same way.
-    await setRun(page, { text: "The backup finished at 02:14." });
-    expect(
-      await bubble
-        .locator(".md > p")
-        .last()
-        .evaluate((p) => getComputedStyle(p, "::after").width),
-    ).toBe("2px");
-  });
-
-  test("F-433: a reply cut off by a stop or a failure keeps its text, captioned Incomplete", async ({
-    page,
-  }) => {
-    for (const scene of ["run-stopped", "run-failed"]) {
+    for (const [scene, incomplete, stopNote] of [
+      ["run-stopped", 0, 1],
+      ["run-failed", 1, 0],
+    ] as const) {
       await open(page, scene);
       const reply = page.getByTestId("live-turn");
       await expect(reply).toContainText("Two folders were skipped because they were");
-      await expect(reply.getByTestId("incomplete")).toHaveText("Incomplete");
+      await expect(reply.getByTestId("incomplete")).toHaveCount(incomplete);
+      await expect(page.getByTestId("stop-note")).toHaveCount(stopNote);
     }
   });
 });
@@ -1856,7 +1838,7 @@ test.describe("access", () => {
     await expect(announcer(page)).toHaveText("You can now send, stop and answer");
   });
 
-  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for, with Request access", async ({
+  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for; Request access is the strip's", async ({
     page,
   }) => {
     await open(page, "read-wait");
@@ -1871,7 +1853,12 @@ test.describe("access", () => {
       return note.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    await note.getByRole("button", { name: "Request access" }).click();
+    // The note asks for nothing itself: the read-only strip under the chat carries Request access.
+    await expect(note.getByRole("button")).toHaveCount(0);
+    await page
+      .getByRole("region", { name: "Access" })
+      .getByRole("button", { name: "Request access" })
+      .click();
     await expect(page.getByRole("region", { name: "Access" })).toContainText(
       "Waiting for the gateway's owner.",
     );
@@ -1936,7 +1923,7 @@ test.describe("errors and resync", () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await open(page, "run-failed");
     const card = page.getByTestId("turn-error");
-    const raw = card.getByRole("button", { name: "Raw" });
+    const raw = card.getByRole("button", { name: "Details" });
     await expect(raw).toHaveAttribute("aria-expanded", "false");
     await raw.click();
     await expect(raw).toHaveAttribute("aria-expanded", "true");
@@ -1974,7 +1961,7 @@ test.describe("errors and resync", () => {
     await expect(page.getByTestId("card-announcer")).toHaveText(
       "Couldn't copy. The text is selected.",
     );
-    await expect(card.getByRole("button", { name: "Raw" })).toHaveAttribute(
+    await expect(card.getByRole("button", { name: "Details" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
@@ -2388,6 +2375,103 @@ test.describe("the phone", () => {
     expect(sizes.length).toBeGreaterThan(4);
     expect(sizes.filter((each) => each.width < 44 || each.height < 44)).toEqual([]);
   });
+
+  test("F-480 F-654: a failed turn's Get help and Details stay on the same line at phone width", async ({
+    page,
+  }) => {
+    await open(page, "not-run-computer-use-off");
+    const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+    const box = async (name: string) => (await card.getByRole("button", { name }).boundingBox())!;
+    await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+    const [tryBox, putBox, helpBox, detailsBox] = await Promise.all([
+      box("Try again"),
+      box("Put back"),
+      box("Get help"),
+      box("Details"),
+    ]);
+    expect(Math.abs(tryBox.y - putBox.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(helpBox.y - detailsBox.y)).toBeLessThanOrEqual(2);
+    expect(detailsBox.x).toBeGreaterThan(helpBox.x);
+    expect(helpBox.y).toBeGreaterThan(tryBox.y);
+  });
+
+  test("F-480 F-654 #2068: a failed turn's Copy request ID never stands alone on a line at phone width", async ({
+    page,
+  }) => {
+    const phone = SIZES.find((size) => size.phone)!;
+    for (const [scene, buttons] of [
+      ["not-run-computer-use-off-request", ["Try again", "Put back", "Get help"]],
+      ["run-failed", ["Try again", "Get help"]],
+    ] as const) {
+      await page.setViewportSize({ width: phone.width, height: phone.height });
+      await open(page, scene);
+      const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+      await expect(card.locator(".turn-error-actions button")).toHaveText([
+        ...buttons,
+        "Copy request ID",
+        "Details",
+      ]);
+      expect(await quietAlone(card), scene).toEqual([]);
+      await page.setViewportSize({ width: 320, height: 700 });
+      await settle(page);
+      expect(await quietAlone(card), scene).toEqual([]);
+      // A column a little narrower than the pair needs, as larger text makes it (#2206): the pair
+      // stays on one line rather than leaving Copy request ID alone above Details.
+      await card
+        .locator(".turn-error-actions")
+        .evaluate((actions) => (actions.style.maxWidth = "160px"));
+      // Both read at one moment, as `quietAlone` reads them: the transcript can still scroll after
+      // the step, and two reads apart would each see the pair at another height. Each must be
+      // there and drawn: a hidden one would read a top of 0, as would the other.
+      const [copy, details] = await card.locator(".turn-error-actions").evaluate((actions) =>
+        ["Copy request ID", "Details"].map((name) => {
+          const button = [...actions.querySelectorAll("button")].find(
+            (each) => each.textContent?.trim() === name,
+          );
+          const box = button?.getBoundingClientRect();
+          return box && box.width > 0 && box.height > 0 ? box.y : null;
+        }),
+      );
+      expect(copy, scene).not.toBeNull();
+      expect(details, scene).not.toBeNull();
+      expect(Math.abs(copy! - details!), scene).toBeLessThanOrEqual(2);
+    }
+  });
+});
+
+/**
+ * The buttons with no fill that share no line with a filled one: rule 8 of
+ * docs/design/standard.md says a button with no fill on a card never stands alone.
+ */
+const quietAlone = (card: Locator) =>
+  card.locator(".turn-error-actions button").evaluateAll((all) => {
+    const buttons = all.map((button) => ({
+      name: button.textContent ?? "",
+      y: button.getBoundingClientRect().y,
+      quiet: button.getAttribute("data-variant") === "quiet",
+    }));
+    return buttons
+      .filter(
+        (each) =>
+          each.quiet && !buttons.some((other) => !other.quiet && Math.abs(other.y - each.y) <= 2),
+      )
+      .map((each) => each.name);
+  });
+
+test("F-480 F-654: a failed turn's actions stay on one line at desktop widths", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-off");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  const buttons = card.locator(".turn-error-actions button");
+  await expect(buttons).toHaveText(["Try again", "Put back", "Get help", "Details"]);
+  for (const size of SIZES.filter((each) => !each.phone)) {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await settle(page);
+    const boxes = await Promise.all([0, 1, 2, 3].map((i) => buttons.nth(i).boundingBox()));
+    const ys = boxes.map((box) => box!.y);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(2);
+  }
 });
 
 test("F-480 #988: an unknown reason is behind Details", async ({ page }) => {
@@ -2400,12 +2484,16 @@ test("F-480 #988: an unknown reason is behind Details", async ({ page }) => {
   await expect(card.getByText(raw, { exact: true })).toBeVisible();
 });
 
-test("F-480 #988: Try again is disabled while the retry is in flight", async ({ page }) => {
+test("F-480 #988: Try again sends the message again, shown once and with no card while it goes", async ({
+  page,
+}) => {
   await open(page, "not-run-other");
   const card = page.getByTestId("turn-error");
-  const again = card.getByRole("button", { name: "Try again" });
-  await again.click();
-  await expect(again).toBeDisabled();
+  const mine = page.locator('.msg[data-role="user"]');
+  const before = await mine.count();
+  await card.getByRole("button", { name: "Try again" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(mine).toHaveCount(before);
 });
 
 test("F-480 #988: Try again on a reply goes as the same reply", async ({ page }) => {
@@ -2448,7 +2536,7 @@ test("F-480 #988: Try again comes back once its queued retry is cancelled", asyn
   const card = page.getByTestId("turn-error");
   const again = card.getByRole("button", { name: "Try again" });
   await again.click();
-  await expect(again).toBeDisabled();
+  await expect(card).toHaveCount(0);
   // The retry is cancelled before it left this device: nothing is on its way.
   await page.evaluate(() =>
     (
@@ -2479,7 +2567,7 @@ test("F-480 #988: Try again comes back once its queued retry is cancelled", asyn
   await expect(again).toBeEnabled();
   // Pressed again, a new attempt starts under the same key.
   await again.click();
-  await expect(again).toBeDisabled();
+  await expect(card).toHaveCount(0);
 });
 
 test("F-480 #988: the card says its retry and setting belong to the previous gateway", async ({

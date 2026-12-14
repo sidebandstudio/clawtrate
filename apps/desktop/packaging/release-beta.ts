@@ -10,12 +10,15 @@
 // a command's arguments or environment: `security` imports the certificate
 // into a new keychain in a private temporary folder, and `notarytool` stores
 // the API key in that keychain as a profile. Both raw files are deleted before
-// the build starts. The build runs with a short list of ordinary variables plus
+// the build starts. With that keychain and under the same lock it packages the
+// engine for the same version, all four targets, signed (engine-package.ts),
+// and the app is built to carry that package. The build runs with a short list of ordinary variables plus
 // the keychain's path, the identity's hash and the profile's name, so neither
 // it nor anything it starts holds a secret. Then it checks a private copy of
 // each zip, app inside: signature, Gatekeeper, stapled ticket, bundle id,
-// version and architecture. From those verified copies it writes the zips, the
-// Beta feed, latest-mac.json, the release notes and release.json to
+// version, architecture and the engine package it carries. From those verified
+// copies it writes the zips, the Beta feed, latest-mac.json, the engine's files,
+// the release notes and release.json to
 // .release/beta/<version>/, and prints release.json's SHA-256. Only Apple's
 // notary service receives anything; nothing is published.
 //
@@ -57,6 +60,7 @@ import {
   LEGACY_BETA_PIN,
   checkBetaFiles,
   FEED_NAME,
+  isDated,
   LATEST_MAC_NAME,
   MAC_ARCHITECTURES,
   makeLatestMac,
@@ -65,13 +69,24 @@ import {
   TEAM_ID,
   type LatestMac,
 } from "./beta-files.ts";
-import { nightlyVersion } from "./candidate-version.ts";
-import { packagedCarried } from "./carried-plugins.ts";
 import { OUTPUT_VARIABLE } from "./output.ts";
 import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
 import { APP_ID, PRODUCT_NAME } from "./config.ts";
+import {
+  DEPS as ENGINE_DEPS,
+  FEED_FILE as ENGINE_FEED_FILE,
+  packageEngine,
+  pinnedTeam,
+  SIGNATURE_FILE as ENGINE_SIGNATURE_FILE,
+  SUMS_FILE as ENGINE_SUMS_FILE,
+  tarballName,
+  type EngineSession,
+} from "./engine-package.ts";
+import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
+import { enginePackage } from "./update-defines.ts";
+import type { EnginePackage } from "../src/main/engine-package.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
 const APP_DIR = join(ROOT, "apps/desktop");
@@ -466,6 +481,7 @@ export function buildEnvironment(
   epoch: number,
   reservation?: string,
   output?: string,
+  engine?: { version: string; team: string; feed: string },
 ): NodeJS.ProcessEnv {
   return {
     ...kept(base),
@@ -480,20 +496,35 @@ export function buildEnvironment(
     ...(reservation ? { CLAWTRATE_RELEASE_RESERVATION: reservation } : {}),
     // Where electron-builder writes: this run's own folder (output.ts).
     ...(output ? { [OUTPUT_VARIABLE]: output } : {}),
+    // The engine the app bundles, and the package the release ships (update-defines.ts).
+    ...(engine
+      ? {
+          CLAWTRATE_ENGINE_VERSION: engine.version,
+          CLAWTRATE_ENGINE_TEAM_ID: engine.team,
+          CLAWTRATE_ENGINE_FEED: engine.feed,
+        }
+      : {}),
   };
 }
 
-/** The next run number of `base` on `day` that no tag has used. */
-export function nextRun(tags: readonly string[], base: string, day: string): number {
-  const prefix = `v${base}-beta.${day}.`;
-  let highest = 0;
+/**
+ * The next beta of the checked-in version's first two numbers `X.Y`: `X.Y.N`,
+ * where N is one more than the highest last number any tag of `vX.Y.*` uses,
+ * dated or not, compared as numbers, and `X.Y.0` when none does. The checked-in
+ * last number is not used: the middle one is raised there by hand, and the last
+ * starts again at 0.
+ */
+export function nextBeta(current: string, tags: readonly string[]): string {
+  const base = parseVersion(current);
+  if (!base || base.length !== 3) stop("apps/desktop/package.json needs an X.Y.Z version.");
+  let highest = -1;
   for (const tag of tags) {
-    // Only a whole beta tag counts: `….1e12` is not one, though Number() reads it.
-    if (!tag.startsWith(prefix) || !isBetaTag(tag)) continue;
-    const run = Number(tag.slice(prefix.length));
-    if (Number.isSafeInteger(run)) highest = Math.max(highest, run);
+    const used = tag.startsWith("v") ? parseVersion(tag.slice(1)) : null;
+    if (used && used[0] === base[0] && used[1] === base[1]) highest = Math.max(highest, used[2]);
   }
-  return highest + 1;
+  const version = `${base[0]}.${base[1]}.${highest + 1}`;
+  if (!parseVersion(version)) stop(`${version} exceeds the update version limits.`);
+  return version;
 }
 
 /** What `codesign --display --verbose=2` says of a signature. */
@@ -555,32 +586,7 @@ export function verifyApp(
     gatekeeper.stderr,
   ), "spctl --assess --type execute (notarized Developer ID)", gatekeeper);
   tool("xcrun", ["stapler", "validate", app], "xcrun stapler validate");
-  requireCarried(app, require);
   return { teamId: signature.teamId! };
-}
-
-/**
- * The plugins the app carries (carried-plugins.ts): the list in its archive names at least
- * one, and each tarball it names is in the resources' plugins folder with the list's integrity.
- */
-function requireCarried(app: string, require: (ok: boolean, check: string) => void): void {
-  let carried: ReturnType<typeof packagedCarried> | null = null;
-  try {
-    carried = packagedCarried(join(app, "Contents/Resources"));
-  } catch {
-    // Said by the check below.
-  }
-  require(Array.isArray(carried?.list.plugins), "the carried plugins' list in app.asar");
-  const { list, tarballs } = carried!;
-  require(list.plugins.length > 0, "a carried plugin in app.asar's list");
-  for (const plugin of list.plugins) {
-    const path = join(tarballs, String(plugin.file));
-    const plain = basename(String(plugin.file)) === plugin.file;
-    const bytes = plain && existsSync(path) ? readFileSync(path) : null;
-    require(bytes !== null &&
-      `sha512-${sha("sha512", bytes, "base64")}` ===
-        plugin.integrity, `the carried plugin ${String(plugin.file)} with its integrity`);
-  }
 }
 
 /**
@@ -589,16 +595,29 @@ function requireCarried(app: string, require: (ok: boolean, check: string) => vo
  * is the one its build reads (docs/decisions.md, "Moving betas to three numbers").
  */
 export function requireCompiledFeed(app: string): void {
+  const main = mainBundle(app);
+  if (!main.includes(JSON.stringify(BETA_FEED_URL)) || main.includes(LEGACY_BETA_FEED_URL))
+    stop(`${app} is not built to read ${BETA_FEED_URL} alone.`);
+}
+
+/**
+ * The app's main bundle must carry exactly the engine package this release ships: the JSON text
+ * the build fixes for src/main/engine-package.ts, as one string literal.
+ */
+export function requireCompiledPackage(app: string, pkg: EnginePackage): void {
+  if (!mainBundle(app).includes(JSON.stringify(JSON.stringify(pkg))))
+    stop(`${app} is not built with this release's engine package.`);
+}
+
+/** The app's main bundle from its app.asar. */
+function mainBundle(app: string): string {
   const archive = join(app, "Contents/Resources/app.asar");
-  let main: string;
   try {
     uncache(archive);
-    main = extractFile(archive, "out/main/index.js").toString("utf8");
+    return extractFile(archive, "out/main/index.js").toString("utf8");
   } catch {
     stop(`${app}: its main bundle could not be read from app.asar.`);
   }
-  if (!main.includes(JSON.stringify(BETA_FEED_URL)) || main.includes(LEGACY_BETA_FEED_URL))
-    stop(`${app} is not built to read ${BETA_FEED_URL} alone.`);
 }
 
 /**
@@ -676,14 +695,50 @@ function plannedBytes(name: string, bytes: Buffer): PlannedFile {
   };
 }
 
-/** A beta's files, in the order release.json lists them: the zips, the feed, latest-mac.json. */
+/**
+ * A beta's files, in the order release.json lists them: the zips, the feed, latest-mac.json,
+ * then the engine's files.
+ */
 export function releaseFiles(version: string): string[] {
   return [
     ...Object.values(MAC_ARCHITECTURES).map((key) => artifactName(version, key)),
     FEED_NAME,
     LATEST_MAC_NAME,
+    ...engineFiles(version),
   ];
 }
+
+/** The engine's files on a beta: its four tarballs, its feed, the feed's signature and the sums. */
+export function engineFiles(version: string): string[] {
+  return [
+    ...ENGINE_TARGETS.map((target) => tarballName(version, target)),
+    ENGINE_FEED_FILE,
+    ENGINE_SIGNATURE_FILE,
+    ENGINE_SUMS_FILE,
+  ];
+}
+
+/**
+ * Packages the engine for `version`, all four targets, signed, into `out`, with the lock and the
+ * keychain `session` the caller holds, and gives the team it was built for. The real one is
+ * `pnpm engine:package`'s run (engine-package.ts) through `runner`; the tests pass their own.
+ */
+export type PackEngine = (
+  runner: Run,
+  version: string,
+  out: string,
+  session: EngineSession,
+) => Promise<{ team: string }>;
+
+export const packEngine: PackEngine = async (runner, version, out, session) => {
+  const deps = { ...ENGINE_DEPS(), runner };
+  await packageEngine(
+    { version, targets: [...ENGINE_TARGETS], out, unsigned: false },
+    deps,
+    session,
+  );
+  return { team: pinnedTeam(deps.root) };
+};
 
 /** Every release GitHub has, drafts included, one compact JSON row per line. */
 function githubReleases(runner: Run): ReleaseRow[] {
@@ -711,13 +766,28 @@ function githubTags(runner: Run, releases: readonly ReleaseRow[]): string[] {
   return [...tags, ...releases.map((row) => row.tag_name)].filter(Boolean);
 }
 
-/** Throws unless `version` is newer than every version a tag names. */
-function requireNewest(version: string, tags: readonly string[]) {
+/**
+ * Throws unless `version` is newer than every version a tag names, and, once
+ * betas have three numbers, has three numbers itself: no dated beta follows
+ * `0.2.0` (docs/decisions.md, "Moving betas to three numbers"). The switch is a
+ * three-numbered tag newer than a dated one; an older one, such as `v0.1.0`,
+ * came before the betas.
+ */
+export function requireNewest(version: string, tags: readonly string[]) {
   const parsed = parseVersion(version)!;
-  for (const tag of tags) {
-    const used = parseVersion(tag.slice(1));
-    if (used && !isNewer(parsed, used)) stop(`${version} is not newer than ${tag}.`);
-  }
+  const used = tags.flatMap((tag) => {
+    const each = tag.startsWith("v") ? parseVersion(tag.slice(1)) : null;
+    return each ? [{ tag, version: each }] : [];
+  });
+  for (const each of used)
+    if (!isNewer(parsed, each.version)) stop(`${version} is not newer than ${each.tag}.`);
+  if (!isDated(version)) return;
+  const dated = used.filter((each) => each.version.length === 5);
+  const switched = used.find(
+    (each) => each.version.length === 3 && dated.some((old) => isNewer(each.version, old.version)),
+  );
+  if (switched)
+    stop(`${version} is dated, but ${switched.tag} exists: betas have three numbers from then on.`);
 }
 
 /** A refusal: the message is printed and the script exits 1. */
@@ -790,7 +860,7 @@ const running = (pid: number) => {
  * Before removing a folder, it puts back the search list that run recorded,
  * but only while that run's keychain is still on the list.
  */
-function clearLeftovers(runner: Run, parent: string) {
+export function clearLeftovers(runner: Run, parent: string) {
   for (const name of readdirSync(parent).filter((entry) => SIGNING_FOLDER.test(entry))) {
     const folder = join(parent, name);
     let pid = Number.NaN;
@@ -1015,13 +1085,14 @@ export async function prepare(
   now: Date,
   places: Places = PLACES(),
   startBuilding: StartBuild = blockingBuild(runner),
+  packing: PackEngine = packEngine,
 ): Promise<void> {
   // One release at a time owns the keychain search list, from any checkout.
   // Kept only while a search list awaits restoring: the next run takes it
   // over once this run has ended, and restores the list first.
   const lock = { release: takeReleaseLock(places.state), keep: false };
   try {
-    await prepareLocked(runner, now, places, startBuilding, lock);
+    await prepareLocked(runner, now, places, startBuilding, packing, lock);
   } finally {
     if (!lock.keep) lock.release();
   }
@@ -1037,6 +1108,7 @@ async function prepareLocked(
   now: Date,
   places: Places,
   startBuilding: StartBuild,
+  packing: PackEngine,
   lock: { release: () => void; keep: boolean },
 ): Promise<void> {
   const { staging, appDir } = places;
@@ -1058,13 +1130,9 @@ async function prepareLocked(
   const current = (
     JSON.parse(readFileSync(join(appDir, "package.json"), "utf8")) as { version: string }
   ).version;
-  const stable = parseVersion(current);
-  if (!stable || stable.length !== 3) stop("apps/desktop/package.json needs an X.Y.Z version.");
-  const day = releaseDate.slice(0, 10).replaceAll("-", "");
   const local = existsSync(staging) ? readdirSync(staging).map((name) => `v${name}`) : [];
   const tags = [...githubTags(runner, githubReleases(runner)), ...local];
-  const next = `${stable[0]}.${stable[1]}.${stable[2] + 1}`;
-  const version = nightlyVersion(current, now, String(nextRun(tags, next, day)));
+  const version = nextBeta(current, tags);
   requireNewest(version, tags);
   const tag = betaTag(version);
   const out = join(staging, version);
@@ -1173,10 +1241,29 @@ async function prepareLocked(
       if (existsSync(join(temp, name))) stop(`${name} still exists. Nothing was built.`);
     // For the build only: restored as soon as it ends, and on every way out.
     searchListForBuild(runner, signing.keychain, temp, (restore) => (restoreList = restore));
+    // The engine for this version, signed with this keychain under this lock. It is made in the
+    // signing folder: the build starts only from a version folder that holds nothing yet.
+    const engineDir = join(temp, "engine");
+    const engine = await packing(runner, version, engineDir, { signing, folder: temp });
+    // Interrupted while packaging: the handler exits once the folder is removed.
+    if (interrupting) await new Promise(() => undefined);
+    const engineFeed = join(engineDir, ENGINE_FEED_FILE);
+    let enginePkg: EnginePackage;
+    try {
+      enginePkg = enginePackage(engineFeed, readFileSync(engineFeed, "utf8"), version);
+    } catch (error) {
+      stop(`The engine's feed is not this release's: ${(error as Error).message}`);
+    }
     building = startBuilding(
       process.execPath,
       [join(APP_DIR, "packaging/candidate-build.ts"), out, version],
-      { env: buildEnvironment(process.env, signing, epoch, owner, output) },
+      {
+        env: buildEnvironment(process.env, signing, epoch, owner, output, {
+          version,
+          team: engine.team,
+          feed: engineFeed,
+        }),
+      },
     );
     const build = await building.done;
     building = null;
@@ -1238,6 +1325,7 @@ async function prepareLocked(
       // The zip as it will be staged, after any second stapling.
       checkZip(zip);
       requireCompiledFeed(app);
+      requireCompiledPackage(app, enginePkg);
       if (checked.teamId !== signing.teamId)
         stop(`${key} is signed by team ${checked.teamId}, not ${signing.teamId}.`);
       teamId = checked.teamId;
@@ -1248,7 +1336,13 @@ async function prepareLocked(
     // The feed records the address both apps were just checked to read; installed
     // builds ignore the field, and the site requires it of a pinned beta.
     const feed = {
-      ...makeFeed({ version, releaseDate, folder: releaseFolder(tag), dir: temp }),
+      ...makeFeed({
+        version,
+        track: "nightly",
+        releaseDate,
+        folder: releaseFolder(tag),
+        dir: temp,
+      }),
       buildFeed: BETA_FEED_URL,
     };
     const feedText = `${JSON.stringify(feed, null, 2)}\n`;
@@ -1267,7 +1361,13 @@ async function prepareLocked(
     checkBetaFiles(tag, feedText, latestText);
     writeFileSync(join(out, FEED_NAME), feedText);
     writeFileSync(join(out, LATEST_MAC_NAME), latestText);
-    writeFileSync(join(out, "notes.md"), releaseNotes(version, commit, zips));
+    writeFileSync(join(out, "notes.md"), releaseNotes(version, commit, releaseDate, zips));
+    // The engine's files as packaged, and as the apps were just checked to carry them.
+    const engineStaged = engineFiles(version).map((name) => {
+      const bytes = readFileSync(join(engineDir, name));
+      writeFileSync(join(out, name), bytes);
+      return plannedBytes(name, bytes);
+    });
     const plan: ReleasePlan = {
       version,
       tag,
@@ -1278,6 +1378,7 @@ async function prepareLocked(
         ...zips,
         plannedBytes(FEED_NAME, Buffer.from(feedText)),
         plannedBytes(LATEST_MAC_NAME, Buffer.from(latestText)),
+        ...engineStaged,
       ],
     };
     const record = Buffer.from(`${JSON.stringify(plan, null, 2)}\n`);
@@ -1306,17 +1407,16 @@ async function prepareLocked(
 export function releaseNotes(
   version: string,
   commit: string,
+  releaseDate: string,
   files: ReadonlyArray<{ name: string; sha256: string }>,
 ): string {
+  // The build's date and commit stay here for support: the version no longer carries the date.
+  const built = `${releaseDate.slice(0, 16).replace("T", " ")} UTC`;
   return [
-    `Clawtrate ${version}, a beta for macOS, built from ${commit}.`,
+    `Clawtrate ${version}, a beta for macOS, built from ${commit} on ${built}.`,
     "",
     "Install it from https://clawtrate.dev, or choose Check for Updates in a beta already installed.",
     "Apple silicon takes the arm64 zip and Intel Macs the x64 zip. Both are signed with a Developer ID and notarized by Apple.",
-    "",
-    'If OpenClaw is not on your Mac, choose "Set up OpenClaw here" and confirm once when asked. Clawtrate downloads and installs OpenClaw for your account, starts it, and connects in two to four minutes with nothing to type. If OpenClaw is already running on your Mac, Clawtrate finds it and connects with one click. For OpenClaw on another computer, enter that gateway\'s address and token under "Advanced".',
-    "",
-    'Once connected, "Connect an account" opens if needed so you can pick a provider and sign in. Choose an account if you have several, then keep or change the suggested bot name. "Create bot" sends one real request through your account to test it before opening the first conversation.',
     "",
     "SHA-256:",
     "",
@@ -1395,7 +1495,21 @@ export function stagedRelease(
     if (latest[arch as keyof typeof MAC_ARCHITECTURES].sha256 !== zip.sha256)
       stop(`latest-mac.json's ${arch} file is not ${zip.name} as prepared.`);
   });
-  const notes = releaseNotes(version, plan.commit, zips);
+  // The engine's feed names this version's four tarballs as prepared.
+  const enginePath = join(dir, ENGINE_FEED_FILE);
+  let enginePkg: EnginePackage;
+  try {
+    enginePkg = enginePackage(enginePath, readFileSync(enginePath, "utf8"), version);
+  } catch (error) {
+    stop((error as Error).message);
+  }
+  for (const target of ENGINE_TARGETS) {
+    const tarball = plan.files.find((file) => file.name === tarballName(version, target))!;
+    const entry = enginePkg.files[target];
+    if (entry.size !== tarball.size || entry.sha256 !== tarball.sha256)
+      stop(`The engine's feed does not name ${tarball.name} as prepared.`);
+  }
+  const notes = releaseNotes(version, plan.commit, plan.releaseDate, zips);
   if (readFileSync(join(dir, "notes.md"), "utf8") !== notes)
     stop("notes.md is not the notes this release's record makes.");
   return { plan, notes };
@@ -1507,7 +1621,12 @@ function requireSameSigner(
   tag: string,
   teamId: string,
 ) {
-  const earlier = releases.filter((row) => row.tag_name !== tag && isBetaTag(row.tag_name));
+  // A beta is made a prerelease and stays one when it is withdrawn, which only makes it a draft
+  // again: a three-number release that isn't a prerelease is a Stable one, a draft one too, whose
+  // signer this doesn't check.
+  const earlier = releases.filter(
+    (row) => row.tag_name !== tag && isBetaTag(row.tag_name) && row.prerelease,
+  );
   if (earlier.length === 0) {
     console.log("GitHub has no earlier beta: this is the first, so there is no signer to match.");
     return;
@@ -1838,6 +1957,11 @@ export async function withdraw(
     stop(
       `${version} is the beta the legacy Beta feed is pinned to, so it is never withdrawn: copies from before ${BETA_FEED_URL} update through it. Nothing was changed.`,
     );
+  // Three numbers alone don't make a beta: a Stable release is never turned into a draft here.
+  const listed = githubReleases(runner).find((each) => each.tag_name === tag);
+  if (!listed) stop(`GitHub doesn't list ${tag}. Nothing was changed.`);
+  if (!listed.prerelease)
+    stop(`${tag} is not a prerelease, so it is not a beta. Nothing was changed.`);
   const edited =
     runner("gh", ["release", "edit", tag, "--repo", REPOSITORY, "--draft=true"], { inherit: true })
       .status === 0;
@@ -1948,6 +2072,7 @@ export async function main(
   runner: Run = run,
   platform: NodeJS.Platform = process.platform,
   places: Places = PLACES(),
+  packing: PackEngine = packEngine,
 ): Promise<number> {
   const [flag, version, record, extra] = argv;
   try {
@@ -1959,6 +2084,7 @@ export async function main(
         new Date(),
         places,
         runner === run ? startBuild : blockingBuild(runner),
+        packing,
       );
     } else if (flag === "--publish" && version && record && !extra) {
       if (!parseVersion(version)) stop(`${version} is not a version.`);

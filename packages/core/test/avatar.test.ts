@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AVATAR_CHOICE_VERSION,
+  AVATAR_ALL_COLOR_NAMES,
   AVATAR_COLOR_NAMES,
   AVATAR_COLORS,
   AVATAR_FACEWEAR,
@@ -30,7 +31,7 @@ import {
   type AvatarChoice,
   type AvatarShape,
 } from "../src/avatar.ts";
-import { sceneReach } from "./avatar-bounds.ts";
+import { fittedBox, sceneOutline, sceneReach } from "./avatar-bounds.ts";
 import { readPicture as readPicture300 } from "./avatar-reader-300.ts";
 
 /** Every choice there is: each family with every combination of its parts, in every colour. */
@@ -43,7 +44,7 @@ function everyChoice(): AvatarChoice[] {
         values.map((value: string) => ({ ...each, [key]: value })),
       );
     for (const each of partial)
-      for (const color of AVATAR_COLOR_NAMES) out.push({ ...each, color } as AvatarChoice);
+      for (const color of AVATAR_ALL_COLOR_NAMES) out.push({ ...each, color } as AvatarChoice);
   }
   return out;
 }
@@ -214,9 +215,9 @@ describe("every family, part and state", () => {
 
   it("covers each family's whole range", () => {
     const count = (family: string) => choices.filter((c) => c.family === family).length;
-    expect(count("clawling")).toBe(4 * 4 * 3 * 8);
-    expect(count("shellfolk")).toBe(4 * 8);
-    expect(count("lantern")).toBe(4 * 4 * 2 * 8);
+    expect(count("clawling")).toBe(4 * 4 * 3 * 14);
+    expect(count("shellfolk")).toBe(4 * 14);
+    expect(count("lantern")).toBe(4 * 4 * 2 * 14);
   });
 
   it("resolves to a drawable scene, on the grid, whose motions all exist", () => {
@@ -270,7 +271,8 @@ describe("every creature stays inside the circle an avatar is cropped to", () =>
     const outside: string[] = [];
     let creatures = 0;
     for (const choice of everyChoice()) {
-      if (choice.color !== "blue") continue;
+      // Blue stands for every colour drawn without an edge; black, for both drawn with one.
+      if (choice.color !== "blue" && choice.color !== "black") continue;
       creatures += 1;
       for (const state of AVATAR_STATES) {
         const reach = sceneReach(avatarScene(choice, state, avatarVariation("atlas")));
@@ -279,9 +281,78 @@ describe("every creature stays inside the circle an avatar is cropped to", () =>
           outside.push(`${encodeAvatarChoice(choice)} ${state}: ${reach.toFixed(2)}`);
       }
     }
-    expect(creatures).toBe(84);
+    expect(creatures).toBe(2 * 84);
     expect(outside).toEqual([]);
   }, 60_000);
+});
+
+describe("a creature drawn large with no round crop sits on the centre line", () => {
+  const fiddler: AvatarChoice = {
+    family: "clawling",
+    body: "dome",
+    eyes: "pair",
+    claws: "fiddler",
+    color: "blue",
+  };
+  const variation = avatarVariation("atlas");
+
+  it("without the option, the scene is as it was", () => {
+    const scene = avatarScene(fiddler, "working", variation);
+    expect(avatarScene(fiddler, "working", variation, {})).toEqual(scene);
+    expect(avatarScene(fiddler, "working", variation, { centred: false })).toEqual(scene);
+    expect(scene).toMatchObject({ fit: 0.808, shift: [-3.284, -2.467] });
+    expect("overhang" in scene).toBe(false);
+  });
+
+  it("drops only the sideways shift, and overhangs each side by it", () => {
+    for (const color of ["blue", "black"] as const)
+      for (const state of AVATAR_STATES) {
+        const scene = avatarScene({ ...fiddler, color }, state, variation);
+        const centred = avatarScene({ ...fiddler, color }, state, variation, { centred: true });
+        expect(centred).toEqual({
+          ...scene,
+          shift: [0, scene.shift[1]],
+          overhang: -scene.shift[0],
+        });
+      }
+    // Kept its size, the fiddler's big claw reaches past the square when it is blocked.
+    const blocked = avatarScene(fiddler, "blocked", variation, { centred: true });
+    expect(fittedBox(sceneOutline(blocked), blocked.fit, blocked.shift).right).toBeGreaterThan(40);
+  });
+
+  it("every part, in every state and pose its motions reach, stays inside the widened drawing", () => {
+    // Every creature, with and without an edge, bare and in every outfit, measured on its whole
+    // outline as the fit table is (`sceneOutline`): across, the drawing is the square widened by
+    // the overhang on both sides; up and down, it is the square.
+    const outside: string[] = [];
+    let creatures = 0;
+    for (const choice of everyChoice()) {
+      if (choice.color !== "blue" && choice.color !== "black") continue;
+      for (const head of [undefined, ...AVATAR_HEADWEAR])
+        for (const face of [undefined, ...AVATAR_FACEWEAR])
+          for (const neck of [undefined, ...AVATAR_NECKWEAR]) {
+            const each = {
+              ...choice,
+              ...(head && { head }),
+              ...(face && { face }),
+              ...(neck && { neck }),
+            } as AvatarChoice;
+            creatures += 1;
+            for (const state of AVATAR_STATES) {
+              const scene = avatarScene(each, state, variation, { centred: true });
+              const overhang = scene.overhang ?? NaN;
+              const box = fittedBox(sceneOutline(scene), scene.fit, scene.shift);
+              if (
+                !(box.left >= -overhang && box.right <= 40 + overhang) ||
+                !(box.top >= 0 && box.bottom <= 40)
+              )
+                outside.push(`${JSON.stringify(each)} ${state}: ${JSON.stringify(box)}`);
+            }
+          }
+    }
+    expect(creatures).toBe(2 * 84 * 6 * 3 * 2);
+    expect(outside).toEqual([]);
+  }, 480_000);
 });
 
 describe("each family acts out each state as the issue says", () => {

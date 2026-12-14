@@ -12,6 +12,8 @@
 import { MAX_CUT_PATHS } from "./bounds.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
+import type { FoundAccounts } from "./found-accounts.ts";
+import { modelFastOf, readFastMode, type FastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadStamp } from "./types.ts";
 
@@ -144,7 +146,11 @@ export type GatewayAccount = {
   label: string | null;
   /** The storage type: `oauth`, `token` or `api_key`. Not how it is billed. */
   type: string | null;
-  /** `ok`, `expiring`, `expired`, `missing` or `static`. */
+  /**
+   * `ok`, `expiring`, `expired`, `missing` or `static`; on the engine also `not-found`, its
+   * agent's program not on the computer, where `missing` is signed out, `unchecked`, no look at it
+   * finished, and `unknown`, its program there with nothing to say whether it is signed in.
+   */
   status: string | null;
   expiresAt: number | null;
   kind: AccountKind;
@@ -159,7 +165,47 @@ export type GatewayAccount = {
    * as inherited; null when it is in the shared store, which every bot sees.
    */
   keptBy: string | null;
+  /**
+   * Per-bot status for each bot whose own store keeps a saved copy of this id,
+   * present when more than one bot keeps its own copy or a bot's own saved copy
+   * reports a different status from the shared row.
+   */
+  keptStatuses?: Record<string, string | null>;
   logoutSupported: boolean;
+  /** The row's title, where the host names the account itself; else its provider and label. */
+  title?: string;
+  /** The row's grey line, with `title`; else its kind and who uses it. */
+  detail?: string;
+  /** On the engine: the plan's short name as its agent reports it ("max", "plus"), when it does. */
+  plan?: string;
+  /** On the engine, for one a person can rename: the longest name the engine takes. */
+  nameMax?: number;
+  /** On the engine, on the one subscription of its agent that new bots start on. */
+  startsHere?: true;
+  /** On the engine, on one whose folder has moved or changed until the person confirms it. */
+  homeChanged?: true;
+  /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
+  out?: { until: number | null };
+  /**
+   * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
+   * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
+   * agent's, and from an engine that doesn't say.
+   */
+  ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  /** With `ownSignIn` `not-signed-in`: its program couldn't be reached, so it isn't confirmed. */
+  ownSignedOutBecause?: "unreachable";
+  /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
+  subscription?: string;
+};
+
+/**
+ * On the engine, what became of a removed subscription's folder: removed (`deleted`), nothing at
+ * its path (`gone`), left whole (`kept`, or `given`, the person's own), not checked (`unchecked`),
+ * or not known yet (`unknown`). `home` is where it is on the engine's computer.
+ */
+export type FolderRemoval = {
+  outcome: "deleted" | "gone" | "kept" | "given" | "unchecked" | "unknown";
+  home?: string;
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */
@@ -180,8 +226,75 @@ export type SignInMethod = {
   /** The gateway's kind: `device-code`, `oauth` or `secret`. */
   kind: string;
   flow: SignInFlow;
-  /** Subscriptions first; a sign-in that saves a key billed per token second. */
-  group: "subscription" | "token";
+  /** What `SIGN_IN_BILLING` says of it: a plan, billed per token, or nothing known. */
+  billing: SignInBilling;
+};
+
+/** What the app knows of how a sign-in is paid for: a plan, per token, or (null) nothing. */
+export type SignInBilling = "plan" | "per-token" | null;
+
+/**
+ * The gateway's sign-ins whose billing the app knows, each by its exact id with the providers the
+ * gateway lists it under, and each only where OpenClaw's own text or the provider's own public
+ * page says so. `plan`: signing in this way never charges per token unless extra usage is on with
+ * the provider, turned on by the person or by the team or organisation that pays for their seat.
+ * `per-token`: the sign-in saves a key billed per token. `team`: a plan whose team or organisation
+ * seat starts with paid usage past its allowance on, which the app can't tell at sign-in: its
+ * sign-in screen says so. The plans' order here is the order their tiles are drawn in. A typed key
+ * is never here; any sign-in not here, one the app doesn't know included, is neither.
+ */
+export const SIGN_IN_BILLING: ReadonlyMap<
+  string,
+  { providers: readonly string[]; billing: "plan" | "per-token"; team?: true }
+> = new Map<string, { providers: readonly string[]; billing: "plan" | "per-token"; team?: true }>([
+  // "Sign in with Codex auth for ChatGPT/Codex subscription use" (OpenClaw, providers/openai.md).
+  ["openai/openai", { providers: ["openai"], billing: "plan" }],
+  ["openai/openai-device-code", { providers: ["openai"], billing: "plan" }],
+  ["openai/openai-token-sharing", { providers: ["openai"], billing: "plan" }],
+  // "on your Google AI Ultra plan at no extra cost" (providers/google.md, 2026.12.1 on).
+  ["google/google-ai-ultra", { providers: ["google"], billing: "plan" }],
+  // A monthly allowance; extra usage only on a budget the person sets (GitHub's Copilot billing
+  // for individuals). For an organisation or enterprise, paid usage past the allowance starts on
+  // and the organisation pays (GitHub's billing for organisations and enterprises). The app can't
+  // tell a team seat from a personal plan at sign-in, so both stay plans.
+  ["github-copilot/github-copilot", { providers: ["github-copilot"], billing: "plan", team: true }],
+  [
+    "github-copilot/github-copilot-enterprise",
+    { providers: ["github-copilot"], billing: "plan", team: true },
+  ],
+  // "Grok OAuth with an eligible SuperGrok or X Premium subscription" (providers/xai.md).
+  ["xai/xai-oauth", { providers: ["xai"], billing: "plan" }],
+  // "MiniMax Coding Plan via OAuth, no API key required" (providers/minimax.md).
+  ["minimax/minimax-global-oauth", { providers: ["minimax-portal"], billing: "plan" }],
+  ["minimax/minimax-cn-oauth", { providers: ["minimax-portal"], billing: "plan" }],
+  // "OpenCode Go is a separate paid subscription" (providers/opencode-go.md). A Teams plan starts
+  // with Extra Usage on (opencode.ai, Go's usage beyond limits); a team seat can't be told from a
+  // personal plan at sign-in, so it stays a plan.
+  ["opencode-go/opencode-go-console", { providers: ["opencode-go"], billing: "plan", team: true }],
+  // It "exchanges the code for an OpenRouter API key" (providers/openrouter.md), and OpenRouter
+  // bills a key's use per token (openrouter.ai/pricing).
+  ["openrouter/openrouter-oauth", { providers: ["openrouter"], billing: "per-token" }],
+]);
+
+/** What `SIGN_IN_BILLING` says of the gateway's sign-in `id` for `provider`, exactly. */
+export function signInBilling(provider: string, id: string): SignInBilling {
+  const known = SIGN_IN_BILLING.get(id);
+  return known?.providers.includes(provider) ? known.billing : null;
+}
+
+/**
+ * Whether `SIGN_IN_BILLING` says the gateway's sign-in `id` for `provider`, exactly, is a plan whose
+ * team or organisation may be billed past its allowance.
+ */
+export function signInTeamBilled(provider: string, id: string): boolean {
+  const known = SIGN_IN_BILLING.get(id);
+  return known?.team === true && known.providers.includes(provider);
+}
+
+/** A listed sign-in's place in `SIGN_IN_BILLING`: the order the plans' tiles are drawn in. */
+export const signInRank = (id: string): number => {
+  const at = [...SIGN_IN_BILLING.keys()].indexOf(id);
+  return at < 0 ? Infinity : at;
 };
 
 export type KeyProvider = {
@@ -201,6 +314,10 @@ export type CatalogModel = {
   available: boolean;
   levels: string[];
   defaultLevel: string | null;
+  /** `supportsFastMode`: false where fast mode is confirmed to do nothing; absent for unknown. */
+  supportsFast?: boolean;
+  /** On the engine, its agent's default: the name of the model the agent marks as its default. */
+  today?: string;
 };
 
 /**
@@ -413,9 +530,11 @@ export type BotBinding = {
   account: string | null;
   /**
    * `account`: its model names an account; `gateway`: its own model with no
-   * account ("Gateway chooses"); `default-model`: no model of its own.
+   * account ("Gateway chooses"); `default-model`: no model of its own;
+   * `waiting`: the saved file has no model for the bot and isn't applied yet,
+   * and no binding was read from the applied revision.
    */
-  mode: "account" | "gateway" | "default-model";
+  mode: "account" | "gateway" | "default-model" | "waiting";
   /** The fallback list on the gateway; null when the bot's model sets none. */
   fallbacks: string[] | null;
   /** Clawtrate set an account and the gateway's model no longer names it. */
@@ -424,6 +543,8 @@ export type BotBinding = {
   accountMissing: boolean;
   /** Its effort, `thinkingDefault`, when the bot sets one. */
   effort: string | null;
+  /** Its fast mode, `fastModeDefault`, when the bot sets one. */
+  fast?: FastMode | null;
   order: StoredOrder | null;
   evidence: LockEvidence;
   /** Clawtrate created the bot and the empty fallback list did not land. */
@@ -553,6 +674,8 @@ export type MissingStep =
 
 export type BotCreationState = {
   name: string;
+  /** The job its create sent, cleaned: what tells a starter's creation from another of its name. */
+  job?: string;
   /**
    * `partial`: the bot exists, and a later step did not land (`missing`); it is
    * finished by its id (`finishBot`), never by creating again.
@@ -574,6 +697,16 @@ export type BotCreationState = {
    * bot of that name was found: the next Create looks for it again first.
    */
   uncertain: boolean;
+  /**
+   * The gateway refused the bot because a bot of the same id is still being removed
+   * (`deletion-pending`, #1648): that id, which Finish removing names before Create again.
+   */
+  pendingRemoval?: string;
+  /**
+   * Made on the person's Claude plan (#1657): Finish, once it makes the bot whole, moves it onto
+   * the plan as the Create it finishes would have.
+   */
+  onPlan?: true;
 };
 
 /** The last write to a bot's settings or an account, for the line that says how it went. */
@@ -587,50 +720,6 @@ export type AccountWrite = {
 };
 
 /**
- * A press of Unlock or Clear on a bot's Account page (#660): `models.authOrderSet {provider,
- * agentId}` with no account ids, which clears the bot's stored order for the provider over the
- * connection. What it ended as is said only from the gateway's own read after it.
- */
-export type OrderClear = {
-  /** The press's own id, chosen by the screen that pressed it: what that screen shows as its own. */
-  id: string;
-  /** The gateway the press was confirmed for, by its identity: another gateway shows nothing of it. */
-  gatewayId: string | null;
-  botId: string;
-  provider: string;
-  /** `unlock`: the order of a bot bound to an account; `clear`: one kept for a bot the gateway chooses for. */
-  kind: "unlock" | "clear";
-  /** The one account the order named when the confirmation opened: the order the press acts on. */
-  account: string;
-  /**
-   * `sending`: under way. `cleared`: the read after it finds no stored order. `refused`: the
-   * gateway answered no. `unanswered`: no answer came, and the read after it doesn't show the
-   * order cleared. `kept`: the gateway answered yes, and its read still shows the order. `unread`:
-   * the gateway answered yes, and the read after it failed. `moved`: the order read before
-   * sending wasn't the one the confirmation showed, so nothing was sent. `unsent`: that read
-   * failed, or the connection changed first, so nothing was sent.
-   */
-  status: "sending" | "cleared" | "refused" | "unanswered" | "kept" | "unread" | "moved" | "unsent";
-  /** The gateway's words for a refusal, or why an answer or a read didn't come. */
-  error: string | null;
-  at: number;
-  /** Where the send stands among the engine's reads and sends: a read begun after it can settle an unsure ending. */
-  sentSeq: number | null;
-  /** The read that found no stored order: where it stands, and when it began (the time the line names). */
-  checkedSeq: number | null;
-  checkedAt: number | null;
-};
-
-/** How long a press waits for the gateway's answer before it reads the order to find out. */
-export const ORDER_CLEAR_WAIT_MS = 20_000;
-/**
- * How long Unlock or Clear order waits for a read of the bot sent after its own and still out (a
- * load, Check now, a page's read), before it decides on what that read answered (#1234). Reads
- * answer in a fraction of a second; a read still out then confirms nothing and nothing is sent.
- */
-export const UNLOCK_NEWER_READ_WAIT_MS = 2_000;
-
-/**
  * The models every bot uses unless it has its own (gateway-settings.md section 4.1), as one
  * `config.get` read them. `null` for a setting means it is absent from the config.
  */
@@ -641,6 +730,8 @@ export type ModelDefaults = {
   fallbacks: string[] | null;
   /** `agents.defaults.thinkingDefault`. */
   thinking: string | null;
+  /** `agents.defaults.fastModeDefault`: the gateway's own fast mode default. */
+  fast?: FastMode | null;
   /** `gateway.reload.mode` is "off": every change restarts OpenClaw (section 7). */
   reloadOff: boolean;
   /** The list did not fit in a gateway frame's worth of retained state. */
@@ -751,8 +842,6 @@ export type AccountsState = {
   signIn: SignInState | null;
   creation: BotCreationState | null;
   write: AccountWrite | null;
-  /** The last Unlock or Clear, for the line that says how it went. */
-  clear: OrderClear | null;
   /**
    * The bots whose own model (or the default they run on) their model list doesn't allow, so a
    * task they start is refused (#799): read with the config, as the version the gateway reports
@@ -761,6 +850,8 @@ export type AccountsState = {
   modelsRefused: RefusedBotModel[];
   /** The last model Clawtrate added to a bot's model list, for its line and Undo (#799). */
   allowed: ModelAllowed | null;
+  /** What the gateway's finder found on the connection it was asked on (`found-accounts.ts`). */
+  found?: FoundAccounts | null;
 };
 
 /** A bot whose own model its model list refuses for the tasks it starts (#799). */
@@ -831,7 +922,6 @@ export const initialAccountsState: AccountsState = {
   signIn: null,
   creation: null,
   write: null,
-  clear: null,
   modelsRefused: [],
   allowed: null,
 };
@@ -1046,23 +1136,49 @@ export function mergeAccounts(
   kinds: ReadonlyMap<string, KindRecord>,
   sharedStoreBot: string | null = null,
 ): GatewayAccount[] {
-  const seen = new Map<string, { profile: ViewProfile; shared: boolean; owners: Set<string> }>();
+  const seen = new Map<
+    string,
+    {
+      profile: ViewProfile;
+      shared: boolean;
+      sharedStatus: boolean;
+      owners: Map<string, string | null>;
+    }
+  >();
   for (const [botId, view] of views) {
     for (const profile of view.profiles) {
-      const entry = seen.get(profile.id) ?? { profile, shared: false, owners: new Set<string>() };
+      const isShared = profile.source !== "saved" || botId === sharedStoreBot;
+      const entry = seen.get(profile.id) ?? {
+        profile,
+        shared: false,
+        sharedStatus: isShared,
+        owners: new Map<string, string | null>(),
+      };
       // A label comes only with admin: take any view's.
       if (!entry.profile.label && profile.label)
         entry.profile = { ...entry.profile, label: profile.label };
-      if (profile.source === "saved") entry.owners.add(botId);
-      if (profile.source !== "saved" || botId === sharedStoreBot) entry.shared = true;
+      if (isShared && !entry.sharedStatus) {
+        entry.profile = { ...entry.profile, status: profile.status, expiresAt: profile.expiresAt };
+        entry.sharedStatus = true;
+      }
+      if (profile.source === "saved") entry.owners.set(botId, profile.status);
+      if (isShared) entry.shared = true;
       seen.set(profile.id, entry);
     }
   }
   const accounts: GatewayAccount[] = [];
   for (const { profile, shared, owners } of seen.values()) {
     if (accounts.length >= MAX_ACCOUNTS) break;
-    // Saved in several bots' own stores, and inherited by none: each keeps its own copy.
-    const keptBy = shared ? null : ([...owners].sort()[0] ?? null);
+    const ownerIds = [...owners.keys()].sort();
+    // Saved in several bots' own stores, and inherited by none: `keptBy` names the first owner
+    // for single-owner callers, and `keptStatuses` keeps every owner and its own status.
+    const keptBy = shared ? null : (ownerIds[0] ?? null);
+    const keepPerBot =
+      (!shared && ownerIds.length > 1) ||
+      (shared && ownerIds.some((id) => owners.get(id) !== profile.status));
+    const keptStatuses = keepPerBot
+      ? Object.fromEntries(ownerIds.map((id) => [id, owners.get(id) ?? null]))
+      : undefined;
     accounts.push({
       id: profile.id,
       provider: profile.provider,
@@ -1073,6 +1189,7 @@ export function mergeAccounts(
       kind: kindOf(kinds.get(profile.id)),
       made: madeOf(kinds.get(profile.id)),
       keptBy,
+      ...(keptStatuses ? { keptStatuses } : {}),
       logoutSupported: profile.logoutSupported,
     });
   }
@@ -1106,7 +1223,7 @@ export function setupTokenMethods(capabilities: RawRecord[], offersSetup: boolea
       hint: null,
       kind: "secret",
       flow: "token",
-      group: "subscription",
+      billing: null,
     },
   ];
 }
@@ -1133,8 +1250,8 @@ export function readMethods(capabilities: RawRecord[]): SignInMethod[] {
         hint: str(option.hint),
         kind,
         flow,
-        // OpenRouter's sign-in saves a key billed per token.
-        group: provider === "openrouter" ? "token" : "subscription",
+        // A typed key is never a plan's sign-in.
+        billing: kind === "secret" ? null : signInBilling(provider, id),
       });
     }
   }
@@ -1163,6 +1280,13 @@ export function readKeyProviders(view: BotView | undefined): KeyProvider[] {
 
 export function readCatalog(answer: unknown): CatalogModel[] {
   return modelRows(answer).slice(0, MAX_CATALOG_MODELS);
+}
+
+/** The levels advertised for this exact model, even when it falls beyond the picker's bound. */
+export function modelEfforts(answer: unknown, provider: string, id: string): string[] {
+  if (!Array.isArray(asRecord(answer)?.models)) throw new Error("The model list was unreadable.");
+  const model = modelRows(answer).find((row) => row.provider === provider && row.id === id);
+  return [...new Set(model?.levels)];
 }
 
 function availableModel(rows: CatalogModel[], provider: string, preferred: string | null) {
@@ -1478,6 +1602,7 @@ function modelRows(answer: unknown): CatalogModel[] {
         : {}),
       levels,
       defaultLevel: str(model.thinkingDefault),
+      ...modelFastOf(model),
     });
   }
   return out;
@@ -1513,6 +1638,9 @@ export function readModelDefaults(root: unknown): ModelDefaults {
     fallbacks: backupsUnread ? null : fallbacks,
     ...(backupsUnread ? { backupsUnread } : {}),
     thinking: str(defaults.thinkingDefault),
+    ...(readFastMode(defaults.fastModeDefault) === null
+      ? {}
+      : { fast: readFastMode(defaults.fastModeDefault) }),
     reloadOff: asRecord(asRecord(config.gateway)?.reload)?.mode === "off",
   };
 }
@@ -1751,23 +1879,17 @@ export function evaluateOrder(
   };
 }
 
-/**
- * Said when a read of the bot begun after the press's read before the send failed, and none has
- * succeeded since: nothing confirms the order the person confirmed, so nothing is sent.
- */
-export function unconfirmedOrder(kind: "unlock" | "clear"): string {
-  return `Clawtrate couldn't read the order again just now. Check now, then ${kind === "unlock" ? "Unlock" : "Clear order"} again.`;
-}
-
 /** Said when the gateway's answer for a bot doesn't list the provider of its account or order. */
 export function providerNotListed(provider: string): string {
   return `The gateway's answer didn't list ${provider}, so it says nothing of that provider's order.`;
 }
 
 /** The word a bot's account row carries, from what was read. */
-export type AccountWord = "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model";
+export type AccountWord =
+  "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model" | "waiting";
 
 export function accountWord(binding: BotBinding): AccountWord {
+  if (binding.mode === "waiting") return "waiting";
   if (binding.mode === "default-model") return "default-model";
   if (binding.mode === "gateway") return "gateway";
   if (binding.accountMissing) return "no-account";
@@ -1788,46 +1910,6 @@ export function accountWord(binding: BotBinding): AccountWord {
 export function retainedOrder(binding: BotBinding): string | null {
   if (binding.mode !== "gateway" || !binding.order?.stored) return null;
   return binding.order.ids.length === 1 ? binding.order.ids[0]! : null;
-}
-
-/**
- * What an Unlock or Clear is shown as now, from the gateway's reads of the bot, ordered by when
- * each began (`readSeq`, never the clock): as it ended, with the time of the read that settled it.
- * An unsure ending (`unanswered`, `unread`, `kept`) becomes `cleared` when a read begun after the
- * send, answered by the gateway the press was sent to, lists its provider and finds no stored order
- * for it, while no newer attempt has failed. A `cleared` one is shown no more (null) once a read
- * begun after its own finds a stored order there again: the line never says the order is gone
- * above a page that shows it.
- */
-export function clearShown(
-  clear: OrderClear,
-  binding: BotBinding,
-): { status: OrderClear["status"]; checkedAt: number | null } | null {
-  const seq = binding.evidence.readSeq;
-  const same = binding.provider === clear.provider;
-  const stored = same && binding.order?.stored === true;
-  if (clear.status === "cleared")
-    return stored && seq !== null && clear.checkedSeq !== null && seq > clear.checkedSeq
-      ? null
-      : { status: "cleared", checkedAt: clear.checkedAt };
-  const unsure =
-    clear.status === "unanswered" || clear.status === "unread" || clear.status === "kept";
-  const gateway =
-    clear.gatewayId !== null &&
-    binding.evidence.readGateway === clear.gatewayId &&
-    binding.evidence.providerRead;
-  if (
-    unsure &&
-    gateway &&
-    same &&
-    !stored &&
-    seq !== null &&
-    binding.evidence.attemptSeq === seq &&
-    clear.sentSeq !== null &&
-    seq > clear.sentSeq
-  )
-    return { status: "cleared", checkedAt: binding.evidence.checkedAt };
-  return { status: clear.status, checkedAt: null };
 }
 
 /** The gateway's command line for the lock, in its own form (rows 12 and 14). */

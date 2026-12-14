@@ -6,12 +6,19 @@
 // `bot-name` renamed as the person's own ask, `bot-name-own` renamed by the
 // bot after reading a file, `bot-name-file` a restored change from an earlier
 // build, `bot-name-no-write` a turn that leaves the name alone, `bot-name-undone` put back, and in
-// `bot-name-read-only` the connection lacks admin, so nothing was renamed.
+// `bot-name-read-only` the connection lacks admin, so nothing was renamed. Two runtimes' edits of
+// the file by its absolute path, whose line is what the engine's own judgement of the history
+// gives: `bot-name-changes` a patch sent as a list of changes, and `bot-name-code-mode` an edit
+// Code Mode's cell made from its code (OpenClaw 2026.12.2), kept as its own row.
 
 import {
   ADMIN_SCOPES,
   gatewayStamp,
+  judgeRename,
   mapHistory,
+  nameWritten,
+  NESTED_TOOL_ROW,
+  nestedCalls,
   RawTable,
   runTag,
   runsFromHistory,
@@ -20,6 +27,7 @@ import {
   type ClawtrateState,
   type EngineContext,
   type NameLine,
+  withNestedCalls,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
 
@@ -30,6 +38,9 @@ export const BOT_NAME_SCENES = [
   "bot-name-no-write",
   "bot-name-undone",
   "bot-name-read-only",
+  "bot-name-changes",
+  "bot-name-code-mode",
+  "bot-name-found",
 ] as const;
 export type BotNameScene = (typeof BOT_NAME_SCENES)[number];
 
@@ -38,6 +49,9 @@ export const isBotNameScene = (value: string): value is BotNameScene =>
 
 export const NAMED_BOT = "new-bot";
 export const NAMED_TASK = "agent:new-bot:main";
+/** The bot's folder, as the gateway's file list gives it. */
+const ROOT = "/srv/claw/workspaces/new-bot";
+const RENAMED_BY_RUNTIME = ["bot-name-changes", "bot-name-code-mode"];
 const SECOND = 1000;
 const FILE =
   "# IDENTITY.md - Who Am I?\n\n- **Name:** New bot\n\nYour name was chosen in Clawtrate when you were made. Keep it unless the person asks for another.\n\nWhen the person gives you a new name, write it on the `- Name:` line above. Clawtrate shows it as your name after your turn, when it can.\n";
@@ -47,7 +61,7 @@ const FILE =
  * and the edit (the bot's own, as `#take-name` runs), the edit alone (the person's ask), or
  * neither (a conversation that made no name change).
  */
-function rows(start: number, steps: "read-edit" | "edit" | "none") {
+function rows(start: number, steps: "read-edit" | "edit" | "none" | "changes" | "code-mode") {
   const run = "3c1f4b7e-9a2d-4e51-8f0b-6d2a7c9e1b40";
   const meta = (id: string, runId: string | null, seq: number) => ({
     id,
@@ -104,6 +118,101 @@ function rows(start: number, steps: "read-edit" | "edit" | "none") {
       __openclaw: meta("n-7", run, 7),
     },
   ];
+  // A patch as a list of changes, each with the file's absolute path and its diff.
+  const CHANGES = [
+    {
+      role: "assistant",
+      content: [
+        {
+          type: "toolCall",
+          id: "call_n_2",
+          name: "apply_patch",
+          arguments: {
+            changes: [
+              {
+                path: `${ROOT}/IDENTITY.md`,
+                kind: "update",
+                stat: { added: 1, removed: 1 },
+                diff: "@@ -3 +3 @@\n-- **Name:** New bot\n+- **Name:** Johnny\n",
+              },
+            ],
+          },
+        },
+      ],
+      timestamp: at(32),
+      model: "scripted/dev-1",
+      __openclaw: meta("n-6", run, 6),
+    },
+    {
+      role: "toolResult",
+      toolCallId: "call_n_2",
+      toolName: "apply_patch",
+      content: [{ type: "text", text: `Updated ${ROOT}/IDENTITY.md` }],
+      isError: false,
+      timestamp: at(32),
+      __openclaw: meta("n-7", run, 7),
+    },
+  ];
+  // A Code Mode cell, the edit its code made (its own row), then the cell's result.
+  const edit = {
+    path: `${ROOT}/IDENTITY.md`,
+    edits: [{ oldText: "- **Name:** New bot", newText: "- **Name:** Johnny" }],
+  };
+  const CELL = [
+    {
+      role: "assistant",
+      content: [
+        {
+          type: "toolCall",
+          id: "call_n_2",
+          name: "exec",
+          arguments: { title: "Change my name", code: "await tools.edit(edit);" },
+        },
+      ],
+      timestamp: at(32),
+      model: "scripted/dev-1",
+      __openclaw: meta("n-6", run, 6),
+    },
+    {
+      role: "custom",
+      customType: NESTED_TOOL_ROW,
+      display: true,
+      excludeFromContext: true,
+      runId: run,
+      content: [
+        {
+          type: "toolCall",
+          id: "call_n_2:edit",
+          runId: run,
+          name: "edit",
+          arguments: edit,
+          parentToolCallId: "call_n_2",
+          timestamp: at(32),
+        },
+        {
+          type: "toolResult",
+          role: "toolResult",
+          toolCallId: "call_n_2:edit",
+          toolName: "edit",
+          isError: false,
+          parentToolCallId: "call_n_2",
+          content: [{ type: "text", text: "Successfully replaced 1 block(s) in IDENTITY.md." }],
+          details: { changed: true, diff: "-3 - **Name:** New bot\n+3 - **Name:** Johnny" },
+        },
+      ],
+      timestamp: at(32),
+      __openclaw: meta("n-6a", run, 7),
+    },
+    {
+      role: "toolResult",
+      toolCallId: "call_n_2",
+      toolName: "exec",
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      timestamp: at(32),
+      __openclaw: meta("n-7", run, 8),
+    },
+  ];
   return [
     { role: "user", content: "can i name u", timestamp: at(0), __openclaw: meta("n-1", null, 1) },
     {
@@ -115,7 +224,13 @@ function rows(start: number, steps: "read-edit" | "edit" | "none") {
     },
     { role: "user", content: "Johnny", timestamp: at(30), __openclaw: meta("n-3", null, 3) },
     ...(steps === "read-edit" ? READ : []),
-    ...(steps === "none" ? [] : EDIT),
+    ...(steps === "changes"
+      ? CHANGES
+      : steps === "code-mode"
+        ? CELL
+        : steps === "none"
+          ? []
+          : EDIT),
     {
       role: "assistant",
       content: [{ type: "text", text: "Johnny it is." }],
@@ -134,27 +249,69 @@ export function botNameScene(
   const start = now - 5 * 60 * SECOND;
   const restored = name === "bot-name-file";
   const noWrite = name === "bot-name-no-write";
+  // The file names the bot Johnny after a run whose write of it isn't seen: offered, not renamed.
+  const offered = name === "bot-name-found";
+  const byRuntime = RENAMED_BY_RUNTIME.includes(name);
   const history = rows(
     start,
-    name === "bot-name" ? "edit" : restored || noWrite ? "none" : "read-edit",
+    name === "bot-name"
+      ? "edit"
+      : name === "bot-name-changes"
+        ? "changes"
+        : name === "bot-name-code-mode"
+          ? "code-mode"
+          : restored || noWrite || offered
+            ? "none"
+            : "read-edit",
   );
   const ctx: EngineContext = { sessionKey: NAMED_TASK, now, raw: new RawTable() };
+  const runs = runsFromHistory(history, null, ctx);
+  // The engine's judgement of the run, as a device that didn't send its message makes it.
+  const steps = withNestedCalls(
+    runs.at(-1)!.steps.map((step) => ({
+      toolName: step.toolName,
+      args: step.argsText?.text ?? null,
+      ok: step.status === "done",
+      id: step.toolCallId,
+    })),
+    nestedCalls(history),
+  );
+  const judged = judgeRename(
+    { sentHere: false, text: null, attachments: false, steered: false, steps, workspaceRoot: ROOT },
+    "Johnny",
+  );
   const admin = name !== "bot-name-read-only";
-  const renamed = name === "bot-name" || name === "bot-name-own" || restored;
+  const renamed =
+    name === "bot-name" ||
+    name === "bot-name-own" ||
+    restored ||
+    (byRuntime && nameWritten(steps, "Johnny", ROOT));
   const stamp = gatewayStamp(base.connection);
   // The legacy record predates this conversation and refers to a run outside its history.
-  const run = runTag(restored ? "earlier-file-rename" : "3c1f4b7e-9a2d-4e51-8f0b-6d2a7c9e1b40");
+  const run = runTag(
+    restored
+      ? "earlier-file-rename"
+      : offered
+        ? `found\n${NAMED_BOT}\nJohnny`
+        : "3c1f4b7e-9a2d-4e51-8f0b-6d2a7c9e1b40",
+  );
   const line: NameLine = {
     botId: NAMED_BOT,
     from: "New bot",
     to: "Johnny",
     stamp,
     run,
-    whose: name === "bot-name" ? "person" : name === "bot-name-file" ? "file" : "bot",
-    source: name === "bot-name-own" ? "file" : null,
-    status: admin ? (renamed ? "renamed" : "undone") : "not-done",
+    whose: byRuntime
+      ? judged.whose
+      : name === "bot-name"
+        ? "person"
+        : name === "bot-name-file" || offered
+          ? "file"
+          : "bot",
+    source: byRuntime ? judged.source : name === "bot-name-own" ? "file" : null,
+    status: offered ? "found" : admin ? (renamed ? "renamed" : "undone") : "not-done",
     reason: admin ? null : "no-admin",
-    after: renamed || !admin ? null : "New bot",
+    after: renamed || !admin || offered ? null : "New bot",
     error: null,
   };
   const at = restored ? start - 60 * SECOND : start + 33 * SECOND;
@@ -204,7 +361,8 @@ export function botNameScene(
         ...base.transcripts[OPEN_TASK]!,
         sessionKey: NAMED_TASK,
         items: mapHistory(history),
-        runs: runsFromHistory(history, null, ctx),
+        runs,
+        ...(byRuntime ? { workspaceRoot: ROOT } : {}),
         outbox: [],
         approvals: [],
         questions: [],
@@ -212,7 +370,7 @@ export function botNameScene(
     },
     botNames: noWrite ? [] : [line],
     botNameRecord:
-      admin && !noWrite
+      admin && !noWrite && !offered
         ? {
             stamp,
             changes: [

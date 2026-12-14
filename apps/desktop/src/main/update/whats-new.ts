@@ -1,6 +1,6 @@
 // What an update adds (F-554). The site serves the newest betas' lists beside the
 // Beta feed, in whats-new.json (packaging/site-feed.ts). The app reads that file
-// only inside a check the person starts, from the feed's own folder, with the
+// only inside a check, the person's or its own, from the feed's own folder, with the
 // feed's rules (whats-new-read.ts). Anything wrong with it means no list: it
 // never changes, fails or delays the check. This module has no Node API, so the
 // site assembly uses the same rules.

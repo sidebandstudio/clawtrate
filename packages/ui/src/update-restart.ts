@@ -4,6 +4,7 @@ import type {
   DesktopUpdateState,
   UpdateInspectionFailure,
 } from "@clawtrate/core";
+import { machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
 
 type Reason = Extract<DesktopUpdateState, { kind: "handoff-failed" }>["reason"];
@@ -148,7 +149,10 @@ export function attemptLine(
 
 /** Use the frame handoff recorded in each outbox, including tasks outside the current view. */
 export function restartWaitingMessages(
-  state: Pick<ClawtrateState, "transcripts" | "tasksByBot" | "bots">,
+  state: Pick<ClawtrateState, "transcripts" | "tasksByBot" | "bots"> &
+    Partial<Pick<ClawtrateState, "connection">>,
+  /** What lives only in this window: files added to a composer, passages from Ask about this. */
+  here: { files: number; passages: number } = { files: 0, passages: 0 },
 ) {
   let sent = 0;
   let unsent = 0;
@@ -171,12 +175,14 @@ export function restartWaitingMessages(
     }
   }
   const to = recipient ? " to " + recipient : "";
+  // On the engine, runs go on where its bots live.
+  const runsOn = state.connection?.engine ? machineName(state.connection) : "the gateway";
   const warnings: string[] = [];
   if (unsent)
     warnings.push(
       unsent === 1
-        ? `1 message${to} hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on the gateway keep going.`
-        : `${unsent} messages${to} haven't been sent yet. Restarting discards them: they aren't kept as drafts. Runs on the gateway keep going.`,
+        ? `1 message${to} hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on ${runsOn} keep going.`
+        : `${unsent} messages${to} haven't been sent yet. Restarting discards them: they aren't kept as drafts. Runs on ${runsOn} keep going.`,
     );
   if (sent)
     warnings.push(
@@ -184,5 +190,26 @@ export function restartWaitingMessages(
         ? `1 message${to} was sent to the gateway and isn't confirmed yet. Restarting stops following it. The gateway may still have it.`
         : `${sent} messages${to} were sent to the gateway and aren't confirmed yet. Restarting stops following them. The gateway may still have them.`,
     );
+  if (here.files)
+    warnings.push(
+      here.files === 1
+        ? "1 file added to a message hasn't been sent yet. Restarting discards it."
+        : `${here.files} files added to messages haven't been sent yet. Restarting discards them.`,
+    );
+  if (here.passages)
+    warnings.push(
+      here.passages === 1
+        ? "1 passage chosen with Ask about this hasn't been sent yet. Restarting discards it."
+        : `${here.passages} passages chosen with Ask about this haven't been sent yet. Restarting discards them.`,
+    );
   return warnings.join(" ");
+}
+
+/**
+ * The line that says the bots go on while Clawtrate restarts: they run on the gateway, not in
+ * the app. The one place that decides whether it shows, beside Restart and on the restarting
+ * screen; a bot that runs through the app itself would pause, and the line would leave.
+ */
+export function keepWorkingLine(): string | null {
+  return "Your bots keep working while Clawtrate updates.";
 }

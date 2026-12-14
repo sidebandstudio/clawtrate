@@ -1,0 +1,28 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on Claude Code or Codex, on a plan you already pay for.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Not on this Mac.
+      - button "Set up"
+  - heading "Bring your bots over" [level=3]
+  - paragraph: No bots found in OpenClaw on this Mac.
+  - paragraph: That folder wasn't checked because the connection changed. Choose it again.
+  - button "Choose folder"
+  - paragraph: You're set. Start makes your first bot.
+  - button "Start"
+- status

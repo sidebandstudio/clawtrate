@@ -6,6 +6,9 @@ public final class ClawtrateBarModule: Module {
     Name("ClawtrateBar")
     View(ClawtrateBarView.self) {
       Events("onItemPress")
+      Prop("focusItem") { (view: ClawtrateBarView, id: String?) in
+        view.focusItem = id
+      }
       Prop("items") { (view: ClawtrateBarView, items: [ClawtrateBarItem]) in
         view.items = items
       }
@@ -18,10 +21,18 @@ struct ClawtrateBarItem: Record {
   @Field var symbol: String = ""
   @Field var title: String = ""
   @Field var label: String?
+  @Field var value: String?
   @Field var hint: String?
   @Field var group: String = "trailing"
-  @Field var badge: Int?
+  @Field var quiet: Bool = false
   @Field var enabled: Bool = true
+  @Field var menu: ClawtrateMenuOffer?
+
+  func hasSameButton(as other: Self) -> Bool {
+    (id, symbol, title, label, value, hint)
+      == (other.id, other.symbol, other.title, other.label, other.value, other.hint)
+      && (group, quiet, enabled, menu != nil) == (other.group, other.quiet, other.enabled, other.menu != nil)
+  }
 }
 
 /// The active screen's items. Give them to the window's system container, so
@@ -29,8 +40,19 @@ struct ClawtrateBarItem: Record {
 final class ClawtrateBarView: ExpoView {
   let onItemPress = EventDispatcher()
 
+  var focusItem: String? {
+    didSet {
+      if focusItem != nil { updateBar() }
+    }
+  }
+
   var items: [ClawtrateBarItem] = [] {
-    didSet { updateBar() }
+    didSet {
+      // A menu reads its rows when it opens. Keep its anchor when only the offer changes.
+      if !items.elementsEqual(oldValue, by: { $0.hasSameButton(as: $1) }) {
+        updateBar()
+      }
+    }
   }
 
   #if canImport(UIKit, _version: 9127.0.85)
@@ -117,20 +139,36 @@ private final class VerticalNavigationController: UINavigationController {
     var pinned: [UIBarButtonItem] = []
     var trailing: [UIBarButtonItem] = []
     for item in view.items {
-      let action = UIAction(title: item.title, image: UIImage(systemName: item.symbol)) {
+      let image = item.quiet
+        ? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
+        : UIImage(systemName: item.symbol)
+      let button: UIBarButtonItem
+      let action = UIAction(title: item.title, image: image) {
         [weak self, weak view] _ in
         guard let view, self?.source === view else { return }
         view.onItemPress(["id": item.id])
       }
-      let button = UIBarButtonItem(primaryAction: action)
+      if item.menu != nil {
+        let menu = ClawtrateMenu.make(offer: { [weak self, weak view] in
+          guard let view, self?.source === view else { return nil }
+          view.window?.endEditing(true)
+          return view.items.first { $0.id == item.id }?.menu
+        }, choose: { [weak self, weak view] id, offer in
+          guard let view, self?.source === view else { return }
+          view.onItemPress(["id": item.id, "choice": ["id": id, "offer": offer]])
+        })
+        button = item.id == "back" ? UIBarButtonItem(primaryAction: action, menu: menu) : UIBarButtonItem(image: image, menu: menu)
+        button.preferredMenuElementOrder = .fixed
+      } else {
+        button = UIBarButtonItem(primaryAction: action)
+      }
       button.accessibilityIdentifier = item.id
       button.accessibilityLabel = item.label ?? item.title
+      button.accessibilityValue = item.value
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred
-      if let badge = item.badge {
-        button.badge = .count(badge)
-      }
+      button.hidesSharedBackground = item.quiet
       switch item.group {
       case "leading": leading.append(button)
       case "pinned": pinned.append(button)
@@ -142,6 +180,19 @@ private final class VerticalNavigationController: UINavigationController {
     navigationItem.pinnedTrailingGroup = pinned.isEmpty ? nil : UIBarButtonItemGroup(barButtonItems: pinned, representativeItem: nil)
     navigationItem.trailingItemGroups = trailing.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) }
     updateVisibility()
+    if let id = view.focusItem {
+      view.focusItem = nil
+      DispatchQueue.main.async { [weak self, weak view] in
+        guard let self, let view, self.source === view, !self.isNavigationBarHidden,
+          let item = self.topViewController?.navigationItem else { return }
+        let buttons = item.leadingItemGroups.flatMap(\.barButtonItems)
+          + (item.pinnedTrailingGroup?.barButtonItems ?? [])
+          + item.trailingItemGroups.flatMap(\.barButtonItems)
+        if let button = buttons.first(where: { $0.accessibilityIdentifier == id }) {
+          UIAccessibility.post(notification: .layoutChanged, argument: button)
+        }
+      }
+    }
   }
 
   func removeItems(from view: ClawtrateBarView) {

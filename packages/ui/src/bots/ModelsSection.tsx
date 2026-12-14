@@ -24,8 +24,8 @@ import { useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { AdminBar, GrantedBar, useGranted } from "./parts.tsx";
-import { accountName, providerName } from "./words.ts";
+import { GrantedBar, useGranted } from "./parts.tsx";
+import { accountName, accountParts, providerName } from "./words.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 
 /** A model reference as a person reads it: the model's name, and the account it runs on. */
@@ -40,6 +40,24 @@ export function modelWords(ref: string | null, accounts: AccountsState, backup =
     !backup && parsed.account ? accounts.accounts.find((a) => a.id === parsed.account) : null;
   if (account) return `${name}, on ${accountName(account, accounts)}`;
   return `${name}, ${providerName(parsed.provider)}`;
+}
+
+/**
+ * Accounts' "Default model" row, once the defaults are read: the model's name, with its account's
+ * label when that has one, else its provider. Never an account's id: an unlabeled account's id
+ * stays on the Default model page.
+ */
+export function defaultModelName(accounts: AccountsState): string | null {
+  if (!accounts.defaults) return null;
+  const ref = accounts.defaults.primary;
+  const parsed = resolveDefaultsModel(ref, accounts.models);
+  if (!parsed) return ref === null ? "None" : null;
+  const model = accounts.models.find(
+    (m) => m.provider === parsed.provider && m.id === parsed.model,
+  );
+  const account = parsed.account ? accounts.accounts.find((a) => a.id === parsed.account) : null;
+  const label = account ? accountParts(account, accounts).label : null;
+  return `${model?.name ?? parsed.model}, ${label ? `on ${label}` : providerName(parsed.provider)}`;
 }
 
 /** Why an indirect backup list can't be changed here, by where OpenClaw takes it from. */
@@ -284,7 +302,6 @@ export function useModelsSection({
               <button
                 type="button"
                 className="button"
-                data-variant="quiet"
                 data-size="sm"
                 disabled={!admin || busy}
                 onClick={() => void putBack()}
@@ -330,130 +347,132 @@ export function useModelsSection({
       ) : (
         <>
           <h4 className="b-group">For every bot</h4>
-          <div className="b-field">
-            <span>
-              <span id="models-default-label">Default model</span>
-              <InfoTip id="models-default-note" about="Default model" />
-            </span>
-            <select
-              className="input"
-              aria-labelledby="models-default-label"
-              aria-describedby="models-default-note"
-              value={defaults.primary ?? ""}
-              disabled={disabled}
-              onChange={(event) => void set({ primary: event.target.value })}
-            >
-              {defaults.primary === null && <option value="">None</option>}
-              {options(defaults.primary)}
-            </select>
+          {/* One card, three rows: each setting's name, and its control at the right (rule 12). */}
+          <div className="b-models-every">
+            <div className="b-models-row">
+              <span className="b-models-row-name">
+                <span id="models-default-label">Default model</span>
+                <InfoTip id="models-default-note" about="Default model" />
+              </span>
+              <select
+                className="input"
+                aria-labelledby="models-default-label"
+                aria-describedby="models-default-note"
+                value={defaults.primary ?? ""}
+                disabled={disabled}
+                onChange={(event) => void set({ primary: event.target.value })}
+              >
+                {defaults.primary === null && <option value="">None</option>}
+                {options(defaults.primary)}
+              </select>
+            </div>
             <InfoCard id="models-default-note">
               What a bot uses unless it has a model of its own.
             </InfoCard>
-          </div>
-          <div className="b-field">
-            <span>
-              <span id="b-models-backups">If it can't answer</span>
-              <InfoTip id="models-backups-note" about="If it can't answer" />
-            </span>
-            <InfoCard id="models-backups-note">
-              Bots that use the default model try these in order using their own accounts.
-            </InfoCard>
-            {longBackups && (
-              <span className="b-hint">
-                Lists with more than 16 backup models can't be edited here.
+            <div className="b-models-row">
+              <span className="b-models-row-name">
+                <span id="b-models-backups">If it can't answer</span>
+                <InfoTip id="models-backups-note" about="If it can't answer" />
               </span>
-            )}
-            {backupsFrom && (
-              <span className="b-hint">
-                {backupsFromWords(backupsFrom.kind)}
-                {backupsFrom.from !== null && (
-                  <InfoTip
-                    id="models-backups-from"
-                    about="where these backups come from"
-                    describes={false}
-                  />
-                )}
-              </span>
-            )}
-            {backupsFrom?.from != null && (
-              <InfoCard id="models-backups-from">
-                {backupsFrom.kind === "file" ? "Included file: " : "Variable: "}
-                {backupsFrom.from}
-              </InfoCard>
-            )}
-            <ul
-              className="b-models-backups"
-              aria-labelledby="b-models-backups"
-              aria-describedby="models-backups-note"
-            >
-              {fallbacks.map((ref, index) => (
-                <li key={`${index}:${ref}`}>
-                  <span>{modelWords(ref, accounts, true)}</span>
-                  {admin && !fixedBackups && ref.length <= MAX_OPAQUE_ID_CHARS && (
-                    <button
-                      type="button"
-                      className="button"
-                      data-variant="quiet"
-                      data-size="sm"
-                      disabled={disabled}
-                      aria-label={`Remove ${modelWords(ref, accounts, true)} from the backups`}
-                      onClick={() => void set({}, { operation: "remove", model: ref })}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {!fixedBackups && (
-              <select
-                className="input"
-                aria-label="Add a backup model"
-                value=""
-                disabled={disabled || fallbacks.length >= MAX_FALLBACKS}
-                onChange={(event) =>
-                  event.target.value &&
-                  void set({}, { operation: "add", model: event.target.value })
-                }
-              >
-                <option value="">
-                  {fallbacks.length === 0 ? "Add a backup model" : "Add another"}
-                </option>
-                {backupChoiceModels.map((model) => {
-                  const ref = `${model.provider}/${model.id}`;
-                  return (
-                    <option key={ref} value={ref}>
-                      {model.name ?? model.id} · {providerName(model.provider)}
-                    </option>
-                  );
-                })}
-              </select>
-            )}
-          </div>
-          {(levels.length > 0 || defaults.thinking !== null) && (
-            <label className="b-field">
-              <span>Thinking</span>
-              <select
-                className="input"
-                value={defaults.thinking ?? ""}
-                disabled={disabled}
-                onChange={(event) => void set({ thinking: event.target.value || null })}
-              >
-                <option value="">The model's own</option>
-                {defaults.thinking !== null && !levels.includes(defaults.thinking) && (
-                  <option value={defaults.thinking}>{defaults.thinking}</option>
-                )}
-                {levels.map((level) => (
-                  <option key={level} value={level}>
-                    {level}
+              {!fixedBackups && (
+                <select
+                  className="input"
+                  aria-label="Add a backup model"
+                  value=""
+                  disabled={disabled || fallbacks.length >= MAX_FALLBACKS}
+                  onChange={(event) =>
+                    event.target.value &&
+                    void set({}, { operation: "add", model: event.target.value })
+                  }
+                >
+                  <option value="">
+                    {fallbacks.length === 0 ? "Add a backup model" : "Add another"}
                   </option>
+                  {backupChoiceModels.map((model) => {
+                    const ref = `${model.provider}/${model.id}`;
+                    return (
+                      <option key={ref} value={ref}>
+                        {model.name ?? model.id} · {providerName(model.provider)}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+              <InfoCard id="models-backups-note">
+                Bots that use the default model try these in order using their own accounts.
+              </InfoCard>
+              {longBackups && (
+                <span className="b-hint">
+                  Lists with more than 16 backup models can't be edited here.
+                </span>
+              )}
+              {backupsFrom && (
+                <span className="b-hint">
+                  {backupsFromWords(backupsFrom.kind)}
+                  {backupsFrom.from !== null && (
+                    <InfoTip
+                      id="models-backups-from"
+                      about="where these backups come from"
+                      describes={false}
+                    />
+                  )}
+                </span>
+              )}
+              {backupsFrom?.from != null && (
+                <InfoCard id="models-backups-from">
+                  {backupsFrom.kind === "file" ? "Included file: " : "Variable: "}
+                  {backupsFrom.from}
+                </InfoCard>
+              )}
+              <ul
+                className="b-models-backups"
+                aria-labelledby="b-models-backups"
+                aria-describedby="models-backups-note"
+              >
+                {fallbacks.map((ref, index) => (
+                  <li key={`${index}:${ref}`}>
+                    <span>{modelWords(ref, accounts, true)}</span>
+                    {admin && !fixedBackups && ref.length <= MAX_OPAQUE_ID_CHARS && (
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        disabled={disabled}
+                        aria-label={`Remove ${modelWords(ref, accounts, true)} from the backups`}
+                        onClick={() => void set({}, { operation: "remove", model: ref })}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </li>
                 ))}
-              </select>
-            </label>
-          )}
+              </ul>
+            </div>
+            {(levels.length > 0 || defaults.thinking !== null) && (
+              <label className="b-models-row">
+                <span className="b-models-row-name">Thinking</span>
+                <select
+                  className="input"
+                  value={defaults.thinking ?? ""}
+                  disabled={disabled}
+                  onChange={(event) => void set({ thinking: event.target.value || null })}
+                >
+                  <option value="">The model's own</option>
+                  {defaults.thinking !== null && !levels.includes(defaults.thinking) && (
+                    <option value={defaults.thinking}>{defaults.thinking}</option>
+                  )}
+                  {levels.map((level) => (
+                    <option key={level} value={level}>
+                      {level}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
           {line}
           <h4 className="b-group">Each bot</h4>
-          <ul className="b-models-bots">
+          <ul className="facts b-models-bots">
             {bots
               .filter((bot) => !gatewayBotHidden(bot, bots, showGatewayBot))
               .map((bot) => {
@@ -462,12 +481,16 @@ export function useModelsSection({
                 return (
                   <li key={bot.id}>
                     <span className="b-models-bot">{bot.name}</span>
-                    <span className="b-hint">
-                      {binding?.mode === "default-model" && !own
-                        ? `The default: ${modelWords(defaults.primary, accounts)}`
-                        : own
-                          ? modelWords(own, accounts)
-                          : "Model unavailable"}
+                    <span className="b-open-value">
+                      <span>
+                        {binding?.mode === "waiting"
+                          ? "Waiting for the gateway to apply a change"
+                          : binding?.mode === "default-model" && !own
+                            ? `The default: ${modelWords(defaults.primary, accounts)}`
+                            : own
+                              ? modelWords(own, accounts)
+                              : "Model unavailable"}
+                      </span>
                     </span>
                   </li>
                 );
@@ -478,10 +501,6 @@ export function useModelsSection({
     </div>
   );
 
-  const foot = granted ? (
-    <GrantedBar />
-  ) : admin ? null : (
-    <AdminBar connection={connection} info={info} need="Changing the models needs admin access." />
-  );
+  const foot = granted ? <GrantedBar /> : null;
   return { title: "Models", back: toNav, body, foot };
 }

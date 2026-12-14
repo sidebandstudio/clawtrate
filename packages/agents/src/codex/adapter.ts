@@ -1,0 +1,197 @@
+// Codex, driven through its own long-running program, `codex app-server`.
+
+import type {
+  AgentAdapter,
+  AgentCapabilities,
+  AgentLook,
+  AgentSession,
+  DeviceSignInStart,
+  LookInput,
+  NameTaskInput,
+  OpenSessionInput,
+  ProgramLaunch,
+} from "../adapter.ts";
+import { COULD_NOT_LOOK } from "../adapter.ts";
+import type { Clock } from "../clock.ts";
+import { ProgramNotFoundError } from "../find.ts";
+import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import {
+  codexLaunch,
+  codexNameCall,
+  codexToolServerList,
+  CODEX_PLANS,
+  CODEX_SIGN_IN,
+  CODEX_TOOL_SERVER_LIST_MS,
+  codexProgramLaunch,
+  enabledToolServers,
+  findCodex,
+  refuseNul,
+  type CodexLaunch,
+} from "./launch.ts";
+import { readCodexAccount, startCodexDeviceSignIn } from "./account.ts";
+import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
+import { Secrets } from "./scrub.ts";
+import { CodexSession } from "./session.ts";
+import { spawnCodex, type CodexProcess } from "./transport.ts";
+
+export interface CodexAdapterOptions {
+  /** This app's version, as Codex is told it. */
+  readonly version: string;
+  /** Codex's program, when not the `codex` on the person's PATH. */
+  readonly codexPath?: string;
+  /** Starts the program, a look's `codex app-server` too; tests give a recording's transport instead. */
+  readonly start?: (launch: CodexLaunch) => CodexProcess;
+  /** Times each request's deadline; tests give their own. */
+  readonly clock?: Clock;
+  /** Starts the program a task's name is asked of; tests give a stand-in. */
+  readonly startProgram?: StartProgram;
+}
+
+const CAPABILITIES: AgentCapabilities = {
+  canSteer: true,
+  canResumeAfterRestart: true,
+  permissionModes: CODEX_PERMISSION_MODES,
+  hasSpeedOption: true,
+};
+
+export class CodexAdapter implements AgentAdapter {
+  readonly kind = "codex";
+  readonly #options: CodexAdapterOptions;
+
+  constructor(options: CodexAdapterOptions) {
+    this.#options = options;
+  }
+
+  capabilities(): AgentCapabilities {
+    return CAPABILITIES;
+  }
+
+  /**
+   * One process a session. Resolves once the conversation is started or resumed. Fails with
+   * `ProgramNotFoundError` when there is no `codex` to start.
+   */
+  async openSession(input: OpenSessionInput): Promise<AgentSession> {
+    permissionPolicy(input.permissionMode);
+    const launch = codexLaunch(input, this.#options.codexPath);
+    refuseNul(launch);
+    // A recording's transport stands in for the program, which is then not looked for.
+    if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
+      throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
+    const start = this.#options.start ?? spawnCodex;
+    let process: CodexProcess;
+    try {
+      process = start(launch);
+    } catch (error) {
+      // A spawn error can quote the environment; it reaches the caller only with secrets hidden.
+      const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+      const message = error instanceof Error ? error.message : String(error);
+      // eslint-disable-next-line preserve-caught-error -- a cause would carry the text unhidden.
+      throw new Error(`Codex could not be started: ${secrets.text(message)}`);
+    }
+    const session = new CodexSession(process, input, this.#options.clock);
+    await session.open(this.#options.version);
+    return session;
+  }
+
+  /**
+   * The account and the models of the `codex` a session would start, read over one short-lived
+   * `codex app-server`. The models ride on the program the look starts anyway, so they are read
+   * at every look and `readModels` is not asked.
+   */
+  async look(input: LookInput): Promise<AgentLook> {
+    const codex = await findCodex(input.env, this.#options.codexPath);
+    if (codex === undefined) return { found: false };
+    if (input.signal.aborted) return COULD_NOT_LOOK;
+    const start = this.#options.start ?? spawnCodex;
+    let process: CodexProcess;
+    try {
+      process = start(codexProgramLaunch(codex, ["app-server"], input));
+    } catch {
+      return COULD_NOT_LOOK;
+    }
+    const stopped = new Promise<null>((resolve) =>
+      input.signal.addEventListener("abort", () => resolve(null), { once: true }),
+    );
+    try {
+      const account = await Promise.race([
+        readCodexAccount(process.transport, this.#options.version, this.#options.clock).catch(
+          () => null,
+        ),
+        stopped,
+      ]);
+      // It did not start, ended, answered what it does not document, or was stopped.
+      if (account === null) return COULD_NOT_LOOK;
+      const given: unknown =
+        account.account?.type === "chatgpt" ? account.account.planType : undefined;
+      // A name from the protocol's own list, or none: never an object, never other text.
+      const plan = typeof given === "string" && CODEX_PLANS.includes(given) ? given : undefined;
+      return {
+        found: true,
+        signedIn: account.signedIn,
+        ...(plan === undefined ? {} : { plan }),
+        ...(account.models === null ? {} : { models: account.models }),
+      };
+    } finally {
+      process.stop();
+    }
+  }
+
+  /** `codex login` of the `codex` a session would start. */
+  async signInLaunch(input: LookInput): Promise<ProgramLaunch | undefined> {
+    const codex = await findCodex(input.env, this.#options.codexPath);
+    return codex === undefined ? undefined : codexProgramLaunch(codex, CODEX_SIGN_IN, input);
+  }
+
+  /**
+   * The device way, over its own `codex app-server` of the `codex` a session would start: the
+   * short code and the page to hand over; the program runs until the login ends or is stopped.
+   */
+  async deviceSignIn(input: LookInput): Promise<DeviceSignInStart> {
+    const codex = await findCodex(input.env, this.#options.codexPath);
+    if (codex === undefined) return { failed: "not-found" };
+    if (input.signal.aborted) return { failed: "could-not-start" };
+    const start = this.#options.start ?? spawnCodex;
+    let process: CodexProcess;
+    try {
+      process = start(codexProgramLaunch(codex, ["app-server"], input));
+    } catch {
+      return { failed: "could-not-start" };
+    }
+    return startCodexDeviceSignIn(
+      process,
+      this.#options.version,
+      this.#options.clock,
+      input.signal,
+    );
+  }
+
+  /**
+   * Its last message on stdout is the name. The person's tool servers are listed first, so the
+   * call can turn each off; when they cannot be listed, it runs without that list.
+   */
+  async nameTask(input: NameTaskInput): Promise<string> {
+    const program = "Codex";
+    const start = this.#options.startProgram ?? spawnProgram;
+    const { codexPath } = this.#options;
+    return withDeadline(program, input, async (signal) => {
+      const toolServers = await withDeadline(
+        program,
+        { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
+        async (listing) => {
+          const call = codexToolServerList(input, codexPath);
+          refuseNul(call);
+          const listed = await runProgram(start, call, program, listing);
+          return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
+        },
+      ).catch(() => []);
+      const call = codexNameCall(input, toolServers, codexPath);
+      refuseNul(call);
+      return nameOf(
+        await runProgram(start, call, program, signal),
+        program,
+        (out) => out,
+        input.maxChars,
+      );
+    });
+  }
+}

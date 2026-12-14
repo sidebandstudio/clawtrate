@@ -2,6 +2,7 @@
 // rows, and Raw (conversation.md section 9), one component for every card.
 
 import {
+  Children,
   createContext,
   useCallback,
   useContext,
@@ -13,7 +14,8 @@ import {
   type ReactNode,
   type SVGProps,
 } from "react";
-import { copyText, selectContents } from "../clipboard.ts";
+import { selectContents } from "../clipboard.ts";
+import { COPIED_MS, CopyFace, useCopied } from "../copied.tsx";
 import { useShowCommands } from "../preferences.ts";
 import type { Row } from "./model.ts";
 import type { RawContent } from "./raw.ts";
@@ -24,8 +26,10 @@ import {
   formatJson,
   moreWords,
   RAW_WORDS,
+  rawPlace,
   truncatedWords,
 } from "./raw-format.ts";
+import { useEngineMachine } from "../bridge.tsx";
 
 export type { RawContent };
 export { timeOf, tookOf } from "./raw-format.ts";
@@ -168,19 +172,22 @@ export function CopyButton({
   note?: string;
 }) {
   const announce = useAnnounce();
-  const [result, setResult] = useState<"copied" | "failed" | null>(null);
+  // A refused copy shows its warning as long as a copy shows its check.
+  const [failed, setFailed] = useState(0);
+  const { copied, copy } = useCopied();
+  const [failedEnded, setFailedEnded] = useState(0);
   useEffect(() => {
-    if (!result) return;
-    const timer = setTimeout(() => setResult(null), 1400);
+    if (failed === 0) return;
+    const timer = setTimeout(() => setFailedEnded(failed), COPIED_MS);
     return () => clearTimeout(timer);
-  }, [result]);
+  }, [failed]);
+  const refused = failed !== failedEnded && !copied;
   const onClick = async () => {
-    const outcome = await copyText(text);
+    const outcome = await copy(text);
     if (outcome === "copied") {
-      setResult("copied");
       announce(copiedWords(what, note));
     } else {
-      setResult("failed");
+      setFailed((count) => count + 1);
       const target = selectTarget?.() ?? null;
       if (target) selectContents(target);
       announce(target ? RAW_WORDS.notCopiedSelected : RAW_WORDS.notCopied);
@@ -192,10 +199,16 @@ export function CopyButton({
       className="copy"
       aria-label={`Copy ${what}`}
       title={`Copy ${what}`}
-      data-copied={result === "copied" ? "true" : result === "failed" ? "failed" : undefined}
+      data-copied={copied ? "true" : refused ? "failed" : undefined}
       onClick={() => void onClick()}
     >
-      {result === "copied" ? <CheckIcon /> : result === "failed" ? <WarningIcon /> : <CopyIcon />}
+      {refused ? (
+        <WarningIcon />
+      ) : (
+        <CopyFace copied={copied}>
+          <CopyIcon />
+        </CopyFace>
+      )}
     </button>
   );
 }
@@ -256,11 +269,12 @@ export function CodeBlock({
         <p className="code-more">
           <button
             type="button"
-            className="link-button"
+            className="unfold"
             aria-expanded={all}
             onClick={() => setAll((open) => !open)}
           >
             {moreWords(all, lines)}
+            <ChevronIcon className="unfold-chevron" />
           </button>
         </p>
       )}
@@ -288,10 +302,11 @@ export function Fields({ rows }: { rows: Row[] }) {
 
 /** What the gateway sent, as it sent it. Nothing is invented to fill a part. */
 export function RawView({ raw }: { raw: RawContent }) {
+  const place = rawPlace(useEngineMachine());
   if (raw.state === "loading") {
     return (
       <p className="raw-state" aria-busy="true">
-        {RAW_WORDS.loading}
+        {place.loading}
       </p>
     );
   }
@@ -299,7 +314,7 @@ export function RawView({ raw }: { raw: RawContent }) {
   if (raw.state === "failed") {
     return (
       <p className="raw-state" data-tone="danger">
-        {RAW_WORDS.failed}{" "}
+        {place.failed}{" "}
         <button type="button" className="link-button" onClick={raw.retry}>
           {RAW_WORDS.tryAgain}
         </button>
@@ -449,7 +464,11 @@ export function CardFoot({
   raw: RawContent;
 }) {
   const [commandsShown] = useShowCommands();
-  if (!commandsShown) return children ? <div className="card-actions">{children}</div> : null;
+  const place = rawPlace(useEngineMachine());
+  if (!commandsShown)
+    return Children.toArray(children).length > 0 ? (
+      <div className="card-actions">{children}</div>
+    ) : null;
   return (
     <>
       <div className="card-actions">
@@ -457,13 +476,13 @@ export function CardFoot({
         <span className="spacer" />
         <button
           type="button"
-          className="link-button"
-          data-tone="muted"
+          className="unfold"
           aria-expanded={disclosure.open}
           aria-controls={disclosure.id}
           onClick={disclosure.toggle}
         >
           {RAW_WORDS.raw}
+          <ChevronIcon className="unfold-chevron" />
         </button>
       </div>
       {disclosure.open && (
@@ -471,7 +490,7 @@ export function CardFoot({
           className="raw-panel"
           id={disclosure.id}
           role="region"
-          aria-label={RAW_WORDS.region}
+          aria-label={place.region}
           onKeyDown={disclosure.onPanelKey}
         >
           <RawView raw={raw} />

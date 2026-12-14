@@ -1,9 +1,0 @@
-- status
-- main:
-  - button "Back"
-  - heading "On this computer" [level=2]
-  - heading "OpenClaw settings found" [level=3]
-  - paragraph: Clawtrate couldn't match what is listening at port 18789 to this account's OpenClaw profile.
-  - button "Use Advanced"
-  - button "Look again"
-  - paragraph: On this computer

@@ -90,9 +90,10 @@
         - img "Sequence diagram between Build server, Registry and Home server"
       - group:
         - text: Source
-        - code: "sequenceDiagram autonumber participant CI as Build server participant R as Registry participant H as Home server CI->>R: Push the image R-->>CI: Stored CI->>+H: Deploy the new image Note right of H: Old one kept<br/>for a rollback opt Health check fails H->>H: Roll back end H-->>-CI: Running"
-        - button "Copy the code"
-        - status
+        - group "Mermaid":
+          - button "Copy the code"
+          - code: "sequenceDiagram autonumber participant CI as Build server participant R as Registry participant H as Home server CI->>R: Push the image R-->>CI: Stored CI->>+H: Deploy the new image Note right of H: Old one kept<br/>for a rollback opt Health check fails H->>H: Roll back end H-->>-CI: Running"
+          - status
       - 'button "Open larger: Sequence diagram between Build server, Registry and Home server"': Open larger
     - paragraph: "Where the disk goes:"
     - figure:
@@ -166,13 +167,15 @@
       - group: Source
     - paragraph: "The services it touches:"
     - paragraph: This kind of diagram isn't drawn here, so its source is shown.
-    - code: classDiagram Registry <|-- HomeServer
-    - button "Copy the code"
-    - status
+    - group "Mermaid":
+      - button "Copy the code"
+      - code: classDiagram Registry <|-- HomeServer
+      - status
     - paragraph: "A draft that was never finished:"
     - paragraph: This diagram couldn't be read at line 3, so its source is shown.
-    - code: "sequenceDiagram CI->>R: Push CI=>H: Deploy"
-    - button "Copy the code"
-    - status
+    - group "Mermaid":
+      - button "Copy the code"
+      - code: "sequenceDiagram CI->>R: Push CI=>H: Deploy"
+      - status
   - status
 - status

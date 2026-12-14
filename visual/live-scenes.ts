@@ -121,6 +121,13 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("live-turn")).toBeVisible(),
   },
   {
+    scene: "run-quiet",
+    rows: "F-642",
+    // Opened while its run goes on: counted from the newest time its history read gives (F-642).
+    ready: (page) =>
+      expect(page.getByTestId("status-nothing-new")).toHaveText("· nothing new for 3 min"),
+  },
+  {
     scene: "run-waiting",
     rows: "F-292",
     ready: (page) => expect(page.getByTestId("needs-you")).toBeVisible(),
@@ -166,7 +173,7 @@ export const LIVE_VIEWS: Array<{
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("turn-error")).toContainText(
-        "Try again, or choose another model for this bot.",
+        "The gateway's reason is under Details.",
       ),
   },
   {
@@ -203,6 +210,11 @@ export const LIVE_VIEWS: Array<{
     scene: "not-run-computer-use-off",
     rows: "F-480",
     ready: (page) => expect(page.getByRole("button", { name: "Put back" })).toBeVisible(),
+  },
+  {
+    scene: "not-run-computer-use-off-request",
+    rows: "F-480",
+    ready: (page) => expect(page.getByRole("button", { name: "Copy request ID" })).toBeVisible(),
   },
   {
     scene: "not-run-computer-use-unreceipted",

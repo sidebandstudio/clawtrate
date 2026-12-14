@@ -10,9 +10,9 @@ import {
   MAX_HISTORY_READ_CHARS,
   WHOLE_READ_CONNECTION_CHANGED,
   WHOLE_READ_NOT_YET,
-  WHOLE_READ_TASK_CHANGED,
 } from "../src/client.ts";
-import { GATEWAY_CUT_NOTE } from "../src/mapping.ts";
+import { WHOLE_READ_TASK_CHANGED } from "../src/whole-reads.ts";
+import { GATEWAY_CUT_NOTE } from "../src/cut-note.ts";
 import { jsonTextLength } from "../src/bounds.ts";
 import {
   MAX_BLOCK_CHARS,

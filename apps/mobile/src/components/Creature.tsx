@@ -15,7 +15,7 @@ import {
   type AvatarVariation,
 } from "@clawtrate/core";
 import { memo, useEffect, useId, useMemo, useState, type ReactNode, type Ref } from "react";
-import { Easing } from "react-native";
+import { Easing, View } from "react-native";
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect } from "react-native-svg";
 import {
   avatarElement,
@@ -25,9 +25,15 @@ import {
   type AvatarFrame,
   type AvatarSvgOptions,
 } from "../presentation/avatar.ts";
-import { useReduceMotion } from "./motion.ts";
+import { useInFront, useReduceMotion } from "./motion.ts";
+import { AvatarBlink, AvatarMotion } from "./AvatarMotion.tsx";
+import { avatarLayers } from "../presentation/avatar-motion.ts";
 
-type ShapeProps = { shape: AvatarShape; options: AvatarSvgOptions };
+type ShapeProps = {
+  shape: AvatarShape;
+  options: AvatarSvgOptions;
+  closedEyes?: boolean | undefined;
+};
 
 function SvgElement({
   element,
@@ -89,13 +95,18 @@ function MotionElement({
   return <SvgElement element={avatarElement(shape, options, frame)}>{children}</SvgElement>;
 }
 
-const ShapeElement = memo(function ShapeElement({ shape, options }: ShapeProps) {
-  const element = avatarElement(shape, options);
+const ShapeElement = memo(function ShapeElement({ shape, options, closedEyes }: ShapeProps) {
+  const lid = closedEyes && (shape.motion === "blink" || shape.motion === "blink-large");
+  const element = avatarElement(
+    shape,
+    options,
+    lid ? AVATAR_MOTIONS[shape.motion!].frames[2] : undefined,
+  );
   if (!element) return null;
   const children =
     shape.kind === "group"
       ? shape.children.map((child, index) => (
-          <ShapeElement key={index} shape={child} options={options} />
+          <ShapeElement key={index} shape={child} options={options} closedEyes={closedEyes} />
         ))
       : undefined;
   if (options.moving && shape.motion) {
@@ -120,6 +131,8 @@ export function Creature({
   size,
   state = "idle",
   animate = true,
+  native = false,
+  centred = false,
   svgRef,
 }: {
   choice: AvatarChoice;
@@ -127,25 +140,37 @@ export function Creature({
   size: number;
   state?: string;
   animate?: boolean;
+  native?: boolean;
+  /** Drawn large with no round crop: the body on the centre line (`AvatarSceneOptions`). */
+  centred?: boolean;
   svgRef?: Ref<Svg>;
 }) {
   const clipId = `av${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
-  const reduce = useReduceMotion(animate);
+  const front = useInFront(animate);
+  const reduce = useReduceMotion(front);
   const scene = useMemo(
-    () => avatarScene(choice, avatarPose(state), variation),
-    [choice, state, variation],
+    () => avatarScene(choice, avatarPose(state), variation, { centred }),
+    [choice, state, variation, centred],
   );
-  const moving = animate && !reduce;
+  const moving = front && !reduce && !native;
   const options = useMemo(
     () => ({ size, clipId, muted: scene.muted, moving }),
     [size, clipId, scene.muted, moving],
   );
 
-  return (
-    <Svg ref={svgRef} width={size} height={size} viewBox="0 0 40 40">
+  const unit = size / 40;
+  // A centred creature's drawing is wider by its overhang on both sides; its box and centre stay.
+  const over = scene.overhang ?? 0;
+  const svg = (id: string, closedEyes = false) => (
+    <Svg
+      ref={closedEyes ? undefined : svgRef}
+      width={size + 2 * over * unit}
+      height={size}
+      viewBox={`${-over} 0 ${40 + 2 * over} 40`}
+    >
       <Defs>
         {Object.entries(AVATAR_EYE_CLIP).map(([name, r]) => (
-          <ClipPath key={name} id={`${clipId}-${name}`}>
+          <ClipPath key={name} id={`${id}-${name}`}>
             <Circle r={r} />
           </ClipPath>
         ))}
@@ -157,9 +182,43 @@ export function Creature({
         <ShapeElement
           key={`${encodeAvatarChoice(choice)}/${scene.state}`}
           shape={scene.root}
-          options={options}
+          options={closedEyes ? { ...options, clipId: id } : options}
+          closedEyes={closedEyes}
         />
       </G>
     </Svg>
+  );
+  // The wider drawing is centred in a box of the creature's size, so the Svg takes no style.
+  const boxed = (drawing: ReactNode) =>
+    over > 0 ? (
+      <View style={{ width: size, height: size, alignItems: "center" }}>{drawing}</View>
+    ) : (
+      drawing
+    );
+  const { body, lid } = avatarLayers(scene, native && front, reduce);
+  const picture = boxed(svg(clipId));
+  const blink = lid?.motion;
+  const layered =
+    blink === "blink" || blink === "blink-large" ? (
+      <View style={{ width: size, height: size }}>
+        {picture}
+        <AvatarBlink name={blink} delay={lid?.delay ?? 0}>
+          {boxed(svg(`${clipId}lid`, true))}
+        </AvatarBlink>
+      </View>
+    ) : (
+      picture
+    );
+  if (!body) return layered;
+  const [x, y] = scene.root.origin ?? [20, 20];
+  const origin: [number, number, number] = [
+    (20 + (x - 20) * scene.fit + scene.shift[0]) * unit,
+    (20 + (y - 20) * scene.fit + scene.shift[1]) * unit,
+    0,
+  ];
+  return (
+    <AvatarMotion name={body} unit={unit * scene.fit} origin={origin} repeat>
+      {layered}
+    </AvatarMotion>
   );
 }

@@ -4,7 +4,7 @@
 // together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
-import type { QuestionCard as Question, QuestionItem } from "@clawtrate/core";
+import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
@@ -41,6 +41,7 @@ import { failureWords, pressQuestion, type QuestionPress, type Refusal } from ".
 import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
 import { shownStamp } from "../stamp.ts";
+import { engineMachine } from "../format.ts";
 
 /**
  * Raw for a question: the record as the gateway sent it, which the engine keeps
@@ -48,13 +49,14 @@ import { shownStamp } from "../stamp.ts";
  * keeps the answers of a settled question but not the event that settled it,
  * so Raw says so and invents no event.
  */
-function questionRaw(card: Question): RawContent {
+function questionRaw(card: Question, on?: string): RawContent {
   const notes: string[] = [];
   if (card.raw === null) notes.push("The question was too long for this app to keep as received.");
   const settling = settlingRaw(
     card.status !== "pending",
     card.settledBy,
     card.sent ? [card.sent] : [],
+    on,
   );
   notes.push(...settling.notes);
   return {
@@ -64,7 +66,9 @@ function questionRaw(card: Question): RawContent {
         ? []
         : [
             [
-              "The question record, as the gateway sent it (question.requested or question.list)",
+              on === undefined
+                ? "The question record, as the gateway sent it (question.requested or question.list)"
+                : `The question record, as ${on} sent it`,
               card.raw,
             ] as [string, unknown],
           ]),
@@ -75,6 +79,20 @@ function questionRaw(card: Question): RawContent {
       ...(card.runId ? [{ label: "Run", value: card.runId }] : []),
     ],
     ...(notes.length ? { notes } : {}),
+  };
+}
+
+/**
+ * What the X sends: a question that needs an answer is skipped in words, by the gateway record's
+ * own ids (core's `dismissQuestion` with `skip`), so the bot is told what a skip means; any other
+ * is dismissed as before.
+ */
+export function dismissPress(card: Pick<Question, "id" | "questions">, key: string): QuestionPress {
+  return {
+    type: "dismissQuestion",
+    key,
+    questionId: card.id,
+    ...(questionKind(card.questions[0]?.id) === "needs" ? { skip: true as const } : {}),
   };
 }
 
@@ -141,7 +159,7 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
             )}
           </div>
         ))}
-        <CardFoot disclosure={raw} raw={questionRaw(card)} />
+        <CardFoot disclosure={raw} raw={questionRaw(card, engineMachine(env.connection))} />
       </section>
     );
   }
@@ -169,7 +187,7 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
           );
         })}
         <p className="request-foot">{QUESTION_WORDS.nothingSent}</p>
-        <CardFoot disclosure={raw} raw={questionRaw(card)} />
+        <CardFoot disclosure={raw} raw={questionRaw(card, engineMachine(env.connection))} />
       </section>
     );
   }
@@ -228,7 +246,7 @@ function PendingQuestion({
       answers: answersOf(items, next),
     });
 
-  const dismiss = () => press({ type: "dismissQuestion", key: env.taskKey, questionId: card.id });
+  const dismiss = () => press(dismissPress(card, env.taskKey));
   const failure = failureWords(refused, card.error);
 
   const choose = (item: QuestionItem, index: number) => {
@@ -417,7 +435,7 @@ function PendingQuestion({
       {readOnly && (
         <>
           <p className="request-ended">{QUESTION_WORDS.readOnly}</p>
-          {!env.connection.fullPairing && (
+          {!env.connection.fullPairing && !env.connection.engine && (
             <div className="request-actions">
               <button
                 type="button"
@@ -451,7 +469,7 @@ function PendingQuestion({
           <span className="request-foot question-count">{progressWords(items, drafts)}</span>
         </div>
       )}
-      <CardFoot disclosure={raw} raw={questionRaw(card)} />
+      <CardFoot disclosure={raw} raw={questionRaw(card, engineMachine(env.connection))} />
     </section>
   );
 }

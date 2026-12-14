@@ -1,4 +1,4 @@
-// The runs the Simulator checks hold open on the gateway (`holdStreamCompletion`), and how long
+// The runs the Simulator checks hold open on the gateway, and how long
 // each may last (#1102). A held run goes on while the check's flows look at the app, then ends
 // after the check releases it. Its `openclaw agent --timeout` is both the run's limit on the
 // gateway and, 30 s more, how long the CLI waits for its end, so it is derived here from the
@@ -209,7 +209,7 @@ export function f020Runs(key: string, title: string) {
         ],
         "open-run": [
           ...openBotTasks("marlow"),
-          waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
+          waitFor({ id: task, text: `${lit(title)}, working, now` }, 30_000),
           see({ id: "state-working", childOf: { id: task } }),
           tap({ id: task }),
           // The task opens at its start, the streaming reply already longer than the
@@ -231,7 +231,8 @@ export function f020Runs(key: string, title: string) {
           tap({ id: "settings-button" }),
           waitFor({ id: "settings" }, 20_000),
           tap({ id: "disconnect" }),
-          waitFor({ id: "gateway-state-text", text: "Disconnected" }, 30_000),
+          // The top level's state: `gateway-state-text` is only on Gateway details.
+          waitFor({ id: "settings-gateway-state", text: "Disconnected" }, 30_000),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }, 20_000),
           notSee({ id: "connection-dot-connected" }),
@@ -248,8 +249,12 @@ export function f020Runs(key: string, title: string) {
         "reconnect-during-run": [
           tap({ id: "status-strip-action", text: "Reconnect" }),
           waitGone({ id: "status-strip" }, 120_000),
-          // The restored transcript puts the live indicator after the reply, below the fold.
-          scrollTo({ id: "running-avatar-live" }, "DOWN"),
+          // The strip clears once the socket connects, before chat.history restores the reply;
+          // wait for the reply first so scrolling does not spend its budget on the loading state (#1711).
+          waitFor({ id: "turn-bot" }, LOAD_WAIT_MS),
+          // Three screens of words sit above the live avatar, and Maestro checks visibility before
+          // each swipe and not after the last, so 30 s ran out mid-scroll or right as it arrived (#1711).
+          scrollTo({ id: "running-avatar-live" }, "DOWN", 180_000),
         ],
       },
       released: {
@@ -272,11 +277,12 @@ export function f020Runs(key: string, title: string) {
         reopened: [
           waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
           ...openBotTasks("marlow"),
-          waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
+          waitFor({ id: task, text: `${lit(title)}, working, now` }, 30_000),
           tap({ id: task }),
-          {
-            scrollUntilVisible: { element: { id: "running" }, direction: "DOWN", timeout: 60_000 },
-          },
+          // The first run's reply and this one's text fill six screens above the working line, so
+          // it waits for the history and gets the same scroll budget as reconnect-during-run (#1711).
+          waitFor({ id: "turn-bot" }, LOAD_WAIT_MS),
+          scrollTo({ id: "running" }, "DOWN", 180_000),
         ],
       },
       released: {
@@ -284,51 +290,13 @@ export function f020Runs(key: string, title: string) {
           waitGone({ id: "running" }, 300_000),
           tap({ id: "back" }),
           waitFor({ id: task }),
-          notSee({ id: task, text: `${lit(title)}, working` }),
+          notSee({ id: task, text: `${lit(title)}, working, now` }),
           ...backToBots(),
           waitFor({ id: "home" }),
         ],
       },
     },
   } satisfies Record<string, HeldRun>;
-}
-
-/**
- * The status line check's run in its task `key` (#55), held while the chat looks at the line, then
- * released: the line goes only as the run ends, and the reply it wrote stays.
- */
-export function statusLineRun(key: string) {
-  const task = `task-${lit(key)}`;
-  const reply = "Here is a long answer, streamed slowly\\..*";
-  return {
-    name: "the status line check's run",
-    looks: 1,
-    held: {
-      "status-line": [
-        waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: task }, 30_000),
-        tap({ id: task }),
-        waitFor(reply, 90_000),
-        // About three screens of words above it, a swipe at a time on a slow runner.
-        scrollTo({ id: "running" }, "DOWN", 180_000),
-        // The bot's avatar beside the phrase, one element by the desktop's name.
-        waitFor({ id: "running", text: "Marlow, thinking: Writing\\." }, 30_000),
-        see({ id: "running-text", text: "Writing" }),
-        see({ id: "running-avatar-live" }),
-      ],
-    },
-    released: {
-      "status-line-ended": [
-        waitGone({ id: "running" }, 240_000),
-        { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
-        tap({ id: "back" }),
-        waitFor({ id: task }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ],
-    },
-  } satisfies HeldRun;
 }
 
 /** Pip working on Home, as F-017 sees it before it looks at the avatar. */

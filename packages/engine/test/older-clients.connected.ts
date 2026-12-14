@@ -1,0 +1,299 @@
+// Apps released before retries, each connected to this engine as it is: that release's own engine
+// client, from its own sources, says its own hello, follows a task and folds it with its own code.
+// A retry of a turn stopped on a usage limit must leave it a truthful conversation: the original
+// message once, in its place, never waiting to be sent; no queued run left behind a cancellation;
+// the retry's run, once begun, with its Stop on that run alone; its Try again refused by the app
+// itself before anything is sent; and a message queued in the ordinary way waiting with its controls as ever. The pinned
+// releases are only checked here: no promise is made of which apps pair. What is read is each
+// client's own record (history, outbox, runs, a Stop asked), not where the app draws its controls.
+//
+// Not part of `pnpm test`: it needs each release's sources prepared first, which needs the network.
+// CI prepares them and runs this once (the `test` job's first shard). To run it here:
+//   bash packages/engine/test/older-clients-prepare.sh /tmp/older-clients
+//   CLAWTRATE_OLDER_CLIENTS=/tmp/older-clients pnpm test:older-clients
+// The first line reads only the four packages each pinned commit needs (older-releases.json) into
+// that folder, from this checkout's remote; nothing is written into the checkout.
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  cpSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import type { EngineRecord } from "../src/index.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { SECRET, serve } from "./socket.ts";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+const RESET = 50_000;
+
+/** The latest release when this was written, and an older one, by tag and full commit. */
+const RELEASES = JSON.parse(
+  readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
+) as { tag: string; commit: string }[];
+
+/**
+ * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
+ * into a folder of their own: each finds the others by name there, and the outside packages they
+ * need as installed here. Nothing is fetched here: sources not prepared, or of another commit,
+ * fail.
+ */
+function release(tag: string, commit: string): string {
+  const prepared = process.env.CLAWTRATE_OLDER_CLIENTS;
+  if (prepared === undefined) {
+    throw new Error("Set CLAWTRATE_OLDER_CLIENTS to the folder older-clients-prepare.sh made.");
+  }
+  const from = join(prepared, commit);
+  const head = existsSync(from)
+    ? execFileSync("git", ["-C", from, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+    : null;
+  if (head !== commit) {
+    throw new Error(
+      `${tag} is not prepared as ${commit} in ${prepared} (found ${head ?? "none"}).`,
+    );
+  }
+  const dir = tempDir(`older-client-${commit.slice(0, 9)}-`);
+  const packages = ["agents", "core", "engine", "engine-client"];
+  for (const name of packages) {
+    cpSync(join(from, "packages", name), join(dir, "packages", name), { recursive: true });
+  }
+  const link = (name: string, to: string) => {
+    mkdirSync(dirname(join(dir, "node_modules", name)), { recursive: true });
+    symlinkSync(to, join(dir, "node_modules", name));
+  };
+  for (const name of packages) {
+    link(`@clawtrate/${name}`, join(dir, "packages", name));
+  }
+  const installed = (from: string, name: string) =>
+    realpathSync(join(ROOT, "packages", from, "node_modules", name));
+  link("@openclaw/gateway-client", installed("core", "@openclaw/gateway-client"));
+  link("@openclaw/gateway-protocol", installed("core", "@openclaw/gateway-protocol"));
+  link("ws", installed("engine", "ws"));
+  copyFileSync(join(ROOT, "packages/engine/test/older-client.mjs"), join(dir, "driver.mjs"));
+  return dir;
+}
+
+type Look = {
+  history: string[];
+  outbox: string[];
+  runs: { id: string; state: string; anchor: string | null }[];
+};
+
+/** The release's client, connected to the engine on `port`, following `taskId`. */
+async function app(dir: string, port: number, taskId: string) {
+  const child = spawn(
+    process.execPath,
+    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId],
+    { cwd: dir, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  let errors = "";
+  child.stderr.on("data", (data) => (errors += String(data)));
+  onTestFinished(() => void child.kill());
+  const lines: Record<string, unknown>[] = [];
+  const waiting: ((line: Record<string, unknown>) => void)[] = [];
+  createInterface({ input: child.stdout }).on("line", (text) => {
+    const line = JSON.parse(text) as Record<string, unknown>;
+    const waiter = waiting.shift();
+    if (waiter) waiter(line);
+    else lines.push(line);
+  });
+  const read = () =>
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      const line = lines.shift();
+      if (line) return resolve(line);
+      const timer = setTimeout(
+        () => reject(new Error(`No answer from the app. ${errors}`)),
+        20_000,
+      );
+      waiting.push((next) => {
+        clearTimeout(timer);
+        resolve(next);
+      });
+    });
+  expect(await read()).toEqual({ ready: true });
+  const ask = async (line: string) => {
+    child.stdin.write(`${line}\n`);
+    return read();
+  };
+  /** What the conversation draws, once `ready` holds of it. */
+  const look = async (ready: (seen: Look) => boolean): Promise<Look> => {
+    for (let tries = 0; ; tries++) {
+      const seen = (await ask("look")).look as Look | null;
+      if (seen !== null && ready(seen)) return seen;
+      if (tries > 200) throw new Error(`Never drawn as wanted: ${JSON.stringify(seen)}`);
+      await new Promise((done) => setTimeout(done, 25));
+    }
+  };
+  return { ask, look };
+}
+
+/** A record with Ada on Codex's own subscription, and each command as its maker commits it. */
+function engine(path = recordPath()) {
+  let record: EngineRecord = testRecord(path, { newId: randomUUID });
+  const db = new DatabaseSync(path);
+  db.exec(
+    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+     VALUES ('ada', 'Ada', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
+  );
+  db.close();
+  let now = 1000;
+  const ok = (kind: string, payload: Record<string, unknown>, at = ++now) => {
+    const result = record.commit({ id: randomUUID(), kind, payload, at });
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const turns = (taskId: string) => record.snapshot(taskId).turns;
+  const stopOnLimit = (turnId: string) => {
+    ok("turn.begin", { turnId, subscriptionId: "codex" });
+    ok("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "The usage limit was reached.",
+      resetsAt: RESET,
+    });
+  };
+  const failed = () => {
+    const taskId = String(ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    ok("message.send", { taskId, text: "Read the note" });
+    const turn = turns(taskId)[0]!;
+    stopOnLimit(turn.id);
+    return { taskId, turnId: turn.id, messageId: turn.messageId };
+  };
+  const retry = (turnId: string, taskId: string) => {
+    ok("turn.retry.schedule", { turnId });
+    ok("turn.retry", { turnId }, RESET);
+    return turns(taskId).find((each) => each.retryOf === turnId)!;
+  };
+  const written = () => {
+    const read = new DatabaseSync(path, { readOnly: true });
+    try {
+      return Number((read.prepare("SELECT count(*) AS n FROM events").get() as { n: number }).n);
+    } finally {
+      read.close();
+    }
+  };
+  const reopen = () => {
+    record.close();
+    record = testRecord(path, { newId: randomUUID });
+    return record;
+  };
+  return { record: () => record, ok, turns, stopOnLimit, failed, retry, written, reopen };
+}
+
+const once = (ids: string[], id: string) => ids.filter((each) => each === id).length;
+
+// Each release is read from its commit and its client started: more than a unit test's time.
+describe.each(RELEASES)(
+  "the app released as $tag, connected to this engine",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("keeps the original once and never waiting through a queued retry, its cancellation and a restart; ordinary queueing as ever", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const f = e.failed();
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, f.taskId);
+      const before = await older.look((seen) => seen.runs.length === 1);
+      expect(once(before.history, f.messageId)).toBe(1);
+      expect(before.outbox).toEqual([]);
+
+      // The retry queued: the original stays once, in history, and is never waiting to be sent.
+      const queued = e.retry(f.turnId, f.taskId);
+      const waiting = await older.look((seen) => seen.runs.some((run) => run.id === queued.id));
+      expect(once(waiting.history, f.messageId)).toBe(1);
+      expect(waiting.outbox).toEqual([]);
+      expect(waiting.runs.find((run) => run.id === f.turnId)?.anchor).toBe(f.messageId);
+
+      // Cancelled while queued: nothing left of it, the original as it was.
+      e.ok("turn.retry.cancel", { turnId: f.turnId, retryTurnId: queued.id });
+      const cancelled = await older.look((seen) => !seen.runs.some((run) => run.id === queued.id));
+      expect(once(cancelled.history, f.messageId)).toBe(1);
+      expect(cancelled.outbox).toEqual([]);
+      expect(cancelled.runs.map((run) => run.id)).toEqual([f.turnId]);
+
+      // An ordinary message, queued as no turn runs it: waiting to be sent, as ever.
+      e.ok("message.send", { taskId: f.taskId, text: "And then?" });
+      const ordinary = e.record().snapshot(f.taskId).messages.at(-1)!.id;
+      expect((await older.look((seen) => seen.outbox.length === 1)).outbox).toEqual([ordinary]);
+
+      // The app said its own hello and nothing of retries.
+      const { sent } = (await older.ask("sent")) as { sent: { t: string; kind?: string }[] };
+      expect(sent[0]).toEqual({ t: "hello" });
+      expect(sent.some((frame) => frame.kind === "connection.understands")).toBe(false);
+
+      // The engine restarted: the app reads the task anew, the same.
+      const { port: again } = await serve(e.reopen());
+      const reread = await (
+        await app(dir, again, f.taskId)
+      ).look((seen) => seen.outbox.length === 1);
+      expect(once(reread.history, f.messageId)).toBe(1);
+      expect(reread.runs.map((run) => run.id)).toContain(f.turnId);
+      expect(reread.runs.map((run) => run.id)).not.toContain(queued.id);
+      expect(reread.outbox).toEqual([ordinary]);
+    });
+
+    it("a begun retry's run has its Stop, on that run alone; its failure's Try again is refused by the app before anything is sent", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const f = e.failed();
+      const retried = e.retry(f.turnId, f.taskId);
+      e.ok("turn.begin", { turnId: retried.id, subscriptionId: "codex" });
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, f.taskId);
+      const running = await older.look((seen) =>
+        seen.runs.some((run) => run.id === retried.id && run.state === "running"),
+      );
+      expect(once(running.history, f.messageId)).toBe(1);
+      expect(running.outbox).toEqual([]);
+
+      expect(await older.ask(`stop ${retried.id}`)).toEqual({ done: true });
+      const turns = e.turns(f.taskId);
+      expect(turns.find((turn) => turn.id === retried.id)?.stopRequested).toBe(true);
+      expect(turns.find((turn) => turn.id === f.turnId)).toMatchObject({
+        status: "failed",
+        stopRequested: false,
+      });
+
+      // It stops on a usage limit again: the app's Try again of its run is refused, nothing written.
+      e.ok("turn.end", {
+        turnId: retried.id,
+        status: "failed",
+        failureKind: "usage-limit",
+        failureMessage: "The usage limit was reached.",
+        resetsAt: RESET,
+      });
+      const ended = await older.look((seen) =>
+        seen.runs.some((run) => run.id === retried.id && run.state === "failed"),
+      );
+      const anchor = ended.runs.find((run) => run.id === retried.id)!.anchor!;
+      // A known order, pinned rather than silent: the ended retry's run is the client's second,
+      // anchored on its own id, which no message has. Such a release draws an ended run with an
+      // unmatched anchor above the conversation's first message.
+      expect(ended.runs.map((run) => run.id)).toEqual([f.turnId, retried.id]);
+      expect(anchor).toBe(retried.id);
+      expect(ended.history).not.toContain(anchor);
+      // Its Try again: refused by the app itself, by its own refusal, before anything is sent.
+      const frames = async () =>
+        ((await older.ask("sent")) as { sent: { t: string }[] }).sent.filter(
+          (frame) => frame.t === "command",
+        ).length;
+      const commands = await frames();
+      const written = e.written();
+      expect(await older.ask(`again ${anchor}`)).toEqual({ refused: "not-to-retry" });
+      expect(await frames()).toBe(commands);
+      expect(e.written()).toBe(written);
+      expect(once(ended.history, f.messageId)).toBe(1);
+    });
+  },
+);

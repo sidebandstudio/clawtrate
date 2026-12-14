@@ -1,11 +1,10 @@
-// The Routines view (docs/design/automation.md) against approved baselines, in
-// light and dark at 1440, 1100 and 800 px and at phone width: the list, one
-// bot's routines, a routine's page with its runs, a reminder's page and its
-// run, a run with its conversation and one without, the calendar, and a bot
-// working while its routine runs.
+// The Routines view on the engine (docs/design/automation.md) against approved baselines, in
+// light and dark at 1440, 1100 and 800 px and at phone width: the list, one bot's routines, a
+// routine's page with its runs, a run with its conversation and one without, and the calendar.
 // The fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 type Scene = { name: string; query: string; ready: (page: Page, phone: boolean) => Promise<void> };
 
@@ -37,16 +36,6 @@ const SCENES: Scene[] = [
     },
   },
   { name: "page", query: ON, ready: routinePage("Morning digest") },
-  { name: "reminder", query: ON, ready: routinePage("Stretch break") },
-  {
-    name: "reminder-run",
-    query: ON,
-    ready: async (page, phone) => {
-      await routinePage("Stretch break")(page, phone);
-      await view(page).getByTestId("run-row").first().click();
-      await expect(view(page).getByTestId("run-summary")).toBeVisible();
-    },
-  },
   {
     name: "run",
     query: ON,
@@ -76,16 +65,6 @@ const SCENES: Scene[] = [
       await expect(page.getByTestId("calendar")).toBeVisible();
     },
   },
-  {
-    name: "running",
-    query: "scene=main&routines=running&others=show",
-    ready: async (page, phone) => {
-      if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
-      await expect(
-        page.getByTestId("bot-list").getByRole("button", { name: /^Marlow\b/ }),
-      ).toHaveAttribute("data-state", "working");
-    },
-  },
 ];
 
 for (const size of SIZES) {
@@ -95,6 +74,7 @@ for (const size of SIZES) {
       for (const scene of SCENES) {
         test(`routines: ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query, theme);
+          await onEngine(page);
           await scene.ready(page, size.phone === true);
           await settle(page);
           await expect(page).toHaveScreenshot(`routines-${scene.name}-${theme}-${size.name}.png`);
@@ -103,3 +83,24 @@ for (const size of SIZES) {
     });
   }
 }
+
+test.describe("routine rows", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("a row ends in a chevron, and a schedule with no plain form reads Custom schedule", async ({
+    page,
+  }) => {
+    await openFixture(page, ON, "dark");
+    await onEngine(page);
+    await routines(page, false);
+    const rows = view(page).getByTestId("routine-row");
+    await expect(rows.first().locator(".r-row-chevron")).toHaveCount(1);
+    // No expression on the first level: it is on the routine's page.
+    await expect(view(page).locator(".r-rows .r-mono")).toHaveCount(0);
+    await expect(rows.filter({ hasText: "Certificate renewal" })).toContainText("Custom schedule");
+  });
+});

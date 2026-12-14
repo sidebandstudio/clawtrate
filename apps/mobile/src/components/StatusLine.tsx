@@ -3,21 +3,13 @@
 // line's words (`runningWords`). A light crosses the phrase while the bot thinks or works, and the
 // creature moves, only while the line is on screen, the app is in front, the connection is live
 // and Reduce Motion is off; otherwise both hold still. VoiceOver reads the line as one element by
-// the desktop's name (`statusLineName`). While the running action's card can be brought into
-// view, the line is a button that does that without opening the card. At the largest text sizes
+// the desktop's name (`statusLineName`). The run's disclosure can use the same line. At large text sizes
 // the phrase wraps. The run's lifecycle is announced as the desktop announces it, in the line's
 // words; a run that ends in the failed turn's card is heard once, in the card's words.
 
 import { activeRun, type Bot, type Transcript } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import {
-  AccessibilityInfo,
-  Animated,
-  Easing,
-  Pressable,
-  View,
-  type LayoutChangeEvent,
-} from "react-native";
+import { AccessibilityInfo, Animated, Easing, View, type LayoutChangeEvent } from "react-native";
 import {
   lifecycleWords,
   questionPending,
@@ -127,14 +119,13 @@ export function StatusLine({
   line,
   bot,
   onScreen,
-  onShow,
+  insideButton = false,
 }: {
   line: RunningLine;
   bot: Bot;
   /** The line is inside the chat's view. */
   onScreen: boolean;
-  /** Bring the running action's card into view; null when there is none to bring. */
-  onShow: (() => void) | null;
+  insideButton?: boolean;
 }) {
   const { c } = useTheme();
   const moves = useLineMoves(line, onScreen);
@@ -149,7 +140,7 @@ export function StatusLine({
   const parts = (
     <>
       <View testID={`running-avatar-${line.tone}`} style={{ width: AVATAR, height: AVATAR }}>
-        <Avatar bot={bot} size={AVATAR} state={line.state} animate={moves} />
+        <Avatar bot={bot} size={AVATAR} state={line.state} animate={moves} native />
         {line.badge && (
           <View
             style={{
@@ -188,28 +179,23 @@ export function StatusLine({
     paddingRight: 14,
     borderRadius: 999,
   };
-  if (!onShow)
+  if (insideButton)
     return (
-      // Nothing to bring into view: one element, not a button (7.11).
       <View
-        testID="running"
-        accessible
-        accessibilityLabel={statusLineName(named, view, false)}
-        style={style}
+        style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, gap: S["space-3"] }}
       >
         {parts}
       </View>
     );
   return (
-    <Pressable
+    <View
       testID="running"
-      accessibilityRole="button"
-      accessibilityLabel={statusLineName(named, view, true)}
-      onPress={() => onShow()}
-      style={({ pressed }) => [style, pressed ? { backgroundColor: c["bg-hover"] } : null]}
+      accessible
+      accessibilityLabel={statusLineName(named, view, false)}
+      style={style}
     >
       {parts}
-    </Pressable>
+    </View>
   );
 }
 
@@ -224,6 +210,7 @@ function lifecycleSaid(
   name: string,
   transcript: Transcript,
   followed: string | null,
+  on: string | undefined,
 ): { words: string | null; follows: string | null; ended: boolean; failed?: boolean; card?: true } {
   const run = activeRun(transcript);
   if (run) {
@@ -235,7 +222,7 @@ function lifecycleSaid(
   }
   const ended = transcript.runs.find((each) => each.id === followed);
   const said = ended && lifecycleWords({ name }, undefined, ended);
-  const card = said && ended.state === "failed" ? failedSaid(ended, transcript, name) : null;
+  const card = said && ended.state === "failed" ? failedSaid(ended, transcript, name, on) : null;
   return {
     words: card ?? said ?? null,
     follows: followed,
@@ -257,6 +244,8 @@ export function useRunAnnouncement(
   /** For the failed turn's card's words, whose reason core may have cut (`redactExcerpt`). */
   excerpt: (text: string) => string = redact,
   covered = false,
+  /** On the engine, its machine's name. */
+  on?: string,
 ) {
   // What was last said, or shown once the history first loaded; undefined until then.
   const heard = useRef<string | null | undefined>(undefined);
@@ -267,7 +256,7 @@ export function useRunAnnouncement(
   const loaded = transcript !== undefined && transcript.status === "ready";
   useEffect(() => {
     if (!transcript || !loaded) return;
-    const said = lifecycleSaid(name, transcript, followed.current);
+    const said = lifecycleSaid(name, transcript, followed.current, on);
     followed.current = said.follows;
     if (
       said.ended &&
@@ -282,5 +271,5 @@ export function useRunAnnouncement(
     if (said.ended && words) endHeard.current = { id: said.follows, failed: said.failed === true };
     if (words && !opened && !covered)
       AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  }, [name, transcript, loaded, redact, excerpt, covered]);
+  }, [name, transcript, loaded, redact, excerpt, covered, on]);
 }

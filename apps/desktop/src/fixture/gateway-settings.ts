@@ -208,7 +208,7 @@ const SCHEMA: SchemaSetting[] = [
     label: "Default model",
     group: "Agents",
     kind: "text",
-    owner: "Models",
+    owner: "Default model",
   }),
 ];
 

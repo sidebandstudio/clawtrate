@@ -1,0 +1,397 @@
+// The engine's own process (`src/engine/utility.ts`), in this process: fake ports in place of
+// Electron's, a real engine in a temporary home and a scripted agent.
+import { ScriptedAgent } from "@clawtrate/agents";
+import { FILE_NOT_REMOVED_LINE, PUSH_FAILED_LINE } from "@clawtrate/engine";
+import { createEngineClient, type EngineClient } from "@clawtrate/engine-client";
+import { createHash, randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  fileNotRemovedTo,
+  serveEngine,
+  type EngineFileNotRemoved,
+  type EnginePortTaken,
+  type EngineReady,
+  type FromThisComputer,
+  type MainPort,
+  type ParentPort,
+} from "../src/engine/utility.ts";
+
+const agents = () => new Map([["codex", new ScriptedAgent({ turns: [] })]]);
+const secret = () => randomBytes(32).toString("base64url");
+
+type Sent = EngineReady | EnginePortTaken | EngineFileNotRemoved;
+
+/** The main process's end of the channel, as the engine sees it. */
+class FakeMainPort extends EventEmitter implements MainPort {
+  readonly sent: Sent[] = [];
+  started = false;
+  postMessage(message: Sent) {
+    this.sent.push(message);
+    this.emit("sent", message);
+  }
+  start() {
+    this.started = true;
+  }
+  ready(): Promise<EngineReady> {
+    return this.answer() as Promise<EngineReady>;
+  }
+  /** The first answer it was sent: where the engine listens, or why it didn't start. */
+  answer(): Promise<EngineReady | EnginePortTaken> {
+    const answer = (message: Sent) => message.type !== "file-not-removed";
+    const sent = this.sent.find(answer) as EngineReady | EnginePortTaken | undefined;
+    if (sent !== undefined) return Promise.resolve(sent);
+    return new Promise((resolve) => {
+      const check = (message: Sent) => {
+        if (!answer(message)) return;
+        this.off("sent", check);
+        resolve(message as EngineReady | EnginePortTaken);
+      };
+      this.on("sent", check);
+    });
+  }
+}
+
+/** Starts `serveEngine` on fake ports and hands it `start`, as the main process does. */
+function serve(
+  start: object,
+  machine: () => FromThisComputer = () => ({}),
+  main: FakeMainPort = new FakeMainPort(),
+) {
+  const parent = new EventEmitter();
+  const closed = serveEngine(parent as unknown as ParentPort, agents, () => ({}), machine);
+  parent.emit("message", { data: start, ports: [main] });
+  return { main, closed };
+}
+
+/** A client on the engine at `port`, once it is let in or refused. */
+async function clientOn(port: number, credential: string): Promise<EngineClient> {
+  const client = createEngineClient({ credential, open: (url) => new WebSocket(url) });
+  onTestFinished(() => client.stop());
+  await client.connect({ url: `ws://127.0.0.1:${port}/ws` });
+  await new Promise<void>((resolve) => {
+    const check = () => {
+      if (!["connected", "error"].includes(client.state.connection.status)) return;
+      stop();
+      resolve();
+    };
+    const stop = client.store.subscribe(check);
+    check();
+  });
+  return client;
+}
+
+/** Whether anything still answers on `port`. */
+const answers = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    socket.once("open", () => {
+      socket.terminate();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+
+const home = () => join(tempDir("engine-utility-"), "home");
+
+/** A home whose engine kept its port, as it does once a tunnel entry is on record, and that port. */
+async function homeWithKeptPort() {
+  const where = home();
+  mkdirSync(where, { recursive: true });
+  const added = { httpsPort: 443, target: "http://127.0.0.1:1", confirmed: true, writtenAt: 0 };
+  writeFileSync(join(where, "tunnel.json"), JSON.stringify({ added: [added] }));
+  const { main, closed } = serve({ home: where, secret: secret() });
+  const { port } = await main.ready();
+  main.emit("close");
+  await closed;
+  return { where, port };
+}
+
+/** Another program on `port`, until the test ends. */
+async function hold(port: number) {
+  const holder = createServer();
+  await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => holder.close(() => resolve())));
+}
+
+describe("the engine's process", () => {
+  it("starts on the secret it is sent, says where it listens, and lets in only that secret", async () => {
+    const owner = secret();
+    const { main, closed } = serve({ home: home(), secret: owner });
+    const ready = await main.ready();
+    expect(main.started).toBe(true);
+    expect(ready).toEqual({
+      type: "ready",
+      port: expect.any(Number),
+      engineId: expect.any(String),
+    });
+    expect(main.sent).toEqual([ready]);
+
+    const owned = await clientOn(ready.port, owner);
+    expect(owned.state.connection.status).toBe("connected");
+    const other = await clientOn(ready.port, secret());
+    expect(other.state.connection).toMatchObject({
+      status: "error",
+      error: { code: "AUTH_TOKEN_MISMATCH" },
+    });
+    main.emit("message", { data: { type: "stop" } });
+    await closed;
+  });
+
+  it("closes the engine on a stop, and on the close of the main process's port", async () => {
+    for (const end of [
+      (main: FakeMainPort) => main.emit("message", { data: { type: "stop" } }),
+      (main: FakeMainPort) => main.emit("close"),
+    ]) {
+      const where = home();
+      const { main, closed } = serve({ home: where, secret: secret() });
+      const { port } = await main.ready();
+      expect(await answers(port)).toBe(true);
+      end(main);
+      await closed;
+      expect(await answers(port)).toBe(false);
+      // Nothing holds its home: another engine starts in it.
+      const again = serve({ home: where, secret: secret() });
+      await again.main.ready();
+      again.main.emit("close");
+      await again.closed;
+    }
+  });
+
+  it("closes what it started when the stop comes while it starts", async () => {
+    const where = home();
+    const { main, closed } = serve({ home: where, secret: secret() });
+    main.emit("message", { data: { type: "stop" } });
+    await closed;
+    // It never said it listened, and its home is free.
+    expect(main.sent).toEqual([]);
+    const again = serve({ home: where, secret: secret() });
+    await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
+  });
+
+  it("listens again on the port it is given, and elsewhere when that is taken", async () => {
+    const first = serve({ home: home(), secret: secret() });
+    const { port } = await first.main.ready();
+    // Taken by the first engine: the second listens elsewhere.
+    const second = serve({ home: home(), secret: secret(), port });
+    expect((await second.main.ready()).port).not.toBe(port);
+    first.main.emit("close");
+    await first.closed;
+    second.main.emit("close");
+    await second.closed;
+    // Free again: the next one is back on it.
+    const third = serve({ home: home(), secret: secret(), port });
+    expect((await third.main.ready()).port).toBe(port);
+    third.main.emit("close");
+    await third.closed;
+  });
+
+  it("says when the port it kept is taken, tries nowhere else, and ends on the main process's stop", async () => {
+    const { where, port } = await homeWithKeptPort();
+    await hold(port);
+    // Asked for no port, and for the port it had before a restart: the same answer.
+    for (const start of [{}, { port }]) {
+      const { main, closed } = serve({ home: where, secret: secret(), ...start });
+      expect(await main.answer()).toEqual({ type: "failed", code: "PORT_TAKEN", port });
+      let ended = false;
+      void closed.catch(() => (ended = true));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(ended).toBe(false);
+      main.emit("message", { data: { type: "stop" } });
+      await expect(closed).rejects.toMatchObject({ code: "PORT_TAKEN", port });
+      expect(main.sent).toHaveLength(1);
+    }
+  });
+
+  it("gives the engine the tunnel starter it is given", async () => {
+    const run = vi.fn(async () => ({ found: false }) as const);
+    const owner = secret();
+    const { main, closed } = serve({ home: home(), secret: owner }, () => ({
+      tunnel: { platform: "darwin", run },
+    }));
+    const { port } = await main.ready();
+    // A client that follows the shell has the engine look at the tunnel program: the fake's.
+    await clientOn(port, owner);
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    main.emit("close");
+    await closed;
+  });
+
+  it("refuses a start without its home, its secret or the main process's port", async () => {
+    for (const [data, ports] of [
+      [{ secret: secret() }, [new FakeMainPort()]],
+      [{ home: home() }, [new FakeMainPort()]],
+      [{ home: home(), secret: secret() }, []],
+    ] as const) {
+      const parent = new EventEmitter();
+      const closed = serveEngine(parent as unknown as ParentPort, agents, () => ({}));
+      parent.emit("message", { data, ports });
+      await expect(closed).rejects.toThrow("The engine was started without its start.");
+    }
+  });
+});
+
+/** `node:fs` as a module object: a function set on it reaches the engine's own imports. */
+const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+
+/**
+ * While `codes` names a path, the system refuses to remove it with that code, in words that name
+ * the path, as the system's do. Windows' `unlink` says `EBUSY` for a file another program holds
+ * open and `ENOENT` for one gone. Taking a path out of `codes` lets it go.
+ */
+function refuseRemoving(codes: Record<string, string>): void {
+  const { rmSync, unlinkSync } = fs;
+  const refusing =
+    <T extends (at: NodeFs.PathLike, ...rest: never[]) => void>(name: string, real: T) =>
+    (at: NodeFs.PathLike, ...rest: never[]): void => {
+      const path = String(at);
+      const code = Object.hasOwn(codes, path) ? codes[path] : undefined;
+      if (code === undefined) return real(at, ...rest);
+      const words = `${code}: refused, ${name} '${path}'`;
+      throw Object.assign(new Error(words), { code, syscall: name, path });
+    };
+  fs.rmSync = refusing("rm", rmSync) as typeof rmSync;
+  fs.unlinkSync = refusing("unlink", unlinkSync) as typeof unlinkSync;
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    fs.rmSync = rmSync;
+    fs.unlinkSync = unlinkSync;
+    syncBuiltinESMExports();
+  });
+}
+
+/** Each line the process says on its console until the test ends, with the method that said it. */
+function consoleLines(): string[] {
+  const said: string[] = [];
+  for (const method of ["error", "warn", "log", "info", "debug"] as const) {
+    const spy = vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      said.push(`${method}: ${args.map(String).join(" ")}`);
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+  return said;
+}
+
+/** A home an engine has started in once, its path marked as a person's folder names can be. */
+async function startedHome(): Promise<string> {
+  const where = join(tempDir("engine-utility-"), "home of 7f3a canary");
+  const once = serve({ home: where, secret: secret() });
+  await once.main.ready();
+  once.main.emit("close");
+  await once.closed;
+  return where;
+}
+
+/** A stored file no task holds in `where`, as a task deleted before a restart leaves it. */
+function stored(where: string, word: string): string {
+  const bytes = `made-up ${word}\n`;
+  const path = join(where, "files", createHash("sha256").update(bytes).digest("hex"));
+  mkdirSync(join(where, "files"), { recursive: true });
+  writeFileSync(path, bytes);
+  return path;
+}
+
+const NOT_REMOVED: EngineFileNotRemoved = { type: "file-not-removed" };
+
+describe("a stored file a sweep can't remove", () => {
+  it("is sent to the main process as its type alone, once each sweep and before it listens, until it goes", async () => {
+    // The app's engine tells the main process, and nothing on its own standard error. The system's
+    // words for each refusal name the path, which carries a mark.
+    const where = await startedHome();
+    const [refused, alsoRefused, busy, gone, free] = ["one", "two", "busy", "gone", "free"].map(
+      (word) => stored(where, word),
+    ) as [string, string, string, string, string];
+    const windows = process.platform === "win32";
+    // On Windows, a file another program holds open and one gone are no failure.
+    const codes: Record<string, string> = windows
+      ? { [refused]: "EPERM", [alsoRefused]: "EACCES", [busy]: "EBUSY", [gone]: "ENOENT" }
+      : { [refused]: "EACCES", [alsoRefused]: "EPERM" };
+    refuseRemoving(codes);
+    const said = consoleLines();
+    /** What one start, stopped once it listens, sent the main process. */
+    const start = async (): Promise<Sent[]> => {
+      const { main, closed } = serve({ home: where, secret: secret() });
+      await main.ready();
+      main.emit("message", { data: { type: "stop" } });
+      await closed;
+      return main.sent;
+    };
+    const ready = { type: "ready", port: expect.any(Number), engineId: expect.any(String) };
+
+    // Each start sweeps once, before it listens: one message for both refusals, and the sweep goes
+    // on past them.
+    const first = await start();
+    expect(first).toEqual([NOT_REMOVED, ready]);
+    expect([refused, alsoRefused, free].map(existsSync)).toEqual([true, true, false]);
+    const second = await start();
+    expect(second).toEqual([NOT_REMOVED, ready]);
+    for (const message of [...first, ...second]) {
+      for (const word of [where, "canary", "refused", "EPERM", "EACCES", "EBUSY", "ENOENT"])
+        expect(JSON.stringify(message)).not.toContain(word);
+    }
+    if (windows) {
+      // The refusals end; the file held open stays, untold.
+      delete codes[refused];
+      delete codes[alsoRefused];
+      expect(await start()).toEqual([ready]);
+      expect([refused, alsoRefused, busy].map(existsSync)).toEqual([false, false, true]);
+    }
+    // Once the system lets every one go, the next start's sweep removes them and says nothing.
+    for (const path of Object.keys(codes)) delete codes[path];
+    expect(await start()).toEqual([ready]);
+    expect(readdirSync(join(where, "files"))).toEqual([]);
+    expect(said).toEqual([]);
+  }, 60_000);
+
+  it("sends no other line of the engine's log, and a port that throws leaves the engine up", async () => {
+    const sent: Sent[] = [];
+    const log = fileNotRemovedTo({ postMessage: (message) => void sent.push(message) });
+    for (const line of [
+      "home of 7f3a canary",
+      `${FILE_NOT_REMOVED_LINE} home of 7f3a canary`,
+      `[engine] ${FILE_NOT_REMOVED_LINE}`,
+      FILE_NOT_REMOVED_LINE.toUpperCase(),
+      PUSH_FAILED_LINE,
+      "",
+    ])
+      log(line);
+    expect(sent).toEqual([]);
+    log(FILE_NOT_REMOVED_LINE);
+    expect(sent).toEqual([NOT_REMOVED]);
+
+    // A port that throws as it is told, as a closed one may: the engine still starts, and its sweep
+    // goes on past the refusal.
+    class ThrowingPort extends FakeMainPort {
+      override postMessage(message: Sent) {
+        if (message.type === "file-not-removed") throw new Error("closed: home of 7f3a canary");
+        super.postMessage(message);
+      }
+    }
+    const where = await startedHome();
+    const [refused, free] = [stored(where, "one"), stored(where, "free")];
+    refuseRemoving({ [refused]: "EPERM" });
+    const said = consoleLines();
+    const { main, closed } = serve(
+      { home: where, secret: secret() },
+      () => ({}),
+      new ThrowingPort(),
+    );
+    await main.ready();
+    expect([refused, free].map(existsSync)).toEqual([true, false]);
+    main.emit("close");
+    await closed;
+    expect(main.sent).toEqual([
+      { type: "ready", port: expect.any(Number), engineId: expect.any(String) },
+    ]);
+    expect(said).toEqual([]);
+  }, 60_000);
+});

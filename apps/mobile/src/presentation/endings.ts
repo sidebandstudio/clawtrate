@@ -2,7 +2,7 @@
 // F-092 F-102 F-299 F-301 F-419 F-433), by the desktop's rules and in its words
 // (packages/ui/src/live.ts, LiveTurn.tsx): the stop's note, with what the gateway reported stopped
 // with the run; a finish that beat Stop; the failed turn's card, with what its Try again sends;
-// "Incomplete" under a reply a stop or a failure cut off; and the run line after everything the
+// "Incomplete" under a reply a failure cut off; and the run line after everything the
 // run put in the transcript. An end core reads as a quiet answer (`quietEnd`, #680) is a
 // completed run, so it has no failure card. A run's ending follows its last steer. While the engine
 // still holds the run or a joined steer, or no message anchors it, the ending is at the foot.
@@ -18,21 +18,25 @@ import {
   noReplyWords,
   readingContextOf,
   runLineOf,
+  saidErrorRows,
   unansweredMessage,
   type Bot,
   type Run,
   type Transcript,
+  isPersonsOwn,
 } from "@clawtrate/core";
 import {
   botOfSession,
   endingOf,
   heldByEngine,
   historyEnding,
-  saidErrorRow,
+  resentCopies,
   steersMayRun,
   stoppedWithLines,
   turnErrorOf,
+  type EngineConnection,
   type RunEnding,
+  type TurnErrorEnding,
 } from "../../../../packages/ui/src/live.ts";
 import { createKept } from "./kept.ts";
 
@@ -64,10 +68,12 @@ export type TurnErrorRow = {
   tryAgain: "offered" | "busy" | null;
   /** The id of the request that started the run, where this device sent it (F-301). */
   requestId: string | null;
-  /** The gateway's own words for a message it couldn't run, behind "Details" in place of Raw. */
+  /** The gateway's own words, behind "Details" in place of Raw. */
   details: string | null;
-  /** Raw is offered: what the gateway sent of the failure was kept, or there is a request id. */
+  /** The card can show its Details or Raw disclosure. */
   raw: boolean;
+  /** The gateway event can also be read behind Details for an ordinary failed turn. */
+  rawEvent: boolean;
   /** Dismiss lets go of what the host holds to try a message the gateway couldn't run again. */
   releases: boolean;
 };
@@ -98,6 +104,8 @@ export type EndingRow =
 export const ENDING_WORDS = {
   notUndone: "Completed actions are not undone.",
   mayStillRun: "The gateway may still run messages it already accepted.",
+  /** On the engine. */
+  mayStillRunHere: "Messages it already took may still run.",
   omitted: "Some actions are no longer shown. Other bots' work may continue.",
   incomplete: "Incomplete",
   repeated: "This happened on the previous attempt too. Sending again is unlikely to help.",
@@ -132,7 +140,12 @@ export const ENDING_WORDS = {
     holds
       ? `${holds} is no longer kept here.`
       : "Clawtrate kept nothing the gateway sent for this failure.",
+  notKeptHere: "Clawtrate kept nothing more about this failure.",
 } as const;
+
+/** The shared words' connection on the engine, on machine `on`; none on a gateway. */
+export const onEngine = (on: string | undefined): EngineConnection | undefined =>
+  on === undefined ? undefined : { engine: true, computer: on };
 
 /** The note of a stop, of a stop not confirmed, or of a finish that beat Stop; null otherwise. */
 function stopNote(
@@ -141,6 +154,7 @@ function stopNote(
   transcript: Transcript,
   bot: string,
   bots: readonly Pick<Bot, "id" | "name">[],
+  on: string | undefined,
 ): StopNoteRow | null {
   const note = (mark: StopNoteRow["mark"], lead: string, rest: string, lines: string[] = []) => ({
     kind: "ending" as const,
@@ -178,11 +192,36 @@ function stopNote(
             `${ending.elsewhere ? "with no local Stop confirmed. " : ""}${W.notUndone}`,
           ];
   const lines = [
-    ...(ending.timeouts === null && steersMayRun(run, transcript) ? [W.mayStillRun] : []),
+    ...(ending.timeouts === null && steersMayRun(run, transcript)
+      ? [on === undefined ? W.mayStillRun : W.mayStillRunHere]
+      : []),
     ...((run.omittedTools ?? 0) > 0 ? [W.omitted] : []),
     ...stoppedWithLines(run, (key) => botOfSession(bots, key)),
   ];
   return note("stopped", said[0]!, said[1]!, lines);
+}
+
+/**
+ * What a failed turn's card says and sends, as the desktop's (`RunEnding`). On the engine, Try
+ * again sends the run's own message again, with its links and files, from what the engine holds:
+ * what this device still holds of it doesn't matter there (`again`). A routine's message, or another
+ * bot's, is not the person's to send again (`isPersonsOwn`, as the engine client refuses it).
+ */
+export function turnErrorPlan(
+  run: Run,
+  ending: TurnErrorEnding,
+  transcript: Transcript,
+  bot: string,
+  /** On the engine, its machine's name. */
+  on: string | undefined,
+) {
+  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(on));
+  // Only the person's own message: a routine's or another bot's is never sent again as theirs.
+  const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
+  const again = on !== undefined && anchor && isPersonsOwn(anchor, []) ? anchor.id : null;
+  return again === null
+    ? said
+    : { ...said, resend: { kind: "again", messageId: again } as const, retry: null };
 }
 
 /** A failed turn's card, as the desktop's says it; null where it draws none. */
@@ -193,6 +232,7 @@ function turnError(
   bot: string,
   bots: readonly Pick<Bot, "id" | "name">[],
   writes: boolean,
+  on: string | undefined,
 ): TurnErrorRow | null {
   if (
     ending.kind === "stopped" ||
@@ -202,7 +242,8 @@ function turnError(
     return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
-  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot);
+  const said = turnErrorPlan(run, ending, transcript, bot, on);
+  if (said.resentAway) return null;
   const W = ENDING_WORDS;
   const retry = said.retry;
   const notes = [
@@ -222,19 +263,30 @@ function turnError(
       : []),
   ];
   const requestId = run.requestId ?? null;
-  const details = said.cause?.words ?? null;
+  // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
+  const refused = on !== undefined && run.error?.kind === "model-refused";
+  const reason = refused ? (run.error?.message ?? said.reason) : said.reason;
+  const details = refused ? null : said.details;
+  // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
+  const raw = on === undefined ? run.error?.raw : undefined;
   return {
     kind: "turn-error",
     id: `turn-error:${run.id}`,
     runId: run.id,
     title: said.title,
-    reason: said.reason ?? "",
+    reason: reason ?? "",
     notes: notes.join("\n"),
     tryAgain: writes && said.resend ? (said.sending ? "busy" : "offered") : null,
     requestId,
     details,
-    raw: requestId !== null || run.error?.raw !== undefined || details !== null,
-    releases: said.notRun !== null && (retry?.kind === "retained" || retry?.kind === "again"),
+    raw: requestId !== null || raw !== undefined || details !== null,
+    rawEvent: ending.kind === "failed" && raw !== undefined,
+    // On the engine, a message that never ran is removed with its card.
+    releases:
+      said.notRun !== null &&
+      ((on !== undefined && said.resend?.kind === "again") ||
+        retry?.kind === "retained" ||
+        retry?.kind === "again"),
   };
 }
 
@@ -278,7 +330,8 @@ const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
 /**
  * How a run ended, in its rows: the stop's note or the failed turn's card, then the run line.
  * None while it goes on. `writes`: Try again is offered, where the connection writes to the
- * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped.
+ * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped. `on`: the
+ * chat is on the engine, on this machine (`turnErrorPlan`).
  */
 export function endingRows(
   run: Run,
@@ -286,9 +339,10 @@ export function endingRows(
   bot: string,
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] = NO_BOTS,
+  on?: string,
 ): EndingRow[] {
   if (!isTerminal(run.state)) return [];
-  const ending = endingOf(run, transcript);
+  const ending = endingOf(run, transcript, onEngine(on));
   // A message the gateway couldn't run reads what the task's other runs said (`repeatedNotRun`).
   const notRun = ending?.kind === "not-run";
   const shape = run.endReadWhole ? runShape(transcript.runs) : null;
@@ -296,6 +350,7 @@ export function endingRows(
     bot,
     writes,
     bots,
+    on,
     transcript.sessionKey,
     transcript.items,
     transcript.outbox,
@@ -313,8 +368,8 @@ export function endingRows(
     const rows: EndingRow[] = [];
     if (ending) {
       const said =
-        stopNote(run, ending, transcript, bot, bots) ??
-        turnError(run, ending, transcript, bot, bots, writes);
+        stopNote(run, ending, transcript, bot, bots, on) ??
+        turnError(run, ending, transcript, bot, bots, writes, on);
       if (said) rows.push(said);
     }
     if (unansweredMessage(run, transcript) !== null)
@@ -332,12 +387,15 @@ export type EndPlaces = {
   /** Runs placed in history, keyed by the next turn's first message (null: history's end). */
   before: Map<string | null, Run[]>;
   /**
-   * History items a failed run's card says: the run's own error row as core marks it, wherever
-   * the card is drawn (`saidErrorRow`), and an anchored run's last row that only repeats its error.
+   * History items a failed run's card says: the rows core leaves out wherever the card is drawn
+   * (`saidErrorRows`), and an anchored run's last row that only repeats its error in the phone's
+   * turns.
    */
   echoes: Set<string>;
   /** History items that end a reply a stop or a failure cut off. */
   incomplete: Set<string>;
+  /** The failed copies that give way to a resend. */
+  resent: ReturnType<typeof resentCopies>;
 };
 
 /** Each run's place, kept while the run and history stay the same. */
@@ -361,8 +419,10 @@ function placeRuns(transcript: Transcript): EndPlaces {
   const places: EndPlaces = {
     foot: [],
     before: new Map(),
-    echoes: new Set(),
+    // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
+    echoes: new Set(saidErrorRows(transcript)),
     incomplete: new Set(),
+    resent: resentCopies(transcript, transcript.sessionKey),
   };
   // Some gateways keep a message that started a run from another bot as an assistant row.
   const { placement } = runShape(transcript.runs);
@@ -374,9 +434,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
   });
   const history = { ...transcript, items: turns };
   for (const run of transcript.runs) {
-    // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
-    const said = saidErrorRow(run);
-    if (said) places.echoes.add(said);
+    if (places.resent.runs.has(run.id)) continue;
     const place = keptPlaces(
       run,
       null,
@@ -390,9 +448,12 @@ function placeRuns(transcript: Transcript): EndPlaces {
       ],
       () => {
         if (run.state === "queued" || run.state === "cancelled") return null;
-        if (run === active || heldByEngine(run, transcript) || run.anchorItemId === null)
+        const atFoot = run === active || heldByEngine(run, transcript) || run.anchorItemId === null;
+        if (atFoot && (run.anchorItemId === null || run.state !== "failed"))
           return { foot: true, next: null, cut: null };
         const ending = historyEnding(run, history);
+        if (atFoot)
+          return { foot: true, next: null, cut: ending.cut?.kind === "echo" ? ending.cut : null };
         return { foot: ending.foot.length > 0, next: ending.at, cut: ending.cut };
       },
     );
@@ -409,9 +470,16 @@ function placeRuns(transcript: Transcript): EndPlaces {
  * What VoiceOver hears once as a run it followed ends in the failed turn's card: the card's title
  * and reason, as the desktop's alert reads them. Null where no card is drawn.
  */
-export function failedSaid(run: Run, transcript: Transcript, bot: string): string | null {
+export function failedSaid(
+  run: Run,
+  transcript: Transcript,
+  bot: string,
+  on?: string,
+): string | null {
   if (run.state !== "failed") return null;
-  const card = endingRows(run, transcript, bot, false).find((row) => row.kind === "turn-error");
+  const card = endingRows(run, transcript, bot, false, NO_BOTS, on).find(
+    (row) => row.kind === "turn-error",
+  );
   return card ? [card.title, card.reason].filter(Boolean).join(". ") : null;
 }
 

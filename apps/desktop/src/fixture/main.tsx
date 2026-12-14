@@ -16,7 +16,6 @@
 //   &computer=control      the Work pane's Computer states (computer.ts), with &takerace=grant,
 //                          &access=read
 //   ?sheet=avatars         every creature in every state at every size (avatars.tsx)
-//   ?setup=first           the desktop's first screen and a state of setup (setup.ts)
 //   &checkins=off, &scheduler=off, &cisave=fail …    check-ins (check-ins.ts)
 //   &routines=running, &routines=many …            routines (routines.ts)
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
@@ -28,8 +27,6 @@ import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
-import { voiceParams } from "./voice.ts";
-import { guidesParam } from "./guides.ts";
 import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-fixture.ts";
 import { CARD_TASKS, isCardScene } from "./cards.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
@@ -40,7 +37,7 @@ import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
 import { settingsParam } from "./gateway-settings.ts";
-import { fixtureUpdates } from "./updates.ts";
+import { FIXTURE_SHORT_BETA, fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
 import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
@@ -102,7 +99,6 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   files: fileParams(params),
   computer: computerParams(params),
   accounts: accountParams(params),
-  setup: params.get("setup"),
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
@@ -111,19 +107,22 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),
-  voice: voiceParams(params),
-  guides: guidesParam(params),
   fullPairing: params.get("full") === "1",
   device: params.get("device"),
   deviceRead: params.get("deviceread"),
-  code: params.get("code"),
   phone: params.get("phone"),
+  other: params.get("other"),
+  engine: params.get("engine") === "on",
+  wifi: params.get("wifi"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
+// A Beta build numbered with three numbers runs that number, as its host says.
+if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
+  bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
 // System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`,
 // `quiet`, `task-on`, `task-off`, `failing`).
 const notifications = fixtureNotifications(params.get("notify"), () => {

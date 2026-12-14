@@ -9,6 +9,7 @@
 
 import {
   applySidebarChange,
+  botMainConversation,
   parseSidebar,
   sameStamp,
   sidebarRev,
@@ -16,8 +17,9 @@ import {
   type SidebarChange,
   type SidebarPrefs,
   type SidebarState,
+  type Task,
 } from "@clawtrate/core";
-import { TASK_MENU_WORDS } from "../../../../packages/ui/src/task-menu.ts";
+import { linkOffered, TASK_MENU_WORDS } from "../../../../packages/ui/src/task-menu.ts";
 import type { Arrangement } from "../../../../packages/ui/src/arrangement.ts";
 import { COMPOSER_WORDS } from "./composer.ts";
 import type { TaskSheet } from "./task-actions.ts";
@@ -108,7 +110,18 @@ export function placeOf(
 /** Profile, New task and the choices that change the sidebar. */
 export type ArrangementAction = "pin" | "unpin" | "hide" | "unhide";
 export type MoveAction = "move-up" | "move-down";
-export type BotAction = "new" | "profile" | ArrangementAction | MoveAction;
+export type BotAction =
+  "new" | "profile" | "copy" | "duplicate" | "share" | ArrangementAction | MoveAction | "section";
+
+/** Whether a choice changes where the bot is shown on Home, which may be this phone's alone. */
+export const arranges = (action: BotAction) =>
+  !["new", "profile", "copy", "duplicate", "share"].includes(action);
+
+/** Home opens a bot's main conversation. Its link is offered once the gateway lists it. */
+export function mainTaskForCopy(botId: string, tasks: readonly Task[]): Task | null {
+  const main = botMainConversation(botId, tasks);
+  return linkOffered(main, tasks) ? main : null;
+}
 
 export function isMove(action: BotAction): action is MoveAction {
   return action === "move-up" || action === "move-down";
@@ -158,20 +171,31 @@ export function botActions(options: {
   pinned: boolean;
   hidden: boolean;
   moves?: MoveAction[];
+  copy?: boolean;
+  /** Duplicate…: on an engine, to a connection that manages bots. */
+  duplicate?: boolean;
+  /** Share…: on an engine, which reads the bot to write its file. */
+  share?: boolean;
 }): BotAction[] {
   const { writes, editable, pinned, hidden, moves = [] } = options;
   return [
     ...(writes ? (["new"] as const) : []),
     "profile",
     ...(editable && !hidden ? [pinned ? ("unpin" as const) : ("pin" as const)] : []),
+    ...(writes && editable && !hidden && !pinned ? (["section"] as const) : []),
     ...(writes && editable && !hidden ? moves : []),
+    ...(options.copy ? (["copy"] as const) : []),
+    ...(options.duplicate ? (["duplicate"] as const) : []),
+    ...(options.share ? (["share"] as const) : []),
     ...(editable ? [hidden ? ("unhide" as const) : ("hide" as const)] : []),
   ];
 }
 
 /** A row's swipe: Pin or Unpin, and Hide. */
 export function swipeActions(actions: BotAction[]): ArrangementAction[] {
-  return actions.filter((action) => action !== "new" && action !== "profile" && !isMove(action));
+  return actions.filter(
+    (action) => action === "pin" || action === "unpin" || action === "hide" || action === "unhide",
+  );
 }
 
 /** The phone's words, the desktop's where it has them; iOS says Unhide (F-027). */
@@ -192,15 +216,17 @@ export const BOT_ACTION_WORDS = {
   deviceOnly: "This device only",
   hidden: (botName: string) => `${botName} is hidden. Hidden bots keep working.`,
   /** What a refusal says the phone couldn't do, as the desktop's rail says it. */
-  failed: (action: ArrangementAction | MoveAction, botName: string) =>
-    isMove(action)
-      ? `move ${botName} ${action === "move-up" ? "up" : "down"}`
-      : `${action} ${botName}`,
+  failed: (action: ArrangementAction | MoveAction | "section", botName: string) =>
+    action === "section"
+      ? `move ${botName}`
+      : isMove(action)
+        ? `move ${botName} ${action === "move-up" ? "up" : "down"}`
+        : `${action} ${botName}`,
   /** A choice whose bot, or where its arrangement is kept, changed since it was offered. */
   changed: "Home changed since this was shown, so nothing was done. Look again, then try again.",
   /** A change sent whose answer the connection lost: the gateway's next read shows what it kept. */
-  unconfirmed: (botName: string) =>
-    `Couldn't confirm the change to ${botName}. Home shows what the gateway kept once it reconnects.`,
+  unconfirmed: (botName: string, on = "the gateway") =>
+    `Couldn't confirm the change to ${botName}. Home shows what ${on} kept once it reconnects.`,
 } as const;
 const W = BOT_ACTION_WORDS;
 
@@ -211,6 +237,12 @@ export function botActionWords(action: BotAction): string {
       return W.newTask;
     case "profile":
       return W.profile;
+    case "copy":
+      return TASK_MENU_WORDS.copyLink;
+    case "duplicate":
+      return "Duplicate…";
+    case "share":
+      return "Share…";
     case "pin":
       return W.pin;
     case "unpin":
@@ -219,6 +251,8 @@ export function botActionWords(action: BotAction): string {
       return W.hide;
     case "unhide":
       return W.unhide;
+    case "section":
+      return "Move to…";
     case "move-up":
       return "Move up";
     case "move-down":
@@ -229,9 +263,7 @@ export function botActionWords(action: BotAction): string {
 /** A choice as VoiceOver's custom action names it: the sheet's words, and where it is kept. */
 export function spokenBotWords(action: BotAction, place: ArrangementPlace): string {
   const words = botActionWords(action);
-  return action === "new" || action === "profile" || place.synced
-    ? words
-    : `${words}, ${W.deviceOnly.toLowerCase()}`;
+  return !arranges(action) || place.synced ? words : `${words}, ${W.deviceOnly.toLowerCase()}`;
 }
 
 /**
@@ -239,7 +271,7 @@ export function spokenBotWords(action: BotAction, place: ArrangementPlace): stri
  * this phone's own, the line under the name says so.
  */
 export function botSheet(name: string, actions: BotAction[], place: ArrangementPlace): TaskSheet {
-  const local = !place.synced && actions.some((action) => action !== "new" && action !== "profile");
+  const local = !place.synced && actions.some(arranges);
   return {
     title: name,
     ...(local ? { message: W.deviceOnly } : {}),
@@ -253,6 +285,20 @@ export function changeFor(action: ArrangementAction, botId: string): SidebarChan
   return action === "pin" || action === "unpin"
     ? { op: "pin", botId, pinned: action === "pin" }
     : { op: "hide", botId, hidden: action === "hide" };
+}
+
+/**
+ * Whether an open Home sheet should close as the connection moves from `seen` to `next`, and the
+ * stamp to remember after. Reconnecting to the same target clears `gatewayId` until identity is
+ * read again, so `null` keeps both the sheet and the last known id.
+ */
+export function homeSheetGateway(
+  seen: GatewayStamp,
+  next: GatewayStamp,
+): { close: boolean; seen: GatewayStamp } {
+  if (next.target !== seen.target) return { close: true, seen: next };
+  if (next.gatewayId === null || next.gatewayId === seen.gatewayId) return { close: false, seen };
+  return { close: seen.gatewayId !== null, seen: next };
 }
 
 /** The Hidden bots toggle's words: Show hidden bots while every bot is hidden and it is closed. */

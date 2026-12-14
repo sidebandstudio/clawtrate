@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { engineMachine } from "./format.ts";
 
 const BridgeContext = createContext<ClawtrateBridge | null>(null);
 
@@ -28,6 +29,13 @@ export function useBridge(): ClawtrateBridge {
 /** The host's bridge, or null where a view is drawn without one (markup alone). */
 export function useBridgeIfAny(): ClawtrateBridge | null {
   return useContext(BridgeContext);
+}
+
+/** On the engine, the machine its bots live on, for words that name it; otherwise undefined. */
+export function useEngineMachine(): string | undefined {
+  // A view drawn without a host's state (markup alone) is on no engine.
+  const state = useBridgeIfAny()?.getState?.();
+  return state ? engineMachine(state.connection) : undefined;
 }
 
 /** The latest state snapshot from the host. */
