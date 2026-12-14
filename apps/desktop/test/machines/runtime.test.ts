@@ -416,6 +416,122 @@ describe("a machine reached over SSH", () => {
     expect(forwardsOf(fake)).toBe(2);
   });
 
+  describe("F-716: Tailscale SSH's check", () => {
+    const PAGE = "https://login.tailscale.com/a/0example1";
+
+    /** The machine in use, dropped, and its next try held by Tailscale for a check with `page`. */
+    async function heldForCheck(page = PAGE) {
+      const made = await inUse({}, 60_000);
+      const session = made.runtime.session({});
+      onTestFinished(() => session.dispose());
+      const answered = Promise.withResolvers<"approved" | "expired">();
+      made.fake.say.check = { link: page, answered: answered.promise };
+      await made.fake.drop();
+      await until(made.runtime.client.store, (state) => state.connection.status === "reconnecting");
+      await session.apply({ type: "retry" });
+      await until(
+        made.runtime.client.store,
+        (state) => state.connection.machine?.check === "waiting",
+      );
+      return { ...made, session, answered };
+    }
+    const checkOf = (runtime: Awaited<ReturnType<typeof app>>) =>
+      runtime.client.state.connection.machine?.check;
+    const statusCalls = (fake: ReturnType<typeof boxTransport>) =>
+      fake.calls.filter((call) => call === "status").length;
+
+    it("waits on the check, opens its page only on Verify, and the same try goes on once approved", async () => {
+      const { fake, runtime, answered } = await heldForCheck();
+      // The windows hear that a check waits, and nothing of its page.
+      expect(JSON.stringify(runtime.client.state)).not.toContain("tailscale.com");
+      expect(runtime.client.state.connection.status).not.toBe("connected");
+      expect(runtime.checkLink()).toBe(PAGE);
+      const opened: string[] = [];
+      await answerMachineCommand(
+        { type: "machineVerify" },
+        runtime,
+        () => true,
+        async (page) => {
+          opened.push(page);
+        },
+      );
+      expect(opened).toEqual([PAGE]);
+
+      const [statuses, forwards] = [statusCalls(fake), forwardsOf(fake)];
+      answered.resolve("approved");
+      const { connection } = await onMachine(runtime);
+      expect(connection.machine?.check).toBeUndefined();
+      expect(runtime.checkLink()).toBeNull();
+      // The try that waited is the one that connected: no other started.
+      expect(statusCalls(fake)).toBe(statuses);
+      expect(forwardsOf(fake)).toBe(forwards + 1);
+    });
+
+    it("says a check left unanswered ended; the next try retires it and brings a page of its own", async () => {
+      const { fake, runtime, session, answered } = await heldForCheck();
+      answered.resolve("expired");
+      // Said as ended once that try is counted as failed, until the next try.
+      const failed = await until(
+        runtime.client.store,
+        (state) => state.connection.wait?.failed === 1 && state.connection,
+      );
+      expect(failed.machine?.check).toBe("ended");
+      expect(runtime.checkLink()).toBeNull();
+      const opened: string[] = [];
+      await answerMachineCommand(
+        { type: "machineVerify" },
+        runtime,
+        () => true,
+        async (page) => {
+          opened.push(page);
+        },
+      );
+      expect(opened).toEqual([]);
+
+      const next = "https://login.tailscale.com/a/0example2";
+      const again = Promise.withResolvers<"approved" | "expired">();
+      fake.say.check = { link: next, answered: again.promise };
+      const seen: (string | undefined)[] = [];
+      const stop = runtime.client.store.subscribe(() => seen.push(checkOf(runtime)));
+      onTestFinished(stop);
+      await session.apply({ type: "retry" });
+      await until(runtime.client.store, (state) => state.connection.machine?.check === "waiting");
+      expect(seen.indexOf(undefined)).toBeGreaterThan(-1);
+      expect(seen.indexOf(undefined)).toBeLessThan(seen.lastIndexOf("waiting"));
+      expect(runtime.checkLink()).toBe(next);
+      again.resolve("approved");
+      await onMachine(runtime);
+    });
+
+    it("retires the check when the app switches to this Mac mid-check", async () => {
+      const { runtime } = await heldForCheck();
+      await answerMachineCommand(
+        { type: "machineUse", computer: "this" },
+        runtime,
+        () => true,
+        noOpen,
+      );
+      expect(checkOf(runtime)).toBeUndefined();
+      expect(runtime.checkLink()).toBeNull();
+      expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
+    });
+
+    it("never offers a check for an ordinary failure", async () => {
+      const { fake, runtime } = await inUse({}, 60_000);
+      const session = runtime.session({});
+      onTestFinished(() => session.dispose());
+      const seen: (string | undefined)[] = [];
+      const stop = runtime.client.store.subscribe(() => seen.push(checkOf(runtime)));
+      onTestFinished(stop);
+      fake.say.down = true;
+      await fake.drop();
+      await session.apply({ type: "retry" });
+      await until(runtime.client.store, (state) => state.connection.wait?.failed === 1);
+      expect(seen.filter((check) => check !== undefined)).toEqual([]);
+      expect(runtime.checkLink()).toBeNull();
+    });
+  });
+
   it("F-003: waits for a kept machine held at its start, never failing, until its bot list comes", async () => {
     const { local, fake, path, runtime } = await inUse();
     await runtime.close();

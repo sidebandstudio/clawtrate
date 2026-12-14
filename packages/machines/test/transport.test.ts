@@ -28,7 +28,7 @@ describe("the options the transport gives ssh", () => {
       "remotecommand=none",
       "controlmaster=no",
       "controlpath=none",
-      "loglevel=error",
+      "loglevel=info",
     ]);
     expect(pairs(SSH_RUN_OPTIONS)).toEqual(["clearallforwardings=yes"]);
     expect(pairs(SSH_FORWARD_OPTIONS)).toEqual(["exitonforwardfailure=yes"]);

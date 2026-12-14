@@ -173,6 +173,12 @@ export type Say = {
   phone?: Partial<Answer> | "wait" | "real" | Promise<void>;
   /** Holds each forward until it settles, as a machine still starting holds the first connection. */
   hold?: Promise<void>;
+  /**
+   * `status` first asks for Tailscale SSH's check with this page, as the app's transport reads its
+   * banner, then waits for `answered`: `approved` goes on, `expired` answers as a call that timed
+   * out. An abort ends the wait.
+   */
+  check?: { link: string; answered: Promise<"approved" | "expired"> };
 };
 
 /** The box's Tailscale address for a phone, and the code its engine makes for one. */
@@ -246,6 +252,16 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
         case "tunnel-on":
           return answer({ code: 1 });
         case "status":
+          if (say.check) {
+            const { link, answered } = say.check;
+            const signal = options.signal!;
+            options.onCheck?.(link);
+            const outcome = await new Promise<"approved" | "expired">((resolve, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+              void answered.then(resolve);
+            });
+            if (outcome === "expired") return answer({ code: null, timedOut: true });
+          }
           return json(
             uninstalled || say.stopped
               ? { running: false }

@@ -19,6 +19,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -236,6 +237,127 @@ export function useWait(connection: ConnectionState) {
     void bridge.send({ type: "retry" });
   };
   return { now, trying, tryNow };
+}
+
+/** Opens Tailscale's check prompt, and asks for a fresh check once one ended. */
+const CheckPrompt = createContext<{ show: () => void; again: () => void }>({
+  show: () => {},
+  again: () => {},
+});
+
+/**
+ * Holds Tailscale's check prompt for the window. It opens by itself the first time a wait for the
+ * machine meets a check, and not again in that wait: a retry's check is in the status line, which
+ * opens it. It closes once no check is there: connected, a new try, or another machine.
+ */
+export function TailscaleCheckProvider({
+  connection,
+  children,
+}: {
+  connection: ConnectionState;
+  children: ReactNode;
+}) {
+  const bridge = useBridge();
+  const check = connection.machine?.check;
+  const since = connection.wait?.since;
+  const name = connection.machine?.kept?.name;
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState<number | null>(null);
+  // Set while drawing, as state that follows the connection is.
+  if (check === undefined && open) setOpen(false);
+  if (check === "waiting" && since !== undefined && opened !== since) {
+    setOpened(since);
+    setOpen(true);
+  }
+  const prompt = useMemo(
+    () => ({
+      show: () => setOpen(true),
+      // A try Try again starts may open the prompt again for its own check.
+      again: () => {
+        setOpened(null);
+        void bridge.send({ type: "retry" });
+      },
+    }),
+    [bridge],
+  );
+  return (
+    <CheckPrompt.Provider value={prompt}>
+      {children}
+      {open && check !== undefined && name !== undefined && (
+        <TailscaleCheckSheet
+          name={name}
+          check={check}
+          onVerify={() => {
+            void bridge.send({ type: "machineVerify" });
+            setOpen(false);
+          }}
+          onAgain={prompt.again}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </CheckPrompt.Provider>
+  );
+}
+
+/** Tailscale's check: verify in the browser, or later; once it ended, try again for a new one. */
+export function TailscaleCheckSheet({
+  name,
+  check,
+  onVerify,
+  onAgain,
+  onClose,
+}: {
+  name: string;
+  check: "waiting" | "ended";
+  onVerify: () => void;
+  onAgain: () => void;
+  onClose: () => void;
+}) {
+  const waiting = check === "waiting";
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="tailscale-check-title"
+      describedBy="tailscale-check-text"
+      onClose={onClose}
+      testId="tailscale-check"
+    >
+      <div className="b-confirm">
+        <h2 id="tailscale-check-title">
+          {waiting ? MACHINES_WORDS.checkTitle(name) : MACHINES_WORDS.checkEnded(name)}
+        </h2>
+        <p id="tailscale-check-text">
+          {waiting ? MACHINES_WORDS.checkLine : MACHINES_WORDS.checkEndedLine}
+        </p>
+        <div className="b-actions">
+          <button type="button" className="button" onClick={onClose}>
+            {MACHINES_WORDS.later}
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            onClick={waiting ? onVerify : onAgain}
+          >
+            {waiting ? MACHINES_WORDS.verify : MACHINES_WORDS.checkAgain}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** The machine's status line and its button while Tailscale's check holds its try; else null. */
+type CheckLine = { line: string; label: string; press: () => void };
+
+function useCheckLine(connection: ConnectionState): CheckLine | null {
+  const { show, again } = useContext(CheckPrompt);
+  const check = connection.machine?.check;
+  if (check === undefined) return null;
+  const name = connection.otherComputer?.name ?? machineName(connection);
+  return check === "waiting"
+    ? { line: MACHINES_WORDS.checkWaiting(name), label: MACHINES_WORDS.verifyShow, press: show }
+    : { line: MACHINES_WORDS.checkEnded(name), label: MACHINES_WORDS.checkAgain, press: again };
 }
 
 /**
@@ -594,13 +716,16 @@ const waitLine = (stage: WaitStage, name: string) =>
 export function WaitCard({ connection }: { connection: ConnectionState }) {
   const other = connection.otherComputer!;
   const { now, trying, tryNow } = useWait(connection);
+  const checked = useCheckLine(connection);
   const stage = waitStage(connection, now, trying);
   return (
     <div className="facts settings-card" data-testid="other-waiting">
       <div className="settings-card-row">
         <span className="settings-card-text" role="status" aria-atomic="true">
-          <span className="settings-card-title other-wrap">{waitLine(stage, other.name)}</span>
-          {stage === "waiting" && (
+          <span className="settings-card-title other-wrap">
+            {checked?.line ?? waitLine(stage, other.name)}
+          </span>
+          {stage === "waiting" && checked === null && (
             <small>{OTHER_WORDS.check(other.name, isTailscaleHost(other.host))}</small>
           )}
         </span>
@@ -608,10 +733,10 @@ export function WaitCard({ connection }: { connection: ConnectionState }) {
           type="button"
           className="button"
           data-variant="primary"
-          aria-disabled={trying || undefined}
-          onClick={tryNow}
+          aria-disabled={(checked === null && trying) || undefined}
+          onClick={checked?.press ?? tryNow}
         >
-          {OTHER_WORDS.tryNow}
+          {checked?.label ?? OTHER_WORDS.tryNow}
         </button>
       </div>
     </div>
@@ -633,18 +758,21 @@ const CREW: Array<{ choice: AvatarChoice; variation: AvatarVariation }> = [
 function LoadingBots({
   other,
   view,
+  checked,
   onTry,
 }: {
   other: OtherComputer;
   view: Exclude<MachineView, "bots" | "ended" | "mismatch">;
+  checked: CheckLine | null;
   onTry: () => void;
 }) {
   const line =
-    view === "connected"
+    checked?.line ??
+    (view === "connected"
       ? OTHER_WORDS.connected(other.name)
       : view === "waiting"
         ? OTHER_WORDS.check(other.name, isTailscaleHost(other.host))
-        : waitLine(view, other.name);
+        : waitLine(view, other.name));
   return (
     <div className="loading-bots" data-testid="loading-bots" data-stage={view}>
       <div className="loading-crew" aria-hidden="true">
@@ -663,9 +791,14 @@ function LoadingBots({
           {line}
         </p>
       </div>
-      {view === "waiting" && (
-        <button type="button" className="button" data-variant="primary" onClick={onTry}>
-          {OTHER_WORDS.tryNow}
+      {(checked !== null || view === "waiting") && (
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          onClick={checked?.press ?? onTry}
+        >
+          {checked?.label ?? OTHER_WORDS.tryNow}
         </button>
       )}
     </div>
@@ -771,21 +904,23 @@ export function OtherPhone({ other }: { other: OtherComputer }) {
  */
 export function SavedWait({ connection }: { connection: ConnectionState }) {
   const { now, trying, tryNow } = useWait(connection);
+  const checked = useCheckLine(connection);
   const stage = connection.status === "connected" ? null : waitStage(connection, now, trying);
-  if (stage !== "waiting" && stage !== "trying") return null;
+  if (checked === null && stage !== "waiting" && stage !== "trying") return null;
   return (
     <div className="saved-wait" role="status" data-testid="saved-wait">
       <span className="other-wrap">
-        {OTHER_WORDS.stillConnecting(connection.otherComputer?.name ?? machineName(connection))}
+        {checked?.line ??
+          OTHER_WORDS.stillConnecting(connection.otherComputer?.name ?? machineName(connection))}
       </span>
       <button
         type="button"
         className="button"
         data-size="sm"
-        aria-disabled={trying || undefined}
-        onClick={tryNow}
+        aria-disabled={(checked === null && trying) || undefined}
+        onClick={checked?.press ?? tryNow}
       >
-        {OTHER_WORDS.tryNow}
+        {checked?.label ?? OTHER_WORDS.tryNow}
       </button>
     </div>
   );
@@ -803,6 +938,7 @@ export function OtherComputerCover({
   const { connection } = state;
   const other = connection.otherComputer!;
   const { now, trying, tryNow } = useWait(connection);
+  const checked = useCheckLine(connection);
   const view = machineView(state, now, trying);
   return (
     <div className="other-screen" data-testid="other-screen">
@@ -814,6 +950,7 @@ export function OtherComputerCover({
         <LoadingBots
           other={other}
           view={view === "bots" || view === "mismatch" ? "connected" : view}
+          checked={checked}
           onTry={tryNow}
         />
       )}
