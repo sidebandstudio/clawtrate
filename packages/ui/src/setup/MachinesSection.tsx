@@ -508,7 +508,12 @@ export function MachinePage({
     ) : machine.state === "trying" && other ? (
       <WaitCard connection={connection} />
     ) : machine.state === "ended" ? (
-      <EndedCard other={card} ssh={machine.kind === "ssh"} again={machine.current} />
+      <EndedCard
+        other={card}
+        ssh={machine.kind === "ssh"}
+        again={machine.current}
+        connection={connection}
+      />
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
         <div className="settings-card-row">
