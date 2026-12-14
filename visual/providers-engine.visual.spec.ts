@@ -1352,26 +1352,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect((await movesNow(page)).slice(before)).toEqual(["H3#b-section-title|Providers"]);
       });
 
-      test(`used up, ${grant}: Work removed while Back to chats has the keyboard, nothing moves (#2712)`, async ({
-        page,
-      }) => {
-        test.skip(!!size.phone, "At phone width a section stands alone, without Back to chats.");
-        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
-        await focusMoves(page);
-        const { settings, heading } = await toWork(page);
-        const close = settings.locator(".settings-close");
-        await close.focus();
-        await expect(close).toBeFocused();
-        const at = await keyboardAt(page);
-        const before = (await movesNow(page)).length;
-        await setWork(page, false);
-        await expect(heading).toHaveText("Providers");
-        await frames(page);
-        await frames(page);
-        await expect(close).toBeFocused();
-        expect(await keyboardAt(page)).toBe(at);
-        expect((await movesNow(page)).slice(before)).toEqual([]);
-      });
+      // Wide only: at phone width a section stands alone, without Back to chats on screen.
+      if (!size.phone)
+        test(`used up, ${grant}: Work removed while Back to chats has the keyboard, nothing moves (#2712)`, async ({
+          page,
+        }) => {
+          await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+          await focusMoves(page);
+          const { settings, heading } = await toWork(page);
+          const close = settings.locator(".settings-close");
+          await close.focus();
+          await expect(close).toBeFocused();
+          const at = await keyboardAt(page);
+          const before = (await movesNow(page)).length;
+          await setWork(page, false);
+          await expect(heading).toHaveText("Providers");
+          await frames(page);
+          await frames(page);
+          await expect(close).toBeFocused();
+          expect(await keyboardAt(page)).toBe(at);
+          expect((await movesNow(page)).slice(before)).toEqual([]);
+        });
 
       // A control made here, not what a real engine is shown to do: Settings opens on the list while
       // Work is not read yet, and its page arrives after.

@@ -133,6 +133,7 @@ import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { SettingsSlotsContext, type SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
+import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
 import { engineMachine } from "./format.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
@@ -2058,81 +2059,85 @@ export function Shell({
             }}
           />
         )}
-        {agentsPageOpen && whereFirst && (
-          <WhereBotsLive
-            here={state.connection.computer ?? "this computer"}
-            run={machine?.run ?? null}
-            before={info.gatewayBefore}
-            onThisMac={() => setHereChosen(true)}
-            onClose={() => {
-              setAgentsPage(false);
-              gatewaySeen();
-            }}
-          />
-        )}
-        {agentsPageOpen && !whereFirst && (
-          <FirstRun
-            key={agentsPage ? `open:${agentsPage.open}` : "first"}
-            agents={engineAgents}
-            accounts={state.accounts.accounts}
-            computer={state.connection.computer ?? "this computer"}
-            away={!state.connection.scopes.includes("owner")}
-            hello={state.connection.hello}
-            first={firstRunOn}
-            opened={agentsPage ? agentsPage.open : null}
-            machine={
-              onMachine
-                ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
-                : null
-            }
-            found={found}
-            onBringOver={openBring}
-            folderNote={folderNote}
-            gateway={firstRunOn && info.gatewayBefore !== undefined}
-            onChooseFolder={
-              chooseFolder
-                ? () =>
-                    void chooseFolder().then((home) => {
-                      if (home !== null) setBringOpen({ at: "choose", home });
-                    })
-                : typeFolder && openBring
-            }
-            onStart={() => {
-              setAgentsPage(false);
-              openNewBot();
-            }}
-            onClose={closeAgentsPage}
-          />
-        )}
-        {bringOpen !== null && state.connection.engine && (
-          <BringBotsOver
-            found={found}
-            over={bringOver}
-            agents={engineAgents}
-            running={state.engineImport}
-            bots={state.bots}
-            where={state.connection.computer ?? "this computer"}
-            initial={bringOpen}
-            onAgain={lookAgain}
-            onChooseFolder={chooseFolder}
-            onTypeFolder={typeFolder}
-            folderNote={folderNote}
-            onUpdates={() => {
-              setBringOpen(null);
-              onOpenSettings("updates");
-            }}
-            onOpen={(botId) => {
-              setBringOpen(null);
-              setAgentsPage(false);
-              selection.selectBot(botId);
-              lookAgain();
-            }}
-            onClose={() => {
-              setBringOpen(null);
-              lookAgain();
-            }}
-          />
-        )}
+        {/* The first run, and Bring your bots over from it, wait out of sight and as they were
+            while Settings is shown. */}
+        <DialogsWait.Provider value={settingsShown}>
+          {agentsPageOpen && whereFirst && (
+            <WhereBotsLive
+              here={state.connection.computer ?? "this computer"}
+              run={machine?.run ?? null}
+              before={info.gatewayBefore}
+              onThisMac={() => setHereChosen(true)}
+              onClose={() => {
+                setAgentsPage(false);
+                gatewaySeen();
+              }}
+            />
+          )}
+          {agentsPageOpen && !whereFirst && (
+            <FirstRun
+              key={agentsPage ? `open:${agentsPage.open}` : "first"}
+              agents={engineAgents}
+              accounts={state.accounts.accounts}
+              computer={state.connection.computer ?? "this computer"}
+              away={!state.connection.scopes.includes("owner")}
+              hello={state.connection.hello}
+              first={firstRunOn}
+              opened={agentsPage ? agentsPage.open : null}
+              machine={
+                onMachine
+                  ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
+                  : null
+              }
+              found={found}
+              onBringOver={openBring}
+              folderNote={folderNote}
+              gateway={firstRunOn && info.gatewayBefore !== undefined}
+              onChooseFolder={
+                chooseFolder
+                  ? () =>
+                      void chooseFolder().then((home) => {
+                        if (home !== null) setBringOpen({ at: "choose", home });
+                      })
+                  : typeFolder && openBring
+              }
+              onStart={() => {
+                setAgentsPage(false);
+                openNewBot();
+              }}
+              onClose={closeAgentsPage}
+            />
+          )}
+          {bringOpen !== null && state.connection.engine && (
+            <BringBotsOver
+              found={found}
+              over={bringOver}
+              agents={engineAgents}
+              running={state.engineImport}
+              bots={state.bots}
+              where={state.connection.computer ?? "this computer"}
+              initial={bringOpen}
+              onAgain={lookAgain}
+              onChooseFolder={chooseFolder}
+              onTypeFolder={typeFolder}
+              folderNote={folderNote}
+              onUpdates={() => {
+                setBringOpen(null);
+                onOpenSettings("updates");
+              }}
+              onOpen={(botId) => {
+                setBringOpen(null);
+                setAgentsPage(false);
+                selection.selectBot(botId);
+                lookAgain();
+              }}
+              onClose={() => {
+                setBringOpen(null);
+                lookAgain();
+              }}
+            />
+          )}
+        </DialogsWait.Provider>
         {bringOpen === null && (
           <BringNotice
             run={bringOver.run}
