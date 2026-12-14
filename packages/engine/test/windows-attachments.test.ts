@@ -25,7 +25,7 @@ import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { ScriptedAgent, type AgentAdapter, type TurnFile } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
@@ -226,6 +226,18 @@ function refuseRemoving(codes: Record<string, string>): { calls: string[]; lift(
   return { calls, lift };
 }
 
+/** Each line the process says on its console until the test ends, with the method that said it. */
+function consoleLines(): string[] {
+  const said: string[] = [];
+  for (const method of ["error", "warn", "log", "info", "debug"] as const) {
+    const spy = vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      said.push(`${method}: ${args.map(String).join(" ")}`);
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+  return said;
+}
+
 /** Each line names nothing of the file or its home, and none of the system's words. */
 function namesNothing(lines: readonly string[], ...secrets: string[]): void {
   for (const line of lines) {
@@ -239,9 +251,9 @@ const SAY = [{ type: "say" as const, pieces: ["Got it"] }];
 
 /**
  * An engine in `home` with the scripted agent as `codex`, and the files each turn was handed; what
- * it tells its log goes in `told`.
+ * it tells its log goes in `told`, unless it is started without one (`logged` false).
  */
-async function engine(home: string) {
+async function engine(home: string, logged = true) {
   const told: string[] = [];
   const agent = new ScriptedAgent({ turns: Array.from({ length: 10 }, () => SAY) });
   const given: (readonly TurnFile[])[] = [];
@@ -266,7 +278,7 @@ async function engine(home: string) {
     agents: new Map([["codex", adapter]]),
     env: {},
     clock: manualClock(),
-    log: (line) => told.push(line),
+    ...(logged && { log: (line: string) => void told.push(line) }),
   });
   onTestFinished(() => started.close());
   return { engine: started, given, told, peer: await owner(started.port) };
@@ -714,6 +726,7 @@ describe("a stored file a sweep can't remove", () => {
 
   it("goes on in a running engine: the task's delete stands, an upload ends and the log is told without a path", async () => {
     const home = join(tempDir("engine-store-"), "home");
+    const said = consoleLines();
     const running = await engine(home);
     const { botId, taskId } = await botAndTask(running.peer);
     const bytes = Buffer.from("made-up notes the system won't let go\n");
@@ -737,5 +750,33 @@ describe("a stored file a sweep can't remove", () => {
     expect(readdirSync(join(home, "files"))).toEqual([]);
     expect(running.told).toHaveLength(2);
     namesNothing(running.told, home, sha256(bytes), "notes");
+    // Its log alone is told: nothing goes to standard error as well.
+    expect(said).toEqual([]);
+  }, 60_000);
+
+  it("says the line on standard error, and only there, in a running engine started without a log", async () => {
+    const home = join(tempDir("engine-store-"), "home");
+    const said = consoleLines();
+    const running = await engine(home, false);
+    const { botId, taskId } = await botAndTask(running.peer);
+    const bytes = Buffer.from("made-up notes the system won't let go\n");
+    await sent(running, taskId, [await putFile(running.peer, taskId, "notes.txt", bytes)], 1);
+    const stored = join(home, "files", sha256(bytes));
+    const refusal = refuseRemoving({ [stored]: process.platform === "win32" ? "EPERM" : "EACCES" });
+    await deleted(running.peer, taskId);
+    expect(existsSync(stored)).toBe(true);
+    expect(said).toEqual([`error: ${FILE_NOT_REMOVED_LINE}`]);
+    // The sweep at an upload's end is refused too, and says it once more.
+    const other = await newTask(running.peer, botId);
+    const dropped = await putFile(running.peer, other, "other.txt", Buffer.from("made-up\n"));
+    expect(said).toEqual([`error: ${FILE_NOT_REMOVED_LINE}`, `error: ${FILE_NOT_REMOVED_LINE}`]);
+    refusal.lift();
+    expect(await ask(running.peer, "call", "file.drop", { fileId: dropped })).toMatchObject({
+      ok: true,
+    });
+    expect(readdirSync(join(home, "files"))).toEqual([]);
+    expect(said).toHaveLength(2);
+    expect(running.told).toEqual([]);
+    namesNothing(said, home, sha256(bytes), "notes");
   }, 60_000);
 });

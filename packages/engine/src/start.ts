@@ -33,7 +33,7 @@ import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
-import { createFileStore, sweepUnused } from "./tools/files.ts";
+import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -121,7 +121,10 @@ export interface StartEngineOptions {
    * this computer's loopback. Without it nothing is sent and nothing is kept to send.
    */
   pushUrl?: string;
-  /** Told a fixed line when something the engine does on its own fails, such as a notification. */
+  /**
+   * Told a fixed line when something the engine does on its own fails, such as a notification.
+   * Without it those lines go nowhere, but `FILE_NOT_REMOVED_LINE` goes to standard error.
+   */
   log?: (line: string) => void;
   /** `CLAWTRATE_ENGINE_PUSH_URL` was set but can't be used: `log` is told so once, at the start. */
   pushUnusable?: boolean;
@@ -179,6 +182,13 @@ const LAN_UNAVAILABLE_CALLERS = {
 
 const isObject = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Where the store's line goes in an engine started without `log`: standard error, and only
+ * `FILE_NOT_REMOVED_LINE`, whatever it is handed. Through `console`, which drops a write that
+ * fails, so a closed standard error never ends the engine.
+ */
+const fileNotRemovedToStderr = (): void => console.error(FILE_NOT_REMOVED_LINE);
 
 /** Starts the engine in `options.home` and resolves once its socket is listening. */
 export async function startEngine(options: StartEngineOptions): Promise<Engine> {
@@ -257,9 +267,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
-    // one store in the home. A file a sweep can't remove is told to `log`, never thrown from the
-    // record's listener or an upload's end.
-    const files = createFileStore(folder, { log: (line) => log?.(line) });
+    // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
+    // error, never thrown from the record's listener or an upload's end.
+    const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
     tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
     const held = record;
     uploads = createUploads({
