@@ -21,6 +21,8 @@ import {
 
 export { providerName };
 
+export const FIRST_BOT_NAME = "Juniper";
+
 export const ASK_FIRST_LABEL = "Ask before changes";
 
 export const askFirstLine = (name: string): string =>
