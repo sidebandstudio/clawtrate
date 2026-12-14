@@ -20,6 +20,8 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASK_ACTION_WORDS as W } from "../src/presentation/task-actions.ts";
 import type { Runtime } from "../src/runtime.ts";
+import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import {
   drawOver,
@@ -71,6 +73,7 @@ vi.mock("react-native", async () => {
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     Modal: "Modal",
+    StyleSheet: { absoluteFill: {} },
     Animated: {
       View: "Animated.View",
       Value: class {
@@ -115,7 +118,10 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaListener: "SafeAreaListener",
+  SafeAreaView: "SafeAreaView",
+}));
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => {
     native.copied.push(text);
@@ -165,6 +171,7 @@ async function listed(
     send?: (chat: EngineChat) => Runtime["send"];
     turns?: ScriptStep[][];
     pace?: ReturnType<typeof paced>;
+    shape?: WindowShape;
   } = {},
 ) {
   const { send } = options;
@@ -179,18 +186,26 @@ async function listed(
   const renderer = await drawOver(
     chat,
     (state) =>
-      createElement(BotTasks, {
-        state,
-        bot: state.bots.find((each) => each.id === chat.botId)!,
-        seen: {},
-        now: Date.now(),
-        openKey: null,
-        onOpenBeside: options.onOpenBeside,
-        onBack: () => {},
-        onProfile: () => {},
-        onOpenTask: () => {},
-        onTaskGone: () => {},
-      }),
+      createElement(
+        VerticalBarHost.Provider,
+        {
+          value: options.shape
+            ? { shape: options.shape, BarView: () => null, ScrollHeaderGuide: "ScrollHeaderGuide" }
+            : null,
+        },
+        createElement(BotTasks, {
+          state,
+          bot: state.bots.find((each) => each.id === chat.botId)!,
+          seen: {},
+          now: Date.now(),
+          openKey: null,
+          onOpenBeside: options.onOpenBeside,
+          onBack: () => {},
+          onProfile: () => {},
+          onOpenTask: () => {},
+          onTaskGone: () => {},
+        }),
+      ),
     { runtime },
   );
   const title = () => chat.task().title;
@@ -323,6 +338,40 @@ describe("Rename on the engine (F-056)", () => {
     await act(() => chat.held.release());
     await settle(() => title() === "Disk report");
     expect(titleOf(renderer, key)).toBe("Disk report");
+  });
+
+  it("F-678: on a folded Duo the field starts below the clock and connection mark, not under them", async () => {
+    const { chat, renderer } = await listed({
+      shape: {
+        width: 466,
+        height: 678,
+        hasHinge: true,
+        sizeClass: "compact",
+        verticalBarEdge: "right",
+        nativeBar: true,
+        safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+        regions: [],
+      },
+    });
+    await rename(renderer, chat.key);
+    const guide = renderer.root.find((node) => String(node.type) === "ScrollHeaderGuide");
+    expect(guide.props.bodyID).toBe("rename-sheet");
+    await act(async () => guide.props.onClearanceChange({ nativeEvent: { height: 72 } }));
+    // The header holds the clock's height, so the field below it starts at the clock's foot.
+    const header = guide.parent!;
+    expect(header.props.style).toEqual({ minHeight: 72 });
+    expect(header.findAll((node) => node.props.testID === "rename-field")).toHaveLength(0);
+    // Cancel and Save share the top row; the title takes its own row under them.
+    const row = one(renderer, "rename-header");
+    expect(textOf(row)).not.toContain(W.renameTitle);
+    for (const id of ["rename-cancel", "rename-save"])
+      expect(row.findAll((node) => node.props.testID === id).length).toBeGreaterThan(0);
+    expect(textOf(header)).toContain(W.renameTitle);
+
+    // On the regular iPhone, the one row keeps the title between Cancel and Save.
+    const phone = await listed();
+    await rename(phone.renderer, phone.chat.key);
+    expect(textOf(one(phone.renderer, "rename-header"))).toContain(W.renameTitle);
   });
 
   it("an empty name says so and sends nothing; the same name, or Cancel, closes it and sends nothing", async () => {

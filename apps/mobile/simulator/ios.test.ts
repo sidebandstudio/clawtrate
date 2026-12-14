@@ -5646,6 +5646,27 @@ describe("the iOS app", () => {
         }
         return body!;
       };
+      // A sheet's Cancel and its filled button share the top row, the button clear of the clock
+      // and connection mark; on the folded Duo the title is whole on its own row under them.
+      const sheetHeader = async (id: string, cancelId: string, actionId: string, title: RegExp) => {
+        const boxes = await layout();
+        const [cancel, action, heading] = [cancelId, actionId, `${id}-title`].map((each) => {
+          const box = boxes.get(each)?.[0];
+          expect(box, each).toBeDefined();
+          return box!;
+        });
+        expect(Math.min(cancel!.y2, action!.y2)).toBeGreaterThan(Math.max(cancel!.y1, action!.y1));
+        expect(heading!.text).toMatch(title);
+        if (!duo) return;
+        const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        const left = shape.bar === "left" ? shape.safe.left - 2 : 0;
+        const right = shape.width - (shape.bar === "right" ? shape.safe.right : 0) + 2;
+        expect(cancel!.x1).toBeGreaterThanOrEqual(left);
+        expect(action!.x2).toBeLessThanOrEqual(right);
+        expect(heading!.y1).toBeGreaterThanOrEqual(Math.max(cancel!.y2, action!.y2) - 2);
+        expect(heading!.x1).toBeGreaterThanOrEqual(left);
+        expect(heading!.x2).toBeLessThanOrEqual(right);
+      };
       // A bot that answers "Noted: " and its message, with long instructions and one task.
       const [agrimony] = await engineBots(url, credential, ["Agrimony"], ENGINE_NOTER);
       const tasksPage = { id: `bot-tasks-${agrimony}` };
@@ -5653,17 +5674,27 @@ describe("the iOS app", () => {
         "Before leaving the workshop, check the spare batteries, label the charger, and pack the field notebook with the equipment.";
       const content = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${passage}`).join("\n\n");
       await engineInstruction(url, credential, agrimony!, "AGENTS.md", content);
+      const taskName = "Screen frame check";
       const key = await engineTask(
         url,
         credential,
         agrimony!,
         // Short, so its reply is on screen when the task opens.
         "The backup finished at noon.",
-        "Screen frame check",
+        taskName,
       );
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
+      // An added subscription, which Providers can rename.
+      const subscriptionHome = mkdtempSync(join(tmpdir(), "clawtrate-ios-frame-"));
+      onTestFinished(() => rmSync(subscriptionHome, { recursive: true, force: true }));
+      const {
+        made: [subscription],
+      } = await engineSubscription(url, credential, "Cold frame", subscriptionHome);
+      onTestFinished(
+        async () => void (await engineRemoveSubscription(url, credential, subscription!)),
+      );
       try {
         launch({ fresh: true, engine: "joined" });
         const welcome = { id: "welcome" };
@@ -5743,6 +5774,56 @@ describe("the iOS app", () => {
             waitFor({ id: "home" }),
           ]);
         }
+        const bot = { id: `bot-${agrimony}` };
+        await steps("frame-duplicate", [
+          waitFor(bot, 60_000),
+          ...holdUntilShown(bot, "Duplicate…", "Hold Agrimony"),
+          tap("Duplicate…"),
+          waitFor({ id: "duplicate-name" }, 20_000),
+        ]);
+        await sheetHeader(
+          "duplicate",
+          "duplicate-cancel",
+          "duplicate-send",
+          /^Duplicate Agrimony$/,
+        );
+        await take("duplicate");
+        await steps("frame-import", [
+          tap({ id: "duplicate-cancel" }),
+          waitGone({ id: "duplicate-name" }),
+          tap({ id: "new-bot-open" }),
+          waitFor({ id: "new-bot-import" }, 20_000),
+          tap({ id: "new-bot-import" }),
+          waitFor({ id: "import-choose" }, 20_000),
+        ]);
+        await sheetHeader("import", "import-cancel", "import-send", /^Import a bot$/);
+        await take("import");
+        await steps("frame-provider-rename", [
+          tap({ id: "import-cancel" }),
+          waitGone({ id: "import-choose" }),
+          waitFor(bot, 20_000),
+          ...openSettings,
+          scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
+          tap({ id: "providers-open" }),
+          waitFor({ id: "providers" }, 20_000),
+          scrollTo({ id: `provider-rename-codex:${subscription}` }, "DOWN"),
+          tap({ id: `provider-rename-codex:${subscription}` }),
+          waitFor({ id: "provider-rename-field" }, 20_000),
+        ]);
+        await sheetHeader(
+          "provider-rename",
+          "provider-rename-cancel",
+          "provider-rename-done",
+          /Cold frame$/,
+        );
+        await take("provider-rename");
+        await steps("frame-provider-rename-close", [
+          tap({ id: "provider-rename-cancel" }),
+          waitGone({ id: "provider-rename-field" }),
+          tap({ id: "providers-back" }),
+          tap({ id: "settings-close" }),
+          waitFor({ id: "home" }),
+        ]);
         // The engine keeps no arrangement of the bots, so Home has no Sort and a bot no Move to…:
         // the order editor and the section sheet are a gateway's.
         await open("bot-tasks", [...openBotTasks(agrimony!), waitFor(tasksPage)]);
@@ -5777,13 +5858,32 @@ describe("the iOS app", () => {
           tap({ id: "bot-routines" }),
           waitFor({ id: "routines-screen" }),
         ]);
-        await open("task-rename", [
+        await steps("frame-task-rename", [
           tap({ id: "back" }),
           waitFor(tasksPage),
           waitFor(task),
           { longPressOn: task },
           tap("Rename"),
           waitFor({ id: "rename-field" }),
+        ]);
+        // On the folded Duo the field starts below the foot of the clock and connection mark.
+        await viewport("rename-sheet", "rename-frame", "rename-field", 16);
+        await sheetHeader("rename", "rename-cancel", "rename-save", /^Rename task$/);
+        await take("task-rename");
+        // The field opens focused with the keyboard up and the cursor after the name: words typed
+        // with no tap go on its end. A fresh device's first keyboard shows its tip about sliding to
+        // type, closed once it comes.
+        await steps("frame-task-rename-focus", [
+          still,
+          {
+            runFlow: {
+              when: { visible: { text: "Continue" } },
+              commands: [tap({ text: "Continue" })],
+            },
+          },
+          waitFor({ id: "space" }, 20_000),
+          { inputText: "Frames" },
+          see({ id: "rename-field", text: lit(`${taskName}Frames`) }),
         ]);
         await steps("frame-select-text", [
           tap({ id: "rename-cancel" }),
@@ -7978,6 +8078,9 @@ describe("the iOS app", () => {
           await steps(`engine-hidden-composer-${tag}`, [
             waitFor({ id: "home" }, 120_000),
             waitFor({ id: `bot-${ada}` }, 60_000),
+            // At the largest size the row's grey line wraps, and its middle, where a tap lands,
+            // falls below the list.
+            scrollTo({ id: `bot-${ada}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
             tap({ id: `bot-${ada}` }),
             waitFor({ id: "composer-field" }, 60_000),
             typeInto("composer-field", "/"),
@@ -10653,6 +10756,60 @@ describe("the iOS app", () => {
         }
       }
       expect(await engineTasks(url, credential, ada!, 3)).toHaveLength(3);
+    },
+  );
+
+  it(
+    "on the engine: F-720: iPhone Home's bot rows say what each bot is doing",
+    { tags: ["engine"], timeout: 20 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const names = ["Pip", "Fern", "Ada", "Otto"];
+      const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
+      const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
+      onTestFinished(async () => {
+        await engineLeave(url, credential, pip!);
+        await engineRemoveBots(url, credential, names);
+      });
+      const [fern, otto] = await engineBots(url, credential, ["Fern", "Otto"]);
+      const working = await engineWorking(url, credential, fern!);
+      const question = await engineTask(url, credential, pip!, "Water the garden", "Watering");
+      await until("the question", async () =>
+        (await engineRequests(url, credential, question)).find((row) => row.status === "open"),
+      );
+      await engineTask(url, credential, ada!, "Two packets of beans", "Seed order");
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("bot-rows", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${question}` }, 60_000),
+        waitFor({ id: `recent-${working}`, text: ".*Working.*" }, 60_000),
+        waitFor({ id: "home-bots" }),
+        still,
+      ]);
+      await shoot("home-bot-rows", "dark");
+      // From the screen's hierarchy, so a row below the folded Duo's fold is read too.
+      const boxes = await until("Ada's line", async () => {
+        const at = await layout();
+        return at.get(`bot-preview-${ada}`)?.[0]?.text === "Noted: Two packets of beans"
+          ? at
+          : null;
+      });
+      const text = (id: string) => boxes.get(id)?.[0]?.text;
+      expect(text(`bot-time-${fern}`)).toBe("Working");
+      expect(text(`bot-preview-${pip}`)).toBe("Waiting for you: a question");
+      const list = boxes.get("home")![0]!;
+      for (const id of [pip, fern, ada, otto]) {
+        const row = boxes.get(`bot-${id}`)?.[0];
+        expect(row, id).toBeDefined();
+        // Still one bot row tall, so four bots fit under Needs you and Recent.
+        expect(row!.y2 - row!.y1, id).toBeLessThanOrEqual(69);
+        if (!isDuo) expect(row!.y2, id).toBeLessThanOrEqual(list.y2 + 1);
+      }
     },
   );
 

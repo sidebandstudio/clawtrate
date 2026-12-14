@@ -34,7 +34,7 @@ import { MAX_READS } from "../../../packages/ui/src/cards/raw-reads.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
-import { DARK, LIGHT } from "../src/theme/tokens.ts";
+import { DARK, FONTS, LIGHT } from "../src/theme/tokens.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -620,11 +620,18 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     // The verb, the kind's icon and the object; the icon has no words.
     const ran = card(drawn, "Ran cat");
     const sentence = one(drawn, "action-sentence", ran);
-    expect(textOf(sentence).replace(/\s+/g, " ")).toBe("Ran cat");
-    expect(textOf(one(drawn, "action-detail", ran))).toBe("notes/space.md");
+    // A command line is the object, whole and in one typeface, with no detail line under it.
+    expect(textOf(sentence).replace(/\s+/g, " ")).toBe("Ran cat notes/space.md");
+    expect(all(drawn, "action-detail", ran)).toHaveLength(0);
+    const object = sentence.findAll(
+      (node) => typeof node.type === "string" && node.children.join("") === " cat notes/space.md",
+    );
+    expect(styleOf(object[0]!).fontFamily).toBe(FONTS.mono);
     expect(sentence.findAll((node) => (node.type as string) === "Svg")).toHaveLength(1);
+    // A command that returned, with no time recorded, has nothing at its right: no "Call made".
+    expect(all(drawn, "action-state", ran)).toHaveLength(0);
     const fold = card(drawn, "Web search");
-    expect(textOf(one(drawn, "action-state", fold))).toBe("1 failed · 1 call made");
+    expect(textOf(one(drawn, "action-state", fold))).toBe("1 failed");
     expect(colorOf(one(drawn, "action-state", fold))).toBe(LIGHT.danger);
     expect(all(drawn, "action-fold")).toHaveLength(1);
     // Nothing is opened yet: no readable view, no Raw.
@@ -681,7 +688,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
         node.children.join("").includes(args),
     );
     expect(leaves).toHaveLength(1);
-    expect(one(drawn, "action-detail", box).props.numberOfLines).toBeUndefined();
+    expect(one(drawn, "action-sentence", box).props.numberOfLines).toBeUndefined();
     const readable = textOf(one(drawn, "action-readable", box));
     expect(readable).toContain("Runs on");
     expect(readable).not.toContain("Command");
@@ -904,7 +911,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await settle(() => native.copied.length === 1);
     const shown = command.replaceAll(SECRET, REDACTED);
     expect(native.copied).toEqual([shown]);
-    expect(textOf(one(drawn, "action-detail", shell(ran)))).toBe(shown.slice("rsync ".length));
+    expect(textOf(one(drawn, "action-sentence", shell(ran)))).toContain(shown);
     expect(native.announced).toContain("Copied command");
     expect(ran.props.accessibilityActions).toContainEqual({
       name: "copyCommand",

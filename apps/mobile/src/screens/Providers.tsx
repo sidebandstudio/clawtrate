@@ -17,10 +17,11 @@ import {
   subscriptionName,
 } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { SheetHeader } from "../components/SheetHeader.tsx";
 import { SettingsDivider, SettingsGroup, SettingsRow } from "../components/SettingsRows.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
-import { Button, SHEET_TURNS, Txt } from "../components/ui.tsx";
+import { SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -219,38 +220,28 @@ function RenameSheet({
       }}
     >
       <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
-        <ClockRow
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: S["space-2"],
-            padding: S["space-4"],
+        <SheetHeader
+          id="provider-rename"
+          bodyID="provider-rename-sheet"
+          title={title}
+          cancel={{
+            testID: "provider-rename-cancel",
+            label: "Cancel",
+            disabled: busy,
+            onPress: close,
           }}
+          action={{
+            testID: "provider-rename-done",
+            label: busy ? "Saving…" : W.done,
+            disabled: problem !== null || busy,
+            busy,
+            onPress: () => void save(),
+          }}
+        />
+        <View
+          testID="provider-rename-sheet"
+          style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}
         >
-          <Button
-            testID="provider-rename-cancel"
-            label="Cancel"
-            variant="quiet"
-            disabled={busy}
-            style={{ minHeight: TOUCH.taskRow }}
-            onPress={close}
-          />
-          <Txt size={TOUCH.bodyText} weight="strong" accessibilityRole="header">
-            {title}
-          </Txt>
-          <Button
-            testID="provider-rename-done"
-            label={busy ? "Saving…" : W.done}
-            variant="primary"
-            disabled={problem !== null || busy}
-            busy={busy}
-            style={{ minHeight: TOUCH.taskRow }}
-            onPress={() => void save()}
-          />
-        </ClockRow>
-        <View style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}>
           <Txt size={S["text-sm"]} color="text-faint">
             {W.name}
           </Txt>

@@ -71,7 +71,10 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaListener: "SafeAreaListener",
+  SafeAreaView: "SafeAreaView",
+}));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -310,7 +313,7 @@ it("F-048: on the folded Duo, Duplicate's title takes its own row under Cancel a
   const shape = {
     width: 466,
     height: 678,
-    hasHinge: false,
+    hasHinge: true,
     sizeClass: "compact",
     verticalBarEdge: "right",
     nativeBar: true,

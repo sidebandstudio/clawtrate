@@ -1890,6 +1890,52 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
+  it("F-678: on the folded Duo, renaming a subscription puts Cancel and Done on the top row's edges and the title, whole, on its own row under them", () => {
+    const shape: WindowShape = {
+      width: 466,
+      height: 678,
+      hasHinge: true,
+      sizeClass: "compact",
+      verticalBarEdge: "right",
+      nativeBar: true,
+      safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+      regions: [],
+    };
+    const runtime = {
+      client: { store: { get: () => ({ ...initialState, ...extra }) } },
+    } as Partial<Runtime>;
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      shape,
+      () => {},
+      undefined,
+      true,
+      runtime,
+      extra,
+    );
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const host = (id: string) =>
+      renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+    const above = (node: ReactTestInstance, test: (at: ReactTestInstance) => boolean) => {
+      let at = node.parent;
+      while (at && !test(at)) at = at.parent;
+      return at!;
+    };
+    const sheet = above(host("provider-rename-field"), (at) => String(at.type) === "SafeAreaView");
+    const [title] = sheet.findAll(
+      (node) => String(node.type) === "Text" && node.props.accessibilityRole === "header",
+    );
+    const row = above(host("provider-rename-done"), (at) =>
+      [at.props.style].flat().some((each) => each?.flexDirection === "row"),
+    );
+    expect(row.findAll((node) => node === host("provider-rename-cancel"))).toHaveLength(1);
+    expect(row.findAll((node) => node === title)).toEqual([]);
+    expect(textOf(title!)).toBe(textOf(host("provider-rename-title")));
+    expect(title!.props.numberOfLines).toBeUndefined();
+  });
+
   it("F-476: while a rename waits, Done says Saving… and takes no tap, nothing else changes, and an answer with no reason says the name isn't confirmed", async () => {
     let fail!: (error: Error) => void;
     const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
