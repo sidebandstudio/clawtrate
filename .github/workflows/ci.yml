@@ -481,6 +481,27 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # The engine's links to a bot's skills, junctions on Windows, made in temporary folders of the
+      # tests' own, and the commands that read those skills. windows-skills.test.ts refuses every
+      # link but a junction, as Windows does an account that may not make links; skipped elsewhere.
+      - name: Check a bot's skill links on Windows
+        run: pnpm exec vitest run ./packages/engine/test/bots/skills.test.ts ./packages/engine/test/bots/windows-skills.test.ts ./packages/engine/test/agent-commands.test.ts --reporter=verbose
+      # From record.test.ts, whose other cases are not yet run on Windows, the five cases of a bot
+      # folder put back or copied with the engine's skill links: each listed with its outcome, and
+      # all five must run and pass.
+      - name: Check a bot folder put back or copied keeps its own skills on Windows
+        shell: bash
+        run: |
+          pnpm exec vitest run ./packages/engine/test/bots/record.test.ts \
+            -t "skill links stay its own|takes the engine's links out|copy of a bot to its own skills|put-back folder with no links|a lookalike of the engine's" \
+            --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/bot-skills-kept.json"
+          node -e '
+            const ran = require(process.argv[1]);
+            if (ran.numPassedTests !== 5 || ran.numFailedTests !== 0) {
+              console.error(`Expected 5 cases to pass; ${ran.numPassedTests} passed, ${ran.numFailedTests} failed.`);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/bot-skills-kept.json"
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop

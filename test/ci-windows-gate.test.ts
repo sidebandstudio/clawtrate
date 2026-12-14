@@ -60,6 +60,17 @@ const STEPS: { step: string; uses: string[] }[] = [
     step: "vitest run ./apps/desktop/test/update/windows-download-acl.test.ts",
     uses: ["vitest.config.ts"],
   },
+  {
+    // Tests under packages/: the walk goes into the packages they import, and on to the helpers
+    // they load from outside them. The run's own temporary folder is vitest.config.ts's
+    // globalSetup, which no import names, and each test's is named here too.
+    step: "vitest run ./packages/engine/test/bots/skills.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
+    step: "vitest run ./packages/engine/test/bots/record.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {
     step: "vitest run apps/desktop/test/windows-secure-storage.test.ts",
@@ -127,7 +138,8 @@ describe("the windows job's gate", () => {
         expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
         return found;
       });
-      for (const file of reached([...tests, ...files]))
+      const packages = tests.some((test) => test.startsWith("packages/"));
+      for (const file of reached([...tests, ...files], { packages }))
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
     expect([...missing], "files the windows job uses that WINDOWS_PATHS leaves out").toEqual([]);
