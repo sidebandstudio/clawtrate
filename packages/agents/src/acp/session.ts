@@ -24,7 +24,7 @@ import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { childEnded, type CodexProcess as AgentProcess } from "../codex/transport.ts";
-import { turnText } from "../context.ts";
+import { forConversation, turnText } from "../context.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
 import { OpenWork } from "../settle.ts";
@@ -129,6 +129,8 @@ export class AcpSession implements AgentSession {
   #state: SessionEvent = { type: "session", status: "starting" };
   #capabilities: AgentCapabilitiesV1 = {};
   #sessionId: string | null = null;
+  /** The conversation went on from the one it was asked to resume, not a new one. */
+  #resumed = false;
   #settings: SessionSettings = {};
   /** The bot's instructions, still to go with this process's first prompt. */
   #instructions: string | undefined;
@@ -203,6 +205,7 @@ export class AcpSession implements AgentSession {
       await this.#handshake();
       const updatesBefore = this.#configUpdates;
       const { setup, gone } = await this.#startConversation();
+      this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
       this.#settled(setup, updatesBefore);
       const model = this.#settings.model?.current;
       this.#emit({
@@ -493,7 +496,10 @@ export class AcpSession implements AgentSession {
       this.#instructions = undefined;
     }
     // Every file is named by its path, for the agent to read with its own tools.
-    prompt.push({ type: "text", text: turnText(input, input.files) });
+    prompt.push({
+      type: "text",
+      text: turnText(forConversation(input, this.#resumed), input.files),
+    });
     turn.dispatched = true;
     this.#rpc.request<unknown>("session/prompt", { sessionId: this.#sessionId, prompt }).then(
       (answer) => this.#end(turn, this.#ending(answer)),

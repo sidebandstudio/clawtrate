@@ -219,7 +219,7 @@ Elsewhere:
 
 - **Files and the changed-files list** read the working folder through the working machine. While it's away, the Files tab leads with "MacBook Air isn't connected" and "Juniper's working files show here when it's back", then lists identity, memory and skills under "On Mac mini".
 - **Files the person sends** are copied to the working machine before the turn.
-- **Changing Works on** starts a working folder on the new machine, with identity, memory and skills from home. The working files stay on the old machine. The agent's conversation starts fresh, because the program keeps it on the old machine; the runner already does this when the subscription changes.
+- **Changing Works on** starts a working folder on the new machine, with identity, memory and skills from home. The working files stay on the old machine. The agent's conversation can't go on there, because the program keeps it on the old machine, so the new one is handed the conversation so far, as the runner already does when the subscription changes.
 - **Remove and Leave** leave the bots' working folders on the machine.
 
 ![Juniper's Files at 1440 while MacBook Air is away: "MacBook Air isn't connected", "Juniper's working files show here when it's back", then AGENTS.md, SOUL.md, MEMORY.md, memory and skills under "On Mac mini".](machines/files-away-dark-1440.png)

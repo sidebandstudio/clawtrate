@@ -371,6 +371,35 @@ describe("the Claude Code adapter, against recordings", () => {
     },
   );
 
+  it("gives the conversation so far only to a conversation that turned out gone", async () => {
+    // The hand-made recording, its message sent again to the new conversation with the history
+    // ahead of it. The first try, to the stored conversation, has none.
+    const base = loadRecording("resume_missing_result/claude_transcript.ndjson");
+    const history = "<task-history>\nThe person asked for a stats page.\n</task-history>";
+    const text = prompts(base)[0]!;
+    let offers = 0;
+    const entries = base.entries.map((entry) => {
+      const frame =
+        entry.type === "expect_outbound" ? (entry.frame as Record<string, unknown>) : {};
+      if (frame.type !== "prompt.offer" || ++offers === 1) return entry;
+      const message = frame.message as Record<string, unknown>;
+      const again = { ...message, message: { role: "user", content: `${history}\n\n${text}` } };
+      return { ...entry, frame: { ...frame, message: again } };
+    });
+    const played = play({ ...base, entries } as Recording);
+    const gone = base.metadata?.resumeSessionId as string;
+    const watched = await open(played, { resumeSessionId: gone });
+    await watched.session.startTurn({ turnId: "t1", text, history, files: [] });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    await watched.closed();
+    played.player.finish();
+    expect(of(watched.events, "session")[1]).toEqual({
+      type: "session",
+      status: "ready",
+      conversationGone: true,
+    });
+  });
+
   it("steers a running turn, which ends once with the steered answer", async () => {
     const played = play("message_steering/claude_transcript.ndjson");
     const [initial, steer] = prompts(played.recording);
