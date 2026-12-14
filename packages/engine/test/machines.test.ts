@@ -147,11 +147,12 @@ const closing = (session: AgentSession) =>
  * A whole engine in `engineHome`, whose scripted agents are kept in `agents`, and its owner. Codex
  * is signed in there, and Claude Code is signed out.
  */
-async function engineAt(engineHome: string, agents: ScriptedAgent[] = []) {
+async function engineAt(engineHome: string, agents: ScriptedAgent[] = [], named: string[] = []) {
   const adapter = (signedIn: boolean): AgentAdapter => ({
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
     look: async () => ({ found: true, signedIn }),
+    nameTask: async ({ text }) => (named.push(text), "Named"),
     openSession: (input) => {
       const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done"] }]] });
       agents.push(agent);
@@ -882,6 +883,32 @@ describe("after a machine is removed", () => {
     const task = await command(me, "task.create", { botId, title: "Plan" });
     return { botId, taskId: (task.made as string[])[0]! };
   };
+
+  it("F-710 this engine's agent never names a task from what was sent for another machine", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const named: string[] = [];
+    const first = await engineAt(engineHome, [], named);
+    const { frame } = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const machineId = (frame as { machine: { id: string } }).machine.id;
+    const pip = await newBot(first.me, "Pip");
+    const otto = await newBot(first.me, "Otto");
+    await first.running.close();
+    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+    db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, pip.botId);
+    db.close();
+
+    const { me } = await engineAt(engineHome, [], named);
+    const again = (taskId: string) => ask(me, "call", "task.name.again", { taskId });
+    await command(me, "message.send", { taskId: pip.taskId, text: "Plan the launch." });
+    expect(await again(pip.taskId)).toEqual({ value: { status: "failed", reason: "noModel" } });
+    // At home, the same asks this engine's agent.
+    await command(me, "message.send", { taskId: otto.taskId, text: "Plan the party." });
+    expect(await again(otto.taskId)).toEqual({ value: { status: "renamed", name: "Named" } });
+    expect(named).toEqual([expect.stringContaining("Plan the party.")]);
+  });
 
   it("F-710 a machine whose end the engine didn't keep is ended at its next start", async () => {
     const engineHome = join(tempDir("engine-home-"), "home");
