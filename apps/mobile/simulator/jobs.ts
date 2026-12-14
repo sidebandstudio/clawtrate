@@ -77,7 +77,6 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // 15
     "on the engine: F-668:", // 13
     "on the engine: F-015 F-017 F-019:", // 5
-    "on the engine: F-663:", // 5
   ],
   [
     "on the engine: the bot profile:", // 36
@@ -88,7 +87,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
   ],
   [
     "on the engine: F-063 F-065:", // 27
-    "on the engine: F-112 F-113 F-292 F-302 F-303:", // 19
+    "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663:", // 24
     "on the engine: F-662:", // 17
     "on the engine: F-115: on iPhone, tapping a PDF", // 14
     "on the engine: made and rename lines:", // 11
@@ -105,7 +104,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
   [
     "on the engine: connecting, can't reach and Machines:", // 24
     "on the engine: on iPhone, long names:", // 23
-    "on the engine: F-043:", // 15
+    "on the engine: F-043: on iPhone", // 15
     "on the engine: sends a file:", // 14
     "on the engine: F-064:", // 12
     "on the engine: F-427:", // 3
