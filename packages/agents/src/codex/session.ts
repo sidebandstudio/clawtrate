@@ -12,6 +12,7 @@ import type {
 } from "../adapter.ts";
 import { UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
+import { forConversation } from "../context.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
@@ -46,6 +47,8 @@ export class CodexSession implements AgentSession {
   readonly #endedTurns = new Set<string>();
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
+  /** The conversation went on from the one it was asked to resume, not a new one. */
+  #resumed = false;
   #turn: Turn | null = null;
   #limits: RateLimitSnapshot | null = null;
   /** The limits last reported, so an update that changes nothing reports nothing. */
@@ -81,6 +84,7 @@ export class CodexSession implements AgentSession {
       await handshake(this.#rpc, version);
       const { threadId, gone, ran } = await openConversation(this.#rpc, this.#input);
       this.#threadId = threadId;
+      this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
       const said = gone ? { conversationGone: true as const } : {};
       this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said, ...ran });
     } catch (error) {
@@ -116,7 +120,7 @@ export class CodexSession implements AgentSession {
     try {
       const response = await this.#rpc.request<TurnStartResponse>("turn/start", {
         threadId: this.#threadId,
-        input: turnInput(input),
+        input: turnInput(forConversation(input, this.#resumed)),
         cwd,
         ...permissionPolicy(permissionMode),
         approvalsReviewer: "user",

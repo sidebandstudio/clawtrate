@@ -2,8 +2,8 @@
 - region "homelab Your bots":
   - button "Back to Machines"
   - heading "homelab Your bots" [level=3]
-  - status: Still connecting to homelab… Check that the machine is online.
-  - button "Try now"
+  - status: Can't reach homelab. Check that the machine is online.
+  - button "Try again"
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status

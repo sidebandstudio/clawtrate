@@ -9,8 +9,80 @@ import {
   type EngineSocket,
   type PairedDevice,
 } from "@clawtrate/engine-client";
-import { deviceNameFor, isEngineLink, parseEngineLink } from "./engine-link.ts";
-import type { SetupCodeProblem, SetupCodes } from "./setup-code.ts";
+import { deviceNameFor, isEngineLink, parseEngineLink, type EngineLink } from "./engine-link.ts";
+
+// The code page's contract with what reads and redeems a code (`SetupCodeEntry`).
+export type SetupCodeSource = "scan" | "paste";
+
+/** Why a code didn't join this phone to an engine. */
+export type SetupCodeProblem =
+  | "invalid"
+  | "unsafe-address"
+  | "expired"
+  | "code-refused"
+  | "unreachable"
+  | "unavailable"
+  /** The code went, and the connection dropped before the engine let the phone in. */
+  | "join-dropped"
+  | "failed";
+
+export type SetupCodeReview = {
+  url: string;
+  /** The engine's link as it was read: what the review shows, checks and dials all come from it. */
+  engine: EngineLink;
+  expiresAtMs: number;
+  discard?: () => void;
+  redeem(): Promise<SetupCodeProblem | "paired" | void>;
+};
+
+type Inspection = { review: SetupCodeReview } | { problem: SetupCodeProblem };
+export type SetupCodes = {
+  inspect(value: string): Inspection;
+  /** End the join under way. True when the code page stays to say why: its code went. */
+  cancel(): Promise<boolean | void>;
+};
+
+/** Keep parser failures independent of the input. */
+export function inspectSetupCode(codes: SetupCodes | undefined, value: string): Inspection {
+  let result: Inspection = { problem: codes ? "invalid" : "unavailable" };
+  if (codes && value.trim()) {
+    try {
+      result = codes.inspect(value.trim());
+    } catch {
+      // A parser error can include its input. Show only the fixed copy for invalid codes.
+    }
+  }
+  return result;
+}
+
+/** Review holds one credential at a time, and Connect consumes it before starting any work. */
+export function setupCodeSelection() {
+  let held: SetupCodeReview | null = null;
+  return {
+    get pending() {
+      return held !== null;
+    },
+    choose(review: SetupCodeReview): boolean {
+      if (held) return false;
+      held = review;
+      return true;
+    },
+    clear() {
+      held?.discard?.();
+      held = null;
+    },
+    take(now: number): Inspection | null {
+      const review = held;
+      held = null;
+      if (!review) return null;
+      if (review.expiresAtMs <= now) {
+        review.discard?.();
+        return { problem: "expired" };
+      }
+      return { review };
+    },
+  };
+}
 
 /** A code lasts five minutes from when the computer made it: one held longer has surely expired. */
 export const ENGINE_CODE_MS = 5 * 60_000;
@@ -36,11 +108,10 @@ export type EngineJoin = {
 type Outcome = SetupCodeProblem | "paired" | void;
 
 /**
- * Setup codes that take an engine's link, told apart by its form, and hand anything else to the
- * gateway's own (`gateway`), or refuse it where there is none. Cancelling a join whose code went
- * says so on the page (`true`): the code is used up.
+ * Setup codes that take an engine's link, told apart by its form, and refuse anything else.
+ * Cancelling a join whose code went says so on the page (`true`): the code is used up.
  */
-export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes {
+export function engineCodes(join: EngineJoin): SetupCodes {
   const now = join.now ?? Date.now;
   const waitMs = join.waitMs ?? JOIN_WAIT_MS;
   let cancel: (() => boolean) | null = null;
@@ -111,7 +182,7 @@ export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes 
 
   return {
     inspect(value) {
-      if (!isEngineLink(value)) return gateway ? gateway.inspect(value) : { problem: "invalid" };
+      if (!isEngineLink(value)) return { problem: "invalid" };
       const link = parseEngineLink(value);
       if (!link) return { problem: "invalid" };
       join.learn(link.code);
@@ -130,9 +201,7 @@ export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes 
       };
     },
     async cancel() {
-      const stay = cancel?.() ?? false;
-      await gateway?.cancel();
-      return stay;
+      return cancel?.() ?? false;
     },
   };
 }

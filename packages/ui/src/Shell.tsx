@@ -136,6 +136,8 @@ import { PanelBoundary } from "./PanelBoundary.tsx";
 import { onQuotes } from "./quotes.ts";
 import { engineMachine } from "./format.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
+import { useWait } from "./OtherComputer.tsx";
+import { WaitFigure } from "./WaitScene.tsx";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -1546,8 +1548,14 @@ export function Shell({
   const { connected: online, current } = liveFlags(state, phase, taskKey);
   // Access arriving reconnects with the new grant: "Access granted" is the
   // news then, unless something failed.
-  // The view kept of a machine says it syncs in the rail, with no warning over it.
-  const connectionStrip = state.connection.saved ? null : stripFor(state, phase, taskKey);
+  // On the engine, the wait for it: one through every try, as the window has seen it.
+  const wait = useWait(state.connection);
+  const connectionStrip = stripFor(
+    state,
+    phase,
+    taskKey,
+    state.connection.engine ? wait.stage : null,
+  );
   // OpenClaw updating on this gateway, as the update engine knows it: the strip, the footer and
   // the conversation's announcement say so (#590).
   const updating = state.connection.engine ? null : updatingHere(state);
@@ -1870,7 +1878,12 @@ export function Shell({
                           <StatusStrip
                             strip={strip}
                             retryAt={state.connection.retryAt}
-                            onRetry={() => void send({ type: "retry" })}
+                            figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
+                            onRetry={
+                              strip.action === "tryAgain" || strip.action === "restart"
+                                ? wait.tryNow
+                                : () => void send({ type: "retry" })
+                            }
                             onReload={reload}
                           />
                         )

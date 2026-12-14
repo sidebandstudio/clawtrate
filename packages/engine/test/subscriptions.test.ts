@@ -30,7 +30,7 @@ import {
   createBotResolver,
   createNamer,
   createTurnRunner,
-  FRESH_CONVERSATION_LINE,
+  carriedOnLine,
   Live,
   SESSION_IDLE_MS,
   homeChangedLine,
@@ -852,7 +852,8 @@ describe("a bot behind a subscription", () => {
       agentSessionId: "session-3",
       agentSubscription: work.id,
     });
-    expect(e.lines(taskId).map((line) => line.text)).toEqual([FRESH_CONVERSATION_LINE]);
+    // What was said before went with it.
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([carriedOnLine("codex")]);
 
     commit(e.record, "bot.update", { botId, subscription: null });
     await e.turn(taskId);
@@ -860,8 +861,8 @@ describe("a bot behind a subscription", () => {
     expect(e.opened[3]).not.toHaveProperty("resumeSessionId");
     expect(e.opened[3]).not.toHaveProperty("home");
     expect(e.lines(taskId).map((line) => line.text)).toEqual([
-      FRESH_CONVERSATION_LINE,
-      FRESH_CONVERSATION_LINE,
+      carriedOnLine("codex"),
+      carriedOnLine("codex"),
     ]);
   });
 
@@ -884,7 +885,7 @@ describe("a bot behind a subscription", () => {
     expect(e.opened[1]).toMatchObject({ home: other.home });
     expect(e.opened[1]).not.toHaveProperty("resumeSessionId");
     expect(e.record.snapshot(taskId).task).toMatchObject({ agentSubscription: other.id });
-    expect(e.lines(taskId).map((line) => line.text)).toEqual([FRESH_CONVERSATION_LINE]);
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([carriedOnLine("codex")]);
   });
 });
 

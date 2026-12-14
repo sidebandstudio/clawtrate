@@ -220,14 +220,16 @@ test("a dropped engine keeps the shell and shows one status strip, then the engi
   try {
     const strip = page.getByTestId("status-strip");
     await expect(strip).toHaveCount(1);
-    await expect(strip).toContainText(/Reconnecting/);
+    await expect(strip).toContainText(/onnecting to /);
     await expect(said(page, HELLO)).toHaveCount(1);
     // The strip floats; nothing moves.
     expect(await page.locator(".rail").boundingBox()).toEqual(before);
   } finally {
     await own.back();
   }
-  await expect(page.getByTestId("status-strip").filter({ hasText: /Reconnecting/ })).toHaveCount(0);
+  await expect(page.getByTestId("status-strip").filter({ hasText: /onnecting to / })).toHaveCount(
+    0,
+  );
   await send(page, "Say hello again");
   await expect(said(page, HELLO)).toHaveCount(2);
 });
@@ -471,7 +473,7 @@ test("the status strip is centred on the conversation beside a docked Work pane"
   await own.drop();
   try {
     const strip = page.getByTestId("status-strip");
-    await expect(strip).toContainText(/Reconnecting/);
+    await expect(strip).toContainText(/onnecting to /);
     const s = (await strip.boundingBox())!;
     const c = (await page.locator(".conversation").boundingBox())!;
     expect(Math.abs(s.x + s.width / 2 - (c.x + c.width / 2))).toBeLessThanOrEqual(1);
@@ -482,7 +484,9 @@ test("the status strip is centred on the conversation beside a docked Work pane"
   } finally {
     await own.back();
   }
-  await expect(page.getByTestId("status-strip").filter({ hasText: /Reconnecting/ })).toHaveCount(0);
+  await expect(page.getByTestId("status-strip").filter({ hasText: /onnecting to / })).toHaveCount(
+    0,
+  );
 });
 
 test("F-017 F-020: a turn started on the engine shows its bot working, then not once the reply has come", async ({
