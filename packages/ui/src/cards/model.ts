@@ -21,6 +21,7 @@ import type {
   TranscriptItem,
 } from "@clawtrate/core";
 import { cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
+import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
 import type { StepRawState } from "./raw-reads.ts";
@@ -779,6 +780,8 @@ export function recipientName(
   bots: Bot[],
 ): { id: string | null; name: string } {
   const id = card.recipient.agentId;
+  if (card.unavailable && !bots.some((bot) => bot.id === id))
+    return { id: null, name: "another bot" };
   if (id) return { id, name: nameOf(bots, id, id) };
   return { id: null, name: card.recipient.label ?? "another bot" };
 }
@@ -826,8 +829,12 @@ export function sentToTask(
  * What an opened Messaged card says when the engine gave it neither the message nor a reply: the
  * conversation is in the recipient's task, which "Open in <bot>" opens.
  */
-export const conversationLine = (recipient: string) =>
-  `The conversation is in ${recipient}'s task.`;
+export function conversationLine(recipient: string, unavailable?: BotMessageCard["unavailable"]) {
+  if (unavailable === "unlisted") return NOT_LISTED_LINE;
+  return unavailable
+    ? THREAD_STATE_WORDS[unavailable]
+    : `The conversation is in ${recipient}'s task.`;
+}
 
 /** The first line of a message, for the folded card. */
 export function firstLineOf(text: string | null): string {
@@ -945,6 +952,7 @@ export function recipientPhrase(
  */
 export function recipientTask(card: BotMessageCard): { botId: string; key: string } | null {
   const id = card.recipient.agentId;
+  if (card.unavailable) return null;
   return card.recipient.source === "result" && card.recipient.sessionKey !== null && id !== null
     ? { botId: id, key: card.recipient.sessionKey }
     : null;
