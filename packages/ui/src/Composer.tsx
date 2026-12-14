@@ -179,6 +179,8 @@ function writeDraftTasks(key: string, keys: string[]): void {
   }
 }
 
+export type AddDraft = (words: string, keys: readonly string[]) => void;
+
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
@@ -320,6 +322,7 @@ export function Composer({
   onAnnounce,
   focusRef,
   requestFile,
+  addDraft,
   limits,
   holding = null,
 }: {
@@ -340,6 +343,8 @@ export function Composer({
   onAnnounce: (text: string) => void;
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   requestFile?: React.RefObject<RequestFile | null>;
+  /** Adds words and linked tasks to the draft, after what it holds: nothing is sent. */
+  addDraft?: React.RefObject<AddDraft | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -488,6 +493,17 @@ export function Composer({
         return keys;
       }),
     [draftKey],
+  );
+  useImperativeHandle(
+    addDraft,
+    () => (words, keys) => {
+      const next = text && words ? `${text}\n\n${words}` : text || words;
+      caretAt.current = next.length;
+      setText(next);
+      setTaskKeys((current) => [...new Set([...current, ...keys])]);
+      focusRef.current?.focus();
+    },
+    [text, setText, setTaskKeys, focusRef],
   );
   const threadLinks = useContext(ThreadLinksContext);
   const gatewayNow = threadLinks?.gatewayId ?? null;

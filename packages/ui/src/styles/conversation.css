@@ -2028,6 +2028,43 @@ button.reaction {
   align-items: center;
 }
 
+/* Drafts an older build kept on This Mac (#2608): each copy's words, its linked tasks, Use, Discard. */
+.old-drafts-list {
+  display: grid;
+  flex-basis: 100%;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.old-drafts-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.old-draft-body {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* A preview: two lines at most, then "…". */
+.c-composer-note .old-draft-words {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 /* A bot's recent name changes, in its settings. */
 .name-changes {
   display: flex;
