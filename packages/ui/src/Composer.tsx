@@ -2204,6 +2204,8 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
+  // The engine hasn't got it yet: Edit and Cancel would name a message it has never seen.
+  const going = message.onItsWay === true;
   const edit = (
     <button
       type="button"
@@ -2234,7 +2236,7 @@ export function ShelfRow({
       <span className="shelf-text">
         <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
       </span>
-      {(engine ? !message.replyToId : held) && edit}
+      {!going && (engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (
         <button
           type="button"
@@ -2246,15 +2248,17 @@ export function ShelfRow({
           Send now
         </button>
       )}
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        {...writing}
-        onClick={() => send("cancelQueued")}
-      >
-        Cancel
-      </button>
+      {!going && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          {...writing}
+          onClick={() => send("cancelQueued")}
+        >
+          Cancel
+        </button>
+      )}
     </div>
   );
 }

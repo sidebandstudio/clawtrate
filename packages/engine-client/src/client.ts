@@ -909,6 +909,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         error: null,
         attachments: shown.attachments,
         ...(shown.replyToId && { replyToId: shown.replyToId }),
+        onItsWay: true,
       };
       const went: Went = { id: null, sends: 0 };
       const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };

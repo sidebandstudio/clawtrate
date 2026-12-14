@@ -581,7 +581,7 @@ describe("a message on its way", () => {
     const held = await until(me.client, (state) =>
       state.transcripts[key]?.outbox.find((message) => message.status === "held"),
     );
-    expect(held).toMatchObject({ text: "More" });
+    expect(held).toMatchObject({ text: "More", onItsWay: true });
     expect(going(me.client.state.transcripts[key])).toEqual([]);
     expect(sendingLineFor(me.client.state.transcripts[key]!, true)).toBeNull();
 

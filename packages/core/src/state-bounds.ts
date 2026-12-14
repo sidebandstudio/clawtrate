@@ -669,6 +669,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   steer: ENUM,
   earlierDelivery: ENUM,
   unanswered: FLAG,
+  onItsWay: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
 });
