@@ -1,7 +1,7 @@
 // A machine bots work on: it joins an engine, its home, with a work code and its own switch; either
 // side ends it; and it keeps its own rules. Two engines on one computer, each in a home of its own.
 import { getEventListeners } from "node:events";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Writable } from "node:stream";
@@ -24,8 +24,10 @@ import {
   UNCLAIMED_SESSION_MS,
 } from "../src/index.ts";
 import {
+  BUSY,
   JOINED_FILE,
   joinHome,
+  LOCK_FILE,
   leaveHome,
   NOT_JOINED,
   readWork,
@@ -356,6 +358,45 @@ describe("a machine joins a home", () => {
       await expect(joinHome(work, fake, "ABCDEFGHIJKLMNOPQRST", NAME)).rejects.toThrow();
       expect(readWork(work)).toEqual({ on: true, limit: null });
     }
+  });
+
+  it("F-710 a switch turned off while joining keeps nothing, and the session is ended there", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const joining = joinHome(work, homeAt(at), await codeOf(at.me, "machine.code.create"), NAME);
+    setWork(work, { on: false });
+    await expect(joining).rejects.toThrow(SWITCH_OFF);
+    expect(readWork(work).home).toBeUndefined();
+    expect(await machines(at.me)).toEqual([]);
+  });
+
+  it("F-710 its files change one process at a time, each replaced whole and kept private", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const path = join(work, "work.json");
+    const before = statSync(path).ino;
+    setWork(work, { limit: "ask" });
+    expect(statSync(path).ino).not.toBe(before);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readWork(work)).toEqual({ on: true, limit: "ask" });
+
+    // Another process is changing them: nothing here is written meanwhile, and a session the home
+    // gave a join is ended there.
+    const lock = join(work, LOCK_FILE);
+    writeFileSync(lock, "");
+    expect(() => setWork(work, { on: false })).toThrow(BUSY);
+    await expect(
+      joinHome(work, homeAt(at), await codeOf(at.me, "machine.code.create"), NAME),
+    ).rejects.toThrow(BUSY);
+    expect(readWork(work)).toEqual({ on: true, limit: "ask" });
+    expect(await machines(at.me)).toEqual([]);
+    // A lock left by a process that stopped holding it is taken over.
+    utimesSync(lock, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    setWork(work, { on: false });
+    expect(readWork(work).on).toBe(false);
+    expect(readdirSync(work).filter((name) => name !== "bots")).toEqual(["work.json"]);
   });
 
   it("F-710 of two joins at once, one keeps its home and the other's session is ended there", async () => {

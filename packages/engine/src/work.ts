@@ -4,7 +4,18 @@
 // most a bot may do here, which starts at no limit; the folder each bot works in, under this
 // computer's own bots folder and named by the bot's id; and this computer's own environment and
 // sign-ins. It dials out to the home, so it needs no open port.
-import { chmodSync, lstatSync, readFileSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  watch,
+  writeSync,
+} from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -27,6 +38,13 @@ export const WORK_FILE = "work.json";
  * its home, and it is removed only for the session it names.
  */
 export const JOINED_FILE = "joined.json";
+/** Held by the one process changing either file; `work`, `work join` and `work leave` can overlap. */
+export const LOCK_FILE = "work.lock";
+/** A lock this old was left by a process that stopped while it held it. */
+const LOCK_STALE_MS = 10_000;
+/** How long a change waits for another process's before it is refused. */
+const LOCK_WAIT_MS = 1_000;
+export const BUSY = "Another clawtrate-engine work is changing this computer's place. Try again.";
 /** A dial, or an answer on it, that has not come by then is given up. */
 export const DIAL_MS = 10_000;
 /** A link that has heard nothing from the home this long, its pings included, is cut and dialled again. */
@@ -112,9 +130,43 @@ function readKept<T>(
   return kept as T;
 }
 
-function writeKept(path: string, value: object, flag = "w"): void {
-  writeFileSync(path, `${JSON.stringify(value)}\n`, { mode: 0o600, flag });
-  chmodSync(path, 0o600);
+/** Replaces the file whole: a stop part-way leaves the one before it, never half of either. */
+function writeKept(path: string, value: object): void {
+  const temporary = `${path}.${process.pid}.tmp`;
+  rmSync(temporary, { force: true });
+  const fd = openSync(temporary, "wx", 0o600);
+  try {
+    writeSync(fd, `${JSON.stringify(value)}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temporary, path);
+}
+
+const waited = new Int32Array(new SharedArrayBuffer(4));
+
+/** Runs `change`, which reads and writes this computer's files, while no other process does. */
+function locked<T>(home: string, change: () => T): T {
+  const lock = join(home, LOCK_FILE);
+  const until = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx", 0o600));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const heldSince = statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now();
+    if (Date.now() - heldSince > LOCK_STALE_MS) rmSync(lock, { force: true });
+    else if (Date.now() > until) throw new Error(BUSY);
+    else Atomics.wait(waited, 0, 0, 10);
+  }
+  try {
+    return change();
+  } finally {
+    rmSync(lock, { force: true });
+  }
 }
 
 /** The engine's socket at a home's address; plain text only to this computer's own loopback. */
@@ -165,15 +217,17 @@ export function readWork(home: string): WorkState {
 /** Turns the switch on or off, or sets the limit: here, at once, whatever the home asks. */
 export function setWork(home: string, change: Partial<Pick<WorkState, "on" | "limit">>): void {
   prepareHome(home);
-  writeKept(join(home, WORK_FILE), { ...readSwitch(home), ...change });
+  locked(home, () => writeKept(join(home, WORK_FILE), { ...readSwitch(home), ...change }));
 }
 
 /** Forgets the home, only while the session kept is still `id`'s: a later join's is never lost. */
 function forget(home: string, id: string): void {
   try {
-    if (readJoined(home)?.id === id) unlinkSync(join(home, JOINED_FILE));
+    locked(home, () => {
+      if (readJoined(home)?.id === id) rmSync(join(home, JOINED_FILE));
+    });
   } catch {
-    // Unreadable, or gone meanwhile: left as it is.
+    // Unreadable, or busy: left as it is.
   }
 }
 
@@ -336,13 +390,21 @@ export async function joinHome(
     };
     try {
       prepareHome(home);
-      writeKept(join(home, JOINED_FILE), joined, "wx");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      await told(socket, LEAVE);
-      throw new Error("This computer joined another engine meanwhile. Nothing else was joined.", {
-        cause: error,
+      // Checked again as it is kept: the switch may have turned off, or another join been kept.
+      locked(home, () => {
+        const now = readWork(home);
+        if (!now.on) throw new Error(`${SWITCH_OFF} Nothing was joined.`);
+        if (now.home !== undefined) {
+          throw new Error(
+            "This computer joined another engine meanwhile. Nothing else was joined.",
+          );
+        }
+        writeKept(join(home, JOINED_FILE), joined);
       });
+    } catch (error) {
+      // The session the home gave is kept nowhere here, so it is ended there.
+      await told(socket, LEAVE);
+      throw error;
     }
     // Said once the token is kept: a session nothing is said on after its welcome ends in 10 minutes.
     await told(socket, PING);
@@ -375,9 +437,13 @@ async function toldLeft(joined: Joined): Promise<boolean> {
  * with whether it confirmed.
  */
 export async function leaveHome(home: string): Promise<boolean> {
-  const joined = readJoined(home);
-  if (joined === undefined) throw new Error(NOT_JOINED);
-  if (joined.leaving !== true) writeKept(join(home, JOINED_FILE), { ...joined, leaving: true });
+  if (readJoined(home) === undefined) throw new Error(NOT_JOINED);
+  const joined = locked(home, () => {
+    const kept = readJoined(home);
+    if (kept === undefined) throw new Error(NOT_JOINED);
+    if (kept.leaving !== true) writeKept(join(home, JOINED_FILE), { ...kept, leaving: true });
+    return kept;
+  });
   const left = await toldLeft(joined);
   if (left) forget(home, joined.id);
   return left;
