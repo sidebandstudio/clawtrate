@@ -1,4 +1,6 @@
 import {
+  sameStamp,
+  type ClawtrateState,
   firstChoice,
   pictureWithChoice,
   type AccountsState,
@@ -7,20 +9,21 @@ import {
   type BridgeCommand,
   type GatewayStamp,
 } from "@clawtrate/core";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CREATE_AND_SET_UP,
   MADE_SETUP_ASK,
   setupAskFor,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
+  engineState,
   defaultRef,
   firstEffort,
   firstModel,
   GATEWAY_CHOICE,
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
-import { atStart } from "../../../../packages/ui/src/format.ts";
+import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
 export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
@@ -80,6 +83,44 @@ export function useNewBotDraft(gatewayId: string | null) {
     patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
     reset: () => setDraft(freshNewBot()),
   };
+}
+
+export function useRefreshAccounts(
+  send: (command: { type: "refreshAccounts" }) => Promise<unknown>,
+  connected: boolean,
+  connectedAt: number | null,
+) {
+  const refreshing = useRef(false);
+  const [readingAccounts, setReadingAccounts] = useState(false);
+  const refresh = () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setReadingAccounts(true);
+    void send({ type: "refreshAccounts" })
+      .catch(() => {})
+      .finally(() => {
+        refreshing.current = false;
+        setReadingAccounts(false);
+      });
+  };
+  useEffect(() => {
+    if (connected) void send({ type: "refreshAccounts" }).catch(() => {});
+  }, [connected, connectedAt, send]);
+  return { readingAccounts, refresh };
+}
+
+export function botAccounts({ connection, accounts }: ClawtrateState, stamp: GatewayStamp) {
+  const connected = sameStamp(stamp, connection) && connection.status === "connected";
+  const { connectedAt } = connection;
+  const currentRead =
+    connected && sameStamp(stamp, accounts.readOn) && accounts.readOn?.connectedAt === connectedAt;
+  const failed = connected && accounts.status === "error";
+  const ready = currentRead && accounts.status === "ready";
+  const shared = ready ? sharedAccounts(accounts) : [];
+  // On the engine, its machine's name; there, one account that can answer is chosen for you.
+  const on = engineMachine(connection);
+  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  return { currentRead, failed, ready, shared, on, answering };
 }
 
 export function accountPlan(

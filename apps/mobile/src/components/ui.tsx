@@ -138,7 +138,8 @@ export type ButtonVariant = "primary" | "default" | "quiet";
 export function Button({
   label,
   onPress,
-  variant = "default",
+  checked,
+  variant = checked ? "primary" : "default",
   disabled = false,
   busy = false,
   large = false,
@@ -152,6 +153,8 @@ export function Button({
 }: {
   label: string;
   onPress: () => void;
+  /** A pill in a radio group. */
+  checked?: boolean;
   variant?: ButtonVariant;
   disabled?: boolean;
   /** Working on it: the label says so, and assistive technology hears it is busy. */
@@ -182,10 +185,10 @@ export function Button({
       : (labelColor ?? (variant === "quiet" ? "text-muted" : "text"));
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={checked === undefined ? "button" : "radio"}
       accessibilityLabel={spoken}
       accessibilityHint={hint}
-      accessibilityState={{ disabled, busy }}
+      accessibilityState={{ disabled, busy, checked }}
       disabled={disabled}
       testID={testID}
       onPress={() => onPress()}

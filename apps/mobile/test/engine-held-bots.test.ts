@@ -163,6 +163,7 @@ async function home(
         seen: {},
         selectedKey: selected ? chat.key : null,
         besideChat: selected,
+        onOpenBeside: selected ? vi.fn() : undefined,
         work: {
           ...homeWork(state, {}, runtime.drafts.list(gatewayId)),
           allTasks: false,
@@ -233,6 +234,11 @@ describe("Home on the engine", () => {
         node.props.accessibilityRole === "button",
     );
     expect(recent).toHaveLength(2);
+    const beside = { name: "beside", label: "Open beside" };
+    expect(selected.props.accessibilityActions).not.toContainEqual(beside);
+    expect(recent.find((row) => row !== selected)!.props.accessibilityActions).toContainEqual(
+      beside,
+    );
     for (const row of recent) {
       expect(
         row.find((node) => node.props.style?.borderTopWidth !== undefined).props.style
