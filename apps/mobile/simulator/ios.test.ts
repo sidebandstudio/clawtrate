@@ -230,6 +230,8 @@ import {
   engineLink,
   engineMadeLines,
   engineMessages,
+  engineQueuedRounds,
+  ENGINE_ROUNDS,
   engineMessagedBot,
   ENGINE_PASSED,
   ENGINE_MADE,
@@ -3746,6 +3748,104 @@ describe("the iOS app", () => {
           ...open(true),
         ]);
         await shoot("engine-routine-row-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: the live row with its turn: on iPhone, a reply still being written and the line that says the bot works stay under the message they answer, above the routines queued behind it, and go with the next turn when it starts",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const made: string[] = [];
+      // The routines first, then the bot, which stops its held turns as its name is freed.
+      onTestFinished(async () => {
+        for (const checkInId of made)
+          await engineCommand(url, credential, "checkin.remove", { checkInId }).catch(() => {});
+        await engineRemoveBots(url, credential, ["Purslane"]);
+      });
+      // Purslane holds each turn's reply until the check lets it go on.
+      const [purslane] = await engineBots(url, credential, ["Purslane"], ENGINE_BRIEF);
+      const { key, routines } = await engineQueuedRounds(url, credential, purslane!);
+      made.push(...routines);
+      // The engine's record: the two messages behind the held turn are the routines' own, which
+      // Purslane made itself, so they are Purslane's.
+      const messages = await engineMessages(url, credential, key);
+      expect(messages.filter((each) => each.checkInId !== null)).toEqual(
+        ENGINE_ROUNDS.map((text, at) => ({
+          role: "person",
+          checkInId: routines[at],
+          fromBot: purslane,
+          text,
+        })),
+      );
+      const routine = (text: string, state: string) => ({
+        id: "messaged-toggle",
+        text: `Routine: ${lit(text)} ${state}\\.`,
+      });
+      const [beans, roses] = ENGINE_ROUNDS as [string, string];
+      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string, at = 0) => {
+        const found = shown.get(id)?.[at];
+        expect(found, `${id} ${at}`).toBeDefined();
+        return found!;
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-live-row-queued", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${purslane}` }, 60_000),
+          ...openBotTasks(purslane!),
+          waitFor({ id: `task-${lit(key)}` }, 60_000),
+          tap({ id: `task-${lit(key)}` }),
+          waitFor({ id: "running" }, 60_000),
+          waitFor(routine(beans, "Queued"), 60_000),
+          see(routine(roses, "Queued")),
+          see(lit(HELD_FIRST)),
+          still,
+        ]);
+        // The held reply and the line that says Purslane works, then both routines, in order.
+        const queued = await layout(HELD_FIRST);
+        expect(box(queued, HELD_FIRST).y2).toBeLessThanOrEqual(box(queued, "running").y1);
+        expect(box(queued, "running").y2).toBeLessThanOrEqual(box(queued, "messaged-toggle").y1);
+        expect(box(queued, "messaged-toggle").y2).toBeLessThanOrEqual(
+          box(queued, "messaged-toggle", 1).y1,
+        );
+        await shoot("engine-live-row-queued", "dark");
+        // The turn goes on to its end, and the first routine's turn starts, held in its turn.
+        await engineGoOn(url, credential, purslane!);
+        await engineGoOn(url, credential, purslane!);
+        await steps("engine-live-row-next", [
+          waitFor(routine(beans, "Working"), 120_000),
+          see(routine(roses, "Queued")),
+          waitFor({ id: "running" }, 60_000),
+          waitFor(lit(HELD_FIRST), 60_000),
+          still,
+        ]);
+        const next = await layout(HELD_FIRST);
+        // The first routine's row, then its held reply and the working line, then the second.
+        expect(box(next, "messaged-toggle").y2).toBeLessThanOrEqual(box(next, HELD_FIRST).y1);
+        expect(box(next, HELD_FIRST).y2).toBeLessThanOrEqual(box(next, "running").y1);
+        expect(box(next, "running").y2).toBeLessThanOrEqual(box(next, "messaged-toggle", 1).y1);
+        await shoot("engine-live-row-next", "dark");
+        // The same at the largest text size, in place: the working line between the two routines.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-live-row-next-ax5", [
+          still,
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          // From the chat's end, where the second routine is, a slow drag down brings the working
+          // line above it into view, clear of the header that Maestro counts as in view.
+          { swipe: { start: "50%,35%", end: "50%,65%", duration: 1_500 } },
+          still,
+          see({ id: "running" }),
+        ]);
+        await shoot("engine-live-row-next-ax5", "dark");
       } finally {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
