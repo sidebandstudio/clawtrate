@@ -214,8 +214,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7]
-        variant: [as-shipped, no-dbus, chrome-for-testing]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -227,9 +226,12 @@ jobs:
       - run: bash .github/scripts/install-browser.sh
       - run: grep -m1 "model name" /proc/cpuinfo; google-chrome --version; ls ~/.cache/ms-playwright
       - run: pnpm exec playwright test -c playwright.engine.config.ts e2e-engine/page-runtime.spec.ts
-        env:
-          PREVIEW_NO_DBUS: ${{ matrix.variant == 'no-dbus' && '1' || '' }}
-          PREVIEW_BROWSER: ${{ matrix.variant == 'chrome-for-testing' && '/home/runner/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome' || '' }}
+      - if: always()
+        run: |
+          cat /proc/sys/vm/overcommit_memory /proc/sys/vm/max_map_count
+          grep -E "Commit|MemTotal|Swap" /proc/meminfo
+          ulimit -a
+          sudo dmesg | grep -iE "trap|oom|segfault|killed|chrome|apparmor" | tail -60
 
   # What needs a Mac: the native helpers' tests, local connect's proof, the desktop update tests,
   # Mac packaging and, except on a pull request, the macOS screenshot set. On a pull request it
