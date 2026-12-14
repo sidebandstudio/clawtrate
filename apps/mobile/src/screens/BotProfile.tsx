@@ -22,11 +22,17 @@ import {
   knowsHeading,
   remembersHeading,
 } from "../../../../packages/ui/src/bots/file-words.ts";
-import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
+import {
+  ASK_FIRST_LABEL,
+  askFirstLine,
+  levelWord,
+} from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
-import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
+import { FastModeRow } from "../components/FastModeRow.tsx";
+import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
@@ -60,6 +66,41 @@ type Detail =
   | { kind: "skill"; key: string };
 
 const gap = S["space-3"];
+
+function AskFirst({ bot, name, shown }: { bot: Bot; name: string; shown: ShownStamp | null }) {
+  const { client, send, redactExcerpt } = useRuntime();
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [failure, setFailure] = useState<string>();
+  const change = async (on: boolean) => {
+    const now = client.store.get();
+    if (!shown || !now.connection.canAdmin || pending !== null) return;
+    setPending(on);
+    setFailure(undefined);
+    try {
+      await send({
+        type: "setBotPermissions",
+        botId: bot.id,
+        permissions: on ? "ask" : "full",
+        stamp: editStamp(now, shown),
+      });
+    } catch (error) {
+      setFailure(refusalWords(error, redactExcerpt));
+    } finally {
+      setPending(null);
+    }
+  };
+  return (
+    <FastModeRow
+      id="bot-ask-first"
+      label={ASK_FIRST_LABEL}
+      line={askFirstLine(name)}
+      on={pending ?? bot.permissions === "ask"}
+      disabled={!shown || pending !== null}
+      failure={failure}
+      onSwitch={change}
+    />
+  );
+}
 
 function Header({
   title,
@@ -629,6 +670,7 @@ export function BotProfile({
                     }
                   />
                 )}
+                {engine && <AskFirst key={bot.id} bot={bot} name={name} shown={identityStamp} />}
               </View>
               {at === null ? (
                 <Txt color="text-muted">{notConnected(machine)}</Txt>

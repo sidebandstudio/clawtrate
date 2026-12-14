@@ -21,6 +21,11 @@ import {
 
 export { providerName };
 
+export const ASK_FIRST_LABEL = "Ask before changes";
+
+export const askFirstLine = (name: string): string =>
+  `${name} asks you before it changes anything or runs a command that changes something.`;
+
 /**
  * An account's name. Labels reach admin connections only; below admin an
  * account is its provider and its id on the gateway, which is what tells two

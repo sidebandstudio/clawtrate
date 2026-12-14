@@ -195,6 +195,18 @@ async function waitFor(check: () => boolean) {
 }
 
 describe("a bot's profile on the engine", () => {
+  it("F-005: Ask before changes starts off and saves both choices to the bot", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
+    expect(toggle().props.value).toBe(false);
+    for (const on of [true, false]) {
+      await act(async () => toggle().props.onValueChange(on));
+      await waitFor(() => chosen.client.state.bots[0]?.permissions === (on ? "ask" : "full"));
+      expect(toggle().props.value).toBe(on);
+    }
+  });
+
   it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {
     const view = await profile(await pip());
     await waitFor(() => ids(view).includes("profile-routines"));
