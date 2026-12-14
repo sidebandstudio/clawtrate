@@ -108,12 +108,17 @@ describe("Delete bot…: what goes and what stays", () => {
     });
   });
 
-  it("F-276: on the engine, ticked, the bot's own folder goes, with no path to name", () => {
+  it("F-276: on the engine, the bot's one folder goes or stays as what it holds, with no sign-ins and no path", () => {
     const engine = read({ workspace: null });
-    expect(deleteLines("Pip", engine, true).goes).toContain(
-      "Its workspace folder, with its files and memory",
-    );
-    expect(deleteLines("Pip", engine, true).goes.join(" ")).not.toMatch(/null/);
+    const folder = "Its folder, with its job, instructions, memory, skills and files";
+    const ticked = deleteLines("Pip", engine, true);
+    const kept = deleteLines("Pip", engine, false);
+    expect(ticked.goes.slice(4)).toEqual([folder]);
+    expect(ticked.stays).toEqual(["What Pip said in other bots' tasks"]);
+    expect(kept.goes).not.toContain(folder);
+    expect(kept.stays).toEqual([folder, "What Pip said in other bots' tasks"]);
+    for (const line of [...ticked.goes, ...ticked.stays, ...kept.goes, ...kept.stays])
+      expect(line).not.toMatch(/sign-in|transcript|null/);
   });
 
   it("F-276: a bot the gateway keeps no creation record for has no folder box, and says why", () => {

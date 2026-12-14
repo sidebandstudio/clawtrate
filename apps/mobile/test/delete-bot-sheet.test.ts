@@ -139,7 +139,7 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
     ].join(""),
   );
   expect(textOf(byId("bot-delete-stays"))).toContain(
-    "• Its workspace folder, with its files and memory",
+    "• Its folder, with its job, instructions, memory, skills and files",
   );
   expect(folder().props).toMatchObject({ value: false, disabled: false });
   expect(textOf(byId("bot-delete-final"))).toBe(
@@ -154,10 +154,10 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
   expect(button("bot-delete-confirm").props.disabled).toBe(true);
   await act(async () => folder().props.onValueChange(true));
   expect(textOf(byId("bot-delete-goes"))).toContain(
-    "• Its workspace folder, with its files and memory",
+    "• Its folder, with its job, instructions, memory, skills and files",
   );
   expect(textOf(byId("bot-delete-goes"))).not.toContain("null");
-  expect(textOf(byId("bot-delete-stays"))).not.toContain("Its workspace folder");
+  expect(textOf(byId("bot-delete-stays"))).not.toContain("Its folder");
   await type("Pip");
   await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
   expect(deletes()).toEqual([

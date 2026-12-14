@@ -127,6 +127,9 @@ export const removesHeading = (on?: string) =>
 export const keepsHeading = (on?: string) =>
   on === undefined ? KEEPS_HEADING : `Clawtrate asks ${on} to keep`;
 
+/** On the engine, the bot's one folder: what the engine's `BOT_OWN_FILES` and `BOT_OWN_FOLDERS` name. */
+const ENGINE_FOLDER_LINE = "Its folder, with its job, instructions, memory, skills and files";
+
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
   name: string,
@@ -142,13 +145,13 @@ export function deleteLines(
     "Approvals saved for its commands",
   ];
   const stays: string[] = [];
+  // On the engine a bot's folder is its own and no path is read: one folder, as the engine keeps it.
+  if (read.folder === "own" && read.workspace === null)
+    (folder ? goes : stays).push(ENGINE_FOLDER_LINE);
   // The gateway decides at the delete, by folders this list may not show: never promised.
-  if (folder)
+  else if (folder)
     goes.push(
-      // On the engine a bot's folder is its own, and no path is read.
-      read.workspace === null
-        ? "Its workspace folder, with its files and memory"
-        : `Its workspace folder, with its files and memory, if no other bot uses it: ${read.workspace}`,
+      `Its workspace folder, with its files and memory, if no other bot uses it: ${read.workspace}`,
       "Its own folder, which may hold its sign-ins, and its tasks' transcripts, if no other bot uses them",
     );
   else {
