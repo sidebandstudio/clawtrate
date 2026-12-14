@@ -1536,4 +1536,96 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     });
     expect(DARK["accent-soft"]).not.toBe(LIGHT["accent-soft"]);
   });
+
+  it("F-673: opening a discarded draft's folded line keeps the draft open through reaction reads, new reactions, new messages and reconnect", async () => {
+    const draftReply =
+      "Here is a reply.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\nThanks, we can meet at three.\n\nEnd draft\n\nWant it shorter?";
+    const chat = await engineChat([
+      [{ type: "say", pieces: [draftReply] }],
+      [{ type: "say", pieces: ["Got it."] }],
+    ]);
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Draft a reply to Ivy",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const items = () => chat.me.client.state.transcripts[chat.key]?.items ?? [];
+    await settle(
+      () =>
+        chat.task().status === "done" &&
+        items().some((item) => item.role === "assistant") &&
+        items().some((item) => item.role === "user"),
+    );
+    const other = await another(chat);
+    const drawn = await drawEngine(chat);
+    const replyId = itemOf(chat, "assistant").id;
+    expect(all(drawn, "draft-card")).toHaveLength(1);
+    expect(all(drawn, "draft-folded")).toHaveLength(0);
+
+    // Hold the command's reply so `message.reacted` folds the card before `pending` settles.
+    chat.held.hold((frame) => frame.t === "res");
+    await press(one(drawn, "draft-discard"));
+    await settle(() => all(drawn, "draft-folded").length === 1);
+    expect(all(drawn, "draft-card")).toHaveLength(0);
+
+    // Open the folded line while the discard write's reply is still held, then let it settle.
+    await press(one(drawn, "draft-folded"));
+    expect(all(drawn, "draft-card")).toHaveLength(1);
+    expect(all(drawn, "draft-folded")).toHaveLength(0);
+    await act(() => chat.held.release());
+    expect(all(drawn, "draft-card")).toHaveLength(1);
+
+    // Another reaction on the same message, then removed: `transcript.reactions` changes twice.
+    await other.apply({
+      type: "setReaction",
+      key: chat.key,
+      messageId: replyId,
+      emoji: "👍",
+      remove: false,
+    });
+    await settle(() => badges(drawn).length === 1);
+    expect(all(drawn, "draft-card")).toHaveLength(1);
+    await other.apply({
+      type: "setReaction",
+      key: chat.key,
+      messageId: replyId,
+      emoji: "👍",
+      remove: true,
+    });
+    await settle(() => badges(drawn).length === 0);
+    expect(all(drawn, "draft-card")).toHaveLength(1);
+
+    // A new message and reply arrive in the same chat.
+    await other.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "One more thing",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle(() => items().length >= 4 && chat.task().status === "done");
+    expect(all(drawn, "draft-card")).toHaveLength(1);
+
+    // A real connection drop and reconnect that reads back a full `task.snapshot`.
+    chat.held.rewrite = (frame) => {
+      if (frame.t === "follow" && frame.stream === "task") delete frame.after;
+    };
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    expect(all(drawn, "draft-card")).toHaveLength(1);
+    await act(async () => chat.me.clock.advance(5_000));
+    await settle(
+      () =>
+        chat.me.client.state.connection.status === "connected" &&
+        chat.me.client.state.transcripts[chat.key]?.behind !== true,
+    );
+    expect(all(drawn, "draft-card")).toHaveLength(1);
+
+    // Bringing it back removes the discard reaction and restores Discard.
+    await press(one(drawn, "draft-bring-back"));
+    await settle(() => all(drawn, "draft-discard").length === 1);
+    expect(all(drawn, "draft-folded")).toHaveLength(0);
+  });
 });
