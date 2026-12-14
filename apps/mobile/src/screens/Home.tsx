@@ -468,7 +468,7 @@ export function Home({
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const actions = useBotActions({ state, kept, onNewTask, onProfile });
+  const actions = useBotActions({ state, kept, onNewTask, onProfile, onOpenBot });
   const vertical = useVerticalBar();
   const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);
@@ -1003,6 +1003,7 @@ export function Home({
             />
           ))}
       {actions.sectionSheet}
+      {actions.duplicateSheet}
     </ScreenFrame>
   );
 }

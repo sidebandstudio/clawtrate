@@ -100,11 +100,14 @@ export function NewBotSheet({
   draftState,
   onClose,
   onCreated,
+  onImport,
 }: {
   state: ClawtrateState;
   draftState: ReturnType<typeof useNewBotDraft>;
   onClose: () => void;
   onCreated: (botId: string, ask?: SetupAsk) => void;
+  /** Import a bot file…, where the app offers it: on an engine. */
+  onImport?: () => void;
 }) {
   return (
     <NewBot
@@ -112,6 +115,7 @@ export function NewBotSheet({
       draft={draftState.draft}
       setDraft={draftState.patch}
       onClose={onClose}
+      {...(onImport && { onImport })}
       onCreated={(botId, ask) => {
         draftState.reset();
         onCreated(botId, ask);
@@ -126,12 +130,14 @@ function NewBot({
   setDraft,
   onClose,
   onCreated,
+  onImport,
 }: {
   state: ClawtrateState;
   draft: NewBotDraft;
   setDraft: (patch: Partial<NewBotDraft>) => void;
   onClose: () => void;
   onCreated: (botId: string, ask?: SetupAsk) => void;
+  onImport?: () => void;
 }) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
@@ -601,13 +607,18 @@ function NewBot({
           >
             {!onAccount ? (
               <ClockRow clear={wide}>
-                <Button
-                  label="Next"
-                  testID="new-bot-next"
-                  large
-                  variant="primary"
-                  onPress={() => changeStep("account")}
-                />
+                <View style={{ gap: 8 }}>
+                  <Button
+                    label="Next"
+                    testID="new-bot-next"
+                    large
+                    variant="primary"
+                    onPress={() => changeStep("account")}
+                  />
+                  {onImport && (
+                    <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
+                  )}
+                </View>
               </ClockRow>
             ) : !same ? (
               <Txt color="text-muted">

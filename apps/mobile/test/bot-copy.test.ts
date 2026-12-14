@@ -1,0 +1,287 @@
+// Duplicate, Share and Import a bot on iPhone, rendered over a real engine in this process
+// (fixtures/engine-chat.ts) whose bots are Otto and Pip: a held bot's Duplicate… and Share…, and
+// a chosen bot file's review before Add Bot. Every name and text is invented.
+
+import { readBotFile, writeBotFile, type BotFile } from "@clawtrate/core";
+import { createElement } from "react";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bot } from "../../../packages/engine-client/test/engine.ts";
+import type * as StripModule from "../src/components/Strip.tsx";
+import { createArrangements } from "../src/arrangements.ts";
+import { ImportSheet } from "../src/components/BotCopy.tsx";
+import type { Pickers } from "../src/host/pickers.ts";
+import type { ShareFile } from "../src/host/share.ts";
+import { homeWork } from "../src/lists.ts";
+import { Home } from "../src/screens/Home.tsx";
+import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
+import { sleep } from "./fixtures/waits.ts";
+
+type Sheet = {
+  options: { title?: string; options: string[]; cancelButtonIndex?: number };
+  choose: (index: number) => void;
+};
+const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  class Value {
+    value: number;
+    constructor(value: number) {
+      this.value = value;
+    }
+    setValue(to: number) {
+      this.value = to;
+    }
+  }
+  return {
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
+    View: "View",
+    Text: "Text",
+    Image: "Image",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    RefreshControl: "RefreshControl",
+    Modal: "Modal",
+    TextInput: forwardRef<unknown, object>((props, ref) =>
+      createElement("TextInput", { ...props, ref }),
+    ),
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    Animated: {
+      View: "Animated.View",
+      Value,
+      spring: (value: Value, config: { toValue: number }) => ({
+        start: () => void (value.value = config.toValue),
+      }),
+    },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
+        native.sheets.push({ options, choose }),
+      dismissActionSheet: () => {},
+    },
+    Alert: { alert: () => {} },
+    StyleSheet: { hairlineWidth: 0.5 },
+    AccessibilityInfo: {
+      announceForAccessibilityWithOptions: () => {},
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<typeof StripModule>()),
+  StatusStrip: "StatusStrip",
+}));
+vi.mock("../src/host/index.ts", () => ({
+  APP_VERSION: "9.9.9",
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeEach(() => {
+  native.sheets = [];
+});
+
+function settings() {
+  const data = new Map<string, string>();
+  return {
+    get: (key: string) => data.get(key) ?? null,
+    set: (k: string, v: string) => void data.set(k, v),
+  };
+}
+
+const all = (renderer: ReactTestRenderer, id: string) =>
+  renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const one = (renderer: ReactTestRenderer, id: string) => {
+  const found = all(renderer, id);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+function textOf(node: ReactTestInstance | string): string {
+  return typeof node === "string" ? node : node.children.map(textOf).join("");
+}
+async function settle(check: () => boolean) {
+  for (let left = 400; !check(); left -= 1) {
+    if (left <= 0) throw new Error("condition not met in time");
+    await act(() => sleep(10));
+  }
+}
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+const type = (node: ReactTestInstance, text: string) =>
+  act(async () => node.props.onChangeText(text));
+
+/** Otto and Pip on an engine, Home drawn over it; `extra` goes into the runtime. */
+async function home(extra: object = {}) {
+  const chat = await engineChat([]);
+  const pip = await bot(chat.me, "Pip", "Plans the week.");
+  await settle(() => chat.me.client.state.bots.some((each) => each.id === pip));
+  const opened: string[] = [];
+  const runtime = chat.runtime({
+    arrangements: createArrangements(settings()),
+    redactExcerpt: (text: string) => text,
+    ...extra,
+  } as never);
+  const renderer = await drawOver(
+    chat,
+    (state) =>
+      createElement(Home, {
+        state,
+        seen: {},
+        selectedKey: null,
+        work: {
+          ...homeWork(state, {}, runtime.drafts.list(state.connection.gatewayId!)),
+          allTasks: false,
+          open: vi.fn(),
+          start: vi.fn(),
+          toggle: vi.fn(),
+        },
+        now: Date.now(),
+        kept: null,
+        onOpenBot: (botId: string) => void opened.push(botId),
+        onNewBot: () => {},
+        onProfile: () => {},
+        onNewTask: () => {},
+        onSettings: () => {},
+        onSearch: () => {},
+      }),
+    { runtime },
+  );
+  return { chat, renderer, opened };
+}
+
+/** Hold Otto's row and choose `word` on the sheet it opens. */
+async function choose(renderer: ReactTestRenderer, word: string) {
+  await act(async () => {
+    const row = one(renderer, "bot-otto");
+    row.props.onPressIn({ nativeEvent: {} });
+    row.props.onLongPress({ nativeEvent: {} });
+  });
+  const sheet = native.sheets.at(-1)!;
+  const index = sheet.options.options.indexOf(word);
+  expect(sheet.options.options, word).toContain(word);
+  await act(async () => sheet.choose(index));
+}
+
+const named = (chat: EngineChat, name: string) =>
+  chat.me.client.state.bots.find((each) => each.name === name);
+
+describe("a bot copied, shared and added from a file on iPhone", () => {
+  it("F-048: on iPhone, Duplicate… asks only for the copy's name, keeps a refused name with the engine's reason under it, and opens the copy it makes", async () => {
+    const { chat, renderer, opened } = await home();
+    await choose(renderer, "Duplicate…");
+    expect(textOf(one(renderer, "duplicate"))).toContain("Duplicate Otto");
+    const field = one(renderer, "duplicate-name");
+    expect(field.props.value).toBe("Otto copy");
+
+    await type(field, "Pip");
+    await press(one(renderer, "duplicate-send"));
+    await settle(() => all(renderer, "duplicate-error").length > 0);
+    expect(textOf(one(renderer, "duplicate-error"))).toBe("Another bot is already called Pip.");
+    expect(one(renderer, "duplicate-name").props.value).toBe("Pip");
+    expect(one(renderer, "duplicate-send").props.accessibilityState).toMatchObject({
+      disabled: true,
+    });
+    expect(chat.me.client.state.bots.filter((each) => each.name === "Pip")).toHaveLength(1);
+
+    await type(one(renderer, "duplicate-name"), "Otto two");
+    expect(all(renderer, "duplicate-error")).toHaveLength(0);
+    await press(one(renderer, "duplicate-send"));
+    await settle(() => opened.length > 0);
+    const copy = named(chat, "Otto two");
+    expect(copy).toBeDefined();
+    expect(opened).toEqual([copy!.id]);
+    expect(all(renderer, "duplicate")).toHaveLength(0);
+  });
+
+  it("F-049: on iPhone, Share… hands Otto's Clawtrate file, without its instruction files, to the share sheet", async () => {
+    const shared: Array<{ name: string; bytes: Uint8Array }> = [];
+    const shareFile = vi.fn<ShareFile>(async (name, bytes) => {
+      shared.push({ name, bytes });
+      return "shared";
+    });
+    const { renderer } = await home({ shareFile });
+    await choose(renderer, "Share…");
+    await settle(() => shared.length > 0);
+    expect(shared[0]!.name).toBe("otto.clawtrate-bot.json");
+    const read = readBotFile(shared[0]!.bytes);
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.file).toMatchObject({ name: "Otto", writtenBy: "Clawtrate 9.9.9", instructions: {} });
+  });
+});
+
+const WREN: BotFile = {
+  writtenBy: "Clawtrate 1.0.0",
+  name: "Wren",
+  label: "Gardener",
+  picture: null,
+  model: "codex/gpt-z",
+  effort: "high",
+  job: "Keeps the garden.",
+  instructions: { "AGENTS.md": "Water the beans first.\n" },
+};
+
+describe("a Clawtrate bot file added on iPhone", () => {
+  it("F-265: on iPhone, a chosen bot file shows its name, who wrote it, what it's for and rows that unfold to what will be made, and nothing is made until Add Bot", async () => {
+    const chat = await engineChat([]);
+    const bytes = writeBotFile(WREN);
+    const removed: string[] = [];
+    const uri = "file:///cache/DocumentPicker/wren.clawtrate-bot.json";
+    const pickers = {
+      files: async () => ({
+        status: "picked",
+        files: [{ uri, name: "wren.clawtrate-bot.json", mimeType: "application/json", bytes: bytes.length }],
+      }),
+      read: async () => Buffer.from(bytes).toString("base64"),
+      remove: (each: string) => void removed.push(each),
+    } as unknown as Pickers;
+    const closed: Array<string | null> = [];
+    const renderer = await drawOver(
+      chat,
+      (state) =>
+        createElement(ImportSheet, { state, onClose: (open) => void closed.push(open) }),
+      { runtime: chat.runtime({ pickers } as never) },
+    );
+    const before = chat.me.client.state.bots.length;
+    const creates = chat.sent("bot.create").length;
+    await press(one(renderer, "import-choose"));
+    await settle(() => all(renderer, "import-name").length > 0);
+    // The picker's copy goes once the bytes are read.
+    expect(removed).toEqual([uri]);
+    expect(textOf(one(renderer, "import"))).toContain("Add Wren?");
+    expect(one(renderer, "import-name").props.value).toBe("Wren");
+    expect(one(renderer, "import-job").props.value).toBe("Keeps the garden.");
+    expect(textOf(one(renderer, "import-line"))).toBe(
+      "Label: Gardener · wren.clawtrate-bot.json. The file says it was written by Clawtrate 1.0.0.",
+    );
+    // Each row unfolds in place to exactly what it holds.
+    expect(all(renderer, "import-file-AGENTS.md-line")).toHaveLength(0);
+    await press(one(renderer, "import-file-AGENTS.md-toggle"));
+    expect(textOf(one(renderer, "import-file-AGENTS.md-line"))).toBe("Water the beans first.\n");
+    await settle(() => !textOf(one(renderer, "import-settings")).includes("Reading"));
+    await press(one(renderer, "import-settings-toggle"));
+    expect(all(renderer, "import-settings-line").map(textOf)).toEqual([
+      "Model: codex/gpt-z · Not available here, left out",
+      "Effort: high · Left out with the model",
+      expect.stringContaining("With its model left out, Wren uses"),
+    ]);
+    await press(one(renderer, "import-never-toggle"));
+    expect(all(renderer, "import-never-line").map(textOf)).toContain("Routines");
+    expect(chat.me.client.state.bots).toHaveLength(before);
+    expect(chat.sent("bot.create")).toHaveLength(creates);
+
+    await press(one(renderer, "import-send"));
+    await settle(() => closed.length > 0);
+    const made = named(chat, "Wren");
+    expect(made).toBeDefined();
+    expect(closed).toEqual([made!.id]);
+    expect(chat.sent("bot.create")).toHaveLength(creates + 1);
+  });
+});
