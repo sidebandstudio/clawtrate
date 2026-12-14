@@ -5508,12 +5508,18 @@ describe("the iOS app", () => {
         expect(row).toBeDefined();
         const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
         expect(shape).toBeDefined();
-        for (const box of [body!, row!])
-          expect(Math.abs(box.x1 + box.x2 - shape.width)).toBeLessThanOrEqual(2);
+        expect(Math.abs(body!.x1 + body!.x2 - shape.width)).toBeLessThanOrEqual(2);
         const rail = shape.bar === "none" ? 0 : shape.safe[shape.bar];
-        if (rail > 0) {
+        if (rail > 0 && shape.bar === "right") {
+          expect(Math.abs(row!.x1 - body!.x1)).toBeLessThanOrEqual(2);
+          expect(row!.x2).toBeLessThanOrEqual(shape.width - rail + 2);
+          expect(row!.x2).toBeLessThan(body!.x2);
+        } else if (rail > 0 && shape.bar === "left") {
           expect(row!.x1).toBeGreaterThanOrEqual(rail - 2);
+          expect(Math.abs(row!.x2 - body!.x2)).toBeLessThanOrEqual(2);
           expect(body!.x1).toBeLessThan(row!.x1);
+        } else {
+          expect(Math.abs(row!.x1 + row!.x2 - shape.width)).toBeLessThanOrEqual(2);
         }
         await take("search");
 
@@ -5597,6 +5603,42 @@ describe("the iOS app", () => {
         await viewport("select-text", "select-text-frame", "select-text-field", 16);
         await take("select-text");
         await steps("frame-close-selection", [tap({ id: "select-text-done" })]);
+        await steps("frame-reply-thread", [
+          waitFor({ id: "turn-bot" }, 60_000),
+          { longPressOn: { id: "turn-bot" } },
+          waitFor("Reply", 10_000),
+          tap("Reply"),
+          waitFor({ id: "reply-bar" }, 10_000),
+          typeInto("composer-field", "And the logs"),
+          tap({ id: "send" }),
+          waitFor(lit("Noted: And the logs"), 120_000),
+          waitFor({ id: "reply-quote" }, 60_000),
+          tap({ id: "reply-quote" }),
+          waitFor({ id: "thread-close" }, 10_000),
+          waitFor({ id: "thread-reply", text: lit("And the logs") }, 10_000),
+          still,
+        ]);
+        const threadBoxes = await layout();
+        const threadBody = threadBoxes.get("reply-thread")?.[0];
+        const threadParent = threadBoxes.get("thread-parent")?.[0];
+        const threadClose = threadBoxes.get("thread-close")?.[0];
+        expect(threadBody).toBeDefined();
+        expect(threadParent).toBeDefined();
+        expect(threadClose).toBeDefined();
+        if (rail > 0 && shape.bar === "right") {
+          expect(Math.abs(threadParent!.x1 - threadBody!.x1 - 16)).toBeLessThanOrEqual(2);
+          expect(threadParent!.x2).toBeLessThanOrEqual(shape.width - rail + 2);
+          expect(threadParent!.x2).toBeLessThan(threadBody!.x2 - 16);
+          expect(threadClose!.x2).toBeLessThanOrEqual(shape.width - rail + 2);
+        } else if (rail > 0 && shape.bar === "left") {
+          expect(threadParent!.x1).toBeGreaterThanOrEqual(rail - 2);
+          expect(Math.abs(threadParent!.x2 - threadBody!.x2 + 16)).toBeLessThanOrEqual(2);
+        } else {
+          expect(Math.abs(threadParent!.x1 - threadBody!.x1 - 16)).toBeLessThanOrEqual(2);
+          expect(Math.abs(threadParent!.x2 - threadBody!.x2 + 16)).toBeLessThanOrEqual(2);
+        }
+        await take("reply-thread");
+        await steps("frame-close-reply-thread", [tap({ id: "thread-close" })]);
         if (pictures)
           await open("task-info", [
             waitFor({ id: "chat-more" }),
