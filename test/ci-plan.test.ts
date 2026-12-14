@@ -270,7 +270,8 @@ describe("ci.yml", () => {
       const source = readFileSync(join(ROOT, file), "utf8");
       return (
         /\b(OPENCLAW_PACKAGE_DIR|CLAWTRATE_PINNED_OPENCLAW)\b/.test(source) ||
-        (/from\s+["']@playwright\/test["']/.test(source) && /\bchromium\b/.test(source))
+        (/from\s+["']@playwright\/test["']/.test(source) && /\bchromium\b/.test(source)) ||
+        /toHaveScreenshot\(/.test(source)
       );
     });
     expect(needsEnv.filter((file) => !envTests.has(file))).toEqual([]);

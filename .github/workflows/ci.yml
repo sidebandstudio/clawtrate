@@ -121,7 +121,7 @@ jobs:
             tsbuildinfo-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.base.json', 'tsconfig.json') }}-
       - run: pnpm typecheck
 
-  # Every unit test on every change: shard 1 runs the six tests that need OpenClaw, Chromium or
+  # Every unit test on every change: shard 1 runs the seven tests that need OpenClaw, Chromium or
   # full-repo listing plus the older-clients check; shards 2..8 run the rest in seven shards with
   # no OpenClaw or browser install.
   test:
@@ -135,7 +135,7 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      ENV_UNIT_TESTS: "apps/desktop/test/computer-contract.test.ts,apps/desktop/test/settings-reader.test.ts,apps/desktop/test/t3-naming.test.ts,test/croner-gateway.test.ts,tools/dev-gateway/test/computer.test.ts,test/parity.test.ts"
+      ENV_UNIT_TESTS: "apps/desktop/test/computer-contract.test.ts,apps/desktop/test/settings-reader.test.ts,apps/desktop/test/t3-naming.test.ts,test/croner-gateway.test.ts,tools/dev-gateway/test/computer.test.ts,test/visual-pictures.test.ts,test/parity.test.ts"
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
