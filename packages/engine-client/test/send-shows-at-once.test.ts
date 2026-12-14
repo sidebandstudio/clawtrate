@@ -408,6 +408,43 @@ describe("a message on its way", () => {
     expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
+  it("F-081: whose answer is lost lets the host's copies of its files go; refused, keeps them for the draft", async () => {
+    const { me, key } = await idle();
+    const store = new HostStore();
+    const session = createEngineSession(me.client, { attachments: store });
+    await session.apply({ type: "openSession", key });
+    const room = store.available();
+    const withPicture = (text: string) => {
+      const { id } = store.add({ fileName: "bed.png", mimeType: "image/png" }, PNG.byteLength, () =>
+        PNG.toString("base64"),
+      );
+      return session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [id] });
+    };
+    // Only the send's own answers wait: its files go up as they would.
+    const sends = () =>
+      me.sockets.flatMap(({ sent }) => sent).filter((frame) => frame.kind === "message.send");
+    me.hold.when = (frame) => frame.t === "result" && sends().some(({ id }) => id === frame.id);
+    const sending = withPicture("Next");
+    await answerHeld(me);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await answerHeld(me);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await keptBy(sending);
+    expect(store.available()).toBe(room);
+
+    me.hold.when = null;
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    await settled(me, key, "Next");
+    await until(me.client, (state) => state.connection.status === "connected");
+    await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+    await expect(withPicture("Too late")).rejects.toBeInstanceOf(EngineRefusal);
+    expect(store.available()).toBe(room - PNG.byteLength);
+  });
+
   it("F-081: whose task is closed before its answer is lost stays on its way, never given back, and is one copy when the task opens again", async () => {
     const { me, key } = await idle();
     holdAnswers(me);
