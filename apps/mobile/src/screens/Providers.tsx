@@ -4,7 +4,7 @@
 // where in one grey line and offers nothing that would only look like a sign-in.
 
 import type { ClawtrateState, GatewayAccount, GatewayStamp } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, RefreshControl, ScrollView, TextInput, View, type ViewStyle } from "react-native";
 import {
   botsOn,
@@ -28,6 +28,9 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 export const PROVIDERS_TITLE = W.section;
 /** Where a signed-out subscription signs in again: the computer, which the phone can't stand in for. */
 export const SIGN_IN_ON_COMPUTER = "To sign in, open Providers in Clawtrate on your computer.";
+
+/** A rename the engine answered with no reason: it may or may not have taken. */
+export const UNCONFIRMED = "Clawtrate couldn't confirm the new name.";
 
 const needsSignIn = (account: GatewayAccount) =>
   signedOut(account) || account.ownSignIn === "not-signed-in";
@@ -176,9 +179,12 @@ function RenameSheet({
   const [was, setWas] = useState(account.label ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Sent once: a second tap before the answer sends nothing more.
+  const pending = useRef(false);
   const problem = nameProblem(draft, account.nameMax);
   const save = async () => {
-    if (busy || problem !== null) return;
+    if (pending.current || problem !== null) return;
+    pending.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -191,11 +197,15 @@ function RenameSheet({
       });
       close();
     } catch (failure) {
-      setError(redact(failure instanceof Error ? failure.message : String(failure)));
+      // With no reason given, whether the name took isn't known.
+      const message = failure instanceof Error ? failure.message : String(failure);
+      setError(redact(message || UNCONFIRMED));
       // The field stays with what was typed; Done again renames over the name it has now.
       const now = client.store.get().accounts.accounts.find((each) => each.id === account.id);
       setWas(now?.label ?? was);
       setBusy(false);
+    } finally {
+      pending.current = false;
     }
   };
   return (
@@ -204,7 +214,9 @@ function RenameSheet({
       visible
       animationType={sheet}
       presentationStyle="pageSheet"
-      onRequestClose={close}
+      onRequestClose={() => {
+        if (!pending.current) close();
+      }}
     >
       <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
         <ClockRow
@@ -221,6 +233,7 @@ function RenameSheet({
             testID="provider-rename-cancel"
             label="Cancel"
             variant="quiet"
+            disabled={busy}
             style={{ minHeight: TOUCH.taskRow }}
             onPress={close}
           />
@@ -229,9 +242,9 @@ function RenameSheet({
           </Txt>
           <Button
             testID="provider-rename-done"
-            label={W.done}
+            label={busy ? "Saving…" : W.done}
             variant="primary"
-            disabled={problem !== null}
+            disabled={problem !== null || busy}
             busy={busy}
             style={{ minHeight: TOUCH.taskRow }}
             onPress={() => void save()}
@@ -250,6 +263,7 @@ function RenameSheet({
             }}
             autoFocus
             selectTextOnFocus
+            editable={!busy}
             maxLength={account.nameMax}
             accessibilityLabel={W.name}
             autoCorrect={false}

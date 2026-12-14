@@ -31,6 +31,7 @@ import {
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { GatewaysPage } from "../src/screens/Gateways.tsx";
+import { UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
@@ -1887,6 +1888,44 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
       [],
     );
+  });
+
+  it("F-476: while a rename waits, Done says Saving… and takes no tap, nothing else changes, and an answer with no reason says the name isn't confirmed", async () => {
+    let fail!: (error: Error) => void;
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "setAccountLabel"
+        ? new Promise((_, reject) => {
+            fail = reject;
+          })
+        : undefined,
+    );
+    const { renderer } = open(send);
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const host = (id: string) =>
+      renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+    act(() => host("provider-rename-field").props.onChangeText("Studio"));
+    expect(textOf(host("provider-rename-done"))).toBe("Done");
+    await act(async () => host("provider-rename-done").props.onPress({}));
+    expect(textOf(host("provider-rename-done"))).toBe("Saving…");
+    expect(host("provider-rename-done").props.accessibilityState).toEqual({
+      disabled: true,
+      busy: true,
+    });
+    expect(host("provider-rename-cancel").props.disabled).toBe(true);
+    expect(host("provider-rename-field").props.editable).toBe(false);
+    await act(async () => host("provider-rename-done").props.onPress({}));
+    expect(send.mock.calls.filter(([command]) => command.type === "setAccountLabel")).toHaveLength(
+      1,
+    );
+    await act(async () => fail(new Error("")));
+    expect(textOf(host("provider-rename-error"))).toBe(UNCONFIRMED);
+    expect(textOf(host("provider-rename-done"))).toBe("Done");
+    expect(host("provider-rename-done").props.accessibilityState).toEqual({
+      disabled: false,
+      busy: false,
+    });
+    expect(host("provider-rename-field").props.value).toBe("Studio");
   });
 });
 
