@@ -499,7 +499,7 @@ describe("migration 35", () => {
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
     // none; 42 no message from before a place among its turn's calls; and 43 each item its
-    // changes, none; 46 no message from before a task a reply came back from; and 47 no message
+    // changes, none; 46 no message from before a task a reply came back from; and 48 no message
     // from before a question it answers.
     const [messages, items, requests] = others;
     const unreplied = messages?.map((row) => ({

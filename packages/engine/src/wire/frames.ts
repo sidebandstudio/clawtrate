@@ -99,7 +99,7 @@ export interface Message {
    * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
    * id. An answer while its turn runs is kept in the turn, `sent`, at the time it was given, and
    * the agent takes it as the answer; one after its turn ended starts a turn of its own. Absent on
-   * every other message, and on an answer from before the engine kept it (schema 47).
+   * every other message, and on an answer from before the engine kept it (schema 48).
    */
   answers?: AnsweredRequest;
   /**

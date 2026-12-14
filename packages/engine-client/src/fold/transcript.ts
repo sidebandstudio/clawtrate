@@ -232,7 +232,7 @@ function itemOf(
 
 /**
  * The answers to the bot's questions that no message of the record holds, as an engine from before
- * it kept them (schema 47) leaves them: each the person's own item, at the time the question was
+ * it kept them (schema 48) leaves them: each the person's own item, at the time the question was
  * asked, since that engine kept no time for the answer.
  */
 function unkeptAnswers(record: TaskRecord): TranscriptItem[] {

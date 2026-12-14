@@ -789,7 +789,7 @@ describe("turns", () => {
   });
 });
 
-describe("migration 47", () => {
+describe("migration 48", () => {
   it("gives no message from before a question it answers", () => {
     const path = recordPath();
     const before = testRecord(path);
@@ -797,7 +797,8 @@ describe("migration 47", () => {
     send(before, taskId);
     before.close();
     const db = new DatabaseSync(path);
-    db.exec(`${BEFORE_ANSWERS} UPDATE meta SET value = '46' WHERE key = 'schema_version';`);
+    // The version before answers were kept: 47, whether or not this build has a migration 47.
+    db.exec(`${BEFORE_ANSWERS} UPDATE meta SET value = '47' WHERE key = 'schema_version';`);
     db.close();
     const record = testRecord(path);
     onTestFinished(() => record.close());

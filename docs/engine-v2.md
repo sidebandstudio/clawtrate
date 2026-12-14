@@ -552,13 +552,13 @@ The runner gives the handoff with a session's first turn, or the next one when t
 
 ### Answers to a bot's questions
 
-A person's answer to a bot's question (`request.answer`, a request of kind `question`) is their own message in the task, naming the question it answers by its turn and id: `answers` on the message (`messages.answers_json`, migration 47). The request keeps the answer too (`answer_json`).
+A person's answer to a bot's question (`request.answer`, a request of kind `question`) is their own message in the task, naming the question it answers by its turn and id: `answers` on the message (`messages.answers_json`, migration 48). The request keeps the answer too (`answer_json`).
 
 - While the question's turn runs, the same write that answers the request sends the message into that turn, in the person's place, `sent`, after the turn's calls so far (`callsBefore`), with the option's label or the words typed as its text, and marks it given (`message.handed`): the agent takes the answer itself, through `request.respond`, never as a message. If the agent stopped waiting before the answer reached it, the answer goes again as a message of its own (`request.forward`), as below, so the answer is then in the task twice.
 - After the turn ended, the answer starts a turn of its own, as it did: `Answer to "<question>": <answer>`, which is what the agent reads, with `answers` naming the question.
 - A skipped question and an approval's answer write no message.
 
-A client draws the message from the request it names, never from its words: the answer is the option's label or the words typed, and the question is the request's prompt. An answer from before migration 47 has no message; the client draws it from the request, at the time the question was asked.
+A client draws the message from the request it names, never from its words: the answer is the option's label or the words typed, and the question is the request's prompt. An answer from before migration 48 has no message; the client draws it from the request, at the time the question was asked.
 
 ### Linked tasks
 
