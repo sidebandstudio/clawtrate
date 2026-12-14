@@ -108,14 +108,11 @@ describe("the iOS workflow's gate", () => {
     expect(workflow.on.schedule!.map((entry) => entry.cron)).toEqual(["0 9 * * *", newest]);
     const jobs = workflow.jobs as unknown as {
       resolve: { steps: { env?: Record<string, string> }[] };
-      simulator: { strategy: { matrix: { job: string } } };
       report: { concurrency: { group: string }; env: Record<string, string> };
     };
-    // The version resolve picks, the jobs without the engine's, and the report's concurrency group
-    // and issue.
+    // The version resolve picks, and the report's concurrency group and issue.
     const places = [
       jobs.resolve.steps[0]!.env!.SPEC!,
-      jobs.simulator.strategy.matrix.job,
       jobs.report.concurrency.group,
       jobs.report.env.NEWEST!,
     ];
@@ -208,7 +205,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || (github.event.schedule == '0 6 * * *' && '[1, 2, 3, 4, 5, 6, "duo"]' || '[1, 2, 3, 4, 5, 6, "engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "duo"]'))) }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "duo"]')) }}`,
       "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
@@ -218,18 +215,17 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     ]);
   });
 
-  it("runs one named check, the short set for a pull request, and the gateway's jobs, the engine's but on the newest-OpenClaw nightly, and Duo otherwise", () => {
+  it("runs one named check, the short set for a pull request, and the engine's jobs and Duo otherwise", () => {
     const matrix =
-      /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '([^']+)' \|\| \(github\.event_name == 'pull_request' && '([^']+)' \|\| \(github\.event\.schedule == '0 6 \* \* \*' && '([^']+)' \|\| '([^']+)'\)\)\) \}\}$/.exec(
+      /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '([^']+)' \|\| \(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\)\) \}\}$/.exec(
         simulator.strategy.matrix.job,
       );
     expect(matrix, "the matrix checks for a pull request before the full suite").not.toBeNull();
-    const [, named, pullRequest, newest, otherwise] = matrix!;
+    const [, named, pullRequest, otherwise] = matrix!;
     const numbered = JOBS.map((_, i) => i + 1);
     const engine = ENGINE_JOBS.map((_, i) => `engine-${i + 1}`);
     expect(JSON.parse(named!)).toEqual(["check"]);
     expect(JSON.parse(pullRequest!)).toEqual(["pr"]);
-    expect(JSON.parse(newest!)).toEqual([...numbered, "duo"]);
     expect(JSON.parse(otherwise!)).toEqual([...numbered, ...engine, "duo"]);
     expect(PR_CHECKS.length).toBeGreaterThan(0);
     // The pull request's job within two hours; every other within three.

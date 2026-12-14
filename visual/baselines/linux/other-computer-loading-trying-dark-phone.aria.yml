@@ -9,7 +9,7 @@
   - status
   - status:
     - heading "Loading your bots" [level=2]
-    - paragraph: Trying studio again…
-  - button "studio, reconnecting."
+    - paragraph: Connecting to studio…
+  - button "studio, connecting to studio."
   - button "Settings"
 - status

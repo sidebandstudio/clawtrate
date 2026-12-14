@@ -328,19 +328,28 @@ async function lay(
 const CREDENTIAL = "device-token-7f3a9c2e5b8d1f4a6c0e9b7d3a5f8c1e2b4d6f8a0c";
 
 describe("#55: the status line while a bot works", () => {
-  it("F-081 F-083 F-085: once the engine has the send, before its agent says anything, the line shows the bot's avatar thinking and the phrase Thinking, with no bot name in front", async () => {
+  it("F-081 F-083 F-085: right after the press, before the engine answers, the line says Sending once, then Thinking in its place once the run shows, with the bot's avatar thinking", async () => {
     const { chat, renderer, transcript } = await opened({ start: false });
     expect(all(renderer, "running")).toHaveLength(0);
+    chat.held.hold();
     await act(async () => one(renderer, "composer-field").props.onChangeText(ASK));
     await act(async () => one(renderer, "send").props.onPress({ nativeEvent: {} }));
+    // Nothing from the engine yet: no run, and your message on its way.
+    await act(() => until(() => chat.sent("message.send").length === 1));
+    expect(transcript().runs).toEqual([]);
+    expect(one(renderer, "outgoing-waiting").props.accessibilityLabel).toBe(`${ASK}, Sending`);
+    expect(textOf(one(renderer, "running-text"))).toBe("Sending");
+    // It says what the app knows, and nothing of the bot.
+    expect(one(renderer, "running").props.accessibilityLabel).toBe("Sending");
+    await act(() => chat.held.release());
     // The engine's run of the message, its turn waiting at its first pause: nothing said yet.
     await act(() => until(() => transcript().runs[0]?.state === "running"));
-    expect(chat.sent("message.send")).toHaveLength(1);
     expect(transcript().runs[0]!.steps).toEqual([]);
     expect(transcript().runs[0]!.text).toBe("");
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
     expect(avatarOf(renderer).props).toMatchObject({ bot: BOT, size: 28, state: "thinking" });
     expect(one(renderer, "running").props.accessibilityLabel).toBe("Otto, thinking.");
+    expect(chat.sent("message.send")).toHaveLength(1);
   });
 
   it("F-082 F-086 F-089: an action's running words replace Thinking with the avatar working, as the desktop says them; the line stays while bubbles and cards arrive, and leaves only as the run ends", async () => {

@@ -1,5 +1,5 @@
 // A new task's chat before the task exists (visual-language.md, section 8, "A new task with no
-// messages"): the bot's avatar, "Nothing here yet" and what to do, with the composer ready where
+// messages"): the bot's avatar and name and what Send does, with the composer ready where
 // the connection writes, and the read-only line with its request for access where it doesn't.
 // The first message creates the task by core's rules (`createTask`): one task however often Send
 // is pressed. While core creates it, the message shows with what became of it
@@ -31,7 +31,6 @@ import { BackButton, Top } from "../components/Top.tsx";
 import { Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presentation/composer.ts";
-import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
 import { creationRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
@@ -166,15 +165,16 @@ export function NewTask({
           }}
         >
           <View style={{ alignItems: "center", gap: S["space-2"], paddingTop: S["space-6"] }}>
-            {!choices && (
-              <>
-                <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} centred />
-                <Txt weight="medium" accessibilityRole="header">
-                  {CONVERSATION_WORDS.emptyTitle}
-                </Txt>
-              </>
-            )}
-            <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
+            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} centred />
+            <Txt testID="new-task-name" weight="medium" accessibilityRole="header">
+              {redact(bot.name)}
+            </Txt>
+            <Txt
+              testID="new-task-hint"
+              size={S["text-sm"]}
+              color="text-faint"
+              style={{ textAlign: "center" }}
+            >
               {redact(newTaskBody(bot.name))}
             </Txt>
           </View>

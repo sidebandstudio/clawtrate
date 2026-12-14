@@ -8,9 +8,9 @@
   - list
   - status
   - status:
-    - heading "Still connecting to studio…" [level=2]
+    - heading "Can't reach studio." [level=2]
     - paragraph: Check that the machine is online.
-  - button "Try now"
-  - button "studio, reconnecting."
+  - button "Try again"
+  - button "studio, not connected."
   - button "Settings"
 - status

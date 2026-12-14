@@ -1,0 +1,7 @@
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - paragraph: Your agents, orchestrated.
+  - region "Engine stopped responding":
+    - status: Engine stopped responding
+    - button "Restart engine"

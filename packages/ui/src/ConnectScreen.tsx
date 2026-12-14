@@ -41,6 +41,7 @@ import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
 import { CommandText } from "./CommandText.tsx";
+import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 
 export const PRODUCT_NAME = "Clawtrate";
 /**
@@ -873,6 +874,10 @@ export function EngineConnect({
     connection.status === "error" ||
     connection.status === "disconnected" ||
     connection.status === "idle";
+  // This computer's engine, unanswered as long as the strip waits for it: Restart engine, the
+  // strip's own, which starts it again at once and a new wait.
+  const wait = useWait({ ...connection, engine: true });
+  const stopped = other === null && !failed && wait.stage === "unreached";
   const tryAgain = (
     <div className="actions">
       {/* The only way forward on the screen: the main button, as panel 7's Try now. */}
@@ -909,6 +914,26 @@ export function EngineConnect({
         <h2 id="engine-title">Couldn&apos;t start Clawtrate</h2>
         <p className="panel-lede">Press Try again.</p>
         {tryAgain}
+      </section>
+    );
+  else if (stopped)
+    body = (
+      <section className="panel" aria-labelledby="engine-title" data-testid="engine-stopped">
+        <h2 id="engine-title" role="status">
+          <span className="strip-long">{OTHER_WORDS.engineStopped}</span>
+          <span className="strip-short">{OTHER_WORDS.engineStoppedShort}</span>
+        </h2>
+        <div className="actions">
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-size="lg"
+            onClick={wait.tryNow}
+          >
+            {OTHER_WORDS.restartEngine}
+          </button>
+        </div>
       </section>
     );
   else

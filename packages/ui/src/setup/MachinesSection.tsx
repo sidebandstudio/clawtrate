@@ -176,8 +176,11 @@ function MachinesList({
   const infoId = useId();
   const { bots, connection, discovery } = useClawtrateState();
   const wait = useWait(connection);
+  // Once the host stopped trying it, not connected, its bots shown or not.
   const waiting = connection.otherComputer?.current
-    ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+    ? connection.wait?.gaveUp
+      ? W.notConnected
+      : loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
     : null;
   const living = machines.find((each) => each.current)!;
   const use = (machine: Machine) =>
