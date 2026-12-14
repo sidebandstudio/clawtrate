@@ -100,6 +100,7 @@ function BotFile({
         name,
         size: file.sizeBytes,
         mimeType: file.mimeType,
+        ...(file.sentAt === undefined ? {} : { sentAt: file.sentAt }),
       });
     const row = viewer.current;
     const shown = createViewer();

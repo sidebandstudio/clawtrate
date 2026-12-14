@@ -516,6 +516,12 @@ function Reader({
   const name = fileName(redact(facts?.name ?? file.name));
   const size = facts?.size ?? file.size;
   const modified = file.source === "attachment" ? null : (facts?.updatedAt ?? file.updatedAt);
+  const time =
+    file.source === "attachment" && file.sentAt !== undefined
+      ? `Sent ${stampTime(file.sentAt)}`
+      : modified === null
+        ? null
+        : `Modified ${stampTime(modified)}`;
   const mimeType = facts?.mimeType ?? (value?.status === "content" ? value.mimeType : null);
   const reduceMotion = useReduceMotion(
     value?.status === "content" && value.mimeType === "image/gif",
@@ -532,7 +538,12 @@ function Reader({
   }, [name, value]);
 
   const imageFailed = value?.status === "content" && failedImage === value.hash;
-  const document = taskDocumentBytes(value, body, file.name, imageFailed);
+  const document = taskDocumentBytes(
+    value,
+    body,
+    file.name,
+    imageFailed || (file.source === "attachment" && body?.kind === "image"),
+  );
   const open = () => {
     if (
       !value ||
@@ -556,7 +567,7 @@ function Reader({
     setPreviewing(true);
     setPreviewError(null);
     void previews
-      .open(name, document, viewer, modified === null ? null : `Modified ${stampTime(modified)}`)
+      .open(name, document, viewer, time)
       .then((end) => {
         if (end !== "closed") fail(PREVIEW_WORDS[end]);
       })
@@ -616,7 +627,7 @@ function Reader({
         <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
       )}
       {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
-      {modified !== null && <Txt color="text-muted">Modified {stampTime(modified)}</Txt>}
+      {time !== null && <Txt color="text-muted">{time}</Txt>}
       {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
       {value?.status === "content" && (
         <View style={styles.controls}>

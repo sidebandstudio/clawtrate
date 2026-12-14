@@ -8,9 +8,11 @@ import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
+import { stampTime } from "../../../packages/ui/src/format.ts";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
+import type { Attachment } from "../src/task-files.ts";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 
 const sheets = vi.hoisted(
@@ -87,13 +89,18 @@ async function draw(
   engine: boolean,
   shown = state,
   transcript?: unknown,
+  attachment?: Attachment,
 ) {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listTaskFiles") return listTaskFiles();
+    if (command.type === "readChatFile")
+      return { status: "content", bytes: 3, transfer: { id: null, chunks: 1, data: "AQID" } };
     throw new Error(`unexpected ${command.type}`);
   });
+  const open = vi.fn(async () => "closed");
   const runtime = {
     send,
+    previews: { open },
     client: { store: { get: () => shown, subscribe: () => () => {} } },
     session: { computerViewer: () => VIEWER },
     redact: (text: string) => text,
@@ -108,6 +115,8 @@ async function draw(
         ThemeContext.Provider,
         { value: themeFor("dark") },
         createElement(TaskInfo, {
+          attachment,
+          besideChat: !!attachment,
           state: shown,
           opened: stamp,
           task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
@@ -131,7 +140,7 @@ async function draw(
     shown = now;
     return act(async () => renderer.update(tree()));
   };
-  return Object.assign(renderer, { redraw });
+  return Object.assign(renderer, { redraw, open });
 }
 
 const textOf = (node: ReactTestInstance | string): string =>
@@ -146,6 +155,61 @@ const buttons = (renderer: ReactTestRenderer) =>
     .map((node) => node.props.accessibilityLabel as string | undefined);
 
 describe("Task details", () => {
+  const attachment: Attachment = {
+    source: "attachment",
+    artifactId: "map",
+    drawnOn: { ...stamp, connectedAt: 5 },
+    name: "Map.pdf",
+    mimeType: "application/pdf",
+    size: 3,
+  };
+  const preview = (renderer: ReactTestRenderer) =>
+    renderer.root.find(
+      (node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "Preview",
+    );
+
+  it("F-115: the pane and native preview show when a bot sent a file", async () => {
+    const sentAt = 42;
+    const renderer = await draw(TASK, vi.fn(), true, state, undefined, { ...attachment, sentAt });
+    const time = `Sent ${stampTime(sentAt)}`;
+    expect(texts(renderer)).toContain(time);
+    expect(texts(renderer).some((text) => text.startsWith("Modified "))).toBe(false);
+    await act(async () => preview(renderer).props.onPress());
+    expect(renderer.open).toHaveBeenCalledWith(
+      "Map.pdf",
+      Uint8Array.of(1, 2, 3),
+      expect.anything(),
+      time,
+    );
+  });
+
+  it("F-115: a picture drawn beside chat can still open in the native viewer for zoom", async () => {
+    const renderer = await draw(TASK, vi.fn(), true, state, undefined, {
+      ...attachment,
+      name: "Map.png",
+      mimeType: "image/png",
+    });
+    expect(renderer.root.findAll((node) => String(node.type) === "Image")).toHaveLength(1);
+    expect(buttons(renderer)).toContain("Preview");
+    await act(async () => preview(renderer).props.onPress());
+    expect(renderer.open).toHaveBeenCalledWith(
+      "Map.png",
+      Uint8Array.of(1, 2, 3),
+      expect.anything(),
+      null,
+    );
+  });
+
+  it("F-115: Reduce Motion keeps a handed-over GIF out of the native viewer", async () => {
+    const renderer = await draw(TASK, vi.fn(), true, state, undefined, {
+      ...attachment,
+      name: "Map.gif",
+      mimeType: "image/gif",
+    });
+    expect(texts(renderer)).toContain("GIFs play only when Reduce Motion is off.");
+    expect(buttons(renderer)).not.toContain("Preview");
+  });
+
   it("keeps the computer's login fields above the keyboard as the chat's composer is kept (#2060)", async () => {
     const signIn: ClawtrateState = {
       ...state,

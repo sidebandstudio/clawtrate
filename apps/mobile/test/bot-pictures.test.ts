@@ -251,6 +251,27 @@ it.each(["row leaves", "gateway changes"] as const)(
   },
 );
 
+it("F-115: opening a file beside chat carries its send time to the reader", async () => {
+  const onOpen = vi.fn();
+  phone(vi.fn());
+  await act(async () => {
+    tree = create(
+      createElement(BotFiles, {
+        taskKey: key,
+        drawnOn: stamp,
+        files: [
+          { artifactId, name: "Map.pdf", mimeType: "application/pdf", sizeBytes: 4, sentAt: 42 },
+        ],
+        onScreen: false,
+        canLoad: true,
+        onOpen,
+      }),
+    );
+  });
+  await act(async () => host("bot-file-info").props.onPress());
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, sentAt: 42 }));
+});
+
 it("F-535: the same picture in the task's file list keeps its file preview and Save button", async () => {
   const send = vi.fn();
   await phone(send).show(false, true, true);

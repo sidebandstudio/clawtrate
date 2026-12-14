@@ -24,6 +24,7 @@ export type Attachment = {
   artifactId: string;
   drawnOn: ShownStamp;
   mimeType: string | null;
+  sentAt?: number;
   name: string;
   size: number | null;
 };
@@ -231,15 +232,15 @@ export function previewBody(
   }
 }
 
-/** The system can try data the existing reader received but couldn't draw. A refusal has no data. */
+/** The native reader can zoom a picture or try bytes the pane couldn't draw. */
 export function taskDocumentBytes(
   preview: Preview | null,
   body: PreviewBody | null,
   name: string,
-  imageFailed = false,
+  previewImage = false,
 ): Uint8Array | null {
   if (preview?.status !== "content" || isHtmlSource(name)) return null;
-  if (body?.kind !== "note" && !imageFailed) return null;
+  if (body?.kind !== "note" && !previewImage) return null;
   if (preview.mimeType === "image/gif" || !["text", "image", "document"].includes(preview.kind))
     return null;
   return preview.data;
