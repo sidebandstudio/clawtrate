@@ -229,7 +229,10 @@ export async function leaveHome(home: string): Promise<boolean> {
   try {
     const hello = { t: "hello", protocol: ENGINE_PROTOCOL, credential: joined.token };
     const { socket, answer } = await dial(joined.address, hello);
-    if (answer.t !== "welcome") return (void socket.close(), false);
+    if (answer.t !== "welcome") {
+      socket.close();
+      return false;
+    }
     const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
     socket.send(JSON.stringify({ t: "leave" }));
     const late = setTimeout(() => socket.terminate(), DIAL_MS);
@@ -337,7 +340,14 @@ export async function runWork(options: RunWorkOptions): Promise<void> {
     if (signal.aborted) return;
     await new Promise<void>((resolve) => {
       const cancel = clock.after(wait, resolve);
-      signal.addEventListener("abort", () => (cancel(), resolve()), { once: true });
+      signal.addEventListener(
+        "abort",
+        () => {
+          cancel();
+          resolve();
+        },
+        { once: true },
+      );
     });
     wait = Math.min(wait * 2, RECONNECT_MAX_MS);
   }
@@ -373,8 +383,10 @@ const USAGE =
  */
 export async function runWorkCommand(options: WorkCommandOptions): Promise<void> {
   const { personHome, stdout } = options;
-  const [verb, ...rest] =
-    options.argv[0]?.startsWith("--") === false ? options.argv : ["", ...options.argv];
+  const [first] = options.argv;
+  const named = first !== undefined && !first.startsWith("--");
+  const verb = named ? first : "";
+  const rest = named ? options.argv.slice(1) : options.argv;
   const { values, positionals } = parseArgs({
     args: rest,
     options: {
