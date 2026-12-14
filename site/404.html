@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Page not found · Clawtrate</title>
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#101112" />
+    <link rel="icon" href="/favicon.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/figtree-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <style>
+      .missing {
+        max-width: var(--max);
+        margin: 0 auto;
+        padding: clamp(96px, 14vw, 168px) var(--edge) clamp(88px, 12vw, 144px);
+      }
+      .missing-code {
+        font-family: var(--mono);
+        font-size: var(--t-s);
+        color: var(--text-faint);
+        margin-bottom: 12px;
+      }
+      .missing h1 {
+        font-size: var(--t-l);
+        line-height: 1.1;
+        letter-spacing: -0.025em;
+      }
+      .missing p {
+        margin-top: 16px;
+        max-width: 46ch;
+        color: var(--text-muted);
+      }
+      .missing-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 28px;
+      }
+      .missing-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 24px;
+        list-style: none;
+        padding: 0;
+        margin-top: 36px;
+        color: var(--text-muted);
+        font-size: var(--t-s);
+      }
+    </style>
+    <script>
+      // Dark unless this visitor chose light on the site.
+      try {
+        if (localStorage.getItem("theme") === "light")
+          document.documentElement.dataset.theme = "light";
+      } catch (e) {}
+      document.documentElement.classList.add("js");
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+
+    <header class="bar">
+      <div class="bar-inner">
+        <a class="brand" href="/" aria-label="Clawtrate, home">
+          <img src="/logo.webp" width="32" height="32" alt="" />
+          <span>Clawtrate</span>
+        </a>
+        <nav aria-label="Sections">
+          <a href="/">Overview</a>
+          <a href="/use-cases/">Use cases</a>
+          <a href="/docs/">Docs</a>
+          <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
+        </nav>
+        <div class="bar-end">
+          <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
+            <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.75" />
+              <path
+                d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"
+              />
+            </svg>
+            <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />
+            </svg>
+          </button>
+          <a class="btn btn-small" href="/download/mac/">Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="missing">
+      <p class="missing-code">404</p>
+      <h1>Page not found</h1>
+      <p>The page at this address does not exist or has moved.</p>
+      <div class="missing-actions">
+        <a class="btn btn-primary" href="/">Back to overview</a>
+        <a class="btn" href="/download/mac/">Download for Mac</a>
+      </div>
+      <ul class="missing-links" role="list">
+        <li><a href="/use-cases/">Use cases</a></li>
+        <li><a href="/docs/">Docs</a></li>
+        <li><a href="https://github.com/sidebandstudio/clawtrate">GitHub</a></li>
+      </ul>
+    </main>
+
+    <footer class="foot">
+      <p>Clawtrate. Your OpenClaw agents, orchestrated.</p>
+      <nav aria-label="Project">
+        <a href="/use-cases/">Use cases</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
+        <a href="/fonts/OFL.txt">Font license</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
+      </nav>
+      <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>
+    </footer>
+
+    <script src="/theme.js" defer></script>
+  </body>
+</html>
