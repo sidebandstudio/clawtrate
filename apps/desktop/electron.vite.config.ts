@@ -1,10 +1,8 @@
-import { join } from "node:path";
 import react from "@vitejs/plugin-react";
 import { pageDefines } from "../../packages/engine/pages/build.ts";
 import { defineConfig } from "electron-vite";
 import { engineDefines, updateDefines, withCommit } from "./packaging/update-defines.ts";
 
-const pages = join(import.meta.dirname, "../../packages/engine/pages");
 const buildEnv = withCommit(process.env, process.cwd());
 
 export default defineConfig({
@@ -15,7 +13,7 @@ export default defineConfig({
     // The bundled engine's version and team, and the engine package the release ships, come
     // from the build's environment (update-defines.ts, `engineDefines`).
     define: {
-      ...(await pageDefines(false, pages)),
+      ...(await pageDefines()),
       ...updateDefines(buildEnv, new Date()),
       ...engineDefines(buildEnv),
     },
@@ -55,7 +53,7 @@ export default defineConfig({
   },
   renderer: {
     root: "src/renderer",
-    define: await pageDefines(true, pages),
+    define: await pageDefines(true),
     plugins: [react()],
     build: { rolldownOptions: { input: "src/renderer/index.html" } },
   },

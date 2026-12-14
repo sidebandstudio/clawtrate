@@ -1,11 +1,16 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { build } from "vite";
+
+// electron-vite preserves each source file's URL. The config bundle itself
+// can be in a different directory when the update tests import the config.
+const root = dirname(fileURLToPath(import.meta.url));
 
 // No code from a bot is ever passed to the bundler. These are the same bytes in
 // the agent's preview, the web app and the packaged app.
-async function bundle(root: string, entry: string): Promise<string> {
+async function bundle(entry: string): Promise<string> {
   const result = await build({
     root,
     logLevel: "error",
@@ -25,7 +30,7 @@ async function bundle(root: string, entry: string): Promise<string> {
 }
 
 let cached: Promise<{ worker: string; frame: string; react: string; preview: string }> | undefined;
-export function pageRuntime(root = import.meta.dirname) {
+export function pageRuntime() {
   return (cached ??= (async () => {
     const script = readFileSync(join(root, "display.js"), "utf8").replaceAll("\r\n", "\n");
     const hash = createHash("sha256").update(script).digest("base64");
@@ -39,16 +44,15 @@ export function pageRuntime(root = import.meta.dirname) {
     ).replaceAll("\r\n", "\n");
     return {
       preview: readFileSync(join(root, "preview.js"), "utf8"),
-      worker: await bundle(root, "worker.js"),
+      worker: await bundle("worker.js"),
       frame,
-      react:
-        "/* React, React DOM and Scheduler\n" + license + "*/\n" + (await bundle(root, "react.js")),
+      react: "/* React, React DOM and Scheduler\n" + license + "*/\n" + (await bundle("react.js")),
     };
   })());
 }
 
-export async function pageDefines(renderer = false, root = import.meta.dirname) {
-  const { worker, frame, react, preview } = await pageRuntime(root);
+export async function pageDefines(renderer = false) {
+  const { worker, frame, react, preview } = await pageRuntime();
   return {
     __CLAWTRATE_PAGE_RUNTIME__: JSON.stringify({
       worker,
