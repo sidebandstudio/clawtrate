@@ -10,10 +10,12 @@ import {
   type ChatPicture,
   type FileTransferStart,
 } from "@clawtrate/core";
+import type { HandedFile, Message } from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
-import { handedForSave } from "../src/commands/handed.ts";
+import { HANDED_COMMANDS, handedForSave } from "../src/commands/handed.ts";
 import { EngineRefusal } from "../src/requests.ts";
+import type { Viewer } from "../src/session.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 /** A 1×1 PNG. */
@@ -245,6 +247,49 @@ describe("a file a bot hands over, on the engine", () => {
     });
     if (read.status !== "content") throw new Error("not read");
     expect(bytesOf(read.transfer)).toEqual(TEXT);
+  });
+});
+
+describe("Sent in chat before a task's record arrives", () => {
+  it("F-635: lists each task's own files, and a task's newer ones once its record arrives", async () => {
+    const connection = { gatewayId: "engine-a", target: 1 };
+    const file = (id: string, name: string, ordinal: number): HandedFile => ({
+      id,
+      name,
+      type: "text/plain",
+      size: 6,
+      at: ordinal,
+      ordinal,
+    });
+    const handed: Record<string, HandedFile[]> = {
+      t1: [file("f1", "beds.txt", 1)],
+      t2: [file("f2", "seeds.txt", 1)],
+    };
+    const records = new Map<string, { messages: Message[] }>();
+    const client = {
+      state: { connection },
+      record: (key: string) => records.get(key),
+      read: async (_kind: string, { taskId }: { taskId: string }) => ({
+        files: handed[taskId],
+        next: null,
+      }),
+    } as unknown as EngineClient;
+    const viewer = { client, mine: (key: string) => key } as unknown as Viewer;
+    const list = async (key: string) => {
+      const command = { type: "listHandedFiles" as const, key, stamp: { ...connection } };
+      return (await HANDED_COMMANDS.listHandedFiles(command, viewer)).files.map(
+        (entry) => entry.name,
+      );
+    };
+
+    expect(await list("t1")).toEqual(["beds.txt"]);
+    expect(await list("t2")).toEqual(["seeds.txt"]);
+    // t1's record arrives; then each task's bot hands over one more file.
+    records.set("t1", { messages: [] });
+    handed.t1!.unshift(file("f3", "plan.txt", 2));
+    handed.t2!.unshift(file("f4", "rows.txt", 2));
+    expect(await list("t1")).toEqual(["plan.txt", "beds.txt"]);
+    expect(await list("t2")).toEqual(["rows.txt", "seeds.txt"]);
   });
 });
 

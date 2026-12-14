@@ -4679,8 +4679,8 @@ describe("the iOS app", () => {
         await steps("sample-home-after-send", [
           ...backToBots(),
           waitFor({ id: "home" }),
-          see({ id: "bot-preview-pip", text: lit(SAMPLE_REPLY) }),
-          see({ id: "bot-preview-otto", text: lit(SAMPLE_REPLY) }),
+          see({ id: "recent-preview-agent:pip:sample-\\d+-errands", text: lit(SAMPLE_REPLY) }),
+          see({ id: "recent-preview-agent:otto:sample-\\d+-main", text: lit(SAMPLE_REPLY) }),
         ]);
         const homeAfter = await layout();
         expect(homeAfter.get("bot-pip")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-otto")![0]!.y1);
@@ -11055,7 +11055,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open",
+    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads Queue; the message waits as Queued with Edit and Cancel and no Send now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const { engine, bot, newTask, held, goOn, working } = await holdingBot("Clove", ENGINE_BRIEF);
@@ -11087,14 +11087,15 @@ describe("the iOS app", () => {
         tap({ id: "send" }),
         waitFor({ id: "stop", text: "Stop Clove" }, 120_000),
         typeInto("composer-field", queued),
-        waitFor({ id: "mode-word", text: "How to send: Steer" }, 10_000),
-        ...menu("Queue after this turn"),
+        // This engine's turns take no message, so the engine queues it.
         waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
         tap({ id: "send" }),
         // The row reads as one element, its state after its words.
         waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
-        see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
+        see({ id: "outgoing-takeBackMessage", text: "Edit" }),
         see({ id: "outgoing-cancelQueued", text: "Cancel" }),
+        // The engine refuses Send now next to a turn that takes no message.
+        notSee({ id: "outgoing-sendQueuedNow" }),
       ]);
       await shoot("modes-queued");
       // Cancel takes it away, and the run goes on.

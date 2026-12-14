@@ -1,6 +1,7 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
 import {
   BOT_MESSAGE_TOOL,
+  MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
   type PendingCard,
@@ -64,10 +65,35 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
 const text = (value: string) => ({ text: value, totalChars: value.length });
 
 /**
+ * A file change's files as the engine recorded them, at the paths its list of the task's files
+ * names them by (`Step.files`): those it is changing while it runs; once done, only those it
+ * changed. A file outside the bot's folder is recorded by its name alone, which a file in the
+ * folder may share, so it is named by none. Nothing for any other item: a command's changes are
+ * not recorded.
+ */
+function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
+  if (item.kind !== "file_change" || !Array.isArray(item.changes) || item.changes.length === 0)
+    return {};
+  const done = item.status === "completed";
+  const changed = done
+    ? item.changes.some((change) => change.applied !== false)
+    : item.status === "failed"
+      ? false
+      : null;
+  // Its card reads whether it changed from its details, as from a file tool's result.
+  const details = changed === null ? {} : { details: { changed } };
+  const named = item.changes.filter(
+    (change) => change.outside !== true && (!done || change.applied !== false),
+  );
+  const paths = [...new Set(named.map((change) => change.path))].slice(0, MAX_STEP_PATHS);
+  return paths.length === 0 ? details : { ...details, files: { paths, changed, created: null } };
+}
+
+/**
  * The bot a call messaged, by its id and its name, the task the call started and that task's first
  * turn when the engine named it (`messagedOf`).
  */
-export type Messaged = { botId: string; name: string; taskId: string; turnId?: string };
+export type Messaged = NonNullable<Step["messaged"]> & { name: string };
 
 /**
  * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
@@ -128,11 +154,13 @@ export function stepOf(
           messaged: {
             botId: messaged.botId,
             taskId: messaged.taskId,
+            ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
             ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
           },
         }),
     ...(startedTask === null ? {} : { startedTask }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
+    ...filesOf(item),
   };
 }
 

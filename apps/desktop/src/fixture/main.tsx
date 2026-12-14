@@ -16,7 +16,6 @@
 //   &computer=control      the Work pane's Computer states (computer.ts), with &takerace=grant,
 //                          &access=read
 //   ?sheet=avatars         every creature in every state at every size (avatars.tsx)
-//   ?setup=first           the desktop's first screen and a state of setup (setup.ts)
 //   &checkins=off, &scheduler=off, &cisave=fail …    check-ins (check-ins.ts)
 //   &routines=running, &routines=many …            routines (routines.ts)
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
@@ -28,8 +27,6 @@ import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
-import { voiceParams } from "./voice.ts";
-import { guidesParam } from "./guides.ts";
 import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-fixture.ts";
 import { CARD_TASKS, isCardScene } from "./cards.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
@@ -45,9 +42,7 @@ import { machineParams } from "./machines.ts";
 import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
-import { skillsParams } from "./skills.ts";
 import { fixtureNotifications } from "./notifications.ts";
-import { removalParam } from "./removal.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -104,29 +99,22 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   files: fileParams(params),
   computer: computerParams(params),
   accounts: accountParams(params),
-  setup: params.get("setup"),
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
   settings: settingsParam(params),
   machines: machineParams(params),
-  t3Code: params.get("t3"),
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),
-  voice: voiceParams(params),
-  guides: guidesParam(params),
-  skills: skillsParams(params),
   fullPairing: params.get("full") === "1",
   device: params.get("device"),
   deviceRead: params.get("deviceread"),
-  code: params.get("code"),
   phone: params.get("phone"),
   other: params.get("other"),
   engine: params.get("engine") === "on",
   wifi: params.get("wifi"),
   gatewayName: params.get("gatewayName"),
-  removal: removalParam(params),
   showGatewayBot: params.get("gatewaybot") === "on",
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",

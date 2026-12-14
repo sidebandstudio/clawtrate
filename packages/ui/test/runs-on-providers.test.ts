@@ -795,13 +795,21 @@ describe("a subscription whose folder moved or changed", () => {
 
 describe("a bot whose subscription is used up", () => {
   const UNTIL = NOW + 2 * 60 * MIN;
-  /** The record with each of `out` used up until its time (null: none given). */
-  const recordWith = (out: Record<string, number | null>): ClawtrateState => {
+  /**
+   * The record with each of `out` used up until its time (null: none given), and each of `own`
+   * with what its own look found.
+   */
+  const recordWith = (
+    out: Record<string, number | null>,
+    own: Record<string, Partial<(typeof SHELL.subscriptions)[number]>> = {},
+  ): ClawtrateState => {
     const shell = {
       ...SHELL,
-      subscriptions: SHELL.subscriptions.map((each) =>
-        Object.hasOwn(out, each.id) ? { ...each, out: { until: out[each.id] ?? null } } : each,
-      ),
+      subscriptions: SHELL.subscriptions.map((each) => ({
+        ...each,
+        ...(Object.hasOwn(out, each.id) ? { out: { until: out[each.id] ?? null } } : {}),
+        ...own[each.id],
+      })),
     };
     const start = { ...initialState, connection, bots: BOTS };
     return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
@@ -1085,6 +1093,31 @@ describe("a bot whose subscription is used up", () => {
     expect(
       buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canAdmin: false } })),
     ).toEqual([]);
+  });
+
+  it("F-480: Move names its target, never one an added subscription's own look found signed out or without its program", () => {
+    // The bot ran on Claude Code's own, used up and still on it; Work is the agent's only other.
+    const max = (own?: Parameters<typeof recordWith>[1]) =>
+      card(recordWith({ claude: UNTIL }, own), {
+        to: "claude:claude",
+        run: failed("usage-limit", UNTIL, "claude"),
+      });
+    const toWork = ["Move to Claude Code\u00a0·\u00a0Work"];
+    expect(buttons(max())).toEqual(toWork);
+    for (const state of ["ready", "unchecked", "unknown"] as const)
+      expect(buttons(max({ work: { state } }))).toEqual(toWork);
+    // Its program couldn't be reached: not confirmed signed out.
+    expect(
+      buttons(max({ work: { state: "not-signed-in", signedOutBecause: "unreachable" } })),
+    ).toEqual(toWork);
+    for (const state of ["not-signed-in", "not-found"] as const) {
+      const html = max({ work: { state } });
+      expect(title(html)).toBe(
+        `Claude Code\u00a0·\u00a0Max is used up until ${untilWords(UNTIL, NOW)}.`,
+      );
+      expect(buttons(html)).toEqual([]);
+      expect(view(html)).toEqual([["claude:claude", "View in Providers"]]);
+    }
   });
 
   /** The card's View in Providers: the subscription it opens, and its name. */

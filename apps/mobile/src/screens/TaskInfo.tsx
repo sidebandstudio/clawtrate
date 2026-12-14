@@ -475,7 +475,7 @@ function Reader({
   list: TaskFileList | null;
   transcript: Transcript | undefined;
 }) {
-  const { redact, send, shareFile, previews } = useRuntime();
+  const { redact, send, shareFile, previews, engine } = useRuntime();
   const machine = useMachine();
   const load = useCallback<Loader<Preview>>(
     (current) => readPreview(send, file, taskKey, bot.id, current),
@@ -510,8 +510,8 @@ function Reader({
     value?.status === "content" && value.mimeType === "image/gif",
   );
   const body = useMemo(
-    () => (value ? previewBody(value, file.name, bot.name, reduceMotion) : null),
-    [value, file.name, bot.name, reduceMotion],
+    () => (value ? previewBody(value, file.name, bot.name, reduceMotion, engine === true) : null),
+    [value, file.name, bot.name, reduceMotion, engine],
   );
   const lastHash = useRef<string | null>(null);
   useEffect(() => {

@@ -687,9 +687,10 @@ function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boo
 }
 
 /**
- * A run whose calls no history row draws (#2611): none holds one of its calls, and no reply follows
- * its message before your next. On the engine, whose rows never hold a call, that is a run stopped
- * or failed mid-call before it said anything: only the engine's record can draw its actions.
+ * A run whose calls no history row draws (#2611): none holds one of its calls or names the run, and
+ * no reply follows its message before your next. On the engine, whose rows never hold a call, that
+ * is a run stopped or failed mid-call before it said anything: only the engine's record can draw
+ * its actions. A message of its own after a steer draws them instead, in their places.
  */
 export function callsWithoutRow(run: Run, items: readonly TranscriptItem[]): boolean {
   const calls = callIds(run);
@@ -699,7 +700,10 @@ export function callsWithoutRow(run: Run, items: readonly TranscriptItem[]): boo
   return (
     !items
       .slice(at + 1, next === -1 ? undefined : next)
-      .some((item) => item.role === "assistant") && !items.some((item) => ownRow(run, calls, item))
+      .some((item) => item.role === "assistant") &&
+    !items.some(
+      (item) => ownRow(run, calls, item) || (item.role === "assistant" && item.runId === run.id),
+    )
   );
 }
 

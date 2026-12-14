@@ -45,6 +45,7 @@ import {
   applyLive,
   fromSnapshot,
   excerptWithoutOwn,
+  runningTurn,
   shownRecord,
   withEarlier,
   withoutOwn,
@@ -487,7 +488,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           reaching.delete(wait);
           wait.done();
         }
-        const { gatewayId, target, connectedAt } = store.get().connection;
+        const before = store.get();
+        const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
         const fold = () =>
           update((state) =>
@@ -510,6 +512,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           shellRead = false;
           fold();
         } else asNews(fold);
+        const after = store.get();
+        if (before.bots !== after.bots || before.tasksByBot !== after.tasksByBot) {
+          // From each started task, card or not: an older engine names no recipient, so only
+          // the bot that lists the task makes it a Messaged card.
+          for (const [taskId, record] of records) {
+            const changed = record.items.some(({ startedTaskId: targetId, messagedBotId }) => {
+              if (targetId === undefined) return false;
+              const lister = (state: ClawtrateState) =>
+                Object.keys(state.tasksByBot).find((id) =>
+                  state.tasksByBot[id]!.some((task) => task.key === targetId),
+                );
+              const botId = messagedBotId ?? lister(after);
+              const name = (state: ClawtrateState) =>
+                state.bots.find((bot) => bot.id === botId)?.name;
+              return name(before) !== name(after) || lister(before) !== lister(after);
+            });
+            if (changed) show(taskId);
+          }
+        }
         pictures.follow(frame.bots);
         for (const listener of [...shellListeners]) listener();
         return;
@@ -870,8 +891,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
-      const running = turns.find((turn) => turn.status === "running");
-      const steer = running?.canSteer === true && !running.stopRequested ? running : undefined;
+      const running = runningTurn(records.get(taskId));
+      const steer = running?.steers ? running.turn : undefined;
       const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
       // A question waiting for its answer holds it, in the place held messages wait.
       const drawn = store.get().transcripts[taskId];

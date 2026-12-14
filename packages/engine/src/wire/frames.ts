@@ -98,6 +98,13 @@ export interface Message {
   commandId: string | null;
   createdAt: number;
   ordinal: number;
+  /**
+   * On a message in a turn, a bot's or a person's steer: how many of its turn's calls (its items
+   * but its thinking, in their ordinal order) there were when it came into the turn, so those calls
+   * came before it. Absent on any other message, and on one from before the engine kept it
+   * (schema 42).
+   */
+  callsBefore?: number;
 }
 
 /** A reply's reference to the message it answers, kept with the reply. */
@@ -379,6 +386,15 @@ export interface TaskChangedFile {
   size: number | null;
 }
 
+/** A change as the record keeps it: by its path in the bot's folder, as `task.files` names it. */
+export interface TaskChange {
+  path: string;
+  kind: TaskChangedFile["change"];
+  outside?: true;
+  /** False when it did not happen: only its file is named. */
+  applied?: false;
+}
+
 /** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
 export interface FolderEntry {
   /** What is shown of its name: each control or format character as U+FFFD, cut when long. */
@@ -560,6 +576,9 @@ export interface WorkItem {
    * none for a task started before it kept one (schema 37), or from an engine before this field.
    */
   startedTurnId?: string;
+  /** The message_bot handoff survives the removal of its destination. */
+  messagedBotId?: string;
+  targetState?: "open" | "archived" | "gone";
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
@@ -567,6 +586,11 @@ export interface WorkItem {
   startedAt?: number;
   /** When the engine recorded the item no longer running; none while it runs, or from before. */
   endedAt?: number;
+  /**
+   * A file change's files as its last event carried them: while it runs, those it is changing;
+   * once done, what it did. None on any other item, or one kept before the engine kept them.
+   */
+  changes?: TaskChange[];
 }
 
 export interface AgentRequest {

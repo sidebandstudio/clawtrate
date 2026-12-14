@@ -296,7 +296,7 @@ export function messagedView(
     back,
     open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
     message: text,
-    ...(onlyTask ? { only: conversationLine(recipientBot.name) } : {}),
+    ...(onlyTask ? { only: conversationLine(recipientBot.name, card.unavailable) } : {}),
     raw: {
       kind: "call",
       stepId: card.stepId,

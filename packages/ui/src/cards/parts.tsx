@@ -2,6 +2,7 @@
 // rows, and Raw (conversation.md section 9), one component for every card.
 
 import {
+  Children,
   createContext,
   useCallback,
   useContext,
@@ -464,7 +465,10 @@ export function CardFoot({
 }) {
   const [commandsShown] = useShowCommands();
   const place = rawPlace(useEngineMachine());
-  if (!commandsShown) return children ? <div className="card-actions">{children}</div> : null;
+  if (!commandsShown)
+    return Children.toArray(children).length > 0 ? (
+      <div className="card-actions">{children}</div>
+    ) : null;
   return (
     <>
       <div className="card-actions">
