@@ -1,6 +1,6 @@
 // The engine's wire: JSON text frames, each an object with a string `t`.
 //
-//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping
+//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
 //                     task.events, task.snapshot, task.live, pong
 //
@@ -513,6 +513,11 @@ export interface Turn {
   retry?: TurnRetry;
   /** On a retry's own turn: the failed turn it tries again. Its message is that turn's. */
   retryOf?: string;
+  /**
+   * The machine bots work on it was sent for, by its session's id: it runs there or nowhere, and
+   * waits, queued, until it can. Not there for a turn sent for the engine's own computer.
+   */
+  worksOn?: string;
 }
 
 /**
@@ -1140,7 +1145,10 @@ export interface Sharing {
   devices: number;
 }
 
-/** A device session as `devices.list` gives it: never its token or the token's hash. */
+/**
+ * A device session as `devices.list` gives it, or a machine bots work on as `machines.list` does:
+ * never its token or the token's hash.
+ */
 export interface DeviceSummary {
   id: string;
   name: string;
@@ -1211,8 +1219,11 @@ export interface LivePiece {
 export const ENGINE_PROTOCOL = 1;
 const MAX_NAME_CHARS = 256;
 
-/** `owner`: only the owner's secret gives it; a device session never has it. */
-export type Scope = "read" | "operate" | "manage" | "owner";
+/**
+ * `owner`: only the owner's secret gives it; a device session never has it. `work`: only a work
+ * code gives it, alone, to a machine bots work on; no scope table names it.
+ */
+export type Scope = "read" | "operate" | "manage" | "owner" | "work";
 
 export type StreamName = { stream: "shell" } | { stream: "task"; taskId: string };
 
@@ -1220,6 +1231,8 @@ export type ClientFrame =
   | { t: "hello"; protocol: number; credential: string }
   /** A one-time code the owner made, exchanged for a device session; `name` is the device's own. */
   | { t: "hello"; protocol: number; pair: { code: string; name: string } }
+  /** A work code, exchanged for a session with `work` alone; `name` is the machine's own. */
+  | { t: "hello"; protocol: number; join: { code: string; name: string } }
   | { t: "command"; id: string; kind: string; payload: Payload }
   /** Answered by `answer`; it never changes anything. */
   | { t: "read"; id: string; kind: string; payload: Payload }
@@ -1233,7 +1246,9 @@ export type ClientFrame =
   | { t: "follow"; stream: "shell" }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
-  | { t: "ping" };
+  | { t: "ping" }
+  /** A machine bots work on leaves: its session ends, as `machine.remove` ends it. */
+  | { t: "leave" };
 
 /** `revoked`: sent to a device's open socket when its session is revoked, then it closes. */
 export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
@@ -1248,6 +1263,8 @@ export type ServerFrame =
       scopes: Scope[];
       /** Only in the answer to a `pair` hello: the session's token, which the engine keeps only hashed. */
       device?: { id: string; token: string };
+      /** Only in the answer to a `join` hello, as `device` is to a `pair`. */
+      machine?: { id: string; token: string };
       /**
        * The computer the engine runs on: its name, its operating system with the version, and its
        * processor architecture. For an app to say which computer it is connected to; absent when
@@ -1261,7 +1278,12 @@ export type ServerFrame =
        */
       lan?: { port: number; pin: string; addresses: string[] };
     }
-  | { t: "refused"; reason: RefusedReason }
+  | {
+      t: "refused";
+      reason: RefusedReason;
+      /** To a machine whose session has ended: this engine, and that session. */
+      ended?: { engineId: string; machineId: string };
+    }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
@@ -1314,22 +1336,22 @@ export function decodeClientFrame(text: string): ClientFrame {
   const frame = parsed;
   switch (frame.t) {
     case "hello": {
-      if (!("pair" in frame)) {
+      const way = "pair" in frame ? "pair" : "join" in frame ? "join" : undefined;
+      if (way === undefined) {
         exactKeys(frame, ["t", "protocol", "credential"]);
         if (typeof frame.protocol !== "number") return bad("Bad protocol.");
         return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
       }
-      exactKeys(frame, ["t", "protocol", "pair"]);
+      exactKeys(frame, ["t", "protocol", way]);
       if (typeof frame.protocol !== "number") return bad("Bad protocol.");
-      const { pair } = frame;
-      if (!isObject(pair)) return bad("Bad pair.");
-      exactKeys(pair, ["code", "name"]);
-      if (!isDeviceName(pair.name)) return bad("Bad device name.");
-      return {
-        t: "hello",
-        protocol: frame.protocol,
-        pair: { code: name(pair.code), name: pair.name },
-      };
+      const given = frame[way];
+      if (!isObject(given)) return bad(`Bad ${way}.`);
+      exactKeys(given, ["code", "name"]);
+      if (!isDeviceName(given.name)) return bad("Bad device name.");
+      const code = { code: name(given.code), name: given.name };
+      return way === "pair"
+        ? { t: "hello", protocol: frame.protocol, pair: code }
+        : { t: "hello", protocol: frame.protocol, join: code };
     }
     case "command":
     case "read":
@@ -1361,8 +1383,9 @@ export function decodeClientFrame(text: string): ClientFrame {
       exactKeys(frame, ["t", "stream", "taskId"]);
       return { t: "unfollow", stream: taskStream(frame), taskId: name(frame.taskId) };
     case "ping":
+    case "leave":
       exactKeys(frame, ["t"]);
-      return { t: "ping" };
+      return { t: frame.t };
     default:
       return bad("Unknown frame.");
   }

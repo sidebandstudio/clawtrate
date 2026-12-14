@@ -87,15 +87,17 @@ function Row({
     </Txt>
   );
   const pill = { backgroundColor: c["bg-bubble"], borderRadius: 999, paddingVertical: 1 };
+  // Under Needs you and Recent, a working bot reads as Recent's working task does.
+  const working = compact && row.state === "working";
   const time = row.time ? (
     <Txt
       testID={`bot-time-${redact(row.bot.id)}`}
       size={S["text-xs"]}
-      color="text-faint"
+      color={working ? "text-muted" : "text-faint"}
       numberOfLines={1}
       style={{ fontVariant: ["tabular-nums"] }}
     >
-      {row.time}
+      {working ? "Working" : row.time}
     </Txt>
   ) : null;
   const preview = row.preview !== "" && (
@@ -172,7 +174,7 @@ function Row({
           )}
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
             {row.state && <StateMark state={row.state} />}
-            {!compact && preview}
+            {preview}
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
             {time}
@@ -197,13 +199,11 @@ function Row({
             </View>
             {compact && row.unread && <UnreadDot />}
           </View>
-          {!compact && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-              {row.state && <StateMark state={row.state} />}
-              {preview}
-              {row.unread && <UnreadDot />}
-            </View>
-          )}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+            {row.state && <StateMark state={row.state} />}
+            {preview}
+            {!compact && row.unread && <UnreadDot />}
+          </View>
         </View>
       )}
     </Pressable>

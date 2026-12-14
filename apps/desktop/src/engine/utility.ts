@@ -5,6 +5,7 @@
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
   ciaoBonjour,
+  FILE_NOT_REMOVED_LINE,
   findOpenssl,
   ownEnvironment,
   realAgents,
@@ -50,11 +51,19 @@ export interface EnginePortTaken {
   port: number;
 }
 
+/**
+ * Sent each sweep that leaves a stored file it can't remove, before the engine listens too: its type
+ * alone, never the file's name, its path or the system's words. The main process says it in its log.
+ */
+export interface EngineFileNotRemoved {
+  type: "file-not-removed";
+}
+
 /** The main process's port, given with the start. */
 export interface MainPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
   on(event: "close", listener: () => void): unknown;
-  postMessage(message: EngineReady | EnginePortTaken): void;
+  postMessage(message: EngineReady | EnginePortTaken | EngineFileNotRemoved): void;
   start(): void;
 }
 
@@ -140,13 +149,29 @@ function takenPort(error: unknown): number | undefined {
   return code === "PORT_TAKEN" && Number.isInteger(port) ? (port as number) : undefined;
 }
 
+/**
+ * The engine's log, as the main process gets it: `FILE_NOT_REMOVED_LINE` as its type alone, and no
+ * other line. A port that throws, as a closed one may, drops it, so the sweep that told it goes on.
+ */
+export const fileNotRemovedTo =
+  (main: Pick<MainPort, "postMessage">) =>
+  (line: string): void => {
+    if (line !== FILE_NOT_REMOVED_LINE) return;
+    try {
+      main.postMessage({ type: "file-not-removed" });
+    } catch {
+      // Nothing reads it any more.
+    }
+  };
+
 function listen(
   start: EngineStart,
   agents: ReadonlyMap<string, AgentAdapter>,
   env: Readonly<Record<string, string>>,
   machine: FromThisComputer,
+  log: (line: string) => void,
 ): Promise<Engine> {
-  const options = { home: start.home, ownerSecret: start.secret, agents, env, ...machine };
+  const options = { home: start.home, ownerSecret: start.secret, agents, env, log, ...machine };
   if (start.port === undefined) return startEngine(options);
   // Back where it was; elsewhere when another program has taken that port since.
   return startEngine({ ...options, port: start.port }).catch((error: unknown) =>
@@ -181,11 +206,13 @@ export function serveEngine(
       /** A taken port, said to the main process: its stop ends this process with the error. */
       let failed: { error: unknown } | null = null;
       const programs = env();
+      // Its start's sweep tells its log before it listens, so the port takes that too.
       const engine = listen(
         start,
         agents(start.agents),
         programs,
         machine(start.reachesHome, programs),
+        fileNotRemovedTo(main),
       );
       // A stop during start-up waits for the start, then closes what it started.
       const stop = () => {

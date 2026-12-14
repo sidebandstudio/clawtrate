@@ -260,6 +260,10 @@ describe("plainPreview", () => {
     expect(plainPreview("## Saturday\n\n- **8:30** Leave")).toBe("Saturday 8:30 Leave");
     expect(plainPreview("")).toBeNull();
   });
+
+  it("keeps the words after a rule an engine preview already flattened onto its line", () => {
+    expect(plainPreview("--- The deployment is complete.")).toBe("The deployment is complete.");
+  });
 });
 
 describe("a task's requested effort", () => {

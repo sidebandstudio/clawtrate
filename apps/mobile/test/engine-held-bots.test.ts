@@ -5,6 +5,7 @@
 // Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
 // engine-home-arrangement.test.ts. Every name and text is invented.
 
+import type { ClawtrateState } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -133,6 +134,7 @@ async function home(
   also?: string,
   editable = false,
   selected = false,
+  shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
 ): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
@@ -157,8 +159,9 @@ async function home(
   } as never);
   const renderer = await drawOver(
     chat,
-    (state) =>
-      createElement(Home, {
+    (drawnState) => {
+      const state = shape(drawnState);
+      return createElement(Home, {
         state: editable ? { ...state, sidebar: { status: "ok", prefs: null } } : state,
         seen: {},
         selectedKey: selected ? chat.key : null,
@@ -179,7 +182,8 @@ async function home(
         onNewTask: () => {},
         onSettings: () => {},
         onSearch: () => {},
-      }),
+      });
+    },
     { runtime },
   );
   return { renderer, chat, arrangements };
@@ -253,7 +257,6 @@ describe("Home on the engine", () => {
     expect(one(drawn, "bot-name-otto").props.style[0]).toMatchObject({
       fontFamily: FONTS.strong,
     });
-    expect(has(drawn, "bot-preview-otto")).toBe(false);
     const preview = one(drawn, `recent-preview-${drawn.chat.key}`);
     expect(textOf(preview)).toBe("The disk is 91% full.");
     expect(preview.props.style[0]).toMatchObject({
@@ -288,6 +291,61 @@ describe("Home on the engine", () => {
     expect(all(drawn, "bot-time-otto")).toHaveLength(0);
     expect(one(drawn, "bot-name-otto").children).toEqual(["Otto"]);
     expect(row.props.accessibilityLabel).toContain(words);
+  });
+
+  it("F-720: each bot row on Home shows its state and one grey line of what it is doing", async () => {
+    const { c } = themeFor("light");
+    const line = (drawn: Drawn, id: string) => {
+      const node = one(drawn, `bot-preview-${id}`);
+      expect(node.props.style[0]).toMatchObject({ color: c["text-muted"] });
+      return textOf(node);
+    };
+    const idle = await home();
+    // Its last reply; Pip's new task has no message yet, so its title.
+    expect(line(idle, "otto")).toBe("The disk is 91% full.");
+    expect(line(idle, "pip")).toBe("Plan");
+    expect(one(idle, "bot-otto").findAll((node) => node.props.testID === "state-working")).toEqual(
+      [],
+    );
+    idle.renderer.unmount();
+
+    const busy = await home([], undefined, false, false, (state) => {
+      const [otto, pip] = ["otto", "pip"].map((id) => state.tasksByBot[id] ?? []);
+      return {
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: otto.map((task) => ({ ...task, status: "running" as const })),
+          pip: pip.map((task, i) =>
+            i === 0
+              ? { ...task, status: "waiting" as const, waitingFor: "question" as const }
+              : task,
+          ),
+        },
+      };
+    });
+    const ottoRow = one(busy, "bot-otto");
+    expect(ottoRow.findAll((node) => node.props.testID === "state-working")).toHaveLength(1);
+    const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
+    const fit = ottoRow.find(
+      (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
+    );
+    await act(async () => fit.props.onLayout(layout(200)));
+    await act(async () => {
+      for (const text of fit.findAll(
+        (node) => String(node.type) === "Text" && typeof node.props.onLayout === "function",
+      ))
+        text.props.onLayout(layout(40));
+    });
+    const working = one(busy, "bot-time-otto");
+    expect(textOf(working)).toBe("Working");
+    expect(working.props.style[0]).toMatchObject({ color: c["text-muted"] });
+    expect(line(busy, "otto")).toBe("The disk is 91% full.");
+    expect(ottoRow.props.accessibilityLabel).toMatch(/^Otto, working, /);
+    const pipRow = one(busy, "bot-pip");
+    expect(pipRow.findAll((node) => node.props.testID === "state-waiting")).toHaveLength(1);
+    expect(line(busy, "pip")).toBe("Waiting for you: a question");
+    expect(pipRow.props.accessibilityLabel).toMatch(/^Pip, waiting for you, /);
   });
 
   it("lifts no bot as the Main Bot on the engine, not even one whose ID is a gateway's Main Bot's: it is a row", async () => {
