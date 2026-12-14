@@ -12,7 +12,7 @@ import { NOTE_OPEN } from "../packages/engine/src/situation.ts";
 import { fromBotText } from "../packages/engine/src/tools/record.ts";
 import { CODER_LINK, MADE_JOB, startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
-import { seedBot, seedCommand } from "./seed.ts";
+import { seedArchive, seedDelete, seedBot, seedCommand } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
 
 let own: GapsEngine;
@@ -289,6 +289,47 @@ test.describe("a message to another bot", () => {
     }
     await received.getByRole("button", { name: "Open this message in Sanderling's task" }).click();
     await expect(messaged).toHaveAttribute("open", "");
+  });
+
+  test("F-119 F-124: a Messaged card keeps the send when its task is archived or deleted, live and after a reload", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Skimmer");
+    const recipient = await seedBot(own.url, "Shearwater");
+    await openMain(page, "Skimmer");
+    await send(page, "Please message Shearwater about the garden gate");
+    await expect(said(page, "I messaged Shearwater.")).toBeVisible();
+    const card = page.getByTestId("messaged-card");
+    const summary = card.locator(":scope > summary");
+    await summary.click();
+    const open = card.getByRole("button", { name: "Open this message in Shearwater's task" });
+    await expect(open).toBeVisible();
+    const viewer = await openViewer(own.url);
+    const target = () => viewer.state().tasksByBot[recipient]?.find((task) => !task.isMain);
+    try {
+      await expect.poll(() => target()?.status).toBe("done");
+    } finally {
+      viewer.close();
+    }
+    const key = target()!.key;
+    const check = async (state: string) => {
+      await expect(summary).toHaveAccessibleName("Messaged Shearwater. Sent.");
+      await expect(card.getByText(state, { exact: true })).toBeVisible();
+      await expect(open).toHaveCount(0);
+    };
+    const checkAgain = async (state: string) => {
+      await check(state);
+      await page.reload();
+      await botRow(page, "Skimmer").click();
+      await summary.click();
+      await check(state);
+    };
+    await seedArchive(own.url, key);
+    await checkAgain("Archived");
+    await seedCommand(own.url, (stamp) => ({ type: "restoreTask", key, stamp }));
+    await expect(open).toBeVisible();
+    await seedDelete(own.url, key);
+    await checkAgain("No longer there");
   });
 
   test("F-124 F-587: one turn that starts a task and messages another bot draws each card once, live and from the record, and Open on each goes to its own task", async ({
