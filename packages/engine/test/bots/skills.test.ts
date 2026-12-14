@@ -65,7 +65,7 @@ const ALLOWED_IMPORTS: Record<string, string[]> = {
     "readlinkSync",
     "symlinkSync",
   ],
-  "node:path": ["dirname", "isAbsolute", "join", "resolve"],
+  "node:path": ["isAbsolute", "join", "resolve"],
   "./files.ts": ["BotError", "codeOf", "isDeviceName", "PLAIN_NAME"],
   "./junctions.ts": ["makeJunctions", "type Lacking", "type LinkFrom", "type Made", "type SeenId"],
 };

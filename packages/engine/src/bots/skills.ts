@@ -35,7 +35,7 @@ import {
   readlinkSync,
   symlinkSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { BotError, codeOf, isDeviceName, PLAIN_NAME } from "./files.ts";
 import { makeJunctions, type Lacking, type LinkFrom, type Made, type SeenId } from "./junctions.ts";
 
@@ -157,6 +157,12 @@ function topAt(path: string): Folder | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The ids of the real folder at `path` (see `seeFolder`), or undefined when nothing is there. */
+export function folderSeen(path: string): SeenId | undefined {
+  const folder = seeFolder(path);
+  return folder === undefined ? undefined : { dev: folder.dev, ino: folder.ino };
 }
 
 /** Throws unless every folder is still the real folder first seen at its path. */
@@ -585,23 +591,21 @@ export const isSkillPlace = (parts: readonly string[]): boolean =>
 
 /**
  * On Windows, whether a bot folder found at start can carry, once adopted, a link out of itself in
- * one of its places: a place's folder that is a link, or a link in a place whose target, as written,
- * is not a path inside the folder where it is adopted. A junction holds its target's whole path, so
- * none stays inside a folder `moving` to another id: the engine's own then lead to the folder's old
- * path, where another bot can come to be. A relative link that stays inside it is fine either way.
- * A place that cannot be read whole counts as one. Only the places are read; no target is opened.
+ * one of its places, or whether that cannot be told. A place's folder that is a link counts, and so
+ * does a link in a place unless its target leads inside the folder (`leadsInside`): a relative one
+ * that never leaves it on the way, not even to come back in by its name, and for a folder adopted
+ * where it is, a whole path inside it. A folder `moving` to another id keeps no whole path: a
+ * junction holds its target's whole path, so the engine's own would lead to the folder's old path,
+ * where another bot can come to be. A place that cannot be read whole counts, and so does a folder
+ * that is not the one `seen`, or that changed while it was read. Only the folder is read, with no
+ * link followed and nothing written.
  */
-export function carriesLinksOut(folder: string, moving: boolean): boolean {
+export function carriesLinksOut(folder: string, moving: boolean, seen?: SeenId): boolean {
   const home = resolve(folder);
-  const inside = (path: string) => path.startsWith(`${home}\\`);
-  const staysInside = (link: string): boolean => {
-    const target = readlinkSync(link);
-    // A colon but a drive's: a drive-relative path, a stream, a device.
-    if (target.slice(/^[A-Za-z]:\\/.test(target) ? 2 : 0).includes(":")) return false;
-    if (isAbsolute(target)) return !moving && target === resolve(target) && inside(target);
-    return inside(resolve(dirname(link), target));
-  };
   try {
+    const top = seeFolder(home);
+    if (top === undefined) return true;
+    if (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino)) return true;
     for (const place of SKILL_PLACES) {
       let at = home;
       for (const part of place) {
@@ -615,11 +619,54 @@ export function carriesLinksOut(folder: string, moving: boolean): boolean {
       if (names.length > PLACE_ENTRIES_MAX) return true;
       for (const name of names) {
         const link = join(at, name);
-        if (entryAt(link)?.isSymbolicLink() === true && !staysInside(link)) return true;
+        if (entryAt(link)?.isSymbolicLink() !== true) continue;
+        if (!leadsInside(home, place, readlinkSync(link), moving)) return true;
       }
     }
+    // The same folder all through: one put at its path meanwhile was not the one read.
+    confirmFolders([top]);
   } catch {
     return true;
   }
   return false;
+}
+
+/**
+ * Whether `target`, held by a link in the place `place` of the folder `home`, leads inside it with
+ * no link on the way. A relative target is followed step by step from the place, and one step out
+ * of the folder fails it; a whole path must be spelled as `home` and a path inside it, and a folder
+ * `moving` keeps none. Then each part of the path inside, as far as anything is there, must be a
+ * real folder or file, not a link, and a name Windows would take as another (a trailing dot or
+ * space) fails it. Nothing is opened: each part is only looked at.
+ */
+function leadsInside(
+  home: string,
+  place: readonly string[],
+  target: string,
+  moving: boolean,
+): boolean {
+  // A colon but a drive's: a drive-relative path, a stream, a device.
+  if (target.slice(/^[A-Za-z]:\\/.test(target) ? 2 : 0).includes(":")) return false;
+  let inside: string[];
+  if (isAbsolute(target)) {
+    if (moving || target !== resolve(target) || !target.startsWith(`${home}\\`)) return false;
+    inside = target.slice(home.length + 1).split("\\");
+  } else {
+    inside = [...place];
+    for (const step of target.split(/[\\/]/)) {
+      if (step === "" || step === ".") continue;
+      if (step !== "..") inside.push(step);
+      else if (inside.pop() === undefined) return false;
+    }
+  }
+  let at = home;
+  for (const step of inside) {
+    if (step === "" || /[. ]$/.test(step)) return false;
+    at = join(at, step);
+    const entry = entryAt(at);
+    // Nothing there: what lies beyond is not there either.
+    if (entry === undefined) return true;
+    if (entry.isSymbolicLink()) return false;
+  }
+  return true;
 }

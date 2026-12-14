@@ -38,6 +38,7 @@ import {
   listBotFiles,
   BOT_CREATE_CONTENT_MAX_BYTES,
   MAX_CLIENT_FRAME_BYTES,
+  moveBot,
   PICTURE_MAX_BYTES,
   SKILL_MAX_BYTES,
   SOUL_MAX_BYTES,
@@ -1259,6 +1260,171 @@ describe("bots in the record", () => {
     expect(
       readFileSync(join(e.root, "found", ".agents", "skills", "alpha", "SKILL.md"), "utf8"),
     ).toBe("# found's alpha\n");
+  });
+
+  it.runIf(process.platform === "win32")(
+    "at start holds back a put-back folder whose link leaves it and comes back in by its old id",
+    async () => {
+      const e = await engine();
+      await e.ready();
+      addSkillFile(e.root, "notes", ["skills", "alpha", "SKILL.md"], bytes("# the first alpha\n"));
+      await e.command("bot.remove", { botId: "notes" });
+      await e.settle("notes");
+      const removed = join(e.root, ".removed", String(e.row("notes")?.removed_entry));
+      // Put back under the removed bot's id with its own alpha, and a link the agent made that
+      // leaves the folder and comes back in by the old id: its own alpha only while it is there.
+      const copy = join(e.root, "notes");
+      cpSync(removed, copy, { recursive: true });
+      writeFileSync(join(copy, "skills", "alpha", "SKILL.md"), "# the copy's alpha\n");
+      mkdirSync(join(copy, ".claude", "skills"), { recursive: true });
+      const link = join(copy, ".claude", "skills", "alpha");
+      symlinkSync(join("..", "..", "..", "notes", "skills", "alpha"), link, "dir");
+      const asWas = (path: string) => [readlinkSync(path), lstatSync(path, { bigint: true }).ino];
+      const was = asWas(link);
+      checkBots({ record: e.record, botsRoot: e.root });
+      // Moved to a new id, the link would lead into the first bot's skills once it is back.
+      expect(await e.settle("notes-2")).toBeUndefined();
+      expect(asWas(link)).toEqual(was);
+      renameSync(copy, join(e.root, ".put-aside"));
+      await e.command("bot.restore", { botId: "notes" });
+      expect(await e.settle("notes")).toMatchObject({ status: "ready" });
+      expect(await linkBotSkills(e.root, "notes")).toEqual([]);
+      expect(
+        readFileSync(join(e.root, "notes", ".claude", "skills", "alpha", "SKILL.md"), "utf8"),
+      ).toBe("# the first alpha\n");
+      const aside = join(e.root, ".put-aside");
+      expect(asWas(join(aside, ".claude", "skills", "alpha"))).toEqual(was);
+      expect(readFileSync(join(aside, "skills", "alpha", "SKILL.md"), "utf8")).toBe(
+        "# the copy's alpha\n",
+      );
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "at start holds back a found folder whose link passes through a junction on the way out",
+    async () => {
+      const e = await engine();
+      createBot(e.root, { id: "found", name: "Found", job: "", agent: "claude" });
+      addSkillFile(e.root, "found", ["skills", "alpha", "SKILL.md"], bytes("# found's alpha\n"));
+      const elsewhere = tempDir("elsewhere-");
+      mkdirSync(join(elsewhere, "skills", "alpha"), { recursive: true });
+      writeFileSync(join(elsewhere, "skills", "alpha", "SKILL.md"), "# not found's\n");
+      // A link spelled inside the folder, whose way passes through a junction out of it.
+      const folder = join(e.root, "found");
+      symlinkSync(elsewhere, join(folder, "via"), "junction");
+      const place = join(folder, ".claude", "skills");
+      mkdirSync(place, { recursive: true });
+      symlinkSync(join(folder, "via", "skills", "alpha"), join(place, "alpha"), "junction");
+      const entries = () =>
+        ["via", ".claude/skills/alpha"].map((path) => readlinkSync(join(folder, path)));
+      const was = entries();
+      checkBots({ record: e.record, botsRoot: e.root });
+      expect(await e.settle("found")).toBeUndefined();
+      expect(entries()).toEqual(was);
+      expect(readdirSync(elsewhere)).toEqual(["skills"]);
+      expect(readFileSync(join(elsewhere, "skills", "alpha", "SKILL.md"), "utf8")).toBe(
+        "# not found's\n",
+      );
+      // Its person takes the junction on the way out: then it is taken in, as it is.
+      rmdirSync(join(folder, "via"));
+      checkBots({ record: e.record, botsRoot: e.root });
+      expect(await e.settle("found")).toMatchObject({ status: "ready" });
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "at start moves only the folder it checked when the one at a removed bot's id is replaced before its move",
+    async () => {
+      const real: { move?: EffectHandler | undefined } = {};
+      let replace = () => {};
+      const e = await engine({ "bot.move": async (effect) => (replace(), real.move?.(effect)) });
+      real.move = botEffectHandlers(e.record, e.root)["bot.move"];
+      await e.ready();
+      addSkillFile(e.root, "notes", ["skills", "alpha", "SKILL.md"], bytes("# the first alpha\n"));
+      expect(await linkBotSkills(e.root, "notes")).toEqual([]);
+      await e.command("bot.remove", { botId: "notes" });
+      await e.settle("notes");
+      const removed = join(e.root, ".removed", String(e.row("notes")?.removed_entry));
+      // Put back with no links, so the check queues its move to a new id.
+      const copy = join(e.root, "notes");
+      cpSync(join(removed, "skills"), join(copy, "skills"), { recursive: true });
+      for (const file of ["bot.json", "AGENTS.md", "SOUL.md"]) {
+        if (existsSync(join(removed, file))) cpSync(join(removed, file), join(copy, file));
+      }
+      writeFileSync(join(copy, "skills", "alpha", "SKILL.md"), "# the copy's alpha\n");
+      // Before the move runs, another folder takes its path: one with the engine's links to it.
+      const checked = join(e.root, ".checked");
+      const link = join(copy, ".claude", "skills", "alpha");
+      let was: (string | bigint)[] = [];
+      const asWas = (path: string) => [readlinkSync(path), lstatSync(path, { bigint: true }).ino];
+      replace = () => {
+        renameSync(copy, checked);
+        copyKeepingLinks(removed, copy);
+        writeFileSync(join(copy, "skills", "alpha", "SKILL.md"), "# the replacement's alpha\n");
+        was = asWas(link);
+      };
+      checkBots({ record: e.record, botsRoot: e.root });
+      expect(await e.settle("notes-2")).toMatchObject({ status: "failed" });
+      // Neither folder was moved or written.
+      expect(asWas(link)).toEqual(was);
+      expect(readFileSync(join(copy, "skills", "alpha", "SKILL.md"), "utf8")).toBe(
+        "# the replacement's alpha\n",
+      );
+      expect(readFileSync(join(copy, "bot.json"), "utf8")).toBe(
+        readFileSync(join(removed, "bot.json"), "utf8"),
+      );
+      expect(readFileSync(join(checked, "skills", "alpha", "SKILL.md"), "utf8")).toBe(
+        "# the copy's alpha\n",
+      );
+      expect(existsSync(join(e.root, "notes-2"))).toBe(false);
+      renameSync(copy, join(e.root, ".put-aside"));
+      await e.command("bot.restore", { botId: "notes" });
+      expect(await e.settle("notes")).toMatchObject({ status: "ready" });
+      expect(
+        readFileSync(join(e.root, "notes", ".claude", "skills", "alpha", "SKILL.md"), "utf8"),
+      ).toBe("# the first alpha\n");
+    },
+  );
+
+  it("moves a bot's folder only when it is the folder it was given, and writes nothing in another", () => {
+    const root = tempDir("bots-");
+    createBot(root, { id: "found", name: "Found", job: "", agent: "claude" });
+    const folder = join(root, "found");
+    const entry = lstatSync(folder, { bigint: true });
+    const given = { dev: entry.dev, ino: entry.ino };
+    const json = readFileSync(join(folder, "bot.json"), "utf8");
+    // Another folder's ids: nothing moves.
+    const refused = (run: () => unknown) => {
+      try {
+        run();
+      } catch (error) {
+        return (error as { code?: unknown }).code;
+      }
+      return "moved";
+    };
+    const elsewhere = { ...given, ino: given.ino + 1n };
+    expect(refused(() => moveBot(root, "found", "found-2", {}, elsewhere))).toBe("unavailable");
+    expect(existsSync(join(root, "found-2"))).toBe(false);
+    // Another folder takes its path as it is moved: it lands at the new id, with nothing written.
+    const other = join(root, ".other");
+    cpSync(folder, other, { recursive: true });
+    let swapped = false;
+    const rename = (from: string, to: string) => {
+      if (!swapped) {
+        swapped = true;
+        renameSync(from, join(root, ".given"));
+        renameSync(other, from);
+      }
+      renameSync(from, to);
+    };
+    expect(refused(() => moveBot(root, "found", "found-2", { rename }, given))).toBe("unavailable");
+    expect(readFileSync(join(root, "found-2", "bot.json"), "utf8")).toBe(json);
+    expect(readFileSync(join(root, ".given", "bot.json"), "utf8")).toBe(json);
+    // The folder given, at its path: it moves and takes its new id.
+    rmSync(join(root, "found-2"), { recursive: true });
+    renameSync(join(root, ".given"), folder);
+    expect(moveBot(root, "found", "found-2", {}, given).id).toBe("found-2");
+    expect(lstatSync(join(root, "found-2"), { bigint: true }).ino).toBe(given.ino);
   });
 
   it("tells a turn how a ready bot runs, and nothing for one that is not", async () => {

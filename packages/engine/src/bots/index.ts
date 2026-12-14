@@ -384,17 +384,25 @@ function renameOntoClaim(from: string, claim: Claim, calls: FolderCalls): void {
   }
 }
 
-/** Moves a bot to the folder `to`, which must be free, and gives it that id. */
+/**
+ * Moves a bot to the folder `to`, which must be free, and gives it that id. With `checked`, the ids
+ * of the folder its caller checked, the folder at `from` must be that one, or nothing is moved, and
+ * the folder that lands at `to` must be it too, or nothing is written in it.
+ */
 export function moveBot(
   root: string,
   from: string,
   to: string,
   given: Partial<FolderCalls> = {},
+  checked?: { dev: bigint; ino: bigint },
 ): Bot {
   return guard(label(from), () => {
     const calls = { ...SYSTEM_CALLS, ...given };
     const { folder, bot } = openBot(root, from);
+    const changed = () => new BotError("unavailable", "the folder changed while it was moved");
+    if (checked !== undefined && !sameIds(calls.stat(folder), checked)) throw changed();
     renameOntoClaim(folder, claimExact(root, to, calls), calls);
+    if (checked !== undefined && !sameIds(calls.stat(join(root, to)), checked)) throw changed();
     // Adopted under a new id, open to everyone.
     const { closedTo: _closedTo, ...open } = bot;
     const moved = { ...open, id: to };

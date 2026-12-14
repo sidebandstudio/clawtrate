@@ -50,7 +50,7 @@ import {
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
-import { carriesLinksOut } from "./skills.ts";
+import { carriesLinksOut, folderSeen } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
@@ -150,9 +150,12 @@ export function botEffectHandlers(
         });
       return { bot };
     }),
-    "bot.move": report("create", (payload) => ({
-      bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
-    })),
+    "bot.move": report("create", (payload) => {
+      const from = text(payload, "from");
+      // On Windows the folder moved is checked again as it is now, and only that one moves.
+      const checked = process.platform === "win32" ? movable(botsRoot, from) : undefined;
+      return { bot: moveBot(botsRoot, from, text(payload, "botId"), {}, checked) };
+    }),
     "bot.change": report("change", (payload) => {
       const botId = text(payload, "botId");
       // A rename's new name, which the row takes once it is written; one queued before names it in
@@ -226,17 +229,32 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
 
 /**
  * On Windows, whether a folder the check would adopt stays where it is, as it is, not adopted: one
- * whose places may carry a link out of it once adopted (`carriesLinksOut`). A folder with no row is
- * adopted at its own path; one with a removed bot's id is moved to a new id. A link to a skill is a
- * junction there, which holds its target's whole path, so a folder that moves takes along links to
- * where it was, and a bot put back there later would have its skills reached through them. It is
- * still among the folders present, so no new bot takes its id; each start decides it again.
+ * whose places may carry a link out of it once adopted (`carriesLinksOut`). A folder with no row,
+ * or with the row of a bot being made or failed, is adopted at its own path; one with a removed
+ * bot's id is moved to a new id. A link to a skill is a junction there, which holds its target's
+ * whole path, so a folder that moves takes along links to where it was, and a bot put back there
+ * later would have its skills reached through them. It is still among the folders present, so no
+ * new bot takes its id; each start decides it again.
  */
 function heldBack(record: EngineRecord, botsRoot: string, id: string): boolean {
   if (process.platform !== "win32") return false;
   const row = record.view((state) => state.bot(id));
-  if (row !== undefined && row.status !== "removed") return false;
-  return carriesLinksOut(join(botsRoot, id), row !== undefined);
+  if (row?.status === "ready") return false;
+  return carriesLinksOut(join(botsRoot, id), row?.status === "removed");
+}
+
+/**
+ * On Windows, the ids of the bot folder `from`, a removed bot's that the check would adopt under a
+ * new id, as it is now, before it moves: refused, and left as it is, when its places may carry a link
+ * out of it once moved (`carriesLinksOut`), as the check found it might not when it queued the move.
+ */
+function movable(botsRoot: string, from: string): { dev: bigint; ino: bigint } {
+  const path = join(botsRoot, from);
+  const seen = folderSeen(path);
+  if (seen === undefined || carriesLinksOut(path, true, seen)) {
+    throw new BotError("unavailable", "the folder's skill links would lead out of it once moved");
+  }
+  return seen;
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
