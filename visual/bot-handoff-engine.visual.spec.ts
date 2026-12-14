@@ -103,9 +103,11 @@ const turn = (
 /**
  * Otto's task as the engine client folds it. `brief`: one Marlow started, opening with Marlow's
  * brief. `reply`: Otto's own, where it asked Marlow, with Marlow's reply come back, naming the task
- * of Marlow's it was written in.
+ * of Marlow's it was written in. `late`: Otto's own, where it asked Marlow and waited, its wait
+ * ending first, with Marlow's reply come back later with no turn of its own (the call's own line
+ * is left out: its state is another scene's).
  */
-function folded(side: "brief" | "reply"): Transcript {
+function folded(side: "brief" | "reply" | "late"): Transcript {
   // The same times in every scene, whichever ran before it in this worker.
   sequence = 0;
   const task: Task =
@@ -123,22 +125,41 @@ function folded(side: "brief" | "reply"): Transcript {
     requests: [],
     earlier: false,
   });
+  // Made only for its own scene: each event made moves the times of those after it.
+  const lateEvents = () => [
+    ...turn(
+      1,
+      "Ask Marlow how full the build server's disks are, and wait for the answer.",
+      "Marlow hasn't answered yet. Its reply comes back here when it does.",
+      {},
+    ),
+    event("message.sent", {
+      messageId: "r1",
+      role: "person",
+      text: REPLY,
+      ordinal: 3,
+      fromBot: "marlow",
+      fromTask: MARLOW_TASK,
+    }),
+  ];
   const events =
     side === "brief"
       ? turn(1, BRIEF, REPLY, { fromBot: "marlow" })
-      : [
-          ...turn(
-            1,
-            "Ask Marlow how full the build server's disks are.",
-            "I asked Marlow.",
-            {},
-            true,
-          ),
-          ...turn(2, REPLY, "The data disk is the tight one: 18 GB left for a 25 GB backup.", {
-            fromBot: "marlow",
-            fromTask: MARLOW_TASK,
-          }),
-        ];
+      : side === "late"
+        ? lateEvents()
+        : [
+            ...turn(
+              1,
+              "Ask Marlow how full the build server's disks are.",
+              "I asked Marlow.",
+              {},
+              true,
+            ),
+            ...turn(2, REPLY, "The data disk is the tight one: 18 GB left for a 25 GB backup.", {
+              fromBot: "marlow",
+              fromTask: MARLOW_TASK,
+            }),
+          ];
   const bots = [
     { id: "otto", name: "Otto" },
     { id: "marlow", name: "Marlow" },
@@ -147,7 +168,7 @@ function folded(side: "brief" | "reply"): Transcript {
   return transcriptOf(TASK, applyEvents(empty, events), NOW.getTime(), undefined, bots, tasks);
 }
 
-async function withSide(page: Page, side: "brief" | "reply", theme: "dark" | "light") {
+async function withSide(page: Page, side: "brief" | "reply" | "late", theme: "dark" | "light") {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   await page.evaluate(
@@ -179,6 +200,28 @@ for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     test.describe(`A bot's handoff on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
+
+      test("F-120: a reply that came after the wait ended is a Message from line, with a link to the task it came from and no run", async ({
+        page,
+      }) => {
+        await withSide(page, "late", theme);
+        const line = page.getByTestId("incoming-line");
+        await expect(line).toHaveCount(1);
+        await expect(page.getByTestId("received-card")).toHaveCount(0);
+        const summary = line.locator(":scope > summary");
+        await expect(summary).toContainText("Message from");
+        await expect(summary).toContainText("Marlow");
+        await expect(summary).not.toContainText(/late/i);
+        await summary.click();
+        await expect(line).toHaveAttribute("open", "");
+        await expect(line).toContainText(REPLY);
+        await expect(
+          line.getByRole("button", { name: "Open this message in Marlow's task" }),
+        ).toBeVisible();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`engine-bot-handoff-late-${theme}-${size.name}.png`);
+      });
 
       for (const scene of SCENES) {
         test(scene.title, async ({ page }) => {

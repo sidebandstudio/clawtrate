@@ -7,7 +7,7 @@ import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/sche
 import type { CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
-import { checkedMessage, sendToTask, whyNotRunnable } from "../turns/commands.ts";
+import { checkedMessage, lateReply, sendToTask, whyNotRunnable } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
@@ -135,7 +135,31 @@ const CHAIN_FULL =
   `This task was started by a chain of ${MAX_TASK_CHAIN} tasks, each started from the ` +
   "one before by a tool, the most there may be: it cannot start another.";
 
+/** A command that changes nothing. */
+const NONE = { events: [], effects: [] };
+
 export const TOOL_DECIDERS: Record<string, Decider> = {
+  /**
+   * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
+   * task the call was made in when it comes, with no turn of its own. One that came already, its
+   * task's first turn finished, comes back now.
+   */
+  "handoff.late"(state, command, newId) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    if (first?.status === "queued" || first?.status === "running") {
+      const payload = { taskId };
+      return {
+        events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
+        effects: [],
+      };
+    }
+    if (first?.status !== "finished") return NONE;
+    return { events: lateReply(state, handoff, first, newId), effects: [] };
+  },
+
   /**
    * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
    * task keeps which bot and task started it and is one deeper than that task; a message from
@@ -319,6 +343,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
 };
 
 export const TOOL_PROJECTORS: Record<string, Projector> = {
+  "handoff.late"(db, event) {
+    db.prepare("UPDATE handoffs SET reply_back = 2 WHERE task_id = ? AND reply_back = 0").run(
+      String(event.payload.taskId),
+    );
+  },
   "task.origin"(db, event) {
     const changed = db
       .prepare(
