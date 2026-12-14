@@ -1021,6 +1021,60 @@ describe("the iOS app", () => {
     expect(proxy.connections).toBe(connections);
   });
 
+  // The checks share one engine. This runs before any of them seeds a bot.
+  it(
+    "on the engine: F-005 F-714: one message on Home makes the first bot, then starters wait for their own messages",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = env.engine;
+      const words = "Water the beds";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Juniper", "Scout"]));
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("first-bot", [
+        waitFor({ id: "first-bot-name", text: "Juniper" }, 120_000),
+        waitFor({ id: "composer-field" }),
+        { inputText: words },
+        see({ id: "composer-field", text: words }),
+      ]);
+      await shoot("first-bot", "dark");
+      await steps("first-picture", [
+        tap({ id: "first-bot-picture" }),
+        waitFor({ id: "creature-shellfolk" }),
+      ]);
+      await shoot("first-picture", "dark");
+      await steps("first-send", [
+        tap({ id: "first-bot-picture" }),
+        tap({ id: "send" }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+      ]);
+      await shoot("first-chat", "dark");
+      const first = await engineBotNamed(url, credential, "Juniper");
+      expect(first.job).toBe("");
+      const main = (await engineTasks(url, credential, first.id)).find((task) => task.isMain)!;
+      expect((await engineSent(url, credential, main.key)).map((sent) => sent.text)).toEqual([
+        words,
+      ]);
+      await steps("first-starters", [
+        { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
+        waitFor({ id: "starter-scout" }),
+        tap({ id: "starter-scout" }),
+        scrollTo({ id: "starters-add", text: "Add 1 bot" }, "DOWN"),
+      ]);
+      await shoot("first-starters", "dark");
+      await steps("first-add", [tap({ id: "starters-add" }), waitFor(lit("Added"), 120_000)]);
+      await shoot("first-added", "dark");
+      const scout = await engineBotNamed(url, credential, "Scout");
+      expect(scout.subscription).toBe(first.subscription);
+      const chat = (await engineTasks(url, credential, scout.id)).find((task) => task.isMain)!;
+      expect(await engineSent(url, credential, chat.key)).toEqual([]);
+    },
+  );
+
   const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const searchCheck = searchOnDuo
     ? "on the engine: F-622 F-693: Search opens on iPhone Duo"
