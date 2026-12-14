@@ -2,7 +2,7 @@
 // work item that changed files completes, with what happened to it last, and two numbers on the
 // task's row (how many files, and a revision). A file is named by its path in the bot's folder,
 // or by its name alone when it is outside; no full path is ever stored or sent. `task.files` (bots/work.ts) lists a page of the rows and looks at the disk only for it.
-import { lstatSync } from "node:fs";
+import { type BigIntStats, lstatSync } from "node:fs";
 import { basename, isAbsolute, join, parse, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { pathFacts, walkedFolder } from "@clawtrate/agents";
@@ -70,14 +70,15 @@ function partsOf(path: string): { root: string; parts: string[] } {
 
 /**
  * On Windows, the parts of a path in the folder as an item's paths through a link are kept and
- * compared: in one case, and each with no stream (`:hidden`, `::$DATA`, a folder's
- * `::$INDEX_ALLOCATION`) and no periods or spaces at its end, which Windows may read as the same.
+ * compared: each with no stream (`:hidden`, `::$DATA`, a folder's `::$INDEX_ALLOCATION`) and no
+ * periods or spaces at its end, which Windows reads as the same, and in its own case.
  */
 const keptOf = (parts: readonly string[]): string =>
-  parts
-    .map((part) => (part.split(":", 1)[0] as string).replace(TRAILING, ""))
-    .join("/")
-    .toLowerCase();
+  parts.map((part) => (part.split(":", 1)[0] as string).replace(TRAILING, "")).join("/");
+
+/** Whether two entries, each by its device and inode, are one, exactly. */
+const isOne = (one: { dev: bigint; ino: bigint }, other: { dev: bigint; ino: bigint }): boolean =>
+  one.dev === other.dev && one.ino === other.ino;
 
 /**
  * The real folder at `path` now, by its device and inode, exactly; undefined for a link or anything
@@ -138,9 +139,12 @@ export interface NamedReport {
  * link is followed: a path with a link on the way, the last part included, is outside, so it stays
  * outside once the link is gone, and so is one whose walk cannot say where it leads (`pathFacts`),
  * as when a folder on the way changes meanwhile; a work item that reported it so names it outside
- * from then on, however the folder changes, as it spelled it, and on Windows in another case, with
- * a stream or periods and spaces at the end of any part, or with any part in another spelling
- * where either is a short name, which any long one may have. On POSIX,
+ * from then on, however the folder changes, as it spelled it, and on Windows with a stream or
+ * periods and spaces at the end of any part, and in another case or with any part in another
+ * spelling where either is a short name, which any long one may have, unless the folder above a
+ * part so spelled holds the two names as two entries, by device and inode, each looked up there
+ * with no link on the way and the parts above it found to be one entry each; once told, that
+ * stays told for the session, and a link gone or a name not there tells nothing. On POSIX,
  * where a `..` is taken back from where the part before it leads, the walk goes through the parts
  * as written, from a trusted folder the path begins with as written: one that begins with none, or
  * whose `..` takes back a link, a part that is not a folder or a part of the trusted folder, is
@@ -172,10 +176,14 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
   // Whether each other name still leads to the folder, as told once in one report or one change.
   let stillNow = new Map<string, boolean>();
   let linkLookups = 0;
-  // Each work item's paths in the folder it reported through a link, as kept (`item\0path`); and
-  // on Windows each one's parts by item and depth (`item\0depth`), and whether any is a short name.
-  const throughLink = new Set<string>();
+  // Each work item's paths in the folder it reported through a link, as kept, by the item and the
+  // path in one case on Windows (`item\0path`); and on Windows each one's parts by item and depth
+  // (`item\0depth`), and whether any is a short name.
+  const throughLink = new Map<string, string[]>();
   const throughParts = new Map<string, { paths: string[][]; short: boolean }>();
+  // Whether two names of one folder in the bot's folder were found to be one entry or two, by the
+  // folder's path below the bot's folder and the two names in order (`path\0name\0name`).
+  const told = new Map<string, boolean>();
   let throughChars = 0;
   // How many times a path was found through a link, for `report`.
   let linksMet = 0;
@@ -189,25 +197,97 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     return DRIVE_ROOT.test(rest) || (!windows && NETWORK_ROOT.test(rest));
   };
   /**
-   * Whether the work item `item` reported `path`, a path in the folder as kept, through a link, as
-   * `changeNamer` says. Each part compared counts as one looked at.
+   * Whether the entries `one` and `other` of the folder `parts` below the bot's folder are one, by
+   * device and inode, each name looked up there once: the folder reached part by part with no link
+   * followed, and it and the bot's folder the same before and after. Undefined when that cannot be
+   * told: either is not there, a link or another folder is on the way, or past `LINK_LOOKUPS`.
    */
-  const reportedThroughLink = (item: string, path: string): boolean => {
-    if (throughLink.has(`${item}\0${path}`)) return true;
-    const parts = path.split("/");
-    const kept = windows ? throughParts.get(`${item}\0${parts.length}`) : undefined;
-    if (kept === undefined || !(kept.short || parts.some((part) => SHORT_NAME.test(part)))) {
-      return false;
+  const oneEntry = (parts: string[], one: string, other: string): boolean | undefined => {
+    const cost = 4 * parts.length + 4;
+    if (seen === undefined || linkLookups + cost > LINK_LOOKUPS) return undefined;
+    linkLookups += cost;
+    try {
+      const parent = () => (parts.length === 0 ? seen : walkedFolder(folder, parts));
+      const top = realFolder(folder);
+      const before = parent();
+      if (top === undefined || !isOne(top, seen) || before === undefined) return undefined;
+      const at = join(folder, ...parts);
+      const [first, second] = [one, other].map((name) =>
+        lstatSync(join(at, name), { bigint: true }),
+      );
+      const after = parent();
+      const still = realFolder(folder);
+      if (
+        after === undefined ||
+        !isOne(after, before) ||
+        still === undefined ||
+        !isOne(still, seen)
+      ) {
+        return undefined;
+      }
+      return isOne(first as BigIntStats, second as BigIntStats);
+    } catch {
+      return undefined;
     }
-    const compared = kept.paths.length * parts.length;
-    if (linkLookups + compared > LINK_LOOKUPS) return true;
-    linkLookups += compared;
-    return kept.paths.some((other) =>
-      other.every((part, at) => {
-        const own = parts[at] as string;
-        return part === own || SHORT_NAME.test(part) || SHORT_NAME.test(own);
-      }),
-    );
+  };
+  /**
+   * Whether `own`, a path in the folder as kept, is told apart from `other`, one an item reported
+   * through a link: at a part where they are spelled apart, the folder above it holds the two
+   * names as two entries. Each answer for a folder's two names is kept for the session, within
+   * `LINKED_PATH_CHARS`; nothing is looked up past a part not told, or below a link.
+   */
+  const toldApart = (other: string[], own: string[]): boolean => {
+    for (const [at, theirs] of other.entries()) {
+      const mine = own[at] as string;
+      if (theirs === mine) continue;
+      const key = [other.slice(0, at).join("/"), ...[theirs, mine].sort()].join("\0");
+      let one = told.get(key);
+      if (one === undefined) {
+        one = oneEntry(other.slice(0, at), theirs, mine);
+        if (one === undefined) return false;
+        throughChars += key.length;
+        if (throughChars > LINKED_PATH_CHARS) {
+          linkLookups = Infinity;
+          return false;
+        }
+        told.set(key, one);
+      }
+      if (!one) return true;
+    }
+    return false;
+  };
+  /**
+   * Whether the work item `item` reported `path`, a path in the folder as kept, through a link, as
+   * `changeNamer` says. Each part compared counts as one looked at. A path spelled otherwise than
+   * one the item reported so, in another case or by a short name, is looked up only when `look`
+   * is set: without it, it is the same path.
+   */
+  const reportedThroughLink = (item: string, path: string, look = true): boolean => {
+    const spelled = throughLink.get(`${item}\0${windows ? path.toLowerCase() : path}`);
+    if (spelled?.includes(path)) return true;
+    if (!windows) return false;
+    const parts = path.split("/");
+    const others = (spelled ?? []).map((other) => other.split("/"));
+    const kept = throughParts.get(`${item}\0${parts.length}`);
+    if (kept !== undefined && (kept.short || parts.some((part) => SHORT_NAME.test(part)))) {
+      const compared = kept.paths.length * parts.length;
+      if (linkLookups + compared > LINK_LOOKUPS) return true;
+      linkLookups += compared;
+      for (const other of kept.paths) {
+        const alike = other.every((part, at) => {
+          const own = parts[at] as string;
+          return (
+            part.toLowerCase() === own.toLowerCase() ||
+            SHORT_NAME.test(part) ||
+            SHORT_NAME.test(own)
+          );
+        });
+        if (alike) others.push(other);
+      }
+    }
+    if (others.length === 0) return false;
+    if (!look) return true;
+    return others.some((other) => !toldApart(other, parts));
   };
   /** Keeps that the work item `item` reported `path`, as kept, through a link. */
   const keepThroughLink = (item: string, path: string): void => {
@@ -218,7 +298,10 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
       linkLookups = Infinity;
       return;
     }
-    throughLink.add(`${item}\0${path}`);
+    const key = `${item}\0${windows ? path.toLowerCase() : path}`;
+    const spelled = throughLink.get(key);
+    if (spelled === undefined) throughLink.set(key, [path]);
+    else if (!spelled.includes(path)) spelled.push(path);
     if (!windows) return;
     const parts = path.split("/");
     const at = `${item}\0${parts.length}`;
@@ -366,7 +449,9 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     if (parts !== undefined) {
       const inside = parts.join("/");
       const kept = windows ? keptOf(parts) : inside;
-      if (item === undefined || !reportedThroughLink(item, kept)) {
+      // A spelling Windows may read as another name is outside anyway, and nothing is looked at.
+      const look = !(windows && parts.some((part) => UNSURE.test(part)));
+      if (item === undefined || !reportedThroughLink(item, kept, look)) {
         // `resolve` takes a `..` back from the text, as Windows does, but POSIX from where the part
         // before it leads, a link included: there the walk goes through the parts as written.
         const walk = !windows && written.split(sep).includes("..") ? walkedParts(written) : parts;

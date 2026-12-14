@@ -3705,6 +3705,114 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     await writesNoPath(e, logged, [away], ["Vx2"]);
   });
 
+  /**
+   * One item reports `notes.md` in the folder `plain` and through the junction `linked` beside it,
+   * and another in the other order, each twice; the junction goes, and each completes. Checks each
+   * report's event, the record, the task's list and its reads, and that no path is kept. `prepare`
+   * runs on the bot's folder first.
+   */
+  async function besideALink(plain: string, linked: string, prepare = (_folder: string) => {}) {
+    const e = await engine();
+    const logged = logs();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const away = tempDir("engine-task-files-away-");
+    writeFileSync(join(away, "notes.md"), "not the bot's");
+    prepare(folder);
+    mkdirSync(join(folder, plain));
+    writeFileSync(join(folder, plain, "notes.md"), NOTES);
+    symlinkSync(away, join(folder, linked), "junction");
+    e.plan((cwd) => {
+      const work = (id: string, status: WorkItemStatus, names: string[]): ScriptStep => ({
+        type: "work",
+        id,
+        kind: "file_change",
+        title: "Edit",
+        status,
+        changes: names.map((name) => ({ path: join(cwd, name, "notes.md"), kind: "changed" })),
+      });
+      return [
+        [
+          work("w1", "running", [linked, plain]),
+          work("w2", "running", [plain, linked]),
+          work("w1", "running", [linked, plain]),
+          work("w2", "running", [plain, linked]),
+          { type: "ask", id: "q1", kind: "question", prompt: "Go on?" },
+          work("w1", "completed", [linked, plain]),
+          work("w2", "completed", [plain, linked]),
+        ],
+      ];
+    });
+    await command(e.peer, "message.send", { taskId, text: "Go" });
+    const asked = await shownWhen(e.peer, taskId, (shown) =>
+      (shown.requests as Frame[]).some((request) => request.status === "open"),
+    );
+    rmdirSync(join(folder, linked));
+    const turnId = (asked.turns as Frame[])[0]?.id;
+    await command(e.peer, "request.answer", { turnId, requestId: "q1", answer: { text: "Yes" } });
+    const shown = await shownWhen(e.peer, taskId, (each) =>
+      (each.turns as Frame[]).every((one) => one.status === "finished"),
+    );
+    const path = `${plain.replaceAll(sep, "/")}/notes.md`;
+    expect((shown.items as Frame[]).map((item) => [item.id, item.title])).toEqual([
+      ["w1", `notes.md, ${path}`],
+      ["w2", `${path}, notes.md`],
+    ]);
+    expect(
+      (await files(e.peer, taskId)).map((file) => [file.path, file.outside, file.present]).sort(),
+    ).toEqual(
+      [
+        ["notes.md", true, false],
+        [path, false, true],
+      ].sort(),
+    );
+    expect((await readAll(e.peer, taskId, path, 1024)).bytes).toBe(NOTES);
+    const through = `${linked.replaceAll(sep, "/")}/notes.md`;
+    expect(await read(e.peer, "task.files.file", { taskId, path: through })).toEqual(notListed);
+    await writesNoPath(e, logged, [away]);
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    const events = db
+      .prepare("SELECT payload_json FROM events WHERE kind = 'item.changed'")
+      .all()
+      .map((row) => JSON.parse(String(row.payload_json)) as Frame);
+    const rows = db.prepare("SELECT path, outside FROM task_changes").all();
+    db.close();
+    // Each report names the file in the folder by its path there, and the other by its name.
+    const ours = { path, kind: "changed" };
+    const theirs = { path: "notes.md", kind: "changed", outside: true };
+    const statuses = ["running", "running", "running", "running", "completed", "completed"];
+    expect(events.map((event) => [event.itemId, event.status, event.changes])).toEqual(
+      statuses.map((status, at) =>
+        at % 2 === 0 ? ["w1", status, [theirs, ours]] : ["w2", status, [ours, theirs]],
+      ),
+    );
+    expect(rows.map((row) => [row.path, row.outside]).sort()).toEqual(
+      [
+        ["notes.md", 1],
+        [path, 0],
+      ].sort(),
+    );
+  }
+
+  it("keeps a file in the folder beside a junction an item reported, its folder's name shaped as a short name, in either order, each report and once the junction is gone", async () => {
+    await besideALink("OTHER~1", "junction");
+  });
+
+  it("in a folder that tells case apart, keeps a file in the folder beside a junction an item reported whose name differs from its folder's only by case, in either order, each report and once the junction is gone", async (context) => {
+    await besideALink(join("cased", "Drafts"), join("cased", "DRAFTS"), (folder) => {
+      mkdirSync(join(folder, "cased"));
+      try {
+        execFileSync(
+          "fsutil.exe",
+          ["file", "setCaseSensitiveInfo", join(folder, "cased"), "enable"],
+          { stdio: "ignore" },
+        );
+      } catch {
+        context.skip("this computer does not let a folder tell case apart");
+      }
+    });
+  });
+
   it("treats a junction as a link, and refuses a hard link and what is not a plain file, on every read", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);

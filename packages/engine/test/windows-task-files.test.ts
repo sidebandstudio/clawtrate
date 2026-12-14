@@ -367,11 +367,19 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
     if (short === link) context.skip("this volume makes no short names");
     expect(lstatSync(short).isSymbolicLink()).toBe(true);
     const named = changeNamer(folder, []);
-    const outsideFor = (item: string, path: string) =>
-      named({ path, kind: "changed" }, item)?.outside === true;
+    // A session of its own, whose item gives both names while the link is there.
+    const confirmed = changeNamer(folder, []);
+    const outsideFor = (item: string, path: string, namer = named) =>
+      namer({ path, kind: "changed" }, item)?.outside === true;
     // Reported through the link: by its long name for one item, by its short one for another.
     expect(outsideFor("long", join(link, "note.md"))).toBe(true);
     expect(outsideFor("short", join(short, "note.md"))).toBe(true);
+    // The other name, looked up beside the first, is the same entry, and so outside unwalked.
+    expect(outsideFor("both", join(link, "note.md"), confirmed)).toBe(true);
+    let both = false;
+    const told = askedWhile(() => (both = outsideFor("both", join(short, "note.md"), confirmed)));
+    expect(both).toBe(true);
+    expect(told).toEqual([folder, link, short, folder]);
     // The link goes, then the bot's own folder takes its name and the same short one.
     rmdirSync(link);
     for (const made of [false, true]) {
@@ -390,7 +398,19 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
           ]),
       );
       expect(sticky).toEqual([true, true]);
-      expect(paths).toEqual([]);
+      // The other name is looked up beside the item's, never past it: a name not there tells
+      // nothing, and the bot's own folder by both names is one entry, found once.
+      expect(paths).toEqual(made ? [folder, link, short, folder] : [folder, link, folder, short]);
+      // Found to be one entry while the link was there, each name stays outside, unlooked at.
+      const kept = askedWhile(
+        () =>
+          (sticky = [
+            outsideFor("both", join(short, "note.md"), confirmed),
+            outsideFor("both", join(link, "note.md"), confirmed),
+          ]),
+      );
+      expect(sticky).toEqual([true, true]);
+      expect(kept).toEqual([]);
       // Another item, and another file of the same item, are in the folder.
       expect(outsideFor("other", join(short, "note.md"))).toBe(false);
       expect(outsideFor("long", join(short, "other.md"))).toBe(false);
@@ -450,8 +470,9 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
         mkdirSync(junction);
         writeFileSync(link, "the bot's own");
       }
-      // Each item names its file outside in the plain spelling, and "plain" in each spelling, with
-      // nothing looked at.
+      // Each item names its file outside in the plain spelling, and "plain" in each spelling. Only a
+      // plain spelling in another case than the item's is looked up, beside it: not there, it tells
+      // nothing; there, the same entry, and nothing is looked at past a name not there.
       let sticky: unknown[] = [];
       const paths = askedWhile(
         () =>
@@ -464,7 +485,16 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
         ...spellings.map(([, plain]) => nameOf(plain)),
         ...spellings.map(([path]) => nameOf(path)),
       ]);
-      expect(paths).toEqual([]);
+      const [upper, lower] = [join(folder, "Junction"), join(folder, "LINK.MD")];
+      expect(paths).toEqual(
+        made
+          ? [
+              ...[folder, upper, junction, folder],
+              ...[folder, upper, join(upper, "A.md")],
+              ...[folder, lower, link, folder],
+            ]
+          : [folder, upper, folder, lower],
+      );
       // Another item and none name the plain paths in the folder, and so do the items another file.
       for (const item of ["other", undefined]) {
         expect(name("junction\\a.md", item)).toEqual(inside("junction/a.md"));
@@ -489,7 +519,8 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
     let changes: unknown[] = [];
     const paths = askedWhile(() => (changes = named.report(reported, "i1").changes));
     // A part with a period at its end may be read as the plain one: nothing is looked at for it,
-    // and each spelling before it of the same path is outside too.
+    // and each spelling before it of the same path is outside too. The one in another case is
+    // looked up beside it, part by part: the same folder, then a file not there, which tells nothing.
     expect(changes).toEqual([
       outside("c.md"),
       outside("C.MD"),
@@ -501,6 +532,8 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
       ...[folder, at("out"), at("out", "c.md"), folder, at("out")],
       ...[folder, at("OUT"), at("OUT", "C.MD"), folder, at("OUT")],
       ...[folder, at("out"), at("out", "d.md"), folder, at("out")],
+      ...[folder, at("out"), at("OUT"), folder],
+      ...[folder, at("out"), at("out", "c.md")],
     ]);
   });
 
@@ -525,6 +558,80 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
     expect(paths).toEqual(
       Array.from({ length: fits }, () => [folder, join(folder, "OTHER~1"), folder]).flat(),
     );
+  });
+
+  it("names a path inside beside one its item reported through a link when the folder holds their names as two entries, in either order, each report and once the link is gone", () => {
+    const { folder, away } = place();
+    writeFileSync(join(away, "notes.md"), "not the bot's");
+    const at = (...parts: string[]) => join(folder, ...parts);
+    // A folder named as a short name may be, beside a junction; and a folder beside a junction
+    // whose name differs from it only by case, each looked up as a folder that tells case apart
+    // holds them: `DRAFTS` is the junction `linked`, and `Drafts` the folder.
+    for (const name of ["OTHER~1", "Drafts"]) {
+      mkdirSync(at(name));
+      writeFileSync(at(name, "notes.md"), "the bot's own");
+    }
+    symlinkSync(away, at("junction"), "junction");
+    symlinkSync(away, at("linked"), "junction");
+    onTestFinished(() => asked.instead.clear());
+    asked.instead.set(at("DRAFTS"), at("linked"));
+    const named = changeNamer(folder, []);
+    const report = (item: string, ...names: string[]) =>
+      named.report(
+        names.map((name) => ({ path: at(name, "notes.md"), kind: "changed" })),
+        item,
+      ).changes;
+    const ordinary = [inside("OTHER~1/notes.md"), inside("Drafts/notes.md")];
+    const linkFirst = ["junction", "OTHER~1", "DRAFTS", "Drafts"];
+    const plainFirst = ["OTHER~1", "junction", "Drafts", "DRAFTS"];
+    let named1: unknown[] = [];
+    let named2: unknown[] = [];
+    const paths = askedWhile(() => {
+      named1 = report("i1", ...linkFirst);
+      named2 = report("i2", ...plainFirst);
+    });
+    expect(named1).toEqual([outside("notes.md"), ordinary[0], outside("notes.md"), ordinary[1]]);
+    expect(named2).toEqual([ordinary[0], outside("notes.md"), ordinary[1], outside("notes.md")]);
+    // A path in the folder is walked as ever. Before, and as the report ends, the name it shares a
+    // place with is looked up beside the link's name, once for each pair, and nothing past a link.
+    const walk = (name: string) => [folder, at(name), at(name, "notes.md"), folder, at(name)];
+    const pair = (one: string, other: string) => [folder, at(one), at(other), folder];
+    const [junction, short, linked, plain] = ["junction", "OTHER~1", "DRAFTS", "Drafts"];
+    expect(paths).toEqual([
+      ...[folder, at(junction)],
+      ...pair(junction, short),
+      ...walk(short),
+      ...[folder, at(linked)],
+      ...pair(linked, plain),
+      ...walk(plain),
+      ...pair(linked, short),
+      ...walk(short),
+      ...[folder, at(junction)],
+      ...walk(plain),
+      ...[folder, at(linked)],
+    ]);
+    // Reported again, the paths in the folder are walked as before and nothing else is looked at.
+    let again: unknown[] = [];
+    expect(askedWhile(() => (again = report("i1", ...linkFirst)))).toEqual([
+      ...walk(short),
+      ...walk(plain),
+    ]);
+    expect(again).toEqual(named1);
+    // The links go: each item's paths through them stay outside, and the others in the folder.
+    rmdirSync(at("junction"));
+    rmdirSync(at("linked"));
+    for (const [item, names, was] of [
+      ["i1", linkFirst, named1],
+      ["i2", plainFirst, named2],
+    ] as const) {
+      expect(askedWhile(() => (again = report(item, ...names)))).toEqual([
+        ...walk(short),
+        ...walk(plain),
+      ]);
+      expect(again).toEqual(was);
+    }
+    // Another item names each in the folder.
+    expect(report("i3", "OTHER~1", "Drafts")).toEqual(ordinary);
   });
 
   it("takes a `..` back from the text, as Windows opens the path, looking at nothing past a link it takes back", () => {
