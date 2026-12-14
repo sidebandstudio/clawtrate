@@ -35,6 +35,7 @@ import { checkMainTasks } from "./tasks/main.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
+import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -438,6 +439,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       situation,
       tools,
       files: (taskFiles = createTaskFiles(folder, record, files)),
+      replyFiles: createReplyFiles({
+        record,
+        botsRoot,
+        files,
+        sweep: () => sweepUnused(held, files),
+      }),
       skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
     });
     const turns = runner;

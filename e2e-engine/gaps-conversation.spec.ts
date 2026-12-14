@@ -1256,7 +1256,7 @@ test("F-021: a host opened again while its turn waits for an approval shows the 
   await expect(row).not.toHaveAccessibleName(/waiting for you/);
 });
 
-test("F-115 F-650: ask for a missing Word draft, then open and download the exact version delivered", async ({
+test("F-115 F-650: a Word draft the reply links is handed as a file at once; its link opens and downloads the version delivered", async ({
   page,
 }) => {
   const { botId, key } = await botWithTask(page, "Waterthrush", "Field notes");
@@ -1265,21 +1265,17 @@ test("F-115 F-650: ask for a missing Word draft, then open and download the exac
   await send(page, "Show the trail report");
   const frame = transcript(page).getByTestId("page-frame").contentFrame();
   await expect(frame.getByRole("heading")).toHaveText("Take the ridge");
-  await transcript(page).getByRole("button", { name: "Ask for file" }).click();
-  await expect(field(page)).toHaveValue(
-    "Please attach the original file “report.docx” here, including its comments.",
+  // The engine handed the file the reply links in the bot's folder: its card, and the link opens
+  // it. Nothing asks the person for the bot's own file.
+  await expect(transcript(page).getByTestId("bot-file")).toHaveCount(1);
+  await expect(transcript(page).getByRole("button", { name: "Ask for file" })).toHaveCount(0);
+  await expect(transcript(page)).not.toContainText("Path only");
+  const handed = await recorded(key, (state) =>
+    state.transcripts[key]!.items.flatMap((item) => item.files ?? []).map((file) => file.name),
   );
-  await expect(transcript(page).getByTestId("bot-file")).toHaveCount(0);
-  await field(page).press("Enter");
-  await expect(said(page, HANDED_OVER)).toBeVisible();
-  const link = await recorded(key, (state) => {
-    const file = state.transcripts[key]!.items.flatMap((item) => item.files ?? [])[0]!;
-    return [state.connection.gatewayId!, key, file.artifactId!].map(encodeURIComponent).join("/");
-  });
+  expect(handed).toEqual(["report.docx"]);
+  // A later change in the folder changes nothing handed.
   own.write(botId, { "out/report.docx": siteNotesDocx() });
-  await send(page, "Please hand over out/report.docx");
-  await expect(said(page, HANDED_OVER)).toHaveCount(2);
-  await send(page, "Show the report again: clawtrate://file/" + link);
   const open = transcript(page).getByRole("button", { name: "report.docx", exact: true });
   await expect(open).toBeVisible();
   await openTask(page, "Waterthrush", "Field notes");
