@@ -15,7 +15,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import type { ColorToken } from "../theme/tokens.ts";
+import type { ColorToken, Palette } from "../theme/tokens.ts";
 
 /**
  * The ways a sheet may turn: whatever its window allows. A `Modal` that names none is upright only on
@@ -132,6 +132,14 @@ export function Choice({
   );
 }
 
+/**
+ * A secondary button's line, drawn as an outline inside its edge: it takes no layout space, so a
+ * button keeps its size in both themes. Transparent in dark, where the grey fill shows alone.
+ */
+export function secondaryLine(c: Palette): ViewStyle {
+  return { outlineWidth: 1, outlineOffset: -1, outlineColor: c["button-line"] };
+}
+
 export type ButtonVariant = "primary" | "default" | "quiet";
 
 /** A pill button. Disabled, it takes the raised fill and faint text, never a faded fill. */
@@ -195,12 +203,10 @@ export function Button({
       style={({ pressed }) => [
         {
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
-          // The line takes a point of the padding, so every variant keeps its size.
-          paddingHorizontal: (small ? S["space-4"] : S["space-5"]) - 1,
+          paddingHorizontal: small ? S["space-4"] : S["space-5"],
           borderRadius: 999,
           backgroundColor: pressed && !disabled ? c["bg-selected"] : fill,
-          borderWidth: 1,
-          borderColor: variant === "default" && !disabled ? c["button-line"] : "transparent",
+          ...(variant === "default" && !disabled && secondaryLine(c)),
           alignItems: "center",
           justifyContent: "center",
           alignSelf: large ? "stretch" : "flex-start",

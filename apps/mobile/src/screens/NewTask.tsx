@@ -28,7 +28,7 @@ import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChevronIcon } from "../components/icons.tsx";
 import { StatusStrip } from "../components/Strip.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
-import { Txt } from "../components/ui.tsx";
+import { secondaryLine, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presentation/composer.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
@@ -111,8 +111,7 @@ export function NewTask({
                     height: 44,
                     borderRadius: 22,
                     backgroundColor: c["button-fill"],
-                    borderWidth: 1,
-                    borderColor: c["button-line"],
+                    ...secondaryLine(c),
                   }}
                 />
               )}
@@ -133,8 +132,7 @@ export function NewTask({
                   paddingHorizontal: S["space-2"],
                   paddingVertical: S["space-1"],
                   backgroundColor: c["button-fill"],
-                  borderWidth: 1,
-                  borderColor: c["button-line"],
+                  ...secondaryLine(c),
                   borderRadius: 999,
                 }}
               >

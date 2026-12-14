@@ -124,7 +124,7 @@ import { useComposerSkill } from "./useComposerSkill.ts";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
 import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, secondaryLine, Txt } from "./ui.tsx";
 
 /** A round control in the bar: 40 points, its hit area 44. */
 function Round({
@@ -1262,8 +1262,7 @@ export function Composer({
               alignItems: "center",
               justifyContent: "center",
               backgroundColor: c[pressed ? "bg-selected" : "button-fill"],
-              borderWidth: 1,
-              borderColor: c["button-line"],
+              ...secondaryLine(c),
             })}
           >
             {/* One line in its pill at every text size, so the composer stays one row. */}

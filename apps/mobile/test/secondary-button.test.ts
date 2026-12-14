@@ -36,14 +36,28 @@ async function pill(scheme: "light" | "dark", disabled = false) {
 
 it("a secondary pill on light takes the surface, a hairline and full-contrast text (#2817)", async () => {
   expect(await pill("light")).toMatchObject({
-    face: { backgroundColor: "#ffffff", borderWidth: 1, borderColor: "rgba(17, 18, 19, 0.16)" },
+    face: {
+      backgroundColor: "#ffffff",
+      outlineWidth: 1,
+      outlineOffset: -1,
+      outlineColor: "rgba(17, 18, 19, 0.16)",
+    },
     label: "text",
   });
 });
 
+it.each(["light", "dark"] as const)(
+  "a secondary pill keeps its size on %s: its line takes no layout space (#2817)",
+  async (scheme) => {
+    const { face } = await pill(scheme);
+    expect(face).toMatchObject({ minHeight: 40, paddingHorizontal: 20 });
+    expect(face.borderWidth).toBeUndefined();
+  },
+);
+
 it("a secondary pill on dark keeps its grey with no line (#2817)", async () => {
   expect(await pill("dark")).toMatchObject({
-    face: { backgroundColor: "#3e3f41", borderColor: "transparent" },
+    face: { backgroundColor: "#3e3f41", outlineColor: "transparent" },
     label: "text",
   });
 });
@@ -54,9 +68,10 @@ it.each(["light", "dark"] as const)(
     const secondary = await pill(scheme);
     const disabled = await pill(scheme, true);
     expect(disabled).toMatchObject({
-      face: { backgroundColor: themeFor(scheme).c["bg-bubble"], borderColor: "transparent" },
+      face: { backgroundColor: themeFor(scheme).c["bg-bubble"] },
       label: "text-faint",
     });
+    expect(disabled.face.outlineWidth).toBeUndefined();
     expect(disabled.face.backgroundColor).not.toBe(secondary.face.backgroundColor);
   },
 );
