@@ -160,6 +160,7 @@ beforeEach(() => {
  */
 async function listed(
   options: {
+    onOpenBeside?: (task: Task) => void;
     send?: (chat: EngineChat) => Runtime["send"];
     turns?: ScriptStep[][];
     pace?: ReturnType<typeof paced>;
@@ -183,6 +184,7 @@ async function listed(
         seen: {},
         now: Date.now(),
         openKey: null,
+        onOpenBeside: options.onOpenBeside,
         onBack: () => {},
         onProfile: () => {},
         onOpenTask: () => {},
@@ -379,6 +381,18 @@ const choose = (sheet: Sheet, words: string) =>
     expect(index, words).toBeGreaterThanOrEqual(0);
     sheet.choose(index);
   });
+it("F-553: holding a task offers Open beside and sends no edit", async () => {
+  const onOpenBeside = vi.fn();
+  const { chat, renderer } = await listed({ onOpenBeside });
+  const row = one(renderer, `task-${chat.key}`);
+  expect(row.props.accessibilityActions).toContainEqual({ name: "beside", label: "Open beside" });
+  const sheet = await hold(renderer, chat.key);
+  const before = chat.commands.length;
+  await choose(sheet, "Open beside");
+  expect(chat.commands).toHaveLength(before);
+  expect(onOpenBeside).toHaveBeenCalledExactlyOnceWith(chat.task());
+});
+
 /** A message sent to the task: from this phone's session, or another device's, which opens it. */
 async function working(chat: EngineChat, other?: Peer) {
   const message = {

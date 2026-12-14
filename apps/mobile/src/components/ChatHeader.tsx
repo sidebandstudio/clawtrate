@@ -15,6 +15,7 @@ import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarMotion } from "./AvatarMotion.tsx";
+import type { Sidebar } from "../presentation/vertical-bar.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { BackIcon, SidebarIcon } from "./icons.tsx";
@@ -102,7 +103,7 @@ export function ChatHeader({
   backMenu?: MenuActions | undefined;
   onProfile?: (() => void) | undefined;
   more?: Omit<ComponentProps<typeof ChatMenuButton>, "style" | "tint">;
-  sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
+  sidebar?: Sidebar | undefined;
   /** The task's name, kept in view under the bot's; none in the bot's main conversation. */
   task?: string | undefined;
 }) {
@@ -144,13 +145,7 @@ export function ChatHeader({
   const clearReaction = useCallback(() => setReaction(null), []);
   const reactionPose = pose === "idle" && moving ? reaction?.pose : undefined;
   const edge = S["space-2"];
-  const controlSpace = vertical
-    ? sidebar
-      ? CONTROL_SIZE
-      : 0
-    : duo || sidebar
-      ? CONTROL_SIZE * 2
-      : CONTROL_SIZE;
+  const controlSpace = vertical ? 0 : duo && !sidebar ? CONTROL_SIZE * 2 : CONTROL_SIZE;
   return (
     <View
       testID="chat-header"
@@ -162,7 +157,7 @@ export function ChatHeader({
         paddingBottom: S["space-2"],
       }}
     >
-      {!vertical && backMenu && (
+      {!vertical && !sidebar && backMenu && (
         <ChatMenuButton
           back
           buttonLabel={back}
@@ -181,7 +176,7 @@ export function ChatHeader({
           }}
         />
       )}
-      {!vertical && !backMenu && (
+      {!vertical && !sidebar && !backMenu && (
         <Control
           id="back"
           label={back}
@@ -191,11 +186,11 @@ export function ChatHeader({
           <BackIcon color={c.text} />
         </Control>
       )}
-      {sidebar && (
+      {!vertical && sidebar && (
         <Control
           id="conversation-list-toggle"
           buttonRef={sidebarButton}
-          label={sidebar.hidden ? "Show conversations" : "Hide conversations"}
+          label={sidebar.hidden ? "Show list" : "Hide list"}
           expanded={!sidebar.hidden}
           place={{ left: edge }}
           onPress={() => sidebar.toggle(focusSidebar)}
