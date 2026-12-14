@@ -11,7 +11,14 @@ import type {
   Run,
   Task,
 } from "@clawtrate/core";
-import { useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type AnimationEvent,
+  type ReactNode,
+} from "react";
 import { Avatar } from "../Avatar.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
@@ -19,6 +26,7 @@ import {
   botFor,
   botMessageIds,
   botMessageKey,
+  botLine,
   botMessageNote,
   callRaw,
   clockOf as clock,
@@ -161,8 +169,9 @@ export function BotMessageCardView({
   const recipientBot = botFor(env.bots, recipient.id, recipient.name);
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
-  const [, word] = MESSAGED_STATES[key];
-  const shown = lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
+  const line = botLine(key, lost, task !== null);
+  // Lands only when the state moves on from in flight, not when the connection drops.
+  const landed = useLanded(LIVE_STATES.has(key));
   const first = firstLineOf(card.text);
   // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
   const onlyTask = env.connection.engine === true && card.text === null && card.reply === null;
@@ -218,35 +227,45 @@ export function BotMessageCardView({
   const opens = recipientTask(card);
   const canOpen = opens !== null && env.openTask !== null;
   // A follow-up to a task the bot started names that task, not the bot.
-  const verb = task ? "Sent to" : "Messaged";
   const target = task ? task.title : recipient.name;
+  const [, , tone] = MESSAGED_STATES[key];
 
+  // One short line in the conversation, centred, that names the recipient; opened, the exchange.
+  // While the message is in flight the recipient's Clawling works and a sweep crosses the line;
+  // when an event confirms where it went, the motion ends and the Clawling lands.
   return (
     <details
-      className="card messaged"
+      className="bot-line"
       data-target="bot"
       data-call={card.toolCallId ?? undefined}
       data-state={key}
       data-connection={lost ? "lost" : undefined}
+      data-live={line.live ? "" : undefined}
+      data-landed={landed.on ? "" : undefined}
       id={domId}
       data-testid="messaged-card"
     >
       <summary
         aria-label={
-          first ? `${verb} ${target}: ${first} ${shown}.` : `${verb} ${target}. ${shown}.`
+          first
+            ? `${line.verb} ${target}: ${first} ${line.name}.`
+            : `${line.verb} ${target}. ${line.name}.`
         }
         title={first}
+        onAnimationEnd={landed.end}
       >
-        <span className="messaged-verb">{verb}</span>
-        <span className="messaged-who">
-          <Avatar bot={recipientBot} />
-          {target}
-        </span>
-        <span className="messaged-first">{first}</span>
-        <StateWord state={key} lost={lost} />
+        <Avatar bot={recipientBot} state={line.live ? "working" : "idle"} />
+        <span className="bot-line-verb">{line.verb}</span>
+        <span className="bot-line-who">{target}</span>
+        {first && <span className="bot-line-first">{first}</span>}
+        {line.word && (
+          <span className="state" data-tone={tone ?? undefined}>
+            {line.word}
+          </span>
+        )}
         <ChevronIcon className="chevron" />
       </summary>
-      <div className="messaged-body">
+      <div className="card bot-line-body">
         {thought && <div className="action-thought">{thought}</div>}
         {full && partial && (
           <p className="exchange-note" data-testid="exchange-partial">
@@ -352,6 +371,25 @@ export function BotMessageCardView({
       </div>
     </details>
   );
+}
+
+/**
+ * Whether a line's recipient has just landed: it was in flight while this line was on screen and
+ * an event has now confirmed where the message went. Never on a line that arrives already settled.
+ */
+function useLanded(inFlight: boolean): { on: boolean; end: (event: AnimationEvent) => void } {
+  const [was, setWas] = useState(inFlight);
+  const [on, setOn] = useState(false);
+  if (was !== inFlight) {
+    setWas(inFlight);
+    setOn(was);
+  }
+  return {
+    on,
+    end: (event) => {
+      if (event.animationName === "bot-line-land") setOn(false);
+    },
+  };
 }
 
 // "Messaged T3 Code" ---------------------------------------------------------------

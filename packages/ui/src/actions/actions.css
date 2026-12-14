@@ -187,8 +187,8 @@
   border-bottom-right-radius: 6px;
 }
 
-.msg + :is(.action, .messaged),
-:is(.action, .messaged) + .msg {
+.msg + :is(.action, .messaged, .bot-line),
+:is(.action, .messaged, .bot-line) + .msg {
   margin-top: 8px;
 }
 

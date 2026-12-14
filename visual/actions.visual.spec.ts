@@ -764,15 +764,15 @@ test.describe("action cards", () => {
   test("F-082 F-087: while a Messaged or T3 Code card's call runs, the status line says that card's words and brings the card into view", async ({
     page,
   }) => {
-    for (const [scene, testId, words] of [
-      ["messaged-started", "messaged-card", "Messaging Marlow"],
-      ["t3-started", "t3-card", "Messaging T3 Code"],
+    for (const [scene, testId, words, name] of [
+      ["messaged-started", "messaged-card", "Messaging Marlow", /^Messaging Marlow: /],
+      ["t3-started", "t3-card", "Messaging T3 Code", /^Messaged T3 Code: /],
     ] as const) {
       await openFixture(page, `scene=${scene}&commands=show`, "light");
       const status = page.getByTestId("status-line");
       await expect(status.getByTestId("status-phrase")).toHaveText(words);
       const card = page.getByTestId(testId);
-      await expect(card.locator(":scope > summary")).toHaveAccessibleName(/^Messaged /);
+      await expect(card.locator(":scope > summary")).toHaveAccessibleName(name);
       await transcript(page).evaluate((element) => (element.scrollTop = 0));
       await status.click();
       await expect(card.locator(":scope > summary")).toBeFocused();

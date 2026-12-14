@@ -1480,8 +1480,8 @@ div.status-line:hover {
 
 .card + .msg-unit,
 .msg-unit + .card,
-.msg-unit + :is(.action, .messaged),
-:is(.action, .messaged) + .msg-unit {
+.msg-unit + :is(.action, .messaged, .bot-line),
+:is(.action, .messaged, .bot-line) + .msg-unit {
   margin-top: 8px;
 }
 

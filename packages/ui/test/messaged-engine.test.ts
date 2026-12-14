@@ -6,11 +6,13 @@ import { describe, expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import {
+  botLine,
   botMessageIds,
   botMessageKey,
   botMessageNote,
   callRaw,
   MESSAGED_STATES,
+  type MessagedKey,
 } from "../src/cards/model.ts";
 import { stepRawState } from "../src/cards/raw-reads.ts";
 
@@ -155,5 +157,46 @@ describe("the engine's message to another bot", () => {
     const ended = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
     const line = lineOf(callFromStep(steps[0]!, ended));
     expect([line.kind, line.object]).toEqual(["message", "Marlow"]);
+  });
+});
+
+describe("the short line a message to another bot folds to", () => {
+  const KEYS = Object.keys(MESSAGED_STATES) as MessagedKey[];
+
+  it("F-122: only a started call or a working recipient is in flight, and never while the connection is lost", () => {
+    const live = KEYS.filter((key) => botLine(key, false, false).live);
+    expect(live).toEqual(["call-started", "working"]);
+    expect(KEYS.filter((key) => botLine(key, true, false).live)).toEqual([]);
+  });
+
+  it("F-122: a started call says Messaging and claims nothing more; every other state shows its word", () => {
+    expect(botLine("call-started", false, false)).toEqual({
+      verb: "Messaging",
+      live: true,
+      word: null,
+      name: "Call started",
+    });
+    expect(botLine("call-started", false, true).verb).toBe("Sending to");
+    for (const key of KEYS.filter((each) => each !== "call-started")) {
+      const line = botLine(key, false, false);
+      expect([line.verb, line.word], key).toEqual(["Messaged", MESSAGED_STATES[key][1]]);
+      expect(botLine(key, false, true).verb, key).toBe("Sent to");
+    }
+  });
+
+  it("F-122: needing the person, or going wrong, reads on the folded line", () => {
+    expect(botLine("approval", false, false).word).toBe("Waiting for approval");
+    expect(botLine("recipient-waiting", false, false).word).toBe("Recipient waiting");
+    for (const key of ["failed", "recipient-failed", "blocked"] as const)
+      expect(MESSAGED_STATES[key][2], key).toBe("danger");
+  });
+
+  it("F-122: while the connection is lost, live states read Last seen", () => {
+    expect(botLine("working", true, false)).toMatchObject({ word: "Last seen working" });
+    expect(botLine("call-started", true, false)).toMatchObject({
+      verb: "Messaging",
+      word: "Last seen call started",
+    });
+    expect(botLine("replied", true, false).word).toBe("Replied");
   });
 });

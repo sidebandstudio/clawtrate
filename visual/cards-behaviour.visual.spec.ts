@@ -989,7 +989,7 @@ test.describe("question cards", () => {
 test.describe("Messaged cards", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("F-119 F-122: the folded card shows Messaged, the recipient's avatar and name, the first line and the state", async ({
+  test("F-119 F-122: the folded line shows the recipient's avatar, Messaged and its name, the first line and the state", async ({
     page,
   }) => {
     await openFixture(page, "commands=show&scene=messaged-working", "light");
@@ -998,14 +998,98 @@ test.describe("Messaged cards", () => {
     await expect(line).toHaveAccessibleName(
       "Messaged Marlow: Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. Working.",
     );
-    await expect(line.locator(".messaged-verb")).toHaveText("Messaged");
-    await expect(line.locator(".messaged-who")).toHaveText("Marlow");
-    await expect(line.locator(".messaged-who .avatar")).toBeVisible();
+    await expect(line.locator(".bot-line-verb")).toHaveText("Messaged");
+    await expect(line.locator(".bot-line-who")).toHaveText("Marlow");
+    await expect(line.locator(".bot-line-first")).toHaveText(/^Write a two-line entry/);
+    await expect(line.locator(":scope > .avatar")).toBeVisible();
     await expect(line.locator(".state")).toHaveText("Working");
     // It sits under the message that started its run.
     const user = page.locator('.msg[data-role="user"]').first();
     const [userBox, cardBox] = await Promise.all([user.boundingBox(), card.boundingBox()]);
     expect(cardBox!.y).toBeGreaterThan(userBox!.y + userBox!.height - 1);
+  });
+
+  test("F-119 F-122: while the message is in flight the recipient works and a sweep crosses the line; once confirmed, both stop", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=messaged-started", "light");
+    const started = page.getByTestId("messaged-card");
+    const line = started.locator(":scope > summary");
+    // Only the call's start is known: a short verb, and no word that claims more.
+    await expect(line.locator(".bot-line-verb")).toHaveText("Messaging");
+    await expect(line.locator(".state")).toHaveCount(0);
+    await expect(line).toHaveAccessibleName(/^Messaging Marlow: .* Call started\.$/);
+    await expect(started).toHaveAttribute("data-live", "");
+    await expect(line.locator(":scope > .avatar .creature")).toHaveAttribute(
+      "data-state",
+      "working",
+    );
+    expect(
+      await line.evaluate((element) => getComputedStyle(element, "::after").animationName),
+    ).toBe("bot-line-sweep");
+    for (const [scene, live] of [
+      ["messaged-working", true],
+      ["messaged-replied", false],
+      ["messaged-approval", false],
+    ] as const) {
+      await openFixture(page, `commands=show&scene=${scene}`, "light");
+      const card = page.getByTestId("messaged-card").last();
+      await expect(card.locator(":scope > summary > .bot-line-verb"), scene).toHaveText("Messaged");
+      if (live) await expect(card, scene).toHaveAttribute("data-live", "");
+      else await expect(card, scene).not.toHaveAttribute("data-live");
+      await expect(card.locator(":scope > summary > .avatar .creature"), scene).toHaveAttribute(
+        "data-state",
+        live ? "working" : "idle",
+      );
+    }
+    // A state that needs the person reads on the folded line.
+    await expect(
+      page.getByTestId("messaged-card").last().locator(":scope > summary > .state"),
+    ).toHaveText("Waiting for approval");
+  });
+
+  test("F-122: when the recipient's run confirms its outcome, the working recipient lands once and the line settles", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=messaged-working", "light");
+    const card = page.getByTestId("messaged-card");
+    await expect(card).toHaveAttribute("data-live", "");
+    await expect(card).not.toHaveAttribute("data-landed");
+    // Marlow's run ends, as its own events would say.
+    await page.evaluate((key) => {
+      type Run = { state: string; endedAt: number | null };
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: {
+            setState(
+              change: (s: {
+                transcripts: Record<string, { linkedRuns: Record<string, Run> }>;
+              }) => unknown,
+            ): void;
+          };
+        }
+      ).clawtrateFixture;
+      fixture.setState((s) => {
+        const t = s.transcripts[key]!;
+        const linkedRuns = Object.fromEntries(
+          Object.entries(t.linkedRuns).map(([id, run]) => [
+            id,
+            { ...run, state: "stopped", endedAt: Date.now() },
+          ]),
+        );
+        return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, linkedRuns } } };
+      });
+    }, "agent:otto:transcode-cache");
+    await expect(card).toHaveAttribute("data-landed", "");
+    await expect(card).toHaveAttribute("data-state", "recipient-stopped");
+    await expect(card).not.toHaveAttribute("data-live");
+    await expect(card.locator(":scope > summary > .state")).toHaveText("Recipient stopped");
+    await expect(card.locator(":scope > summary > .avatar .creature")).toHaveAttribute(
+      "data-state",
+      "idle",
+    );
+    // The landing plays once, then the line is still.
+    await expect(card).not.toHaveAttribute("data-landed", { timeout: 3_000 });
   });
 
   test("F-121: the card opens in place and folds again; nothing above it moves", async ({
@@ -1327,10 +1411,27 @@ test.describe("Messaged cards", () => {
     page,
   }) => {
     await openFixture(page, "commands=show&scene=messaged-last-seen", "light");
-    const state = page.getByTestId("messaged-card").locator("summary .state");
-    await expect(state).toHaveText("Last seen working");
-    await expect(state.locator(".glyph")).toHaveCSS("animation-name", "none");
-    for (const scene of ["messaged-working", "t3-started", "messaged-approval"]) {
+    const lost = page.getByTestId("messaged-card");
+    await expect(lost.locator("summary .state")).toHaveText("Last seen working");
+    // Nothing on the line moves: no sweep, and the recipient holds still.
+    await expect(lost).not.toHaveAttribute("data-live");
+    for (const part of await lost.locator("summary [data-motion-part]").all())
+      await expect(part).toHaveCSS("animation-name", "none");
+    for (const scene of ["messaged-working", "messaged-started"]) {
+      await page.goto(`/?scene=${scene}&theme=light&motion=reduce`);
+      await page.locator(".app").waitFor();
+      const line = page.getByTestId("messaged-card").locator(":scope > summary");
+      // The words stay; the sweep is not seen and the working recipient holds a still pose.
+      await expect(line.locator(".bot-line-who"), scene).toHaveText("Marlow");
+      const sweep = await line.evaluate((element) => {
+        const style = getComputedStyle(element, "::after");
+        return [style.animationName, style.opacity];
+      });
+      expect(sweep, scene).toEqual(["none", "0"]);
+      for (const part of await line.locator("[data-motion-part]").all())
+        await expect(part, scene).toHaveCSS("animation-name", "none");
+    }
+    for (const scene of ["t3-started"]) {
       await page.goto(`/?scene=${scene}&theme=light&motion=reduce`);
       await page.locator(".app").waitFor();
       const glyph = page.locator(".card summary .state .glyph").first();

@@ -1351,10 +1351,11 @@ export function RunLine({
  * a card was found.
  */
 export function showAction(callId: string, root: ParentNode = document): boolean {
-  // An action card or row, else the Messaged or T3 Code card the call is drawn as.
+  // An action card or row, else the Messaged line or T3 Code card the call is drawn as.
+  const call = CSS.escape(callId);
   const element =
     root.querySelector<HTMLElement>(`#${CSS.escape(actionDomId(callId))}`) ??
-    root.querySelector<HTMLElement>(`.card.messaged[data-call="${CSS.escape(callId)}"]`);
+    root.querySelector<HTMLElement>(`:is(.card.messaged, .bot-line)[data-call="${call}"]`);
   if (!element) return false;
   const fold = element.closest<HTMLDetailsElement>(".action[data-fold]");
   const line = fold && !fold.open ? fold : element;

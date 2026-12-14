@@ -82,14 +82,14 @@ This part adds no colour tokens. It uses the set in `visual-language.md`. The to
 
 ### Surfaces
 
-| Thing                                                                                   | Surface                                                                                                                                                                                                             |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The run line, "Thought" lines, event lines, notes, the status line                      | None. Text on the stage.                                                                                                                                                                                            |
-| Action cards (the Messaged cards among them), request cards, shelf rows, the access bar | `--bg-bubble`, radius 18, at most 640 px wide. Beside a docked Work pane the conversation is 600 px and they take the column's 560 px. Action cards in a row sit 2 px apart with 6 px touching corners (section 7). |
-| Code, what was sent, option lists, the full request, a raw panel, inside a card         | `--bg-pane`, radius 10 or 14                                                                                                                                                                                        |
-| Buttons on a card                                                                       | `--bg-selected`; the primary stays `--bg-inverse`                                                                                                                                                                   |
-| A pending approval                                                                      | The card, plus a 1.5 px `--warn-line` outline                                                                                                                                                                       |
-| A failed turn                                                                           | `--danger-soft`                                                                                                                                                                                                     |
+| Thing                                                                                 | Surface                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The run line, "Thought" lines, event lines, notes, the status line                    | None. Text on the stage.                                                                                                                                                                                            |
+| Action cards (the T3 Code card among them), request cards, shelf rows, the access bar | `--bg-bubble`, radius 18, at most 640 px wide. Beside a docked Work pane the conversation is 600 px and they take the column's 560 px. Action cards in a row sit 2 px apart with 6 px touching corners (section 7). |
+| Code, what was sent, option lists, the full request, a raw panel, inside a card       | `--bg-pane`, radius 10 or 14                                                                                                                                                                                        |
+| Buttons on a card                                                                     | `--bg-selected`; the primary stays `--bg-inverse`                                                                                                                                                                   |
+| A pending approval                                                                    | The card, plus a 1.5 px `--warn-line` outline                                                                                                                                                                       |
+| A failed turn                                                                         | `--danger-soft`                                                                                                                                                                                                     |
 
 Text is never faded with opacity. A message that has not been sent uses the neutral raised fill with `--text` (section 6), not a dimmed version of your bubble.
 
@@ -312,13 +312,12 @@ A fold puts one level between its line and its calls, so an action inside a fold
 
 ### 7.2 The card
 
-Folded, a card is one line: the Messaged card's line from section 10, with the same grid, sizes and surface.
+Folded, a card is one line: the same grid, sizes and surface as the Messaged T3 Code card's line (section 11). A message to another bot is a shorter line of its own (section 10).
 
 ```
 Read  ▤ backup-2026-11-15.log   96 lines                              0.6s  ›
 Ran   ▹ du                      du -sh /srv/media/*                   1.2s  ›
 Searched the web for  ⌕ "cold climate heat pump"   5 results          2.1s  ›
-Messaged  ● Marlow   Write a two-line entry for the house log.    ✓ Replied  ›
 ```
 
 | Part    | Look                                                                                                                                                                                                                                                    |
@@ -332,7 +331,7 @@ Messaged  ● Marlow   Write a two-line entry for the house log.    ✓ Replied 
 
 Size and surface: 40 px tall (44 on touch), `--bg-bubble`, radius 18, as wide as the column up to 640 px (560 px beside a docked Work pane), padded 14 px left and 12 px right, 8 px between parts. In a column narrower than 560 px the card has its own layout, given in 7.9: the verb and the object form one sentence that may take two lines, so that what the action acted on is always readable. The detail is never dropped, and the state word is never shortened.
 
-**Cards in a row form a column.** Cards with nothing between them sit 2 px apart, and their touching corners are 6 px instead of 18, so the actions of a stretch of work read as one quiet column, like the steps of a step list. A bubble, a request card or a note between cards ends the column; the next card starts a new one, 8 px below what came before it. Messaged and T3 Code cards join a column like any other card.
+**Cards in a row form a column.** Cards with nothing between them sit 2 px apart, and their touching corners are 6 px instead of 18, so the actions of a stretch of work read as one quiet column, like the steps of a step list. A bubble, a request card or a note between cards ends the column; the next card starts a new one, 8 px below what came before it. T3 Code cards join a column like any other card; a message to another bot is a line of its own (section 10).
 
 **Name.** The line is a `summary` whose accessible name is the verb and object, the detail and the state: "Read backup-2026-11-15.log, 96 lines, 0.6 seconds". The icon is hidden from assistive technology. Hover shows the whole line as a tooltip when any part is truncated.
 
@@ -755,9 +754,12 @@ For a tool call, the panel ends with a link, "Open in the gateway's action recor
 
 ## 10. The Messaged card
 
-One card for each message a bot sends to another bot: the action card for `sessions_send` (section 8, row 16). It sits in the transcript where the message was sent and joins a column of cards like any other; it never folds, and the message appears nowhere else in the run. (F-119, F-439)
+One card for each message a bot sends to another bot: the action card for `sessions_send` (section 8, row 16). It sits in the transcript where the message was sent, as one short line of its own, centred in the conversation, not in a column of cards; it never folds into a fold, and the message appears nowhere else in the run. (F-119, F-439)
 
-**Folded**, one line, 40 px (44 on touch): the word "Messaged", the recipient's avatar at 20 px and name, the first line of the message in `--text-muted`, and the state at the right with its mark. In a column narrower than 560 px it is two lines: "Messaged", the recipient and the state on the first; the message's first line on the second. The words "Messaged" and "Message from" are never dropped, and the state word is never shortened. (F-122)
+**Folded**, one line, 30 px (44 on touch), with no surface until it is hovered: the recipient's avatar at 18 px, "Messaged" and the recipient's name, "·" and the first line of the message, and the state word at the right in `--text-xs`, coloured by its tone, with no mark. A follow-up to a task the bot started reads "Sent to" and the task's title. The message's first line is the only part that gives way; the verb, the name and the state word are never dropped or shortened. Lines with nothing between them sit 2 px apart. (F-122)
+
+- **In flight.** While the call has only started, the line reads "Messaging Marlow" ("Sending to" for a follow-up) and shows no state word, since nothing yet establishes more. While it is Call started or Working, the recipient's avatar is its working creature and a soft band of `--accent-soft` crosses the line, on transform and opacity only. When an event confirms the next state the band stops and the creature lands, a single scale of 550 ms; a line that arrives already settled does not land. With reduced motion, a hidden page or a lost connection nothing moves: the words stay, the band is not seen, and the creature holds its still pose. The line's name keeps the state word: "Messaging Marlow: Write a two-line entry for the house log. Call started."
+- **Needing the person.** Waiting for approval and Recipient waiting read in `--warn` on the folded line, and Failed, Recipient failed and Blocked by policy in `--danger`, so none needs opening to be seen.
 
 **States.** Each state is something an event established. There is no state for something the gateway does not report.
 
@@ -803,9 +805,9 @@ Unknown      ─► whatever a later event that names this message establishes
 - **A late reply** is attached to its card only when an identifier ties it there. Otherwise the card stays as it was and the reply arrives as an incoming message, "Message from Marlow" (below).
 - Two events belong to one card only when the gateway's identifiers say so. A replayed event updates the card it names and never makes a second one; an event older than the card's state is ignored. (F-309, F-435, F-469)
 
-**Open**, in place (F-121):
+**Open**, in place, under the line: at most 480 px wide, on `--bg-bubble` with a 1 px `--border` and radius 14. The texts sent and returned are plain text, not insets, and the actions sit under a hairline (F-121):
 
-- **What was sent**: the sender's avatar and name, "sent" and the time the call was issued, then the exact text on a `--bg-pane` inset. Attachments are chips under it. (F-123, F-128)
+- **What was sent**: the sender's avatar and name, "sent" and the time the call was issued, then the exact text. Attachments are chips under it. (F-123, F-128)
 - **What came back**: one row for the recipient, led by its avatar, then what the state allows:
 
 | State                | The recipient's row and what follows                                                                                                                                                                                   |
@@ -1453,7 +1455,7 @@ Two builders have built parts of the earlier model, and `main` holds them: the r
 **Changed, and kept.**
 
 9. **The status line** keeps its look, lifecycle, motion, and the phrases for status phases, retries, waiting, stopping, an unreachable machine and a lost connection (section 5). Only the running action's phrase changes: it is the card's running words, chosen by 7.8's rule for calls that overlap. Its activation brings the running card or fold into view and focuses it; it no longer opens a block.
-10. **The Messaged card** keeps its states, bodies, return navigation and Raw. It joins the column like any card, never folds, and may carry a "Thought" line when reasoning led to it.
+10. **The Messaged card** keeps its states, bodies, return navigation and Raw. It is a short line of its own (section 10), never folds, and may carry a "Thought" line when reasoning led to it.
 11. **The T3 Code card** keeps its frame, the per-call states and Raw, and the reading-line hold already built for a step that becomes its card. It adds the thread's items each with its own Raw (11.3), the carry-over of open state and focus, joining, lines at later moments, and navigation by identity (11.4).
 12. **The stop note** reads "**Stopped.** Completed actions are not undone."; the run line under it carries "Stopped after 40s · 4 actions".
 13. **Following** keeps `NEAR_BOTTOM_PX` and the reading-line hold, extended to a card becoming a fold, a fold splitting or merging on reconciliation, a call changing in place into its T3 Code card, and a call joining a thread's card (7.4, 11.4).
