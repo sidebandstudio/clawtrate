@@ -1238,6 +1238,8 @@ export function Composer({
               alignItems: "center",
               justifyContent: "center",
               backgroundColor: c[pressed ? "bg-selected" : "button-fill"],
+              borderWidth: 1,
+              borderColor: c["button-line"],
             })}
           >
             {/* One line in its pill at every text size, so the composer stays one row. */}

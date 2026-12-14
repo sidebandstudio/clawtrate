@@ -111,6 +111,8 @@ export function NewTask({
                     height: 44,
                     borderRadius: 22,
                     backgroundColor: c["button-fill"],
+                    borderWidth: 1,
+                    borderColor: c["button-line"],
                   }}
                 />
               )}
@@ -131,6 +133,8 @@ export function NewTask({
                   paddingHorizontal: S["space-2"],
                   paddingVertical: S["space-1"],
                   backgroundColor: c["button-fill"],
+                  borderWidth: 1,
+                  borderColor: c["button-line"],
                   borderRadius: 999,
                 }}
               >

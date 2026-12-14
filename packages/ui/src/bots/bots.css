@@ -1751,6 +1751,7 @@ button.b-open > .icon {
 
 .button[data-tone="danger"] {
   background: var(--danger-soft);
+  box-shadow: none;
   color: var(--danger);
 }
 

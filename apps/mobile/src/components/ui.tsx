@@ -195,9 +195,12 @@ export function Button({
       style={({ pressed }) => [
         {
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
-          paddingHorizontal: small ? S["space-4"] : S["space-5"],
+          // The line takes a point of the padding, so every variant keeps its size.
+          paddingHorizontal: (small ? S["space-4"] : S["space-5"]) - 1,
           borderRadius: 999,
           backgroundColor: pressed && !disabled ? c["bg-selected"] : fill,
+          borderWidth: 1,
+          borderColor: variant === "default" && !disabled ? c["button-line"] : "transparent",
           alignItems: "center",
           justifyContent: "center",
           alignSelf: large ? "stretch" : "flex-start",
@@ -265,7 +268,12 @@ export function RoundButton({
         backgroundColor: pressed ? c["bg-selected"] : c[fill],
         // --shadow-button: a hairline ring and, in light, a soft drop.
         borderWidth: 1,
-        borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.06)" : "rgba(17, 18, 19, 0.06)",
+        borderColor:
+          scheme === "dark"
+            ? "rgba(255, 255, 255, 0.06)"
+            : fill === "button-fill"
+              ? c["button-line"]
+              : "rgba(17, 18, 19, 0.06)",
         shadowColor: "#111213",
         shadowOpacity: scheme === "dark" ? 0 : 0.06,
         shadowRadius: 2,

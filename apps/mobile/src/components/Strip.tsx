@@ -219,6 +219,8 @@ export function StatusStrip({
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+        borderWidth: 1,
+        borderColor: c["button-line"],
       })}
     >
       {/* Down while closed, up while the message shows under the strip. */}
@@ -241,6 +243,8 @@ export function StatusStrip({
         borderRadius: 999,
         justifyContent: "center",
         backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+        borderWidth: 1,
+        borderColor: c["button-line"],
       })}
     >
       <Txt size={S["text-sm"]} weight="medium">

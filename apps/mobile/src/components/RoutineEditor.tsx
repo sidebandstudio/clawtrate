@@ -846,6 +846,8 @@ export function RoutineEditor({
                         paddingVertical: S["space-2"],
                         borderRadius: S["radius-md"],
                         backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+                        borderWidth: 1,
+                        borderColor: c["button-line"],
                       })}
                     >
                       <Txt weight="medium" style={{ flex: 1 }}>
@@ -1248,6 +1250,8 @@ export function RoutineEditor({
                           paddingVertical: S["space-2"],
                           borderRadius: S["radius-md"],
                           backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+                          borderWidth: 1,
+                          borderColor: c["button-line"],
                         })}
                       >
                         <Txt weight="medium" style={{ flex: 1 }}>
