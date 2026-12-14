@@ -30,7 +30,7 @@ import {
   type ScriptStep,
   type WorkItemStatus,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, type TestContext, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readBytes, readPiece, walk, type Folder } from "../src/bots/files.ts";
 import { botPathFacts } from "../src/bots/index.ts";
@@ -3088,6 +3088,16 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     }
     return shorts.get(folder) as string;
   }
+  /**
+   * Skips a case of short names on a disk that makes none, but fails it where the run asks for
+   * them (`CLAWTRATE_WINDOWS_SHORT_NAMES=1`, as the `windows` job does, whose disk makes them).
+   */
+  function noShortNames(context: TestContext): void {
+    expect(process.env.CLAWTRATE_WINDOWS_SHORT_NAMES, "this disk makes no short names").not.toBe(
+      "1",
+    );
+    context.skip("this volume makes no short names");
+  }
   /** `text` with each letter in its other case. */
   const otherCase = (text: string): string =>
     [...text]
@@ -3190,7 +3200,7 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
 
   it("names a path that gives the bot's folder by its short (8.3) or long names by its path there", async (context) => {
     const probe = tempDir("engine-task-files-");
-    if (shortOf(probe) === probe) context.skip("this volume makes no short names");
+    if (shortOf(probe) === probe) noShortNames(context);
     // The engine's home named by its long names, then by its short ones.
     for (const spell of [(path: string) => realpathSync.native(path), shortOf]) {
       const e = await engine(spell(tempDir("engine-task-files-")));

@@ -14,7 +14,13 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
   load(text: string): unknown;
 };
 
-type Step = { name?: string; uses?: string; run?: string; with?: Record<string, string> };
+type Step = {
+  name?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, string>;
+  env?: Record<string, string>;
+};
 type Job = { if?: string; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
@@ -160,6 +166,13 @@ describe("the windows job's gate", () => {
       missing,
       "shared core/ui source files mentioning win32 left out of WINDOWS_PATHS",
     ).toEqual([]);
+  });
+
+  it("runs the task files' cases of short (8.3) names on the runner rather than skip them", () => {
+    const step = windows.steps.find((each) =>
+      stepText(each).includes("vitest run ./packages/engine/test/task-files.test.ts"),
+    );
+    expect(step?.env?.CLAWTRATE_WINDOWS_SHORT_NAMES).toBe("1");
   });
 
   it("lists no path that matches nothing", () => {

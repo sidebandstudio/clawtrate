@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import type * as Fs from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, type TestContext, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { changeNamer, LINK_LOOKUPS, NAME_LOOKUPS, type NamedReport } from "../src/turns/changes.ts";
 
@@ -68,6 +68,15 @@ const shortOf = (folder: string): string =>
   ).trim();
 
 /**
+ * Skips a case of short names on a disk that makes none, but fails it where the run asks for them
+ * (`CLAWTRATE_WINDOWS_SHORT_NAMES=1`, as the `windows` job does, whose disk makes them).
+ */
+function noShortNames(context: TestContext): void {
+  expect(process.env.CLAWTRATE_WINDOWS_SHORT_NAMES, "this disk makes no short names").not.toBe("1");
+  context.skip("this volume makes no short names");
+}
+
+/**
  * What cmd's `type` prints of the file at `path`, as Windows itself opens it. The path goes to cmd
  * in a variable, quoted, never as a command.
  */
@@ -96,7 +105,7 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
   it("names the bot's folder by its short name, and with each folder above it in another case", (context) => {
     const { folder, name } = place();
     const short = shortOf(folder);
-    if (short === folder) context.skip("this volume makes no short names");
+    if (short === folder) noShortNames(context);
     expect(name(`${short}\\notes.md`)).toEqual(inside("notes.md"));
     const drive = folder.charAt(0).toLowerCase();
     expect(name(`${drive}${folder.slice(1).toUpperCase()}\\Out\\Notes.md`)).toEqual(
@@ -110,7 +119,7 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
     mkdirSync(join(real, "bot"), { recursive: true });
     symlinkSync(real, join(parent, "linked"), "junction");
     const short = shortOf(real);
-    if (short === real) context.skip("this volume makes no short names");
+    if (short === real) noShortNames(context);
     // The bot's folder is a real one; its two names part at the folder above it, each with its own
     // entry there.
     const named = changeNamer(join(parent, "linked", "bot"), [join(real, "bot")]);
@@ -364,7 +373,7 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
     const link = join(folder, "a-long-junction-name");
     symlinkSync(away, link, "junction");
     const short = join(folder, basename(shortOf(link)));
-    if (short === link) context.skip("this volume makes no short names");
+    if (short === link) noShortNames(context);
     expect(lstatSync(short).isSymbolicLink()).toBe(true);
     const named = changeNamer(folder, []);
     // A session of its own, whose item gives both names while the link is there.

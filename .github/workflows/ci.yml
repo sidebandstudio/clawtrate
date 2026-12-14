@@ -501,8 +501,12 @@ jobs:
       # Both whole files, one at a time, each case listed with its outcome, so one that is skipped
       # shows as skipped. The Windows cases make junctions, links and hard links in temporary
       # folders of the tests' own, and run engines with a scripted agent: no agent's program runs.
+      # The runner's disk makes short (8.3) names, so the variable makes a case of them fail rather
+      # than skip; elsewhere, on a disk that makes none, they skip.
       - name: Check a task's files and a bot's folder on Windows
         run: pnpm exec vitest run ./packages/engine/test/task-files.test.ts ./packages/engine/test/windows-task-files.test.ts --maxWorkers=1 --reporter=verbose
+        env:
+          CLAWTRATE_WINDOWS_SHORT_NAMES: "1"
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop
