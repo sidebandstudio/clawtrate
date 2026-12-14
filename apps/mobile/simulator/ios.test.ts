@@ -10596,7 +10596,7 @@ describe("the iOS app", () => {
   };
 
   it(
-    "on the engine: F-707 F-708 F-706 F-238 F-622: iPhone Home opens waiting work, starts tasks, keeps drafts and switches chats",
+    "on the engine: F-707 F-708 F-706 F-238 F-622 F-721: iPhone Home opens waiting work, starts tasks, keeps drafts and switches chats",
     { tags: ["engine"], timeout: 40 * 60_000 },
     async () => {
       const { url, credential } = ownEngine();
@@ -10638,6 +10638,8 @@ describe("the iOS app", () => {
         waitFor(home, 120_000),
         waitFor({ id: `need-${question}`, text: ".*Question.*" }, 60_000),
         waitFor({ id: `need-${approval}`, text: ".*Approval.*" }, 60_000),
+        see({ id: `need-preview-${approval}`, text: "Run a command" }),
+        see({ id: `need-call-${approval}`, text: lit(ENGINE_TO_APPROVE) }),
         waitFor({ id: `recent-${recent}` }),
         waitFor({ id: `recent-${working}`, text: ".*Working.*" }),
         see(start),
@@ -10699,6 +10701,8 @@ describe("the iOS app", () => {
         waitFor({ id: `need-${approval}` }),
         tap({ id: `need-${approval}` }),
         waitFor({ id: "approval-card" }, 60_000),
+        see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
       ]);
       await shoot("home-approval", "dark");
       await steps("home-recent", [
@@ -11052,7 +11056,8 @@ describe("the iOS app", () => {
         tap({ id: `need-${approvalTask}` }),
         waitFor({ id: "composer-field" }, 120_000),
         waitFor({ id: "approval-card" }, 180_000),
-        see({ id: "approval-title", text: lit(`Run ${ENGINE_TO_APPROVE}?`) }),
+        see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
         see({ id: "approval-approve", text: "Approve" }),
         see({ id: "approval-deny", text: "Deny" }),
         notSee({ id: "pending-approval" }),
@@ -11063,7 +11068,10 @@ describe("the iOS app", () => {
       await steps("engine-approve", [
         tap({ id: "approval-approve" }),
         waitFor(
-          { id: "approval-folded", text: lit(`Allowed once. Run ${ENGINE_TO_APPROVE}?`) },
+          {
+            id: "approval-folded",
+            text: lit(`Allowed once. Run a command. ${ENGINE_TO_APPROVE}`),
+          },
           60_000,
         ),
         notSee({ id: "approval-approve" }),
