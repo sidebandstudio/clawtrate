@@ -1,5 +1,8 @@
 - status
 - region "Conversation":
+  - status "Connecting to studio…":
+    - strong: Connecting to studio…
+    - button "Retry now"
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Syncing…
   - button "Show work panel"

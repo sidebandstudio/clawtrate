@@ -6,6 +6,7 @@ import {
   type Bot,
   type BridgeCommand,
   type ClawtrateState,
+  type Task,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -13,6 +14,8 @@ import { expect, it, vi } from "vitest";
 import { cutText } from "../../../packages/core/src/bounds.ts";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
 import { deferred, until } from "./fixtures/waits.ts";
+import { task } from "./fixtures/run-model.ts";
+import { profileTasks } from "../src/lists.ts";
 import { createSecrets } from "../src/host/secrets.ts";
 import {
   HOME,
@@ -44,6 +47,7 @@ vi.mock("react-native", async () => ({
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   RefreshControl: "RefreshControl",
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -55,7 +59,11 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" 
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
-vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon", EyeIcon: "EyeIcon" }));
+vi.mock("../src/components/icons.tsx", () => ({
+  ChevronIcon: "ChevronIcon",
+  EyeIcon: "EyeIcon",
+  PinIcon: "PinIcon",
+}));
 vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
 const runtime = vi.hoisted(() => vi.fn());
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
@@ -1356,6 +1364,116 @@ it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, hold
     expect(byId("bot-fast-mode")).toHaveLength(0);
   } finally {
     await act(async () => view?.unmount());
+    client.stop();
+  }
+});
+
+it("F-717: a profile lists the bot's tasks first, main conversation and pinned ones on top, with New task and Show all", async () => {
+  const { client, open } = fixture(true);
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    runtime.mockReturnValue({ client, send: refuse, redact: String, redactExcerpt: String });
+    const bot = client.state.bots[0]!;
+    const main = task({ key: "pip:main", botId, isMain: true, title: "main" });
+    const others = ["one", "two", "three", "four", "five"].map((title) =>
+      task({ key: `pip:${title}`, botId, title }),
+    );
+    const pinned = task({ key: "pip:pinned", botId, title: "pinned", pinned: true });
+
+    expect(profileTasks(bot, undefined)).toBeNull();
+    // A main conversation not made yet is still the first row, under the bot's name.
+    expect(profileTasks(bot, [])).toEqual({
+      shown: [expect.objectContaining({ title: "Pip", isMain: true })],
+      more: false,
+    });
+    expect(profileTasks(bot, [main, ...others.slice(0, 3), pinned])).toEqual({
+      shown: [{ ...main, title: "Pip", pinned: false }, pinned, ...others.slice(0, 3)],
+      more: false,
+    });
+    expect(profileTasks(bot, [main, ...others, pinned])).toEqual({
+      shown: [{ ...main, title: "Pip", pinned: false }, pinned, ...others.slice(0, 3)],
+      more: true,
+    });
+
+    const actions = { seen: {}, now: 0, onOpen: vi.fn(), onNew: vi.fn(), onAll: vi.fn() };
+    const draw = async (tasks: Task[] | undefined, writes = true) => {
+      const state = {
+        ...client.state,
+        tasksByBot: tasks ? { [botId]: tasks } : {},
+      };
+      const element = createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot,
+          state,
+          stamp,
+          reader: createProfileReader(),
+          visible: true,
+          left: 0,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+          tasks: writes ? actions : { ...actions, onNew: undefined },
+        }),
+      );
+      await act(async () => {
+        if (view) view.update(element);
+        else view = create(element);
+      });
+    };
+    const ids = () =>
+      view!.root
+        .findAll((node) => typeof node.type === "string" && typeof node.props.testID === "string")
+        .map((node) => node.props.testID as string);
+    const press = (id: string) =>
+      act(async () =>
+        view!.root
+          .find(
+            (node) =>
+              node.type === ("Pressable" as ReactTestInstance["type"]) && node.props.testID === id,
+          )
+          .props.onPress({ nativeEvent: {} }),
+      );
+    const texts = () =>
+      view!.root
+        .findAll((node) => node.type === ("Text" as ReactTestInstance["type"]))
+        .map((node) => node.children.map(String).join(""));
+
+    await draw(undefined);
+    expect(texts()).toContain("Loading tasks");
+
+    await draw([main, ...others, pinned]);
+    const shown = ids().filter((id) => id.startsWith("profile-task-"));
+    expect(shown).toEqual(
+      ["main", "pinned", "one", "two", "three"].map((name) => `profile-task-pip:${name}`),
+    );
+    // Tasks come before the job, Routines and Files, and the profile keeps every one of them.
+    const order = ids();
+    expect(order.indexOf("profile-task-pip:main")).toBeLessThan(order.indexOf("profile-routines"));
+    expect(order.indexOf("profile-new-task")).toBeLessThan(order.indexOf("profile-routines"));
+    expect(order).toContain("profile-files");
+    expect(texts()).toEqual(expect.arrayContaining(["Tasks", "New task", "Show all", "Pip"]));
+    await press("profile-task-pip:two");
+    expect(actions.onOpen).toHaveBeenLastCalledWith("pip:two");
+    await press("profile-task-pip:main");
+    expect(actions.onOpen).toHaveBeenLastCalledWith("pip:main");
+    await press("profile-new-task");
+    expect(actions.onNew).toHaveBeenCalledTimes(1);
+    await press("profile-all-tasks");
+    expect(actions.onAll).toHaveBeenCalledTimes(1);
+
+    // Everything shown: no Show all. A connection that doesn't write: no New task.
+    await draw([main, others[0]!], false);
+    expect(ids().filter((id) => id.startsWith("profile-task-"))).toHaveLength(2);
+    expect(ids()).not.toContain("profile-all-tasks");
+    expect(ids()).not.toContain("profile-new-task");
+  } finally {
+    if (view) await act(async () => view!.unmount());
     client.stop();
   }
 });
