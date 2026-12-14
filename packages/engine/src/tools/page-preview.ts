@@ -101,22 +101,10 @@ async function capture(
           ? { SystemRoot: process.env.SystemRoot, TEMP: folder, TMP: folder }
           : {}),
       },
-      stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
       windowsHide: true,
     },
   );
-  const t0 = performance.now();
-  const marks: string[] = [];
-  const mark = (s: string) => marks.push(`${Math.round(performance.now() - t0)}ms ${s}`);
-  let err = "";
-  (child.stdio[2] as NodeJS.ReadableStream).setEncoding("utf8");
-  (child.stdio[2] as NodeJS.ReadableStream).on("data", (c: string) => {
-    err += c
-      .split("\n")
-      .map((l) => (l ? `${Math.round(performance.now() - t0)}ms| ${l}` : l))
-      .join("\n");
-  });
-  child.on("exit", (code, sig) => mark(`exit ${code} ${sig}`));
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const write = child.stdio[3]!;
   const read = child.stdio[4]!;
@@ -136,10 +124,7 @@ async function capture(
     if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
     pending?.reject(Error("Preview ended."));
   };
-  const timer = setTimeout(() => {
-    mark("TIMER");
-    stop();
-  }, 14000);
+  const timer = setTimeout(stop, 14000);
   signal.addEventListener("abort", stop, { once: true });
   child.on("error", stop);
   child.on("exit", stop);
@@ -154,9 +139,7 @@ async function capture(
     while ((at = buffer.indexOf("\0")) !== -1) {
       try {
         const message = JSON.parse(buffer.slice(0, at));
-        if (message.method) mark("event " + message.method);
         if (message.id === seq && pending) {
-          mark("reply " + seq + (message.error ? " " + JSON.stringify(message.error) : ""));
           if (message.error || !message.result) pending.reject(Error("Preview failed."));
           else pending.resolve(message.result);
         }
@@ -169,7 +152,6 @@ async function capture(
   let sessionId: string | undefined;
   function call(method: string, params: object) {
     if (stopped || signal.aborted) throw Error();
-    mark("call " + (seq + 1) + " " + method);
     pending = Promise.withResolvers<Reply>();
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
@@ -211,19 +193,7 @@ async function capture(
     if (data.length > 4 * 1024 * 1024)
       return { text: text + "\nImage too large. Preview at a narrower width." };
     return { text, png: data };
-  } catch (e) {
-    mark("threw " + String(e));
-    throw e;
   } finally {
-    process.stderr.write(
-      "[preview-debug] " +
-        path +
-        "\n" +
-        marks.join("\n") +
-        "\n[chrome stderr]\n" +
-        err.slice(-6000) +
-        "\n[end]\n",
-    );
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
     stop();
