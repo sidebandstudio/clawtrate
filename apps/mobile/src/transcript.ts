@@ -63,6 +63,7 @@ import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import {
   nextRunRow,
   replyCutOff,
+  sendingLineFor,
   statusLineFor,
   type AvatarState,
 } from "../../../packages/ui/src/live.ts";
@@ -122,16 +123,8 @@ export type ChatRow =
    * or a line when it started none (F-125). A routine's (`routine`) is the same row, as "Routine".
    */
   | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
-  | {
-      kind: "event";
-      id: string;
-      text: string;
-      /**
-       * The text a turn the gateway started itself came with (`TranscriptItem.gatewayEvent`,
-       * OpenClaw 2026.11.10 and later), apart from the gateway's line. Absent otherwise.
-       */
-      eventText?: string;
-    }
+  /** A system line, such as the engine's own "Stopped because the engine restarted". */
+  | { kind: "event"; id: string; text: string }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
@@ -149,11 +142,13 @@ export type ChatRow =
  * connected and the task is caught up, lost while it reconnects or catches up, off when the person
  * closed it. `warn` while it waits for you, in the warning colour. `shimmer` while the bot thinks
  * or works, as the desktop's phrase. `callId` names the running call.
- * `name` is the bot's, as the line says it to VoiceOver.
+ * `name` is the bot's, as the line says it to VoiceOver; `label`, when set, is all it says (a
+ * message on its way, `sendingLineFor`).
  */
 export type RunningLine = {
   text: string;
   name: string;
+  label?: string;
   tone: "live" | "lost" | "off";
   warn?: true;
   state: AvatarState;
@@ -303,6 +298,19 @@ export function runningWords(
       callId: view.callId,
     };
   }
+  // Your message on its way where nothing runs: the run's line takes this place once it shows.
+  const sending = transcript ? sendingLineFor(transcript, link.connected) : null;
+  if (sending)
+    return {
+      text: sending.phrase,
+      name: botName,
+      ...(sending.name === undefined ? {} : { label: sending.name }),
+      tone,
+      state: sending.state,
+      badge: sending.badge,
+      shimmer: tone === "live",
+      callId: null,
+    };
   if (task.status !== "running") return null;
   // A task update can follow the end of its run. Use the run's reported start before
   // falling back to when the task row changed.
@@ -337,7 +345,8 @@ export function chatFaceState(
   transcript: Transcript | undefined,
   line: RunningLine | null,
 ): AvatarState {
-  if (line) return line.state;
+  // A message on its way says nothing of the bot (`label`): its face waits for the run.
+  if (line && line.label === undefined) return line.state;
   if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
   switch (task.status) {
     case "waiting":
@@ -496,9 +505,8 @@ function rowsOf(
   }
   if (item.role === "system") {
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
-    const text = (item.gatewayEvent ? (texts[0] ?? "") : texts.join(" ")).trim();
-    const eventText = item.gatewayEvent ? texts[1] : undefined;
-    if (text) rows.push({ kind: "event", id: item.id, text, ...(eventText ? { eventText } : {}) });
+    const text = texts.join(" ").trim();
+    if (text) rows.push({ kind: "event", id: item.id, text });
     rows.push(...noteRow(item));
     return rows;
   }

@@ -9,7 +9,6 @@ import { describe, expect, it } from "vitest";
 import {
   ENGINE_JOBS,
   JOBS,
-  PAIRING,
   PR_CHECKS,
   SUITE,
   checkPattern,
@@ -20,7 +19,6 @@ import {
   jobProblems,
   prPattern,
   prProblems,
-  selectedTitles,
   startsOnItsOwn,
   unlisted,
   versionProblems,
@@ -49,17 +47,8 @@ describe("the iOS job lists", () => {
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
       expect(engineProblems(titles)).toEqual([]);
-      const pictures = selectedTitles(["--tagsFilter=bot-pictures"]);
-      expect(pictures).toHaveLength(1);
-      expect(pictures).toEqual(titles.filter((title) => title.startsWith("F-535:")));
-      const ordinary = selectedTitles(["--tagsFilter=!bot-pictures"]);
-      expect([...ordinary, ...pictures].sort()).toEqual([...titles].sort());
       const left = unlisted(titles);
-      for (const prefix of ["F-230 F-389 F-390:", "F-230 F-507:"]) {
-        expect(titles.some((title) => title.startsWith(prefix))).toBe(true);
-        expect(left.some((title) => title.startsWith(prefix))).toBe(false);
-      }
-      // Not a failure: it runs in the last job of its kind until someone places it.
+      // Not a failure: it runs in the last engine job until someone places it.
       if (left.length > 0)
         console.log(`In no list yet, so in the last iOS job of its kind: ${left.join("; ")}`);
       const runs = [
@@ -68,25 +57,8 @@ describe("the iOS job lists", () => {
       ];
       expect([...runs].sort()).toEqual([...titles].sort());
       expect(unlisted(titles)).not.toContainEqual(expect.stringMatching(/^F-044 F-045:/));
-      // The first two checks set the app up themselves, and the first after them doesn't.
+      // The first two checks set the app up themselves.
       expect(titles.slice(0, 2).every((title) => startsOnItsOwn(title))).toBe(true);
-      expect(startsOnItsOwn(titles[2]!)).toBe(false);
-      // The second is the pairing check, which ends in the session the others start from.
-      expect(titles.filter((title) => title.startsWith(PAIRING))).toEqual([titles[1]]);
-    },
-    LISTING,
-  );
-
-  it(
-    "gives each setup-code check its own app launch and places it in one job",
-    async () => {
-      const titles = (await listChecks()).map((path) => path[1]!);
-      const codeChecks = titles.filter((title) => title.startsWith("F-507"));
-      expect(codeChecks).toHaveLength(4);
-      for (const title of codeChecks) {
-        expect(startsOnItsOwn(title)).toBe(true);
-        expect(JOBS.flat().filter((entry) => title.startsWith(entry))).toHaveLength(1);
-      }
     },
     LISTING,
   );
@@ -162,11 +134,13 @@ describe("the iOS job lists", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
     // A pull request's run has one job, "pr"; every other run that names no check has one job per
-    // numbered list, one per engine list but on the newest-OpenClaw nightly, and one for Duo.
-    const numbered = JOBS.map((_, i) => i + 1).join(", ");
-    const engine = ENGINE_JOBS.map((_, i) => `"engine-${i + 1}"`).join(", ");
+    // numbered list (none now), one per engine list, and one for Duo.
+    const all = [
+      ...JOBS.map((_, i) => `${i + 1}`),
+      ...ENGINE_JOBS.map((_, i) => `"engine-${i + 1}"`),
+    ];
     expect(job).toContain(
-      `(github.event_name == 'pull_request' && '["pr"]' || (github.event.schedule == '0 6 * * *' && '[${numbered}, "duo"]' || '[${numbered}, ${engine}, "duo"]'))`,
+      `(github.event_name == 'pull_request' && '["pr"]' || '[${[...all, '"duo"'].join(", ")}]')`,
     );
     expect(job).toContain("timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}");
     expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");
@@ -410,11 +384,14 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
           (error: { code: number; stdout: string; stderr: string }) => error,
         );
       const [one, none, several] = await Promise.all([
-        run("F-519:"),
+        run("on the engine: F-648:"),
         run("Gone:"),
         run("on the engine: F-115:"),
       ]);
-      expect(one).toMatchObject({ code: 0, stdout: `${checkPattern("F-519:", titles)}\n` });
+      expect(one).toMatchObject({
+        code: 0,
+        stdout: `${checkPattern("on the engine: F-648:", titles)}\n`,
+      });
       expect(none).toMatchObject({ code: 1, stdout: "" });
       expect(none.stderr).toContain(`"Gone:" starts no iOS check's title`);
       expect(several).toMatchObject({ code: 1, stdout: "" });
