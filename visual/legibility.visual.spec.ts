@@ -21,32 +21,40 @@ type Finding = { text: string; size: number; ratio: number; color: string; backg
 /** Runs in the page: every visible text node's size and contrast. */
 function audit(): Finding[] {
   type Rgba = [number, number, number, number];
-  const probe = document.createElement("canvas").getContext("2d")!;
+  const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  const colorCache = new Map<string, Rgba>();
   const parse = (value: string): Rgba => {
+    const cached = colorCache.get(value);
+    if (cached) return cached;
+    let parsed: Rgba;
     const srgb = /^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.e-]+))?\)$/.exec(value);
     if (srgb) {
-      return [
+      parsed = [
         Number(srgb[1]) * 255,
         Number(srgb[2]) * 255,
         Number(srgb[3]) * 255,
         srgb[4] === undefined ? 1 : Number(srgb[4]),
       ];
+    } else {
+      const rgb = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(value);
+      if (rgb) {
+        parsed = [
+          Number(rgb[1]),
+          Number(rgb[2]),
+          Number(rgb[3]),
+          rgb[4] === undefined ? 1 : Number(rgb[4]),
+        ];
+      } else {
+        // Anything else (oklab and friends): let the canvas resolve it once per unique value.
+        probe.clearRect(0, 0, 1, 1);
+        probe.fillStyle = value;
+        probe.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+        parsed = [r!, g!, b!, a! / 255];
+      }
     }
-    const rgb = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(value);
-    if (rgb) {
-      return [
-        Number(rgb[1]),
-        Number(rgb[2]),
-        Number(rgb[3]),
-        rgb[4] === undefined ? 1 : Number(rgb[4]),
-      ];
-    }
-    // Anything else (oklab and friends): let the canvas resolve it.
-    probe.clearRect(0, 0, 1, 1);
-    probe.fillStyle = value;
-    probe.fillRect(0, 0, 1, 1);
-    const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
-    return [r!, g!, b!, a! / 255];
+    colorCache.set(value, parsed);
+    return parsed;
   };
   const over = (top: Rgba, bottom: Rgba): Rgba => {
     const a = top[3] + bottom[3] * (1 - top[3]);
@@ -61,16 +69,29 @@ function audit(): Finding[] {
     };
     return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b);
   };
-  const background = (element: Element): Rgba => {
-    const layers: Rgba[] = [];
-    for (let node: Element | null = element; node; node = node.parentElement) {
-      const fill = parse(getComputedStyle(node).backgroundColor);
-      if (fill[3] > 0) layers.push(fill);
-      if (fill[3] >= 1) break;
+  const styleCache = new Map<Element, CSSStyleDeclaration>();
+  const styleOf = (element: Element): CSSStyleDeclaration => {
+    let style = styleCache.get(element);
+    if (!style) {
+      style = getComputedStyle(element);
+      styleCache.set(element, style);
     }
-    let result: Rgba = [255, 255, 255, 1];
-    for (const layer of layers.reverse()) result = over(layer, result);
-    return result;
+    return style;
+  };
+  const bgCache = new Map<Element, Rgba>();
+  const background = (element: Element): Rgba => {
+    const cached = bgCache.get(element);
+    if (cached) return cached;
+    const fill = parse(styleOf(element).backgroundColor);
+    const resolved =
+      fill[3] >= 1
+        ? fill
+        : over(
+            fill,
+            element.parentElement ? background(element.parentElement) : [255, 255, 255, 1],
+          );
+    bgCache.set(element, resolved);
+    return resolved;
   };
 
   const findings: Finding[] = [];
@@ -96,7 +117,7 @@ function audit(): Finding[] {
     range.selectNodeContents(node);
     const rect = range.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
-    const style = getComputedStyle(element);
+    const style = styleOf(element);
     if (style.visibility === "hidden") continue;
     measure(text, style, element);
   }
@@ -107,7 +128,7 @@ function audit(): Finding[] {
     if (field.closest("[inert], [hidden]") || field.type === "hidden") continue;
     const rect = field.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
-    if (field.value) measure(`[value] ${field.value}`, getComputedStyle(field), field);
+    if (field.value) measure(`[value] ${field.value}`, styleOf(field), field);
     else if (field.placeholder) {
       measure(
         `[placeholder] ${field.placeholder}`,
@@ -230,8 +251,10 @@ for (const size of SIZES) {
       for (const scene of SCENES) {
         test(`F-471: legibility, ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query, theme);
-          await settle(page);
-          await scene.prepare?.(page);
+          if (scene.prepare) {
+            await settle(page);
+            await scene.prepare(page);
+          }
           await settle(page);
           const findings = await page.evaluate(audit);
           expect(findings.length, "some text was measured").toBeGreaterThan(0);
