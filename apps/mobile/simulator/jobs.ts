@@ -1,5 +1,7 @@
 // The Simulator checks each of CI's iOS jobs runs (#415): the checks its list below names, and
 // for the last job also every check no list names, so a new check runs before anyone places it.
+// The engine's checks have jobs of their own (ENGINE_JOBS), whose last job takes the engine checks
+// no list names in the same way.
 // An entry is the start of a check's title, its parity ids where it has them. Each job builds,
 // boots and seeds on its own, then runs its checks in the file's order. The lists balance the
 // checks by how long each took on GitHub's runner. Checks registered only on one device form
@@ -8,6 +10,7 @@
 // is the short set a pull request runs in one job instead.
 //
 //   node apps/mobile/simulator/jobs.ts <job>            prints that job's Vitest --testNamePattern
+//   node apps/mobile/simulator/jobs.ts engine-<job>     prints that engine job's pattern
 //   node apps/mobile/simulator/jobs.ts pr               prints the pull-request set's pattern
 //   node apps/mobile/simulator/jobs.ts check <start>    prints the pattern for the one check whose
 //                                                       title starts with <start>, or fails
@@ -25,8 +28,68 @@ export const SUITE = "the iOS app";
  * slow one, so the lists even out the medians rather than one run's times.
  */
 export const JOBS: readonly (readonly string[])[] = [
-  // One job, which also runs every check no list names: every check is on the engine.
-  ["on the engine: F-003 F-009:", "on the engine: F-648:"],
+  // None: every check is on the engine, and runs in ENGINE_JOBS.
+];
+
+/**
+ * The engine checks' jobs, apart from the gateway's: they start no development gateway, and a
+ * gateway check's failure, which ends its job (--bail=1), can't keep them from running. Minutes
+ * are each check's median over its runs on GitHub's runner, December 8 to 11, 2026, most of them
+ * started by hand for that check alone. A job holds about 95, which leaves the set-up and a slow
+ * runner inside 180 minutes; the last holds less, as it also runs every engine check no list names.
+ */
+export const ENGINE_JOBS: readonly (readonly string[])[] = [
+  [
+    "on the engine: F-002:", // 38, joins by a setup code
+    "on the engine: skill lines and marks:", // 17
+    "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // 15
+    "on the engine: F-668:", // 13
+    "on the engine: F-015 F-017 F-019:", // 5
+  ],
+  [
+    "on the engine: the bot profile:", // 36
+    "on the engine: F-646 MENU:", // 18
+    "on the engine: F-115: on iPhone, a file a bot attaches", // 15
+    "on the engine: a bot's file and picture:", // 13
+    "on the engine: hidden controls:", // 11
+  ],
+  [
+    "on the engine: F-063 F-065:", // 27
+    "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663:", // 24
+    "on the engine: F-662:", // 17
+    "on the engine: F-115: on iPhone, tapping a PDF", // 14
+    "on the engine: made and rename lines:", // 11
+    "on the engine: F-322 F-450:", // 3
+  ],
+  [
+    "on the engine: not available yet:", // 26
+    "on the engine: a bot's picture:", // 21
+    "on the engine: F-017:", // 16
+    "on the engine: F-665:", // 13
+    "on the engine: F-557:", // 12
+    "on the engine: F-618:", // 3
+  ],
+  [
+    "on the engine: F-003 F-009:", // 24, connecting, can't reach and Machines
+    "on the engine: on iPhone, long names:", // 23
+    "on the engine: F-043: on iPhone", // 15
+    "on the engine: sends a file:", // 14
+    "on the engine: F-064:", // 12
+    "on the engine: F-427:", // 3
+  ],
+  [
+    "on the engine: F-673:", // 10
+    "on the engine: on iPhone at the largest text size", // 9
+    "on the engine: New bot's set-up ask:", // 8
+    "on the engine: on iPhone, a bot's Tasks list", // 7
+    "on the engine: on iPhone, Home lists", // 7
+    "on the engine: F-646:", // 6
+    "on the engine: on iPhone, the app switcher shows Home", // 6
+    "on the engine: F-090 F-102:", // 6
+    "on the engine: F-687:", // not timed on iPhone
+    "on the engine: F-666:", // open on iPhone: not timed
+    "on the engine: F-667:", // open on iPhone: not timed
+  ],
 ];
 
 export const DUO_CHECKS = [
@@ -154,6 +217,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-235:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Search opens", // runs on an engine, with no gateway
   "on the engine: F-351:", // runs on an engine, with no gateway
+  "on the engine: the live row with its turn:", // runs on an engine, with no gateway
   "on the engine: a routine's message:", // runs on an engine, with no gateway
   "on the engine: F-125 F-440:", // runs on an engine, with no gateway
   "on the engine: F-119 F-121 F-122 F-124 F-440:", // runs on an engine, with no gateway
@@ -205,6 +269,10 @@ export function jobProblems(
       problems.push(`${where} names "${entry}", which starts ${found.length} checks`);
     return found;
   };
+  if (jobs.length === 0)
+    for (const title of titles)
+      if (!title.startsWith(ON_THE_ENGINE))
+        problems.push(`"${title.slice(0, 60)}…" is not on the engine, and no numbered job runs it`);
   const jobOf = new Map<string, number>();
   jobs.forEach((entries, i) => {
     if (entries.length === 0) problems.push(`job ${i + 1} names no checks`);
@@ -256,9 +324,54 @@ export function prProblems(
   return problems;
 }
 
-/** The checks no list names: they run with the last job. */
-export function unlisted(titles: readonly string[], jobs = JOBS): string[] {
-  return titles.filter((title) => !jobs.flat().some((entry) => names(entry, title)));
+/**
+ * What is wrong with ENGINE_JOBS, given the titles of the checks: an empty list, an entry that
+ * starts no check or several, or one that isn't on the engine, a check in two engine jobs, or a
+ * gateway job's entry that names a check on the engine, which would then run twice.
+ */
+export function engineProblems(
+  titles: readonly string[],
+  engineJobs = ENGINE_JOBS,
+  jobs = JOBS,
+): string[] {
+  const problems: string[] = [];
+  const jobOf = new Map<string, number>();
+  engineJobs.forEach((entries, i) => {
+    const where = `engine job ${i + 1}`;
+    if (entries.length === 0) problems.push(`${where} names no checks`);
+    for (const entry of entries) {
+      const found = titles.filter((title) => names(entry, title));
+      if (found.length === 0) problems.push(`${where} names "${entry}", which starts no check`);
+      if (found.length > 1)
+        problems.push(`${where} names "${entry}", which starts ${found.length} checks`);
+      for (const title of found) {
+        if (!title.startsWith(ON_THE_ENGINE))
+          problems.push(`${where} names "${entry}", which is not a check on the engine`);
+        const first = jobOf.get(title);
+        if (first !== undefined)
+          problems.push(`"${title.slice(0, 60)}…" is in both engine job ${first} and ${where}`);
+        else jobOf.set(title, i + 1);
+      }
+    }
+  });
+  jobs.forEach((entries, i) => {
+    for (const entry of entries)
+      if (titles.some((title) => names(entry, title) && title.startsWith(ON_THE_ENGINE)))
+        problems.push(
+          `job ${i + 1} names "${entry}", a check on the engine: list it in ENGINE_JOBS`,
+        );
+  });
+  return problems;
+}
+
+/** The checks no list names: each runs with the last job of its kind, the gateway's or the engine's. */
+export function unlisted(
+  titles: readonly string[],
+  jobs = JOBS,
+  engineJobs = ENGINE_JOBS,
+): string[] {
+  const entries = [...jobs.flat(), ...engineJobs.flat()];
+  return titles.filter((title) => !entries.some((entry) => names(entry, title)));
 }
 
 /** The parity ids a check's title starts with: `F-015 F-017:` gives F-015 and F-017. */
@@ -304,18 +417,30 @@ export function versionProblems(
   return problems;
 }
 
+/** A pattern group for a list's entries. An empty list selects nothing: an empty group would
+ * select every check. */
+const any = (entries: readonly string[]) =>
+  entries.length === 0 ? "(?!)" : `(?:${entries.map(escape).join("|")})`;
+
 /** Vitest's --testNamePattern for job `job` (from 1): its own checks, or for the last job every
- * check no other job names, which takes in the checks no list names. */
+ * check no other job names and not on the engine, which takes in the checks no list names. */
 export function jobPattern(job: number, jobs = JOBS): string {
   if (!Number.isInteger(job) || job < 1 || job > jobs.length)
     throw new Error(`there are ${jobs.length} iOS jobs; ${job} is not one of them`);
-  // An empty list selects nothing: an empty group would select every check.
-  const any = (entries: readonly string[]) =>
-    entries.length === 0 ? "(?!)" : `(?:${entries.map(escape).join("|")})`;
   const start = `^${escape(SUITE)} > `;
   if (job < jobs.length) return `${start}${any(jobs[job - 1]!)}`;
-  const others = jobs.slice(0, -1).flat();
-  return others.length === 0 ? start : `${start}(?!${any(others)})`;
+  return `${start}(?!${any([...jobs.slice(0, -1).flat(), ON_THE_ENGINE])})`;
+}
+
+/** Vitest's --testNamePattern for engine job `job` (from 1): its own checks, or for the last every
+ * check on the engine no other engine job names. */
+export function enginePattern(job: number, engineJobs = ENGINE_JOBS): string {
+  if (!Number.isInteger(job) || job < 1 || job > engineJobs.length)
+    throw new Error(`there are ${engineJobs.length} engine jobs; ${job} is not one of them`);
+  const start = `^${escape(SUITE)} > `;
+  if (job < engineJobs.length) return `${start}${any(engineJobs[job - 1]!)}`;
+  const others = engineJobs.slice(0, -1).flat();
+  return `${start}(?=${escape(ON_THE_ENGINE)})${others.length === 0 ? "" : `(?!${any(others)})`}`;
 }
 
 /**
@@ -358,6 +483,7 @@ if (import.meta.main) {
   const [first, start] = process.argv.slice(2);
   if (first === "duo") console.log(duoPattern());
   else if (first === "pr") console.log(prPattern());
+  else if (first?.startsWith("engine-")) console.log(enginePattern(Number(first.slice(7))));
   else if (first !== "check") console.log(jobPattern(Number(first)));
   else
     try {

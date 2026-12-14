@@ -3,7 +3,6 @@
     - heading "Settings" [level=2]
     - button "Accounts"
     - button "General"
-    - button "Computer"
     - button "Usage"
     - button "Gateway"
     - button "Updates"

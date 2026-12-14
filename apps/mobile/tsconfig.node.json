@@ -55,6 +55,7 @@
     "test/engine-setup-asks.test.ts",
     "test/engine-held-tasks.test.ts",
     "test/engine-search.test.ts",
+    "test/engine-home-arrangement.test.ts",
     "test/engine-held-bots.test.ts",
     "test/bot-copy.test.ts",
     "test/engine-question-chat.test.ts",

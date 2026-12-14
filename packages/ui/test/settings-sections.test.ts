@@ -1,4 +1,4 @@
-// Settings' frame (bots.md section 7): six sections in their order, the pages one level down
+// Settings' frame (bots.md section 7): five sections in their order, the pages one level down
 // with the section whose row opens them, what search finds, and how the pane moves between them.
 import { initialState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -7,11 +7,10 @@ import { gatewayRowName } from "../src/format.ts";
 import { gatewayWords, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
-  it("are six, Accounts first, named as the iPhone app names Gateway and Usage", () => {
+  it("are five, Accounts first, named as the iPhone app names Gateway and Usage", () => {
     expect(SETTINGS_SECTIONS.map(([id, name]) => [id, name])).toEqual([
       ["accounts", "Accounts"],
       ["general", "General"],
-      ["computer", "Computer"],
       ["usage", "Usage"],
       ["gateway", "Gateway"],
       ["updates", "Updates"],
@@ -33,7 +32,6 @@ describe("Settings' sections", () => {
     expect(found("model")).toContain("accounts");
     expect(found("openclaw")).toContain("updates");
     expect(found("thinking")).toEqual(["general"]);
-    expect(found("machines")).toEqual(["computer"]);
     expect(found("quiet")).toEqual(["general"]);
     expect(found("device access")).toEqual(["gateway"]);
   });

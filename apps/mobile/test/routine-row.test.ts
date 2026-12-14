@@ -131,14 +131,20 @@ describe("a routine's message on the engine, on iPhone (#2474)", () => {
     });
   });
 
-  it("is the Routine row with no state while it started no turn", () => {
+  it("says its instruction and a state not known yet while it started no turn, as the desktop's row", () => {
     const transcript = folded([sent("m1", "u1", 1, INSTRUCTION, "daily")]);
     // Queued with nothing running: the fold keeps it in history, never in the outbox.
     expect(transcript.outbox).toEqual([]);
     const item = transcript.items.find((each) => each.id === "m1")!;
     expect(item.sender).toBe("check-in");
     const view = routineView(item, undefined, ENV);
-    expect(view).toMatchObject({ verb: "Routine", who: null, state: null, spoken: "Routine" });
+    expect(view).toMatchObject({
+      verb: "Routine",
+      who: null,
+      first: INSTRUCTION,
+      state: { mark: "queued", word: "Unknown" },
+      spoken: `Routine: ${INSTRUCTION} Unknown.`,
+    });
   });
 
   it("waits outside the person's outbox while another turn runs, and draws no outgoing row of theirs", () => {

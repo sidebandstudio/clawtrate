@@ -125,7 +125,7 @@ vi.mock("../scripts/build.ts", () => ({
 vi.mock("../scripts/xcode.ts", () => ({ findDeveloperDir: () => "/check-signal/Xcode" }));
 vi.mock("../simulator/engine-fixture.ts", () => ({ serveEngine: io.serveEngine }));
 
-import { JOBS, jobPattern } from "../simulator/jobs.ts";
+import { JOBS, enginePattern } from "../simulator/jobs.ts";
 import { main } from "../scripts/check.ts";
 
 describe("the Simulator check stopped early", () => {
@@ -201,7 +201,6 @@ describe("the Simulator check stopped early", () => {
   it.each([
     ["the focused picture check", "F-535:", true],
     ["another focused check", "F-059:", false],
-    ["the one numbered shard", jobPattern(1), false],
   ] as const)(
     "starts the gateway with the tools selected for %s",
     async (_case, pattern, withPictures) => {
@@ -210,20 +209,17 @@ describe("the Simulator check stopped early", () => {
     },
   );
 
-  it("runs the one numbered job on the engine: its titles, the engine started and closed, and no gateway started", async () => {
+  it("runs an engine job's checks with the engine started and closed, and no gateway started", async () => {
     const legacy = io.titles.splice(0);
     io.titles.push(
       "the iOS app > on the engine: F-003 F-009: connecting, can't reach and Machines",
       "the iOS app > on the engine: F-648: Regenerate name",
     );
     try {
-      expect(JOBS).toHaveLength(1);
-      expect(JOBS[0]!.every((entry) => entry.startsWith("on the engine:"))).toBe(true);
-      for (const entry of JOBS[0]!)
-        expect(
-          io.titles.filter((title) => title.startsWith(`the iOS app > ${entry}`)),
-        ).toHaveLength(1);
-      expect(await main([`--testNamePattern=${jobPattern(1)}`])).toBe(130);
+      // Every check is on the engine: no numbered job is left for a gateway's.
+      expect(JOBS).toEqual([]);
+      // One engine job taking every check on the engine.
+      expect(await main([`--testNamePattern=${enginePattern(1, [[]])}`])).toBe(130);
       expect(io.serveEngine).toHaveBeenCalledOnce();
       expect(io.engineClose).toHaveBeenCalled();
       expect(calls()).not.toContainEqual(gatewayCommand("start"));

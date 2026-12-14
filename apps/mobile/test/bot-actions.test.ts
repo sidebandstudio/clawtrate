@@ -79,9 +79,35 @@ describe("where the arrangement lives, as the desktop's rail decides it", () => 
     );
     expect(arrangementPlace(ok({ pins: [] }), true, null).editable).toBe(false);
   });
+
+  it("#2379 item 58: on the engine, this phone's own once the engine has named itself, whatever the sidebar says; a gateway still waits for its read", () => {
+    const unknown: SidebarState = { status: "unknown", prefs: null };
+    expect(arrangementPlace(unknown, true, "engine-1", true)).toEqual({
+      synced: false,
+      editable: true,
+    });
+    // Even with an arrangement in the state, the engine's is never shared.
+    expect(arrangementPlace(ok({ pins: ["otto"] }), true, "engine-1", true).synced).toBe(false);
+    expect(arrangementPlace(unknown, true, null, true).editable).toBe(false);
+    expect(arrangementPlace(unknown, true, "gw").editable).toBe(false);
+  });
 });
 
 describe("a held bot's choices and the sheet", () => {
+  it("#2379 item 58: on the engine a bot is never pinned: no Pin or Unpin, in the sheet or the swipe; Hide, Move and the section stay", () => {
+    const shown = { pinned: false, hidden: false };
+    const engine = { writes: true, editable: true, pins: false };
+    expect(botActions({ ...engine, ...shown, moves: ["move-down"] })).toEqual([
+      "new",
+      "profile",
+      "section",
+      "move-down",
+      "hide",
+    ]);
+    expect(botActions({ ...engine, pinned: true, hidden: false })).not.toContain("unpin");
+    expect(swipeActions(botActions({ ...engine, ...shown }))).toEqual(["hide"]);
+  });
+
   it("F-014 F-027: New task where the connection writes, Pin or Unpin, then Hide from sidebar, in the desktop's order and words; a hidden bot has Unhide and no Pin", () => {
     const shown = { pinned: false, hidden: false };
     expect(botActions({ writes: true, editable: true, ...shown })).toEqual([

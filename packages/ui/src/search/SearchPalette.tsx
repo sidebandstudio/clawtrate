@@ -175,8 +175,6 @@ function middleCut(name: string, max = 48): string {
   return `${name.slice(0, max - tail.length - 1)}…${tail}`;
 }
 
-/** Hidden on the engine: the Computer section (its machines and device approval). */
-const ENGINE_HIDDEN: ReadonlySet<SettingsSection> = new Set(["computer"]);
 /**
  * Found by name alone on the engine, with no line: each line names something hidden there (the
  * default model, other chats, bot voice, the skill library, usage counts and budgets, OpenClaw's
@@ -197,15 +195,10 @@ export function settingEntries(
   engine: boolean,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   if (!engine) return SETTINGS_SECTIONS;
-  return SETTINGS_SECTIONS.filter(([section]) => !ENGINE_HIDDEN.has(section)).map(
-    ([section, name, line]) =>
-      section === "gateway"
-        ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
-        : [
-            section,
-            sectionNameOn(true, section, name),
-            ENGINE_NAME_ONLY.has(section) ? null : line,
-          ],
+  return SETTINGS_SECTIONS.map(([section, name, line]) =>
+    section === "gateway"
+      ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
+      : [section, sectionNameOn(true, section, name), ENGINE_NAME_ONLY.has(section) ? null : line],
   );
 }
 

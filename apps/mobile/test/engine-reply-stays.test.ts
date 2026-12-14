@@ -227,4 +227,46 @@ describe("what is around a reply keeps its place as the turn ends on the engine"
     }
     expect(kinds(ended(updates, "completed").at(-1)!)).toEqual(["stamp", "user", "user", "bot"]);
   });
+
+  it("a steer sent after the reply's words began: the steer stays after the reply, which is drawn once in one place (#2485)", async () => {
+    // The turn says its reply, then waits at its pause until the steer is in.
+    let resume = () => {};
+    const held = new Promise<void>((resolve) => (resume = resolve));
+    const updates = await sent(
+      [
+        { type: "say", pieces: PARTIAL },
+        { type: "pause", ms: 1 },
+      ],
+      async ({ me, session, key }) => {
+        await until(me.client, (state) =>
+          state.transcripts[key]?.runs[0]?.text.startsWith(PARTIAL.join("")),
+        );
+        await session.apply({
+          type: "sendMessage",
+          key,
+          text: STEER,
+          mode: "auto",
+          attachmentIds: [],
+        });
+        await until(me.client, (state) =>
+          state.transcripts[key]?.items.some(
+            (item) => item.role === "user" && said(item) === STEER,
+          ),
+        );
+        resume();
+      },
+      { clock: { sleep: () => held } as never, capabilities: { canSteer: true } },
+    );
+    expect(updates.at(-1)!.transcript.runs).toHaveLength(1);
+    const seen = replyAt(updates, PARTIAL);
+    expect(seen.every((each) => each.copies === 1)).toBe(true);
+    expect(new Set(seen.map((each) => each.at)).size).toBe(1);
+    const reply = seen[0]!.at;
+    const from = updates.findIndex((update) => update.rows.some(isSteer));
+    expect(from).toBeGreaterThanOrEqual(0);
+    for (const update of updates.slice(from)) {
+      expect(update.rows.filter(isSteer)).toHaveLength(1);
+      expect(update.rows.findIndex(isSteer)).toBeGreaterThan(reply);
+    }
+  });
 });
