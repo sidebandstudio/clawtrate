@@ -76,6 +76,7 @@ export const OTHER_WORDS = {
   tryAgain: "Try again",
   /** This computer's own engine, away past the host's limit, and its one fix. */
   engineStopped: "Clawtrate's engine stopped responding",
+  engineStoppedShort: "Engine stopped responding",
   restartEngine: "Restart engine",
   notResponding: "Not responding",
   /** Where the line to run once can't sit in a box of its own: in the line. */

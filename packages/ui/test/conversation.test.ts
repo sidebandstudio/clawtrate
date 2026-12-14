@@ -131,6 +131,7 @@ describe("the status strip (visual-language.md, section 11)", () => {
       expect(stripFor(mac, "dropped", null, "unreached")).toEqual({
         tone: "danger",
         text: "Clawtrate's engine stopped responding",
+        short: "Engine stopped responding",
         more: null,
         action: "restart",
         countdown: false,

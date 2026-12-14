@@ -148,6 +148,7 @@ export function stripFor(
         return {
           tone: "danger",
           text: OTHER_WORDS.engineStopped,
+          short: OTHER_WORDS.engineStoppedShort,
           more: null,
           action: "restart",
           countdown: false,

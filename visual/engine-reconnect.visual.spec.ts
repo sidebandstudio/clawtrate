@@ -203,7 +203,12 @@ test.describe("This Mac's own engine away", () => {
         await page.clock.runFor(GIVE_UP_MS - 1_000);
         await waiting(page, "Still connecting to this Mac…");
         await page.clock.runFor(1_000);
-        await expect(strip(page)).toHaveText("Clawtrate's engine stopped respondingRestart engine");
+        await expect(strip(page)).toContainText(
+          size.phone ? "Engine stopped responding" : "Clawtrate's engine stopped responding",
+        );
+        // The bot of the wait fades where it stood, and the dot is back.
+        await page.clock.runFor(300);
+        await expect(strip(page).locator(".status-dot")).toBeVisible();
         await expect(strip(page)).not.toHaveAttribute("data-scene");
         await expect(strip(page).getByRole("button")).toHaveText(["Restart engine"]);
         if (!size.phone)
