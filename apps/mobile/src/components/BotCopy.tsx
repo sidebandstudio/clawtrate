@@ -273,7 +273,7 @@ export function DuplicateSheet({
   /** `open`: the copy, once it is made. */
   onClose: (open: string | null) => void;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, client } = useRuntime();
   const [stamp] = useState(() => openedOn(state.connection));
   const [name, setName] = useState(() => defaultCopyName(bot.name));
   // Why the copy wasn't made, under the name; a refusal of the name holds Duplicate until it changes.
@@ -300,7 +300,8 @@ export function DuplicateSheet({
     setPhase("form");
     const why = "message" in outcome ? outcome.message : "";
     // A name another bot has is said as the engine says it; anything else names what failed.
-    const taken = nameTaken(state.bots, "", name);
+    // Read the list now: another device may have taken the name since Duplicate was pressed.
+    const taken = nameTaken(client.store.get().bots, "", name);
     setError({ text: taken ? why : `Couldn't duplicate ${bot.name}. ${why}`, name: taken });
   };
   const refusedName = error?.name === true;

@@ -12,7 +12,7 @@ import { createArrangements } from "../src/arrangements.ts";
 import { DuplicateSheet, ImportSheet } from "../src/components/BotCopy.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { Pickers } from "../src/host/pickers.ts";
-import type { ShareFile } from "../src/host/share.ts";
+import type { ShareFile, Viewer } from "../src/host/share.ts";
 import { homeWork } from "../src/lists.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { themeFor } from "../src/theme/index.ts";
@@ -120,8 +120,11 @@ const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ 
 const type = (node: ReactTestInstance, text: string) =>
   act(async () => node.props.onChangeText(text));
 
-/** Otto and Pip on an engine, Home drawn over it; `extra` goes into the runtime. */
-async function home(extra: object = {}) {
+/**
+ * Otto and Pip on an engine, Home drawn over it; `extra` goes into the runtime, and `shown.active`
+ * is read at each draw.
+ */
+async function home(extra: object = {}, shown = { active: true }) {
   const chat = await engineChat([]);
   const pip = await bot(chat.me, "Pip", "Plans the week.");
   await settle(() => chat.me.client.state.bots.some((each) => each.id === pip));
@@ -147,6 +150,7 @@ async function home(extra: object = {}) {
         },
         now: Date.now(),
         kept: null,
+        active: shown.active,
         onOpenBot: (botId: string) => void opened.push(botId),
         onNewBot: () => {},
         onProfile: () => {},
@@ -158,6 +162,9 @@ async function home(extra: object = {}) {
   );
   return { chat, renderer, opened };
 }
+/** Home drawn again, as a change to core's state would. */
+const redraw = (chat: EngineChat) =>
+  act(async () => chat.me.client.store.set({ ...chat.me.client.store.get() }));
 
 /** Hold Otto's row and choose `word` on the sheet it opens. */
 async function choose(renderer: ReactTestRenderer, word: string) {
@@ -228,6 +235,46 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
       name: "Otto",
       writtenBy: "Clawtrate 9.9.9",
       instructions: {},
+    });
+  });
+
+  it("F-049: on iPhone, a Share… still writing its file when Settings covers Home presents no sheet over Settings", async () => {
+    const viewers: Viewer[] = [];
+    const shareFile = vi.fn<ShareFile>(async (_name, _bytes, viewer) => {
+      viewers.push(viewer);
+      return "shared";
+    });
+    const shown = { active: true };
+    const { chat, renderer } = await home({ shareFile }, shown);
+    await choose(renderer, "Share…");
+    await settle(() => viewers.length === 1);
+    expect(viewers[0]!.gone()).toBe(false);
+    shown.active = false;
+    await redraw(chat);
+    expect(viewers[0]!.gone()).toBe(true);
+    shown.active = true;
+    await redraw(chat);
+    await choose(renderer, "Share…");
+    await settle(() => viewers.length === 2);
+    expect(viewers[1]!.gone()).toBe(false);
+  });
+
+  it("F-048: on iPhone, a name another device took after Duplicate was pressed is refused under the field, and Duplicate waits for a new name", async () => {
+    const chat = await engineChat([]);
+    // The sheet holds the list from before Ivy was made elsewhere.
+    const before = chat.me.client.state;
+    const ivy = await bot(chat.me, "Ivy", "Waters the ferns.");
+    await settle(() => chat.me.client.state.bots.some((each) => each.id === ivy));
+    const renderer = await drawOver(chat, () =>
+      createElement(DuplicateSheet, { state: before, bot: chat.bot(), onClose: () => {} }),
+    );
+    await type(one(renderer, "duplicate-name"), "Ivy");
+    await press(one(renderer, "duplicate-send"));
+    await settle(() => all(renderer, "duplicate-error").length > 0);
+    expect(textOf(one(renderer, "duplicate-error"))).toBe("Another bot is already called Ivy.");
+    expect(one(renderer, "duplicate-name").props.value).toBe("Ivy");
+    expect(one(renderer, "duplicate-send").props.accessibilityState).toMatchObject({
+      disabled: true,
     });
   });
 });

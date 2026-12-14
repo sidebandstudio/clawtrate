@@ -473,7 +473,7 @@ export function Home({
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const actions = useBotActions({ state, kept, onNewTask, onProfile, onOpenBot });
+  const actions = useBotActions({ state, kept, onNewTask, onProfile, onOpenBot, active });
   const vertical = useVerticalBar();
   const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);

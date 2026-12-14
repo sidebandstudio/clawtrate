@@ -106,6 +106,7 @@ export function useBotActions({
   onNewTask,
   onProfile,
   onOpenBot,
+  active = true,
 }: {
   state: ClawtrateState;
   kept: string | null;
@@ -114,6 +115,8 @@ export function useBotActions({
   onProfile: (botId: string) => void;
   /** Open a bot, such as the copy Duplicate made: without it, Duplicate… isn't offered. */
   onOpenBot?: (botId: string) => void;
+  /** Home on screen, not covered by Settings or New bot. */
+  active?: boolean;
 }) {
   const { send, redact, arrangements, client, shareFile } = useRuntime();
   const { scheme } = useTheme();
@@ -168,18 +171,23 @@ export function useBotActions({
     latest.current = { onNewTask, onProfile, onOpenBot, pending: still, kept };
   });
   const mounted = useRef(false);
-  // Home on screen: a Share… whose file is written after Home has gone presents no sheet.
+  // Home on screen: a Share… whose file is written after Home has gone or been covered presents
+  // no sheet.
   const viewer = useRef(createViewer());
+  useEffect(() => {
+    viewer.current.leave();
+    if (!active) return;
+    const shown = createViewer();
+    viewer.current = shown;
+    return () => shown.leave();
+  }, [active]);
   // The owner of Home's sheets: putting them away never closes another screen's.
   const owner = useRef({});
   const dismiss = () => dismissSheet(owner.current);
   useEffect(() => {
     mounted.current = true;
-    const shown = createViewer();
-    viewer.current = shown;
     return () => {
       mounted.current = false;
-      shown.leave();
       dismiss();
     };
   }, []);
