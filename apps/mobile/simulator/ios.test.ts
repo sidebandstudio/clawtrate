@@ -8555,6 +8555,8 @@ describe("the iOS app", () => {
       // The joined phone has the engine's full access: there is no access to ask for, and no
       // gateway to choose an account.
       await steps("engine-new-bot-look", [
+        scrollTo({ id: "new-bot-picture" }, "UP"),
+        tap({ id: "new-bot-picture" }),
         scrollTo({ id: "creature-shellfolk" }, "DOWN"),
         tap({ id: "creature-shellfolk" }),
         scrollTo({ id: "creature-black" }, "DOWN"),

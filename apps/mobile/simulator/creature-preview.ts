@@ -5,6 +5,7 @@ import {
   env,
   layout,
   near,
+  notSee,
   rgb,
   screen,
   scrollTo,
@@ -75,8 +76,8 @@ function checkControls(
   }
 }
 
-// Measure the coloured shell in the large picture above Name, clear of the
-// picker thumbnails and the eyes, which can blink. The turret's tip sits to
+// Measure the coloured shell in the large picture above the picker, clear of
+// its thumbnails and the eyes, which can blink. The turret's tip sits to
 // the right of the spiral's crown. Recolouring it keeps that same silhouette.
 function preview(
   at: Positions,
@@ -84,14 +85,16 @@ function preview(
   name: string,
   color: "blue" | "pink",
 ) {
-  const field = bounds(at, "new-bot-name");
+  const picker = bounds(at, option("clawling").id);
   const close = bounds(at, "new-bot-close");
-  const width = field.x1 + field.x2;
+  // The families' row is centred, Shellfolk in its middle.
+  const middle = bounds(at, option("shellfolk").id);
+  const width = middle.x1 + middle.x2;
   const ink = rgb(AVATAR_COLORS[color]);
   const other = rgb(AVATAR_COLORS[color === "blue" ? "pink" : "blue"]);
   const points: { x: number; y: number }[] = [];
   let wrongColor = 0;
-  for (let y = close.y2 + 1; y < field.y1; y++) {
+  for (let y = close.y2 + 1; y < picker.y1; y++) {
     for (let x = Math.round(width / 2) - 60; x <= width / 2 + 60; x++) {
       const paint = pixel(x, y);
       if (near(paint, ink)) points.push({ x, y });
@@ -167,13 +170,26 @@ export async function checkCreaturePreview() {
   const topOfPicker = [
     { swipe: { start: "90%,32%", end: "90%,78%", duration: 400 } },
     still,
-    see({ id: "new-bot-name" }),
+    see({ id: "new-bot-picture" }),
   ];
   await steps("creature-open", [
     tap({ id: "new-bot-open" }),
     still,
     "hideKeyboard",
+    see({ id: "new-bot-picture", text: "Change picture.*" }),
+    notSee(option("clawling")),
+  ]);
+  // The parts are folded away: the name, the job and Next are in view without scrolling.
+  const closed = await layout();
+  expect(bounds(closed, "new-bot-job").y2).toBeLessThanOrEqual(bounds(closed, "new-bot-foot").y1);
+  await shoot("new-bot-look");
+  await steps("creature-change-picture", [
+    tap({ id: "new-bot-picture" }),
+    still,
     ...["clawling", "shellfolk", "lantern"].map((id) => see(option(id))),
+  ]);
+  await shoot("new-bot-look-open");
+  await steps("creature-parts", [
     see(option("body-dome")),
     scrollTo(option("claws-big"), "DOWN"),
     see(option("eyes-pair")),
