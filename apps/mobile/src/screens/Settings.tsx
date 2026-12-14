@@ -78,6 +78,7 @@ import {
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import type { Push } from "../push.ts";
+import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -443,7 +444,7 @@ function GatewayDetails({
   );
 }
 
-type Page = "gateway" | "gateways" | "messages" | "conversation" | "licenses";
+type Page = "gateway" | "gateways" | "messages" | "conversation" | "licenses" | "providers";
 
 export function Settings({
   appearance,
@@ -453,11 +454,15 @@ export function Settings({
   onClose,
   onForget,
   onAddGateway,
+  onOpenBot,
   layout,
   fullScreen = false,
 }: {
   appearance: BubblePreference;
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | DeviceSwitch["stateKey"]>;
+  state: Pick<
+    ClawtrateState,
+    "connection" | "discovery" | "bots" | "accounts" | DeviceSwitch["stateKey"]
+  >;
   now: number;
   layout?: Panes;
   fullScreen?: boolean;
@@ -466,6 +471,8 @@ export function Settings({
   /** After Use another gateway: the address screen. */
   onForget: () => void;
   onAddGateway: () => void;
+  /** A bot tapped on Providers: Settings closes on it. */
+  onOpenBot: (botId: string) => void;
 }) {
   const { connection } = state;
   const { busy } = useGatewayStatus();
@@ -681,6 +688,16 @@ export function Settings({
             testID="usage-open"
             onPress={() => setUsage({ botId: null, period: "week" })}
           />
+          {engine && !sample && (
+            <>
+              <SettingsDivider />
+              <SettingsRow
+                label={PROVIDERS_TITLE}
+                testID="providers-open"
+                onPress={() => openPage("providers")}
+              />
+            </>
+          )}
         </SettingsGroup>
         <SettingsGroup title="Appearance">
           <SettingsRow
@@ -753,6 +770,7 @@ export function Settings({
       messages: { title: MESSAGES, back: "messages-settings-back" },
       conversation: { title: W.conversation, back: "conversation-settings-back" },
       licenses: { title: LICENSES_TITLE, back: "licenses-back" },
+      providers: { title: PROVIDERS_TITLE, back: "providers-back" },
     }[page];
   const gatewayPage = (heading?: ReactNode) => (
     <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
@@ -940,6 +958,17 @@ export function Settings({
                       ))}
                     </SettingsGroup>
                   </ScrollView>
+                )}
+                {page === "providers" && (
+                  <Providers
+                    state={state}
+                    now={now}
+                    contentStyle={sheetBody}
+                    onOpenBot={(botId) => {
+                      close();
+                      onOpenBot(botId);
+                    }}
+                  />
                 )}
                 {page === "licenses" && (
                   <ScrollView testID="licenses" contentContainerStyle={sheetBody}>

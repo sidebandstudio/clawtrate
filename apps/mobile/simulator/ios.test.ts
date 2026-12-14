@@ -8167,6 +8167,53 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-476 F-477: on iPhone, Settings › Providers lists each subscription with its state and the bots on it, renames an added one, and a bot opens",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Valerian"]));
+      const [valerian] = await engineBots(url, credential, ["Valerian"]);
+      // An added subscription of this check's own, beside the agent's default.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-cold-frame-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [frame],
+      } = await engineSubscription(url, credential, "Cold frame", home);
+      onTestFinished(async () => void (await engineRemoveSubscription(url, credential, frame!)));
+      const added = `provider-codex:${frame}`;
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      launch({ fresh: true, engine: true });
+      await steps("engine-providers", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "providers-open" }),
+        waitFor({ id: "providers" }, 20_000),
+        waitFor({ id: "provider-codex:codex", text: "Codex.*" }, 30_000),
+        scrollTo({ id: `provider-bot-${valerian}`, text: "Valerian" }, "DOWN"),
+        scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
+      ]);
+      await shoot("engine-providers", "dark");
+      await steps("engine-providers-rename", [
+        tap({ id: `provider-rename-codex:${frame}` }),
+        waitFor({ id: "provider-rename-field" }, 20_000),
+        typeInto("provider-rename-field", "Glasshouse"),
+        tap({ id: "provider-rename-done" }),
+        waitFor({ id: added, text: ".*Glasshouse.*" }, 30_000),
+      ]);
+      await shoot("engine-providers-renamed", "dark");
+      await steps("engine-providers-bot", [
+        scrollTo({ id: `provider-bot-${valerian}` }, "UP"),
+        tap({ id: `provider-bot-${valerian}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+      ]);
+      await shoot("engine-providers-bot", "dark");
+    },
+  );
+
+  it(
     "on the engine: F-034 F-035 F-472 F-520 F-627: on iPhone, New bot asks what it is for, makes the bot with the chosen name, creature, job and account, sends its set-up ask once, and the profile changes the job, keeping a draft across a reconnect",
     { tags: ["engine"] },
     async () => {
