@@ -4145,7 +4145,7 @@ describe("the iOS app", () => {
       await shoot("engine-chat-face");
       await steps("engine-chat-more", [
         tap({ id: "chat-more" }),
-        waitFor("Tasks \\(\\d+\\)"),
+        waitFor("Other tasks \\(\\d+\\)"),
         see("Task details"),
         notSee("Cancel"),
         tap("Task details"),
@@ -4215,7 +4215,7 @@ describe("the iOS app", () => {
                 await steps(`${name}-${appearance}-open`, [
                   waitFor(more),
                   tap(more),
-                  waitFor("Tasks \\(\\d+\\)"),
+                  waitFor("Other tasks \\(\\d+\\)"),
                   see("Task details"),
                   notSee("Cancel"),
                 ]);

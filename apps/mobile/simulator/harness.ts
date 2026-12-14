@@ -233,7 +233,7 @@ export const chatAction = (action: Selector | string): Step[] => [
   tap(action),
 ];
 
-export const chatTasks = (): Step[] => chatAction("Tasks \\(\\d+\\)");
+export const chatTasks = (): Step[] => chatAction("Other tasks \\(\\d+\\)");
 
 /** Open the bot's task list through its conversation. */
 export const openBotTasks = (botId: string): Step[] => [
