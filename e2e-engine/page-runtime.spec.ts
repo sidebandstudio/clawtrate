@@ -22,6 +22,7 @@ async function mount(page: Page, input: { jsx: string } | { html: string }) {
           );
         if (event.data.height) child.style.height = event.data.height + "px";
         if (event.data.error) document.body.dataset.error = event.data.error;
+        if (event.data.log) document.body.dataset.log = event.data.log;
       });
       child.srcdoc = frame;
       document.body.append(child);
@@ -162,4 +163,81 @@ test("F-065 a broken script reports a failure and the surrounding page still wor
     "data-error",
     /Cannot load deck|page stopped/i,
   );
+});
+
+test("F-065 a page's ordinary code works: selects, built events, storage, boxes, and one failing handler", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<select id="day"><option value="1">1st</option><option value="15">15th</option></select>
+    <div class="zone" style="width:200px;height:40px">Drop here</div>
+    <button id="break">Break</button><button id="count">Count</button><output></output>
+    <script>
+      const out = document.querySelector("output"), day = document.getElementById("day");
+      day.value = "15";
+      localStorage.setItem("presses", "0");
+      day.addEventListener("change", () => { out.textContent = day.value + " at " + day.selectedIndex; });
+      document.getElementById("break").addEventListener("click", () => { throw new Error("one handler"); });
+      document.getElementById("count").addEventListener("click", (event) => {
+        localStorage.setItem("presses", String(Number(localStorage.getItem("presses")) + 1));
+        const zone = document.querySelector(".zone").getBoundingClientRect();
+        out.textContent = [
+          localStorage.getItem("presses"),
+          event instanceof MouseEvent,
+          new KeyboardEvent("keydown", { key: "a" }).key,
+          zone.width,
+          document.elementFromPoint(zone.left + 5, zone.top + 5).className,
+        ].join(" ");
+      });
+    </script>`,
+  });
+  await expect(app.locator("select")).toHaveValue("15");
+  await app.locator("select").selectOption("1");
+  await expect(app.locator("output")).toHaveText("1 at 0");
+  // In a browser one handler's error leaves the rest of the page working.
+  await app.getByRole("button", { name: "Break" }).click();
+  await app.getByRole("button", { name: "Count" }).click();
+  await expect(app.locator("output")).toHaveText("1 true a 200 zone");
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+
+  const react = await mount(page, {
+    jsx: `export default function App(){
+      const [size, setSize] = React.useState("m");
+      return <main><select aria-label="Size" value={size} onChange={(e) => setSize(e.target.value)}>
+        <option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option>
+      </select><output>{size}</output></main>
+    }`,
+  });
+  await expect(react.locator("select")).toHaveValue("m");
+  await react.locator("select").selectOption("l");
+  await expect(react.locator("output")).toHaveText("l");
+  await expect(react.locator("select")).toHaveValue("l");
+});
+
+test("F-065 a captured pointer keeps its element until it lifts, and an inline handler is reported", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<div id="knob" style="width:60px;height:60px;background:#888"></div>
+    <div id="far" style="width:300px;height:60px">Elsewhere</div><output>moves 0</output>
+    <button onclick="document.querySelector('output').textContent='inline'">Inline</button>
+    <script>
+      const knob = document.getElementById("knob"), out = document.querySelector("output");
+      let moves = 0;
+      knob.addEventListener("pointerdown", (event) => knob.setPointerCapture(event.pointerId));
+      knob.addEventListener("pointermove", () => { out.textContent = "moves " + ++moves; });
+    </script>`,
+  });
+  const knob = (await app.locator("#knob").boundingBox())!;
+  const far = (await app.locator("#far").boundingBox())!;
+  await page.mouse.move(knob.x + 20, knob.y + 20);
+  await page.mouse.down();
+  // Three moves that all end outside the knob still reach it.
+  await page.mouse.move(far.x + 200, far.y + 30, { steps: 3 });
+  await expect(app.locator("output")).toHaveText("moves 4");
+  await page.mouse.up();
+  await page.mouse.move(far.x + 100, far.y + 30, { steps: 3 });
+  await app.getByRole("button", { name: "Inline" }).click();
+  await expect(app.locator("output")).toHaveText("moves 4");
+  await expect(page.locator("body")).toHaveAttribute("data-log", /inline handler/);
 });

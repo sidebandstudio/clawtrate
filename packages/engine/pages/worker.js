@@ -41,6 +41,62 @@ Object.defineProperty(input, "checked", {
     invalidate();
   },
 });
+// linkedom keeps no selection for a select. An option's selected attribute is the one record
+// of it here, so a script, React and the person's own choice agree.
+const optionsOf = (select) => Array.from(select.querySelectorAll("option"));
+const choose = (select, at) =>
+  optionsOf(select).forEach((option, i) => option.toggleAttribute("selected", i === at));
+Object.defineProperties(Object.getPrototypeOf(document.createElement("option")), {
+  value: {
+    configurable: true,
+    get() {
+      return this.getAttribute("value") ?? this.textContent;
+    },
+    set(value) {
+      this.setAttribute("value", String(value));
+    },
+  },
+  selected: {
+    configurable: true,
+    get() {
+      return this.hasAttribute("selected");
+    },
+    set(value) {
+      this.toggleAttribute("selected", !!value);
+    },
+  },
+});
+Object.defineProperties(Object.getPrototypeOf(document.createElement("select")), {
+  options: {
+    configurable: true,
+    get() {
+      return optionsOf(this);
+    },
+  },
+  selectedIndex: {
+    configurable: true,
+    get() {
+      const all = optionsOf(this);
+      const at = all.findIndex((option) => option.selected);
+      return at < 0 && all.length ? 0 : at;
+    },
+    set(at) {
+      choose(this, Number(at));
+    },
+  },
+  value: {
+    configurable: true,
+    get() {
+      return optionsOf(this)[this.selectedIndex]?.value ?? "";
+    },
+    set(value) {
+      choose(
+        this,
+        optionsOf(this).findIndex((option) => option.value === String(value)),
+      );
+    },
+  },
+});
 function userEdit(node, key, value) {
   const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), key)?.set;
   if (setter) setter.call(node, value);
@@ -51,6 +107,7 @@ const ids = new WeakMap();
 let serial = 0;
 let nodes = new Map();
 let pending = false;
+let inlineSeen = false;
 const nodeId = (node) => {
   if (!ids.has(node)) ids.set(node, ++serial);
   return ids.get(node);
@@ -67,6 +124,12 @@ function paint() {
     const id = nodeId(node);
     current.set(id, node);
     const attrs = Array.from(node.attributes, (a) => [a.name, a.value]);
+    // The policy that keeps a page's code in this worker also forbids making code from an
+    // attribute's text. Say so once, so a preview reports it and the bot rewrites the handler.
+    if (!inlineSeen && attrs.some(([name]) => /^on[a-z]+$/.test(name))) {
+      inlineSeen = true;
+      console.error("An inline handler such as onclick does not run here. Use addEventListener.");
+    }
     const fields =
       node.localName === "input" || node.localName === "textarea" || node.localName === "select"
         ? [node.value, !!node.checked]
@@ -114,6 +177,33 @@ const box = (el) =>
 Element.prototype.getBoundingClientRect = function () {
   return box(this);
 };
+// The deepest element whose box holds the point, the later one in the page winning. How the
+// page stacks its layers is not known here.
+document.elementFromPoint = (x, y) => {
+  let found = null;
+  for (const [id, at] of frames)
+    if (x >= at.left && x < at.right && y >= at.top && y < at.bottom)
+      found = nodes.get(id) ?? found;
+  return found;
+};
+// The display sends every pointer event with the element under it. A captured element takes
+// them all until the pointer lifts.
+let captured = null;
+const capture = (element) => {
+  captured = element;
+};
+Object.assign(Element.prototype, {
+  setPointerCapture() {
+    capture(this);
+  },
+  releasePointerCapture() {
+    if (captured === this) captured = null;
+  },
+  hasPointerCapture() {
+    return captured === this;
+  },
+  scrollIntoView() {},
+});
 for (const [key, field] of [
   ["clientWidth", "width"],
   ["clientHeight", "height"],
@@ -153,6 +243,61 @@ Object.assign(env, {
   }),
   requestAnimationFrame: (fn) => setTimeout(() => fn(performance.now()), 16),
   cancelAnimationFrame: (id) => clearTimeout(id),
+});
+// Pages and their checks build events and ask what kind one is. linkedom has only Event.
+class UIEvent extends Event {
+  constructor(type, values = {}) {
+    super(type, values);
+    for (const [key, value] of Object.entries(values))
+      if (!(key in this))
+        Object.defineProperty(this, key, {
+          value,
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
+  }
+}
+class MouseEvent extends UIEvent {}
+class PointerEvent extends MouseEvent {}
+class KeyboardEvent extends UIEvent {}
+class InputEvent extends UIEvent {}
+class FocusEvent extends UIEvent {}
+const kindOf = (type) =>
+  /^key/.test(type)
+    ? KeyboardEvent
+    : /^pointer/.test(type)
+      ? PointerEvent
+      : /^(click|dblclick|mouse)/.test(type)
+        ? MouseEvent
+        : /^focus/.test(type)
+          ? FocusEvent
+          : type === "input"
+            ? InputEvent
+            : UIEvent;
+// What a page keeps in storage lasts until the page restarts. Nothing is written anywhere.
+const storage = () => {
+  const kept = new Map();
+  return {
+    getItem: (key) => kept.get(String(key)) ?? null,
+    setItem: (key, value) => void kept.set(String(key), String(value)),
+    removeItem: (key) => void kept.delete(String(key)),
+    clear: () => kept.clear(),
+    key: (at) => Array.from(kept.keys())[at] ?? null,
+    get length() {
+      return kept.size;
+    },
+  };
+};
+Object.assign(env, {
+  UIEvent,
+  MouseEvent,
+  PointerEvent,
+  KeyboardEvent,
+  InputEvent,
+  FocusEvent,
+  localStorage: storage(),
+  sessionStorage: storage(),
 });
 // A bitmap crosses the worker boundary, never a drawing context or live canvas.
 const surfaces = new WeakMap();
@@ -222,16 +367,31 @@ for (const level of ["log", "warn", "error"]) {
       level,
     });
 }
-env.addEventListener("unhandledrejection", (e) =>
-  send({ failure: String(e.reason).slice(0, 320) }),
-);
+// While the page starts, an error is the page failing. After that it is one handler or timer
+// failing, and the page carries on as it would in a browser. The preview still reports it.
+let mounted = false;
+env.addEventListener("error", (event) => {
+  if (!mounted) return;
+  event.preventDefault();
+  console.error(event.message);
+});
+env.addEventListener("unhandledrejection", (event) => {
+  if (!mounted) return send({ failure: String(event.reason).slice(0, 320) });
+  event.preventDefault();
+  console.error(event.reason);
+});
 env.addEventListener("message", ({ data }) => {
   if (data.ping) {
     send({ pong: true });
     return;
   }
   if (data.boxes) {
-    frames = new Map(data.boxes);
+    frames = new Map(
+      data.boxes.map(([id, x, y, width, height]) => [
+        id,
+        { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height },
+      ]),
+    );
     return;
   }
   if ("dark" in data) {
@@ -246,7 +406,9 @@ env.addEventListener("message", ({ data }) => {
     }
     return;
   }
-  const node = nodes.get(data.id);
+  const held = /^pointer/.test(data.type) && captured?.isConnected ? captured : null;
+  const node = held ?? nodes.get(data.id);
+  if (/^pointer(up|cancel)$/.test(data.type)) captured = null;
   if (!node) return;
   if (data.value !== undefined && node.localName !== "select") userEdit(node, "value", data.value);
   if (data.checked !== undefined) {
@@ -259,20 +421,25 @@ env.addEventListener("message", ({ data }) => {
   if (node.localName === "select" && data.value !== undefined) {
     for (const option of node.options) option.selected = option.value === data.value;
   }
-  const event = Object.assign(
-    new Event(data.type, { bubbles: true, cancelable: true }),
-    data.props,
-  );
-  node.dispatchEvent(event);
-  if (!event.cancelBubble)
-    env.dispatchEvent(Object.assign(new HostEvent(data.type, { cancelable: true }), data.props));
-  // Mouse movement can be frequent even on a static page. Mutations already
-  // schedule a paint. A control edit may change a property without a mutation.
-  if (data.value !== undefined || data.type === "click") invalidate();
+  const event = new (kindOf(data.type))(data.type, {
+    bubbles: true,
+    cancelable: true,
+    ...data.props,
+  });
+  try {
+    node.dispatchEvent(event);
+    if (!event.cancelBubble)
+      env.dispatchEvent(Object.assign(new HostEvent(data.type, { cancelable: true }), data.props));
+  } finally {
+    // Mouse movement can be frequent even on a static page. Mutations already
+    // schedule a paint. A control edit may change a property without a mutation.
+    if (data.value !== undefined || data.type === "click") invalidate();
+  }
 });
 env.pageMounted = () => {
   document.dispatchEvent(new Event("DOMContentLoaded"));
   env.dispatchEvent(new HostEvent("load"));
+  mounted = true;
   invalidate();
 };
 invalidate();

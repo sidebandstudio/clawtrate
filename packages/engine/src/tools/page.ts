@@ -82,14 +82,21 @@ export async function compilePage(
   return content;
 }
 
-const guidance =
-  " Give exactly one of path, html or jsx. Keep the complete file under 256 KiB (about 38 KiB of source with React). Use natural height, responsive CSS and inline assets. For the app theme use CSS variables --background, --foreground, --muted-foreground and --primary with fallback colors. This is an isolated DOM with local events and state. No remote imports, network, storage, navigation, embedded frames, inline event attributes or form submissions.";
+// What a bot reads before it makes a page. Trial runs with only the limits produced pages that
+// worked and looked alike: grey cards, the system font, the app's accent. So this asks for a
+// design first, then says what runs.
+const design =
+  " Design the page, do not only lay it out. Choose one visual direction that suits the subject and carry it through: a palette of its own, type with character, and one thing the eye lands on first. A study deck, a shop's order screen and a server dashboard should not look alike. Let the subject decide dark or light, warm or cool, serif or geometric. Grey cards on a dark page in the system font with the app's accent colour is the default to avoid, and cream paper with a serif is no better when you reach for it every time. Give the page its own background, because it sits in the conversation as an object of its own. Use the app theme variables --background, --foreground, --muted-foreground and --primary only for a small widget that should blend in. No web font loads, so name families already on the person's device and give fallbacks: Georgia, 'Iowan Old Style', Palatino, Didot, 'Bodoni 72', Futura, 'Avenir Next', 'Gill Sans', Optima, 'American Typewriter', ui-rounded, ui-monospace. Set a clear scale with one large size and small labels, and tabular figures for numbers. Where the subject has a shape, draw it in inline SVG instead of an emoji or an empty box. Use the width at 728 px, with columns or a figure beside the text, and stack at 360 px. Keep the first view near 700 px tall when the content allows. Mark a change of state with a short CSS transition. Write real, specific content, never placeholder text.";
+
+const limits =
+  " Give exactly one of path, html or jsx. Keep the complete file under 256 KiB (about 38 KiB of source with React). How a page runs: its scripts work on a private copy of the document with local state, and the person sees that copy drawn. CSS works in full, with animation, grid and :hover. Inline SVG, canvas 2D, text, range, checkbox, radio and select inputs, pointer, mouse and keyboard events, timers and requestAnimationFrame work. For dragging use pointer events with setPointerCapture, not the drag-and-drop API. localStorage keeps values only until the page restarts. Nothing loads from outside: no web fonts, no scripts or stylesheets by address, and images only as data: URLs. Links, embedded frames, video, audio, form submission, alert and inline handlers such as onclick do nothing; use addEventListener. Let the page take its natural height.";
 
 export const previewPage = defineTool({
   name: "preview_page",
   description:
-    "Privately render a page and return a screenshot, measured height, horizontal overflow, errors and logs. Requires Chrome, Chromium or Edge on the engine. Inspect it at chat and phone widths and test interactions before using render_page." +
-    guidance,
+    "Privately render a page and return a screenshot, measured height, horizontal overflow, errors and logs. Requires Chrome, Chromium or Edge on the engine. Look at the picture at 728 and 360 px, try the controls with check, and fix what you see before render_page. The screenshot is taken after check has run, so preview once without check to see the first view. When the report lists errors, no screenshot comes back." +
+    design +
+    limits,
   input: {
     ...source,
     width: z.number().int().min(280).max(1440).default(728),
@@ -108,7 +115,7 @@ export const previewPage = defineTool({
       .max(8192)
       .optional()
       .describe(
-        "Optional JS after mount, inside the same isolated page. Call element.click(), await updates, then console.log results or throw if incorrect. Keep it under one second.",
+        "Optional script body run after mount, inside the same isolated page. It may use await. Call element.click(), await updates, then console.log results or throw if incorrect. Keep it under one second. The screenshot shows the page as this leaves it.",
       ),
   },
   async run(values, context) {
@@ -133,8 +140,8 @@ export const previewPage = defineTool({
 export const renderPage = defineTool({
   name: "render_page",
   description:
-    "Publish one interactive page directly in this conversation. Use for a flashcard deck, working product mockup, interactive chart or original visual. Preview and refine the same source with preview_page first. The person can interact in place or expand the page. Do not also attach it or repeat its code." +
-    guidance,
+    "Publish one interactive page directly in this conversation. Use for a flashcard deck, working product mockup, interactive chart or original visual. Preview and refine the same source with preview_page first, and follow its design notes. The person can interact in place or expand the page. Do not also attach it or repeat its code." +
+    limits,
   input: {
     ...source,
     title: z

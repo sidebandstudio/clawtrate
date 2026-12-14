@@ -129,6 +129,7 @@
     painted = requestAnimationFrame(measure);
   }
   let lastHeight = 0;
+  let sentBoxes = "";
   let lastWide = false;
   let resizes = 0;
   const measure = () => {
@@ -146,13 +147,18 @@
       ready = true;
       tell({ height, wide });
     }
+    // Every element's box, so the page can ask where anything is. Sent only when one moved.
     const boxes = [];
     for (const [id, node] of nodes) {
-      if (boxes.length >= 300) break;
-      if (node.id || node === body || node.localName === "canvas")
-        boxes.push([id, node.getBoundingClientRect().toJSON()]);
+      if (boxes.length >= 1500) break;
+      const at = node.getBoundingClientRect();
+      boxes.push([id, ...[at.x, at.y, at.width, at.height].map((n) => Math.round(n * 10) / 10)]);
     }
-    worker.postMessage({ boxes });
+    const next = JSON.stringify(boxes);
+    if (next !== sentBoxes) {
+      sentBoxes = next;
+      worker.postMessage({ boxes });
+    }
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
