@@ -47,6 +47,7 @@ Open these files first:
 | `schema.ts`    | The numbered migrations, opening the database, and transactions.                                           |
 | `server.ts`    | The WebSocket at `/ws`: hello, scopes, commands, reads, calls and follows.                                 |
 | `bin.ts`       | The `clawtrate-engine` program.                                                                            |
+| `work.ts`      | `clawtrate-engine work`: this computer as a machine another engine's bots work on, by its own rules.       |
 | `real.ts`      | The real adapters and the environment the agent programs get. Tests never call it.                         |
 | `situation.ts` | What a bot is told of where it is: when its session opens, and in a short note before each turn's message. |
 | `rules.ts`     | The engine's own words to every agent, after the bot's own.                                                |
@@ -367,17 +368,17 @@ To add a command: write its decider in its folder (for example `tasks/commands.t
 
 A client opens `ws://127.0.0.1:<port>/ws`. The `Host` header must be a loopback name with the port, unless `allowedHosts` says otherwise. A browser page's `Origin` must be allowed. Every frame is JSON text with a string `t`. The types are in `src/wire/frames.ts`. The decoder refuses a client frame with a missing field, an extra field or a wrong type.
 
-| The client sends                                                                            | The engine answers                                                                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello` (first, once, within 10 s) with a `credential`, or `pair: { code, name }`           | `welcome` with `engineId`, `startId`, `version` and `scopes` (and `device: { id, token }` after a `pair`), or `refused` (`protocol`, `credential` or `malformed`) and the socket closes.                                                                                                                                         |
-| `command`: changes the record                                                               | `result`: `ok`, `committed`, `sequence` and the ids it `made`, or `ok: false` with a `reason`.                                                                                                                                                                                                                                   |
-| `read`: changes nothing                                                                     | `answer` with a `value`, or a `reason`.                                                                                                                                                                                                                                                                                          |
-| `call`: changes something outside the record, at once (`bot.file.write`, `task.name.again`) | `answer`, once its work ends.                                                                                                                                                                                                                                                                                                    |
-| `follow` the shell                                                                          | `shell`: the tasks not archived, without their messages, and the bots. Sent whole, and again after each change.                                                                                                                                                                                                                  |
-| `follow` a task                                                                             | `task.snapshot` with its newest messages, turns at work and open requests. With `after`, the `task.events` since that sequence instead, unless they are more than 128 or 1 MiB, or already pruned. Then `task.events` as they commit, and `task.live` pieces of a reply while it streams (never stored; a piece may be dropped). |
-| `unfollow`, `ping`                                                                          | Nothing, `pong`.                                                                                                                                                                                                                                                                                                                 |
+| The client sends                                                                                         | The engine answers                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello` (first, once, within 10 s) with a `credential`, `pair: { code, name }` or `join: { code, name }` | `welcome` with `engineId`, `startId`, `version` and `scopes` (and `device: { id, token }` after a `pair`, `machine: { id, token }` after a `join`), or `refused` (`protocol`, `credential` or `malformed`) and the socket closes.                                                                                                |
+| `command`: changes the record                                                                            | `result`: `ok`, `committed`, `sequence` and the ids it `made`, or `ok: false` with a `reason`.                                                                                                                                                                                                                                   |
+| `read`: changes nothing                                                                                  | `answer` with a `value`, or a `reason`.                                                                                                                                                                                                                                                                                          |
+| `call`: changes something outside the record, at once (`bot.file.write`, `task.name.again`)              | `answer`, once its work ends.                                                                                                                                                                                                                                                                                                    |
+| `follow` the shell                                                                                       | `shell`: the tasks not archived, without their messages, and the bots. Sent whole, and again after each change.                                                                                                                                                                                                                  |
+| `follow` a task                                                                                          | `task.snapshot` with its newest messages, turns at work and open requests. With `after`, the `task.events` since that sequence instead, unless they are more than 128 or 1 MiB, or already pruned. Then `task.events` as they commit, and `task.live` pieces of a reply while it streams (never stored; a piece may be dropped). |
+| `unfollow`, `ping`, `leave`                                                                              | Nothing, `pong`; `leave` ends a machine's own session (see [Machines bots work on](#machines-bots-work-on)).                                                                                                                                                                                                                     |
 
-**Scopes** are `read`, `operate`, `manage` and `owner`. `src/wire/scopes.ts` gives the scope each command, read and call kind needs. A kind missing from those tables is refused, even when the record has a decider for it. The owner's secret gives all four; a device session gives `read`, `operate` and `manage`, never `owner`. Command ids that start with `effect:` are kept for the worker.
+**Scopes** are `read`, `operate`, `manage`, `owner` and `work`. `src/wire/scopes.ts` gives the scope each command, read and call kind needs. A kind missing from those tables is refused, even when the record has a decider for it. The owner's secret gives the first four; a device session gives `read`, `operate` and `manage`, never `owner`. A machine's session gives `work` alone, which no table names. Command ids that start with `effect:` are kept for the worker.
 
 ### Devices
 
@@ -416,6 +417,42 @@ Where a change goes:
 - A new read kind: its scope in `READ_SCOPES`, and a reader in the record's `READERS` (`reads.ts`) or in the `readers` passed in `start.ts`.
 - A new call kind: its scope in `CALL_SCOPES`, and a caller in the `callers` passed in `start.ts`.
 - A new field on anything a client sees: its type in `src/wire/frames.ts`.
+
+### Machines bots work on
+
+A machine bots work on is another computer that joins this engine, its home, so the home's bots can work there ([docs/design/machines.md](design/machines.md) §3). The home keeps the bots; the machine keeps its own rules. No turn runs on a machine yet (#2531).
+
+On the home:
+
+- `machine.code.create` `{ host? }` (call, `manage`) makes a work code by the rules `device.code.create` follows, and answers as it does. The control socket never makes one: any program of the engine's user can open it, a bot's agent included.
+- `hello` with `join: { code, name }` exchanges a work code for a machine's session. Its token is in that `welcome` only, as `machine: { id, token }`. The session's one scope is `work`, which no scope table names, so it is refused every command, read and call (`not allowed`) and every follow (`credential`); it may `ping`. A device code never joins and a work code never pairs a device: each is refused as a wrong credential is, and stays good for its own kind.
+- `machines.list` (read, `manage`) lists the machines' sessions as `devices.list` lists the devices', and neither list holds the other's. The shell's `sharing.devices` counts devices only.
+- `machine.remove` `{ machineId }` (call, `manage`) ends a machine's session at once, connected or not. `device.revoke` ends only a device's, and each refuses the other's id. `leave` ends the machine's own session, sent on it. `sharing.off` ends every machine's session too, and one ends 30 days after its last use, as a device's does. However it ends, its sockets get `refused` with `revoked`, and the engine commits `machine.gone`: the machine's bots work on this engine from their next task, and no subscription is chosen for them.
+- A bot's row keeps `works_on`, the machine it works on (null for this engine), and `subscription_chosen`. A bot back from a machine with no subscription chosen here starts nothing: a message to it is refused with "‹name› needs a subscription chosen here before it can work.", and its routine is skipped with the run status `skipped-no-subscription`.
+- A turn is bound to the machine its bot works on when it is queued (the turn's `worksOn`). It never runs on this engine, after the machine is gone or a restart too, and a send-now never puts its message into a turn elsewhere. It stays queued until it is cancelled.
+
+Nothing moves a bot onto a machine yet (#2531, #2535).
+
+On the machine, on macOS and Linux:
+
+```sh
+node packages/engine/src/bin.ts work on|off [--home <folder>]
+node packages/engine/src/bin.ts work limit <read-only|ask|auto-edit|full-access|none> [--home <folder>]
+node packages/engine/src/bin.ts work join --address <ws://host:port|wss://host> [--name <name>] [--home <folder>] < code
+node packages/engine/src/bin.ts work leave [--home <folder>]
+node packages/engine/src/bin.ts work [--home <folder>]
+```
+
+- Its home is `--home`, else `~/.clawtrate-work`, apart from `serve`'s. It keeps `work.json` (`0600`): the switch, the limit, and the home it joined with its session's token. One that can't be read or understood refuses every session, and is left as it is.
+- `work on` and `work off` turn the switch "Let ‹home› run bots here" on and off. It starts off. Joining needs it on as well as the code, and it is read again before every session the machine opens, so turning it off refuses new work whatever the home asks.
+- `work limit` sets "Most a bot may do here", one of the engine's permission modes, or `none`, where it starts. A session opens at the stricter of the limit and the bot's own setting.
+- `work join` reads the work code from standard input, never from an argument. A machine works for one home at a time.
+- `work leave` forgets the home at once, then tells it when it can be reached. A home that can't be reached lists the machine until it is removed there or its session ends.
+- `work` dials out to the home and keeps the link, so the machine needs no open port: through an SSH forward, Tailscale or the local network. A lost link is dialled again after 1 second, the wait doubling to a minute. A link that hears nothing for 70 seconds, the home's pings included, is cut and dialled again. When the home has ended the machine's session, `work` forgets the home and stops.
+- Each session the machine opens for a home's bot runs in `bots/‹bot id›` under its home, with its own environment and the agent's own sign-in there (`openWorkSession`).
+- `work` dials `ws://` and `wss://` only, not the local network's pinned address. Through an SSH forward, the local port must be the home's own, as the home answers only its own loopback host.
+
+`packages/engine/test/machines.test.ts` runs a home and a machine in their own temporary homes on one computer, with the scripted agent.
 
 ### Notifications to a closed phone
 

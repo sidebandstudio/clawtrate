@@ -8,7 +8,12 @@ import { ScriptedAgent, type AgentAdapter, type PermissionMode } from "@clawtrat
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerControl } from "../src/control.ts";
-import { ENGINE_PROTOCOL, PAIR_CODE_TTL_MS, startEngine } from "../src/index.ts";
+import {
+  ENGINE_PROTOCOL,
+  PAIR_CODE_TTL_MS,
+  startEngine,
+  UNCLAIMED_SESSION_MS,
+} from "../src/index.ts";
 import {
   joinHome,
   leaveHome,
@@ -161,6 +166,9 @@ describe("a machine joins a home", () => {
       id: expect.any(String),
       token: expect.any(String),
     });
+    // Joining took its session up: it lasts past the 10 minutes one never taken up has.
+    at.clock.advance(UNCLAIMED_SESSION_MS + 1);
+    expect(await machines(at.me)).toMatchObject([{ id: place!.id }]);
 
     const running = run([]);
     onTestFinished(async () => {
@@ -243,7 +251,7 @@ describe("a machine joins a home", () => {
       expect(await control(line)).toEqual({ ok: false, reason: "unknown request" });
     }
     // What `pair --here` asks for, over SSH or at the computer.
-    const here = (await control('{"request":"code","host":null}')) as { code: string };
+    const here = (await control('{"request":"code","host":null}')) as unknown as { code: string };
     expect((await joinWith(at.port, here.code)).frame).toEqual(REFUSED);
     const { peer, frame } = await pair(at.port, here.code);
     expect(frame).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
@@ -499,8 +507,9 @@ describe("after a machine is removed", () => {
 
     const again = await start();
     const { me } = again;
-    const waiting = await command(me, "message.send", { taskId: pip.taskId, text: "Before" });
-    expect(waiting).toMatchObject({ ok: true });
+    expect(await command(me, "message.send", { taskId: pip.taskId, text: "Before" })).toMatchObject(
+      { ok: true },
+    );
     const created = await command(me, "checkin.create", {
       botId: pip.botId,
       name: "Morning",
@@ -529,17 +538,25 @@ describe("after a machine is removed", () => {
       expect(await turns(me, otto.taskId)).toMatchObject([{ status: "finished" }]),
     );
     expect(agents).toHaveLength(1);
-    // Pip's message still waits for the machine it was sent for, over a restart too, and can be
-    // cancelled.
-    const [held] = await turns(me, pip.taskId);
-    expect(held).toMatchObject({ status: "queued", worksOn: machineId });
+    // Pip works here once a subscription is chosen for it.
+    expect(
+      await command(me, "bot.update", { botId: pip.botId, subscription: "codex" }),
+    ).toMatchObject({ ok: true });
+    await command(me, "message.send", { taskId: pip.taskId, text: "Again" });
+    await vi.waitFor(() => expect(agents).toHaveLength(2));
+    // The message it sent before still waits for the machine it was sent for, over a restart too,
+    // and can be cancelled.
+    const waiting = async (peer: Peer) =>
+      (await turns(peer, pip.taskId)).filter((turn) => turn.status === "queued");
+    const [held] = await waiting(me);
+    expect(held).toMatchObject({ worksOn: machineId, messageId: expect.any(String) });
     await again.running.close();
     const last = await start();
-    expect(await turns(last.me, pip.taskId)).toEqual([held]);
+    expect(await waiting(last.me)).toEqual([held]);
     expect(await command(last.me, "queued.cancel", { messageId: held!.messageId })).toMatchObject({
       ok: true,
     });
-    expect(await turns(last.me, pip.taskId)).toEqual([]);
-    expect(agents).toHaveLength(1);
+    expect(await waiting(last.me)).toEqual([]);
+    expect(agents).toHaveLength(2);
   });
 });

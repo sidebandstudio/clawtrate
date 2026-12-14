@@ -210,12 +210,29 @@ export async function joinHome(
     protocol: ENGINE_PROTOCOL,
     join: { code, name },
   });
-  socket.close();
-  if (answer.t !== "welcome" || answer.machine === undefined) {
-    throw new Error("The home didn't take that code. A work code is good once, for 5 minutes.");
+  try {
+    if (answer.t !== "welcome" || answer.machine === undefined) {
+      throw new Error("The home didn't take that code. A work code is good once, for 5 minutes.");
+    }
+    const { id, token } = answer.machine;
+    writeWork(home, { ...readWork(home), home: { address, id, token } });
+    // Said once the token is kept: a session nothing is said on after its welcome ends in 10 minutes.
+    await new Promise<void>((resolve) => {
+      const late = setTimeout(() => socket.terminate(), DIAL_MS);
+      const done = (): void => {
+        clearTimeout(late);
+        resolve();
+      };
+      socket.once("message", done);
+      socket.once("close", done);
+      socket.send(JSON.stringify({ t: "ping" }));
+    });
+  } finally {
+    // Until it has closed, the home still counts this computer as connected.
+    const closed = new Promise((resolve) => socket.once("close", resolve));
+    socket.close();
+    if (socket.readyState !== WebSocket.CLOSED) await closed;
   }
-  const { id, token } = answer.machine;
-  writeWork(home, { ...readWork(home), home: { address, id, token } });
 }
 
 /**
