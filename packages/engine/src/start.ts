@@ -257,8 +257,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
-    // one store in the home.
-    const files = createFileStore(folder);
+    // one store in the home. A file a sweep can't remove is told to `log`, never thrown from the
+    // record's listener or an upload's end.
+    const files = createFileStore(folder, { log: (line) => log?.(line) });
     tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
     const held = record;
     uploads = createUploads({

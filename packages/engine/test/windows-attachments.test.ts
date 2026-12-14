@@ -5,7 +5,8 @@
 // scripted one; the program that opens what it is handed, or holds a copy open, is Windows
 // PowerShell, as a program an agent runs there would. Nothing outside those folders is read,
 // changed or removed, and no agent, account or gateway of the machine's is touched. Elsewhere
-// these are skipped (`files.test.ts` holds the cases for every system).
+// these are skipped (`files.test.ts` holds the cases for every system). The cases of a stored file
+// a sweep can't remove run on every system, with the system's refusal played by a stand-in.
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import {
@@ -20,12 +21,14 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { ScriptedAgent, type AgentAdapter, type TurnFile } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
-import { createFileStore } from "../src/tools/files.ts";
+import { createFileStore, FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const POWERSHELL = join(
@@ -187,10 +190,59 @@ function contents(folder: string): string[] {
   return found;
 }
 
+/** `node:fs` as a module object: a function set on it reaches the engine's own imports. */
+const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+
+/**
+ * Until `lift`, the system refuses to remove each path of `codes` with its code, as Windows refuses
+ * a file another program holds open (`EBUSY` from `unlink`) or one it won't let go (`EPERM`), in
+ * words that name the path, as the system's do. Each refusal is noted as its call and code.
+ */
+function refuseRemoving(codes: Record<string, string>): { calls: string[]; lift(): void } {
+  const { rmSync, unlinkSync } = fs;
+  const calls: string[] = [];
+  const refusing =
+    <T extends (at: NodeFs.PathLike, ...rest: never[]) => void>(name: string, real: T) =>
+    (at: NodeFs.PathLike, ...rest: never[]): void => {
+      const path = String(at);
+      const code = Object.hasOwn(codes, path) ? codes[path] : undefined;
+      if (code === undefined) return real(at, ...rest);
+      calls.push(`${name} ${code}`);
+      const words = `${code}: refused, ${name} '${path}'`;
+      throw Object.assign(new Error(words), { code, syscall: name, path });
+    };
+  fs.rmSync = refusing("rm", rmSync) as typeof rmSync;
+  fs.unlinkSync = refusing("unlink", unlinkSync) as typeof unlinkSync;
+  syncBuiltinESMExports();
+  let lifted = false;
+  const lift = (): void => {
+    if (lifted) return;
+    lifted = true;
+    fs.rmSync = rmSync;
+    fs.unlinkSync = unlinkSync;
+    syncBuiltinESMExports();
+  };
+  onTestFinished(lift);
+  return { calls, lift };
+}
+
+/** Each line names nothing of the file or its home, and none of the system's words. */
+function namesNothing(lines: readonly string[], ...secrets: string[]): void {
+  for (const line of lines) {
+    for (const secret of [...secrets, "refused", "EPERM", "EACCES", "EBUSY"]) {
+      expect(line).not.toContain(secret);
+    }
+  }
+}
+
 const SAY = [{ type: "say" as const, pieces: ["Got it"] }];
 
-/** An engine in `home` with the scripted agent as `codex`, and the files each turn was handed. */
+/**
+ * An engine in `home` with the scripted agent as `codex`, and the files each turn was handed; what
+ * it tells its log goes in `told`.
+ */
 async function engine(home: string) {
+  const told: string[] = [];
   const agent = new ScriptedAgent({ turns: Array.from({ length: 10 }, () => SAY) });
   const given: (readonly TurnFile[])[] = [];
   const adapter: AgentAdapter = {
@@ -214,9 +266,10 @@ async function engine(home: string) {
     agents: new Map([["codex", adapter]]),
     env: {},
     clock: manualClock(),
+    log: (line) => told.push(line),
   });
   onTestFinished(() => started.close());
-  return { engine: started, given, peer: await owner(started.port) };
+  return { engine: started, given, told, peer: await owner(started.port) };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -488,7 +541,8 @@ describe.runIf(process.platform === "win32")("a person's files on Windows", () =
 
   it("goes on when a program holds a stored file open, and removes it at the next sweep once let go", async () => {
     const home = privateHome();
-    const store = createFileStore(home);
+    const told: string[] = [];
+    const store = createFileStore(home, { log: (line) => void told.push(line) });
     const [first, second] = [
       Buffer.from("made-up bytes one\n"),
       Buffer.from("made-up bytes two\n"),
@@ -497,14 +551,16 @@ describe.runIf(process.platform === "win32")("a person's files on Windows", () =
     store.release(one);
     store.release(two);
     const holder = await holdOpen(store.path(one), "Read");
-    // Neither is held by a task: the open one stays, the other goes.
+    // Neither is held by a task: the open one stays, the other goes. A file held open is no
+    // failure, so nothing is told.
     expect(() => store.sweep(() => false)).not.toThrow();
     expect([existsSync(store.path(one)), existsSync(store.path(two))]).toEqual([true, false]);
+    expect(told).toEqual([]);
     expect(await holder.release()).toBe(sha256(first));
     store.sweep(() => false);
     expect(existsSync(store.path(one))).toBe(false);
 
-    // In a running engine: the task's delete stands, and the engine goes on.
+    // In a running engine: the task's delete stands, and the engine goes on, telling nothing.
     const running = await engine(home);
     const { botId, taskId } = await botAndTask(running.peer);
     const bytes = Buffer.from("made-up notes in the store\n");
@@ -521,5 +577,165 @@ describe.runIf(process.platform === "win32")("a person's files on Windows", () =
       ok: true,
     });
     expect(readdirSync(join(home, "files"))).toEqual([]);
+    expect(running.told).toEqual([]);
+  }, 60_000);
+
+  it("removes a link in the store without following it, and tells of a folder it can't remove", async () => {
+    const home = privateHome();
+    const told: string[] = [];
+    const store = createFileStore(home, { log: (line) => void told.push(line) });
+    const kept = store.hold(Buffer.from("made-up bytes a task holds\n"));
+    // Names a sweep takes for stored files no task holds, as only a program with the home's own
+    // rights could put there: a junction to a folder elsewhere, another name of a file elsewhere,
+    // and a folder with a file in it.
+    const outside = realpathSync.native(tempDir("engine-win-outside-"));
+    writeFileSync(join(outside, "kept.txt"), "kept\n");
+    const [junction, second, folder] = ["a", "b", "c"].map((digit) => digit.repeat(64));
+    symlinkSync(outside, store.path(junction!), "junction");
+    linkSync(join(outside, "kept.txt"), store.path(second!));
+    mkdirSync(store.path(folder!));
+    writeFileSync(join(store.path(folder!), "inside.txt"), "inside\n");
+
+    store.sweep(() => false);
+    // Each link goes itself, and what it led to stays whole. The folder is no file, so it stays as
+    // it is, and the log is told once, naming nothing of it.
+    expect(readdirSync(join(home, "files")).sort()).toEqual([kept, folder].sort());
+    expect(contents(outside)).toEqual(["kept.txt"]);
+    expect(readFileSync(join(outside, "kept.txt"), "utf8")).toBe("kept\n");
+    expect(lstatSync(join(outside, "kept.txt")).nlink).toBe(1);
+    expect(contents(store.path(folder!))).toEqual(["inside.txt"]);
+    expect(told).toEqual([FILE_NOT_REMOVED_LINE]);
+    namesNothing(told, home, folder!);
+
+    // Without a log, the sweep throws the same line, with nothing of the file or the system's.
+    let thrown: unknown;
+    try {
+      createFileStore(home).sweep((hash) => hash === kept);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect({ ...(thrown as Error), message: (thrown as Error).message }).toEqual({
+      message: FILE_NOT_REMOVED_LINE,
+    });
+    expect(readdirSync(join(home, "files")).sort()).toEqual([kept, folder].sort());
+  }, 60_000);
+});
+
+describe("a stored file a sweep can't remove", () => {
+  /**
+   * A store on `platform` with three files no task holds, and what it told its log, if it has one.
+   * The third's hash sorts last, so a sweep that stopped at either of the others would miss it on a
+   * disk that lists names in order.
+   */
+  function storeOn(platform: NodeJS.Platform, logged = true) {
+    const home = join(tempDir("engine-store-"), "home");
+    const told: string[] = [];
+    const log = (line: string): void => void told.push(line);
+    const store = createFileStore(home, { platform, ...(logged && { log }) });
+    const [first, second, last] = ["kept", "held", "other"].map((word) => {
+      const hash = store.hold(Buffer.from(`made-up bytes ${word}\n`));
+      store.release(hash);
+      return hash;
+    }) as [string, string, string];
+    expect([first, second, last].sort()).toEqual([first, second, last]);
+    const [one, two, three] = [first, second, last].map((hash) => store.path(hash));
+    return { home, store, told, hashes: [first, second, last], paths: [one!, two!, three!] };
+  }
+
+  it("keeps on Windows a file another program holds open, untold, and takes one gone as removed", () => {
+    const { home, store, told, paths } = storeOn("win32");
+    const [busy, gone, free] = paths;
+    const refusal = refuseRemoving({ [busy!]: "EBUSY", [gone!]: "ENOENT" });
+    store.sweep(() => false);
+    expect(refusal.calls.sort()).toEqual(["unlink EBUSY", "unlink ENOENT"]);
+    expect(told).toEqual([]);
+    expect([existsSync(busy!), existsSync(free!)]).toEqual([true, false]);
+    // Let go: the next sweep removes it.
+    refusal.lift();
+    store.sweep(() => false);
+    expect(readdirSync(join(home, "files"))).toEqual([]);
+    expect(told).toEqual([]);
+  });
+
+  it("tells its log once a sweep when files can't go for another reason, on every system, and tries them again", () => {
+    // macOS and Linux remove as before, and take no refusal as a file held open.
+    const cases = [
+      ["win32", "EPERM", "unlink"],
+      ["win32", "EACCES", "unlink"],
+      ["linux", "EACCES", "rm"],
+      ["darwin", "EPERM", "rm"],
+      ["linux", "EBUSY", "rm"],
+    ] as const;
+    for (const [platform, code, call] of cases) {
+      const said = `${platform} ${code}`;
+      const { home, store, told, hashes, paths } = storeOn(platform);
+      const [one, two, free] = paths;
+      const refusal = refuseRemoving({ [one!]: code, [two!]: code });
+      store.sweep(() => false);
+      // Both are tried, and the one after them still goes.
+      expect(refusal.calls.sort(), said).toEqual([`${call} ${code}`, `${call} ${code}`]);
+      expect(
+        paths.map((path) => existsSync(path)),
+        said,
+      ).toEqual([true, true, false]);
+      expect(told, said).toEqual([FILE_NOT_REMOVED_LINE]);
+      store.sweep(() => false);
+      expect(told, said).toEqual([FILE_NOT_REMOVED_LINE, FILE_NOT_REMOVED_LINE]);
+      refusal.lift();
+      store.sweep(() => false);
+      expect(readdirSync(join(home, "files")), said).toEqual([]);
+      expect(told, said).toHaveLength(2);
+      expect(existsSync(free!), said).toBe(false);
+      namesNothing(told, home, ...hashes);
+    }
+  });
+
+  it("throws its line without a log at the first file that can't go, naming nothing of it", () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const { home, store, hashes, paths } = storeOn(platform, false);
+      const code = platform === "win32" ? "EPERM" : "EACCES";
+      const refusal = refuseRemoving(Object.fromEntries(paths.map((path) => [path, code])));
+      let thrown: unknown;
+      try {
+        store.sweep(() => false);
+      } catch (error) {
+        thrown = error;
+      }
+      refusal.lift();
+      expect(refusal.calls, platform).toHaveLength(1);
+      expect(thrown, platform).toBeInstanceOf(Error);
+      expect({ ...(thrown as Error), message: (thrown as Error).message }, platform).toEqual({
+        message: FILE_NOT_REMOVED_LINE,
+      });
+      namesNothing([String((thrown as Error).stack).split("\n")[0]!], home, ...hashes);
+    }
+  });
+
+  it("goes on in a running engine: the task's delete stands, an upload ends and the log is told without a path", async () => {
+    const home = join(tempDir("engine-store-"), "home");
+    const running = await engine(home);
+    const { botId, taskId } = await botAndTask(running.peer);
+    const bytes = Buffer.from("made-up notes the system won't let go\n");
+    await sent(running, taskId, [await putFile(running.peer, taskId, "notes.txt", bytes)], 1);
+    const stored = join(home, "files", sha256(bytes));
+    const [call, code] = process.platform === "win32" ? ["unlink", "EPERM"] : ["rm", "EACCES"];
+    const refusal = refuseRemoving({ [stored]: code });
+    await deleted(running.peer, taskId);
+    expect(refusal.calls).toEqual([`${call} ${code}`]);
+    expect(existsSync(stored)).toBe(true);
+    expect(running.told).toEqual([FILE_NOT_REMOVED_LINE]);
+    // An upload ends with its own file, and the sweep after it is refused and told again.
+    const other = await newTask(running.peer, botId);
+    const dropped = await putFile(running.peer, other, "other.txt", Buffer.from("made-up\n"));
+    expect(running.told).toEqual([FILE_NOT_REMOVED_LINE, FILE_NOT_REMOVED_LINE]);
+    // Once the system lets it go, the next sweep removes it and tells nothing.
+    refusal.lift();
+    expect(await ask(running.peer, "call", "file.drop", { fileId: dropped })).toMatchObject({
+      ok: true,
+    });
+    expect(readdirSync(join(home, "files"))).toEqual([]);
+    expect(running.told).toHaveLength(2);
+    namesNothing(running.told, home, sha256(bytes), "notes");
   }, 60_000);
 });
