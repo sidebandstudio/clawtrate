@@ -9583,11 +9583,10 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: a task past its first page reads its earlier messages at the top, with no line saying part of its history is missing (#2284)",
+    "on the engine: F-694: a task past its first page keeps the reader in place as earlier messages and a reply arrive",
     { tags: ["engine"] },
     async () => {
-      const engine = env.engine;
-      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { engine, link, launchThrough } = await cuttableEngine();
       const { url, credential } = engine;
       const [yarrow] = await engineBots(url, credential, ["Yarrow"], ENGINE_NOTER);
       const main = (await engineTasks(url, credential, yarrow!)).find((task) => task.isMain)!;
@@ -9596,16 +9595,37 @@ describe("the iOS app", () => {
       const missing = lit(CONVERSATION_WORDS.earlier);
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
-        launch({ fresh: true, engine: true });
+        launchThrough();
         await steps("engine-earlier-open", [
           waitFor({ id: "home" }, 120_000),
           tap({ id: `bot-${yarrow}` }),
           waitFor({ text: "Noted: Note 55" }, 60_000),
         ]);
-        // The first page's top, then the chat's own: past the page read there, if one was.
-        await steps("engine-earlier-top", [
-          scrollTo({ text: "Note 6" }, "UP", 2 * TRANSCRIPT_SCROLL_MS),
+        const page = Promise.withResolvers<void>();
+        link.holdHistory = page.promise;
+        await steps("engine-earlier-loading", [
+          scrollTo({ id: "earlier-loading" }, "UP", 2 * TRANSCRIPT_SCROLL_MS),
           still,
+          see({ text: "Note 6" }),
+        ]);
+        const noteTop = async () => (await layout("Note 6")).get("Note 6")![0]!.y1;
+        const before = await noteTop();
+        await shoot("engine-earlier-loading", "dark");
+        await engineSend(url, credential, main.key, "Note 56");
+        await until("the reply behind the earlier page", async () =>
+          (await engineMessages(url, credential, main.key)).some(
+            (m) => m.text === "Noted: Note 56",
+          ),
+        );
+        page.resolve();
+        await steps("engine-earlier-kept", [
+          waitGone({ id: "earlier-loading" }),
+          still,
+          see({ text: "Note 6" }),
+        ]);
+        expect(await noteTop()).toBe(before);
+        await shoot("engine-earlier-kept", "dark");
+        await steps("engine-earlier-top", [
           scrollTo({ text: `Note 1|${missing}` }, "UP", TRANSCRIPT_SCROLL_MS),
           still,
         ]);

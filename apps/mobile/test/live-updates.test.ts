@@ -1099,15 +1099,14 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
         .filter(isValidElement<Props>)
         .filter((row) => row.props.testID !== "refresh-note");
       expect(rows).toHaveLength(12);
-      const top = note ? NOTE + 4 : 0;
-      height = BODY_TOP + top + rows.length * ROW + 24;
+      const top = BODY_TOP + (note ? NOTE + 4 : 0);
+      height = top + rows.length * ROW + 24;
       if (first) {
         (view.props.onLayout as Handler<Layout>)(layout(0, VIEW));
         (line!.props.onLayout as Handler<Layout>)(layout(98, 24));
         first = false;
       }
       before?.();
-      (body!.props.onLayout as Handler<Layout>)(layout(BODY_TOP, height - BODY_TOP - 24));
       rows.forEach((row, i) =>
         (row.props.onLayout as Handler<Layout>)(layout(top + i * ROW, ROW - 8)),
       );
