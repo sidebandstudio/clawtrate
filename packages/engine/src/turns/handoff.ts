@@ -316,3 +316,36 @@ export function briefHandoff(
   if (handoff === undefined) return undefined;
   return { handoff, text: reply ? replyTurnText : briefTurnText };
 }
+
+/** The intro of the replies that came back to a task after its call's wait for them ended. */
+export const LATE_REPLIES_INTRO =
+  "These replies came back to this task from other bots after your wait for them ended, from " +
+  "Clawtrate's record. They are not new requests: use them as you need with the message that " +
+  "follows.";
+
+/**
+ * The replies `replies` that came back late to a task, as its next turn gives them: through
+ * `buildHandoff`, each as the bot that wrote it, with the task it was written in. Undefined for
+ * none. From the record.
+ */
+export function lateRepliesHandoff(
+  record: EngineRecord,
+  input: { replies: readonly Message[]; timeZone: string },
+): string | undefined {
+  const { bots } = record.shell();
+  return buildHandoff({
+    intro: LATE_REPLIES_INTRO,
+    entries: input.replies.map((message) => ({
+      id: message.id,
+      who: `${botWho(bots.find((each) => each.id === message.fromBot)?.name)}, from task_id ${message.fromTask ?? ""}`,
+      text: message.text,
+      at: message.createdAt,
+      files: [],
+    })),
+    earlier: false,
+    files: [],
+    moreFiles: false,
+    timeZone: input.timeZone,
+    readTask: false,
+  });
+}

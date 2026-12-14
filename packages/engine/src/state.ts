@@ -158,6 +158,18 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT handed_at FROM messages WHERE id = ?").get(id);
       return row?.handed_at != null;
     },
+    lateReplies: (taskId, ordinal) =>
+      toMessages(
+        db,
+        db
+          .prepare(
+            `SELECT * FROM messages WHERE task_id = ? AND from_task IS NOT NULL
+               AND handed_at IS NULL AND ordinal < ?
+               AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.message_id = messages.id)
+             ORDER BY ordinal`,
+          )
+          .all(taskId, ordinal),
+      ),
     heldFile(taskId, id) {
       const row = db
         .prepare(
@@ -299,10 +311,14 @@ export const PROJECTORS: Record<string, Projector> = {
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
-    // A check-in's message is sent by itself, not by a person reading the task.
-    const byPerson = event.payload.role === "person" && event.payload.checkInId === undefined;
-    if (byPerson) markRead(db, event);
     const { startsTurn } = event.payload;
+    // A reply that came back with no turn of its own is news in its task: no person read it.
+    const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
+    if (late) db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
+    // A check-in's message is sent by itself, not by a person reading the task.
+    const byPerson =
+      event.payload.role === "person" && event.payload.checkInId === undefined && !late;
+    if (byPerson) markRead(db, event);
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);
