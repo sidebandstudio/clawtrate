@@ -173,7 +173,11 @@ function card(request: AgentRequest): PendingCard {
 
 function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
   const ended = turn.status === "failed" ? "run-failed" : "run-ended";
-  return { ...card(request), reason: CLOSED[request.status] ?? ended };
+  return {
+    ...card(request),
+    reason: CLOSED[request.status] ?? ended,
+    ...(request.answeredAt === undefined ? {} : { answeredAt: request.answeredAt }),
+  };
 }
 
 /**

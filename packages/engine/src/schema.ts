@@ -898,6 +898,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN from_task TEXT;
     `,
   },
+  {
+    version: 47,
+    // What an approval asks to do, as its agent's call showed it, and when the person answered a
+    // request. Both null on a request kept before.
+    sql: `
+      ALTER TABLE requests ADD COLUMN action_json TEXT;
+      ALTER TABLE requests ADD COLUMN answered_at INTEGER;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

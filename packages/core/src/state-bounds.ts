@@ -545,7 +545,13 @@ export const STEP: Bound = flagged<Step>()({
   startedTask: ID,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
-const closedCard = object<ClosedCard>()({ id: ID, kind: ENUM, since: NUMBER, reason: ENUM });
+const closedCard = object<ClosedCard>()({
+  id: ID,
+  kind: ENUM,
+  since: NUMBER,
+  reason: ENUM,
+  answeredAt: NUMBER,
+});
 const runError = object<RunError>()({
   message: text(MAX_ERROR_JSON_CHARS),
   kind: NAME,
@@ -768,6 +774,8 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   relation: ENUM,
   exec: execDetail,
   plugin: pluginDetail,
+  // Kept whole or not at all: a cut list of files would count fewer than the change has.
+  action: json(MAX_RECORD_CHARS),
   systemAgent: systemAgentDetail,
   scope: json(MAX_RECORD_CHARS),
   decisionDigest: NAME,

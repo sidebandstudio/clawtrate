@@ -1101,8 +1101,16 @@ const RUNNER: Record<string, Decider> = {
   "turn.request"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
-    const { requestId, kind, prompt, options, status } = command.payload;
-    const payload = { turnId: turn.id, requestId, kind, prompt, options, status };
+    const { requestId, kind, prompt, options, status, action } = command.payload;
+    const payload = {
+      turnId: turn.id,
+      requestId,
+      kind,
+      prompt,
+      options,
+      status,
+      ...(action === undefined ? {} : { action }),
+    };
     return { events: [{ kind: "request.changed", taskId: turn.taskId, payload }], effects: [] };
   },
 

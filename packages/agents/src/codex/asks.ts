@@ -28,6 +28,7 @@ export class OpenAsks {
       prompt: part.prompt,
       options: part.options,
       status: "open",
+      ...(part.action === undefined ? {} : { action: part.action }),
     }));
     const asked: Asked = { rpcId, ask, turn, answers: events.map(() => undefined), events };
     for (const event of events) this.#byEvent.set(event.id, asked);

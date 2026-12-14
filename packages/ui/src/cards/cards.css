@@ -1025,7 +1025,8 @@
   margin: 0;
 }
 
-.card .request-asker {
+.card .request-asker,
+.card .request-reason {
   margin: 4px 0 0;
   font-size: var(--text-md);
   color: var(--text-muted);

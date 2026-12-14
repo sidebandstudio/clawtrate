@@ -20,7 +20,7 @@ import type {
   Task,
   TranscriptItem,
 } from "@clawtrate/core";
-import { cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
+import { approvalHeadline, cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
@@ -118,6 +118,8 @@ export type ApprovalView = {
   };
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
+  /** Why the agent says it asks, under the call, when it gave a reason. */
+  reason: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
   exact: { label: string; text: string } | null;
@@ -146,9 +148,15 @@ export function approvalView(
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
   const asking = card.relation === "helper" ? `A helper of ${own}` : asker;
-  // A plugin's request names its action in the plugin's own words, shown as sent in the summary.
-  const title =
-    card.kind === "plugin" ? `${asking} asks for approval` : `${asking} wants to ${what(card)}`;
+  // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
+  // an engine request whose call the engine recorded, in the shared plain words.
+  const headline =
+    card.action && card.plugin ? approvalHeadline(card.action, card.plugin.title ?? "") : null;
+  const title = headline
+    ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
+    : card.kind === "plugin"
+      ? `${asking} asks for approval`
+      : `${asking} wants to ${what(card)}`;
   const askerLine =
     card.relation === "helper"
       ? `Asked by a helper ${own} started for this task.`
@@ -179,6 +187,18 @@ export function approvalView(
     if (card.exec.cwd) rows.push({ label: "Folder", value: card.exec.cwd, mono: true });
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
     if (card.exec.warningText) rows.push({ label: "Warning", value: card.exec.warningText });
+  } else if (headline) {
+    const code = compact(headline.call);
+    summary = {
+      lead: "",
+      code,
+      codeFull: code === headline.call ? null : headline.call,
+      middle: "",
+      machine: null,
+    };
+    const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
+    exact = { label: label[card.action!.kind], text: headline.call };
+    if (card.agentId) rows.push({ label: "Asked by", value: asker });
   } else if (card.plugin) {
     summary = {
       lead:
@@ -237,6 +257,7 @@ export function approvalView(
     title,
     summary,
     askerLine,
+    reason: (headline && card.action?.reason) || null,
     warnings: approvalWarnings(card),
     exact,
     argv,
