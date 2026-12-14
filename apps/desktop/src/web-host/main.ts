@@ -37,7 +37,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   devRunDir,
-  devT3CodeAddress,
   readDevConnection,
   selectInstance,
   startHostRuntime,
@@ -156,10 +155,6 @@ async function main(): Promise<void> {
         devOnly: tokenDisabled,
         recheckDevGateway: () => readDevConnection(REPO_ROOT, { instance }),
         readOnly: values["read-only"],
-        // Run from the checkout: T3 Code's own port here is never used, whoever typed it.
-        devBuild: true,
-        // Only the development instance's own T3 Code stand-in, never T3 Code's usual address.
-        ...(devGateway ? { t3CodeAddress: devT3CodeAddress(REPO_ROOT, devGateway.instance) } : {}),
         // The setup look never resumes a saved gateway.
         resume: start.resume,
       });
