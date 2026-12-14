@@ -98,6 +98,7 @@ export {
 export {
   createTurnRunner,
   FAILURE_TEXT_MAX_CHARS,
+  carriedOnLine,
   FRESH_CONVERSATION_LINE,
   MODEL_REFUSED_LINE,
   SESSION_IDLE_MS,

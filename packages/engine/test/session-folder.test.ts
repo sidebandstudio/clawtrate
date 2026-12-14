@@ -21,6 +21,7 @@ import {
   createBotResolver,
   createTurnRunner,
   EVENT_RETENTION_MS,
+  carriedOnLine,
   FRESH_CONVERSATION_LINE,
   Live,
   type EngineRecord,
@@ -262,11 +263,14 @@ function engine(stand = agent()) {
     record = testRecord(path, { newId: randomUUID });
     start();
   };
+  /** The lines that say a new conversation began: with what was said before, or, with none, fresh. */
   const lines = (taskId: string) =>
     record
       .snapshot(taskId)
       .messages.filter(
-        (message) => message.role === "system" && message.text === FRESH_CONVERSATION_LINE,
+        (message) =>
+          message.role === "system" &&
+          (message.text === FRESH_CONVERSATION_LINE || message.text === carriedOnLine("codex")),
       );
   return {
     stand,

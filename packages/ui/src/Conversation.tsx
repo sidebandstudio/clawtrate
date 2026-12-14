@@ -10,7 +10,8 @@ import type {
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
-import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
+import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
+import { WaitFigure } from "./WaitScene.tsx";
 import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
 import {
   adoptLegacyDraft,
@@ -85,7 +86,7 @@ import {
   OpenTaskContext,
   TrailingCards,
 } from "./cards/index.ts";
-import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
+import { Composer, reachable, type AddDraft, type NeedsYou, type Notice } from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
@@ -134,6 +135,7 @@ import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from 
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles, type RequestFile } from "./ReplyFiles.tsx";
+import { OldDrafts } from "./OldDrafts.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -1180,8 +1182,11 @@ function EmptyState({
   job,
   note,
   under = false,
+  figure,
 }: {
   bot?: Bot | undefined;
+  /** In place of the bot's face: the bot at work, while the app waits for its engine. */
+  figure?: ReactNode;
   title: string;
   under?: boolean;
   body: string | null;
@@ -1195,7 +1200,7 @@ function EmptyState({
   const empty = (
     <div className="empty" aria-busy={busy || undefined}>
       <div>
-        {bot && <Avatar bot={bot} />}
+        {figure ?? (bot && <Avatar bot={bot} />)}
         {under ? <h2 className="empty-title">{title}</h2> : <h1 tabIndex={-1}>{title}</h1>}
         {body && <p>{body}</p>}
         {job && (
@@ -1677,6 +1682,7 @@ export function Conversation({
   });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const requestFile = useRef<RequestFile>(null);
+  const addDraft = useRef<AddDraft>(null);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
   const focusAfterAsk = useRef(false);
@@ -1765,6 +1771,12 @@ export function Conversation({
     !connection.error &&
     [...confirmations.values()].some((each) => each.engineId === connection.gatewayId);
   const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
+  // On the engine, while it is tried: a chat with nothing kept shows its bot at work.
+  const { stage } = useWait(connection);
+  const engineWait =
+    connection.engine === true &&
+    connection.status !== "connected" &&
+    (stage === "opening" || stage === "slow" || stage === "trying");
   const draftScope = draftScopeOf(connection);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
   // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
@@ -2014,8 +2026,27 @@ export function Conversation({
     !hasLive
   ) {
     // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
-    // the chat's own answer.
-    body = <EmptyState under bot={bot} title={OTHER_WORDS.loadingMessages} body={null} />;
+    // the chat's own answer; at work while the engine is away.
+    body = (
+      <EmptyState
+        under
+        bot={bot}
+        {...(engineWait ? { figure: <WaitFigure bot={bot} /> } : {})}
+        title={OTHER_WORDS.loadingMessages}
+        body={null}
+      />
+    );
+  } else if (!online && (!transcript || itemCount === 0) && !hasLive && engineWait) {
+    // Nothing was saved for this task: its bot at work, while the strip says the wait.
+    body = (
+      <EmptyState
+        under
+        bot={bot}
+        figure={<WaitFigure bot={bot} />}
+        title={OTHER_WORDS.loadingMessages}
+        body={null}
+      />
+    );
   } else if (!online && (!transcript || itemCount === 0) && !hasLive) {
     // Nothing was saved for this task, and nothing can load until the gateway is back.
     body = (
@@ -2256,6 +2287,18 @@ export function Conversation({
       {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
       {task && !firstRun && bot && (interactive || saved || reconnecting !== null) && (
         <>
+          {connection.engine === true &&
+            draftScope !== null &&
+            connection.otherComputer?.current !== true &&
+            connection.machine?.kept?.current !== true && (
+              <OldDrafts
+                key={`${draftScope}:${task.key}`}
+                scope={draftScope}
+                taskKey={task.key}
+                addDraft={addDraft}
+                onAnnounce={onAnnounce}
+              />
+            )}
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
@@ -2302,6 +2345,7 @@ export function Conversation({
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
               requestFile={requestFile}
+              addDraft={addDraft}
               holding={held}
             />,
             composerHost,
