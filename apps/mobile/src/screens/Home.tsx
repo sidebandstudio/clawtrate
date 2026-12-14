@@ -16,6 +16,9 @@ import {
   type FlatListProps,
 } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import type { FirstBotFlow } from "../presentation/first-bot.ts";
+import { FirstBot } from "./FirstBot.tsx";
+import { StarterCard } from "../components/StarterCard.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { ChatMenuHost } from "../components/ChatMenuButton.tsx";
 import { useBotActions, type HeldBot } from "../components/BotActions.tsx";
@@ -426,6 +429,7 @@ type Entry =
 
 export function Home({
   state,
+  firstBot,
   work,
   showStatus = true,
   besideChat = false,
@@ -444,6 +448,7 @@ export function Home({
   onSearch,
 }: {
   state: ClawtrateState;
+  firstBot?: FirstBotFlow | undefined;
   work?: Work | undefined;
   showStatus?: boolean;
   besideChat?: boolean;
@@ -816,6 +821,33 @@ export function Home({
       )}
       {/* A refused change, where it is seen however far Home is scrolled. */}
       {actions.notice && <View style={{ paddingHorizontal: S["space-2"] }}>{actions.notice}</View>}
+      {firstBot?.first ? (
+        <FirstBot state={state} first={firstBot.first} active={active} />
+      ) : (
+        roster()
+      )}
+      {work &&
+        state.bots
+          .filter((bot) => hostsFor.has(bot.id))
+          .map((bot) => (
+            <BotTaskHost
+              key={bot.id}
+              hosts={hosts}
+              state={state}
+              bot={bot}
+              now={now}
+              openKey={selectedKey}
+              onTaskGone={onTaskGone}
+              onOpenBeside={onOpenBeside}
+            />
+          ))}
+      {actions.sectionSheet}
+      {actions.duplicateSheet}
+    </ScreenFrame>
+  );
+
+  function roster() {
+    return (
       <HostedList<Entry>
         hosts={hosts}
         testID={all ? "all-tasks" : "home"}
@@ -967,6 +999,7 @@ export function Home({
         }}
         ListFooterComponent={
           <>
+            {firstBot?.starters && <StarterCard starters={firstBot.starters} />}
             {note && (
               <View
                 testID={`list-note-${note.state}`}
@@ -987,23 +1020,6 @@ export function Home({
           </>
         }
       />
-      {work &&
-        state.bots
-          .filter((bot) => hostsFor.has(bot.id))
-          .map((bot) => (
-            <BotTaskHost
-              key={bot.id}
-              hosts={hosts}
-              state={state}
-              bot={bot}
-              now={now}
-              openKey={selectedKey}
-              onTaskGone={onTaskGone}
-              onOpenBeside={onOpenBeside}
-            />
-          ))}
-      {actions.sectionSheet}
-      {actions.duplicateSheet}
-    </ScreenFrame>
-  );
+    );
+  }
 }

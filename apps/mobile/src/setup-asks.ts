@@ -3,7 +3,9 @@ import type { SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { botListStamp } from "../../../packages/ui/src/stamp.ts";
 import type { Runtime } from "./runtime.ts";
 
-type Pending = SetupAsk & {
+export type PhoneAsk = SetupAsk & { firstMessage?: true };
+
+type Pending = PhoneAsk & {
   key: string | null;
   sessionId: string | null;
   messageId: string | null;
@@ -44,7 +46,7 @@ export function createSetupAsks(
 ) {
   const pending = new Map<string, Pending>();
   return {
-    created(botId: string, ask?: SetupAsk) {
+    created(botId: string, ask?: PhoneAsk) {
       const state = read();
       if (ask && (ask.botId !== botId || !sameStamp(ask.stamp, state.connection))) return;
       if (!ask || botListed(state, botId) === false) {
@@ -84,6 +86,7 @@ export function createSetupAsks(
       const id = ask.messageId;
       return {
         state: ask.state,
+        ...(ask.firstMessage ? { firstMessage: ask.text } : {}),
         // On the engine, a made bot's whole job, shown before the ask is pressed.
         ...(ask.job !== undefined ? { job: ask.job } : {}),
         ask: async () => {

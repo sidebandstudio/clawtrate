@@ -10,7 +10,7 @@ import {
   PictureSaveRefused,
   reviewOf,
 } from "@clawtrate/core";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -18,6 +18,26 @@ import { CHANGED_SINCE_READ, type BotPurged } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 describe("a bot's files on the engine", () => {
+  it("F-714: a failed folder creation keeps the reserved ID for a confirmed retry", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    writeFileSync(join(home, "bots", "scout"), "Already here.");
+    await expect(bot(me, "Scout")).rejects.toMatchObject({ made: { 0: "scout" } });
+    expect(me.client.bot("scout")?.status).toBe("failed");
+    const read = await me.apply({ type: "readBotDelete", botId: "scout" });
+    await expect(
+      me.apply({
+        type: "deleteBot",
+        botId: "scout",
+        stamp: read.stamp,
+        reviewed: reviewOf(read),
+        typed: "Scout",
+        deleteFiles: false,
+      }),
+    ).resolves.toMatchObject({ kind: "answered" });
+    expect(await bot(me, "Scout")).toBe("scout-2");
+  });
+
   it("reads the bot's instructions, and refuses a memory write held to a stale hash", async () => {
     const { address } = await engine([]);
     const me = await peer(address);

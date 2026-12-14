@@ -1023,6 +1023,69 @@ describe("the iOS app", () => {
     expect(proxy.connections).toBe(connections);
   });
 
+  // The checks share one engine. This runs before any of them seeds a bot.
+  it(
+    "on the engine: F-005 F-714: one message on Home makes the first bot, then starters wait for their own messages",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = env.engine;
+      const words = "Water the beds";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Juniper", "Scout"]));
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("first-bot", [
+        waitFor({ id: "first-bot-name", text: "Juniper" }, 120_000),
+        waitFor({ id: "composer-field" }),
+        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
+        { inputText: words },
+        see({ id: "composer-field", text: words }),
+        see({ id: "first-bot-claude" }),
+        see({ id: "first-bot-codex" }),
+      ]);
+      await shoot("first-bot", "dark");
+      await steps("first-agent", [
+        tap({ id: "first-bot-codex" }),
+        waitFor({ id: "first-bot-plan", text: "Your ChatGPT plan" }),
+        see({ id: "send", enabled: true }),
+      ]);
+      await shoot("first-agent", "dark");
+      await steps("first-picture", [
+        tap({ id: "first-bot-picture" }),
+        waitFor({ id: "creature-shellfolk" }),
+      ]);
+      await shoot("first-picture", "dark");
+      await steps("first-send", [
+        tap({ id: "first-bot-picture" }),
+        tap({ id: "send", enabled: true }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+      ]);
+      await shoot("first-chat", "dark");
+      const first = await engineBotNamed(url, credential, "Juniper");
+      expect(first.job).toBe("");
+      const main = (await engineTasks(url, credential, first.id)).find((task) => task.isMain)!;
+      expect((await engineSent(url, credential, main.key)).map((sent) => sent.text)).toEqual([
+        words,
+      ]);
+      await steps("first-starters", [
+        { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
+        waitFor({ id: "starter-scout" }),
+        tap({ id: "starter-scout" }),
+        scrollTo({ id: "starters-add", text: "Add 1 bot" }, "DOWN"),
+      ]);
+      await shoot("first-starters", "dark");
+      await steps("first-add", [tap({ id: "starters-add" }), waitFor(lit("Added"), 120_000)]);
+      await shoot("first-added", "dark");
+      const scout = await engineBotNamed(url, credential, "Scout");
+      expect(scout.subscription).toBe(first.subscription);
+      const chat = (await engineTasks(url, credential, scout.id)).find((task) => task.isMain)!;
+      expect(await engineSent(url, credential, chat.key)).toEqual([]);
+    },
+  );
+
   const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const searchCheck = searchOnDuo
     ? "on the engine: F-622 F-693: Search opens on iPhone Duo"
@@ -6886,41 +6949,41 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      const names = ["Comfrey", "Cicely"];
-      onTestFinished(() => engineRemoveBots(url, credential, [...names, "Comfrey two"]));
-      const [comfrey, cicely] = await engineBots(url, credential, names);
-      const row = { id: `bot-${comfrey}` };
+      const names = ["Vervain", "Orache"];
+      onTestFinished(() => engineRemoveBots(url, credential, [...names, "Vervain two"]));
+      const [vervain, orache] = await engineBots(url, credential, names);
+      const row = { id: `bot-${vervain}` };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
         await steps("bot-copy-home", [
           waitFor({ id: "home" }, 120_000),
           waitFor(row, 60_000),
-          waitFor({ id: `bot-${cicely}` }, 60_000),
+          waitFor({ id: `bot-${orache}` }, 60_000),
         ]);
         await steps("bot-copy-menu", [
-          ...holdUntilShown(row, "Duplicate…", "Hold Comfrey"),
+          ...holdUntilShown(row, "Duplicate…", "Hold Vervain"),
           see("Share…"),
         ]);
         await shoot("bot-copy-menu", "dark");
         // Another bot's name: the engine's reason under the field, and the name kept.
         await steps("bot-copy-refused", [
           tap("Duplicate…"),
-          waitFor({ id: "duplicate-name", text: "Comfrey copy" }, 20_000),
-          typeInto("duplicate-name", "Cicely"),
+          waitFor({ id: "duplicate-name", text: "Vervain copy" }, 20_000),
+          typeInto("duplicate-name", "Orache"),
           tap({ id: "duplicate-send" }),
           waitFor(
-            { id: "duplicate-error", text: lit("Another bot is already called Cicely.") },
+            { id: "duplicate-error", text: lit("Another bot is already called Orache.") },
             30_000,
           ),
-          see({ id: "duplicate-name", text: "Cicely" }),
+          see({ id: "duplicate-name", text: "Orache" }),
         ]);
         await shoot("bot-copy-duplicate-refused", "dark");
         await steps("bot-copy-made", [
-          typeInto("duplicate-name", "Comfrey two"),
+          typeInto("duplicate-name", "Vervain two"),
           notSee({ id: "duplicate-error" }),
           tap({ id: "duplicate-send" }),
-          waitFor({ id: "title-pill", text: "Comfrey two" }, 60_000),
+          waitFor({ id: "title-pill", text: "Vervain two" }, 60_000),
         ]);
         await shoot("bot-copy-opened", "dark");
         await steps("bot-copy-import", [
@@ -6937,7 +7000,7 @@ describe("the iOS app", () => {
           tap({ id: "import-cancel" }),
           waitGone({ id: "import-choose" }),
           waitFor(row, 20_000),
-          ...holdUntilShown(row, "Share…", "Hold Comfrey to share"),
+          ...holdUntilShown(row, "Share…", "Hold Vervain to share"),
           tap("Share…"),
           waitFor("Save to Files", SHARE_SHEET_MS),
         ]);
@@ -10641,9 +10704,20 @@ describe("the iOS app", () => {
       const read = ".*cat AGENTS\\.md.*";
       const readLine = async () =>
         (await layout()).get("action-line")?.find((box) => /cat AGENTS\.md/.test(box.text));
-      /** The result Raw shows, as one text. */
-      const rawResult = async () =>
-        ((await layout()).get("action-raw-block-text") ?? []).map((part) => part.text).join("\n");
+      // Arguments and Result share an id. On the folded Duo the result can be below the composer.
+      const rawResult = { id: "action-raw-block-text", text: lit(ENGINE_INSTRUCTIONS) };
+      const showRawResult: Step[] = [
+        {
+          scrollUntilVisible: {
+            element: rawResult,
+            direction: "DOWN",
+            timeout: TRANSCRIPT_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+        see(rawResult),
+      ];
       launch({ fresh: true, engine: true });
       await steps("engine-action-card", [
         waitFor({ id: "home" }, 120_000),
@@ -10703,13 +10777,13 @@ describe("the iOS app", () => {
         see({ id: "action-tab-readable", selected: true }),
         tap({ id: "action-tab-raw", below: { id: "transcript-start" } }),
         see({ id: "action-tab-raw", selected: true }),
-        // Only Raw read from the engine's record holds the result; loading, refused and failed
-        // Raw have no block.
-        waitFor({ id: "action-raw-block-text" }, 30_000),
+        // #2420: the call as the agent gave it, with the folder it ran in.
+        waitFor(
+          { id: "action-raw-block-text", text: `(?s).*"cwd": "${lit(ENGINE_FOLDER)}".*` },
+          30_000,
+        ),
+        ...showRawResult,
       ]);
-      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
-      // #2420: the call as the agent gave it, with the folder it ran in.
-      expect(await rawResult()).toContain(`"cwd": "${ENGINE_FOLDER}"`);
       await shoot("engine-action-raw");
 
       // F-429: leaving the task and coming back, it is still open, on Raw.
@@ -10720,15 +10794,14 @@ describe("the iOS app", () => {
         // It opens at its end: the open card's line is above, with its Raw under it.
         waitFor({ id: "transcript" }, 60_000),
         scrollTo({ id: "action-line", text: read }, "UP", TRANSCRIPT_SCROLL_MS),
-        scrollTo({ id: "action-raw-block-text" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         see({ id: "action-tab-raw", selected: true }),
+        ...showRawResult,
       ]);
-      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
 
       // F-090: the run's id is off its record; touch and hold on the run line copies it.
       setPasteboard("engine-run-copied", "Clawtrate action check: before Copy run id");
       await steps("engine-run-hold", [
-        scrollTo({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
         { longPressOn: { id: "run-line", text: ".*actions?.*" } },
         waitFor("Copy run id", 10_000),
       ]);

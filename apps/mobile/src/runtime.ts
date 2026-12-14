@@ -80,7 +80,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`): what only a gateway answers isn't shown. */
   engine?: true;
-  work?: Pick<EngineClient, "follow" | "unfollow" | "record">;
+  work?: Pick<EngineClient, "follow" | "unfollow" | "record" | "bot">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.

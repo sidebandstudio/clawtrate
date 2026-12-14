@@ -908,7 +908,12 @@ export function Chat({
   /** Under the chat it opened, unseen: nothing is marked read. */
   covered?: boolean;
   syncPhase?: SyncPhase;
-  setupAsk?: { state: SetupAsk["state"]; job?: string; ask: () => void } | null;
+  setupAsk?: {
+    state: SetupAsk["state"];
+    firstMessage?: string;
+    job?: string;
+    ask: () => void;
+  } | null;
   backSwipe?: SwipeBackProps;
 }) {
   const runtime = useRuntime();
@@ -2236,7 +2241,10 @@ export function Chat({
           />
           {body}
           {setupAsk?.state === "unasked" && (
-            <Empty title={notAskedWords(redact(bot.name))} body={null}>
+            <Empty
+              title={setupAsk.firstMessage ? "Message not sent" : notAskedWords(redact(bot.name))}
+              body={setupAsk.firstMessage ? redact(setupAsk.firstMessage) : null}
+            >
               {setupAsk.job !== undefined && (
                 <View testID="setup-ask-job" style={{ alignSelf: "stretch", gap: S["space-1"] }}>
                   <Txt accessibilityRole="header" weight="medium">
@@ -2249,7 +2257,7 @@ export function Chat({
               )}
               <Button
                 testID="ask-to-set-up"
-                label={askWords(redact(bot.name))}
+                label={setupAsk.firstMessage ? "Retry" : askWords(redact(bot.name))}
                 disabled={!online || !writes || !taskOpen}
                 onPress={setupAsk.ask}
               />

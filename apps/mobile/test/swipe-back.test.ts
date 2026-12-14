@@ -118,6 +118,8 @@ vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({
     work,
+    firstBot,
+    besideChat,
     selectedKey,
     onOpenBeside,
     onOpenBot,
@@ -129,6 +131,8 @@ vi.mock("../src/screens/Home.tsx", () => ({
     createElement("Home", {
       onPress: () => onOpenBot("spruce"),
       work,
+      firstBot,
+      besideChat,
       selectedKey,
       onOpenBeside,
       onNewBot,
@@ -360,6 +364,30 @@ const duo: WindowShape = {
   safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
   regions: [],
 };
+
+it("F-005: unfolding keeps the first bot form in Home beside the empty chat", async () => {
+  const stamp = { gatewayId: "garden", target: 1, connectedAt: 2 };
+  client.store.set({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...stamp,
+      engine: true,
+      status: "connected",
+      canWrite: true,
+      canAdmin: true,
+    },
+    discovery: { ...initialState.discovery, status: "ready", botsRead: stamp, tasksRead: stamp },
+  });
+  const renderer = await draw();
+  const home = () => host(renderer.root, "Home")[0]!.props;
+  await act(async () => home().firstBot.first.patch({ name: "Spruce" }));
+  native.shape = duo;
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(home().besideChat).toBe(true);
+  expect(home().firstBot.first.name).toBe("Spruce");
+  expect(host(renderer.root, "NoChat")).toHaveLength(1);
+});
 
 it("F-553: opening a task on the open Duo keeps Home beside the chat", async () => {
   native.shape = duo;
