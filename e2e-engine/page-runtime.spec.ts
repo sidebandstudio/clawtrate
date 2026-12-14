@@ -176,10 +176,6 @@ for (let i = 0; i < 20; i++)
   test(`F-065 a private preview pictures a canvas at its real scale and a tall page to its end ${i}`, async ({
     page,
   }) => {
-    if (process.env.CI)
-      (await import("node:child_process")).execSync(
-        "sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'",
-      );
     const { frame, worker, preview } = await pageRuntime();
     // A canvas twice its drawn size and redrawn every frame, then enough page to pass the
     // preview's own viewport, ending in a green bar.
