@@ -336,3 +336,50 @@ test("#1370: a page, JSON and a table the bot hands over: the page drawn in its 
   expect(windows).toBe(0);
   expect(outside).toEqual([]);
 });
+
+test("F-065 F-115 a bot publishes one React page in chat, saved and restored from the same delivery", async ({
+  page,
+}) => {
+  const bot = await seedBot(HOST, "Verbena");
+  const key = await seedTask(HOST, bot, "Study planets");
+  madeByBot(bot, {
+    "out/study.tsx": `import { useState } from "react";
+    export default function Deck(){
+      const [flipped,flip]=useState<boolean>(false);
+      return <button onClick={()=>flip(!flipped)}>{flipped?"Saturn":"Which planet has Titan?"}</button>
+    }`,
+  });
+  await openTask(page, HOST, "Verbena", "Study planets");
+  const field = page.getByTestId("composer-input");
+  await field.fill("publish page out/study.tsx");
+  await field.press("Enter");
+  const post = page.getByTestId("interactive-page");
+  const card = post.frameLocator("iframe").getByRole("button");
+  await expect(card).toHaveText("Which planet has Titan?", { timeout: 30000 });
+  await expect(page.getByTestId("bot-file")).toHaveCount(0);
+  await card.click();
+  await expect(card).toHaveText("Saturn");
+  const [saved] = await Promise.all([
+    page.waitForEvent("download"),
+    post.getByRole("button", { name: "Save Study session.html" }).click(),
+  ]);
+  expect(saved.suggestedFilename()).toBe("Study session.html");
+  expect(readFileSync(await saved.path(), "utf8")).toContain("Which planet has Titan?");
+  const listed = await handedList(HOST, key);
+  expect(listed.files.map(({ name, mimeType }) => [name, mimeType])).toEqual([
+    ["Study session.html", "application/vnd.clawtrate.page"],
+  ]);
+  const pane = page.getByTestId("work-panel");
+  if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane.getByRole("tab", { name: "Files" }).click();
+  await pane
+    .getByTestId("sent-in-chat")
+    .getByRole("button", { name: /^Study session/ })
+    .click();
+  await expect(pane.getByText(/This page runs in the conversation/)).toBeVisible();
+  await expect(pane.locator("iframe")).toHaveCount(0);
+  await expect(card).toHaveText("Saturn");
+  await page.reload();
+  await openTask(page, HOST, "Verbena", "Study planets");
+  await expect(card).toHaveText("Which planet has Titan?", { timeout: 30000 });
+});
