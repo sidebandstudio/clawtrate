@@ -8,6 +8,7 @@ import {
   expect,
   openFixture,
   OTTO_DISK,
+  settingsPage,
   settle,
   showList,
   SIZES,
@@ -88,7 +89,7 @@ for (const size of [DESKTOP, PHONE])
         await expect(gear).toBeFocused();
         await expect(gear).not.toHaveCSS("outline-style", "none");
         await page.keyboard.press("Enter");
-        await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+        await expect(settingsPage(page).first()).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(gear).toBeFocused();
       });
@@ -357,9 +358,9 @@ test.describe("1440 dark", () => {
       // Nothing has focus, so Settings has no opener to give it back to.
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await page.keyboard.press("ControlOrMeta+,");
-      await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+      await expect(settingsPage(page).first()).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+      await expect(settingsPage(page)).toHaveCount(0);
       await expect
         .poll(() =>
           page.evaluate(() => {

@@ -579,9 +579,9 @@ describe("Settings' parts on the engine", () => {
     // Each entry left keeps its name and, where it has one, its own line.
     expect(engine.map(([, name]) => name)).toEqual([
       "Providers",
-      "General",
       "Usage",
       "Machines",
+      "General",
       "Updates",
     ]);
     // Providers has no default model on the engine: found by its name alone.

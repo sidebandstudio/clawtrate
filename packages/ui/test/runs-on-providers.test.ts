@@ -419,8 +419,8 @@ describe("Settings › Providers", () => {
   it("F-477: is titled Providers, a row each subscription with its plan and bots, amber signed out", () => {
     const html = settings();
     expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Providers<\/h3>/);
-    expect(html).toMatch(/class="b-nav-item"[^>]*>Providers</);
-    expect(html).not.toMatch(/class="b-nav-item"[^>]*>Accounts</);
+    expect(html).toMatch(/class="b-nav-item"[^>]*>.*?<span>Providers</);
+    expect(html).not.toMatch(/class="b-nav-item"[^>]*>.*?<span>Accounts</);
     const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
     const rows = [...list.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
     expect(rows).toEqual([

@@ -5,7 +5,7 @@
 // the palette is checked against a real engine in e2e-engine/search.spec.ts.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
@@ -139,11 +139,14 @@ test("F-033: Cmd/Ctrl+K opens the palette from anywhere, the rail's Search butto
   // A click on the scrim closes it too.
   await page.mouse.click(20, 880);
   await expect(palette(page)).toHaveCount(0);
-  // Not while another dialog is open.
+  // From Settings too, which is a page, not a dialog: Escape closes the palette and leaves Settings.
   await page.keyboard.press("ControlOrMeta+,");
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(settingsPage(page).first()).toBeVisible();
   await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(palette(page)).toHaveCount(0);
+  await expect(settingsPage(page).first()).toBeVisible();
 });
 
 test("F-033: one query searches bots, tasks, messages, files, links, routines and settings, and only the groups that found something are drawn", async ({
@@ -390,7 +393,7 @@ test("F-033: Enter opens a bot, a task, a routine and a setting where it lives, 
   await page.keyboard.press("ControlOrMeta+K");
   await page.keyboard.type("quiet hours");
   await page.keyboard.press("Enter");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await expect(settings.locator("#b-section-title")).toHaveText("General");
 });
 

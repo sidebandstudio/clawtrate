@@ -1,23 +1,13 @@
-- dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "General"
-    - button "Usage"
-    - button "Gateway"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Updates":
-    - button "Close settings"
-    - heading "Updates" [level=3]
-    - heading "Clawtrate on this device" [level=4]
-    - group "Update status": Clawtrate 0.1.0 Preparing Clawtrate 0.2.0 for restart…
-    - text: Update track
-    - radiogroup "Update track":
-      - radio "Stable" [checked] [disabled]
-      - text: Stable
-      - radio "Beta" [disabled]
-      - text: Beta
-    - group: Build details
-    - button "Credits and licenses"
-    - status: Preparing Clawtrate 0.2.0 for restart…
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status": Clawtrate 0.1.0 Preparing Clawtrate 0.2.0 for restart…
+  - text: Update track
+  - radiogroup "Update track":
+    - radio "Stable" [checked] [disabled]
+    - text: Stable
+    - radio "Beta" [disabled]
+    - text: Beta
+  - group: Build details
+  - button "Credits and licenses"
+  - status: Preparing Clawtrate 0.2.0 for restart…

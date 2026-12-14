@@ -153,7 +153,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
                 .evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)),
             ).toBe(true);
             await picture(
-              page.getByRole("dialog"),
+              page.getByTestId("settings"),
               `updates/${state}-${tracks}-${size.name}-${theme}.png`,
             );
           });
@@ -301,14 +301,14 @@ for (const size of SIZES)
       await openBetaUpdates(page, "offered", "&track=nightly");
       await expect(sections(page)).toHaveCount(3);
       await settle(page);
-      await picture(page.getByRole("dialog"), `updates/whats-new-offered-${size.name}.png`);
+      await picture(page.getByTestId("settings"), `updates/whats-new-offered-${size.name}.png`);
     });
     test(`F-554: this build's list, opened, at ${size.name}`, async ({ page }) => {
       await openBetaUpdates(page, "nothing-newer", "&track=nightly");
       await sections(page).locator(":scope > summary").click();
       await expect(sections(page).getByRole("listitem").first()).toBeVisible();
       await settle(page);
-      await picture(page.getByRole("dialog"), `updates/whats-new-running-${size.name}.png`);
+      await picture(page.getByTestId("settings"), `updates/whats-new-running-${size.name}.png`);
     });
   });
 
@@ -330,7 +330,7 @@ test.describe("what this build added, by keyboard", () => {
     await expect(sections(page)).toHaveAttribute("open", "");
     await expect(sections(page).getByRole("listitem").first()).toBeVisible();
     await settle(page);
-    await picture(page.getByRole("dialog"), "updates/whats-new-keyboard-light-1440.png");
+    await picture(page.getByTestId("settings"), "updates/whats-new-keyboard-light-1440.png");
   });
 });
 

@@ -193,7 +193,10 @@ test("pairs for read with a gateway on loopback, shows its build in Settings, an
       expect(updates.build?.releaseDate).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
       const built = `${updates.build!.releaseDate!.slice(0, 16).replace("T", " ")} UTC`;
       await view.keyboard.press("Control+,");
-      const settings = view.getByRole("dialog", { name: "Settings" });
+      // Settings is a page: its list in the rail, its section where the chat was.
+      const settings = view
+        .getByRole("navigation", { name: "Settings" })
+        .or(view.getByTestId("settings"));
       await settings.getByRole("button", { name: "Updates", exact: true }).click();
       const details = settings.getByTestId("build-details");
       const fact = (label: string) =>

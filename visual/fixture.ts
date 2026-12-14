@@ -326,6 +326,14 @@ export async function picture(target: Page | Locator, name: string): Promise<voi
 }
 
 /**
+ * Settings as shown: a page in the window, not a dialog. Its list of sections stands in the rail
+ * where the bots were, and its section in the main pane where the chat was; this is both. Use
+ * `.first()` where one element is wanted (is it shown).
+ */
+export const settingsPage = (page: Page): Locator =>
+  page.getByRole("navigation", { name: "Settings" }).or(page.getByTestId("settings"));
+
+/**
  * Let layout, ResizeObservers and the follow-to-end logic settle: wait until the browser has
  * drawn two more frames. `page.clock` swaps the page's requestAnimationFrame for a timer that
  * fires whether or not anything was drawn, so a busy runner could reach the screenshot with
@@ -512,7 +520,7 @@ export const STATE_SCENES: StateScene[] = [
     query: `scene=offline-unreachable&${OTTO_DISK}`,
     prepare: async (page) => {
       await page.keyboard.press("ControlOrMeta+,");
-      await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+      await expect(settingsPage(page).first()).toBeVisible();
     },
   },
   {

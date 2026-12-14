@@ -3,7 +3,16 @@
 // packages/core/test/turn-limit.test.ts; the card it leads to is checked in
 // live.behaviour.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -14,7 +23,7 @@ async function openPane(
 ) {
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`, theme);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: section, exact: true }).click();
   await expect(settings.getByRole("heading", { name: section, level: 3 })).toBeVisible();
   return settings;
@@ -56,13 +65,12 @@ test.describe("the turn time limit", () => {
       )
       .toBe(20);
     await expect(limit).toHaveValue("20");
-    // Kept on reopening.
+    // Kept on reopening (Settings opens on Providers: General is chosen again).
     await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+,");
+    await settingsPage(page).getByRole("button", { name: "General", exact: true }).click();
     await expect(
-      page
-        .getByRole("dialog", { name: "Settings" })
-        .getByRole("spinbutton", { name: "Turn time limit" }),
+      settingsPage(page).getByRole("spinbutton", { name: "Turn time limit" }),
     ).toHaveValue("20");
   });
 });
