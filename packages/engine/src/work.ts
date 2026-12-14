@@ -4,12 +4,14 @@
 // most a bot may do here, which starts at no limit; the folder each bot works in, under this
 // computer's own bots folder and named by the bot's id; and this computer's own environment and
 // sign-ins. It dials out to the home, so it needs no open port.
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   fsyncSync,
   lstatSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -17,19 +19,33 @@ import {
   writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
-import type { AgentAdapter, AgentSession, PermissionMode } from "@clawtrate/agents";
+import type {
+  AgentAdapter,
+  AgentEvent,
+  AgentSession,
+  OpenSessionInput,
+  PermissionMode,
+  RequestAnswer,
+  SteerInput,
+  TurnChoice,
+  TurnInput,
+  TurnLink,
+} from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
 import { prepareHome } from "./home.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import { Refusal } from "./refusal.ts";
 import { PING_INTERVAL_MS } from "./server.ts";
+import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
+import { engineCard } from "./tools/message-bot.ts";
 import { ENGINE_PROTOCOL, isDeviceName } from "./wire/frames.ts";
+import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
 /** This computer's switch and limit, in its home. */
 export const WORK_FILE = "work.json";
@@ -108,6 +124,124 @@ function frameOf(data: RawData | string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
+}
+
+export const NO_SUCH_SUBSCRIPTION =
+  "This computer runs a bot only on its own sign-in of the bot's agent.";
+/** What the home is told of a frame of its that isn't one this computer takes. */
+const REFUSED = "This computer didn't take that.";
+/** A frame to the home stays within what the home takes from a socket. */
+const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
+
+/** One link's turns, as `serve` makes them. */
+interface Served {
+  receive(body: Record<string, unknown>): void;
+  close(): void;
+}
+
+/** A session the home opened on the link, and the turn it runs now, the only one its proxy takes. */
+interface Serving {
+  session?: AgentSession;
+  turnId: string | undefined;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string";
+const isNames = (value: unknown): value is { id: string; name: string }[] =>
+  Array.isArray(value) && value.every((each) => isObject(each) && isText(each.id) && isText(each.name));
+
+const linksOf = (value: unknown): TurnLink[] => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(REFUSED);
+  return value.map((link) => {
+    if (!isObject(link) || !isText(link.taskId) || !isText(link.name)) throw new Error(REFUSED);
+    return { taskId: link.taskId, name: link.name };
+  });
+};
+
+const choiceOf = (value: unknown): TurnChoice => {
+  if (!isObject(value) || typeof value.fast !== "boolean") throw new Error(REFUSED);
+  const choice: { -readonly [K in keyof TurnChoice]: TurnChoice[K] } = { fast: value.fast };
+  for (const key of ["model", "effort", "fastTier"] as const) {
+    const given = value[key];
+    if (given === undefined) continue;
+    if (!isText(given)) throw new Error(REFUSED);
+    choice[key] = given;
+  }
+  return choice;
+};
+
+/**
+ * A turn as the home sends it, taken field by field. It carries no file: a path the home names is
+ * never one here.
+ */
+function turnInputOf(value: unknown): TurnInput {
+  if (!isObject(value) || !isText(value.turnId) || !isText(value.text)) throw new Error(REFUSED);
+  if (!Array.isArray(value.files) || value.files.length > 0) throw new Error(REFUSED);
+  const { context, command, choice } = value;
+  if (!(context === undefined || isText(context))) throw new Error(REFUSED);
+  if (!(command === undefined || typeof command === "boolean")) throw new Error(REFUSED);
+  const links = linksOf(value.links);
+  return {
+    turnId: value.turnId,
+    text: value.text,
+    files: [],
+    ...(links.length > 0 && { links }),
+    ...(context !== undefined && { context }),
+    ...(command !== undefined && { command }),
+    ...(choice !== undefined && { choice: choiceOf(choice) }),
+  };
+}
+
+function steerInputOf(value: unknown): SteerInput {
+  if (!isObject(value) || !isText(value.text) || value.files !== undefined) throw new Error(REFUSED);
+  const links = linksOf(value.links);
+  return { text: value.text, ...(links.length > 0 && { links }) };
+}
+
+function responseOf(value: unknown): { requestId: string; answer: RequestAnswer } {
+  const answer = isObject(value) ? value.answer : undefined;
+  if (!isObject(value) || !isText(value.requestId) || !isObject(answer)) throw new Error(REFUSED);
+  if (isText(answer.optionId)) return { requestId: value.requestId, answer: { optionId: answer.optionId } };
+  if (isText(answer.text)) return { requestId: value.requestId, answer: { text: answer.text } };
+  throw new Error(REFUSED);
+}
+
+const realFolder = (folder: string): string | undefined => {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * An event as the home is sent it: a file a work item names inside the bot's folder here is named
+ * from that folder, and the folder is taken out of its detail. No path here names the home's.
+ */
+function outward(event: AgentEvent, folders: readonly (string | undefined)[]): AgentEvent {
+  if (event.type !== "work_item") return event;
+  const named = (path: string): string => {
+    if (!isAbsolute(path)) return path;
+    for (const folder of folders) {
+      if (folder === undefined) continue;
+      const inside = relative(folder, path);
+      if (inside !== "" && !inside.startsWith("..") && !isAbsolute(inside)) return inside;
+    }
+    return path;
+  };
+  let { detail } = event;
+  for (const folder of folders) {
+    if (folder !== undefined && detail !== undefined) detail = detail.replaceAll(folder, ".");
+  }
+  return {
+    ...event,
+    ...(detail !== undefined && { detail }),
+    ...(event.changes && {
+      changes: event.changes.map((change) => ({ ...change, path: named(change.path) })),
+    }),
+  };
 }
 
 /** A file this computer keeps, undefined when there is none; nothing in one is ever guessed at. */
@@ -482,7 +616,20 @@ export interface WorkSessionAsked {
   instructions: string;
   /** The bot's own setting; none runs as the agent's program does by default. */
   permissionMode?: PermissionMode;
+  /**
+   * The subscription the turn was sent for. This computer runs only its own sign-in of each agent,
+   * named by the agent's kind; any other is refused here, never swapped for one.
+   */
+  subscription?: string;
+  resumeSessionId?: string;
+  model?: string;
+  effort?: string;
+  mode?: string;
+  fast?: boolean;
 }
+
+/** What only this computer gives a session: its own tool proxy, and the secret no event may show. */
+export type WorkSessionOwn = Pick<OpenSessionInput, "toolServer" | "secrets" | "engineToolCard">;
 
 export interface WorkOptions {
   home: string;
@@ -506,7 +653,14 @@ export interface Work {
    */
   open(
     asked: WorkSessionAsked,
-  ): Promise<{ session: AgentSession; permissionMode?: PermissionMode; limited: boolean }>;
+    own?: WorkSessionOwn,
+  ): Promise<{
+    session: AgentSession;
+    permissionMode?: PermissionMode;
+    limited: boolean;
+    /** The bot's folder here, which every turn starts in. */
+    folder: string;
+  }>;
   /** Settles once the work has ended: aborted, or the home ended this computer's session there. */
   readonly done: Promise<void>;
 }
@@ -519,12 +673,188 @@ export interface Work {
 export function startWork(options: WorkOptions): Work {
   const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
   const { botsRoot } = prepareHome(home);
-  // shortcut: a session closed another way stays here until the switch turns off or the work
-  // ends; the frames that run turns here (#2531) take it out when they end it.
+  /** Every session open here, until it closes. */
   const sessions = new Set<AgentSession>();
   /** The link, once the home has welcomed it. */
   let link: { socket: WebSocket; id: string; leaving: boolean } | undefined;
   let wake = (): void => {};
+  /** The turns the home runs over the link it is linked by now. */
+  let serving: Served | undefined;
+
+  /**
+   * Serves one link: each session the home opens on it, by the home's id for it, its calls, its
+   * events back, and its tool requests through this computer's proxy. Every session it opened ends
+   * with the link.
+   */
+  const serve = (send: (body: object) => void): Served => {
+    const opened = new Map<string, Serving>();
+    const toolCalls = new Map<string, (answer: ToolAnswer) => void>();
+    let ended = false;
+    const answer = (id: string, run: () => Promise<object | undefined>): void =>
+      void run().then(
+        (value) => send({ kind: "answer", id, ok: true, ...(value && { value }) }),
+        (error: unknown) =>
+          send({ kind: "answer", id, ok: false, reason: (error as Error).message ?? REFUSED }),
+      );
+    const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>
+      new Promise((resolve) => {
+        if (ended) return resolve({ status: 502, body: "" });
+        const id = randomUUID();
+        toolCalls.set(id, resolve);
+        send({ kind: "tool", id, sid, ...request });
+      });
+
+    const openFor = async (sid: string, body: Record<string, unknown>) => {
+      const { botId, agent, subscription, instructions, names } = body;
+      if (opened.has(sid) || !isText(botId) || !isText(agent) || !isText(subscription)) {
+        throw new Error(REFUSED);
+      }
+      if (!isText(instructions) || !(names === undefined || isNames(names))) {
+        throw new Error(REFUSED);
+      }
+      const asked: WorkSessionAsked = { botId, agent, subscription, instructions };
+      for (const key of ["resumeSessionId", "model", "effort", "mode"] as const) {
+        const value = body[key];
+        if (value === undefined) continue;
+        if (!isText(value)) throw new Error(REFUSED);
+        asked[key] = value;
+      }
+      if (body.fast !== undefined) {
+        if (typeof body.fast !== "boolean") throw new Error(REFUSED);
+        asked.fast = body.fast;
+      }
+      if (body.permissionMode !== undefined) {
+        if (!isMode(body.permissionMode)) throw new Error(REFUSED);
+        asked.permissionMode = body.permissionMode;
+      }
+      const held: Serving = { turnId: undefined };
+      // The engine's tools only when the home gave the session them, through a proxy made here.
+      const proxy =
+        names === undefined
+          ? undefined
+          : await startToolProxy(
+              (request) => forward(sid, request),
+              () => held.turnId,
+            );
+      let made: Awaited<ReturnType<Work["open"]>>;
+      try {
+        if (ended) throw new Error(REFUSED);
+        made = await work.open(
+          asked,
+          proxy && {
+            toolServer: proxy.server,
+            secrets: [proxy.server.bearerToken],
+            engineToolCard: (tool, input) => engineCard(names!, tool, input),
+          },
+        );
+      } catch (error) {
+        proxy?.close();
+        throw error;
+      }
+      const { session, folder } = made;
+      held.session = session;
+      opened.set(sid, held);
+      const folders = [folder, realFolder(folder)];
+      session.subscribe((event) => {
+        if (event.type === "turn_ended" && event.turnId === held.turnId) held.turnId = undefined;
+        if (event.type === "session" && event.status === "closed") {
+          proxy?.close();
+          opened.delete(sid);
+        }
+        sendEvent(sid, outward(event, folders));
+      });
+      // The link ended while it opened.
+      if (ended) void session.close().catch(() => {});
+      const { permissionMode, limited } = made;
+      return { ...(permissionMode && { permissionMode }), limited };
+    };
+
+    const sendEvent = (sid: string, event: AgentEvent): void => {
+      const body = { kind: "event", sid, event };
+      if (Buffer.byteLength(JSON.stringify(body)) <= WORK_FRAME_BYTES) return send(body);
+      // What can't go whole goes without its call's input and detail, or its text cut.
+      let less: AgentEvent = event;
+      if (event.type === "work_item") {
+        const { input: _input, detail: _detail, ...bare } = event;
+        less = bare;
+      } else if (event.type === "message") {
+        less = { ...event, text: event.text.slice(0, WORK_FRAME_BYTES / 8) };
+      }
+      const smaller = { kind: "event", sid, event: less };
+      if (Buffer.byteLength(JSON.stringify(smaller)) <= WORK_FRAME_BYTES) send(smaller);
+    };
+
+    const callFor = async (held: Serving, call: unknown, input: unknown) => {
+      const { session } = held;
+      if (session === undefined) throw new Error(REFUSED);
+      // A turn, a steer or an answer only while this computer lets the home run bots here.
+      const working = call === "interrupt" || call === "close" || now()?.on === true;
+      if (!working) throw new Error(SWITCH_OFF);
+      switch (call) {
+        case "start": {
+          const turn = turnInputOf(input);
+          held.turnId = turn.turnId;
+          try {
+            await session.startTurn(turn);
+          } catch (error) {
+            held.turnId = undefined;
+            throw error;
+          }
+          return;
+        }
+        case "steer":
+          return session.steerTurn(steerInputOf(input));
+        case "interrupt":
+          return session.interruptTurn();
+        case "respond":
+          return session.respond(responseOf(input));
+        case "close":
+          return session.close();
+        default:
+          throw new Error(REFUSED);
+      }
+    };
+
+    return {
+      receive(body) {
+        const { kind, id, sid } = body;
+        if (kind === "tool.answer") {
+          const resolve = isText(id) ? toolCalls.get(id) : undefined;
+          if (resolve === undefined) return;
+          toolCalls.delete(id as string);
+          const { status, contentType, body: said } = body;
+          const fits = Number.isInteger(status) && (status as number) >= 200 && (status as number) < 600;
+          return resolve({
+            status: fits ? (status as number) : 502,
+            ...(isText(contentType) && { contentType }),
+            body: isText(said) ? said : "",
+          });
+        }
+        if (!isText(id) || !isText(sid)) return;
+        if (kind === "open") return answer(id, () => openFor(sid, body));
+        if (kind === "call") {
+          const held = opened.get(sid);
+          return answer(id, async () => {
+            if (held === undefined) throw new Error(REFUSED);
+            await callFor(held, body.call, body.input);
+            return undefined;
+          });
+        }
+      },
+      close() {
+        ended = true;
+        for (const resolve of toolCalls.values()) resolve({ status: 502, body: "" });
+        toolCalls.clear();
+        // A turn the home can no longer hear is never left running here.
+        for (const { session } of opened.values()) void session?.close().catch(() => {});
+      },
+    };
+  };
+
+  /** Sends the home a `work` frame on `socket`, while it is open. */
+  const sendWork = (socket: WebSocket, body: object): void => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "work", body }));
+  };
 
   const closeSessions = (): void => {
     for (const session of sessions) void session.close().catch(() => {});
@@ -610,6 +940,7 @@ export function startWork(options: WorkOptions): Work {
         // Every frame on the link is an object with its kind: anything else ends the link.
         if (link?.socket === socket) {
           if (typeof frame?.t !== "string") socket.terminate();
+          else if (frame.t === "work" && isObject(frame.body)) serving?.receive(frame.body);
           return;
         }
         // Its first answer must be the home's, as it was when this computer joined.
@@ -618,12 +949,17 @@ export function startWork(options: WorkOptions): Work {
           return socket.terminate();
         }
         link = { socket, id: joined.id, leaving: false };
+        serving = serve((body) => sendWork(socket, body));
+        const offered = [...agents].map(([kind, adapter]) => [kind, adapter.capabilities()]);
+        sendWork(socket, { kind: "agents", agents: Object.fromEntries(offered) });
         welcomed();
         check();
       });
       socket.on("close", () => {
         cancel();
         signal.removeEventListener("abort", stop);
+        serving?.close();
+        serving = undefined;
         if (link?.socket === socket) link = undefined;
         resolve(ended ? "ended" : "lost");
       });
@@ -671,9 +1007,9 @@ export function startWork(options: WorkOptions): Work {
     closeSessions();
   });
 
-  return {
+  const work: Work = {
     done,
-    async open(asked) {
+    async open(asked, own = {}) {
       const state = readWork(home);
       if (state.home === undefined || state.home.leaving === true) throw new Error(NOT_JOINED);
       if (!state.on) throw new Error(SWITCH_OFF);
@@ -691,11 +1027,21 @@ export function startWork(options: WorkOptions): Work {
       if (most !== undefined && permissionMode === undefined) {
         throw new Error(`"${asked.agent}" here offers no mode within ${most}.`);
       }
+      const { subscription, resumeSessionId, model, effort, mode, fast } = asked;
+      if (subscription !== undefined && subscription !== asked.agent) {
+        throw new Error(NO_SUCH_SUBSCRIPTION);
+      }
       const session = await adapter.openSession({
         cwd,
         instructions: asked.instructions,
         env: { ...env },
         ...(permissionMode && { permissionMode }),
+        ...(resumeSessionId !== undefined && { resumeSessionId }),
+        ...(model !== undefined && { model }),
+        ...(effort !== undefined && { effort }),
+        ...(mode !== undefined && { mode }),
+        ...(fast !== undefined && { fast }),
+        ...own,
       });
       // The switch may have turned off, or the home been left, while it opened.
       const still = now();
@@ -709,10 +1055,14 @@ export function startWork(options: WorkOptions): Work {
         throw new Error(SWITCH_OFF);
       }
       sessions.add(session);
+      session.subscribe((event) => {
+        if (event.type === "session" && event.status === "closed") sessions.delete(session);
+      });
       const limited = permissionMode !== asked.permissionMode;
-      return { session, ...(permissionMode && { permissionMode }), limited };
+      return { session, ...(permissionMode && { permissionMode }), limited, folder: cwd };
     },
   };
+  return work;
 }
 
 /** The first line of `stdin`, where a work code is given: never an argument, which others may see. */

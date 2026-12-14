@@ -36,6 +36,7 @@ import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
+import { createMachineHub } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
@@ -320,6 +321,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
     });
     const { setUp } = options;
+    // Turns on the machines bots work on, over each one's socket.
+    const machines = createMachineHub({
+      names: () => held.shell().bots.map(({ id, name }) => ({ id, name })),
+    });
     programs = createAgentWork({
       record,
       agents,
@@ -400,6 +405,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       sessionsChanged: settlePort,
+      machines,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
@@ -439,6 +445,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tools,
       files: (taskFiles = createTaskFiles(folder, record, files)),
       skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
+      machines,
     });
     const turns = runner;
     worker = record.startWorker({

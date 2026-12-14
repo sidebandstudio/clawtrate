@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { engineToolPrompt } from "@clawtrate/agents";
 import { sameName } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TASK_CHAIN } from "./record.ts";
@@ -23,6 +24,20 @@ export function botNamed<Bot extends { readonly id: string; readonly name: strin
 ): Bot | undefined {
   const named = bots.filter((each) => sameName(each.name, bot));
   return bots.find((each) => each.id === bot) ?? (named.length === 1 ? named[0] : undefined);
+}
+
+/**
+ * A card's words for a call of one of the engine's tools, from the bots' names in `bots`: a message
+ * names the bot it will go to as it is called there; undefined leaves the adapter's own.
+ */
+export function engineCard(
+  bots: readonly { readonly id: string; readonly name: string }[],
+  tool: string,
+  input: Record<string, unknown>,
+): string | undefined {
+  const bot = tool === messageBot.name ? input.bot : undefined;
+  const target = typeof bot === "string" ? botNamed(bots, bot) : undefined;
+  return target && engineToolPrompt(tool, input, { botName: target.name });
 }
 
 export const messageBot = defineTool({

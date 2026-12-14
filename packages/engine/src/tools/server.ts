@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { engineToolPrompt, STARTED_TASK_ADDRESS, type RequestAnswer } from "@clawtrate/agents";
+import { STARTED_TASK_ADDRESS, type RequestAnswer } from "@clawtrate/agents";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
 import type { ToolGrants } from "../turns/runner.ts";
@@ -20,7 +20,7 @@ import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
-import { botNamed, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
+import { engineCard, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { previewPage, renderPage } from "./page.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
@@ -295,12 +295,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         revoke: () => {
           if (grants.get(hash.toString("hex")) === grant) end(grant);
         },
-        // A message's card names the bot it will go to as it is called now; else the adapter's own.
-        card(tool, input) {
-          const bot = tool === messageBot.name ? input.bot : undefined;
-          const target = typeof bot === "string" ? botNamed(record.shell().bots, bot) : undefined;
-          return target && engineToolPrompt(tool, input, { botName: target.name });
-        },
+        card: (tool, input) => engineCard(record.shell().bots, tool, input),
       };
     },
     answer(turnId, requestId, answer) {

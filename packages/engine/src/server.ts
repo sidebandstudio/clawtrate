@@ -42,6 +42,7 @@ import {
   FOLLOW_SCOPE,
   readScope,
 } from "./wire/scopes.ts";
+import type { MachineHub, MachineLink } from "./remote.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -147,6 +148,8 @@ export interface EngineServerOptions {
    * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
    */
   push?: { url: string; log?: (line: string) => void };
+  /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
+  machines?: MachineHub;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -221,6 +224,8 @@ interface Connection {
   retries: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
+  /** A machine's session: its link to the turns it runs. */
+  work?: MachineLink | undefined;
 }
 
 const STATUS_TEXT: Record<number, string> = {
@@ -278,7 +283,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, lan, sessionsChanged, push } = options;
+  const { tools, programs, tunnel, lan, sessionsChanged, push, machines } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -594,6 +599,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
+    // Only a session with `work`, which no other scope comes with, runs turns.
+    if (session !== undefined && given.includes("work")) {
+      connection.work = machines?.link(session.id, (body) => send(connection, { t: "work", body }));
+    }
   };
 
   /**
@@ -739,6 +748,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
         devices.revoke(deviceId, true);
         return;
+      case "work":
+        if (connection.work === undefined) return refuse(connection, "credential");
+        return connection.work.receive(frame.body);
     }
   };
 
@@ -778,6 +790,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     socket.on("close", () => {
       cancelDeadline();
       connection.gone.abort();
+      connection.work?.close();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
       const { deviceId } = connection;
