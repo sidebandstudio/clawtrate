@@ -1024,6 +1024,24 @@ export const RECEIVED_STATES: Record<
   unknown: ["queued", "Unknown", null],
 };
 
+/**
+ * The line a message from another bot folds to: the state word (live work reads "Last seen" while
+ * the connection is lost) and whether this run is in flight, waiting its turn or working. It moves
+ * only while in flight and connected.
+ */
+export function receivedLine(
+  state: ReceivedState,
+  lost: boolean,
+): { word: string; inFlight: boolean; live: boolean } {
+  const [, word] = RECEIVED_STATES[state];
+  const inFlight = state === "queued" || state === "working";
+  return {
+    word: lost && state === "working" ? "Last seen working" : word,
+    inFlight,
+    live: inFlight && !lost,
+  };
+}
+
 export function receivedState(run: Run | undefined): ReceivedState {
   if (!run) return "unknown";
   if (

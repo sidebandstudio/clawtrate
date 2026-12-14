@@ -12,7 +12,10 @@ import {
   botMessageNote,
   callRaw,
   MESSAGED_STATES,
+  RECEIVED_STATES,
+  receivedLine,
   type MessagedKey,
+  type ReceivedState,
 } from "../src/cards/model.ts";
 import { stepRawState } from "../src/cards/raw-reads.ts";
 
@@ -198,5 +201,39 @@ describe("the short line a message to another bot folds to", () => {
       word: "Last seen call started",
     });
     expect(botLine("replied", true, false).word).toBe("Replied");
+  });
+});
+
+describe("the short line a message from another bot folds to", () => {
+  const STATES = Object.keys(RECEIVED_STATES) as ReceivedState[];
+
+  it("F-125: every state of the message's run reads its own word on the line", () => {
+    expect(STATES.map((state) => receivedLine(state, false).word)).toEqual([
+      "Queued",
+      "Working",
+      "Waiting for you",
+      "Completed",
+      "Failed",
+      "Stopped",
+      "Unknown",
+    ]);
+  });
+
+  it("F-125: only a run waiting its turn or working is in flight, and nothing moves while the connection is lost", () => {
+    expect(STATES.filter((state) => receivedLine(state, false).live)).toEqual([
+      "queued",
+      "working",
+    ]);
+    expect(STATES.filter((state) => receivedLine(state, true).live)).toEqual([]);
+    expect(STATES.filter((state) => receivedLine(state, true).inFlight)).toEqual([
+      "queued",
+      "working",
+    ]);
+    expect(receivedLine("working", true).word).toBe("Last seen working");
+  });
+
+  it("F-125 F-469: waiting for the person reads amber, a failure red, on the folded line", () => {
+    expect(RECEIVED_STATES.waiting[2]).toBe("warn");
+    expect(RECEIVED_STATES.failed[2]).toBe("danger");
   });
 });

@@ -838,7 +838,7 @@ Unknown      ─► whatever a later event that names this message establishes
 
 **Coming back.** "Open in Marlow" records where the reader was. On the receiving card, "Open in Otto" returns there: the sender's task, the transcript at the scroll position it had, the card still open, focus on "Open in Marlow". ⌘[ does the same.
 
-**The receiving side.** The recipient's task starts the run with a "Message from <Bot>" card. It is the same component with the sender in the name slot, and its state is the recipient's own run. (F-120, F-437, F-469)
+**The receiving side.** The recipient's task starts the run with a "Message from <Bot>" line: the same short line as the sender's, with the sender's avatar at 18 px, "Message from" and the sender's name, "·" and the first line, and the state word of the recipient's own run, opening to the same exchange box. The sweep crosses it while that run waits its turn or works; the sender's avatar stays at rest, since nothing says what the sender is doing, and lands once when the run ends. Waiting for you reads in `--warn` and Failed in `--danger` on the folded line. Reduced motion, a hidden page or a lost connection keep the words and nothing moves. A routine's message keeps its card, with "Routine" in the place of the sender. (F-120, F-437, F-469)
 
 | State           | Established by                                | Opened                                                                                                                                      |
 | --------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |

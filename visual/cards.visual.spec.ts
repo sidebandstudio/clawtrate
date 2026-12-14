@@ -184,6 +184,13 @@ const SHOTS: Shot[] = [
   { name: "received-completed", scene: "received-completed", rows: "F-125 F-469" },
   { name: "received-failed", scene: "received-failed", rows: "F-125" },
   { name: "received-stopped", scene: "received-stopped", rows: "F-125" },
+  // Each receiving state's folded line.
+  ...["working", "waiting", "completed", "failed", "stopped"].map((state) => ({
+    name: `received-${state}-folded`,
+    scene: `received-${state}`,
+    rows: "F-125",
+    prepare: async () => undefined,
+  })),
   { name: "incoming-line", scene: "incoming-line", rows: "F-120" },
   {
     name: "t3-folded",
