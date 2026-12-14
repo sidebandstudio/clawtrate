@@ -40,6 +40,7 @@ function browserPath() {
 }
 
 let active = 0;
+const failedToStart = Error("The browser failed as it started.");
 export async function previewInChrome(
   preview: string,
   input: PageInput,
@@ -54,11 +55,15 @@ export async function previewInChrome(
   if (active >= 2) return refuse("Two page previews are running. Try again shortly.");
   active++;
   try {
-    const folder = await mkdtemp(join(tmpdir(), "clawtrate-preview-"));
-    try {
-      return await capture(path, folder, preview, input, signal);
-    } finally {
-      await rm(folder, { force: true, recursive: true, maxRetries: 3 });
+    for (let restarted = false; ; restarted = true) {
+      const folder = await mkdtemp(join(tmpdir(), "clawtrate-preview-"));
+      try {
+        return await capture(path, folder, preview, input, signal);
+      } catch (error) {
+        if (error !== failedToStart || restarted) throw error;
+      } finally {
+        await rm(folder, { force: true, recursive: true, maxRetries: 3 });
+      }
     }
   } catch {
     return refuse("Could not capture the page in a temporary browser. Nothing was published.");
@@ -119,6 +124,8 @@ async function capture(
   let seq = 0;
   let pending: PromiseWithResolvers<Reply> | undefined;
   let stopped = false;
+  let late = false;
+  let ran = false;
   const stop = () => {
     stopped = true;
     if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
@@ -126,7 +133,11 @@ async function capture(
   };
   // A browser's first start after boot reads it from a cold disk: 7 s on a CI runner, where later
   // starts take 0.4 s. The start has its own deadline, and the page's 14 s begin once it answers.
-  let timer = setTimeout(stop, 30000);
+  const expire = () => {
+    late = true;
+    stop();
+  };
+  let timer = setTimeout(expire, 30000);
   signal.addEventListener("abort", stop, { once: true });
   child.on("error", stop);
   child.on("exit", stop);
@@ -164,7 +175,7 @@ async function capture(
       url: 'data:text/html,<!doctype html><html style="overflow:hidden"><body>',
     });
     clearTimeout(timer);
-    timer = setTimeout(stop, 14000);
+    timer = setTimeout(expire, 14000);
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
     const { width } = input;
     await call("Emulation.setDeviceMetricsOverride", {
@@ -177,6 +188,7 @@ async function capture(
       features: [{ name: "prefers-color-scheme", value: input.dark ? "dark" : "light" }],
     });
     const { objectId } = (await call("Runtime.evaluate", { expression: "globalThis" })).result;
+    ran = true;
     const { value } = (
       await call("Runtime.callFunctionOn", {
         objectId,
@@ -204,6 +216,9 @@ async function capture(
     if (data.length > 4 * 1024 * 1024)
       return { text: text + "\nImage too large. Preview at a narrower width." };
     return { text, png: data };
+  } catch (error) {
+    // Nothing of the page ran: the browser failed as it started, and a fresh one may not.
+    throw ran || late || signal.aborted ? error : failedToStart;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
