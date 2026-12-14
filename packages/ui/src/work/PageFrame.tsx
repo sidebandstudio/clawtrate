@@ -9,7 +9,7 @@ import { useEffect, useMemo, useReducer, useState } from "react";
 import { pageDocument, type PreparedPage } from "./page.ts";
 
 /** The frames alive now, one token each: never more than `MAX_LIVE_PAGE_FRAMES`. */
-const alive = new Set<symbol>();
+const alive = new Map<symbol, () => void>();
 /** Frames on screen waiting for room, each told to try again when a frame goes. */
 const waiting = new Set<() => void>();
 
@@ -17,14 +17,24 @@ const waiting = new Set<() => void>();
  * Whether this frame may be alive: it is on screen and has room. A frame that leaves the
  * screen or goes gives its room to one that waits.
  */
-export function useLiveFrame(onScreen: boolean): boolean {
+export function useLiveFrame(onScreen: boolean, expanded = false): boolean {
   const [token] = useState(() => Symbol("page frame"));
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     if (!onScreen) return;
     const take = () => {
-      if (alive.has(token) || alive.size >= MAX_LIVE_PAGE_FRAMES) return;
-      alive.add(token);
+      if (alive.has(token)) return;
+      if (alive.size >= MAX_LIVE_PAGE_FRAMES) {
+        if (!expanded) return;
+        // An expanded page covers all inline ones. Let it claim a slot even when
+        // the rest of the conversation is still inside the viewport.
+        alive.values().next().value?.();
+      }
+      alive.set(token, () => {
+        alive.delete(token);
+        waiting.add(take);
+        redraw();
+      });
       waiting.delete(take);
       redraw();
     };
@@ -36,7 +46,7 @@ export function useLiveFrame(onScreen: boolean): boolean {
       for (const next of [...waiting]) next();
       redraw();
     };
-  }, [onScreen, token]);
+  }, [onScreen, token, expanded]);
   return onScreen && alive.has(token);
 }
 

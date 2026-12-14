@@ -72,6 +72,7 @@ import {
   Name,
   PageTitle,
   RoundButton,
+  SHEET_TURNS,
   Txt,
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
@@ -996,6 +997,7 @@ export function Settings({
   if (inline) return visible ? content : null;
   return (
     <Modal
+      supportedOrientations={SHEET_TURNS}
       visible={visible}
       animationType={sheet}
       presentationStyle="pageSheet"

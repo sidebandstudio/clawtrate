@@ -105,3 +105,94 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+
+/* The reader uses its own colours in either theme. Numbers aren't part of the
+   passage's text or a heading's words in the outline. */
+.docx mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--warn) 19%, transparent);
+  box-shadow: inset 0 -1px var(--warn-line);
+}
+
+.docx-comment-count {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.docx .docx-comment-ref {
+  position: relative;
+  display: inline-grid;
+  min-width: 24px;
+  min-height: 24px;
+  place-items: center;
+  margin: 0 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+  vertical-align: baseline;
+}
+
+[data-input="touch"] .docx .docx-comment-ref {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  margin-inline: 0;
+}
+
+/* The number stays at the text's scale inside a full touch target. */
+.docx .docx-comment-ref::before {
+  content: attr(data-number);
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+}
+
+.docx .docx-comment-ref:focus-visible {
+  outline: none;
+}
+
+.docx .docx-comment-ref:focus-visible::before {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.docx .docx-comment-ref[aria-expanded="true"]::before {
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.docx .docx-comment {
+  grid-column: 2;
+  margin: 0 0 var(--space-3);
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-md);
+}
+
+.docx .docx-comment > .icon-button {
+  float: inline-end;
+  margin-block: -6px 0;
+  margin-inline: 6px -10px;
+}
+
+.docx .docx-comment > strong {
+  font-size: var(--text-sm);
+  color: var(--accent);
+}
+
+.docx .docx-comment p {
+  margin: 4px 0 0;
+}

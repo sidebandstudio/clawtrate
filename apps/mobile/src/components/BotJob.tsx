@@ -1,5 +1,6 @@
 import {
   cleanJob,
+  isJobDocument,
   jobDigest,
   JOB_CHANGED,
   NEEDS_A_JOB,
@@ -29,12 +30,14 @@ export function BotJob({
   connection,
   scope,
   load,
+  onPersonality,
 }: {
   active?: boolean;
   bot: Bot;
   connection: ConnectionState;
   scope: string | null;
   load: () => Promise<JobRead>;
+  onPersonality?: () => void;
 }) {
   const { client, send, redact } = useRuntime();
   const [read, retry] = useKeyedRead(scope, load);
@@ -48,7 +51,9 @@ export function BotJob({
   const expected = useMemo(() => jobDigest(job), [job]);
   const masked = job !== null && redact(job) !== job;
   const initial = masked ? "" : (job ?? "");
-  const canEdit = active && connection.canAdmin && sameStamp(loaded?.stamp, connection);
+  const document = connection.engine === true && isJobDocument(job);
+  const canEdit =
+    !document && active && connection.canAdmin && sameStamp(loaded?.stamp, connection);
   if (draft && (!active || (connection.status === "connected" && !connection.canAdmin))) {
     setDraft(null);
     setProblem(null);
@@ -166,6 +171,8 @@ export function BotJob({
             }}
           />
         </>
+      ) : document && onPersonality ? (
+        <Button label="View personality" testID="bot-job-personality" onPress={onPersonality} />
       ) : loaded ? (
         <>
           <Txt testID="bot-job-value" color={job?.trim() ? "text" : "text-muted"}>

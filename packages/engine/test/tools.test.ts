@@ -860,13 +860,16 @@ describe("tools for agents", () => {
     bytes.set([0x25, 0x50, 0x44, 0x46]);
     mkdirSync(join(folder, "out"));
     writeFileSync(join(folder, "out", "report.pdf"), bytes);
-    expect(
-      await call("send_file", { path: "out/report.pdf", caption: "Here", taskId: "x" }),
-    ).toEqual({
-      text: `Sent report.pdf (application/pdf, ${bytes.length} bytes).`,
-      error: false,
+    const delivery = await call("send_file", {
+      path: "out/report.pdf",
+      caption: "Here",
+      taskId: "x",
     });
     const message = e.record.snapshot(taskId).messages.at(-1);
+    expect(delivery).toEqual({
+      text: `Sent report.pdf (application/pdf, ${bytes.length} bytes).\nLink in this task: clawtrate://file/${e.record.engineId}/${taskId}/${message?.file?.id}`,
+      error: false,
+    });
     expect(message).toMatchObject({
       role: "bot",
       text: "Here",

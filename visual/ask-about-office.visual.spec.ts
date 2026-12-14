@@ -94,7 +94,10 @@ for (const size of [WIDE, PHONE]) {
       await open(page, "artifact-word");
       await show(page, "trail-report.docx", "docx");
       await quote(page, doc(page).locator("li", { hasText: "Ridge top: the trail sign is gone." }));
-      await show(page, "trail-report.docx", "docx");
+      await expect(field(page)).toBeFocused();
+      // Only a drawer closed. Reopening the docked document would replace the
+      // table while the next selection is starting on its previous copy.
+      if (size.phone) await show(page, "trail-report.docx", "docx");
       await quote(page, doc(page).locator("td", { hasText: "Rail screws" }));
       await expect(chips(page).locator("span")).toHaveText([
         "under What we found",

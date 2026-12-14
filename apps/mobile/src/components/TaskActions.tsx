@@ -98,7 +98,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import type { SwipeAction } from "./SwipeRow.tsx";
-import { Button, Name, Txt } from "./ui.tsx";
+import { Button, Name, SHEET_TURNS, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -919,7 +919,13 @@ function RenameSheet({
     } else sent.current = true;
   };
   return (
-    <Modal visible animationType={sheet} presentationStyle="pageSheet" onRequestClose={onCancel}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      animationType={sheet}
+      presentationStyle="pageSheet"
+      onRequestClose={onCancel}
+    >
       <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
         <ClockRow
           testID="rename-header"

@@ -24,6 +24,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, Modal } from "react-native";
+import { SHEET_TURNS } from "./ui.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
@@ -503,7 +504,12 @@ export function useBotActions({
     arrangement,
     sort: writes && place.editable ? sort : null,
     orderEditor: editing && (
-      <Modal visible presentationStyle="overFullScreen" onRequestClose={() => setEditing(null)}>
+      <Modal
+        supportedOrientations={SHEET_TURNS}
+        visible
+        presentationStyle="overFullScreen"
+        onRequestClose={() => setEditing(null)}
+      >
         <BotOrderEditor
           groups={editing.groups}
           local={!editing.offer.synced}
