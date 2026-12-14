@@ -153,6 +153,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       pluginId: null,
       toolName: null,
     },
+    ...(request.action === undefined ? {} : { action: request.action }),
     systemAgent: null,
     scope: null,
     decisionDigest: "",

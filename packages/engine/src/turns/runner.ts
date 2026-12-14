@@ -936,10 +936,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "request": {
-        const { id: requestId, kind, prompt, options: choices, status } = event;
+        const { id: requestId, kind, prompt, options: choices, status, action } = event;
         if (status === "open") turn.asking.add(requestId);
         else turn.asking.delete(requestId);
-        report(turn, "turn.request", { requestId, kind, prompt, options: [...choices], status });
+        report(turn, "turn.request", {
+          requestId,
+          kind,
+          prompt,
+          options: [...choices],
+          status,
+          ...(action === undefined ? {} : { action }),
+        });
         return;
       }
       case "turn_ended":

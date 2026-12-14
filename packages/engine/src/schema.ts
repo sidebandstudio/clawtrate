@@ -899,6 +899,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
+    version: 47,
+    // What an approval asks to do, as its agent's call showed it, and when the person answered a
+    // request. Both null on a request kept before.
+    sql: `
+      ALTER TABLE requests ADD COLUMN action_json TEXT;
+      ALTER TABLE requests ADD COLUMN answered_at INTEGER;
+    `,
+  },
+  {
     version: 48,
     // A person's answer to a bot's question is their own message, in its place in the task: the
     // question it answers, by its turn and its id, is kept with it. Null on every other message.

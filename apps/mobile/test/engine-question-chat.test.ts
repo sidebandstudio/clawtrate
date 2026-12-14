@@ -13,7 +13,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
-import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
 import { sleep, until } from "./fixtures/waits.ts";
@@ -447,6 +446,42 @@ describe("a bot's question card in a chat on the engine", () => {
     },
   );
 
+  it("F-721: an approval says what the bot wants to do, the command under it, before and after", async () => {
+    const command = "rm -rf ~/Downloads/old-receipts";
+    const { renderer, transcript } = await asked([
+      {
+        ...approval("accept")[0]!,
+        prompt: command,
+        action: { kind: "command", command },
+      } as ScriptStep,
+    ]);
+    const text = (node: ReactTestInstance) =>
+      node.findAll((each) => each.type === ("Text" as never)).map((each) => each.children.join(""));
+    expect(text(one(renderer, "approval-title"))).toEqual(["Run a command"]);
+    expect(text(one(renderer, "approval-call"))).toEqual([command]);
+    expect(all(renderer, "approval-reason")).toHaveLength(0);
+    await press(one(renderer, "approval-approve"));
+    await settle(() => transcript().approvals[0]?.status === "allowed");
+    const folded = one(renderer, "approval-folded");
+    expect(folded.props.accessibilityLabel).toBe(`Allowed once. Run a command. ${command}`);
+    expect(text(folded)).toEqual(["Allowed once", "Run a command", command]);
+  });
+
+  it("F-721: a Codex approval keeps the reason it gave, one line under the command", async () => {
+    const command = "curl -O https://example.com/receipts.zip";
+    const reason = "Needs network access to fetch the receipts.";
+    const { renderer } = await asked([
+      {
+        ...approval("accept")[0]!,
+        prompt: `${reason}\n${command}`,
+        action: { kind: "command", command, reason },
+      } as ScriptStep,
+    ]);
+    expect(textOf(one(renderer, "approval-title"))).toBe("Run a command");
+    expect(textOf(one(renderer, "approval-call"))).toBe(command);
+    expect(textOf(one(renderer, "approval-reason"))).toBe(reason);
+  });
+
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
     const { chat, renderer, transcript } = await asked();
     expect(order(renderer)).toEqual(["turn-user", "turn-bot", "turn-user", "question-card"]);
@@ -565,10 +600,11 @@ describe("a reply in a thread while a question is open, on the engine", () => {
     expect(chat.sent("message.send")).toHaveLength(2);
   });
 
-  it("F-067 F-704: Edit of a reply held while the question waits leaves it as it is, with its reply, and says why", async () => {
+  it("F-067 F-704: a reply sent while the question waits offers nothing until the engine has it, then Cancel and no Edit, with its reply", async () => {
     const { chat, renderer, transcript } = await asked();
     const parent = parentOf(transcript);
-    // The engine's answer held: the reply stays on its way, held behind the question.
+    // The engine's answer held: the reply stays on its way, held behind the question, under an
+    // id the engine has never seen, so Edit and Cancel could only fail.
     chat.held.hold();
     const going = chat.session.apply({
       type: "sendMessage",
@@ -578,18 +614,20 @@ describe("a reply in a thread while a question is open, on the engine", () => {
       attachmentIds: [],
       replyToId: parent,
     });
-    await settle(() => all(renderer, "outgoing-takeBackMessage").length === 1);
+    await settle(() => all(renderer, "outgoing-waiting").length === 1);
     expect(transcript().outbox).toMatchObject([
-      { text: "And the coast?", status: "held", replyToId: parent },
+      { text: "And the coast?", status: "held", replyToId: parent, onItsWay: true },
     ]);
-    await press(one(renderer, "outgoing-takeBackMessage"));
-    await settle(() => all(renderer, "outgoing-note").length === 1);
-    expect(textOf(one(renderer, "outgoing-note"))).toBe(SHELF_WORDS.questionOpen);
-    expect(chat.commands.filter((each) => each.type === "takeBackMessage")).toEqual([]);
-    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(all(renderer, "outgoing-takeBackMessage")).toHaveLength(0);
+    expect(all(renderer, "outgoing-cancelQueued")).toHaveLength(0);
     await act(() => chat.held.release());
     await act(() => going);
     expect(chat.sent("message.send").at(-1)).toMatchObject({ replyTo: parent });
+    // The engine's own row: a reply's words can't come back without the message it answers.
+    await settle(() => transcript().outbox[0]?.status === "queued");
+    expect(transcript().outbox).toMatchObject([{ replyToId: parent }]);
+    expect(all(renderer, "outgoing-takeBackMessage")).toHaveLength(0);
+    expect(all(renderer, "outgoing-cancelQueued")).toHaveLength(1);
   });
 
   /** The VoiceOver actions on each part of the bot's answer, by name. */

@@ -93,7 +93,11 @@ export type CardCloseReason =
   /** "Cancelled": the user pressed Stop. */
   | "cancelled";
 
-export type ClosedCard = PendingCard & { reason: CardCloseReason };
+export type ClosedCard = PendingCard & {
+  reason: CardCloseReason;
+  /** When the person answered it, where the engine recorded that. */
+  answeredAt?: number;
+};
 
 export type StepKind = "tool" | "reasoning";
 /**
@@ -919,6 +923,12 @@ export type OutgoingMessage = {
    * again, nor waits for a connection: the engine's own message takes its place if it has one.
    */
   unanswered?: true;
+  /**
+   * On the engine: drawn by this client while its command is on its way, under an id of its own
+   * that the engine has never seen, until the engine's own message replaces it. Nothing can be
+   * done to it before then.
+   */
+  onItsWay?: true;
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
