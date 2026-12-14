@@ -3,7 +3,7 @@
 // thumbnails near the strip's own view are drawn, all of them within `MAX_PDF_THUMB_PIXELS`; one
 // further away gives its pixels back. Hidden where there is no room for it (`stripShown`).
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { MAX_CANVAS_PIXELS, MAX_PDF_THUMB_PIXELS } from "@clawtrate/core";
 import type { PDFPageProxy } from "pdfjs-dist";
 import { drawPage, releasePage, screenRatio, type PdfFile } from "./pdf.ts";
@@ -14,7 +14,10 @@ export function PdfStrip({
   sizes,
   current,
   onGo,
+  head = null,
 }: {
+  /** At its top, above the pages: the reading view's page field. */
+  head?: ReactNode;
   file: PdfFile;
   /** Each shown page's size in points. */
   sizes: readonly PageSize[];
@@ -96,6 +99,7 @@ export function PdfStrip({
           focusNext.current = null;
       }}
     >
+      {head}
       <div className="pdf-strip-scroll" ref={scrollRef}>
         <ol className="pdf-strip-pages" onKeyDown={onKeyDown}>
           {boxes.map((box, page) => (

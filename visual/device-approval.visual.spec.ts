@@ -12,6 +12,7 @@ import {
   openFixture,
   release,
   settle,
+  showList,
   SIZES,
   THEMES,
 } from "./fixture.ts";
@@ -63,13 +64,36 @@ const setRequests = (
     });
   }, change);
 
+/** A list read that found no device waiting: no request, nothing past the bound, no prompt. */
+const noneWaiting = (page: Page) =>
+  page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((s) => ({
+      ...s,
+      deviceRequests: { ...s.deviceRequests!, requests: [], omitted: 0, prompt: null },
+    }));
+  });
+
+/** The rail's Review, on a phone from the list of bots. */
+async function review(page: Page) {
+  await showList(page);
+  await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();
+}
+
+const EMPTY = "Requests from devices asking for access appear here.";
+const NONE = `${EMPTY} No device is asking right now.`;
+
 const sheetOf = (page: Page) =>
   page.getByRole("dialog", { name: "A device is asking to use this gateway" });
 
-async function openGatewaySettings(page: Page, phone: boolean) {
+async function openGatewaySettings(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  if (phone) await dialog.getByRole("button", { name: /^Gateway/ }).click();
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Devices asking" })).toBeVisible();
   return dialog;
 }
@@ -96,13 +120,83 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
       test("F-550: requests waiting in Settings, Gateway", async ({ page }) => {
         await openFixture(page, "scene=devices-asking", theme);
-        const dialog = await openGatewaySettings(page, size.phone === true);
+        const dialog = await openGatewaySettings(page);
         await settle(page);
         await expect(dialog).toHaveScreenshot(`devices-asking-settings-${theme}-${size.name}.png`);
       });
     });
   }
 }
+
+// Settings, Gateway is where the rail's Review goes: it lists the waiting requests, and once none
+// is left it says where they appear, and that none is asking only after a read that found none.
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`Review's destination at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-550: Review opens Settings, Gateway on the waiting requests", async ({ page }) => {
+      await openFixture(page, "scene=devices-asking", "dark");
+      await review(page);
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
+      await expect(settings.getByRole("heading", { name: "Devices asking" })).toBeVisible();
+      await expect(settings.getByRole("button", { name: /\(reported\)/ })).toHaveCount(3);
+      // Drawn as "requests waiting in Settings, Gateway" (devices-asking-settings) records it.
+      await expect(settings.getByTestId("device-requests-empty")).toHaveCount(0);
+    });
+
+    test("F-550: Review whose list empties stays on Settings, Gateway and says none is asking", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=devices-asking", "dark");
+      await review(page);
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByRole("heading", { name: "Devices asking" })).toBeVisible();
+      await noneWaiting(page);
+      await expect(settings.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
+      await expect(settings.getByRole("heading", { name: "Devices asking" })).toHaveCount(0);
+      await expect(settings.getByTestId("device-requests-empty")).toHaveText(NONE);
+      await expect(page.getByTestId("devices-asking")).toHaveCount(0);
+      await settle(page);
+      await expect(settings).toHaveScreenshot(`devices-review-empty-dark-${size.name}.png`);
+    });
+
+    test("F-550: the last request decided from Settings, Gateway keeps its sheet to the outcome, then the pane says none is asking, with focus in it", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=device-request", "dark");
+      await expect(sheetOf(page)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await setRequests(page, { prompt: null });
+      await review(page);
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings.getByRole("button", { name: /^Clawtrate Desktop \(reported\)/ }).click();
+      const sheet = sheetOf(page);
+      await sheet.getByRole("button", { name: "Code K 7 Q F, 2 M X A", exact: true }).click();
+      // The request left the list; the sheet stays on what it was opened on, with its outcome.
+      await expect(sheet.getByTestId("device-outcome")).toHaveText(
+        "Approved. The device connects in a moment.",
+      );
+      await expect(settings.getByTestId("device-requests-empty")).toHaveText(NONE);
+      await sheet.getByRole("button", { name: "Close" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(settings.locator(".device-requests-place")).toBeFocused();
+      await expect(settings.getByTestId("device-requests-empty")).toHaveText(NONE);
+    });
+  });
+}
+
+test("F-550: before a list read on this connection, Settings, Gateway says only where requests appear", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=devices-asking", "dark");
+  await noneWaiting(page);
+  await setRequests(page, { listedOn: 0 });
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await page.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await expect(settings.getByTestId("device-requests-empty")).toHaveText(EMPTY);
+});
 
 test("F-550: the two refusals come first, the codes are read as codes, and focus starts on the title", async ({
   page,
@@ -246,7 +340,7 @@ test("F-550: a sheet closed during a decision and opened again from Settings, Ga
   await sheet.getByRole("button", { name: "Code K 7 Q F, 2 M X A", exact: true }).click();
   await sheet.getByRole("button", { name: "Not now" }).click();
   await expect(sheet).toHaveCount(0);
-  const settings = await openGatewaySettings(page, false);
+  const settings = await openGatewaySettings(page);
   await settings.getByRole("button", { name: /^Clawtrate Desktop \(reported\)/ }).click();
   await expect(sheet.getByTestId("device-deciding")).toHaveText(
     "Deciding this request. Nothing else can be picked for it until it ends.",
@@ -340,7 +434,7 @@ for (const [answer, words] of [
   ["undone", "Clawtrate removed that pairing at once. Nothing stays approved."],
   [
     "undo-failed",
-    "Clawtrate couldn't remove it: The gateway is busy. Remove it in Settings, Machines.",
+    "Clawtrate couldn't remove it: The gateway is busy. Remove it in Settings, Computer, Paired devices.",
   ],
 ] as const) {
   test(`F-550: an approval that ends ${answer} says so, and never "Approved"`, async ({ page }) => {
@@ -424,7 +518,7 @@ for (const [answer, pick, words, check] of [
     if (check) {
       // Not known: the list is read again, and the sheet says when it was.
       await expect(sheet.getByTestId("device-check")).toHaveText(
-        "Clawtrate read the waiting devices again: Settings, Gateway and Settings, Machines show what the gateway holds now.",
+        "Clawtrate read the waiting devices again: Settings, Gateway and Settings, Computer, Paired devices show what the gateway holds now.",
       );
       expect((await decisions(page)).at(-1)).toEqual({ type: "readDeviceRequests" });
     } else await expect(sheet.getByTestId("device-check")).toHaveCount(0);
@@ -549,7 +643,7 @@ test("F-550: focus returns to the list when the row that opened the sheet is gon
   page,
 }) => {
   await openFixture(page, "scene=devices-asking", "dark");
-  await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();
+  await review(page);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Work laptop \(reported\)/ }).click();
   const sheet = sheetOf(page);
@@ -868,4 +962,21 @@ test("F-621: after an approval that differs, nothing is removed until Remove thi
     },
     { type: "removeDevice", deviceId: expect.any(String) },
   ]);
+});
+
+test.describe("devices asking, as a card", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("the devices asking are rows of one card", async ({ page }) => {
+    await openFixture(page, "scene=devices-asking", "dark");
+    const dialog = await openGatewaySettings(page);
+    const list = dialog.locator(".device-requests ul");
+    const background = await list.evaluate((each) => getComputedStyle(each).backgroundColor);
+    expect(background).not.toBe("rgba(0, 0, 0, 0)");
+    await expect(list.locator("li")).toHaveCount(3);
+  });
 });

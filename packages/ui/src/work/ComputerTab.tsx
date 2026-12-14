@@ -7,8 +7,10 @@
 import {
   browserUse,
   browserFailure,
+  noDesktop,
   computerWords as words,
   pictureAge,
+  screenControlRefusalOf,
   stopProgress,
   type Bot,
   type ClawtrateBridge,
@@ -20,9 +22,13 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
+import { GetHelpButton } from "../GetHelp.tsx";
 import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { gatewayTitle } from "../format.ts";
 import { browserReason, withoutPlugin } from "./computer-plain.ts";
+import { DesktopRow } from "./DesktopRow.tsx";
+import { ThisMacRow } from "./ThisMacRow.tsx";
 import { pictureWords, useFrames, useNow, type FrameCanvases, type Picture } from "./frames.ts";
 import { ScreenView } from "./ScreenView.tsx";
 import "./computer.css";
@@ -57,6 +63,8 @@ export type ComputerTabProps = {
   transcript: Transcript | undefined;
   computer: ComputerState | undefined;
   connection: ConnectionState;
+  /** A `computer` call is running on the gateway's own computer (`computerWorking`). */
+  working: boolean;
   /** This connection may send (and the host is not pinned read-only). */
   interactive: boolean;
   visible: boolean;
@@ -89,17 +97,25 @@ export function ComputerTab(props: ComputerTabProps) {
   useEffect(() => {
     if (!shown || !online) return;
     let gone = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const number = ++showings.current;
-    bridge
-      .invoke({ type: "computerShow", key: taskKey })
-      .then((answer) => {
-        if (gone) return;
-        setViewer(answer.viewer);
-        setShowing(number);
-      })
-      .catch(() => {});
+    // Refused while the task is still opening in this view (after switching bots, say): asked
+    // again shortly, while the tab is still in front of the person.
+    const show = (tries: number) =>
+      bridge
+        .invoke({ type: "computerShow", key: taskKey })
+        .then((answer) => {
+          if (gone) return;
+          setViewer(answer.viewer);
+          setShowing(number);
+        })
+        .catch(() => {
+          if (!gone && tries > 0) retry = setTimeout(() => void show(tries - 1), 250);
+        });
+    void show(20);
     return () => {
       gone = true;
+      clearTimeout(retry);
       void bridge.send({ type: "computerLeave" }).catch(() => {});
     };
   }, [bridge, shown, online, taskKey]);
@@ -219,7 +235,12 @@ export function ComputerTab(props: ComputerTabProps) {
   // Take control is offered only while the shown tab can be asked for: no request or control
   // of someone else's on it, and nothing of this viewer's under way.
   const shownLease = pane?.tabs.find((each) => each.targetId === pane.shown)?.lease ?? null;
+  // The gateway's own route only watches: Take control stays with the plugin, and only one
+  // that offers it (off a development instance the plugin watches only).
+  const native = pane?.route === "native";
+  const takeable = !native && computer?.takeable === true;
   const canAsk =
+    takeable &&
     !(shownLease && shownLease.holder !== "this-viewer") &&
     ["none", "ended", "busy", "unsettled"].includes(status);
   const banner =
@@ -281,17 +302,48 @@ export function ComputerTab(props: ComputerTabProps) {
       />
     ) : null;
 
-  // Without the computer plugin watching can't be offered: the tab shows what the gateway reports.
-  const noPlugin = withoutPlugin(computer);
+  // Without the computer plugin, watching is offered on the gateway's own route when its hello
+  // lists it, for a task that used the browser, with a tab of its own to watch or the one
+  // sentence that this device lacks the rights. Otherwise the tab shows what the gateway reports,
+  // as before: a failed browser call, or nothing to show.
+  const noPlugin = withoutPlugin(computer) && !nativeScreen(computer, pane, use.used);
+  // The gateway's own computer, when its hello offers it: the tab's row. With it, a task that
+  // never used the browser shows nothing of the browser.
+  const desktop = computer?.desktop === true;
+  // On the gateway's own computer, with a helper that serves this app: the bot's hands here.
+  const thisMac = (computer?.thisMac.status ?? "unavailable") !== "unavailable";
+  // The task's newest `computer` call was refused for want of a screen driver (#1780).
+  // Hidden while This Mac has its own row here: those steps point to another app, and once This
+  // Mac is awake or working the transcript's earlier refusal is stale.
+  const refusal = thisMac ? null : screenControlRefusalOf(transcript);
+  const refused = refusal !== null;
 
   return (
     <div className="computer" data-testid="computer">
+      {thisMac ? (
+        <ThisMacRow
+          bridge={bridge}
+          name={gatewayTitle(connection)}
+          pane={computer!.thisMac}
+          connection={connection}
+        />
+      ) : (
+        desktop && (
+          <DesktopRow
+            bridge={bridge}
+            name={gatewayTitle(connection)}
+            desktop={pane?.desktop ?? noDesktop}
+            working={props.working}
+          />
+        )
+      )}
       {held}
       {banner}
       {stuck}
+      {refusal && <NoScreenControl botId={bot.id} fromNode={refusal === "node"} />}
       {noPlugin ? (
         <NoPluginScreen name={name} transcript={transcript} />
-      ) : (
+      ) : (desktop || thisMac || refused) && !use.used ? null : (
         <section className="work-section computer-section" aria-labelledby="computer-screen">
           <h3 id="computer-screen">Screen</h3>
           <ScreenSection
@@ -343,7 +395,7 @@ export function ComputerTab(props: ComputerTabProps) {
               )?.focus(),
             );
           }}
-          onTake={take}
+          onTake={takeable ? take : undefined}
           onWatch={watch}
           onCancel={() => send({ type: "computerCancelTake" })}
           onRelease={(answer) => send({ type: "computerRelease", answer })}
@@ -560,8 +612,35 @@ function Failure({
 }
 
 /**
- * Where watching can't be offered, the screen isn't offered: one line, that the browser couldn't
- * be used when the task's newest browser call failed, or that there is no computer to show.
+ * The task's newest `computer` call was refused because the gateway's screen driver can't run
+ * (#1780): that, with Get help on it, and the steps OpenClaw documents for turning it on.
+ */
+function NoScreenControl({ botId, fromNode }: { botId: string; fromNode: boolean }) {
+  return (
+    <section
+      className="work-section computer-section"
+      aria-label={words.noScreenControlLine}
+      data-testid="computer-no-screen"
+    >
+      <p className="files-alert" role="alert">
+        <span>{words.noScreenControlLine}</span>
+        <GetHelpButton subject={{ botId, desktop: fromNode ? "node" : true }} quiet={false} />
+      </p>
+      <p className="computer-steps-lead">{words.screenControlLead}</p>
+      <ol className="b-steps">
+        {words.SCREEN_CONTROL_STEPS.map((step) => (
+          <li key={step}>
+            <p>{step}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/**
+ * Where watching the browser can't be offered, it isn't: one line, that the browser couldn't be
+ * used when the task's newest browser call failed, and nothing otherwise.
  */
 function NoPluginScreen({
   name,
@@ -580,15 +659,29 @@ function NoPluginScreen({
         detail={words.reasonDetail(failure.reason)}
       />
     );
-  return (
-    <p className="computer-none" data-testid="computer-nothing">
-      {noComputerLine(name)}
-    </p>
-  );
+  return null;
 }
 
-/** A bot with no computer to show: the tab's one line. */
-export const noComputerLine = (name: string) => `${name} has no computer to show.`;
+/**
+ * Whether the screen section stands on the gateway's own route (no plugin): the hello lists it,
+ * the task used the browser, and there is a tab of the task's to watch, a view, a read under way,
+ * a read that failed, or the sentence that watching needs admin.
+ */
+export function nativeScreen(
+  computer: Pick<ComputerState, "native"> | undefined,
+  pane: ComputerPane | null,
+  used: boolean,
+): boolean {
+  if (computer?.native !== true || !used || !pane || pane.route === "plugin") return false;
+  return (
+    pane.availability === "unknown" ||
+    pane.availability === "checking" ||
+    pane.availability === "needs-admin" ||
+    pane.availability === "error" ||
+    pane.view !== null ||
+    pane.tabs.length > 0
+  );
+}
 
 // The screen section ---------------------------------------------------------------------------
 
@@ -675,6 +768,16 @@ function ScreenSection(props: ScreenProps) {
         </Empty>
       </div>
     );
+  // The gateway's own route without admin: one sentence, and nothing asked for.
+  if (pane?.availability === "needs-admin")
+    return (
+      <div className="screen computer-dark" data-state="blocked" data-testid="computer-needs-admin">
+        <div className="screen-blank">
+          <EyeIcon />
+          <p>{words.needsAdminLine(name)}</p>
+        </div>
+      </div>
+    );
   if (pane?.availability === "not-allowed")
     return (
       <div data-testid="computer-not-allowed">
@@ -691,7 +794,7 @@ function ScreenSection(props: ScreenProps) {
           <div className="screen-blank">
             <EyeIcon />
             <p>{words.readOnlyLine}</p>
-            {props.onRequestAccess && (
+            {props.onRequestAccess && pane?.route !== "native" && (
               <button
                 type="button"
                 className="button"
@@ -884,7 +987,8 @@ function Tile({
     <>
       {tile}
       <p className="screen-caption" data-testid="computer-caption">
-        {words.captionLine(name)} <InfoTip id="computer-live-why" about={`${name}'s browser`} />
+        {pane.route === "native" ? words.nativeCaptionLine : words.captionLine(name)}{" "}
+        <InfoTip id="computer-live-why" about={`${name}'s browser`} />
         <br />
         <span>
           {title || "Untitled"}
@@ -930,7 +1034,9 @@ function Tile({
           ))}
         </ul>
       )}
-      <InfoCard id="computer-live-why">{words.firstWatchLine(name)}</InfoCard>
+      <InfoCard id="computer-live-why">
+        {pane.route === "native" ? words.nativeFirstWatchLine(name) : words.firstWatchLine(name)}
+      </InfoCard>
     </>
   );
 }

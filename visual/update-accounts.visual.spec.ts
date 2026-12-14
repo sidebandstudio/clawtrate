@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openFixture } from "./fixture.ts";
 test("F-030: opening Updates reads no accounts until another section opens", async ({ page }) => {
-  await openFixture(page, "scene=main&updates=offered", "light");
+  await openFixture(page, "scene=main&updates=faildl", "light");
   const counts = () =>
     page.evaluate(() => {
       const fixture = (window as unknown as { clawtrateFixture: { sent: { type: string }[] } })

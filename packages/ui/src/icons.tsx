@@ -121,12 +121,6 @@ export const ScreenIcon = (props: IconProps) => (
   </Icon>
 );
 
-export const PauseIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6 4v8M10 4v8" />
-  </Icon>
-);
-
 /** A setting's explanation, behind it (InfoTip.tsx). */
 export const InfoIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -167,6 +161,13 @@ export const SortIcon = (props: IconProps) => (
 export const StarIcon = (props: IconProps) => (
   <Icon {...props} fill="currentColor" stroke="none">
     <path d="m8 1.9 1.8 3.8 4.1.5-3 2.9.8 4.1L8 11.2l-3.7 2 .8-4.1-3-2.9 4.1-.5L8 1.9Z" />
+  </Icon>
+);
+
+/** Two files side by side, compared: arrows each way. */
+export const CompareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 5.25h9.5M10 2.75l2.5 2.5L10 7.75M13 10.75H3.5M6 8.25l-2.5 2.5L6 13.25" />
   </Icon>
 );
 

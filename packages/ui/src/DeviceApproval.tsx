@@ -16,6 +16,7 @@ import {
   type DeviceDecision,
   type DeviceRequest,
   type DeviceRequestBlock,
+  type DeviceRequestsState,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
@@ -66,7 +67,7 @@ export const NOT_FULL_CONTROL_WORDS =
 /** Removing a device already paired whose approval left it with other access than shown. */
 export const REMOVED_WORDS = "Removed. The device is no longer paired.";
 export const removeFailedWords = (error: string | null) =>
-  `Clawtrate couldn't remove it${error ? `: ${error}` : "."} Look in Settings, Machines.`;
+  `Clawtrate couldn't remove it${error ? `: ${error}` : "."} Look in Settings, Computer, Paired devices.`;
 
 /** A decision on this request is under way: no other is taken until it ends. */
 export const DECIDING_WORDS =
@@ -83,7 +84,7 @@ export const rereadFailedWords = (error: string | null) =>
 /** After an outcome that isn't known, the list is read to see what the gateway holds now. */
 export const CHECKING_WORDS = "Clawtrate is checking the waiting devices again.";
 export const CHECKED_WORDS =
-  "Clawtrate read the waiting devices again: Settings, Gateway and Settings, Machines show what the gateway holds now.";
+  "Clawtrate read the waiting devices again: Settings, Gateway and Settings, Computer, Paired devices show what the gateway holds now.";
 export const checkFailedWords = (error: string | null) =>
   `Clawtrate couldn't read the waiting devices again${error ? `: ${error}` : "."}`;
 export const SPENT_WORDS =
@@ -132,9 +133,9 @@ export function decisionWords(
     case "undone":
       return `The gateway paired the device with another ${listWords(decision.what)} than shown, so Clawtrate removed that pairing at once. Nothing stays approved.`;
     case "undo-failed":
-      return `The gateway paired the device with another ${listWords(decision.what)} than shown, and Clawtrate couldn't remove it${why(decision.message)} Remove it in Settings, Machines.`;
+      return `The gateway paired the device with another ${listWords(decision.what)} than shown, and Clawtrate couldn't remove it${why(decision.message)} Remove it in Settings, Computer, Paired devices.`;
     case "undo-unknown":
-      return `The gateway paired the device with another ${listWords(decision.what)} than shown. Clawtrate asked to remove that pairing but couldn't confirm it is gone. Look in Settings, Machines.`;
+      return `The gateway paired the device with another ${listWords(decision.what)} than shown. Clawtrate asked to remove that pairing but couldn't confirm it is gone. Look in Settings, Computer, Paired devices.`;
     case "refused":
       return `The gateway refused${why(decision.message)} ${none}`;
     case "interrupted":
@@ -148,7 +149,7 @@ export function decisionWords(
         ? "Clawtrate didn't get the gateway's answer, so it can't say whether the request was denied."
         : act === "none-match"
           ? "Clawtrate didn't get an answer, so it can't say whether this pick was kept. Nothing was approved."
-          : "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved. Look in Settings, Machines.";
+          : "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved. Look in Settings, Computer, Paired devices.";
     case "not-allowed":
       return "This request can't be approved here.";
   }
@@ -690,13 +691,7 @@ export function DeviceRequestBody({
             {refused && !result ? "I didn't start this" : "Deny it"}
           </button>
         )}
-        <button
-          type="button"
-          className="button"
-          data-variant="quiet"
-          ref={closeRef}
-          onClick={onClose}
-        >
+        <button type="button" className="button" data-size="sm" ref={closeRef} onClick={onClose}>
           {result ? "Close" : "Not now"}
         </button>
       </div>
@@ -804,6 +799,24 @@ export function DevicesAsking({ onReview }: { onReview: () => void }) {
   );
 }
 
+/** What Settings, Gateway says where it lists no request. */
+export const EMPTY_REQUESTS = "Requests from devices asking for access appear here.";
+/** Said too, only after a list read on this connection worked and found none. */
+export const NONE_ASKING = "No device is asking right now.";
+
+/**
+ * Settings, Gateway's words when it shows no list and no notice: where requests appear, and that
+ * none is asking only once a current, successful read found none. Null while a list or the notice
+ * is shown.
+ */
+export function emptyRequestsWords(state: DeviceRequestsState | undefined): string | null {
+  if (state?.access === "notice") return null;
+  if (state?.access === "admin" && (state.requests.length > 0 || state.error)) return null;
+  // A hello or a close sets `listedOn` back to 0; a read applied since sets it to its connection.
+  const readNone = state?.access === "admin" && state.listedOn > 0;
+  return readNone ? `${EMPTY_REQUESTS} ${NONE_ASKING}` : EMPTY_REQUESTS;
+}
+
 /** Settings, Gateway: the requests waiting, each opening the sheet. */
 export function DeviceRequestsList() {
   const [open, setOpen] = useState<string | null>(null);
@@ -828,7 +841,14 @@ function DeviceRequestRows({ onOpen }: { onOpen: (requestId: string) => void }) 
   useEffect(() => {
     if (admin) void send({ type: "readDeviceRequests" }).catch(() => {});
   }, [admin, send]);
-  if (!deviceRequests || deviceRequests.access === "none") return null;
+  const empty = emptyRequestsWords(deviceRequests);
+  if (empty !== null)
+    return (
+      <p className="settings-note" role="status" data-testid="device-requests-empty">
+        {empty}
+      </p>
+    );
+  if (!deviceRequests) return null;
   if (deviceRequests.access === "notice")
     return (
       <p className="settings-note" data-testid="devices-notice">
@@ -836,10 +856,11 @@ function DeviceRequestRows({ onOpen }: { onOpen: (requestId: string) => void }) 
       </p>
     );
   const { requests, omitted, error } = deviceRequests;
-  if (requests.length === 0 && !error) return null;
   return (
     <section className="device-requests" aria-labelledby="device-requests-title">
-      <h4 id="device-requests-title">Devices asking</h4>
+      <h4 className="b-group" id="device-requests-title">
+        Devices asking
+      </h4>
       <ul>
         {requests.map((request) => (
           <li key={request.requestId}>

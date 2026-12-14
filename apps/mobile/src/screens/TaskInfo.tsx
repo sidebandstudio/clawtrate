@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
   type ComponentRef,
+  type ReactNode,
 } from "react";
 import {
   AccessibilityInfo,
@@ -27,8 +28,10 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { stampTime } from "../../../../packages/ui/src/format.ts";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
+import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
@@ -38,12 +41,18 @@ import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton } from "../components/Top.tsx";
+import { TaskComputer } from "../components/TaskComputer.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
-import { canLoadFiles } from "../presentation/bot-files.ts";
+import { canLoadHere } from "../presentation/bot-files.ts";
+import { isNotAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
+import { useMachine } from "../machine.ts";
+import { notConnected } from "../presentation/gateway-state.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import {
+  attachmentPreview,
   changeMarks,
   fileConnection,
   isHtmlSource,
@@ -53,6 +62,7 @@ import {
   sortFiles,
   taskDocumentBytes,
   workspaceMarks,
+  type Attachment,
   type FileSelection,
   type Preview,
   type Sort,
@@ -71,6 +81,8 @@ type ReadState<T> = {
   readOn: number | null;
   loading: boolean;
   error: string | null;
+  /** The engine doesn't answer it yet (`not-available.ts`). */
+  notYet: boolean;
 };
 type Loader<T> = (current: () => boolean) => Promise<T | null>;
 
@@ -80,6 +92,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
     readOn: null,
     loading: false,
     error: null,
+    notYet: false,
   });
   const { connectedAt, current } = scope;
   const request = useRef<object | null>(null);
@@ -103,7 +116,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
         (value) => {
           if (!live() || value === null) return;
           failed.current = null;
-          setState({ value, readOn: connectedAt, loading: false, error: null });
+          setState({ value, readOn: connectedAt, loading: false, error: null, notYet: false });
         },
         (error: unknown) => {
           if (!live()) return;
@@ -112,6 +125,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
             ...previous,
             loading: false,
             error: error instanceof Error ? error.message : String(error),
+            notYet: isNotAvailable(error),
           }));
         },
       );
@@ -176,22 +190,29 @@ function fileName(name: string): string {
 function FileRow({
   name: rawName,
   detail,
+  time,
+  status,
   folder = false,
   onPress,
 }: {
   name: string;
   detail: string;
+  time?: string;
+  status?: string;
   folder?: boolean;
   onPress: () => void;
 }) {
   const { c } = useTheme();
   const name = fileName(rawName);
   const Icon = folder ? FolderIcon : FileIcon;
+  const timeLine = time ? `${detail ? " · " : ""}${time}` : "";
+  const statusLine = status ? `${detail || time ? " · " : ""}${status}` : "";
+  const metadata = `${detail}${timeLine}${statusLine}`;
   return (
     <Pressable
       testID={folder ? "task-folder-row" : "task-file-row"}
       accessibilityRole="button"
-      accessibilityLabel={[name, detail].filter(Boolean).join(", ")}
+      accessibilityLabel={[name, metadata].filter(Boolean).join(", ")}
       onPress={() => onPress()}
       style={({ pressed }) => ({
         ...target,
@@ -207,8 +228,18 @@ function FileRow({
         <Icon color={c["text-muted"]} />
       </View>
       <View style={{ flex: 1 }}>
-        <Txt weight="medium">{name}</Txt>
-        {detail !== "" && <Txt color="text-muted">{detail}</Txt>}
+        <Txt weight={time ? "strong" : "medium"}>{name}</Txt>
+        {metadata !== "" && (
+          <Txt color="text-muted">
+            {detail}
+            {timeLine !== "" && (
+              <Txt size={S["text-xs"]} color="text-faint">
+                {timeLine}
+              </Txt>
+            )}
+            {statusLine}
+          </Txt>
+        )}
       </View>
     </Pressable>
   );
@@ -244,6 +275,7 @@ function ListingControls({
   busy,
   refresh,
   command,
+  empty = false,
 }: {
   sort: Sort;
   setSort: (sort: Sort) => void;
@@ -252,24 +284,47 @@ function ListingControls({
   busy: boolean;
   refresh: () => void;
   command: boolean;
+  /** Nothing listed: no order to choose. */
+  empty?: boolean;
 }) {
+  const machine = useMachine();
+  const { scheme } = useTheme();
+  const sheet = useRef({});
+  useEffect(() => {
+    const owner = sheet.current;
+    return () => dismissSheet(owner);
+  }, []);
   return (
     <>
-      <View style={styles.controls}>
-        <Button
-          label={sort === "name" ? "Name" : "Modified"}
-          spoken={
-            sort === "name"
-              ? "Sorted by name. Sort by modified time"
-              : "Sorted by modified time. Sort by name"
-          }
-          onPress={() => setSort(sort === "name" ? "modified" : "name")}
-          style={target}
-        />
-        {online && (
-          <Button label="Refresh" busy={busy} disabled={busy} onPress={refresh} style={target} />
-        )}
-      </View>
+      {/* Empty and offline there is no button: no row, so no gap above the status line. */}
+      {(!empty || online) && (
+        <View testID="task-files-controls" style={styles.controls}>
+          {!empty && (
+            <Button
+              label={`Sort: ${sort === "name" ? "Name" : "Modified"}`}
+              spoken={`Sort: ${sort === "name" ? "Name" : "Modified, newest first"}`}
+              onPress={() =>
+                showSheet(
+                  sheet.current,
+                  {
+                    title: "Sort",
+                    options: ["Name", "Modified, newest first", "Cancel"],
+                    cancelButtonIndex: 2,
+                    userInterfaceStyle: scheme,
+                  },
+                  (index) => {
+                    if (index < 2) setSort(index === 0 ? "name" : "modified");
+                  },
+                )
+              }
+              style={target}
+            />
+          )}
+          {online && (
+            <Button label="Refresh" busy={busy} disabled={busy} onPress={refresh} style={target} />
+          )}
+        </View>
+      )}
       <Txt color="text-muted">
         {busy
           ? "Checking…"
@@ -277,7 +332,7 @@ function ListingControls({
             ? `${online ? "Checked" : "Last checked"} ${stampTime(checkedAt)}`
             : online
               ? "Checking…"
-              : "Not connected to the gateway."}
+              : notConnected(machine)}
       </Txt>
       {command && (
         <Txt color="text-muted">Commands ran since then. Refresh to see what they changed.</Txt>
@@ -360,18 +415,13 @@ function Folder({
         sortFiles(page.entries, sort).map((entry) => {
           const directory = entry.kind === "directory";
           const mark = marks.get(entry.path);
-          const detail = [
-            directory ? "Folder" : formatSize(entry.size),
-            entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
-            mark ? markWords[mark] : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
           return (
             <FileRow
               key={entry.path}
               name={redact(entry.name)}
-              detail={detail}
+              detail={directory ? "Folder" : formatSize(entry.size)}
+              time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}
+              status={mark ? markWords[mark] : ""}
               folder={directory}
               onPress={() =>
                 directory
@@ -427,10 +477,20 @@ function Reader({
   list: TaskFileList | null;
   transcript: Transcript | undefined;
 }) {
-  const { redact, send, shareFile, previews } = useRuntime();
+  const { redact, send, shareFile, previews, engine, client } = useRuntime();
+  const machine = useMachine();
   const load = useCallback<Loader<Preview>>(
-    (current) => readPreview(send, file, taskKey, bot.id, current),
-    [send, file, taskKey, bot.id],
+    (current) =>
+      file.source === "attachment"
+        ? attachmentPreview(
+            send,
+            { getState: client.store.get, subscribe },
+            file,
+            taskKey!,
+            current,
+          )
+        : readPreview(send, file, taskKey, bot.id, current),
+    [send, client, subscribe, file, taskKey, bot.id],
   );
   const read = useFileRead(scope, load, previewVersion(transcript, list, file));
   const [failedImage, setFailedImage] = useState<string | null>(null);
@@ -455,14 +515,20 @@ function Reader({
   const facts = value && "facts" in value ? value.facts : null;
   const name = fileName(redact(facts?.name ?? file.name));
   const size = facts?.size ?? file.size;
-  const modified = facts?.updatedAt ?? file.updatedAt;
+  const modified = file.source === "attachment" ? null : (facts?.updatedAt ?? file.updatedAt);
+  const time =
+    file.source === "attachment" && file.sentAt !== undefined
+      ? `Sent ${stampTime(file.sentAt)}`
+      : modified === null
+        ? null
+        : `Modified ${stampTime(modified)}`;
   const mimeType = facts?.mimeType ?? (value?.status === "content" ? value.mimeType : null);
   const reduceMotion = useReduceMotion(
     value?.status === "content" && value.mimeType === "image/gif",
   );
   const body = useMemo(
-    () => (value ? previewBody(value, file.name, bot.name, reduceMotion) : null),
-    [value, file.name, bot.name, reduceMotion],
+    () => (value ? previewBody(value, file.name, bot.name, reduceMotion, engine === true) : null),
+    [value, file.name, bot.name, reduceMotion, engine],
   );
   const lastHash = useRef<string | null>(null);
   useEffect(() => {
@@ -472,7 +538,12 @@ function Reader({
   }, [name, value]);
 
   const imageFailed = value?.status === "content" && failedImage === value.hash;
-  const document = taskDocumentBytes(value, body, file.name, imageFailed);
+  const document = taskDocumentBytes(
+    value,
+    body,
+    file.name,
+    imageFailed || (file.source === "attachment" && body?.kind === "image"),
+  );
   const open = () => {
     if (
       !value ||
@@ -496,7 +567,7 @@ function Reader({
     setPreviewing(true);
     setPreviewError(null);
     void previews
-      .open(name, document, viewer, modified === null ? null : `Modified ${stampTime(modified)}`)
+      .open(name, document, viewer, time)
       .then((end) => {
         if (end !== "closed") fail(PREVIEW_WORDS[end]);
       })
@@ -552,9 +623,11 @@ function Reader({
   };
   return (
     <>
-      <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
+      {file.source !== "attachment" && (
+        <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
+      )}
       {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
-      {modified !== null && <Txt color="text-muted">Modified {stampTime(modified)}</Txt>}
+      {time !== null && <Txt color="text-muted">{time}</Txt>}
       {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
       {value?.status === "content" && (
         <View style={styles.controls}>
@@ -598,7 +671,7 @@ function Reader({
         />
       )}
       {read.loading && <Txt color="text-muted">Opening…</Txt>}
-      {!value && !online && <Txt color="text-muted">Not connected to the gateway.</Txt>}
+      {!value && !online && <Txt color="text-muted">{notConnected(machine)}</Txt>}
       {body?.kind === "note" && value?.status !== "failed" && value?.status !== "missing" && (
         <Txt>{redact(body.text)}</Txt>
       )}
@@ -637,21 +710,27 @@ export function TaskInfo({
   task,
   bot,
   transcript,
+  status,
   onClose,
   left,
   onPreviewChat,
+  besideChat = false,
+  attachment,
 }: {
   state: ClawtrateState;
   opened: GatewayStamp;
   task?: Task;
   bot: Bot;
   transcript: Transcript | undefined;
+  status?: ReactNode;
   onClose: () => void;
   left: number;
+  besideChat?: boolean;
+  attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
   const { c } = useTheme();
-  const { send, client, redact, redactExcerpt = redact, readOn } = useRuntime();
+  const { send, client, redact, redactExcerpt = redact, readOn, engine } = useRuntime();
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
   const scope = { connectedAt: fileConnection(state, opened), current };
   const [sort, setSort] = useState<Sort>("modified");
@@ -659,11 +738,21 @@ export function TaskInfo({
     task ? [] : [{ path: "", name: "Files" }],
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
-  const [file, setFile] = useState<FileSelection | null>(null);
+  const [file, setFile] = useState<FileSelection | null>(attachment ?? null);
   const [pickingModel, setPickingModel] = useState(false);
+  const [computerExpanded, setComputerExpanded] = useState(false);
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
-  const summary = task ? taskModelSummary(task, redactExcerpt) : "";
+  // On the engine a model goes by its name (desk rule 16).
+  const summary = task
+    ? taskModelSummary(
+        task,
+        redact(bot.name),
+        redactExcerpt,
+        state.connection.engine === true ? state.accounts.models : undefined,
+      )
+    : "";
+  const context = contextValue(task?.context);
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -672,7 +761,7 @@ export function TaskInfo({
     [send, taskKey],
   );
   const listing = useFileRead<TaskFileList>(
-    task ? scope : { ...scope, connectedAt: null },
+    task && !attachment ? scope : { ...scope, connectedAt: null },
     load,
     version,
   );
@@ -692,13 +781,15 @@ export function TaskInfo({
   const workspace = `${bot.name}'s workspace`;
   const folder = folders.at(-1);
   const parent = file ? folder : folders.at(-2);
-  const start = task === undefined ? folder?.path === "" && !file : !file && !folder;
-  const returnTo = task === undefined ? "Back to profile" : "Back to chat";
+  const start =
+    !!attachment || (task === undefined ? folder?.path === "" && !file : !file && !folder);
+  const returnTo = besideChat ? "Back" : task === undefined ? "Back to profile" : "Back to chat";
   const rootTitle = task === undefined ? "Files" : "this task's files";
   const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
   const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
   const goBack = () => {
     if (pickingModel) setPickingModel(false);
+    else if (attachment) onClose();
     else if (file) setFile(null);
     else if (folder && !start) {
       pages.delete(folder.path);
@@ -709,6 +800,9 @@ export function TaskInfo({
     setFolders((previous) => [...previous, { path, name }]);
   const marks = changeMarks(transcript);
   const sorted = sortFiles(list?.files ?? [], sort);
+  const emptyList = !!list && sorted.length === 0;
+  // Null: a command with no time (the engine's, #2504) may have run since the check.
+  const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
   const handedOver = transcript?.items
     .map((item) => ({
       id: item.id,
@@ -717,21 +811,21 @@ export function TaskInfo({
     .filter((item) => item.files.length > 0)
     .reverse();
   const vertical = useVerticalBar();
+  const fileKey = file?.source === "attachment" ? file.artifactId : file?.path;
 
   const page = (
     folder: { path: string; name: string } | undefined,
     file: FileSelection | null,
     backLabel: string,
     preview = false,
-  ) => (
-    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-      {!vertical && (
-        <View style={styles.header}>
-          <BackButton label={redact(backLabel)} onPress={goBack} />
-        </View>
-      )}
+    computerRow?: ReactNode,
+    computerSignIn?: ReactNode,
+    scrollComputerRow = false,
+  ) => {
+    const content = (
       <ScrollView
-        key={JSON.stringify([folder?.path, file?.source, file?.path])}
+        key={JSON.stringify([folder?.path, file?.source, fileKey])}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
         testID={
           preview
@@ -743,9 +837,11 @@ export function TaskInfo({
                 : "task-info-details"
         }
       >
+        {scrollComputerRow && computerRow}
+        {computerSignIn}
         <LevelTitle
           text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-          active={!preview}
+          active={!preview && !computerSignIn}
         />
         {file ? (
           <Reader
@@ -772,7 +868,8 @@ export function TaskInfo({
           />
         ) : task ? (
           <>
-            <Txt>{redact(bot.name)}</Txt>
+            {/* A main conversation is titled with the bot's name: its line never says it again. */}
+            {!task.isMain && <Txt>{redact(bot.name)}</Txt>}
             {canChooseModel ? (
               <Pressable
                 testID="task-model-row"
@@ -787,17 +884,27 @@ export function TaskInfo({
                 }}
               >
                 <View style={{ flex: 1 }}>
-                  <Txt weight="medium">Model</Txt>
-                  <Txt color="text-muted">{summary}</Txt>
+                  <NameValueRow label="Model" labelProps={{ weight: "medium" }} value={summary} />
                 </View>
                 <ChevronIcon color={c["text-muted"]} size={14} />
               </Pressable>
             ) : (
-              <Txt color="text-muted">Model · {summary}</Txt>
+              <NameValueRow label="Model" labelProps={{ color: "text-muted" }} value={summary} />
             )}
-            <Txt color="text-muted">
-              Last activity · {task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}
-            </Txt>
+            {context && (
+              <NameValueRow
+                label="Context"
+                labelProps={{ color: "text-muted" }}
+                value={context}
+                valueProps={{ testID: "task-context", style: { fontVariant: ["tabular-nums"] } }}
+              />
+            )}
+            <NameValueRow
+              label="Last activity"
+              labelProps={{ color: "text-muted" }}
+              value={task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}
+              valueProps={{ testID: "task-last-activity" }}
+            />
             <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
               Files
             </Txt>
@@ -812,23 +919,35 @@ export function TaskInfo({
                     taskKey={task.key}
                     files={item.files.map((file) => ({ ...file, name: redact(file.name) }))}
                     drawnOn={readOn(transcript.items)}
-                    canLoad={canLoadFiles(state.connection.gatewayUrl)}
+                    canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
                     onScreen={false}
+                    onOpen={besideChat ? setFile : undefined}
                     fill
                   />
                 ))}
               </View>
             )}
-            <ListingControls
-              sort={sort}
-              setSort={setSort}
-              online={online}
-              checkedAt={list?.checkedAt ?? null}
-              busy={listing.loading}
-              refresh={() => listing.refresh()}
-              command={!!(list && transcript && commandsSince(transcript, list.checkedAt))}
-            />
-            {listing.error !== null && (
+            {listing.notYet ? (
+              <Txt color="text-muted" testID="task-files-not-yet">
+                {NOT_YET.taskFiles}
+              </Txt>
+            ) : (
+              // With no files, Refresh shows unless no command can have run since the check (F-448);
+              // offline, the line still says when the list was last checked.
+              (!emptyList || commandsRan !== false || !online) && (
+                <ListingControls
+                  sort={sort}
+                  setSort={setSort}
+                  online={online}
+                  checkedAt={list?.checkedAt ?? null}
+                  busy={listing.loading}
+                  refresh={() => listing.refresh()}
+                  command={commandsRan === true}
+                  empty={emptyList}
+                />
+              )
+            )}
+            {listing.error !== null && !listing.notYet && (
               <Trouble
                 text={redact(`Couldn't load this task's files. ${listing.error}`)}
                 preview={preview}
@@ -836,7 +955,7 @@ export function TaskInfo({
                 online={online}
               />
             )}
-            {list && sorted.length === 0 && <Txt>No files yet</Txt>}
+            {emptyList && <Txt>No files yet</Txt>}
             {(["modified", "read"] as const).map((kind) => {
               const entries = sorted.filter((entry) => entry.kind === kind);
               if (entries.length === 0) return null;
@@ -850,10 +969,10 @@ export function TaskInfo({
                     const detail = [
                       redact(folderOf(entry.workspacePath ?? entry.path)),
                       formatSize(entry.size),
-                      entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
-                      mark ? markWords[mark] : "",
-                      entry.missing ? "Missing" : "",
                     ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    const status = [mark ? markWords[mark] : "", entry.missing ? "Missing" : ""]
                       .filter(Boolean)
                       .join(" · ");
                     return (
@@ -861,6 +980,8 @@ export function TaskInfo({
                         key={entry.path}
                         name={redact(entry.name)}
                         detail={detail}
+                        time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}
+                        status={status}
                         onPress={() => setFile({ ...entry, source: "task" })}
                       />
                     );
@@ -880,19 +1001,45 @@ export function TaskInfo({
           </>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
-  );
+    );
+    return (
+      <ScreenFrame
+        rail={vertical && !computerExpanded}
+        pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        {!vertical && (
+          <ClockRow style={styles.header}>
+            <BackButton label={redact(backLabel)} onPress={goBack} />
+          </ClockRow>
+        )}
+        {!preview && status}
+        {computerSignIn ? (
+          <KeyboardPadding style={{ flex: 1 }}>{content}</KeyboardPadding>
+        ) : (
+          <>
+            {!scrollComputerRow && computerRow}
+            {content}
+          </>
+        )}
+      </ScreenFrame>
+    );
+  };
   return (
-    <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
-      {vertical && (
+    <View
+      testID={task ? "task-info" : "bot-files"}
+      accessibilityViewIsModal={!besideChat}
+      style={styles.overlay}
+    >
+      {vertical && !computerExpanded && (
         <VerticalBar
           actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
         />
       )}
       <SwipeBack
-        page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, file?.path])}
+        page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
         left={left}
-        onBack={goBack}
+        onBack={computerExpanded ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
           pickingModel
@@ -909,12 +1056,17 @@ export function TaskInfo({
         }
       >
         {pickingModel && task ? (
-          <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+          <ScreenFrame
+            rail={vertical && !computerExpanded}
+            pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
+            style={{ flex: 1, backgroundColor: c.bg }}
+          >
             {!vertical && (
-              <View style={styles.header}>
+              <ClockRow style={styles.header}>
                 <BackButton label="Back to task info" onPress={goBack} />
-              </View>
+              </ClockRow>
             )}
+            {status}
             <ScrollView
               testID="task-model-page"
               keyboardShouldPersistTaps="handled"
@@ -942,7 +1094,21 @@ export function TaskInfo({
                 <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
               )}
             </ScrollView>
-          </SafeAreaView>
+          </ScreenFrame>
+        ) : task &&
+          !attachment &&
+          start &&
+          (computerExpanded || state.computer?.desktop === true) ? (
+          <TaskComputer
+            key={task.key}
+            state={state}
+            opened={opened}
+            taskKey={task.key}
+            onExpanded={setComputerExpanded}
+            pane={besideChat ? "list" : left > 0 ? "detail" : undefined}
+          >
+            {(row, signIn, scrollRow) => page(folder, file, back, false, row, signIn, scrollRow)}
+          </TaskComputer>
         ) : (
           page(folder, file, back)
         )}

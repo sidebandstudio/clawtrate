@@ -1,0 +1,217 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the trail report, the crew rota, last month's minutes and the site notes.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Here they are.
+    - button "trail-report.docx, Word document, 178 KB. Open in the Work pane.": trail-report.docx Word document · 178 KB
+    - button "Save trail-report.docx": Save
+    - status
+    - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
+    - button "Save crew-rota.docx": Save
+    - status
+    - button "old-minutes.docx, Word document, 41 B. Open in the Work pane.": old-minutes.docx Word document · 41 B
+    - button "Save old-minutes.docx": Save
+    - status
+    - button "site-notes.docx, Word document, 5.1 KB. Open in the Work pane.": site-notes.docx Word document · 5.1 KB
+    - button "Save site-notes.docx": Save
+    - status
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - blockquote:
+      - paragraph: trail-report.docx · under What we found
+      - paragraph: "•Ridge top: the trail sign is gone."
+    - blockquote:
+      - paragraph: trail-report.docx · in a table under Costs
+      - paragraph: Rail screws
+    - paragraph: Is the table the whole cost?
+    - group "Otto, thinking.": Thinking
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Stop Otto"
+  - button "Request a steer" [disabled]
+  - status: Otto is working
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "trail-report.docx" [level=3]
+    - button "About trail-report.docx"
+    - button "Outline"
+    - button "Find in this file"
+    - button "Download trail-report.docx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 8
+    - button "Next file"
+    - heading "Trail maintenance report" [level=1]
+    - paragraph:
+      - text: Prepared for the volunteer crew after the spring walk of the ridge loop.
+      - strong: Two bridges
+      - text: need work before summer, and
+      - emphasis: one sign
+      - text: is missing. The old start time of 06:30 is now 07:30.
+      - superscript: "1"
+    - heading "What we found" [level=1]
+    - list:
+      - listitem:
+        - text: "• Fern gully bridge: two boards cracked."
+        - list:
+          - listitem: ◦ The left rail is loose.
+      - listitem: "• Ridge top: the trail sign is gone."
+      - listitem: "• Old mill: the path is clear."
+    - heading "Work, in order" [level=1]
+    - list:
+      - listitem:
+        - text: 1. Replace the cracked boards.
+        - list:
+          - listitem: 1.a) Order two boards of the same width.
+          - listitem: 1.b) Fix the rail at the same visit.
+      - listitem: 2. Put up a new sign at the ridge top.
+    - heading "Costs" [level=2]
+    - table:
+      - rowgroup:
+        - row "Item Count Cost":
+          - columnheader "Item":
+            - paragraph:
+              - strong: Item
+          - columnheader "Count":
+            - paragraph:
+              - strong: Count
+          - columnheader "Cost":
+            - paragraph:
+              - strong: Cost
+        - row "Boards 2 64.00":
+          - cell "Boards":
+            - paragraph: Boards
+          - cell "2":
+            - paragraph: "2"
+          - cell "64.00":
+            - paragraph: "64.00"
+        - row "Rail screws 12 9.60":
+          - cell "Rail screws":
+            - paragraph: Rail screws
+          - cell "12":
+            - paragraph: "12"
+          - cell "9.60":
+            - paragraph: "9.60"
+        - row "Sign 1 38.00":
+          - cell "Sign":
+            - paragraph: Sign
+          - cell "1":
+            - paragraph: "1"
+          - cell "38.00":
+            - paragraph: "38.00"
+    - paragraph: "The bridge after the storm:"
+    - paragraph:
+      - button "The fern gully bridge, with its two cracked boards":
+        - img "The fern gully bridge, with its two cracked boards"
+      - button "More"
+      - status
+    - paragraph:
+      - text: The crew's notes are kept with the club; see
+      - link "the trail page":
+        - /url: https://trails.example/ridge-loop
+      - text: for the map.
+    - separator
+    - heading "Next walk" [level=1]
+    - paragraph: The next walk is on the first Saturday of June.
+    - list "Notes":
+      - listitem:
+        - paragraph: The time changed at the club meeting in March.
+  - status: Quoted trail-report.docx in your message
+- status

@@ -152,6 +152,115 @@ test.describe("a picture's menu", () => {
     await expect(picture(page, MINE)).toBeFocused();
   });
 
+  test("#1572: in the view Tab and Shift+Tab reach More, its focus shows, Enter and Space open the menu, and focus goes back to More", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await picture(page, MINE).focus();
+    await page.keyboard.press("Enter");
+    const view = viewer(page, MINE);
+    const close = view.getByRole("button", { name: "Close", exact: true });
+    const more = view.getByRole("button", { name: "More" });
+    await expect(close).toBeFocused();
+    // More is the stop before Close: Shift+Tab from Close, with the app's focus ring.
+    await page.keyboard.press("Shift+Tab");
+    await expect(more).toBeFocused();
+    expect(await more.evaluate((button) => button.matches(":focus-visible"))).toBe(true);
+    await expect(more).toHaveCSS("outline-style", "solid");
+    await expect(more).toHaveCSS("outline-width", "2px");
+    for (const key of ["Enter", "Space"]) {
+      await page.keyboard.press(key);
+      await expect(items(page, MINE)).toHaveText(ALL.slice(1));
+      await expect(items(page, MINE).first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menu(page, MINE)).toHaveCount(0);
+      await expect(view).toBeVisible();
+      await expect(more).toBeFocused();
+    }
+    // Shift+F10 and the Menu key on More give focus back to More too.
+    for (const key of ["Shift+F10", "ContextMenu"]) {
+      await page.keyboard.press(key);
+      await expect(items(page, MINE)).toHaveText(ALL.slice(1));
+      await page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+    }
+    // An item chosen by its keys does its work, and focus is on More again.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await expect(item(page, MINE, "Save image…")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await host(page)).saved.length).toBe(1);
+    await expect(menu(page, MINE)).toHaveCount(0);
+    await expect(more).toBeFocused();
+    // Tab from the menu still goes to Close, and round the view: Fit, Actual size, More, Close.
+    await page.keyboard.press("Space");
+    await expect(items(page, MINE).first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(menu(page, MINE)).toHaveCount(0);
+    await expect(close).toBeFocused();
+    for (const stop of [
+      view.getByRole("button", { name: "Fit" }),
+      view.getByRole("button", { name: "Actual size" }),
+      more,
+      close,
+    ]) {
+      await page.keyboard.press("Tab");
+      await expect(stop).toBeFocused();
+    }
+    // A click on More opens it, and Escape gives focus to More, where the click put it.
+    await more.click();
+    await expect(items(page, MINE)).toHaveText(ALL.slice(1));
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+    // Escape on More closes the view, and focus goes back to the picture.
+    await page.keyboard.press("Escape");
+    await expect(view).toHaveCount(0);
+    await expect(picture(page, MINE)).toBeFocused();
+  });
+
+  test("#1572: Shift+F10 or the Menu key inside the menu opened from More changes nothing there, and focus still goes back to More", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    // Each context menu event the page sees, true where it left the browser's own menu to open.
+    await page.evaluate(() => {
+      const seen: boolean[] = [];
+      (window as unknown as { browserMenus: boolean[] }).browserMenus = seen;
+      window.addEventListener("contextmenu", (event) => seen.push(!event.defaultPrevented));
+    });
+    const browserMenus = () =>
+      page.evaluate(() => (window as unknown as { browserMenus: boolean[] }).browserMenus);
+    await picture(page, MINE).focus();
+    await page.keyboard.press("Enter");
+    const view = viewer(page, MINE);
+    const more = view.getByRole("button", { name: "More" });
+    await expect(view.getByRole("button", { name: "Fit" })).toBeVisible();
+    // Tab to More, past Fit and Actual size.
+    for (let press = 0; press < 3; press++) await page.keyboard.press("Tab");
+    await expect(more).toBeFocused();
+    let saved = 0;
+    for (const key of ["Shift+F10", "ContextMenu"]) {
+      for (const end of ["Escape", "Save image…"]) {
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("ArrowDown");
+        await expect(item(page, MINE, "Save image…")).toBeFocused();
+        // Asked again inside it: the same menu, its item still focused, no browser menu.
+        await page.keyboard.press(key);
+        await expect(menu(page, MINE)).toHaveCount(1);
+        await expect(items(page, MINE)).toHaveText(ALL.slice(1));
+        await expect(item(page, MINE, "Save image…")).toBeFocused();
+        expect(await browserMenus()).not.toContain(true);
+        await page.keyboard.press(end === "Escape" ? "Escape" : "Enter");
+        if (end !== "Escape")
+          await expect.poll(async () => (await host(page)).saved.length).toBe(++saved);
+        await expect(menu(page, MINE)).toHaveCount(0);
+        await expect(more).toBeFocused();
+      }
+    }
+  });
+
   test("#1385: the menu's keys are the app's menus' keys, and Open opens the view", async ({
     page,
   }) => {

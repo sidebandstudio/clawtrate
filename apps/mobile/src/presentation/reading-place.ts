@@ -118,8 +118,11 @@ export function returnOffset(
   place: ReadingPlace | null,
   rows: readonly RowBox[],
   maxScroll: number,
+  coveredTop = 0,
 ): number | null {
-  return state === null || place === null ? null : offsetFor(place, rows, maxScroll);
+  if (state === null || place === null) return null;
+  const visible = offsetFor(place, rows, maxScroll + coveredTop);
+  return visible === null ? null : Math.max(0, visible - coveredTop);
 }
 
 /**
@@ -133,8 +136,9 @@ export function keptPlace(
   place: ReadingPlace | null,
   rows: readonly RowBox[],
   scrollY: number,
+  coveredTop = 0,
 ): ReadingPlace | null {
-  return state !== null ? place : readingPlace(rows, scrollY);
+  return state !== null ? place : readingPlace(rows, scrollY > 0 ? scrollY + coveredTop : scrollY);
 }
 
 /**

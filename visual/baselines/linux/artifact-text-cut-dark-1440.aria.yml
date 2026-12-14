@@ -29,7 +29,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -100,6 +100,7 @@
     - heading "field-log.txt" [level=3]
     - button "About field-log.txt"
     - button "Find in this file"
+    - button "Compare field-log.txt with another file"
     - button "Download field-log.txt"
     - button "Copy the text of field-log.txt"
     - button "Show in the whole window"

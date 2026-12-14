@@ -1,0 +1,42 @@
+// A phone on the same Wi-Fi, Remove for the phone that joined, and Turn off sharing, on the desktop
+// host. A code is a credential and these open or close this computer to others, so they are
+// answered here and not by a window's session: only for the app's own page while it is still there
+// (`caller`), on this computer's own engine, and always as a value with a kind. Nothing is thrown
+// out of the IPC handler.
+
+import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import type { PhoneWifiHost } from "../host/phone-wifi.ts";
+
+export type PhoneWifiCommand = Extract<
+  BridgeCommand,
+  { type: "phoneWifiCode" | "phoneWifiOn" | "phoneAddressCode" | "phoneRemove" | "sharingOff" }
+>;
+
+export const isPhoneWifiCommand = (command: BridgeCommand): command is PhoneWifiCommand =>
+  command.type === "phoneWifiCode" ||
+  command.type === "phoneWifiOn" ||
+  command.type === "phoneAddressCode" ||
+  command.type === "phoneRemove" ||
+  command.type === "sharingOff";
+
+/** One of them, on `phone`, this computer's own engine's; refused on a host without it. */
+export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
+  command: C,
+  phone: PhoneWifiHost | null,
+  caller: () => boolean,
+): Promise<BridgeResultFor<C>> {
+  type Answer = BridgeResultFor<C>;
+  if (phone === null || !caller()) return { kind: "failed" } as Answer;
+  switch (command.type) {
+    case "phoneWifiCode":
+      return (await phone.code(caller)) as Answer;
+    case "phoneWifiOn":
+      return (await phone.on(caller)) as Answer;
+    case "phoneAddressCode":
+      return (await phone.addressCode(command.address, caller)) as Answer;
+    case "phoneRemove":
+      return (await phone.remove(command.deviceId, caller)) as Answer;
+    default:
+      return (await phone.sharingOff(caller)) as Answer;
+  }
+}

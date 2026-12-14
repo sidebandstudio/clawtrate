@@ -4,13 +4,10 @@
 // waits for an answer, and the chat's running line then.
 
 import {
-  applyAgentEvent,
   askUserQuestionId,
   emptyActivity,
   initialState,
-  mapHistory,
   newRun,
-  RawTable,
   type ClawtrateState,
   type ConnectionState,
   type OutgoingMessage,
@@ -18,8 +15,10 @@ import {
   type Run,
   type Task,
   type Transcript,
+  type TranscriptBlock,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { answerTarget } from "../src/question-drafts.ts";
 import { homeModel, taskRows } from "../src/lists.ts";
 import { accessWords, phoneAccess, shownCommand } from "../src/presentation/access.ts";
 import { composerView } from "../src/presentation/composer.ts";
@@ -36,6 +35,7 @@ import {
   type ChatShownRow,
 } from "../src/presentation/questions.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
+import { said as message, stepText, toolStep } from "./fixtures/run-model.ts";
 
 const KEY = "agent:otto:saturday";
 const RUN = "run-q";
@@ -119,15 +119,26 @@ const waiter = (status: OutgoingMessage["status"]): OutgoingMessage => ({
   attachments: [],
 });
 
-const user = (id: string, text: string, seq: number) => ({
-  role: "user",
-  content: text,
-  __openclaw: { id, seq },
-});
-const said = (id: string, text: string, seq: number) => ({
-  role: "assistant",
-  content: [{ type: "text", text }],
-  __openclaw: { id, seq, runId: RUN },
+/** Your message `id`, the `at`th of the task's rows. */
+const user = (id: string, text: string, at: number) =>
+  message("user", `${id}:${at}`, text, { messageId: id });
+/** The run's row `id` with `blocks`, the `at`th of the task's rows. */
+const turn = (id: string, at: number, blocks: TranscriptBlock[]) => {
+  const text = blocks.some((block) => block.kind === "text");
+  return message("assistant", `${id}:${at}`, blocks, {
+    runId: RUN,
+    ...(text ? { messageId: id } : {}),
+  });
+};
+const said = (id: string, text: string, at: number) =>
+  turn(id, at, [{ kind: "text", text, messageId: id }]);
+/** The run's call `id` of `name` in its row, with these arguments. */
+const callBlock = (id: string, name: string, args: object): TranscriptBlock => ({
+  kind: "tool-call",
+  callId: id,
+  name,
+  argumentsText: JSON.stringify(args, null, 2),
+  result: null,
 });
 
 /** Each row as its kind and, for a card, which. */
@@ -145,7 +156,7 @@ const rowsOf = (t: Transcript, connection = ANSWERS) =>
 
 describe("where a question card goes among the chat's rows", () => {
   it("after the message that started its run, before the run's reply", () => {
-    const items = mapHistory([user("u1", "Plan Saturday", 1), said("a1", "Ridge trail it is.", 2)]);
+    const items = [user("u1", "Plan Saturday", 0), said("a1", "Ridge trail it is.", 1)];
     const t = transcript({
       items,
       runs: [run("completed", { anchorItemId: items[0]!.id })],
@@ -156,18 +167,14 @@ describe("where a question card goes among the chat's rows", () => {
 
   it("in place of the ask-user call's line, so the question shows once; another call's line stays", () => {
     const asked = askUserQuestionId(RUN, "call_ask");
-    const items = mapHistory([
-      user("u1", "Plan Saturday", 1),
-      {
-        role: "assistant",
-        content: [
-          { type: "toolCall", id: "call_ls", name: "exec", arguments: { command: "ls" } },
-          { type: "toolCall", id: "call_ask", name: "ask_user", arguments: { questions: [] } },
-          { type: "text", text: "Ridge trail it is." },
-        ],
-        __openclaw: { id: "a1", seq: 2, runId: RUN },
-      },
-    ]);
+    const items = [
+      user("u1", "Plan Saturday", 0),
+      turn("a1", 1, [
+        callBlock("call_ls", "exec", { command: "ls" }),
+        callBlock("call_ask", "ask_user", { questions: [] }),
+        { kind: "text", text: "Ridge trail it is.", messageId: "a1", afterCall: true },
+      ]),
+    ];
     const t = transcript({
       items,
       runs: [run("completed", { anchorItemId: items[0]!.id })],
@@ -181,7 +188,7 @@ describe("where a question card goes among the chat's rows", () => {
   it("a card whose run isn't placed goes at the end: before what the run writes, the running line and the messages that wait", () => {
     const held = waiter("held");
     const t = transcript({
-      items: mapHistory([user("u1", "Earlier", 1)]),
+      items: [user("u1", "Earlier", 0)],
       runs: [run("waiting", { text: "Let me ask you first." })],
       questions: [card()],
       outbox: [held],
@@ -189,7 +196,7 @@ describe("where a question card goes among the chat's rows", () => {
     expect(shape(rowsOf(t))).toEqual(["user", "question:ask_1", "bot", "running", "outgoing"]);
     // With no run going, still before the messages that wait.
     const ended = transcript({
-      items: mapHistory([user("u1", "Earlier", 1)]),
+      items: [user("u1", "Earlier", 0)],
       runs: [run("stopped")],
       questions: [card({ status: "cancelled" })],
       outbox: [waiter("not-sent")],
@@ -199,7 +206,7 @@ describe("where a question card goes among the chat's rows", () => {
   });
 
   it("with no run to place it by, at the very end; and a chat with no question is unchanged", () => {
-    const items = mapHistory([user("u1", "Earlier", 1)]);
+    const items = [user("u1", "Earlier", 0)];
     expect(shape(rowsOf(transcript({ items, questions: [card({ runId: null })] })))).toEqual([
       "user",
       "question:ask_1",
@@ -211,49 +218,23 @@ describe("where a question card goes among the chat's rows", () => {
 
 /** A run of Otto's that has called ask_user, its question not sent to this connection. */
 function asking(status: "start" | "result" = "start") {
-  const events: Array<[string, Record<string, unknown>]> = [
-    ["lifecycle", { phase: "start" }],
-    [
-      "tool",
-      {
-        phase: "start",
-        name: "ask_user",
-        toolCallId: "call_ask",
-        args: { questions: [{ questionId: "route", question: "Which route should I plan?" }] },
-      },
-    ],
-  ];
-  if (status === "result")
-    events.push([
-      "tool",
-      {
-        phase: "result",
-        name: "ask_user",
-        toolCallId: "call_ask",
-        isError: false,
-        result: {
-          content: [{ type: "text", text: "Route: Lake loop" }],
+  const asked = { questions: [{ questionId: "route", question: "Which route should I plan?" }] };
+  const call = toolStep("call_ask", "ask_user", {
+    title: "Ask User",
+    argsText: stepText(JSON.stringify(asked, null, 2)),
+    // What the reading keeps of the call's arguments.
+    args: { questions: [{ id: "", question: "Which route should I plan?", options: [] }] },
+    ...(status === "result"
+      ? {
+          status: "done" as const,
+          result: stepText("Route: Lake loop"),
           details: { status: "answered" },
-        },
-      },
-    ]);
-  const raw = new RawTable();
-  let activity = transcript();
-  events.forEach(([stream, data], seq) => {
-    activity = {
-      ...activity,
-      ...applyAgentEvent(
-        activity,
-        { runId: RUN, seq, stream, ts: 1_000 + seq, sessionKey: KEY, data },
-        {
-          sessionKey: KEY,
-          now: 5_000,
-          raw,
-        },
-      ).activity,
-    };
+        }
+      : {}),
   });
-  return activity;
+  return transcript({
+    runs: [run("running", { origin: "gateway", startedAt: 5_000, steps: [call] })],
+  });
 }
 
 describe("a question the gateway doesn't send this connection (conversation.md 7.10)", () => {
@@ -272,16 +253,10 @@ describe("a question the gateway doesn't send this connection (conversation.md 7
   it("in place of the call's line where history already shows it", () => {
     const t = {
       ...asking(),
-      items: mapHistory([
-        user("u1", "Plan Saturday", 1),
-        {
-          role: "assistant",
-          content: [
-            { type: "toolCall", id: "call_ask", name: "ask_user", arguments: { questions: [] } },
-          ],
-          __openclaw: { id: "a1", seq: 2, runId: RUN },
-        },
-      ]),
+      items: [
+        user("u1", "Plan Saturday", 0),
+        turn("a1", 1, [callBlock("call_ask", "ask_user", { questions: [] })]),
+      ],
     };
     expect(shape(rowsOf(t, ANSWERS))).toEqual(["user", "action", "running"]);
     expect(shape(rowsOf(t, NOT_SENT))).toEqual(["user", "asked", "running"]);
@@ -349,9 +324,7 @@ describe("a folded card (F-113, F-302)", () => {
         settledLines(card({ status }), state ? { state, outcomeKnown: true } : undefined),
       );
     expect(note("dismissed")).toBe("Which route should I plan for Saturday? Dismissed.");
-    expect(note("expired")).toBe(
-      "Which route should I plan for Saturday? Expired without an answer.",
-    );
+    expect(note("expired")).toBe(`Which route should I plan for Saturday? ${CLOSED_UNKNOWN}.`);
     expect(note("cancelled")).toBe(
       "Which route should I plan for Saturday? Cancelled: you stopped the run.",
     );
@@ -556,25 +529,25 @@ describe("rows while a task waits for an answer (F-292)", () => {
     const row = homeModel(state([asking]), {}, 100).rows[0]!;
     expect(row).toMatchObject({
       preview: "Waiting for you: a question",
-      waiting: true,
       state: "waiting",
     });
-    expect(row.spoken).toBe("Otto, waiting for you, 1 task");
+    expect(row.spoken).toBe(`Otto, waiting for you, 1 task, ${row.time}`);
     const [task] = taskRows([asking], {}, 100);
-    expect([task!.state, task!.spoken]).toEqual(["waiting", "Saturday, needs you"]);
+    expect([task!.state, task!.spoken]).toEqual(["waiting", `Saturday, needs you, ${task!.time}`]);
   });
 
   it("not while the connection is down, nor for an approval this phone shows no card for", () => {
     const offline = homeModel(state([asking], "disconnected"), {}, 100).rows[0]!;
-    expect([offline.waiting, offline.state]).toEqual([false, null]);
+    expect(offline.state).toBeNull();
+    expect(offline.preview).not.toMatch(/waiting for you/i);
     expect(taskRows([asking], {}, 100, false)[0]!.state).toBeNull();
     const approval = { ...asking, waitingFor: "approval" as const };
-    expect(homeModel(state([approval]), {}, 100).rows[0]!.waiting).toBe(false);
+    expect(homeModel(state([approval]), {}, 100).rows[0]!.preview).not.toMatch(/waiting for you/i);
   });
 });
 
 describe("the chat's running line while a question waits (F-292)", () => {
-  it("says Waiting for you in the warning colour for a question; an approval this phone doesn't show isn't said to wait for you", () => {
+  it("says Waiting for you in the warning colour for a question; an approval this connection cannot decide does not wait for you", () => {
     const waiting = run("waiting", {
       pendingCards: [{ kind: "question", id: "ask_1", since: 10 }],
     });
@@ -597,3 +570,38 @@ describe("the chat's running line while a question waits (F-292)", () => {
     expect(line?.warn).toBeUndefined();
   });
 });
+
+it("F-704: the oldest question comes first and another question never takes a draft", () => {
+  const first = card({ id: "first", createdAt: 1 });
+  const second = card({ id: "second", createdAt: 2 });
+  const waiting = run("waiting", {
+    pendingCards: [first, second].map(({ id }) => ({ kind: "question", id, since: 1 })),
+  });
+  const both = { questions: [second, first], runs: [waiting] };
+  expect(answerTarget(both, undefined, null, null)).toEqual({ card: first, active: true });
+  expect(answerTarget(both, "second", null, null)).toEqual({ card: second, active: true });
+  expect(answerTarget(both, null, null, null)?.active).toBe(false);
+  expect(answerTarget(both, undefined, null, "first")?.active).toBe(false);
+  const remaining = { ...both, questions: [second, { ...first, status: "answered" as const }] };
+  expect(answerTarget(remaining, undefined, null, "first")).toEqual({ card: second, active: true });
+  expect(answerTarget(remaining, "first", null, null)).toEqual({ card: second, active: false });
+});
+
+it.each(["stopping", "stopped", "completed", "failed"] as const)(
+  "F-704: a %s run's open question needs an explicit answer",
+  (state) => {
+    const old = card();
+    const ended = run(state, { pendingCards: [{ kind: "question", id: old.id, since: 1 }] });
+    const before = { questions: [old], runs: [ended] };
+    expect(answerTarget(before, undefined, null, null)).toEqual({ card: old, active: false });
+    expect(answerTarget(before, undefined, old.id, null)).toEqual({ card: old, active: true });
+    const next = card({ id: "next", runId: "new", createdAt: 20 });
+    const waiting = run("waiting", {
+      id: "new",
+      pendingCards: [{ kind: "question", id: next.id, since: 20 }],
+    });
+    expect(
+      answerTarget({ questions: [old, next], runs: [ended, waiting] }, undefined, null, old.id),
+    ).toEqual({ card: next, active: true });
+  },
+);

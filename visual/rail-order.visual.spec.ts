@@ -4,7 +4,15 @@
 // are ordered among themselves; the rail of pictures drags the same. Once dragged, the sort shows
 // Your order; another sort keeps it, and choosing Your order again brings it back.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settle, showList, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  showList,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -75,7 +83,7 @@ test.describe("your order, desktop", () => {
     await expect(juniper).toHaveAttribute("data-drop", "before");
     await expect(page.locator("[data-drop]")).toHaveCount(1);
     await settle(page);
-    await expect(page).toHaveScreenshot("rail-order-drag-dark-1440.png");
+    await pictureOnly(page).toHaveScreenshot("rail-order-drag-dark-1440.png");
     await page.mouse.up();
     await expect
       .poll(() => listOrder(page))
@@ -138,7 +146,7 @@ test.describe("your order, desktop", () => {
       "true",
     );
     await settle(page);
-    await expect(page).toHaveScreenshot("rail-order-sort-dark-1440.png");
+    await pictureOnly(page).toHaveScreenshot("rail-order-sort-dark-1440.png");
   });
 
   test("F-624: Escape while dragging puts the row back, and nothing moves", async ({ page }) => {
@@ -269,7 +277,7 @@ test.describe("your order, desktop", () => {
     await expect(menu.getByRole("menuitem", { name: "Move up" })).toBeVisible();
     await expect(menu.getByRole("menuitem", { name: "Move down" })).toBeVisible();
     await settle(page);
-    await expect(page).toHaveScreenshot("rail-order-menu-dark-1440.png");
+    await pictureOnly(page).toHaveScreenshot("rail-order-menu-dark-1440.png");
     await menu.getByRole("menuitem", { name: "Move up" }).click();
     await expect
       .poll(() => listOrder(page))
@@ -343,7 +351,7 @@ test.describe("your order, desktop", () => {
     await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
     await expect(item(page, "Juniper")).toHaveAttribute("data-drop", "before");
     await settle(page);
-    await expect(page).toHaveScreenshot("rail-order-drag-pictures-dark-1440.png");
+    await pictureOnly(page).toHaveScreenshot("rail-order-drag-pictures-dark-1440.png");
     await page.mouse.up();
     await expect
       .poll(() => listOrder(page))
@@ -465,7 +473,7 @@ test.describe("your order, phone", () => {
     await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top", false);
     await expect(item(page, "Juniper")).toHaveAttribute("data-drop", "before");
     await settle(page);
-    await expect(page).toHaveScreenshot("rail-order-drag-dark-phone.png");
+    await pictureOnly(page).toHaveScreenshot("rail-order-drag-dark-phone.png");
     await page.mouse.up();
     await expect
       .poll(() => listOrder(page))
@@ -480,6 +488,6 @@ test.describe("your order, phone", () => {
     await expect(page.getByRole("menuitem", { name: "Move up" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Move down" })).toBeVisible();
     await settle(page);
-    await expect(page).toHaveScreenshot("rail-order-menu-dark-phone.png");
+    await pictureOnly(page).toHaveScreenshot("rail-order-menu-dark-phone.png");
   });
 });

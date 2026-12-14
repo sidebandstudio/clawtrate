@@ -29,7 +29,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -130,6 +130,7 @@
     - heading "draft-plan.json" [level=3]
     - button "About draft-plan.json"
     - button "Find in this file"
+    - button "Compare draft-plan.json with another file"
     - button "Download draft-plan.json"
     - button "Copy the text of draft-plan.json"
     - button "Show in the whole window"

@@ -11,8 +11,13 @@ import {
   handedFileKey,
   keepOpen,
   keepPlace,
+  keepPlayed,
+  keepRead,
+  keepZoom,
   keptOpen,
   keptPlace,
+  keptPlayed,
+  keptZoom,
   placesOn,
   sameGateway,
   whenEmptied,
@@ -20,6 +25,9 @@ import {
   type PlaceWhere,
 } from "../src/work/read-places.ts";
 import { contentStep, scrollToTop, topOf } from "../src/work/useReadPlace.ts";
+import { reopenedZoom, ZOOM_MAX, ZOOM_MIN } from "../src/work/pdf-view.ts";
+import { clampView, reopenedView, zoomFrame, zoomLimits } from "../src/zoom.ts";
+import { endSlack, playedHandlers, reopenedAt } from "../src/work/MediaPlayer.tsx";
 
 const A = { target: 1, gatewayId: "gateway-a" };
 const B = { target: 1, gatewayId: "gateway-b" };
@@ -204,6 +212,152 @@ describe("F-634: a file reopens at the same place", () => {
       );
       expect(source).not.toMatch(/\.invoke\(|\.send\(|useCommand/);
     }
+  });
+});
+
+describe("F-634: a file reopens at the zoom it was read at", () => {
+  const pdf = where("artifact:row-8:guide");
+  const shot = where("artifact:row-9:shot");
+  const read = (at: PlaceWhere, version: string) =>
+    keepPlace(at, { version, view: "preview", top: null });
+
+  it("F-634: a PDF read at 150% reopens at 150%", () => {
+    start();
+    read(pdf, "v1");
+    expect(reopenedZoom(keptZoom(pdf, "v1"))).toBe("fit");
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: 1.5 });
+    expect(reopenedZoom(keptZoom(pdf, "v1"))).toBe(1.5);
+  });
+
+  it("F-634: a PDF read at Fit reopens at Fit, the choice and not the share it drew at", () => {
+    start();
+    read(pdf, "v1");
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: 1.5 });
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: "fit" });
+    expect(keptZoom(pdf, "v1")).toEqual({ kind: "pdf", zoom: "fit" });
+    expect(reopenedZoom(keptZoom(pdf, "v1"))).toBe("fit");
+  });
+
+  it("F-634: the pane's picture reopens at the view it was read at; at fit, at fit", () => {
+    start();
+    read(shot, "p1");
+    const view = { scale: 1, x: -640, y: -210 };
+    keepZoom(shot, "p1", { kind: "picture", view });
+    const kept = keptZoom(shot, "p1");
+    expect(kept?.kind === "picture" && reopenedView(kept.view)).toEqual(view);
+    keepZoom(shot, "p1", { kind: "picture", view: null });
+    const fit = keptZoom(shot, "p1");
+    expect(fit?.kind === "picture" && reopenedView(fit.view)).toBeNull();
+    // A PDF's zoom is not a picture's view, nor the other way round.
+    expect(reopenedZoom(keptZoom(shot, "p1"))).toBe("fit");
+  });
+
+  it("F-634: a file whose bytes changed opens fresh, at fit", () => {
+    start();
+    read(pdf, "v1");
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: 2 });
+    expect(keptZoom(pdf, "v2")).toBeNull();
+    // Nothing is kept for content the place was not kept for.
+    keepZoom(pdf, "v2", { kind: "pdf", zoom: 3 });
+    expect(keptZoom(pdf, "v1")).toEqual({ kind: "pdf", zoom: 2 });
+    // The reader keeping its own place keeps the zoom, for the same content only.
+    keepRead(pdf, { version: "v1", view: "preview", top: { at: 4, within: 0 } });
+    expect(keptZoom(pdf, "v1")).toEqual({ kind: "pdf", zoom: 2 });
+    keepRead(pdf, { version: "v2", view: "preview", top: null });
+    expect(keptZoom(pdf, "v2")).toBeNull();
+  });
+
+  it("F-634: the zoom is the task's and the gateway's it was read in", () => {
+    start();
+    read(pdf, "v1");
+    keepZoom(pdf, "v1", { kind: "pdf", zoom: 2 });
+    expect(keptZoom(where(pdf.fileKey, "agent:otto:backup"), "v1")).toBeNull();
+    // On another gateway none of it is read, and the memory is emptied on the change.
+    expect(keptZoom(where(pdf.fileKey, KEY, B), "v1")).toBeNull();
+    expect(keptZoom(pdf, "v1")).toBeNull();
+  });
+
+  it("F-634: a zoom past the rules now is clamped as a typed or pinched one is", () => {
+    // A PDF: from 50% to 400%; anything that is not a share opens at Fit.
+    expect(reopenedZoom({ kind: "pdf", zoom: 9 })).toBe(ZOOM_MAX);
+    expect(reopenedZoom({ kind: "pdf", zoom: 0.1 })).toBe(ZOOM_MIN);
+    expect(reopenedZoom({ kind: "pdf", zoom: Number.NaN })).toBe("fit");
+    // A picture's view read at 50% in a narrow pane, reopened in a wider one whose fit is past
+    // it: at fit, never smaller.
+    const picture = { width: 1600, height: 1000 };
+    const kept = reopenedView({ scale: 0.5, x: -200, y: -50 })!;
+    const frame = zoomFrame(picture, { width: 1000, height: 0 }, true);
+    const limits = zoomLimits(picture, frame, true);
+    expect(limits.fit).toBe(0.625);
+    expect(clampView(kept, picture, frame, limits)).toEqual({ scale: limits.fit, x: 0, y: 0 });
+    // Not a view: fit.
+    expect(reopenedView({ scale: 0, x: 0, y: 0 })).toBeNull();
+    expect(reopenedView({ scale: 2, x: Number.POSITIVE_INFINITY, y: 0 })).toBeNull();
+  });
+});
+
+describe("F-634: a recording reopens where it was paused", () => {
+  const voice = where("artifact:row-9:voice-note");
+  const read = (at: PlaceWhere, version: string) =>
+    keepPlace(at, { version, view: null, top: null });
+
+  it("F-634: paused at 12:40, it reopens at 12:40", () => {
+    start();
+    read(voice, "r1");
+    expect(reopenedAt(keptPlayed(voice, "r1"), 1_200)).toBe(0);
+    keepPlayed(voice, "r1", 760);
+    expect(reopenedAt(keptPlayed(voice, "r1"), 1_200)).toBe(760);
+  });
+
+  it("F-634: played to its end, or within its last few seconds, it opens from the start", () => {
+    expect(reopenedAt(1_200, 1_200)).toBe(0);
+    expect(reopenedAt(1_198, 1_200)).toBe(0);
+    expect(reopenedAt(1_196, 1_200)).toBe(1_196);
+    // A short one's end is its last tenth: a second and a half has 0.15 s of end.
+    expect(endSlack(1.5)).toBeCloseTo(0.15);
+    expect(reopenedAt(1.4, 1.5)).toBe(0);
+    expect(reopenedAt(1.3, 1.5)).toBe(1.3);
+  });
+
+  it("F-634: a position past its length, or that is not one, is ignored", () => {
+    expect(reopenedAt(1_300, 1_200)).toBe(0);
+    expect(reopenedAt(Number.NaN, 1_200)).toBe(0);
+    expect(reopenedAt(-5, 1_200)).toBe(0);
+    // Its length unknown, no position can be held to it.
+    expect(reopenedAt(30, Number.POSITIVE_INFINITY)).toBe(0);
+  });
+
+  it("F-634: a recording whose bytes changed opens from the start", () => {
+    start();
+    read(voice, "r1");
+    keepPlayed(voice, "r1", 760);
+    expect(keptPlayed(voice, "r2")).toBeNull();
+    keepPlayed(voice, "r2", 30);
+    expect(keptPlayed(voice, "r1")).toBe(760);
+    // The reader keeping its own place keeps the position, for the same content only.
+    keepRead(voice, { version: "r1", view: null, top: null });
+    expect(keptPlayed(voice, "r1")).toBe(760);
+    keepRead(voice, { version: "r2", view: null, top: null });
+    expect(keptPlayed(voice, "r2")).toBeNull();
+  });
+
+  it("F-634: the position is the task's and the gateway's it was played in", () => {
+    start();
+    read(voice, "r1");
+    keepPlayed(voice, "r1", 760);
+    expect(keptPlayed(where(voice.fileKey, "agent:otto:backup"), "r1")).toBeNull();
+    expect(keptPlayed(where(voice.fileKey, KEY, B), "r1")).toBeNull();
+    expect(keptPlayed(voice, "r1")).toBeNull();
+  });
+
+  it("F-634: it is written when it pauses or ends, never while it plays", () => {
+    const kept: number[] = [];
+    const handlers = playedHandlers((seconds) => kept.push(seconds));
+    // Only these: no time update, play or seek writes anything.
+    expect(Object.keys(handlers).sort()).toEqual(["onEnded", "onPause"]);
+    handlers.onPause({ currentTarget: { currentTime: 760 } } as never);
+    handlers.onEnded();
+    expect(kept).toEqual([760, 0]);
   });
 });
 

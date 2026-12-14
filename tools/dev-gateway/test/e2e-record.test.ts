@@ -17,20 +17,24 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   cleanUp,
+  defaultLogsDir,
   INSTANCE_SUFFIXES,
   pruneRunOutputs,
   readRecord,
   recordPath,
   recordSuccessor,
   recoverDeadRuns,
+  resolvedRunDir,
+  saveInstanceLogs,
   saveRecord,
   successorAtCleanUp,
   TEMP_PREFIX,
   type RunRecord,
 } from "../../../e2e/run-record.ts";
+import { runDirFor } from "../src/instance.ts";
 import {
   newRunId,
   processIdentity,
@@ -279,26 +283,6 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.gone()).toBe(true);
   });
 
-  it("recovers the setup checks' own instance, named for its run", () => {
-    const run = aRun(deadProcess());
-    run.record.instances.push({ name: `e2e-${run.record.run}-setup`, runId: newRunId() });
-    saveRecord(run.records, run.record);
-    expect(readRecord(recordPath(run.records, run.record.run))?.instances).toContainEqual(
-      expect.objectContaining({ name: `e2e-${run.record.run}-setup` }),
-    );
-  });
-
-  it("recovers the bot voice check's own instance, and resets it with the rest", () => {
-    const run = aRun(deadProcess());
-    run.record.instances.push({ name: `e2e-${run.record.run}-voice`, runId: newRunId() });
-    saveRecord(run.records, run.record);
-    expect(readRecord(recordPath(run.records, run.record.run))?.instances).toContainEqual(
-      expect.objectContaining({ name: `e2e-${run.record.run}-voice` }),
-    );
-    recoverDeadRuns(run.records, run.reset, run.log);
-    expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}-voice`));
-  });
-
   it("recovers the skill notes check's own instance: stops its host, removes its folders and record, and resets it", () => {
     const host = liveProcess();
     const run = aRun(deadProcess(), host);
@@ -311,14 +295,18 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
   });
 
   it("recovers every instance a spec or the set-up names for its run", () => {
-    const e2e = join(import.meta.dirname, "../../../e2e");
     const named = new Set<string>();
-    for (const file of readdirSync(e2e).filter((name) => name.endsWith(".ts")))
-      for (const [, suffix] of readFileSync(join(e2e, file), "utf8").matchAll(
-        /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
-      ))
-        named.add(suffix ?? "");
-    expect([...named].sort()).toEqual([...INSTANCE_SUFFIXES].sort());
+    for (const dir of ["e2e", "e2e-engine"].map((name) =>
+      join(import.meta.dirname, "../../..", name),
+    ))
+      for (const file of readdirSync(dir).filter((name) => name.endsWith(".ts")))
+        for (const [, suffix] of readFileSync(join(dir, file), "utf8").matchAll(
+          /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
+        ))
+          named.add(suffix ?? "");
+    // The list also keeps the suffixes of the specs since removed, so a run of theirs that was
+    // cut short is still recovered.
+    for (const suffix of named) expect(INSTANCE_SUFFIXES).toContain(suffix);
     const run = aRun(deadProcess());
     for (const suffix of named)
       run.record.instances.push({ name: `e2e-${run.record.run}${suffix}`, runId: newRunId() });
@@ -327,23 +315,6 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.gone()).toBe(true);
     for (const suffix of named)
       expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}${suffix} `));
-  });
-
-  it("resets an instance in the home it was started in, before that home is removed", () => {
-    const run = aRun(deadProcess());
-    const home = run.record.dirs[0]!;
-    run.record.instances.push({ name: `e2e-${run.record.run}-path`, runId: newRunId(), home });
-    saveRecord(run.records, run.record);
-    const seen: string[] = [];
-    const reset = (name: string, _runId: string, at?: string) =>
-      void seen.push(`${name} ${at ?? "(own home)"} ${at !== undefined && existsSync(at)}`);
-    recoverDeadRuns(run.records, reset, run.log);
-    expect(seen).toEqual([
-      `e2e-${run.record.run}-path ${home} true`,
-      `e2e-${run.record.run} (own home) false`,
-      `e2e-${run.record.run}-other (own home) false`,
-    ]);
-    expect(run.gone()).toBe(true);
   });
 
   it("keeps the folders and the record when a reset fails, so the next run tries again", () => {
@@ -355,59 +326,35 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.kept()).toBe(true);
   });
 
-  it("leaves alone a record whose instance names a home that isn't one of the run's folders", () => {
+  it("leaves alone a record whose instance names a home, as an earlier version recorded", () => {
     const run = aRun(deadProcess());
-    const elsewhere = own(tempDir("clawtrate-home-"));
+    const home = run.record.dirs[0]!;
     run.record.instances.push({
       name: `e2e-${run.record.run}-path`,
       runId: newRunId(),
-      home: elsewhere,
-    });
-    saveRecord(run.records, run.record);
-    expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
-    run.record.dirs.push(elsewhere);
-    saveRecord(run.records, run.record);
-    // One of its folders, but not a run's temporary folder.
-    expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
-  });
-
-  it("leaves alone a record whose instance's home is a link out of the run's temporary folder", () => {
-    const run = aRun(deadProcess());
-    const elsewhere = own(tempDir("clawtrate-elsewhere-"));
-    // Named as a run's folder, directly in the temporary folder, but leading elsewhere.
-    const link = own(join(tmpdir(), `${TEMP_PREFIX}link-${process.pid}`));
-    symlinkSync(elsewhere, link);
-    run.record.dirs.push(link);
-    run.record.instances.push({
-      name: `e2e-${run.record.run}-path`,
-      runId: newRunId(),
-      home: link,
-    });
+      home,
+    } as RunRecord["instances"][number]);
     saveRecord(run.records, run.record);
     expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
     recoverDeadRuns(run.records, run.reset, run.log);
     expect(run.resets).toEqual([]);
-    expect(existsSync(elsewhere)).toBe(true);
+    expect(existsSync(home)).toBe(true);
   });
 
-  it("reads a record's homes in the temporary folder its run had, whatever TMPDIR the next run has", () => {
+  it("removes a resolved folder of a run whose temporary folder is reached through a link (#1401, 13)", () => {
     const saved = process.env.TMPDIR;
-    const [first, next] = [own(tempDir("clawtrate-tmp-a-")), own(tempDir("clawtrate-tmp-b-"))];
+    const real = own(tempDir("clawtrate-tmp-real-"));
+    const link = own(join(tempDir("clawtrate-tmp-linked-"), "tmp"));
+    symlinkSync(real, link);
     try {
-      process.env.TMPDIR = first;
+      process.env.TMPDIR = link;
       const run = aRun(deadProcess());
-      const home = run.record.dirs[0]!;
-      run.record.instances.push({ name: `e2e-${run.record.run}-path`, runId: newRunId(), home });
+      const dir = resolvedRunDir(run.record);
+      run.record.dirs.push(dir);
       saveRecord(run.records, run.record);
-      const path = recordPath(run.records, run.record.run);
-      // The same TMPDIR, then another: the record is read, and its home is reset and removed.
-      expect(readRecord(path)?.tmp).toBe(first);
-      process.env.TMPDIR = next;
-      expect(readRecord(path)?.instances.at(-1)?.home).toBe(home);
-      const seen: string[] = [];
-      recoverDeadRuns(run.records, (name, _id, at) => void seen.push(`${name} ${at}`), run.log);
-      expect(seen[0]).toBe(`e2e-${run.record.run}-path ${home}`);
-      expect(run.gone()).toBe(true);
+      expect(dir.startsWith(realpathSync(real))).toBe(true);
+      expect(cleanUp(run.records, run.record, () => undefined)).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
     } finally {
       if (saved === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = saved;
@@ -516,5 +463,115 @@ describe("the output earlier runs left in test-results (#866)", () => {
     expect(() =>
       pruneRunOutputs(join(tempDir("clawtrate-results-"), "none"), "aabbccdd", NOW),
     ).not.toThrow();
+  });
+});
+
+describe("saving development gateway logs before teardown removes them (#1969)", () => {
+  it("copies each instance's gateway and provider logs before reset deletes them, redacting its token", () => {
+    const run = aRun(deadProcess());
+    const runRoot = own(tempDir("clawtrate-runroot-"));
+    const logsDir = own(tempDir("clawtrate-logs-"));
+    for (const { name, runId } of run.record.instances) {
+      const token = `tok-${name}-secret`;
+      const runDir = runDirFor(name, runRoot);
+      mkdirSync(runDir, { recursive: true });
+      writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId, token }));
+      writeFileSync(
+        join(runDir, "gateway.log"),
+        `[reload] config hot reload applied (agents.entries.bot)\nauth=${token}\n`,
+      );
+      writeFileSync(join(runDir, "provider.log"), `completion last=user:"${token}"\n`);
+    }
+
+    const problems = cleanUp(
+      run.records,
+      run.record,
+      (name, runId) => {
+        run.reset(name, runId);
+        // Matches `dev-gateway reset`, which removes the named instance's run folder.
+        rmSync(runDirFor(name, runRoot), { recursive: true, force: true });
+      },
+      processIdentity,
+      10_000,
+      { logsDir, runRoot },
+    );
+
+    expect(problems).toEqual([]);
+    expect(run.gone()).toBe(true);
+    for (const { name } of run.record.instances) {
+      expect(existsSync(runDirFor(name, runRoot))).toBe(false);
+      expect(readFileSync(join(logsDir, name, "gateway.log"), "utf8")).toBe(
+        "[reload] config hot reload applied (agents.entries.bot)\nauth=[redacted]\n",
+      );
+      expect(readFileSync(join(logsDir, name, "provider.log"), "utf8")).toBe(
+        'completion last=user:"[redacted]"\n',
+      );
+    }
+  });
+
+  it("skips instances whose run id differs or whose token is missing, and tolerates a missing provider log", () => {
+    const runRoot = own(tempDir("clawtrate-runroot-"));
+    const output = own(tempDir("clawtrate-logs-"));
+    const instance = "e2e-aabbccdd";
+    const runDir = runDirFor(instance, runRoot);
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "gateway.log"), "[reload] config source revision 1 accepted\n");
+
+    const mismatch = join(output, "mismatch");
+    writeFileSync(
+      join(runDir, "connection.json"),
+      JSON.stringify({ runId: "other-run", token: "tok-1" }),
+    );
+    saveInstanceLogs(instance, "this-run", mismatch, runRoot);
+    expect(existsSync(mismatch)).toBe(false);
+
+    const noToken = join(output, "no-token");
+    writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId: "this-run" }));
+    saveInstanceLogs(instance, "this-run", noToken, runRoot);
+    expect(existsSync(noToken)).toBe(false);
+
+    const matched = join(output, "matched");
+    writeFileSync(
+      join(runDir, "connection.json"),
+      JSON.stringify({ runId: "this-run", token: "tok-1" }),
+    );
+    saveInstanceLogs(instance, "this-run", matched, runRoot);
+    expect(readFileSync(join(matched, "gateway.log"), "utf8")).toBe(
+      "[reload] config source revision 1 accepted\n",
+    );
+    expect(existsSync(join(matched, "provider.log"))).toBe(false);
+  });
+
+  it("still resets and removes the run when saving logs fails", () => {
+    const run = aRun(deadProcess());
+    const runRoot = own(tempDir("clawtrate-runroot-"));
+    const blocker = join(own(tempDir("clawtrate-logs-")), "not-a-dir");
+    writeFileSync(blocker, "file");
+    for (const { name, runId } of run.record.instances) {
+      const runDir = runDirFor(name, runRoot);
+      mkdirSync(runDir, { recursive: true });
+      writeFileSync(join(runDir, "connection.json"), JSON.stringify({ runId, token: "tok-1" }));
+      writeFileSync(join(runDir, "gateway.log"), "[gateway] ready\n");
+    }
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const problems = cleanUp(run.records, run.record, run.reset, processIdentity, 10_000, {
+        logsDir: blocker,
+        runRoot,
+      });
+      expect(problems).toEqual([]);
+      expect(run.gone()).toBe(true);
+      expect(run.resets).toHaveLength(run.record.instances.length);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("places a run's logs under test-results/<run>/logs only for a valid run id", () => {
+    const expected = join(import.meta.dirname, "../../../test-results/aabbccdd/logs");
+    expect(defaultLogsDir({ CLAWTRATE_E2E_RUN: "aabbccdd" })).toBe(expected);
+    expect(defaultLogsDir({})).toBeNull();
+    expect(defaultLogsDir({ CLAWTRATE_E2E_RUN: "../escape" })).toBeNull();
   });
 });

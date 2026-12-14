@@ -17,8 +17,9 @@ import {
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { CUT_WORDS, wholeOf, type CutRef } from "./message-words.ts";
+import { CUT_WORDS, cutWords, wholeOf, type CutRef } from "./message-words.ts";
 import { QuotedText } from "./SentQuotes.tsx";
+import { ChevronIcon } from "./icons.tsx";
 
 // A message's cut mark lives in `message-words.ts`, beside the message a Copy takes.
 export { CUT_WORDS, cutOf, wholeMessageText, type CutRef } from "./message-words.ts";
@@ -43,6 +44,8 @@ export type WholeReads = {
   takeFocus(itemId: string): boolean;
   subscribe(listener: () => void): () => void;
   version(): number;
+  /** Read from the engine: its own words. */
+  readonly engine?: boolean | undefined;
 };
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -71,11 +74,15 @@ export class WholeTextReads implements WholeReads {
   private source: string;
   readonly holdPlace: () => void;
 
+  readonly engine: boolean;
+
   constructor(
     ask: (itemId: string) => Promise<TranscriptItem | null>,
     source: string,
     holdPlace: () => void = () => {},
+    engine = false,
   ) {
+    this.engine = engine;
     this.ask = ask;
     this.source = source;
     this.holdPlace = holdPlace;
@@ -113,7 +120,7 @@ export class WholeTextReads implements WholeReads {
     const promise = this.ask(itemId)
       .then(
         (item) => {
-          if (!item) throw new Error(CUT_WORDS.gone);
+          if (!item) throw new Error(cutWords(this.engine).gone);
           return textsOnly(item);
         },
         (error: unknown) => {
@@ -122,12 +129,12 @@ export class WholeTextReads implements WholeReads {
       )
       .then(
         (item) => {
-          if (!current()) throw new Error(CUT_WORDS.changed);
+          if (!current()) throw new Error(cutWords(this.engine).changed);
           this.set(itemId, { status: "read", item });
           return item;
         },
         (error: unknown) => {
-          if (!current()) throw new Error(CUT_WORDS.changed);
+          if (!current()) throw new Error(cutWords(this.engine).changed);
           this.set(itemId, { status: "failed", reason: reasonOf(error) });
           throw error;
         },
@@ -188,6 +195,7 @@ export function useWholeReads(
         (itemId) => bridge.invoke({ type: "readHistoryItem", key: taskKey, itemId }),
         source,
         holdPlace,
+        bridge.getState?.().connection.engine === true,
       ),
   );
   useEffect(() => reads.setSource(source), [reads, source]);
@@ -268,10 +276,10 @@ export function CutMarkdown({
     if (itemId && shown.whole && reads?.takeFocus(itemId))
       box.current?.focus({ preventScroll: true });
   }, [itemId, shown.whole, reads]);
-  if (!cut) return <Markdown text={text} />;
+  if (!cut) return <Markdown text={text} reply={role === "assistant"} />;
   return (
     <div className="cut-text" tabIndex={-1} ref={box} data-testid="cut-text">
-      <Markdown text={shown.text} />
+      <Markdown text={shown.text} reply={role === "assistant"} />
     </div>
   );
 }
@@ -355,9 +363,9 @@ export function CutNotice({
     state?.status === "failed"
       ? state.reason
       : shown.stillCut
-        ? CUT_WORDS.gatewayCut
+        ? cutWords(reads.engine).gatewayCut
         : read
-          ? CUT_WORDS.gone
+          ? cutWords(reads.engine).gone
           : null;
   return (
     <p className="msg-caption cut-notice" data-testid="cut-notice">
@@ -370,7 +378,8 @@ export function CutNotice({
       {!read && (
         <button
           type="button"
-          className="link-button"
+          className="unfold"
+          aria-expanded={false}
           data-testid="show-all"
           disabled={reading}
           aria-busy={reading || undefined}
@@ -383,6 +392,7 @@ export function CutNotice({
           }}
         >
           {CUT_WORDS.showAll}
+          <ChevronIcon className="unfold-chevron" />
         </button>
       )}
     </p>

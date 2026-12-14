@@ -103,19 +103,24 @@ export function useReaderTools({
   useHeldHead(headingRef, drawn);
   const [wrap, setWrap] = useWrapLines(scope?.lines ?? null);
   const [open, setOpen] = useState(false);
+  // A view with nothing to find (Changes) closes Find: back in Source, it opens only when asked.
+  if (open && scope === null) setOpen(false);
   const finding = open && scope !== null;
   const opener = useRef<HTMLElement | null>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   const start = useCallback(() => {
-    if (!finding) {
-      const active = document.activeElement;
-      opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    // An open field takes focus again with its words selected. A new field focuses
+    // itself when it mounts. A second focus next frame can undo a move to Source.
+    if (finding) {
+      fieldRef.current?.focus();
+      fieldRef.current?.select();
+      return;
     }
+    const active = document.activeElement;
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
     setOpen(true);
-    // Opened again while open: the field takes focus with its words selected.
-    requestAnimationFrame(() => fieldRef.current?.select());
   }, [finding]);
 
   const close = useCallback(() => {
@@ -197,9 +202,40 @@ export function useReaderTools({
   };
 }
 
-/** The text Find searches: the code or the rendered report, never the sentence over it. */
+/** The text Find searches: the code, the rendered report or a comparison's lines, never a sentence over them. */
 const searched = (body: HTMLElement | null): Element | null =>
-  body?.querySelector(".code-view, .reader-preview") ?? null;
+  body?.querySelector(".code-view, .reader-preview, .compare-lines") ?? null;
+
+/** The chunk of an unwrapped comparison holding `match`, while the browser hasn't drawn it. */
+function undrawnChunk(match: Range): Element | null {
+  const text = match.startContainer.parentElement;
+  const chunk = text?.closest(".compare-lines:not([data-wrap]) .compare-chunk") ?? null;
+  return chunk && !text?.checkVisibility({ contentVisibilityAuto: true }) ? chunk : null;
+}
+
+const DRAWN = "contentvisibilityautostatechange";
+
+/**
+ * A chunk far from the view isn't laid out (`.compare-chunk` in `files.css`), so a long line in it
+ * adds no width yet and bringing a match there into view stops short sideways. Once the chunk is
+ * drawn, the same match is brought into view once more: only when it was left past the list's
+ * edge, and only if the list hasn't been scrolled sideways since. The stop it returns runs when
+ * the match is no longer the current one, Find closes or the text is drawn another way.
+ */
+function againOnceDrawn(chunk: Element, match: Range, top: number): (() => void) | undefined {
+  const list = chunk.closest(".compare-lines")!;
+  const at = match.getBoundingClientRect();
+  const edge = list.getBoundingClientRect();
+  if (at.left >= edge.left && at.right <= edge.right) return;
+  const left = list.scrollLeft;
+  const drawn = (event: Event) => {
+    if ((event as ContentVisibilityAutoStateChangeEvent).skipped) return;
+    chunk.removeEventListener(DRAWN, drawn);
+    if (list.scrollLeft === left) bringIntoView(match, top);
+  };
+  chunk.addEventListener(DRAWN, drawn);
+  return () => chunk.removeEventListener(DRAWN, drawn);
+}
 
 function ReaderFindBar({
   bodyRef,
@@ -233,13 +269,21 @@ function ReaderFindBar({
     [bodyRef],
   );
 
-  // The text is drawn again (its colours arrive, Preview and Source change): find again in it.
+  // The text is drawn again (its colours arrive, Preview and Source change): find again in it. A
+  // new root (a comparison opened or closed) is searched at once: the matches of the old one go.
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
+    let live = true;
+    queueMicrotask(() => {
+      if (live && queryRef.current) search(queryRef.current);
+    });
     const observer = new MutationObserver(() => search(queryRef.current));
     observer.observe(body, { childList: true, characterData: true, subtree: true });
-    return () => observer.disconnect();
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
   }, [bodyRef, search]);
 
   // Mark every match, the current one more strongly, and bring the current one into view.
@@ -251,8 +295,12 @@ function ReaderFindBar({
       if (match) registry.set(CURRENT_MARK, new HighlightClass(match));
       else registry.delete(CURRENT_MARK);
     }
+    if (!match) return;
     // Clear of what is held at the top: the title row and this bar.
-    if (match) bringIntoView(match, heldHeight(barRef.current));
+    const top = heldHeight(barRef.current);
+    const chunk = undrawnChunk(match);
+    bringIntoView(match, top);
+    if (chunk) return againOnceDrawn(chunk, match, top);
   }, [found, current, layout]);
 
   useEffect(

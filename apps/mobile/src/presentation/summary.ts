@@ -8,8 +8,10 @@ export type RunState =
   "waiting" | "failed" | "blocked" | "done-with-failures" | "working" | "stopped" | "queued";
 
 export type BotSummary = {
-  /** The task with the latest activity, across all of the bot's tasks. */
+  /** The task with the latest interaction, or reported activity on older rows. */
   latest: Task | null;
+  /** The time used to choose that task and to stamp its preview. */
+  latestAt: number | null;
   /** Any task is unread, other than the one on screen. */
   unread: boolean;
   /**
@@ -56,6 +58,11 @@ const URGENCY: RunState[] = [
   "stopped",
 ];
 
+/** An epoch in milliseconds that the phone can display. */
+function timestamp(value: number | null | undefined): number | null {
+  return typeof value === "number" && value >= 0 && value <= 8_640_000_000_000_000 ? value : null;
+}
+
 /**
  * What a bot's row says about all of its tasks. The three signals are
  * independent, so a folded bot never hides work in an older task.
@@ -68,12 +75,18 @@ export function summarize(
   unreadSeen: SeenMap = seen,
 ): BotSummary {
   let latest: Task | null = null;
+  let latestAt: number | null = null;
   for (const task of tasks) {
-    if (!latest || (task.updatedAt ?? 0) > (latest.updatedAt ?? 0)) latest = task;
+    const at = timestamp(task.lastInteractionAt) ?? timestamp(task.updatedAt);
+    if (!latest || (at ?? -1) > (latestAt ?? -1)) {
+      latest = task;
+      latestAt = at;
+    }
   }
   const states = new Set(tasks.map((task) => taskState(task, seen, onScreenKey)));
   return {
     latest,
+    latestAt,
     unread: tasks.some((task) => task.key !== onScreenKey && isUnread(task, unreadSeen)),
     // Failed and blocked share a place; failed is named first.
     state: URGENCY.find((state) => states.has(state)) ?? null,
@@ -127,25 +140,34 @@ export function waitingWords(tasks: Task[]): string | null {
 /**
  * A bot's time: since it began waiting, while a task waits for the person
  * (conversation.md, section 20); "now" while any of its tasks runs; else its
- * latest activity.
+ * latest interaction.
  */
 export function botTime(tasks: Task[], summary: BotSummary, now: number): string {
   const waiting = tasks
     .filter((task) => task.status === "waiting" && task.waitingSince !== undefined)
     .map((task) => task.waitingSince!);
   if (waiting.length > 0) return rowTime(Math.min(...waiting), now);
-  return tasks.some((task) => task.status === "running")
-    ? "now"
-    : rowTime(summary.latest?.updatedAt ?? null, now);
+  return tasks.some((task) => task.status === "running") ? "now" : rowTime(summary.latestAt, now);
 }
 
-/** A bot's line two: what it waits for, else its latest task's line, else why there is none. */
+/**
+ * A bot's line two: what it waits for, else its latest task's line, else why there is none. The
+ * bot's main conversation is titled with the bot's name, so while nothing is said in it it gives
+ * no line: the newest other task gives it, else there is none. The row never reads its name twice.
+ */
 export function botPreview(tasks: Task[], summary: BotSummary, loading: boolean): string {
   const latest = summary.latest;
-  return (
-    waitingWords(tasks) ??
-    (latest ? (latest.preview ?? latest.title) : loading ? TASK_WORDS.loading : TASK_WORDS.none)
-  );
+  const waiting = waitingWords(tasks);
+  if (waiting) return waiting;
+  if (latest?.isMain && latest.preview === null) {
+    const shown = summarize(
+      tasks.filter((task) => !(task.isMain && task.preview === null)),
+      {},
+      null,
+    ).latest;
+    return shown ? (shown.preview ?? shown.title) : "";
+  }
+  return latest ? (latest.preview ?? latest.title) : loading ? TASK_WORDS.loading : TASK_WORDS.none;
 }
 
 /** A task row's time: "now" while it runs, else its latest activity. */
@@ -204,15 +226,25 @@ export function noTasksBody(botName: string): string {
 export function listNote(
   bots: number,
   discovery: { status: string; error: string | null },
+  /** On the engine, its machine's name. */
+  on?: string,
 ): { title: string; body: string; state: "loading" | "failed" | "empty" } | null {
   if (bots > 0) return null;
+  const W = LIST_WORDS;
   if (discovery.status === "loading")
-    return { title: LIST_WORDS.loadingTitle, body: LIST_WORDS.loadingBody, state: "loading" };
+    return {
+      title: W.loadingTitle,
+      body: on === undefined ? W.loadingBody : `Loading the bots on ${on}.`,
+      state: "loading",
+    };
   if (discovery.status === "error")
     return {
-      title: LIST_WORDS.failedTitle,
-      body: discovery.error ?? LIST_WORDS.failedBody,
+      title: W.failedTitle,
+      body:
+        discovery.error ??
+        (on === undefined ? W.failedBody : `Couldn't load the bots and tasks on ${on}.`),
       state: "failed",
     };
-  return { title: LIST_WORDS.emptyTitle, body: LIST_WORDS.emptyBody, state: "empty" };
+  const empty = on === undefined ? W.emptyBody : `No bots on ${on} yet.`;
+  return { title: W.emptyTitle, body: empty, state: "empty" };
 }

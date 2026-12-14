@@ -1,4 +1,5 @@
 import {
+  PREVIEW_MAX_BYTES,
   fileMarks,
   fileSteps,
   toBase64,
@@ -12,17 +13,31 @@ import {
   type Transcript,
   type WorkspaceEntry,
 } from "@clawtrate/core";
-import { limitSentence } from "../../../packages/ui/src/work/files-format.ts";
+import { engineLimitSentence, limitSentence } from "../../../packages/ui/src/work/files-format.ts";
 import { sendWait } from "./presentation/composer.ts";
+import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { readBotFile } from "./bot-files.ts";
 import { collectPicture } from "./sent-pictures.ts";
 
-export type FileSelection = {
-  source: "task" | "workspace";
-  path: string;
+export type Attachment = {
+  source: "attachment";
+  artifactId: string;
+  drawnOn: ShownStamp;
+  mimeType: string | null;
+  sentAt?: number;
   name: string;
   size: number | null;
-  updatedAt: number | null;
 };
+
+export type FileSelection =
+  | Attachment
+  | {
+      source: "task" | "workspace";
+      path: string;
+      name: string;
+      size: number | null;
+      updatedAt: number | null;
+    };
 export type Sort = "name" | "modified";
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
 
@@ -67,6 +82,7 @@ export function previewVersion(
   list: TaskFileList | null,
   file: FileSelection,
 ): string {
+  if (file.source === "attachment") return file.artifactId;
   const paths = file.source === "task" ? [file.path] : workspacePaths(list, file.path);
   const changes = transcript
     ? paths
@@ -90,11 +106,53 @@ export function fileConnection(
 }
 
 type Content = Extract<FileRead, { status: "content" }>;
-export type Preview = Exclude<FileRead, Content> | (Content & { data: Uint8Array });
+export type Preview =
+  | Exclude<FileRead, Content>
+  | (Content & { data: Uint8Array })
+  | {
+      status: "content";
+      kind: "text" | "image" | "document";
+      mimeType: string;
+      hash: string;
+      data: Uint8Array;
+    };
+
+export async function attachmentPreview(
+  send: Send,
+  source: Parameters<typeof readBotFile>[1],
+  file: Attachment,
+  key: string,
+  current: () => boolean,
+): Promise<Preview | null> {
+  const read = await readBotFile(
+    send,
+    source,
+    file.drawnOn,
+    key,
+    file.artifactId,
+    () => !current(),
+  );
+  if (!read || read.status === "failed") return read;
+  if (read.status === "too-large") return { status: "failed", message: "This file is too large." };
+  const mimeType = file.mimeType ?? "";
+  const text = mimeType.startsWith("text/") || /\.(txt|md|markdown|mdx|csv|json)$/i.test(file.name);
+  return {
+    status: "content",
+    kind:
+      text && read.bytes.length <= PREVIEW_MAX_BYTES
+        ? "text"
+        : mimeType.startsWith("image/")
+          ? "image"
+          : "document",
+    mimeType,
+    data: read.bytes,
+    hash: file.artifactId,
+  };
+}
 
 export async function readPreview(
   send: Send,
-  file: FileSelection,
+  file: Exclude<FileSelection, Attachment>,
   taskKey: string | null,
   botId: string,
   current: () => boolean,
@@ -138,6 +196,7 @@ export function previewBody(
   name: string,
   bot: string,
   reduceMotion: boolean,
+  engine: boolean,
 ): PreviewBody {
   switch (preview.status) {
     case "failed":
@@ -145,7 +204,12 @@ export function previewBody(
     case "missing":
       return { kind: "note", text: "This file is missing." };
     case "cannot-show":
-      return { kind: "note", text: limitSentence(name, preview.limit, bot) };
+      return {
+        kind: "note",
+        text: engine
+          ? engineLimitSentence(name, preview.limit)
+          : limitSentence(name, preview.limit, bot),
+      };
     case "content":
       if (preview.kind === "text") {
         try {
@@ -168,15 +232,16 @@ export function previewBody(
   }
 }
 
-/** The system can try data the existing reader received but couldn't draw. A refusal has no data. */
+/** The native reader can zoom a picture or try bytes the pane couldn't draw. */
 export function taskDocumentBytes(
   preview: Preview | null,
   body: PreviewBody | null,
   name: string,
-  imageFailed = false,
+  previewImage = false,
 ): Uint8Array | null {
   if (preview?.status !== "content" || isHtmlSource(name)) return null;
-  if (body?.kind !== "note" && !imageFailed) return null;
-  if (preview.mimeType === "image/gif" || !["text", "image"].includes(preview.kind)) return null;
+  if (body?.kind !== "note" && !previewImage) return null;
+  if (preview.mimeType === "image/gif" || !["text", "image", "document"].includes(preview.kind))
+    return null;
   return preview.data;
 }

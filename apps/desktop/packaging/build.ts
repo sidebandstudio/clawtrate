@@ -20,8 +20,7 @@ import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { build, Platform } from "electron-builder";
 import { LOGO_PATH, MANIFEST_PATH, sha256 } from "../../../tools/brand/src/make-icons.ts";
-import { BUILD_OUT, packCarried } from "./carried-plugins.ts";
-import { APP_ID, builderConfig, PRODUCT_NAME } from "./config.ts";
+import { APP_ID, builderConfig, macHostOnlyRequested, PRODUCT_NAME } from "./config.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
@@ -53,16 +52,6 @@ for (const file of ["out/main/index.js", "out/preload/index.cjs", "out/renderer/
     console.error(`${file} is missing. Run \`electron-vite build\` first.`);
     process.exit(1);
   }
-}
-
-// The plugins the app carries, packed from this checkout. A plugin whose files
-// changed without a new version stops the build here, before anything is built.
-try {
-  for (const plugin of packCarried(BUILD_OUT).plugins)
-    console.log(`Carrying ${plugin.packageName} ${plugin.version}, ${plugin.integrity}.`);
-} catch (error) {
-  console.error((error as Error).message);
-  process.exit(1);
 }
 
 // Signing runs only with the owner's identities in the environment; a partial
@@ -106,7 +95,7 @@ for (const artifact of artifacts) console.log(artifact);
 // skips signing in a pull request's CI run even with an identity set.
 if (target === "mac") {
   const output = packageOutput(env, APP_DIR);
-  for (const folder of check
+  for (const folder of check || macHostOnlyRequested(env)
     ? [process.arch === "arm64" ? "mac-arm64" : "mac"]
     : ["mac-arm64", "mac"]) {
     const app = join(output.path, folder, `${PRODUCT_NAME}.app`);

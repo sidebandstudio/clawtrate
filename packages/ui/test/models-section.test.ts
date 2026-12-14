@@ -18,6 +18,7 @@ import {
   modelWords,
   restartWords,
   useModelsSection,
+  defaultModelName,
 } from "../src/bots/ModelsSection.tsx";
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
@@ -284,10 +285,9 @@ describe("F-569: Settings › Models", () => {
     );
   });
 
-  it("without admin, the controls can't be changed and the bar asks for admin", () => {
+  it("without admin, the controls can't be changed", () => {
     const html = render(accounts, { ...admin, canAdmin: false, scopes: ["operator.read"] });
     expect(html).toContain("disabled");
-    expect(html).toContain("Changing the models needs admin access.");
     // Nothing that looks pressable is shown for what can't be changed.
     expect(html).not.toContain(">Remove<");
   });
@@ -344,5 +344,64 @@ describe("F-569: Settings › Models", () => {
     });
     expect(html).toContain('aria-label="Remove Globex One, Globex from the backups"');
     expect(html.match(/>Remove</g)).toHaveLength(1);
+  });
+
+  it("says a bot is waiting for the gateway to apply a change instead of naming the default model", () => {
+    const html = render({
+      ...accounts,
+      bindings: [
+        {
+          botId: "otto",
+          primary: null,
+          provider: null,
+          model: null,
+          account: null,
+          mode: "waiting",
+          fallbacks: null,
+          suffixLost: false,
+          accountMissing: false,
+          effort: null,
+          order: null,
+          evidence: {
+            status: "none",
+            checkedAt: 1,
+            lastMatchAt: null,
+            lostAt: null,
+            readSeq: null,
+            attemptSeq: null,
+            startedSeq: null,
+            readGateway: null,
+            providerRead: false,
+            error: null,
+          },
+          fallbacksUnwritten: false,
+        },
+      ],
+    });
+    expect(html).toContain("Waiting for the gateway to apply a change");
+    expect(html).not.toContain("The default:");
+  });
+});
+
+describe("Accounts' Default model row", () => {
+  it("is the model's name with its account's label, and never an id, visible or spoken", () => {
+    expect(defaultModelName(accounts)).toBe("Swift 1, on Work");
+    // The same account with no label: its provider, not "acme:work".
+    const unlabeled = {
+      ...accounts,
+      accounts: accounts.accounts.map((each) =>
+        each.id === "acme:work" ? { ...each, label: null } : each,
+      ),
+    };
+    expect(defaultModelName(unlabeled)).toBe("Swift 1, Acme");
+    expect(defaultModelName(unlabeled)).not.toContain("acme:work");
+    // A model the catalog doesn't know is named by its model, still without the account's id.
+    expect(
+      defaultModelName({
+        ...accounts,
+        defaults: { ...accounts.defaults!, primary: "initech/unlisted@initech:lab" },
+      }) ?? "",
+    ).not.toContain("initech:lab");
+    expect(defaultModelName({ ...accounts, defaults: null })).toBeNull();
   });
 });

@@ -17,6 +17,7 @@ import {
 import WebSocket, { WebSocketServer } from "ws";
 import {
   approvalInstructionsFor,
+  asksAccountFinder,
   devRunDir,
   readDevConnection,
   SavedGatewayRefusedError,
@@ -76,6 +77,7 @@ describe("token-free development mode (A1)", () => {
       startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
+        version: "0.2.0",
         dataDir,
         devGateway,
         autoConnectDev: true,
@@ -94,6 +96,7 @@ describe("token-free development mode (A1)", () => {
     const runtime = await startHostRuntime({
       kind: "web",
       displayName: "Clawtrate Web",
+      version: "0.2.0",
       dataDir,
       devGateway,
       recheckDevGateway: () => devGateway,
@@ -274,6 +277,7 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
       const runtime = await startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
+        version: "0.2.0",
         dataDir: tempDir("clawtrate-runtime-"),
         devGateway,
         devOnly: true,
@@ -346,6 +350,7 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
       const runtime = await startHostRuntime({
         kind: mode === "desktop" ? "desktop" : "web",
         displayName: "Clawtrate",
+        version: "0.2.0",
         dataDir: tempDir("clawtrate-runtime-"),
         devGateway,
         autoConnectDev: true,
@@ -386,6 +391,7 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
       startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
+        version: "0.2.0",
         dataDir: tempDir("clawtrate-runtime-"),
         devGateway: null,
         devOnly: true,
@@ -406,6 +412,16 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
   });
 });
 
+describe("the gateway's account finder", () => {
+  it("is asked by the packaged app alone, unless a run sets CLAWTRATE_DEV_FINDER=1", () => {
+    expect(asksAccountFinder(true, {})).toBe(true);
+    // A development build or the web host, whichever gateway it is connected to.
+    expect(asksAccountFinder(false, {})).toBe(false);
+    expect(asksAccountFinder(false, { CLAWTRATE_DEV_FINDER: "true" })).toBe(false);
+    expect(asksAccountFinder(false, { CLAWTRATE_DEV_FINDER: "1" })).toBe(true);
+  });
+});
+
 describe("pairing instructions (A3)", () => {
   it("shows only the dev tooling's command for the development gateway", () => {
     expect(approvalInstructionsFor(devGateway)(DEFAULT_GATEWAY_URL, "req-1")).toEqual({
@@ -423,6 +439,24 @@ describe("pairing instructions (A3)", () => {
       expect(instructions.note).toMatch(
         /^On the computer running OpenClaw, open .*, go to Settings › Devices and approve this device\. If that page asks to approve the browser first, or that computer has no browser, run this there instead\.$/,
       );
+    }
+  });
+});
+
+describe("the host's version", () => {
+  it("is the version the app runs, as it was given, never a fixed one", async () => {
+    const runtime = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.7",
+      dataDir: tempDir("clawtrate-runtime-"),
+      devGateway: null,
+      resume: false,
+    });
+    try {
+      expect(runtime.info.version).toBe("0.2.7");
+    } finally {
+      runtime.client.stop();
     }
   });
 });

@@ -24,7 +24,7 @@ for (const size of [WIDE, PHONE]) {
       expect((await mark.boundingBox())!.width).toBe(56);
       await expect(screen.getByRole("heading", { level: 1, name: "Clawtrate" })).toBeVisible();
       const tagline = screen.locator(".connect-brand p");
-      await expect(tagline).toHaveText("Your OpenClaw agents, orchestrated.");
+      await expect(tagline).toHaveText("Your agents, orchestrated.");
       const lineHeight = await tagline.evaluate((el) =>
         parseFloat(getComputedStyle(el).lineHeight),
       );

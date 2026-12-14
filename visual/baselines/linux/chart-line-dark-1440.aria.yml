@@ -29,7 +29,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -124,13 +124,13 @@
         - radio "Bars"
         - radio "Line" [checked]
       - text: Along
-      - combobox "Along":
+      - combobox "Along the horizontal axis":
         - option "Ordered" [selected]
         - option "Count"
         - option "Cost"
-      - group "Values":
-        - button "Count"
-        - button "Cost" [pressed]
+      - group "Values drawn":
+        - button "Count values": Count
+        - button "Cost values" [pressed]: Cost
       - group "Chart of Cost by Ordered. Arrow keys go through the values."
       - status
       - 'table "trail-budget.xlsx, Costs: Cost by Ordered"':

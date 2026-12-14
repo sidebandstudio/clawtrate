@@ -1,0 +1,32 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Solar system study session. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Solar system study session" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Help me study Saturn. Quiz me on the rings and moons.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Try these four cards. Choose Study again to put a question back in the deck.
+    - group "Saturn flashcards":
+      - text: Saturn flashcards
+      - status
+      - button "Save Saturn flashcards.html"
+      - button "Restart page"
+      - button "Expand page"
+      - iframe
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

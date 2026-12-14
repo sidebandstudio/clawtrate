@@ -1,8 +1,7 @@
 // "Ask about this" (#1370): text selected in a file a bot handed over, open in the Work pane,
 // becomes a passage above the message field with one press; several are collected, and the sent
 // message shows them as quiet blocks above the words. Dark, at 1440 and phone width, on a
-// connection that can send. The scene is the Work pane's (apps/desktop/src/fixture/bot-files.ts);
-// what the bot receives is checked live in e2e/ask-about-this.spec.ts.
+// connection that can send. The scene is the Work pane's (apps/desktop/src/fixture/bot-files.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -85,7 +84,13 @@ for (const size of [WIDE, PHONE]) {
       await show(page, "disk_sizes.py", "code");
       await selectLines(page, 6, 8);
       await action(page).click();
-      await show(page, "disk_sizes.py", "code");
+      await expect(chips(page)).toHaveCount(2);
+      // Focus returns after the chip is drawn. The next selection belongs after that move.
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      // A drawer closes on Ask. The docked reader stays on the same file. Opening
+      // it again would select across the old reader and its replacement while it loads.
+      if (size.phone) await show(page, "disk_sizes.py", "code");
+      await expect(reader(page).locator(".code-line").nth(14)).toBeVisible();
       await selectLines(page, 15, 15);
       await action(page).click();
       await expect(chips(page)).toHaveCount(3);

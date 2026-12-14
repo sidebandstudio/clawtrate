@@ -1,10 +1,13 @@
 import { test, type Page } from "@playwright/test";
+// A bot's memory on the engine. The fixture's memory is made up.
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 const PIP = "bot=pip&task=agent:pip:week";
 
 async function openMemory(page: Page, bot: string, access: "read" | "admin") {
   await openFixture(page, `scene=main&${bot}&panel=open&tab=settings&access=${access}`);
+  await onEngine(page);
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   return page.getByTestId("memory-page");
 }
@@ -70,7 +73,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   });
 }
 
-test("F-211: replacing the gateway at the same address closes its note and reloads memory", async ({
+test("F-211: replacing the engine at the same address closes its note and reloads memory", async ({
   page,
 }) => {
   const memory = await openMemory(page, OTTO_DISK, "admin");
@@ -97,4 +100,20 @@ test("F-211: replacing the gateway at the same address closes its note and reloa
     return clawtrateFixture.sent.filter((command) => command.type === "listMemory").length;
   });
   expect(listReads).toBeGreaterThan(1);
+});
+
+test.describe("empty memory", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("an empty part is one card row: nothing saved yet, and its Add", async ({ page }) => {
+    const memory = await openMemory(page, PIP, "admin");
+    const empty = memory.locator(".m-empty");
+    await expect(empty).toHaveCount(2);
+    await expect(empty.first()).toContainText("Nothing saved yet.");
+    await expect(empty.first().getByRole("button", { name: /^Add/ })).toBeVisible();
+  });
 });

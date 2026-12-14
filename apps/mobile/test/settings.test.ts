@@ -4,14 +4,23 @@
 // VoiceOver does, by its role and name.
 
 import {
+  createStore,
   figureOf,
+  gatewayStamp,
   initialState,
   MAX_LIMIT_TEXT_CHARS,
   parseLimits,
   type BridgeCommand,
   type ClawtrateState,
+  type ConnectionState,
+  type AccountsState,
+  type Bot,
+  type BotBinding,
+  type GatewayAccount,
   type UsageReport,
 } from "@clawtrate/core";
+import { NotAvailable } from "@clawtrate/engine-client";
+import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
 import { createElement, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
@@ -21,19 +30,32 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { GatewaysPage } from "../src/screens/Gateways.tsx";
+import { UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { themeFor, ThemeContext } from "../src/theme/index.ts";
+import { themeFor, ThemeContext, useBubbleChoice } from "../src/theme/index.ts";
+import { removeLegacyConversationSettings } from "../src/reads-store.ts";
+import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
+import type { Permission } from "../src/host/push.ts";
+import type { Push } from "../src/push.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
+  copy: vi.fn(),
+  settings: { get: vi.fn(), set: vi.fn() },
+  sheet:
+    vi.fn<
+      (options: { title: string; options: string[] }, choose: (index: number) => void) => void
+    >(),
+  openURL: vi.fn(async (_url: string) => {}),
   app: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: () => {} })),
@@ -43,7 +65,14 @@ const native = vi.hoisted(() => ({
 vi.mock("react-native", async () => {
   const { createElement } = await import("react");
   return {
+    ActionSheetIOS: { showActionSheetWithOptions: native.sheet, dismissActionSheet: () => {} },
+    ActivityIndicator: "ActivityIndicator",
+    TextInput: "TextInput",
     View: "View",
+    Image: "Image",
+    Keyboard: { dismiss: () => {} },
+    Settings: native.settings,
+    useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
@@ -55,6 +84,7 @@ vi.mock("react-native", async () => {
       sendAccessibilityEvent: native.focus,
     },
     AppState: native.app,
+    Linking: { openURL: native.openURL },
     Switch: ({
       accessibilityRole,
       onValueChange,
@@ -82,14 +112,36 @@ vi.mock("react-native", async () => {
       visible === false ? null : createElement("Modal", { ...props, animationType }, children),
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaListener: "SafeAreaListener",
+  SafeAreaView: "SafeAreaView",
+}));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 // The address screens' parts Settings shows for a plain address and Use another gateway.
 vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
-  UseAnotherGateway: () => null,
+  ForgetComputer: (props: object) => createElement("ForgetComputer", props),
+  UseAnotherGateway: ({
+    destructive,
+    pill,
+    ...props
+  }: {
+    destructive?: boolean;
+    pill?: boolean;
+    label: string;
+    testID: string;
+  }) =>
+    destructive || pill
+      ? createElement("Pressable", {
+          ...props,
+          accessibilityRole: "button",
+          accessibilityLabel: props.label,
+        })
+      : null,
 }));
+vi.mock("../src/screens/SelectText.tsx", () => ({ copyAndSay: native.copy }));
 vi.mock("../src/host/index.ts", () => ({
+  APP_VERSION: "0.1.0",
   DEVICE_NAME: "Clawtrate iPhone",
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -112,32 +164,54 @@ function settings(
   connection = initialState.connection,
   shape: WindowShape | null = null,
   onClose = () => {},
+  store: ReadsStore = { get: () => null, set: () => {} },
+  engine = false,
+  more: Partial<Runtime> = {},
+  extra: Partial<ClawtrateState> = {},
+  onOpenBot: (botId: string) => void = () => {},
 ) {
   const redact = (text: string) => text;
-  const runtime = { send, redact, saves: createSwitchSaves(send, redact) } as unknown as Runtime;
-  const sheet = (visible: boolean, shown: Shown) =>
-    createElement(
+  const status = createStore({ busy: false });
+  const runtime = {
+    ...(engine && { engine: true }),
+    ...more,
+    send,
+    redact,
+    gateways: { status: status.get, subscribe: status.subscribe },
+    saves: createSwitchSaves(send, redact),
+  } as unknown as Runtime;
+  function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
+    const appearance = useBubbleChoice(store);
+    return createElement(
       RuntimeContext.Provider,
       { value: runtime },
       createElement(
         VerticalBarHost.Provider,
         { value: { shape, BarView: NativeBar } },
         createElement(Settings, {
-          state: { ...initialState, connection, ...shown },
+          appearance,
+          state: { ...initialState, ...extra, connection, ...shown },
           now: 0,
           visible,
+          fullScreen: shape?.hasHinge === true,
           onClose,
           onForget: () => {},
           onAddGateway: () => {},
+          onOpenBot,
         }),
       ),
     );
+  }
+  const sheet = (visible: boolean, shown: Shown) => createElement(Sheet, { visible, shown });
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(sheet(true, OFF));
+    renderer = create(sheet(true, OFF), {
+      createNodeMock: (node) => (node.props as { testID?: string }).testID ?? null,
+    });
   });
   return {
     renderer,
+    busy: (busy: boolean) => act(() => status.set({ busy })),
     show: (visible: boolean, shown: Shown = OFF) =>
       act(() => renderer.update(sheet(visible, shown))),
   };
@@ -177,6 +251,11 @@ it("F-622: Settings draws its header controls only when the vertical bar can't h
     const content = byRole(renderer, "button", SETTINGS_WORDS.close);
     expect(content).toHaveLength(vertical ? 0 : 1);
     expect(native).toHaveLength(vertical ? 1 : 0);
+    const frame = renderer.root.findAll(
+      (node) => String(node.type) === "SafeAreaView" && node.props.children,
+    )[0]!;
+    expect(frame.props.edges.includes("left")).toBe(vertical);
+    expect(frame.props.edges.includes("right")).toBe(vertical);
     if (vertical) {
       expect(native[0]?.props.items).toMatchObject([{ id: "settings-close" }]);
       act(() => native[0]?.props.onItemPress({ nativeEvent: { id: "settings-close" } }));
@@ -237,11 +316,59 @@ function press(renderer: ReactTestRenderer, testID: string) {
   act(() => button.props.onPress({ nativeEvent: {} }));
 }
 
+it("F-064: Appearance reads and saves the choice on this iPhone, with Accent selected for an existing install", () => {
+  const values = new Map<string, string>();
+  const store = {
+    get: (key: string) => values.get(key) ?? null,
+    set: (key: string, value: string) => void values.set(key, value),
+  };
+  const send = vi.fn();
+  const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
+  let renderer = open();
+  press(renderer, "bubbles-open");
+  const radio = (name: string) => byRole(renderer, "radio", name)[0]!;
+  const checked = (neutral: boolean) => {
+    expect(radio("Accent").props.accessibilityState.checked).toBe(!neutral);
+    expect(radio("Neutral").props.accessibilityState.checked).toBe(neutral);
+  };
+  checked(false);
+  press(renderer, "bubbles-neutral");
+  checked(true);
+  act(() => renderer.unmount());
+  renderer = open();
+  press(renderer, "bubbles-open");
+  checked(true);
+  press(renderer, "bubbles-accent");
+  checked(false);
+  act(() => renderer.unmount());
+  renderer = open();
+  press(renderer, "bubbles-open");
+  checked(false);
+  expect(send).not.toHaveBeenCalled();
+  act(() => renderer.unmount());
+});
+
+it("F-064: if the device cannot read or save the choice, Appearance keeps Accent and reports the failed save", () => {
+  const unavailable = () => {
+    throw new Error("unavailable");
+  };
+  const { renderer } = settings(vi.fn(), initialState.connection, null, undefined, {
+    get: unavailable,
+    set: unavailable,
+  });
+  press(renderer, "bubbles-open");
+  press(renderer, "bubbles-neutral");
+  expect(byRole(renderer, "radio", "Accent")[0]!.props.accessibilityState.checked).toBe(true);
+  expect(byRole(renderer, "alert", "This iPhone couldn't save the message color.")).toHaveLength(1);
+  act(() => renderer.unmount());
+});
+
 describe("Settings' device switches on iPhone", () => {
-  it("F-562: Settings → Advanced has the switch, found by its role and name, off by default; turning it on asks core to show the gateway's own bot", async () => {
+  it("F-562: Settings → Home and chats has the switch, found by its role and name, off by default; turning it on asks core to show the gateway's own bot", async () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
     const { renderer, show } = settings(send);
-    expect(byRole(renderer, "header", SETTINGS_WORDS.advanced)).toHaveLength(1);
+    press(renderer, "conversation-open");
+    expect(byRole(renderer, "header", SETTINGS_WORDS.conversation)).toHaveLength(1);
     expect(theSwitch(renderer, SETTINGS_WORDS.gatewayBot).props).toMatchObject({
       value: false,
       disabled: false,
@@ -264,12 +391,21 @@ describe("Settings' device switches on iPhone", () => {
     {
       way: "closing Settings and opening it again",
       leave: ({ show }: View) => show(false),
-      back: ({ show }: View) => show(true),
+      back: ({ renderer, show }: View) => {
+        show(true);
+        press(renderer, "conversation-open");
+      },
     },
     {
-      way: "opening Font licenses and going Back",
-      leave: ({ renderer }: View) => press(renderer, "licenses-open"),
-      back: ({ renderer }: View) => press(renderer, "licenses-back"),
+      way: "opening Licenses and going Back",
+      leave: ({ renderer }: View) => {
+        press(renderer, "conversation-settings-back");
+        press(renderer, "licenses-open");
+      },
+      back: ({ renderer }: View) => {
+        press(renderer, "licenses-back");
+        press(renderer, "conversation-open");
+      },
     },
   ];
   for (const setting of DEVICE_SWITCHES)
@@ -279,6 +415,7 @@ describe("Settings' device switches on iPhone", () => {
         const send = vi.fn((_command: BridgeCommand) => save.promise);
         const view = settings(send);
         const { renderer } = view;
+        press(renderer, "conversation-open");
         await flip(renderer, setting.label, true);
         expect(send).toHaveBeenCalledExactlyOnceWith({ type: setting.command, on: true });
 
@@ -310,6 +447,7 @@ describe("Settings' device switches on iPhone", () => {
         .fn((_command: BridgeCommand) => second.promise)
         .mockReturnValueOnce(Promise.resolve());
       const { renderer, show } = settings(send);
+      press(renderer, "conversation-open");
       await flip(renderer, setting.label, true);
       expect(theSwitch(renderer, setting.label).props).toMatchObject({
         value: true,
@@ -333,6 +471,138 @@ describe("Settings' device switches on iPhone", () => {
     });
 });
 
+it("F-664: iPhone Settings keeps its first-level rows and connection details on their own screens", async () => {
+  const { renderer } = settings(vi.fn(), {
+    ...initialState.connection,
+    status: "connected",
+    gatewayName: "Studio",
+    gatewayUrl: "wss://gateway.example:9443/control",
+    deviceId: "phone-device-identifier",
+    scopes: ["operator.read"],
+    serverVersion: "2026.10.6",
+    protocol: 3,
+  });
+  const visible = (id: string) =>
+    renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
+    );
+  const rows = () =>
+    renderer.root
+      .findAll(
+        (node) =>
+          (node.type as string) === "Pressable" &&
+          node.props.accessibilityRole === "button" &&
+          !hidden(node),
+      )
+      .map((node) => node.props.testID);
+  const facts = {
+    "gateway-address": "wss://gateway.example:9443/control",
+    "gateway-device": "Clawtrate iPhone",
+    "gateway-device-id": "phone-de",
+    "granted-scopes": "operator.read",
+    "gateway-version": "OpenClaw 2026.10.6 · protocol 3",
+  };
+  expect(rows()).toEqual([
+    "settings-close",
+    "gateway-details-open",
+    "disconnect",
+    "forget",
+    "usage-open",
+    "bubbles-open",
+    "conversation-open",
+    "licenses-open",
+  ]);
+  expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
+  expect(visible("settings-gateway-state-dot")).toHaveLength(1);
+  expect(visible("settings-gateway-actions")[0]?.props.style.flexDirection).toBe("row");
+  expect(visible("settings-version").map(textOf)).toEqual(["0.1.0"]);
+  for (const id of Object.keys(facts)) expect(visible(id)).toEqual([]);
+  native.focus.mockClear();
+  press(renderer, "gateway-details-open");
+  expect(native.focus).toHaveBeenCalledWith("gateway-details-heading", "focus");
+  for (const [id, value] of Object.entries(facts)) expect(visible(id).map(textOf)).toEqual([value]);
+  expect(textOf(visible("gateway-details")[0]!)).toContain("Read");
+  expect(rows()).toContain("gateways-open");
+  expect(rows()).toContain("gateway-forget");
+  expect(byRole(renderer, "button", "Copy device ID")).toHaveLength(1);
+  expect(rows()).not.toContain("disconnect");
+  expect(textOf(visible("gateway-details")[0]!)).not.toContain("phone-device-identifier");
+  await act(async () => press(renderer, "gateway-device-copy"));
+  expect(native.copy).toHaveBeenCalledWith("phone-device-identifier", "Copied device ID");
+  press(renderer, "gateway-details-back");
+  expect(native.focus).toHaveBeenLastCalledWith("gateway-details-open", "focus");
+  expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
+  expect(visible("gateway-details")).toEqual([]);
+  await act(async () => renderer.unmount());
+});
+
+it.each(["connected", "disconnected"] as const)(
+  "F-664: Settings binds gateway actions to the displayed %s gateway and disables them during a switch",
+  (state) => {
+    const send = vi.fn(async () => {});
+    const connection = {
+      ...initialState.connection,
+      status: state,
+      target: 21,
+      gatewayId: "first",
+      gatewayUrl: "wss://gateway.example:9443/route",
+      scopes: ["operator.read"],
+      requestedScopes: ["operator.read"],
+    };
+    const { renderer, busy } = settings(send, connection);
+    const action = state === "connected" ? "disconnect" : "reconnect";
+    const type = state === "connected" ? "suspend" : "retry";
+    expect(
+      byRole(
+        renderer,
+        "button",
+        `gateway.example, ${state === "connected" ? "Connected" : "Disconnected"}`,
+      ),
+    ).toHaveLength(1);
+    if (state === "disconnected") press(renderer, "gateway-details-open");
+    const button = renderer.root.find(
+      (node) => (node.type as string) === "Pressable" && node.props.testID === action,
+    );
+    busy(true);
+    expect(button.props.disabled).toBe(true);
+    busy(false);
+    press(renderer, action);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type, stamp: gatewayStamp(connection) });
+    act(() => renderer.unmount());
+  },
+);
+
+// F-020's Simulator check waits for this state after tapping Disconnect (#1949).
+it("F-020: after Disconnect, the Settings top level says Disconnected in the gateway row", () => {
+  const { renderer } = settings(vi.fn(), {
+    ...initialState.connection,
+    status: "disconnected",
+    gatewayUrl: "wss://gateway.example:9443/route",
+  });
+  const shown = renderer.root.findAll(
+    (node) =>
+      typeof node.type === "string" &&
+      node.props.testID === "settings-gateway-state" &&
+      !hidden(node),
+  );
+  expect(shown.map(textOf)).toEqual(["Disconnected"]);
+  act(() => renderer.unmount());
+});
+
+it("F-664: iPhone clears the two former conversation preferences without touching other settings", () => {
+  native.settings.get.mockImplementation((key) =>
+    key === "clawtrate.thinking" ? "hide" : key === "clawtrate.commands" ? "show" : "kept",
+  );
+  native.settings.set.mockClear();
+  removeLegacyConversationSettings();
+  expect(native.settings.set).toHaveBeenCalledExactlyOnceWith({
+    "clawtrate.thinking": null,
+    "clawtrate.commands": null,
+  });
+  native.settings.get.mockReset();
+  native.settings.set.mockClear();
+});
+
 describe("Settings' access on iPhone", () => {
   /** The host elements, as drawn, with this id. */
   const drawn = (renderer: ReactTestRenderer, testID: string) =>
@@ -346,16 +616,23 @@ describe("Settings' access on iPhone", () => {
 
   it("on a connection that reads, says so and asks for access only when Request access is tapped", () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
-    const { renderer } = settings(send, {
+    const { renderer, busy } = settings(send, {
       ...connected,
       scopes: ["operator.read"],
       requestedScopes: ["operator.read"],
     });
+    press(renderer, "gateway-details-open");
     const [line] = drawn(renderer, "settings-access");
-    expect(line!.props.accessibilityLabel).toBe("Read-only. You can follow your bots' work here.");
+    expect(line!.props.accessibilityLabel).toBe("Read-only");
+    busy(true);
+    expect(drawn(renderer, "settings-access-ask")[0]!.props.disabled).toBe(true);
+    busy(false);
     expect(send).not.toHaveBeenCalled();
     press(renderer, "settings-access-ask");
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: "requestAccess" });
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "requestAccess",
+      stamp: gatewayStamp(connected),
+    });
   });
 
   it("on a connection that writes, shows no access line and nothing to ask", () => {
@@ -366,6 +643,7 @@ describe("Settings' access on iPhone", () => {
       requestedScopes: writes,
       canWrite: true,
     });
+    press(renderer, "gateway-details-open");
     expect(drawn(renderer, "settings-access")).toEqual([]);
     expect(drawn(renderer, "settings-access-ask")).toEqual([]);
   });
@@ -494,6 +772,7 @@ async function usageSettings(
   handle = async (command: BridgeCommand) => readUsage(command),
   token = "fixture-secret",
   onClose = () => {},
+  engine = false,
 ) {
   const send = vi.fn(handle);
   let state: ClawtrateState = {
@@ -527,6 +806,7 @@ async function usageSettings(
     redactExcerpt: secrets.excerpt,
     client: { store: { get: () => state } },
     saves: createSwitchSaves(send, secrets.redact),
+    ...(engine && { engine: true }),
   } as unknown as Runtime;
   const tree = () =>
     createElement(
@@ -539,14 +819,16 @@ async function usageSettings(
           VerticalBarHost.Provider,
           { value: { shape, BarView: NativeBar } },
           createElement(Settings, {
+            appearance: { bubbles: "accent", chooseBubbles: () => {} },
             state,
             now,
             layout,
             visible,
-            fullScreen: layout.kind === "split",
+            fullScreen: shape?.hasHinge === true,
             onClose,
             onForget: () => {},
             onAddGateway: () => {},
+            onOpenBot: () => {},
           }),
         ),
       ),
@@ -591,8 +873,31 @@ async function usageSettings(
   };
 }
 
+it("F-664: a Gateway detail under full-screen Usage leaves VoiceOver until it is visible", async () => {
+  const screen = await usageSettings();
+  const wide: Panes = {
+    kind: "split",
+    list: { x: 0, width: 330 },
+    chat: { x: 330, width: 520 },
+    atFold: false,
+  };
+  try {
+    await screen.render({ layout: wide });
+    await screen.button("usage-open");
+    await screen.button("gateway-details-open");
+    expect(hidden(screen.byId("gateway-details-heading"))).toBe(false);
+    await screen.render({ layout: { kind: "stack" } });
+    expect(hidden(screen.byId("gateway-details-heading"))).toBe(true);
+    expect(hidden(screen.byId("usage-screen"))).toBe(false);
+    await screen.button("usage-back");
+    expect(hidden(screen.byId("gateway-details-heading"))).toBe(false);
+  } finally {
+    screen.dispose();
+  }
+});
+
 it.each(["horizontal", "vertical"] as const)(
-  "F-622: split Usage and Gateways each keep their Back control with the %s bar",
+  "F-622: split Usage and Gateways each keep a Back control with the %s bar",
   async (bar) => {
     const close = vi.fn();
     const screen = await usageSettings(undefined, undefined, close);
@@ -625,15 +930,18 @@ it.each(["horizontal", "vertical"] as const)(
         },
       });
       await button("usage-open");
+      await button("gateway-details-open");
       await button("gateways-open");
       expect(hidden(byId("gateways-back"))).toBe(false);
       expect(hidden(byId("usage-screen"))).toBe(false);
       await pressUsageControl("usage-back");
       expect(() => byId("usage-screen")).toThrow();
       expect(byId("gateways")).toBeDefined();
-      await (vertical ? pressBar : button)("gateways-back");
+      await button("gateways-back");
+      await button("gateway-details-back");
 
       await button("usage-open");
+      await button("gateway-details-open");
       await button("gateways-open");
       await button("gateways-back");
       expect(() => byId("gateways")).toThrow();
@@ -698,12 +1006,12 @@ describe("Usage in iPhone Settings", () => {
       expect(byId("usage-open").props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(
         TOUCH.taskRow,
       );
-      expect(renderer.root.findByType("Modal" as never).props.animationType).toBe("none");
+      expect(renderer.root.findByType("Modal" as never).props.animationType).toBe("fade");
       await button("usage-open");
       expect(send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits", "readUsage"]);
       expect(send.mock.calls[1]?.[0]).toMatchObject({ botId: null, period: "week", detail: false });
       const limit = renderer.root.find((node) =>
-        node.props.accessibilityLabel?.startsWith("Example provider's Weekly limit"),
+        node.props.accessibilityLabel?.startsWith("Example provider's weekly limit"),
       );
       expect(limit.props.accessible).toBe(true);
       expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);
@@ -955,9 +1263,28 @@ describe("Usage in iPhone Settings", () => {
       return readUsage(command);
     });
     try {
+      const folded = {
+        width: 390,
+        height: 844,
+        hasHinge: true,
+        sizeClass: "compact",
+        verticalBarEdge: "right",
+        nativeBar: true,
+        safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+        regions: [],
+      } as const satisfies WindowShape;
+      await screen.render({ shape: { ...folded, regions: [] } });
       await screen.button("usage-open");
       await screen.button("usage-bot-pip");
       await screen.render({
+        shape: {
+          ...folded,
+          width: 775,
+          sizeClass: "regular",
+          verticalBarEdge: "none",
+          safeArea: { ...folded.safeArea, right: 0 },
+          regions: [],
+        },
         layout: {
           kind: "split",
           atFold: true,
@@ -1020,5 +1347,697 @@ describe("Usage in iPhone Settings", () => {
       screen.dispose();
       native.app.currentState = "active";
     }
+  });
+});
+
+it("F-526: the saved gateway menu names only the address shown, including with VoiceOver", async () => {
+  const a = "wss://example.test:8443/one/?ticket=private-query";
+  const b = "wss://example.test:8443/two";
+  let entries = [
+    { url: a, name: "Studio" },
+    { url: b, name: "Second" },
+  ];
+  let busy = false;
+  let connection: ConnectionState = {
+    ...initialState.connection,
+    gatewayUrl: a,
+    gatewayName: "Studio",
+    status: "connected",
+    target: 1,
+  };
+  const client = {
+    get state() {
+      return { connection };
+    },
+  };
+  const send = vi.fn(async (_command: BridgeCommand) => {});
+  const subscribe = () => () => {};
+  const runtime = {
+    client,
+    send,
+    redact: (s: string) => s,
+    gateways: {
+      store: { entries: () => entries, subscribe },
+      subscribe,
+      status: () => (busy ? working : idle),
+    },
+  } as unknown as Runtime;
+  const idle = { busy: false };
+  const working = { busy: true };
+  const tree = () =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
+      createElement(GatewaysPage, {
+        connection,
+        onBack: () => {},
+        onSwitch: () => {},
+        onAdd: () => {},
+      }),
+    );
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(tree());
+  });
+  const element = (id: string) =>
+    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const row = () => element("saved-gateway-0");
+  const field = () => element("gateway-name-field");
+  const pressEvent = { nativeEvent: {} };
+  const viaVoiceOver = () =>
+    act(() => row().props.onAccessibilityAction({ nativeEvent: { actionName: "rename" } }));
+  const fill = (value: string) => act(() => field().props.onChangeText(value));
+  try {
+    expect(row().props.accessibilityActions).toContainEqual({
+      name: "rename",
+      label: "Rename gateway",
+    });
+    expect(element("saved-gateway-1").props.accessibilityActions).not.toContainEqual({
+      name: "rename",
+      label: "Rename gateway",
+    });
+    act(() => row().props.onLongPress(pressEvent));
+    const [heldMenu, cancel] = native.sheet.mock.calls.at(-1)!;
+    expect(heldMenu.options).toContain("Rename gateway…");
+    act(() => cancel(heldMenu.options.indexOf("Cancel")));
+    act(() => row().props.onPress(pressEvent));
+    const [options, choose] = native.sheet.mock.calls.at(-1)!;
+    expect(options.title).toBe("Studio");
+    act(() => choose(options.options.indexOf("Rename gateway…")));
+    expect(textOf(element("gateway-name-address"))).toBe("wss://example.test:8443/one");
+    expect(JSON.stringify(renderer.toJSON())).not.toContain("private-query");
+    expect(field().props).toMatchObject({ value: "Studio", accessibilityLabel: "Gateway name" });
+    fill("  My studio  ");
+    send.mockRejectedValueOnce(new Error("storage unavailable"));
+    await act(async () => element("gateway-name-save").props.onPress(pressEvent));
+    expect(field().props.value).toBe("  My studio  ");
+    expect(byRole(renderer, "alert", "Couldn't save the gateway name. Try again.")).toHaveLength(1);
+    await act(async () => element("gateway-name-save").props.onPress(pressEvent));
+    expect(send).toHaveBeenLastCalledWith({
+      type: "nameGateway",
+      gatewayUrl: a,
+      name: "My studio",
+    });
+    viaVoiceOver();
+    fill("   ");
+    await act(async () => field().props.onSubmitEditing());
+    expect(send).toHaveBeenLastCalledWith({ type: "nameGateway", gatewayUrl: a, name: "" });
+
+    send.mockClear();
+    viaVoiceOver();
+    fill("Obsolete");
+    const oldSave = element("gateway-name-save").props.onPress;
+    // A new selection is already live while the screen still shows the old snapshot.
+    connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 2 };
+    await act(async () => oldSave(pressEvent));
+    await act(async () => renderer.update(tree()));
+    connection = {
+      ...connection,
+      gatewayUrl: a,
+      gatewayName: "Studio",
+      target: 3,
+      status: "disconnected",
+    };
+    await act(async () => renderer.update(tree()));
+    expect(textOf(row())).toBe("StudioDisconnected");
+    await act(async () => oldSave(pressEvent));
+    viaVoiceOver();
+    expect(field().props.value).toBe("Studio");
+    fill("Draft before switching");
+    connection = { ...connection, gatewayUrl: b, gatewayName: "Second", target: 4 };
+    await act(async () => renderer.update(tree()));
+    expect(renderer.root.findAllByProps({ testID: "gateway-name-field" })).toHaveLength(0);
+    connection = { ...connection, gatewayUrl: a, gatewayName: "Studio", target: 5 };
+    await act(async () => renderer.update(tree()));
+    viaVoiceOver();
+    expect(field().props.value).toBe("Studio");
+    fill("Removed");
+    const removedSave = element("gateway-name-save").props.onPress;
+    busy = true;
+    await act(async () => renderer.update(tree()));
+    entries = entries.slice(1);
+    busy = false;
+    await act(async () => renderer.update(tree()));
+    await act(async () => removedSave(pressEvent));
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => renderer.unmount());
+  }
+});
+
+describe("iPhone Settings on the engine", () => {
+  const tailnet = ["garden", "example", "ts", "net"].join(".");
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    gatewayName: "Studio",
+    gatewayUrl: "ws://127.0.0.1:4100/ws",
+    scopes: ["read", "operate"],
+  };
+  const rows = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll(
+        (node) =>
+          (node.type as string) === "Pressable" &&
+          node.props.accessibilityRole === "button" &&
+          !hidden(node),
+      )
+      .map((node) => node.props.testID);
+
+  it("has no Home and chats page, and keeps Usage; a gateway still has them", () => {
+    const store = { get: () => null, set: () => {} };
+    const gateway = settings(vi.fn(), connected).renderer;
+    expect(rows(gateway)).toContain("conversation-open");
+    expect(byRole(gateway, "header", "Chats")).toHaveLength(1);
+    const engine = settings(vi.fn(), connected, null, () => {}, store, true).renderer;
+    expect(rows(engine)).not.toContain("conversation-open");
+    expect(rows(engine)).toContain("usage-open");
+    expect(byRole(engine, "header", "Chats")).toEqual([]);
+    expect(byRole(engine, "header", "Tools")).toHaveLength(1);
+  });
+
+  it("Machines: the row names the machine and its state, its page how it's reached with no Add, and the machine's page Forget it", () => {
+    const session = { computer: tailnet, host: "", name: "", forget: vi.fn() };
+    const open = (connection: Partial<ConnectionState>) =>
+      settings(vi.fn(), { ...connected, ...connection }, null, () => {}, undefined, true, {
+        engineSession: session,
+      }).renderer;
+    const named = (renderer: ReactTestRenderer, id: string) =>
+      textOf(renderer.root.findByProps({ testID: id }));
+    const renderer = open({ gatewayUrl: `wss://${tailnet}/ws`, computer: "Garden Mac" });
+    expect(rows(renderer)).not.toContain("disconnect");
+    expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
+    native.focus.mockClear();
+    press(renderer, "gateway-details-open");
+    expect(named(renderer, "machines-title")).toBe("Machines");
+    // VoiceOver goes to the page's heading, and back to the row it was opened from.
+    expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
+    expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
+    expect(byRole(renderer, "button", "Back to Settings")).toHaveLength(1);
+    expect(textOf(renderer.root)).not.toMatch(/gateway|Add a machine/i);
+    native.focus.mockClear();
+    press(renderer, "machine-open");
+    expect(named(renderer, "gateway-details-heading")).toBe("Garden Mac");
+    // VoiceOver goes to the machine's heading. It takes the Machines heading's place, so its native
+    // view is the same one and the mock still names it by the id it was made with.
+    expect(native.focus).toHaveBeenCalledExactlyOnceWith("machines-title", "focus");
+    expect(byRole(renderer, "button", "Back to Machines")).toHaveLength(1);
+    expect(named(renderer, "machine-reach")).toBe("Over Tailscale");
+    expect(rows(renderer)).not.toContain("gateways-open");
+    expect(renderer.root.findByType("ForgetComputer" as never).props).toEqual(
+      expect.objectContaining({ computer: "Garden Mac", destructive: true }),
+    );
+    native.focus.mockClear();
+    press(renderer, "gateway-details-back");
+    expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
+    press(renderer, "gateways-back");
+    expect(native.focus).toHaveBeenLastCalledWith("gateway-details-open", "focus");
+    // Before the engine says its name, its code's; on the same Wi-Fi, and not reached.
+    const away = open({
+      status: "reconnecting",
+      error: { code: "UNREACHABLE", message: "No answer.", hint: null },
+    });
+    const name = tailnet;
+    expect(byRole(away, "button", `Machines, ${name} · Can't reach right now`)).toHaveLength(1);
+    press(away, "gateway-details-open");
+    press(away, "machine-open");
+    expect(named(away, "machine-reach")).toBe("On your Wi-Fi");
+    expect(named(away, "gateway-problem")).toContain(`Can't reach ${name}`);
+  });
+
+  function accessLine(
+    connection: typeof initialState.connection,
+    need?: "write" | "answer" | "admin",
+    engine = true,
+  ) {
+    const runtime = {
+      ...(engine && { engine: true }),
+      send: vi.fn(() => Promise.resolve()),
+      redact: (text: string) => text,
+    };
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        createElement(
+          RuntimeContext.Provider,
+          { value: runtime as unknown as Runtime },
+          createElement(Access, {
+            connection,
+            testID: "read-only",
+            ...(need && { need }),
+            briefReadOnly: true,
+          }),
+        ),
+      );
+    });
+    return renderer;
+  }
+  const engineReads = { ...connected, scopes: ["read"] };
+
+  it("says only that a read-only phone is added again from the computer, from its scopes, and asks for nothing", () => {
+    const renderer = accessLine(engineReads);
+    expect(textOf(renderer.root)).toBe(
+      "Read-only. To send from this phone, add it again from Clawtrate on your computer.",
+    );
+    expect(renderer.root.findAll((node) => node.props.testID === "read-only-ask")).toEqual([]);
+    expect(accessLine(connected).toJSON()).toBeNull();
+    expect(accessLine({ ...engineReads, status: "reconnecting" }).toJSON()).toBeNull();
+    expect(accessLine(engineReads, "admin").toJSON()).toBeNull();
+    // Every asking state is the gateway's.
+    const waiting = {
+      ...engineReads,
+      upgrade: { ...initialState.connection.upgrade, status: "pending" as const },
+    };
+    expect(textOf(accessLine(waiting).root)).toBe(textOf(renderer.root));
+    // A gateway still offers its request.
+    const gateway = accessLine(
+      { ...connected, scopes: ["operator.read"], requestedScopes: ["operator.read"] },
+      "write",
+      false,
+    );
+    expect(gateway.root.findAll((node) => node.props.testID === "read-only-ask")).not.toEqual([]);
+  });
+
+  it("Usage reads only the limits, with no period or counts; a gateway still reads and shows its counts", async () => {
+    const engine = await usageSettings(undefined, undefined, undefined, true);
+    try {
+      await engine.button("usage-open");
+      expect(engine.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
+      expect(byRole(engine.renderer, "header", "Limits")).toHaveLength(1);
+      expect(engine.text()).toContain("Example provider");
+      expect(() => engine.byId("usage-period-week")).toThrow();
+      expect(() => engine.byId("usage-all-total")).toThrow();
+    } finally {
+      engine.dispose();
+    }
+    const gateway = await usageSettings();
+    try {
+      await gateway.button("usage-open");
+      expect(gateway.send.mock.calls.map(([call]) => call.type)).toEqual([
+        "readUsageLimits",
+        "readUsage",
+      ]);
+      expect(gateway.byId("usage-period-week")).toBeDefined();
+      expect(gateway.byId("usage-all-total")).toBeDefined();
+    } finally {
+      gateway.dispose();
+    }
+  });
+
+  it("Usage says in one grey line that limits the engine refuses aren't available yet, with no Try again; a gateway's failure keeps its words and Try again", async () => {
+    const refused = async (command: BridgeCommand) => {
+      if (command.type === "readUsageLimits") throw new NotAvailable();
+      return readUsage(command);
+    };
+    const engine = await usageSettings(refused, undefined, undefined, true);
+    try {
+      await engine.button("usage-open");
+      expect(textOf(engine.byId("usage-limits-not-yet"))).toBe("Limits aren't available yet.");
+      expect(byRole(engine.renderer, "header", "Limits")).toHaveLength(1);
+      expect(() => engine.byId("usage-limits-retry")).toThrow();
+      expect(engine.text()).not.toContain("Try again");
+      expect(engine.text()).not.toContain(LIMITS_ERROR);
+    } finally {
+      engine.dispose();
+    }
+    const failed = async (command: BridgeCommand) => {
+      if (command.type === "readUsageLimits") throw new Error("Not connected to the engine.");
+      return readUsage(command);
+    };
+    for (const onEngine of [true, false]) {
+      const shown = await usageSettings(failed, undefined, undefined, onEngine);
+      try {
+        await shown.button("usage-open");
+        expect(shown.text()).toContain(`${LIMITS_ERROR} Not connected to the engine.`);
+        expect(shown.byId("usage-limits-retry").props.accessibilityLabel).toBe("Try again");
+        expect(() => shown.byId("usage-limits-not-yet")).toThrow();
+        expect(byRole(shown.renderer, "header", "Limits")).toHaveLength(1);
+      } finally {
+        shown.dispose();
+      }
+    }
+  });
+
+  it("Usage shows both subscriptions an agent has, with windows and without", async () => {
+    const twice = async (command: BridgeCommand) =>
+      command.type === "readUsageLimits"
+        ? parseLimits({
+            updatedAt: 1000,
+            providers: [
+              {
+                provider: "codex",
+                displayName: "Codex",
+                windows: [{ label: "5-hour", usedPercent: 40, resetAt: null }],
+              },
+              {
+                provider: "codex",
+                displayName: "Work",
+                windows: [{ label: "5-hour", usedPercent: 10, resetAt: null }],
+              },
+              { provider: "codex", displayName: "Spare", windows: [] },
+              { provider: "codex", displayName: "Spare", windows: [] },
+            ],
+          })
+        : readUsage(command);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const engine = await usageSettings(twice, undefined, undefined, true);
+    try {
+      await engine.button("usage-open");
+      expect(engine.text()).toContain("Codex · 5-hour40% used");
+      expect(engine.text()).toContain("Work · 5-hour10% used");
+      expect(engine.text().match(/Spare/g)).toHaveLength(2);
+      // Rows that shared a key would be dropped or mixed up as the list changes.
+      const keys = errors.mock.calls.filter(([said]) => String(said).includes("the same key"));
+      expect(keys).toEqual([]);
+    } finally {
+      engine.dispose();
+      errors.mockRestore();
+    }
+  });
+
+  it("Usage says in one grey line which subscriptions report no limits", async () => {
+    const silent =
+      (names: string[], windows = false) =>
+      async (command: BridgeCommand) =>
+        command.type === "readUsageLimits"
+          ? parseLimits({
+              updatedAt: 1000,
+              providers: [
+                ...(windows
+                  ? [
+                      {
+                        provider: "codex",
+                        displayName: "Codex",
+                        windows: [{ label: "5-hour", usedPercent: 40, resetAt: null }],
+                      },
+                    ]
+                  : []),
+                ...names.map((displayName) => ({ provider: "claude", displayName, windows: [] })),
+              ],
+            })
+          : readUsage(command);
+    for (const [names, windows, line] of [
+      [["Claude Code"], false, `No limits reported for Claude Code, ${asOf(1000)}.`],
+      [["Claude Code", "Work"], true, "No limits reported for Claude Code and Work."],
+      [
+        ["Claude Code", "Work", "Spare"],
+        false,
+        `No limits reported for Claude Code, Work and Spare, ${asOf(1000)}.`,
+      ],
+    ] as const) {
+      const engine = await usageSettings(silent([...names], windows), undefined, undefined, true);
+      try {
+        await engine.button("usage-open");
+        const id = windows ? "usage-limits-silent" : "usage-limits-none";
+        expect(textOf(engine.byId(id))).toBe(line);
+        expect(engine.text()).not.toContain("no limits reported");
+        expect(engine.text()).not.toContain("No limits reported.");
+      } finally {
+        engine.dispose();
+      }
+    }
+  });
+});
+
+describe("Providers in iPhone Settings on the engine", () => {
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    computer: "Garden Mac",
+    canAdmin: true,
+    scopes: ["read", "operate", "admin"],
+  };
+  const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => ({
+    id,
+    provider: id.split(":")[0]!,
+    label: null,
+    type: "oauth",
+    status: "ok",
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+    ...more,
+  });
+  const bound = (botId: string, on: string) =>
+    ({ botId, account: on, provider: on.split(":")[0]! }) as BotBinding;
+  const bot = (id: string, name: string) => ({ id, name }) as Bot;
+  // Otto on Claude Code's own (Max), Pip on an added Claude Code "Work", and Codex's own signed out.
+  const accounts: AccountsState = {
+    ...initialState.accounts,
+    status: "ready",
+    accounts: [
+      account("claude:claude", { plan: "max", startsHere: true }),
+      account("claude:work", { label: "Work", nameMax: 40, ownSignIn: "ready" }),
+      account("codex:codex", { status: "missing" }),
+    ],
+    bindings: [bound("otto", "claude:claude"), bound("pip", "claude:work")],
+  };
+  const extra = { accounts, bots: [bot("otto", "Otto"), bot("pip", "Pip")] };
+  const open = (send = vi.fn(async (_command: BridgeCommand): Promise<unknown> => undefined)) => {
+    const opened = vi.fn();
+    const closed = vi.fn();
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      closed,
+      undefined,
+      true,
+      // The record a refused rename reads the name from.
+      { client: { store: { get: () => ({ ...initialState, ...extra }) } } } as Partial<Runtime>,
+      extra,
+      opened,
+    );
+    return { renderer, send, opened, closed };
+  };
+  const line = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === `provider-${id}`,
+    ).props.accessibilityLabel as string;
+
+  it("F-476 F-477: lists each agent's subscriptions with their state and the bots on each, and a bot opens", () => {
+    const gateway = settings(vi.fn(), connected, null, () => {}, undefined, false, {}, extra);
+    expect(gateway.renderer.root.findAll((node) => node.props.testID === "providers-open")).toEqual(
+      [],
+    );
+    const { renderer, send, opened, closed } = open();
+    press(renderer, "providers-open");
+    expect(send).toHaveBeenCalledWith({ type: "refreshAccounts", named: true });
+    expect(byRole(renderer, "header", "Claude Code")).toHaveLength(1);
+    expect(byRole(renderer, "header", "Codex")).toHaveLength(1);
+    expect(line(renderer, "claude:claude")).toBe(
+      "Claude Code\u00a0·\u00a0Max, 1 bot · New bots start here",
+    );
+    expect(line(renderer, "claude:work")).toBe("Claude Code\u00a0·\u00a0Work, 1 bot");
+    expect(line(renderer, "codex:codex")).toBe("Codex\u00a0·\u00a0Default, Signed out.");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
+      "To sign in, open Providers in Clawtrate on your computer.",
+    );
+    // An agent's own takes no name; an added one does.
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "provider-rename-claude:claude"),
+    ).toEqual([]);
+    expect(byRole(renderer, "button", "Otto")).toHaveLength(1);
+    press(renderer, "provider-bot-pip");
+    expect(closed).toHaveBeenCalled();
+    expect(opened).toHaveBeenCalledExactlyOnceWith("pip");
+  });
+
+  it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
+    let refuse = true;
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
+      if (command.type === "setAccountLabel" && refuse) throw new Error("That name is taken.");
+      return undefined;
+    });
+    const { renderer } = open(send);
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const field = () => renderer.root.findByProps({ testID: "provider-rename-field" });
+    expect(field().props.value).toBe("Work");
+    act(() => field().props.onChangeText("  "));
+    expect(textOf(renderer.root.findByProps({ testID: "provider-rename-error" }))).toBe(
+      "Give it a name.",
+    );
+    expect(renderer.root.findByProps({ testID: "provider-rename-done" }).props.disabled).toBe(true);
+    act(() => field().props.onChangeText("Studio"));
+    // A ScrollView above the sheet that doesn't keep taps takes the first one to put the keyboard
+    // away, so Done would need two.
+    for (let at = field().parent; at; at = at.parent)
+      if ((at.type as string) === "ScrollView")
+        expect(at.props.keyboardShouldPersistTaps, at.props.testID).toBe("handled");
+    const done = () =>
+      act(async () =>
+        renderer.root.findByProps({ testID: "provider-rename-done" }).props.onPress({}),
+      );
+    await done();
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "setAccountLabel",
+        profileId: "claude:work",
+        label: "Studio",
+        was: "Work",
+      }),
+    );
+    expect(textOf(renderer.root.findByProps({ testID: "provider-rename-error" }))).toBe(
+      "That name is taken.",
+    );
+    refuse = false;
+    await done();
+    expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
+      [],
+    );
+  });
+
+  it("F-678: on the folded Duo, renaming a subscription puts Cancel and Done on the top row's edges and the title, whole, on its own row under them", () => {
+    const shape: WindowShape = {
+      width: 466,
+      height: 678,
+      hasHinge: true,
+      sizeClass: "compact",
+      verticalBarEdge: "right",
+      nativeBar: true,
+      safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+      regions: [],
+    };
+    const runtime = {
+      client: { store: { get: () => ({ ...initialState, ...extra }) } },
+    } as Partial<Runtime>;
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      shape,
+      () => {},
+      undefined,
+      true,
+      runtime,
+      extra,
+    );
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const host = (id: string) =>
+      renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+    const above = (node: ReactTestInstance, test: (at: ReactTestInstance) => boolean) => {
+      let at = node.parent;
+      while (at && !test(at)) at = at.parent;
+      return at!;
+    };
+    const sheet = above(host("provider-rename-field"), (at) => String(at.type) === "SafeAreaView");
+    const [title] = sheet.findAll(
+      (node) => String(node.type) === "Text" && node.props.accessibilityRole === "header",
+    );
+    const row = above(host("provider-rename-done"), (at) =>
+      [at.props.style].flat().some((each) => each?.flexDirection === "row"),
+    );
+    expect(row.findAll((node) => node === host("provider-rename-cancel"))).toHaveLength(1);
+    expect(row.findAll((node) => node === title)).toEqual([]);
+    expect(textOf(title!)).toBe(textOf(host("provider-rename-title")));
+    expect(title!.props.numberOfLines).toBeUndefined();
+  });
+
+  it("F-476: while a rename waits, Done says Saving… and takes no tap, nothing else changes, and an answer with no reason says the name isn't confirmed", async () => {
+    let fail!: (error: Error) => void;
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "setAccountLabel"
+        ? new Promise((_, reject) => {
+            fail = reject;
+          })
+        : undefined,
+    );
+    const { renderer } = open(send);
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const host = (id: string) =>
+      renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+    act(() => host("provider-rename-field").props.onChangeText("Studio"));
+    expect(textOf(host("provider-rename-done"))).toBe("Done");
+    await act(async () => host("provider-rename-done").props.onPress({}));
+    expect(textOf(host("provider-rename-done"))).toBe("Saving…");
+    expect(host("provider-rename-done").props.accessibilityState).toEqual({
+      disabled: true,
+      busy: true,
+    });
+    expect(host("provider-rename-cancel").props.disabled).toBe(true);
+    expect(host("provider-rename-field").props.editable).toBe(false);
+    await act(async () => host("provider-rename-done").props.onPress({}));
+    expect(send.mock.calls.filter(([command]) => command.type === "setAccountLabel")).toHaveLength(
+      1,
+    );
+    await act(async () => fail(new Error("")));
+    expect(textOf(host("provider-rename-error"))).toBe(UNCONFIRMED);
+    expect(textOf(host("provider-rename-done"))).toBe("Done");
+    expect(host("provider-rename-done").props.accessibilityState).toEqual({
+      disabled: false,
+      busy: false,
+    });
+    expect(host("provider-rename-field").props.value).toBe("Studio");
+  });
+});
+
+describe("F-206: Notifications in iPhone Settings", () => {
+  const connected = { ...initialState.connection, status: "connected" as const };
+  /** Settings on an engine, with what iOS last said about notifications. */
+  function open(said: Permission | null) {
+    const permission = createStore<Permission | null>(said);
+    const ask = vi.fn();
+    const push = { permission, ask } as unknown as Push;
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, { push });
+    return { renderer, permission, ask };
+  }
+  const texts = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => (node.type as string) === "Text" && !hidden(node))
+      .map((node) => textOf(node));
+
+  it("not asked yet: a row that shows the system's dialog when pressed", () => {
+    const { renderer, ask } = open("undetermined");
+    expect(byRole(renderer, "button", "Notifications, Not asked yet")).toHaveLength(1);
+    press(renderer, "notifications");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(texts(renderer)).not.toContain("Notifications are off");
+    act(() => renderer.unmount());
+  });
+
+  it("allowed: says they are on, with nothing to press, after Appearance", () => {
+    const { renderer } = open("granted");
+    const row = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "notifications",
+    );
+    expect(row.props.accessibilityLabel).toBe("Notifications, On");
+    expect(row.props.onPress).toBeUndefined();
+    expect(byRole(renderer, "button", "Open Settings")).toEqual([]);
+    const shown = texts(renderer);
+    expect(shown.indexOf("Notifications")).toBeGreaterThan(shown.indexOf("Appearance"));
+    act(() => renderer.unmount());
+  });
+
+  it("off in iOS: says so first, then Open Settings opens Clawtrate's notification page", () => {
+    const { renderer } = open("denied");
+    const shown = texts(renderer);
+    expect(shown.indexOf("Notifications are off")).toBeGreaterThan(-1);
+    expect(shown.indexOf("Open Settings")).toBeGreaterThan(shown.indexOf("Notifications are off"));
+    native.openURL.mockClear();
+    press(renderer, "notifications-open-settings");
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith("app-settings:notifications");
+    expect(byRole(renderer, "button", "Notifications, Not asked yet")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("follows what iOS says when the app comes back, and shows nothing before iOS has said or without notifications", () => {
+    // A build that names no sender, and a gateway, have none.
+    for (const engine of [true, false]) {
+      const none = settings(vi.fn(), connected, null, () => {}, undefined, engine).renderer;
+      expect(none.root.findAll((node) => node.props.testID === "notifications")).toEqual([]);
+      act(() => none.unmount());
+    }
+    const { renderer, permission } = open(null);
+    expect(texts(renderer).filter((text) => text.startsWith("Notifications"))).toEqual([]);
+    act(() => permission.set("denied"));
+    expect(texts(renderer)).toContain("Notifications are off");
+    act(() => permission.set("granted"));
+    expect(texts(renderer)).not.toContain("Notifications are off");
+    expect(texts(renderer)).toContain("On");
+    act(() => renderer.unmount());
   });
 });

@@ -85,6 +85,36 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`deck-left-dark-${size.name}.png`);
     });
 
+    test("F-652: the strip of slides open, a slide chosen in it, matches its baseline", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "repairs-report.pptx", "pptx");
+      const control = reader(page).getByRole("button", { name: "Slides" });
+      await expect(control).toHaveAttribute("aria-expanded", "false");
+      await control.click();
+      await expect(control).toHaveAttribute("aria-expanded", "true");
+      const strip = reader(page).getByRole("navigation", { name: "Slides" });
+      await strip.getByRole("button", { name: /^Slide 2 of \d+$/ }).click();
+      await expect(reader(page).getByTestId("pdf-page-input")).toHaveValue("2");
+      await expect(strip.getByRole("button", { name: /^Slide 2 of \d+$/ })).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+      // The slide field is named as the jump it is.
+      await expect(reader(page).getByRole("textbox", { name: "Go to slide" })).toBeVisible();
+      await expect
+        .poll(() =>
+          reader(page)
+            .locator("img")
+            .evaluateAll((images: HTMLImageElement[]) => images.every((img) => img.complete)),
+        )
+        .toBe(true);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`deck-strip-dark-${size.name}.png`);
+    });
+
     test("F-652: a deck past its slides shows the first ones and says so", async ({ page }) => {
       await open(page);
       await show(page, "gauge-readings.pptx", "pptx");
@@ -173,6 +203,53 @@ for (const size of [WIDE, PHONE]) {
 
 test.describe("presentation behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("F-652: the strip of slides by keyboard: opens on the slide you are on, the arrows and Enter go to a slide, End reaches a cut deck's last shown slide, Escape gives focus back; nothing is fetched and no second deck is drawn", async ({
+    page,
+  }) => {
+    const outside: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (!["127.0.0.1", "localhost"].includes(url.hostname) && !url.protocol.startsWith("data"))
+        outside.push(request.url());
+    });
+    await open(page);
+    await show(page, "crew-talk.pptx", "pptx");
+    const control = reader(page).getByRole("button", { name: "Slides" });
+    await control.focus();
+    await page.keyboard.press("Enter");
+    const strip = reader(page).getByRole("navigation", { name: "Slides" });
+    const thumb = (n: number, of: number) =>
+      strip.getByRole("button", { name: `Slide ${n} of ${of}`, exact: true });
+    await expect(thumb(1, 3)).toBeFocused();
+    await expect(thumb(1, 3)).toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("ArrowDown");
+    await expect(reader(page).getByTestId("pdf-page-input")).toHaveValue("2");
+    await expect(thumb(2, 3)).toBeFocused();
+    await expect(thumb(2, 3)).toHaveAttribute("aria-current", "true");
+    await thumb(3, 3).focus();
+    await page.keyboard.press("Enter");
+    await expect(reader(page).getByTestId("pdf-page-input")).toHaveValue("3");
+    await page.keyboard.press("Escape");
+    await expect(strip).toHaveCount(0);
+    await expect(control).toBeFocused();
+    await expect(control).toHaveAttribute("aria-expanded", "false");
+    // A cut deck: End reaches the last slide shown, named with the deck's count.
+    await opener(page, "gauge-readings.pptx").scrollIntoViewIfNeeded();
+    await opener(page, "gauge-readings.pptx").click();
+    await expect(reader(page)).toHaveAttribute("data-body", "pptx");
+    await reader(page).getByRole("button", { name: "Slides" }).click();
+    await expect(thumb(1, 210)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(thumb(200, 210)).toBeFocused();
+    await expect(reader(page).getByTestId("pdf-page-input")).toHaveValue("200");
+    await expect(strip.getByRole("button", { name: "Slide 201 of 210" })).toHaveCount(0);
+    // Only a window of thumbnails is drawn: never a second deck.
+    const drawnCards = await strip.locator(".pptx-card").count();
+    expect(drawnCards).toBeGreaterThan(0);
+    expect(drawnCards).toBeLessThanOrEqual(12);
+    expect(outside).toEqual([]);
+  });
 
   test("F-652: the slide you are on is the PDF viewer's indicator, in the head; Page Down and a typed number move; Find, the picture and reopening at the slide work", async ({
     page,

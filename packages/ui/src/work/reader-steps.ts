@@ -26,7 +26,7 @@ export const opens = (file: ChatFile) =>
   file.artifactId !== null && !isTooLargeToSave(file.sizeBytes);
 
 /** The same file, read again: the same message, the same gateway id, the same name. */
-const sameFile = (a: ChatFile, b: ChatFile) =>
+export const sameFile = (a: ChatFile, b: ChatFile) =>
   a === b || (a.artifactId === b.artifactId && a.messageId === b.messageId && a.name === b.name);
 
 /** Where the open file stands in its list, and the files before and after it. */

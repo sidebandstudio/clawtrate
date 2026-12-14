@@ -14,6 +14,7 @@
 // names no gateway, so it is ignored and left where it is.
 
 import {
+  applySidebarChange,
   movedIn,
   type ConnectionState,
   type SidebarChange,
@@ -122,6 +123,8 @@ function applyLocal(prefs: RosterPrefs, change: SidebarChange): RosterPrefs {
           ? [...new Set([...prefs.hidden, change.botId])]
           : prefs.hidden.filter((x) => x !== change.botId),
       };
+    case "edit-order":
+      return fromSidebar(applySidebarChange(toSidebar(prefs), change), prefs.sort);
     case "move":
       // As the gateway applies it (`applySidebarChange`): pinned bots among themselves.
       if (!change.pinned) return { ...prefs, manual: movedIn(prefs.manual, change) };

@@ -7,10 +7,12 @@ import { StepFileLinks } from "../work/links.tsx";
 import {
   actionsLineOf,
   actionWords,
+  botIdFromSessionKey,
   foldLineOf,
   isOpenOutcome,
   lineOf,
   readableOf,
+  screenControlRefusal,
   tookOf,
   type ActionCall,
   type ActionLine,
@@ -29,6 +31,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -40,14 +43,15 @@ import {
   RawView,
   useRawDisclosure,
 } from "../cards/parts.tsx";
-import type { RawContent } from "../cards/raw.ts";
-import { RAW_WORDS } from "../cards/raw-format.ts";
+import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { useStepHandover } from "../cards/context.tsx";
+import { useEngineMachine } from "../bridge.tsx";
+import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { KindIcon } from "./icons.tsx";
-import { rawContentOf } from "./raw-content.ts";
+import { rawContentOf, thoughtRaw } from "./raw-content.ts";
 import { readView, useView, viewKeys, writeView } from "./view-state.ts";
 import "./actions.css";
 
@@ -70,20 +74,29 @@ export type ActionEnv = {
   effort: string | null;
   /** The effort each run asked for, as recorded when it was first seen under way (F-044). */
   runEfforts?: ReadonlyMap<string, string | null>;
-  /** The feed has been drawn once: a card or row drawn now arrived live, and rises in (7.4). */
-  arriving: () => boolean;
+  /**
+   * How a call's card or row came to be drawn: with the feed's first drawing; `new`, arrived live
+   * since, and rises in (7.4); or `again`, drawn before in this feed and only moved (a run the
+   * engine drew, now drawn from history), which doesn't arrive again.
+   */
+  arriving: (callId: string) => "first" | "new" | "again";
+  /** A call's card or row is drawn: drawn again, it is `again`. */
+  drew: (callId: string) => void;
+  /** On the engine, the machine the calls ran on. */
+  on?: string | undefined;
 };
 
-/** A card or row that arrived after the feed was first drawn: it rises 4 px over 200 ms. */
-function useArrived(env: ActionEnv): true | undefined {
-  const [fresh] = useState(() => env.arriving());
-  return fresh || undefined;
+/** How a card or row came to be drawn (`ActionEnv.arriving`), taken once, as it is first drawn. */
+function useArrival(env: ActionEnv, callId: string): "first" | "new" | "again" {
+  const [arrival] = useState(() => env.arriving(callId));
+  useEffect(() => env.drew(callId), [env, callId]);
+  return arrival;
 }
 
-/** A fold's row, rising in when it arrived live. */
-function FoldItem({ children }: { children: ReactNode }) {
-  const fresh = useArrived(useActionEnv());
-  return <li data-fresh={fresh}>{children}</li>;
+/** A fold's row, rising in when it arrived live: 4 px over 200 ms. */
+function FoldItem({ callId, children }: { callId: string; children: ReactNode }) {
+  const fresh = useArrival(useActionEnv(), callId) === "new";
+  return <li data-fresh={fresh || undefined}>{children}</li>;
 }
 
 export const ActionEnvContext = createContext<ActionEnv | null>(null);
@@ -178,7 +191,7 @@ function LineSummary({
   title: string;
 }) {
   return (
-    <summary aria-label={spoken} title={title}>
+    <summary aria-label={spoken} title={title} onClick={keepWhenSelecting}>
       <span className="action-sentence">
         <span className="action-verb">{verb}</span>{" "}
         <span className="action-what">
@@ -200,8 +213,19 @@ function LineSummary({
 function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
   const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
+  // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
+  const refused = screenControlRefusal(call);
+  const botId = refused ? botIdFromSessionKey(env.sessionKey) : null;
   return (
     <>
+      {botId && (
+        <p className="action-help">
+          <GetHelpButton
+            subject={{ botId, desktop: refused === "node" ? "node" : true }}
+            quiet={false}
+          />
+        </p>
+      )}
       <Fields
         rows={view.rows.map((row) => ({
           label: row.label,
@@ -277,6 +301,8 @@ function ActionDetail({ call }: { call: ActionCall }) {
   const [view, setView] = useView<string>(env.taskKey, viewKeys.view(call.id), "readable");
   const id = actionDomId(call.id);
   const raw = rawContentOf(call, env);
+  // The machine that sent it on the engine, the gateway otherwise, as Raw's own words name it.
+  const region = rawPlace(useEngineMachine()).region;
   const loaded = useRef(false);
   useEffect(() => {
     if (view === "raw" && !loaded.current) {
@@ -354,7 +380,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
         hidden={view !== "raw"}
       >
         {view === "raw" && (
-          <div className="raw-panel" role="region" aria-label={RAW_WORDS.region}>
+          <div className="raw-panel" role="region" aria-label={region}>
             <RawView raw={raw.content} />
           </div>
         )}
@@ -401,6 +427,16 @@ const ROW_STATUS: Record<string, string> = {
   unknown: "skipped",
 };
 
+/**
+ * A drag that selects a line's text (an opened command, which Readable doesn't repeat) copies it;
+ * the click that ends it doesn't close the card or row.
+ */
+function keepWhenSelecting(event: MouseEvent<HTMLElement>) {
+  const selected = window.getSelection();
+  if (selected && !selected.isCollapsed && event.currentTarget.contains(selected.anchorNode))
+    event.preventDefault();
+}
+
 /** A row inside an opened fold: the action in the singular (7.4). */
 function FoldRow({ member, revision }: { member: FeedMember; revision: number }) {
   const env = useActionEnv();
@@ -415,10 +451,11 @@ function FoldRow({ member, revision }: { member: FeedMember; revision: number })
       data-call={call.id}
       id={actionDomId(call.id)}
       data-status={ROW_STATUS[line.outcome] ?? "done"}
+      data-command={line.command !== undefined ? "" : undefined}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary aria-label={line.spoken} title={line.title}>
+      <summary aria-label={line.spoken} title={line.title} onClick={keepWhenSelecting}>
         <span className="step-node">
           {working ? <Glyph state="working" /> : <KindIcon icon={line.icon} />}
         </span>
@@ -554,13 +591,17 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
     // Once, as it is drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const fresh = useArrived(env);
+  const arrival = useArrival(env, first);
+  // A card that only moved, open, shows its body as it was; opened again, the body fades in.
+  const [kept, setKept] = useState(arrival === "again" && open);
   const common = {
     ref: element,
     className: "card action",
-    "data-fresh": fresh,
+    "data-fresh": arrival === "new" || undefined,
+    "data-kept": kept || undefined,
     open,
     onToggle: (event: { currentTarget: HTMLDetailsElement }) => {
+      if (event.currentTarget.open !== open) setKept(false);
       if (event.currentTarget.open !== open) setOpen(event.currentTarget.open);
       note(event.currentTarget, event.currentTarget.contains(document.activeElement));
     },
@@ -633,7 +674,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
       <div className="action-body">
         <ol className="fold-rows" aria-label={label}>
           {members.map((member) => (
-            <FoldItem key={member.call.id}>
+            <FoldItem key={member.call.id} callId={member.call.id}>
               <FoldRow member={member} revision={revision} />
             </FoldItem>
           ))}
@@ -644,35 +685,6 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
 }
 
 // Reasoning ----------------------------------------------------------------------------
-
-/** What the gateway sent for reasoning: each segment's event as received. */
-function thoughtRaw(thought: Thought, env: ActionEnv): { content: RawContent; load: () => void } {
-  const states = thought.segments.map((segment) => env.rawState(segment.id));
-  const pending = states.find((s) => s.state === "pending");
-  const load = () => states.forEach((s) => s.load());
-  if (pending && pending.state === "pending") return { content: pending.content, load };
-  const events: Array<[string, unknown]> = [];
-  states.forEach((s, i) => {
-    if (s.state !== "available" || !s.raw) return;
-    const label =
-      s.raw.source === "live"
-        ? `Reasoning event as received${states.length > 1 ? ` (${i + 1})` : ""}`
-        : `Reasoning as the gateway's history returned it${states.length > 1 ? ` (${i + 1})` : ""}`;
-    events.push([label, s.raw.call]);
-  });
-  return {
-    load,
-    content: {
-      state: "loaded",
-      events,
-      ids: [
-        { label: "Reasoning", value: thought.id },
-        { label: "Session", value: env.sessionKey },
-      ],
-      ...(events.length ? {} : { notes: ["The gateway did not keep this event."] }),
-    },
-  };
-}
 
 /**
  * "Thought for 4s": inside the card it led to, over the reply, or at the end
@@ -779,7 +791,7 @@ export function RunLineView({
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
   // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
   const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
-  const record = `${model ?? actionWords.RUN_LINE.modelNotReported} · ${actionWords.RUN_LINE.effort(effort)}`;
+  const record = actionWords.RUN_LINE.record(model, effort);
   const named = notes ? `${line.text} · ${notes.words}` : line.text;
   return (
     <details
@@ -789,7 +801,7 @@ export function RunLineView({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="event-line" title={record} aria-label={named}>
+      <summary className="event-line" title={record || undefined} aria-label={named}>
         <span className="run-label">{line.label}</span>
         <span aria-hidden="true">·</span>
         <span className="run-count">
@@ -824,8 +836,12 @@ export function RunLineView({
       {children && <div className="run-actions">{children}</div>}
       {notes?.body}
       <p className="run-record">
-        <span>{record}</span>
-        <span aria-hidden="true">·</span>
+        {record && (
+          <>
+            <span>{record}</span>
+            <span aria-hidden="true">·</span>
+          </>
+        )}
         <span className="mono">{runId}</span>
         <CopyButton what="run id" text={runId} />
       </p>

@@ -41,6 +41,7 @@ import {
   STAND_INS_ENV,
 } from "../src/env.ts";
 import { loadDevPlugin } from "../src/dev-plugins.ts";
+import { examplesToSeed } from "../src/examples.ts";
 import { SEED_BOTS } from "../src/seed-data.ts";
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -175,10 +176,9 @@ describe("development gateway config", () => {
 
   it("names no `~` path and no secret provider, which OpenClaw would resolve in the person's home", () => {
     // OpenClaw expands `~` against OPENCLAW_HOME, the person's home (docs/development/dev-gateway.md).
-    const plugins = [
-      ...["clawtrate-dev-signin", "clawtrate-computer", "clawtrate-tool-rules"],
-      ...["clawtrate-bots", "clawtrate-voice", "clawtrate-memory"],
-    ].map((name) => loadDevPlugin(name, CHECKOUT_DIR, PLUGIN_RULE));
+    const plugins = ["clawtrate-dev-signin", "clawtrate-bots"].map((name) =>
+      loadDevPlugin(name, CHECKOUT_DIR, PLUGIN_RULE),
+    );
     const every = { accounts: true, images: true, messageTool: true, httpApi: true };
     const configs = [
       config,
@@ -282,7 +282,7 @@ describe("development gateway config", () => {
   });
 
   it("runs only the stand-in coding agent as a local MCP server", () => {
-    const server = config.mcp.servers.coder;
+    const server = config.mcp.servers.coder!;
     expect(server.transport).toBe("stdio");
     expect(server.args).toEqual([CODING_AGENT_SCRIPT]);
     expect(sandboxProblems(config, undefined, server.cwd)).toEqual([]);
@@ -296,6 +296,34 @@ describe("development gateway config", () => {
     );
     refused("mcp.servers.coder.env", { TOKEN: "x" }, /^mcp\.servers\.coder\.env is not allowed$/);
     refused("mcp.servers.coder.command", "/bin/sh", /^mcp\.servers\.coder\.command must be/);
+  });
+
+  it("runs no coding agent, and seeds no example that calls it, on an instance started without it (#1479)", () => {
+    const options = { noCodingAgent: true };
+    const without = devConfig("t", undefined, undefined, [], options);
+    expect(without.mcp.servers).toEqual({});
+    expect(sandboxProblems(without, undefined, undefined, [], options)).toEqual([]);
+    expect(sandboxProblems(config, undefined, undefined, [], options)).toEqual([
+      "mcp.servers.coder is not allowed",
+    ]);
+    expect(sandboxProblems(without)).toEqual(["mcp.servers.coder is required"]);
+    const slugs = (o: { noCodingAgent?: boolean }) => examplesToSeed(o).map((e) => e.slug);
+    expect(slugs({})).toContain("coding-handoff");
+    expect(slugs(options)).toEqual(slugs({}).filter((slug) => slug !== "coding-handoff"));
+    const runDir = mkdtempSync(join(tmpdir(), "no-coding-agent-"));
+    try {
+      writeFileSync(join(runDir, "start-options.json"), '{"noCodingAgent":true}');
+      expect(recordedStartOptions({ runDir })).toEqual(options);
+      writeFileSync(join(runDir, "start-options.json"), '{"noCodingAgent":"yes"}');
+      expect(() => recordedStartOptions({ runDir })).toThrow(/not a record of start options/);
+    } finally {
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  });
+
+  it("runs no T3 Code server of its own beside the coding agent", () => {
+    expect(Object.keys(config.mcp.servers)).toEqual(["coder"]);
+    expect(config.tools.allow).not.toContain("t3code__*");
   });
 
   it("accepts what the seed writes and nothing more", () => {

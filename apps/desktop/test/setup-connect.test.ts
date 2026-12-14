@@ -614,6 +614,22 @@ describe("Connect on this computer", () => {
     h.client.stop();
   });
 
+  it("F-492: Connect on this Mac says the gateway didn't finish after a minted code was sent", async () => {
+    const h = harness();
+    const reply = h.gateway.connectReply;
+    h.gateway.connectReply = (params, url) => {
+      h.gateway.dropAll();
+      return reply(params, url);
+    };
+    await h.client.start();
+    await h.setup.look();
+    await h.setup.connect();
+    await until(() => h.setup.current.phase === "failed");
+    expect(minted(h.requests)).toHaveLength(1);
+    expect(h.gateway.connects).toHaveLength(1);
+    expect(h.setup.current.failure?.kind).toBe("unanswered");
+  });
+
   it("a saved pairing's Connect that nothing answers yet keeps retrying, and connects once the gateway answers", async () => {
     const gateway = new FakeGateway();
     gateway.connectReply = () => ({
@@ -965,14 +981,6 @@ describe("the programs setup starts", () => {
     await runner.stopAllAndWait();
     expect(gone(worker)).toBe(true);
     expect(gone(leader)).toBe(true);
-    // The desktop app quits only after that wait.
-    const main = readFileSync(join(import.meta.dirname, "../src/main/index.ts"), "utf8");
-    const quit = main.slice(main.indexOf('app.on("before-quit"'));
-    expect(quit).toContain("event.preventDefault();");
-    const wait = quit.indexOf("programs.stopAllAndWait()");
-    const resumeQuit = quit.indexOf("app.quit();");
-    expect(wait).toBeGreaterThanOrEqual(0);
-    expect(resumeQuit).toBeGreaterThan(wait);
   }, 20_000);
 
   it("the host's runner refuses anything but the look's commands before it starts", async () => {

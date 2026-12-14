@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  atMenuRows,
   attachedCommand,
   detached,
+  MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
+  MAX_SHOWN,
   mentionRows,
   slashRows,
+  threadMentionRows,
 } from "../src/composer-menus.ts";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
-import { KEY, openTask, URL_B } from "./client-harness.ts";
+import { identifiedGateway, KEY, openTask, URL_B } from "./client-harness.ts";
 import { deferred, until } from "./fake-gateway.ts";
 
 // Shapes as OpenClaw 2026.10.6 answers them (`skills.status`, `chat.metadata`, `cron.list`).
@@ -103,6 +107,15 @@ const moon = {
 };
 
 describe("the composer's menus", () => {
+  it("keeps safe secondary aliases available for typed commands", () => {
+    const commands = [{ name: "status", textAliases: ["/status", "/s", "/held-credential"] }];
+    expect(
+      slashRows(null, { commands }, null, false, (text) => text.replace("held-credential", "…")),
+    ).toEqual([
+      { kind: "command", name: "status", description: null, insert: "/status", aliases: ["/s"] },
+    ]);
+  });
+
   it("F-071: / lists the skills a person may run as Skill, with their own command, then the gateway's other commands as Command, and no app's action", () => {
     expect(slashRows(skills, metadata)).toEqual([
       { kind: "skill", name: "weather", description: "Get the weather.", insert: "/weather" },
@@ -252,9 +265,206 @@ describe("the composer's menus", () => {
       },
     ]);
   });
+
+  it("F-071: / filters before cutting to MAX_MENU_ROWS, so an exact query finds a skill beyond the first 200 while broad queries stay bounded", () => {
+    const manySkills = {
+      skills: [
+        ...Array.from({ length: 130 }, (_, n) => ({
+          name: `alpha-skill-${String(n).padStart(3, "0")}`,
+          description: "x".repeat(200),
+          userInvocable: true,
+          eligible: true,
+        })),
+        {
+          name: "zebra-deploy",
+          description: "Deploy the release.",
+          userInvocable: true,
+          eligible: true,
+        },
+      ],
+    };
+    const manyCommands = {
+      commands: Array.from({ length: 119 }, (_, n) => ({
+        name: `cmd_${n}`,
+        textAliases: [`/alpha-cmd-${String(n).padStart(3, "0")}`],
+        description: "y".repeat(200),
+      })),
+    };
+    // 130 skills + 1 target skill + 119 commands = 250 combined entries; push zebra-deploy past 200.
+    const lateSkills = {
+      skills: [
+        ...Array.from({ length: 249 }, (_, n) => ({
+          name: `alpha-skill-${String(n).padStart(3, "0")}`,
+          description: "x".repeat(200),
+          userInvocable: true,
+          eligible: true,
+        })),
+        {
+          name: "zebra-deploy",
+          description: "Deploy the release.",
+          userInvocable: true,
+          eligible: true,
+        },
+      ],
+    };
+    // With no query or a broad one, the answer stays within MAX_MENU_ROWS and one bridge frame.
+    const unfiltered = slashRows(lateSkills, manyCommands);
+    expect(unfiltered).toHaveLength(MAX_MENU_ROWS);
+    expect(unfiltered.some((row) => row.name === "zebra-deploy")).toBe(false);
+    expect(JSON.stringify(unfiltered).length).toBeLessThanOrEqual(262_144);
+    const broad = slashRows(lateSkills, manyCommands, null, false, undefined, "alpha");
+    expect(broad).toHaveLength(MAX_MENU_ROWS);
+    expect(JSON.stringify(broad).length).toBeLessThanOrEqual(262_144);
+    // An exact query finds the skill past the first 200, case-insensitively.
+    expect(slashRows(lateSkills, manyCommands, null, false, undefined, "zebra-deploy")).toEqual([
+      {
+        kind: "skill",
+        name: "zebra-deploy",
+        description: "Deploy the release.",
+        insert: "/skill zebra-deploy",
+      },
+    ]);
+    expect(
+      slashRows(lateSkills, manyCommands, null, false, undefined, "ZEBRA-DEPLOY"),
+    ).toHaveLength(1);
+    // A command past 200 combined entries is also found by an exact query.
+    expect(slashRows(manySkills, manyCommands, null, false, undefined, "alpha-cmd-118")).toEqual([
+      {
+        kind: "command",
+        name: "alpha-cmd-118",
+        description: `${"y".repeat(159)}…`,
+        insert: "/alpha-cmd-118",
+      },
+    ]);
+  });
+
+  it("F-070: @ filters before cutting to MAX_MENU_ROWS, so a routine past the first 200 is found", () => {
+    const cron = {
+      jobs: [
+        ...Array.from({ length: 249 }, (_, n) => ({
+          displayName: `Routine ${String(n).padStart(3, "0")}`,
+          payload: { kind: "agentTurn" },
+          enabled: true,
+        })),
+        { displayName: "Zebra audit", payload: { kind: "agentTurn" }, enabled: true },
+      ],
+    };
+    expect(mentionRows([{ id: "otto", name: "Otto" }], cron)).toHaveLength(MAX_MENU_ROWS);
+    expect(mentionRows([{ id: "otto", name: "Otto" }], cron, undefined, "zebra audit")).toEqual([
+      { kind: "routine", name: "Zebra audit", description: null, insert: "@Zebra audit" },
+    ]);
+  });
+});
+
+describe('the "@" menu with tasks', () => {
+  const GW = "a".repeat(64);
+  const bots = (count: number) => [
+    { id: "ada", name: "Ada" },
+    ...Array.from({ length: count - 1 }, (_, n) => ({ id: `bot-${n}`, name: `Bot ${n}` })),
+  ];
+  const tasksOf = (botId: string, count: number, from = 0) =>
+    Array.from({ length: count }, (_, n) => ({
+      key: `agent:${botId}:${n}`,
+      botId,
+      title: `${botId} task ${n}`,
+      updatedAt: from + n,
+    }));
+  const menu = (botCount: number, tasks: ReturnType<typeof tasksOf>) =>
+    atMenuRows(mentionRows(bots(botCount), null), "ada", tasks, GW, "agent:ada:main", () => null);
+  const names = (rows: { name: string }[]) => rows.map((row) => row.name);
+  const allBots = (rows: { kind: string }[]) => rows.every((row) => row.kind === "bot");
+
+  it("F-070: a bare @ that fits in the rows shown lists the bots, then every task newest first", () => {
+    const tasks = [...tasksOf("ada", 13), ...tasksOf("bot-0", 1, 6.5)];
+    expect(menu(5, tasks)).toEqual([
+      ...mentionRows(bots(5), null),
+      ...threadMentionRows(tasks, GW, "agent:ada:main", () => null),
+    ]);
+  });
+
+  it("F-070: a bare @ with 60 bots shows the bot's 3 tasks at rows 48 to 50, the other bots' tasks last", () => {
+    const rows = menu(60, [...tasksOf("ada", 3), ...tasksOf("bot-0", 2, 10)]);
+    expect(allBots(rows.slice(0, 47))).toBe(true);
+    expect(names(rows.slice(47, MAX_SHOWN))).toEqual(["ada task 2", "ada task 1", "ada task 0"]);
+    expect(allBots(rows.slice(MAX_SHOWN, 63))).toBe(true);
+    expect(names(rows.slice(63))).toEqual(["bot-0 task 1", "bot-0 task 0"]);
+  });
+
+  it("F-070: a bare @ with 60 bots and 25 of the bot's tasks shows 40 bots, then its 10 newest", () => {
+    const rows = menu(60, tasksOf("ada", 25)).slice(0, MAX_SHOWN);
+    expect(allBots(rows.slice(0, 40))).toBe(true);
+    expect(names(rows.slice(40))).toEqual(
+      Array.from({ length: 10 }, (_, n) => `ada task ${24 - n}`),
+    );
+  });
 });
 
 describe("the / menu's read", () => {
+  it("F-071: readComposerMenu and the bridge forward the query so a skill past the first 200 is returned", async () => {
+    const { client, gateway } = await openTask();
+    gateway.handlers["skills.status"] = () => ({
+      skills: [
+        ...Array.from({ length: 249 }, (_, n) => ({
+          name: `alpha-skill-${String(n).padStart(3, "0")}`,
+          userInvocable: true,
+          eligible: true,
+        })),
+        {
+          name: "zebra-deploy",
+          description: "Deploy the release.",
+          userInvocable: true,
+          eligible: true,
+        },
+      ],
+    });
+    gateway.handlers["chat.metadata"] = () => ({ commands: [] });
+    gateway.handlers["skills.library.list"] = () => library(selected([]));
+    const viewer = createBridgeSession(client);
+    await viewer.apply({ type: "openSession", key: KEY });
+    expect(
+      await viewer.apply(parseBridgeCommand({ type: "readComposerMenu", key: KEY, trigger: "/" })),
+    ).toHaveLength(MAX_MENU_ROWS);
+    expect(
+      await viewer.apply(
+        parseBridgeCommand({
+          type: "readComposerMenu",
+          key: KEY,
+          trigger: "/",
+          query: "zebra-deploy",
+        }),
+      ),
+    ).toEqual([
+      {
+        kind: "skill",
+        name: "zebra-deploy",
+        description: "Deploy the release.",
+        insert: "/skill zebra-deploy",
+      },
+    ]);
+    expect(
+      parseBridgeCommand({
+        type: "readComposerMenu",
+        key: KEY,
+        trigger: "/",
+        query: "x".repeat(MAX_MENU_QUERY_CHARS),
+      }),
+    ).toEqual({
+      type: "readComposerMenu",
+      key: KEY,
+      trigger: "/",
+      query: "x".repeat(MAX_MENU_QUERY_CHARS),
+    });
+    expect(() =>
+      parseBridgeCommand({
+        type: "readComposerMenu",
+        key: KEY,
+        trigger: "/",
+        query: "x".repeat(MAX_MENU_QUERY_CHARS + 1),
+      }),
+    ).toThrow("invalid query");
+    viewer.dispose();
+    client.stop();
+  });
   it("F-071: reads the task's library skills with operator.read, and a refusal of them leaves the bot's skills and the commands", async () => {
     const { client, gateway } = await openTask();
     gateway.handlers["skills.status"] = () => skills;
@@ -499,5 +709,53 @@ describe("the @ menu's read", () => {
       session.apply({ type: "readComposerMenu", key: KEY, trigger: "@" }),
     ).rejects.toThrow("This task is not open in this view.");
     client.stop();
+  });
+});
+
+describe("linking tasks", () => {
+  const GW = "a".repeat(64);
+  const sessions = [
+    { key: "agent:main:dashboard:plan", label: "Trip plan", updatedAt: 2 },
+    { key: "agent:main:dashboard:held", label: "Uses device-token here", updatedAt: 1 },
+  ];
+  async function listed() {
+    const gateway = identifiedGateway(GW);
+    gateway.handlers["sessions.list"] = () => ({ sessions, hasMore: false });
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions, hasMore: false },
+    });
+    const opened = await openTask({ gateway });
+    await until(() => (opened.client.state.tasksByBot.main ?? []).length >= 2);
+    return opened;
+  }
+
+  it("builds only the links of listed tasks whose titles carry no credential the client holds", async () => {
+    const { client } = await listed();
+    expect(
+      client.linkTasks([
+        "agent:main:dashboard:held",
+        "agent:main:dashboard:plan",
+        "agent:main:dashboard:not-listed",
+      ]),
+    ).toEqual([{ link: { gateway: GW, key: "agent:main:dashboard:plan" }, title: "Trip plan" }]);
+    // Through the bridge, for tasks other than the one open in this view.
+    const session = createBridgeSession(client);
+    expect(await session.apply({ type: "linkTasks", keys: ["agent:main:dashboard:held"] })).toEqual(
+      [],
+    );
+    expect(() => parseBridgeCommand({ type: "linkTasks", keys: [7] })).toThrow();
+    client.stop();
+  });
+
+  it("leaves a task whose title carries a credential out of the @ menu", () => {
+    const scrub = (text: string) => text.split("held-credential").join("[credential]");
+    const tasks = [
+      { key: "agent:pip:a", botId: "pip", title: "Trip", updatedAt: 2 },
+      { key: "agent:pip:b", botId: "pip", title: "Has held-credential", updatedAt: 1 },
+    ];
+    expect(
+      threadMentionRows(tasks, GW, "agent:pip:main", () => "Pip", scrub).map((row) => row.name),
+    ).toEqual(["Trip"]);
   });
 });

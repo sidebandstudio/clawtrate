@@ -1,9 +1,12 @@
 name: CI
 
 on:
+  # A push runs every job, so what a pull request leaves out (the light tests with a dark twin,
+  # the macOS screenshot set) still runs after each merge, on main and on the engine branch.
   push:
-    branches: [main]
+    branches: [main, clawtrate-engine-v2]
   pull_request:
+  merge_group:
   workflow_dispatch:
     inputs:
       keychain:
@@ -31,161 +34,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # A pull request that changes only documentation cannot change what the end-to-end, visual and
-  # packaging jobs test, so they are skipped for it. `check` always runs: its unit tests read
-  # docs/parity.md. Pushes to main run everything; runs by hand run what their inputs choose.
-  #
-  # The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
-  # job's steps use, or a Linux baseline that has a macOS twin (#392). A change that redraws a
-  # picture in the macOS set redraws its Linux twin too, and the Linux job fails until that is
-  # recorded, so the twin brings in the macos job. test/ci-macos-gate.test.ts checks
-  # the list against the job's steps. Every push to main runs the macos job.
-  #
-  # The scenario check runs on a pull request only when it changes one of SCENARIOS_PATHS: the
-  # development gateway, the files the check reaches outside it, the plugins it loads, the
-  # OpenClaw pins, the root manifest, lockfile and workspace file, and this file (#693). The
-  # app's own code under packages/ and apps/ is left out: the e2e job tests it on every change.
-  # test/ci-scenarios-gate.test.ts checks the list against the check's imports. Every push to
-  # main runs the check.
+  # Which jobs this run needs: .github/scripts/ci-plan.ts decides, from the event and, for a pull
+  # request or a merge group, the files it changes (`pnpm ci:plan` shows a branch's plan). Each
+  # job below runs when its output says so, and `check` holds each job's result to it.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      code: ${{ steps.diff.outputs.code }}
-      macos: ${{ steps.diff.outputs.macos }}
-      visual: ${{ steps.diff.outputs.visual }}
-      scenarios: ${{ steps.diff.outputs.scenarios }}
+      code: ${{ steps.plan.outputs.code }}
+      lint: ${{ steps.plan.outputs.lint }}
+      typecheck: ${{ steps.plan.outputs.typecheck }}
+      test: ${{ steps.plan.outputs.test }}
+      e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
+      macos: ${{ steps.plan.outputs.macos }}
+      visual: ${{ steps.plan.outputs.visual }}
+      engine: ${{ steps.plan.outputs.engine }}
+      windows: ${{ steps.plan.outputs.windows }}
+      keychain: ${{ steps.plan.outputs.keychain }}
     steps:
+      # Every branch's history, for the merge base, but no file contents: the step below only
+      # compares names, and the contents of every branch (their pictures above all) took most of
+      # this job's five minutes to fetch, and at times all of them.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - id: diff
+          filter: blob:none
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - id: plan
         env:
           BASE: ${{ github.base_ref }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
           KEYCHAIN_ONLY: ${{ inputs.keychain == true }}
           MACOS_INPUT: ${{ inputs.macos == true }}
           VISUAL_INPUT: ${{ inputs.visual != false }}
-          # Git pathspecs, read with :(glob). Workspace packages under packages/ are left out:
-          # they hold no macOS code, and the Linux and Windows jobs test them on every change.
-          MACOS_PATHS: |
-            .github/workflows/ci.yml
-            package.json
-            pnpm-lock.yaml
-            pnpm-workspace.yaml
-            vitest.config.ts
-            playwright.updates.config.ts
-            playwright.visual.config.ts
-            apps/desktop/package.json
-            apps/desktop/electron.vite.config.ts
-            apps/desktop/src/main/**
-            apps/desktop/src/preload/**
-            apps/desktop/src/setup/**
-            apps/desktop/src/host/runtime.ts
-            apps/desktop/src/web-host/setup-look.ts
-            apps/desktop/packaging/**
-            apps/desktop/resources/**
-            apps/desktop/test/update/**
-            apps/desktop/test/fixtures/local-gateway.ts
-            apps/desktop/test/fixtures/openclaw-outputs.ts
-            apps/desktop/test/settings-reader.test.ts
-            apps/desktop/test/local-prove.test.ts
-            apps/desktop/test/local-connect.test.ts
-            apps/desktop/test/setup-connect-boundaries.test.ts
-            apps/desktop/test/local-setup.test.ts
-            tools/dev-gateway/src/instance.ts
-            tools/dev-gateway/src/state-guard.ts
-            tools/dev-gateway/src/endpoint.ts
-            tools/brand/src/make-icons.ts
-            tools/brand/src/png.ts
-            assets/brand/logo.png
-            assets/brand/generated.json
-            e2e/ports.ts
-            e2e-updates/**
-            e2e-packaged/**
-            visual/fixture.ts
-            visual/shortcuts.visual.spec.ts
-            visual/search.visual.spec.ts
-            visual/messages.visual.spec.ts
-            visual/shell.visual.spec.ts
-            visual/baselines/darwin/**
-            packages/ui/package.json
-            packages/ui/src/styles/tokens.css
-          # The same form. packages/core/package.json pins the gateway client and protocol, as
-          # the development gateway's own package.json does. The root package.json, the lockfile
-          # and pnpm-workspace.yaml decide what the job installs, Playwright's Chromium among it.
-          SCENARIOS_PATHS: |
-            .github/workflows/ci.yml
-            .github/scripts/install-browser.sh
-            package.json
-            pnpm-lock.yaml
-            pnpm-workspace.yaml
-            tools/dev-gateway/**
-            e2e/scenario-check.ts
-            e2e/global-setup.ts
-            e2e/ports.ts
-            e2e/run-record.ts
-            plugins/clawtrate-bots/**
-            plugins/clawtrate-computer/**
-            plugins/clawtrate-dev-signin/**
-            plugins/clawtrate-tool-rules/**
-            packages/core/package.json
-        run: |
-          code=true
-          macos=true
-          visual=true
-          scenarios=true
-          # A run by hand for the Keychain check alone runs no other end-to-end or packaging job.
-          if [ "$KEYCHAIN_ONLY" = "true" ]; then code=false; fi
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            macos=$MACOS_INPUT
-            visual=$VISUAL_INPUT
-          fi
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            # Without rename detection a file moved into docs/ also lists the path it left.
-            files=$(git diff --name-only --no-renames "origin/$BASE...HEAD")
-            printf '%s\n' "$files"
-            if ! printf '%s\n' "$files" | grep -qvE '^(docs/|[^/]+\.md$|LICENSE$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)'; then
-              code=false
-            fi
-            set -f
-            pathspecs=$(printf '%s\n' "$MACOS_PATHS" | sed -e '/^$/d' -e 's/^/:(glob)/')
-            # shellcheck disable=SC2086
-            ours=$(git diff --name-only --no-renames "origin/$BASE...HEAD" -- $pathspecs)
-            set +f
-            twins=$(printf '%s\n' "$files" | sed -n 's#^visual/baselines/linux/##p' |
-              while IFS= read -r name; do
-                if [ -e "visual/baselines/darwin/$name" ]; then echo "visual/baselines/linux/$name"; fi
-              done)
-            if [ -n "$ours$twins" ]; then
-              echo "The macos job runs for:"
-              printf '%s\n' "$ours" "$twins" | sed '/^$/d'
-            else
-              echo "No file the macos job uses changed."
-              macos=false
-            fi
-            set -f
-            pathspecs=$(printf '%s\n' "$SCENARIOS_PATHS" | sed -e '/^$/d' -e 's/^/:(glob)/')
-            # shellcheck disable=SC2086
-            ours=$(git diff --name-only --no-renames "origin/$BASE...HEAD" -- $pathspecs)
-            set +f
-            if [ -n "$ours" ]; then
-              echo "The scenario check runs for:"
-              printf '%s\n' "$ours"
-            else
-              echo "No file the scenario check uses changed."
-              scenarios=false
-            fi
-          fi
-          # Jobs that test code run only when code does.
-          if [ "$code" = "false" ]; then macos=false; visual=false; scenarios=false; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "macos=$macos" >> "$GITHUB_OUTPUT"
-          echo "visual=$visual" >> "$GITHUB_OUTPUT"
-          echo "scenarios=$scenarios" >> "$GITHUB_OUTPUT"
+        run: node .github/scripts/ci-plan.ts
 
-  check:
+  lint:
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       # Lint, typecheck and unit tests do not start Electron.
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
@@ -197,26 +88,104 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # A unit test reads the gateway's own tool-naming function from the installed package. The
-      # tests read only the copy OPENCLAW_PACKAGE_DIR names; on this throwaway runner, that one.
-      - run: npm install --global openclaw@2026.10.6
-      - run: echo "OPENCLAW_PACKAGE_DIR=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
-      # The settings reader's test checks its pinned native-module hashes against this package.
-      - run: echo "CLAWTRATE_PINNED_OPENCLAW=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
-      # The development gateway's browser tests start the Chromium that Playwright installs.
-      - run: bash .github/scripts/install-browser.sh
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .cache/eslint
+            .cache/prettier
+          key: lint-cache-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.js', '.prettierrc.json', '.prettierignore') }}-${{ github.sha }}
+          restore-keys: |
+            lint-cache-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.js', '.prettierrc.json', '.prettierignore') }}-
       - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
 
-  # The suite runs one test at a time against one gateway, so it is split by file across six
-  # runners, each with a gateway of its own. The lists in e2e/shards/ split the files by how long
-  # each takes, so the runners finish together (#485).
-  e2e:
+  typecheck:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.typecheck == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v6
+        with:
+          path: .cache/tsbuildinfo
+          key: tsbuildinfo-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.base.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsbuildinfo-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.base.json', 'tsconfig.json') }}-
+      - run: pnpm typecheck
+
+  # Every unit test on every change: shard 1 runs the seven tests that need OpenClaw, Chromium or
+  # full-repo listing plus the older-clients check; shards 2..8 run the rest in seven shards with
+  # no OpenClaw or browser install.
+  test:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      ENV_UNIT_TESTS: "apps/desktop/test/computer-contract.test.ts,apps/desktop/test/settings-reader.test.ts,apps/desktop/test/t3-naming.test.ts,test/croner-gateway.test.ts,tools/dev-gateway/test/computer.test.ts,test/visual-pictures.test.ts,test/parity.test.ts"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # A few unit tests read the pinned OpenClaw package or launch Playwright Chromium. Only
+      # shard 1 installs those and runs those files (plus parity and older-clients).
+      - if: matrix.shard == 1
+        run: npm install --global openclaw@2026.10.6
+      - if: matrix.shard == 1
+        run: echo "OPENCLAW_PACKAGE_DIR=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
+      # The settings reader's test checks its pinned native-module hashes against this package.
+      - if: matrix.shard == 1
+        run: echo "CLAWTRATE_PINNED_OPENCLAW=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
+      # The development gateway's browser test starts the Chromium that Playwright installs.
+      - if: matrix.shard == 1
+        run: bash .github/scripts/install-browser.sh
+      - if: matrix.shard == 1
+        run: pnpm test ${ENV_UNIT_TESTS//,/ }
+      - if: matrix.shard != 1
+        env:
+          CLAWTRATE_TEST_EXCLUDE: ${{ env.ENV_UNIT_TESTS }}
+        run: pnpm test --shard=$(( ${{ matrix.shard }} - 1 ))/7
+      # Released apps' own engine clients against this engine (older-clients.connected.ts), once,
+      # here alone: each pinned commit's four packages read on their own (older-releases.json),
+      # then every connected case must run and pass. A pin missing or of another commit fails.
+      - if: matrix.shard == 1
+        run: |
+          bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"
+          CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
+          node -e '
+            const ran = require(process.argv[1]);
+            if (ran.numTotalTests !== 4 || ran.numPassedTests !== 4) {
+              console.error(`Expected 4 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/older-clients.json"
+
+  # The specs on the engine, which the web host runs itself: no gateway. Split across six runners
+  # so the suite stays around two minutes instead of running serially on one. The gateway's own
+  # suite is e2e-gateway.yml.
+  e2e-engine:
+    needs: changes
+    if: needs.changes.outputs.e2e-engine == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -229,27 +198,19 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The gateway version the project tests against (docs/decisions.md), from the public registry.
-      - run: npm install --global openclaw@2026.10.6
-      # The development gateway runs this runner's copy, which is the pinned version.
-      - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
-      - run: openclaw --version
       - run: bash .github/scripts/install-browser.sh
-      # e2e/setup.spec.ts drives the desktop app's development build, which needs a display.
-      # This runner's list; the last one also runs every spec file that no list names.
-      - run: node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"
-      - run: xvfb-run --auto-servernum pnpm e2e --test-list "$RUNNER_TEMP/e2e-shard.txt"
+      - run: pnpm e2e:engine --shard=${{ matrix.shard }}/6
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-results-${{ matrix.shard }}
+          name: e2e-engine-results-${{ matrix.shard }}
           path: test-results/
           retention-days: 3
 
   # What needs a Mac: the native helpers' tests, local connect's proof, the desktop update tests,
-  # Mac packaging and the macOS screenshot set. On a pull request it runs only when its own
-  # sources change (the changes job); every push to main runs it.
+  # Mac packaging and, except on a pull request, the macOS screenshot set. On a pull request it
+  # runs only when its own sources change (the changes job); every push runs it.
   macos:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
@@ -330,84 +291,42 @@ jobs:
           grep -q ready "$fixture/log"
           echo "CLAWTRATE_OTHER_ACCOUNT_LISTENER=19417:$fixture/log" >> "$GITHUB_ENV"
       - run: OPENCLAW_BIN="$(npm prefix --global)/bin/openclaw" CLAWTRATE_LOCAL_GATEWAY=1 pnpm exec vitest run apps/desktop/test/local-prove.test.ts apps/desktop/test/local-connect.test.ts apps/desktop/test/setup-connect-boundaries.test.ts apps/desktop/test/local-setup.test.ts
-      - run: pnpm exec playwright install chromium
-      # On a Mac this runs only the macOS set (playwright.visual.config.ts).
-      - run: pnpm visual
-      # What a failed or flaky check saw: the first attempt's actual and difference pictures,
-      # traces and attachments, even when the retry passed. Passing attempts leave their
-      # folders empty, so this stays small.
-      - if: always()
+      # On a Mac this runs only the macOS set (playwright.visual.config.ts). With pictures off it
+      # checks the same words as the visual-linux job, so a pull request leaves it to the push run
+      # after its merge and to a run by hand.
+      - if: github.event_name != 'pull_request'
+        run: pnpm exec playwright install chromium
+      - if: github.event_name != 'pull_request'
+        run: pnpm visual
+      # What a failed or flaky check saw: the first attempt's actual text records, traces and
+      # attachments, even when the retry passed. Passing attempts leave their folders empty, so
+      # this stays small.
+      - if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: visual-results
           path: test-results/
           retention-days: 3
       # Unsigned: no signing variables are set, so the app is signed ad hoc and not notarized.
+      # Pull requests build only the runner's architecture; pushes to main build both arm64 and x64.
       - run: pnpm test:desktop-updates
       - run: pnpm package:mac
+        env:
+          CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
 
-  # Every screenshot test, in the pinned Linux image (visual/linux/), against
-  # visual/baselines/linux/, split by test across three runners. This is the screenshot gate;
-  # the macos job runs the small macOS set.
+  # Every screenshot test, against the text records in visual/baselines/linux/ and the rule checks,
+  # with no picture taken (CLAWTRATE_VISUAL_PICTURES unset), split across sixteen Ubuntu 24.04
+  # runners with the pinned DejaVu fonts and fontconfig. Pixel-exact captures (pictures.yml and
+  # `pnpm visual:linux`) still use the pinned Docker image in visual/linux/.
   visual-linux:
     needs: changes
     if: needs.changes.outputs.visual == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-      - run: docker build -t clawtrate-visual visual/linux
-      - uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/pnpm-store
-          key: visual-linux-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: visual-linux-pnpm-
-      # The github reporter puts each runner's summary on the run's page, naming each test that
-      # passed only on its retry, so a flaky check is seen without opening three logs.
-      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/3 --reporter=list,github
-        env:
-          CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
-          CLAWTRATE_VISUAL_STORE: ${{ runner.temp }}/pnpm-store
-      # What a failed or flaky check saw, as on the macos job: the actual and difference pictures,
-      # traces and attachments.
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: visual-linux-results-${{ matrix.shard }}
-          path: test-results/
-          retention-days: 3
-
-  # One check for branch protection to require. A matrix job its `if` skips reports one check
-  # named `visual-linux`, not the three shards' names, so requiring the shards would leave a
-  # pull request that skips them waiting. This passes when every shard passed, or when the
-  # changes job succeeded and chose to skip them; a failed changes job skips them too, and fails.
-  visual:
-    needs: [changes, visual-linux]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - env:
-          CHANGES: ${{ needs.changes.result }}
-          RESULT: ${{ needs.visual-linux.result }}
-        run: |
-          echo "changes: $CHANGES, visual-linux: $RESULT"
-          [ "$CHANGES" = "success" ]
-          [ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]
-
-  # `pnpm scenarios` on the development gateway's own pinned OpenClaw, the version
-  # docs/decisions.md names (#693). On a pull request it runs only when the changes job says the
-  # check's files changed; every push to main runs it. openclaw-latest.yml runs the same check
-  # against npm's newest OpenClaw.
-  scenario-check:
-    needs: changes
-    if: needs.changes.outputs.scenarios == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -418,32 +337,122 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The pinned OpenClaw, and a Node it supports, into the tool's own folder.
-      - run: pnpm dev-gateway setup
-      # The computer checks start the Chromium that Playwright installs.
-      - run: bash .github/scripts/install-browser.sh
-      - run: pnpm scenarios
-
-  # The scenario check's one check for branch protection, as `visual` is the screenshot shards'.
-  # A skipped job counts as passed, and a failed changes job skips scenario-check too. This passes
-  # when the check passed, or when the changes job succeeded and chose to skip it.
-  scenarios:
-    needs: [changes, scenario-check]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - env:
-          CHANGES: ${{ needs.changes.result }}
-          RESULT: ${{ needs.scenario-check.result }}
+      - uses: actions/cache@v6
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-ubuntu24-${{ hashFiles('pnpm-lock.yaml') }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: bash .github/scripts/install-browser.sh
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/dejavu
+          key: dejavu-2.37-v1
+      - name: Install pinned DejaVu fonts and fontconfig
         run: |
-          echo "changes: $CHANGES, scenario-check: $RESULT"
-          [ "$CHANGES" = "success" ]
-          [ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]
+          if [ ! -f "$RUNNER_TEMP/dejavu/ttf/DejaVuSans.ttf" ]; then
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/dejavu.tar.bz2" \
+              "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2"
+            echo "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7  $RUNNER_TEMP/dejavu.tar.bz2" | sha256sum -c -
+            mkdir -p "$RUNNER_TEMP/dejavu"
+            tar -xjf "$RUNNER_TEMP/dejavu.tar.bz2" -C "$RUNNER_TEMP/dejavu" --strip-components=1 \
+              dejavu-fonts-ttf-2.37/LICENSE \
+              dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf \
+              dejavu-fonts-ttf-2.37/ttf/DejaVuSans-Bold.ttf \
+              dejavu-fonts-ttf-2.37/ttf/DejaVuSansMono.ttf \
+              dejavu-fonts-ttf-2.37/ttf/DejaVuSansMono-Bold.ttf
+          fi
+          sudo mkdir -p /usr/local/share/fonts/dejavu
+          sudo cp -R "$RUNNER_TEMP/dejavu/." /usr/local/share/fonts/dejavu/
+          sudo cp visual/linux/fonts.conf /etc/fonts/local.conf
+          sudo fc-cache -f
+      # The github reporter puts each runner's summary on the run's page, naming each test that
+      # passed only on its retry, so a flaky check is seen without opening every log.
+      # A pull request's run leaves out the light tests that have a dark twin (their words are the
+      # same); a push's run and a run by hand run every one.
+      - run: pnpm visual --shard=${{ matrix.shard }}/16 --reporter=list,github
+        env:
+          CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}
+      # What a failed or flaky check saw, as on the macos job: the actual text records, traces
+      # and attachments.
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-linux-results-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 3
+
+  # `pnpm engine:package` for each Linux target on its own architecture, unsigned, then the
+  # packaged engine run through a link to its launcher, as an install lays it out: here, then in a
+  # plain Ubuntu 24.04 container, which has no libatomic of its own, so the run there proves Node.js
+  # finds the one the package carries. patchelf is the version engine-pins.ts pins, from that
+  # release's static build, checked by SHA-256: Ubuntu's is another version, which the packaging
+  # refuses. Each SHA-256 is written as two halves, as engine-pins.ts writes its pins. Signed
+  # packages are made on the maintainer's Mac.
+  engine-package:
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+            patchelf: patchelf-0.19.3-x86_64.tar.gz
+            patchelf-sha256: [38861b171079e440b25ac86483284f69, 0d0ee7921dba98b0c8fe04a9b0a11667]
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            patchelf: patchelf-0.19.3-aarch64.tar.gz
+            patchelf-sha256: [2281dd071995b449b9ce7c53c71d6d56, ec3a280ae1cc66b779442abf624f7c10]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The packaging sets the Linux Node.js's RUNPATH with it.
+      - name: patchelf, at its pinned version
+        env:
+          PATCHELF: ${{ matrix.patchelf }}
+          PATCHELF_SHA256: ${{ join(matrix.patchelf-sha256, '') }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/$PATCHELF" "https://github.com/NixOS/patchelf/releases/download/0.19.3/$PATCHELF"
+          echo "$PATCHELF_SHA256  $RUNNER_TEMP/$PATCHELF" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/$PATCHELF" -C /usr/local ./bin/patchelf
+          patchelf --version
+      - run: pnpm engine:package --unsigned --targets "$TARGET" --version 0.0.0-ci.1
+      - run: |
+          home="$RUNNER_TEMP/engine"
+          mkdir -p "$home/program" "$home/bin"
+          tar -xzf ".release/engine/0.0.0-ci.1/clawtrate-engine-0.0.0-ci.1-$TARGET.tar.gz" -C "$home/program"
+          ln -s "clawtrate-engine-0.0.0-ci.1-$TARGET" "$home/program/current"
+          ln -s ../program/current/bin/clawtrate-engine "$home/bin/clawtrate-engine"
+          # The patched Node.js's SHA-256, to compare with a Mac's package from the same commit.
+          sha256sum "$home/program/current/lib/node"
+          said=$("$home/bin/clawtrate-engine" --version --json)
+          echo "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
+      - name: The packaged engine runs on a plain Ubuntu 24.04 server
+        run: |
+          home="$RUNNER_TEMP/engine"
+          if docker run --rm ubuntu:24.04 sh -c 'ls /lib/*/libatomic.so.1 /usr/lib/*/libatomic.so.1' 2>/dev/null; then
+            echo "ubuntu:24.04 has a libatomic of its own, so this run proves nothing." >&2
+            exit 1
+          fi
+          said=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json)
+          echo "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
 
   windows:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -468,6 +477,27 @@ jobs:
       # test's own process and on a child of its own that exits when asked. No other PID is read.
       - name: Check the development gateway's Windows process lookup
         run: pnpm exec vitest run ./tools/dev-gateway/test/windows-native-identity.test.ts --reporter=verbose
+      # Skipped elsewhere: the update folders made by Windows PowerShell in a temporary folder of the
+      # test's own, a file downloaded into them, and each one's access list read back.
+      - name: Check the update folders' access lists on Windows
+        run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
+      # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
+      # Windows PowerShell open the copies, and PowerShell holds some open while their task is
+      # deleted. With them, the cases of a stored file a sweep can't remove, which every system runs
+      # with a stand-in for the refusal or a folder in the store, in the engine, in an engine process
+      # of its own whose standard error's reader closes, in the desktop app's engine process and in
+      # its main process, run on its own, whose standard error's reader closes between sweeps, and
+      # two of every system's cases: a bot's purge removes its files, and a copy that fails says no
+      # path. A run that skips a case passes, so the count is checked: each of the 20 must run and
+      # pass.
+      - name: Check a person's files sent with a message on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/windows-attachments.test.ts ./packages/agents/test/windows-attachments.test.ts ./packages/engine/test/files.test.ts ./apps/desktop/test/engine-utility.test.ts ./apps/desktop/test/engine-process.test.ts -t "a person's files on Windows|a person's files as each agent gets them on Windows|a stored file a sweep can't remove|a bot's when it is purged|cannot be copied with one plain sentence|goes on in a process of its own once the reader of its standard error has closed" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\attachments.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\attachments.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop
@@ -590,7 +620,8 @@ jobs:
   # The packaged Keychain check (docs/development/packaging.md), by hand only: it needs a default
   # login keychain no person uses, so the job makes one on a runner that is discarded afterwards.
   keychain:
-    if: github.event_name == 'workflow_dispatch' && inputs.keychain
+    needs: changes
+    if: needs.changes.outputs.keychain == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -643,3 +674,35 @@ jobs:
           name: keychain-check-results
           path: test-results/
           retention-days: 3
+
+  # The one check a merge waits for. It needs every other job, and passes when each succeeded, or
+  # was skipped because the plan said it was not needed (.github/scripts/ci-plan.ts `verdict`).
+  check:
+    name: check
+    needs:
+      [
+        changes,
+        lint,
+        typecheck,
+        test,
+        e2e-engine,
+        macos,
+        visual-linux,
+        engine-package,
+        windows,
+        keychain,
+      ]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node .github/scripts/ci-plan.ts verdict

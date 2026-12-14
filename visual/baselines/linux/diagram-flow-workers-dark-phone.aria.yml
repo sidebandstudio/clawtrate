@@ -41,8 +41,9 @@
       - button "Sequence diagram between Person, App and Gateway":
         - img "Sequence diagram between Person, App and Gateway"
       - group: Source
+      - 'button "Open larger: Sequence diagram between Person, App and Gateway"': Open larger
     - paragraph: "And the report:"
-    - button "deploy-report.md, Markdown, 613 B. Open in the Work pane.": deploy-report.md Markdown · 613 B
+    - button "deploy-report.md, Markdown, 1.1 KB. Open in the Work pane.": deploy-report.md Markdown · 1.1 KB
     - button "Save deploy-report.md": Save
     - status
     - button "disk-flowcharts.md, Markdown, 702 B. Open in the Work pane.": disk-flowcharts.md Markdown · 702 B
@@ -71,8 +72,8 @@
     - heading "disk-flowcharts.md" [level=3]
     - button "About disk-flowcharts.md"
     - button "Find in this file"
-    - button "Download disk-flowcharts.md"
-    - button "Copy the text of disk-flowcharts.md"
+    - button "Compare disk-flowcharts.md with another file"
+    - button "More actions"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
@@ -93,6 +94,7 @@
       - button "Flowchart of Source, Tests, Image, Registry and Server and others":
         - img "Flowchart of Source, Tests, Image, Registry and Server and others"
       - group: Source
+      - 'button "Open larger: Flowchart of Source, Tests, Image, Registry and Server and others"': Open larger
     - paragraph: "How the workers share the queue:"
     - figure:
       - button "Flowchart of Queue, Worker 1, Worker 2, Done? and Store result and others":

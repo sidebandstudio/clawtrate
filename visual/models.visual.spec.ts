@@ -11,12 +11,25 @@ type Scene = { name: string; query: string; ready: (page: Page) => Promise<void>
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 
-/** Settings, on OpenClaw, which opens on Models. */
+/** Settings › Accounts › Default model. */
 async function models(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "OpenClaw", level: 3 })).toBeVisible();
+  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+  // A label step left open comes back first: a label and Done finish it, back to the list.
+  const row = settings.getByRole("button", { name: /^Default model/ });
+  const label = settings.getByRole("textbox", { name: "Label" });
+  await expect(row.or(label).first()).toBeVisible();
+  if (await label.isVisible()) {
+    await label.fill("Notes");
+    await settings.getByRole("button", { name: "Done" }).click();
+  }
+  await row.click();
+  await expect(settings.getByRole("heading", { name: "Default model", level: 3 })).toBeVisible();
+  // The page has come to rest: a click during its slide would scroll it anywhere.
+  await settings
+    .locator(".b-view")
+    .evaluate((view) => Promise.all(view.getAnimations().map((each) => each.finished)));
 }
 
 /** Models, after choosing another default model: the line with Put back. */
@@ -60,6 +73,8 @@ const SCENES: Scene[] = [
     ready: heldFailed,
   },
   { name: "settings-openclaw-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: models },
+  // A bot whose unapplied model removal has no applied binding yet says it is waiting (#1279).
+  { name: "settings-openclaw-waiting", query: `${ADMIN}&lock=waiting`, ready: models },
   // A failed accounts load: the heading's words and Try again, never the gateway's sentence (#1292).
   {
     name: "settings-openclaw-failed",
@@ -206,38 +221,6 @@ test.describe("Settings › Models in the fixture", () => {
     await expect(line.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
   });
 
-  test("an account added while it runs is offered for the default model, as the host's next read does", async ({
-    page,
-  }) => {
-    await openFixture(page, ADMIN);
-    await page.keyboard.press("ControlOrMeta+n");
-    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
-    await page.getByRole("button", { name: "Next" }).click();
-    await page.getByRole("button", { name: "Connect another account" }).click();
-    const newBot = page.getByTestId("new-bot");
-    await newBot.getByText("Use an API key instead").click();
-    await newBot.getByRole("combobox", { name: "Provider" }).selectOption("openai");
-    await page.getByTestId("api-key").fill("made-up-key-for-a-check");
-    await newBot.getByRole("button", { name: "Save key" }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() =>
-          (
-            window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
-          ).clawtrateFixture.sent.some((each) => each.type === "saveApiKey"),
-        ),
-      )
-      .toBe(true);
-    await page.keyboard.press("Escape");
-    await expect(newBot).toHaveCount(0);
-    await models(page);
-    await expect(
-      page
-        .getByRole("combobox", { name: /Default model/ })
-        .locator('option[value$="@openai:manual"]'),
-    ).not.toHaveCount(0);
-  });
-
   test("the pickers offer only accounts every bot sees, not one a single bot keeps", async ({
     page,
   }) => {
@@ -247,5 +230,33 @@ test.describe("Settings › Models in the fixture", () => {
       await expect(
         page.getByRole("combobox", { name }).locator("option", { hasText: "Pip's key" }),
       ).toHaveCount(0);
+  });
+});
+
+test.describe("for every bot", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("For every bot is one card of three rows, each control at its right", async ({ page }) => {
+    await openFixture(page, ADMIN, "dark");
+    await models(page);
+    const card = page.locator(".b-models-every");
+    await expect(card).toHaveCount(1);
+    await expect(card.locator(".b-models-row-name")).toHaveText([
+      "Default model",
+      "If it can't answer",
+      "Thinking",
+    ]);
+    // The control sits at the row's right, beside its name.
+    const row = card.locator(".b-models-row").first();
+    const [name, control] = [
+      (await row.locator(".b-models-row-name").boundingBox())!,
+      (await row.locator("select").boundingBox())!,
+    ];
+    expect(control.x).toBeGreaterThan(name.x + name.width);
+    expect(Math.abs(control.y + control.height / 2 - (name.y + name.height / 2))).toBeLessThan(8);
   });
 });

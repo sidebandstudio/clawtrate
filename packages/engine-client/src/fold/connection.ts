@@ -1,0 +1,129 @@
+// The connection's part of the state: what the engine said when it let this client in, or why it
+// did not.
+import type { ConnectionError, ConnectionState, SendLimits } from "@clawtrate/core";
+import {
+  DEVICE_NAME_MAX_CHARS,
+  ENGINE_PROTOCOL,
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
+  type RefusedReason,
+  type ServerFrame,
+} from "@clawtrate/engine/wire";
+
+type Welcome = Extract<ServerFrame, { t: "welcome" }>;
+
+/**
+ * What one message may carry on the engine: any file up to its ceiling, a picture included, and
+ * no bound on the whole, since files go up a piece at a time. One object, so a fold never makes
+ * another. A host gives it to its client (`fileLimits`) with its store's `ENGINE_ATTACHMENTS`.
+ */
+export const ENGINE_SEND_LIMITS: SendLimits = {
+  imageBytes: MAX_SENT_FILE_BYTES,
+  fileBytes: MAX_SENT_FILE_BYTES,
+  payloadBytes: Number.MAX_SAFE_INTEGER,
+  files: MAX_MESSAGE_FILES,
+};
+
+/**
+ * The computer the engine's bots run on, as the app says it. The engine's owner is on that
+ * computer: "this Mac" or "this PC". A paired app is on another, said by its name.
+ */
+export function computerOf(frame: Pick<Welcome, "scopes" | "computer">): string {
+  const { computer } = frame;
+  if (computer === undefined) return "this computer";
+  // A name of nothing would read "Not on ".
+  if (!frame.scopes.includes("owner")) return computer.host.trim() || "this computer";
+  if (computer.os.startsWith("macOS")) return "this Mac";
+  if (computer.os.startsWith("Windows")) return "this PC";
+  return "this computer";
+}
+
+export function welcomed(
+  connection: ConnectionState,
+  frame: Welcome,
+  now: number,
+  sendLimits: SendLimits | null = null,
+): ConnectionState {
+  const operate = frame.scopes.includes("operate");
+  return {
+    ...connection,
+    status: "connected",
+    gatewayId: frame.engineId,
+    serverVersion: frame.version,
+    protocol: frame.protocol,
+    scopes: [...frame.scopes],
+    canWrite: operate,
+    canAnswer: operate,
+    canApprove: operate,
+    canAdmin: frame.scopes.includes("manage"),
+    error: null,
+    retryAt: null,
+    connectedAt: now,
+    hello: connection.hello + 1,
+    paired: true,
+    engine: true,
+    sendLimits,
+    computer: computerOf(frame),
+    // The screens say the address when the engine gives no name.
+    gatewayName: frame.computer?.host.trim() || null,
+  };
+}
+
+/** The code of the error for a device whose session was revoked or expired. */
+export const DEVICE_SESSION_ENDED = "DEVICE_SESSION_ENDED";
+/** The code of the error for a pairing code the engine did not take: wrong, used or expired. */
+export const PAIR_CODE_REFUSED = "PAIR_CODE_REFUSED";
+/** The code of the error for a device name the engine would not take: nothing is dialled. */
+export const DEVICE_NAME_INVALID = "DEVICE_NAME_INVALID";
+
+export const DEVICE_NAME_ERROR: ConnectionError = {
+  code: DEVICE_NAME_INVALID,
+  message: `This device's name can't be used. Give it one line of at most ${DEVICE_NAME_MAX_CHARS} characters.`,
+  hint: null,
+};
+
+/**
+ * A refusal is not retried: the person has to act. `as` says who the client spoke for: a device
+ * pairing with a code, whose code was not taken, or a device with a session, whose credential is
+ * refused only once the session has ended; either is paired again.
+ */
+export function refusal(
+  reason: RefusedReason,
+  as: "owner" | "pairing" | "device" = "owner",
+): ConnectionError {
+  if (as === "pairing" && reason === "credential") {
+    return {
+      code: PAIR_CODE_REFUSED,
+      message: "The engine didn't take this code: it is wrong, used or expired. Ask for a new one.",
+      hint: null,
+    };
+  }
+  if (reason === "revoked" || (as === "device" && reason === "credential")) {
+    return {
+      code: DEVICE_SESSION_ENDED,
+      message: "This device is no longer let in to the engine. Pair it again.",
+      hint: null,
+    };
+  }
+  switch (reason) {
+    case "protocol":
+      return {
+        code: "PROTOCOL_MISMATCH",
+        message: `This engine does not speak protocol ${ENGINE_PROTOCOL}, the one this version of Clawtrate speaks.`,
+        hint: null,
+        protocol: { gateway: null, client: ENGINE_PROTOCOL },
+      };
+    case "credential":
+      return {
+        code: "AUTH_TOKEN_MISMATCH",
+        message: "The engine did not take this app's key.",
+        hint: null,
+      };
+    case "malformed":
+      return {
+        code: "MALFORMED",
+        message: "The engine could not read what this app sent.",
+        hint: null,
+      };
+  }
+}

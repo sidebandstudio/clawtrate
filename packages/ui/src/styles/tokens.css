@@ -111,6 +111,11 @@
   --chart-2: #d95926;
   --chart-3: #199e70;
   --chart-4: #c98500;
+  /* Past four (a pie's slices, F-639): the same four a lightness step apart, lighter here. */
+  --chart-5: #9cc3f2;
+  --chart-6: #f0a37f;
+  --chart-7: #7fd4b3;
+  --chart-8: #f2c766;
 
   --shadow-button: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-raised: inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 4px 14px rgba(0, 0, 0, 0.4);
@@ -163,6 +168,11 @@
   --chart-2: #c4561f;
   --chart-3: #0f8a5f;
   --chart-4: #9a6a00;
+  /* Past four (a pie's slices, F-639): the same four a lightness step apart, darker here. */
+  --chart-5: #174a8f;
+  --chart-6: #8a3510;
+  --chart-7: #0a5c3f;
+  --chart-8: #664600;
 
   --shadow-button: 0 0 0 1px rgba(17, 18, 19, 0.06), 0 1px 2px rgba(17, 18, 19, 0.06);
   --shadow-raised: 0 0 0 1px rgba(17, 18, 19, 0.06), 0 2px 8px rgba(17, 18, 19, 0.08);
@@ -216,6 +226,10 @@
     --chart-2: #c4561f;
     --chart-3: #0f8a5f;
     --chart-4: #9a6a00;
+    --chart-5: #174a8f;
+    --chart-6: #8a3510;
+    --chart-7: #0a5c3f;
+    --chart-8: #664600;
 
     --shadow-button: 0 0 0 1px rgba(17, 18, 19, 0.06), 0 1px 2px rgba(17, 18, 19, 0.06);
     --shadow-raised: 0 0 0 1px rgba(17, 18, 19, 0.06), 0 2px 8px rgba(17, 18, 19, 0.08);

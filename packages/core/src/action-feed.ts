@@ -6,7 +6,6 @@
 // to the next action, else to the reply that follows, else to the run's end.
 
 import { KIND_PHRASES, PHRASES, RUN_LINE, durationWords } from "./action-words.ts";
-import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import {
   kindOf,
   lineOf,
@@ -171,17 +170,7 @@ export function callsOf<R>(groups: FeedGroup<R>[]): ActionCall[] {
 
 // Questions ----------------------------------------------------------------------------
 
-/**
- * The id the gateway gives the question an `ask_user` call asks: `ask_` and
- * the first 32 hex characters of SHA-256 over its run id (else its session
- * key), a NUL, and the call's id (OpenClaw 2026.10.6 `buildAskUserQuestionId`).
- * It is computed before the call's input is checked, and the question is
- * registered only when the input is valid: a call that failed first has no
- * question, and a question is matched to its call by this id, never by order.
- */
-export function askUserQuestionId(runIdOrSessionKey: string, toolCallId: string): string {
-  return `ask_${sha256Hex(utf8Bytes(`${runIdOrSessionKey.trim()}\0${toolCallId}`)).slice(0, 32)}`;
-}
+export { askUserQuestionId } from "./late-questions.ts";
 
 // From the engine's state ------------------------------------------------------------
 
@@ -194,11 +183,13 @@ export function readingContextOf(transcript: {
   mcpTools: Transcript["mcpTools"];
   builtinTools?: string[] | undefined;
   workspaceRoot?: string | null | undefined;
+  runsOn?: string | undefined;
 }): ReadingContext {
   return {
     toolServers: transcript.mcpTools,
     builtinTools: transcript.builtinTools ?? [],
     workspaceRoot: transcript.workspaceRoot ?? null,
+    ...(transcript.runsOn ? { runsOn: transcript.runsOn } : {}),
   };
 }
 
@@ -504,7 +495,9 @@ export function runLineOf(
   // Only times the gateway reported: its lifecycle start, and an end that is not a history row's.
   const start = run.reportedStartAt;
   const end = run.endFromRows ? null : run.endedAt;
-  const after = start !== null && end !== null && end > start ? durationWords(end - start) : null;
+  // Under a second reads as no duration: "Worked for 0s" looks like a fault.
+  const after =
+    start !== null && end !== null && end - start >= 1000 ? durationWords(end - start) : null;
   const label =
     run.state === "stopped"
       ? RUN_LINE.stopped(after)

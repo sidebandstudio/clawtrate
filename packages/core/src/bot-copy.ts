@@ -399,6 +399,11 @@ export type BotCopyContext = {
   wanted(): boolean;
   /** A pause between config reads while a patch is applied. */
   pause?(ms: number): Promise<void>;
+  /**
+   * Run the copy's job write in the client's one line of changes to bots' instructions
+   * (`AccountsContext.guideTurn`, #1741). Absent, it runs at once.
+   */
+  guideTurn?<T>(run: () => Promise<T>): Promise<T>;
   /** The gateway's accounts, read now, with whose store keeps each. Throws when unread. */
   accounts(): Promise<CopyAccount[]>;
   /**
@@ -1167,9 +1172,9 @@ async function writeCopy(
       want: hashOf(values.job),
       from: null,
     });
-    await writeJob((method, params) => ctx.request(method, params), botId, values.job).catch(
-      () => {},
-    );
+    const job = values.job;
+    const write = () => writeJob((method, params) => ctx.request(method, params), botId, job);
+    await (ctx.guideTurn ? ctx.guideTurn(write) : write()).catch(() => {});
   }
   const after = await readApplied(ctx, startConfig, patched).catch(() => null);
   const found = await readCopy(
@@ -1455,6 +1460,8 @@ export type BotExportRead = {
   files: Record<InstructionFile, ExportFile>;
   /** What it is for, as its instructions hold it: the file's own field. Null when it has none. */
   job: string | null;
+  /** On the engine, the default a bot with no model runs on, as the screens name it. */
+  defaultModel?: string;
 };
 
 /**
@@ -1514,6 +1521,8 @@ export type ImportModelCheck = {
   effort: "offered" | "refused" | "unknown" | "none";
   /** What a bot without its own model runs on here. */
   defaultModel: string | null;
+  /** On the engine, the model its agent's default is today, when its list names one. */
+  today?: string;
 };
 
 /** The gateway's models, as the account read found them: its rows, and the providers it cut. */

@@ -8,12 +8,13 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 
-/** Settings, on OpenClaw. */
+/** Settings › Accounts › Default model, one of the two pages the foot waits under. */
 async function openClaw(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "OpenClaw", level: 3 })).toBeVisible();
+  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+  await settings.getByRole("button", { name: /^Default model/ }).click();
+  await expect(settings.getByRole("heading", { name: "Default model", level: 3 })).toBeVisible();
   await expect(page.getByTestId("settings-foot")).toBeVisible();
 }
 
@@ -87,14 +88,14 @@ test.describe("Settings › OpenClaw's foot in the fixture", () => {
     expect(sent[1]).toMatchObject({ stamp: { gatewayId: expect.any(String), hello: 1 } });
   });
 
-  test("Discard sets the changes aside, writes nothing, and focus goes to the section's heading", async ({
+  test("Discard sets the changes aside, writes nothing, and focus goes to the page's heading", async ({
     page,
   }) => {
     await openFixture(page, `${ADMIN}&settings=pending`);
     await openClaw(page);
     await page.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(page.getByTestId("settings-foot")).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "OpenClaw", level: 3 })).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Default model", level: 3 })).toBeFocused();
     await expect(page.getByTestId("b-announcer")).toHaveText("Not changed");
   });
 

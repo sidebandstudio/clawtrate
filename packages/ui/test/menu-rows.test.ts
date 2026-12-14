@@ -1,7 +1,7 @@
 // The composer menus' rules the desktop and the iPhone share (`menu-rows.ts`).
 import type { MenuRow } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { chosenText, matches, menuAt, sentText, shown } from "../src/menu-rows.ts";
+import { chipTag, chosenText, matches, menuAt, sentText, shown, TAG } from "../src/menu-rows.ts";
 
 const weather: MenuRow = {
   kind: "command",
@@ -28,6 +28,43 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     expect(menuAt("@ot now", false)).toBeNull();
   });
 
+  it('goes on past a space in an "@" query only where the menu says the words still match', () => {
+    const asked: [string, number][] = [];
+    const yes = (phrase: string, start: number) => (asked.push([phrase, start]), true);
+    expect(menuAt("ask @Garden plan", false, yes)).toEqual({
+      trigger: "@",
+      query: "Garden plan",
+      start: 4,
+    });
+    expect(asked).toEqual([["Garden plan", 4]]);
+    expect(menuAt("@Garden plan ", true, yes)).toEqual({
+      trigger: "@",
+      query: "Garden plan ",
+      start: 0,
+    });
+    // Nothing goes on: the menu closes, whatever was typed.
+    expect(menuAt("@Bed and then some ordinary words", false, () => false)).toBeNull();
+    // Where the menu takes no such query (the iPhone's), it ends at a space as before.
+    expect(menuAt("@Garden plan", false)).toBeNull();
+  });
+
+  it('never goes on past a new line, an email address, a "/" or another "@"', () => {
+    const yes = () => true;
+    expect(menuAt("@Garden\nplan", false, yes)).toBeNull();
+    expect(menuAt("@Garden \n", false, yes)).toBeNull();
+    expect(menuAt("@Garden\r\nplan", false, yes)).toBeNull();
+    expect(menuAt("me@Garden plan", false, yes)).toBeNull();
+    expect(menuAt("@Garden plan/notes", false, yes)).toBeNull();
+    expect(menuAt("/wea ther", false, yes)).toBeNull();
+    // A fresh "@" after a mention starts its own query, by the word.
+    expect(menuAt("@Ada hello @Gar", false, yes)).toEqual({
+      trigger: "@",
+      query: "Gar",
+      start: 11,
+    });
+    expect(menuAt("@", false, yes)).toEqual({ trigger: "@", query: "", start: 0 });
+  });
+
   it("matches a row by what it shows or inserts, and shows a library skill by its name", () => {
     expect(matches(tide, "TIDE")).toBe(true);
     expect(matches(tide, "s_tide")).toBe(true);
@@ -52,5 +89,56 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     });
     expect(sentText([weather], "  and then ")).toBe("/weather and then");
     expect(sentText([weather], "")).toBe("/weather");
+  });
+
+  it("shows a thread by its title, never its link, and takes its trigger out where it was typed", () => {
+    const trip: MenuRow = {
+      kind: "thread",
+      name: "Trip notes",
+      description: "Pip",
+      insert: `[Trip notes](clawtrate://thread/${"0".repeat(64)}/agent:pip:trip)`,
+    };
+    expect(shown(trip)).toBe("Trip notes");
+    expect(matches(trip, "notes")).toBe(true);
+    expect(matches(trip, "agent:pip"), "never by its key").toBe(false);
+    // The words around it stay as typed; the caret goes where "@" was.
+    expect(chosenText("compare @tri with", menuAt("compare @tri", false)!, 12, trip)).toEqual({
+      text: "compare  with",
+      caret: 8,
+    });
+    expect(chosenText("@tri", menuAt("@tri", false)!, 4, trip)).toEqual({ text: "", caret: 0 });
+  });
+
+  it("shows a file by its name, its folder as the detail, and leaves its path where it was typed", () => {
+    const plan: MenuRow = {
+      kind: "file",
+      name: "plan.md",
+      description: "notes/2026",
+      insert: "notes/2026/plan.md",
+    };
+    // A row draws what it shows, then its detail, then its tag.
+    expect([shown(plan), plan.description, TAG[plan.kind]]).toEqual([
+      "plan.md",
+      "notes/2026",
+      "File",
+    ]);
+    expect(matches(plan, "PLAN")).toBe(true);
+    expect(matches(plan, "notes"), "only by its name").toBe(false);
+    expect(chosenText("read @pl now", menuAt("read @pl", false)!, 8, plan)).toEqual({
+      text: "read notes/2026/plan.md now",
+      caret: 24,
+    });
+    expect(sentText([], "read notes/2026/plan.md ")).toBe("read notes/2026/plan.md");
+    // A gateway's rows show as before.
+    expect([otto, weather, tide].map(shown)).toEqual(["@Otto", "/weather", "tide-table"]);
+  });
+});
+
+describe("a chosen chip's tag above the composer", () => {
+  it('is "Skill" on the engine for any skill, and as before for a command or on a gateway', () => {
+    expect(chipTag("skill", true)).toBe("Skill");
+    expect(chipTag("command", true)).toBe(TAG.command);
+    expect(chipTag("skill", false)).toBe(TAG.skill);
+    expect(chipTag("your-skill", false)).toBe(TAG["your-skill"]);
   });
 });

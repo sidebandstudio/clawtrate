@@ -55,6 +55,8 @@ export function useZoom({
   onBackground,
   onImageMenu,
   onOpen,
+  initial = null,
+  onView,
 }: {
   /** A picture's address, drawn as an `<img>` at its own size. */
   url: string;
@@ -82,6 +84,10 @@ export function useZoom({
    * It is given the button, for focus to come back to.
    */
   onOpen?: ((from: HTMLElement) => void) | undefined;
+  /** The view it opens at, clamped as any other (null is fit): the one it was read at last. */
+  initial?: View | null;
+  /** Told each view the person chooses (null is fit), to open at it again. */
+  onView?: ((chosen: View | null) => void) | undefined;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [loaded, setPicture] = useState<Size | null>(null);
@@ -89,7 +95,12 @@ export function useZoom({
   const picture = content ? content.size : loaded;
   const [room, setRoom] = useState<Size>({ width: 0, height: 0 });
   // Null is fit, kept through a resize; any other view is clamped to the frame as it is now.
-  const [chosen, setChosen] = useState<View | null>(null);
+  const [chosen, setChosen] = useState<View | null>(initial);
+  const told = useRef(onView);
+  useLayoutEffect(() => {
+    told.current = onView;
+  });
+  useEffect(() => told.current?.(chosen), [chosen]);
   const [eased, setEased] = useState(false);
   const [dragging, setDragging] = useState(false);
 

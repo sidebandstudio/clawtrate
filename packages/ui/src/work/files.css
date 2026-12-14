@@ -611,6 +611,243 @@
   white-space: pre;
 }
 
+/* A comparison's lines (F-638): wrapped by default, each long line inside its row with its
+   number and its sign at the row's first line; unwrapped, one sideways scroll for the whole
+   comparison, the numbers and signs kept in view, and a fade at an edge with more past it. */
+.compare-scroll {
+  position: relative;
+  min-width: 0;
+}
+
+.compare-scroll::before,
+.compare-scroll::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 28px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.compare-scroll::before {
+  left: 48px; /* past the pinned numbers and signs */
+  background: linear-gradient(to right, var(--bg-bubble), transparent);
+}
+
+.compare-scroll::after {
+  right: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: linear-gradient(to left, var(--bg-bubble), transparent);
+}
+
+.compare-scroll[data-more-left]::before,
+.compare-scroll[data-more-right]::after {
+  opacity: 1;
+}
+
+.compare-lines {
+  overflow-x: auto;
+}
+
+.compare-lines[data-wrap] {
+  overflow-x: hidden;
+}
+
+/* Unwrapped, the rows are as wide as the widest of them (and never narrower than the list): every
+   row is the full scrollable width, so a short row's pinned number and sign have room to stay. */
+.compare-lines:not([data-wrap]) .compare-rows {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* A chunk of rows far from the view isn't laid out or drawn, and keeps the height it last had:
+   a chunk is taller than the view, so the one being read never flips in and out of being drawn.
+   Only its height is assumed: unwrapped, a chunk not drawn adds no width to the sideways scroll. */
+.compare-chunk {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 2000px;
+}
+
+/* A folded stretch's words stay in view too, as the numbers do. */
+.compare-fold-words {
+  position: sticky;
+  left: 12px;
+  z-index: 3; /* over the left edge's fade */
+}
+
+.compare-lines .diff-line {
+  min-width: 0;
+}
+
+.compare-lines[data-wrap] .lc {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The numbers and signs are pinned in both modes: wrapped there is nothing to scroll, and
+   turning wrapping off changes no more than the text's own layout. */
+.compare-lines .diff-line .ln,
+.compare-lines .diff-line .sign {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg-bubble);
+}
+
+.compare-lines .diff-line .ln {
+  left: 0;
+}
+
+.compare-lines .diff-line .sign {
+  left: 30px;
+}
+
+.compare-lines .diff-line[data-kind="add"] :is(.ln, .sign) {
+  background: linear-gradient(var(--diff-add), var(--diff-add)), var(--bg-bubble);
+}
+
+.compare-lines .diff-line[data-kind="del"] :is(.ln, .sign) {
+  background: linear-gradient(var(--diff-del), var(--diff-del)), var(--bg-bubble);
+}
+
+/* Two handed-over files compared (F-638, ReaderCompare.tsx): the files to choose from, then the
+   lines in the diff's own look. A changed word is struck through or underlined as well as
+   tinted, so a change never rests on colour alone. */
+.reader-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reader-compare:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.compare-title,
+.compare-count,
+.compare-sides p {
+  margin: 0;
+}
+
+.compare-title,
+.compare-count {
+  font-weight: var(--weight-medium);
+}
+
+/* A file's name can be long and unbroken: it wraps where it must, never out of its box. */
+.compare-title,
+.compare-sides p,
+.compare-choice-name,
+.compare-choice-facts {
+  overflow-wrap: anywhere;
+}
+
+.compare-sides {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.compare-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.compare-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.compare-group {
+  margin: 8px 0 2px;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+.compare-group:first-child {
+  margin-top: 0;
+}
+
+.compare-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.compare-choice:hover {
+  background: var(--bg-hover);
+}
+
+.compare-choice:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.compare-choice-facts {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-lines .diff-line del,
+.compare-lines .diff-line ins {
+  border-radius: 2px;
+  color: var(--text);
+}
+
+.compare-lines .diff-line del {
+  background: var(--danger-soft);
+  text-decoration: line-through;
+  text-decoration-color: var(--danger);
+}
+
+.compare-lines .diff-line ins {
+  background: var(--accent-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+.compare-fold {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-block: 1px dashed var(--border);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.compare-fold:hover {
+  background: var(--bg-hover);
+}
+
 /* "Show in chat" and "Show in Files" reached this: a fill that fades. */
 @keyframes flash {
   from {
@@ -1005,7 +1242,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 320px;
+  min-height: 120px; /* SHORTEST in PdfPages.tsx */
   overflow: hidden;
   border-radius: var(--radius-md);
   background: var(--bg-bubble);
@@ -1029,11 +1266,54 @@
 }
 
 .pdf-where-row {
+  position: relative;
   flex: none;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
+  gap: 4px 12px;
   padding: 6px;
   border-top: 1px solid var(--border);
+}
+
+/* What the field says of a page past the preview: under it in the head, over it in the bar. */
+.pdf-where {
+  position: relative;
+}
+
+.pdf-where-note {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  width: max-content;
+  max-width: min(260px, 80vw);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: var(--text-xs);
+  white-space: normal;
+}
+
+.pdf-where-note:empty {
+  display: none;
+}
+
+/* In the bar the sentence is the bar's, over its whole width, never past the window's sides. */
+.pdf-where-row .pdf-where {
+  position: static;
+}
+
+.pdf-where-row .pdf-where-note {
+  top: auto;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  left: 8px;
+  width: auto;
+  max-width: none;
 }
 
 .pdf-page-input {
@@ -1370,4 +1650,219 @@
   border-radius: var(--radius-md);
   background: var(--bg-raised);
   font-size: var(--text-sm);
+}
+
+/* The reading view (a handed-over file in the whole window): the file alone, with one bar. The
+   pane's own chrome is put away (`.work-chrome`), and nothing of the bar is text to select. */
+.work-chrome {
+  display: contents;
+}
+
+.work-chrome[hidden] {
+  display: none;
+}
+
+.shell[data-wide="true"] .work-panel {
+  background: var(--bg);
+}
+
+.shell[data-wide="true"] .work-sections {
+  padding: 0;
+}
+
+/* Any kind but a PDF (whose pages keep their own): 32 px either side, as a page has, and room at
+   its foot to read past the composer floating over it. The bar stays at the top as it scrolls. */
+.shell[data-wide="true"] .artifact-reader:not([data-body="pdf"]) {
+  padding: 0 32px 96px;
+}
+
+.shell[data-wide="true"] .artifact-reader:not([data-body="pdf"]) > .reading-bar {
+  margin: 0 -32px;
+}
+
+/* One bar, the chat's 56 px band: the title pill in the middle of the display, the tools right. */
+.reading-bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 56px;
+  padding: 0 16px;
+  user-select: none;
+}
+
+.shell[data-wide="true"] .reading-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+
+.reading-pill {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  max-width: calc(100% - 2 * 340px);
+}
+
+.reading-pill .title-pill {
+  cursor: pointer;
+}
+
+.reading-tools {
+  position: absolute;
+  top: 0;
+  right: 16px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.reading-divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 6px;
+  background: var(--border-strong);
+}
+
+.reading-zoom {
+  display: contents;
+}
+
+.reading-count {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.reading-count b {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.reading-count:hover,
+.reading-count[aria-expanded="true"] {
+  background: var(--bg-raised);
+}
+
+/* The page at its full width on the app's background; focus shows on the control that has it,
+   never as an outline round the whole viewer. */
+.shell[data-wide="true"] .pdf-scroll,
+.shell[data-wide="true"] .pdf-viewer {
+  border-radius: 0;
+  background: var(--bg);
+}
+
+.shell[data-wide="true"] .pdf-pages {
+  max-width: none;
+}
+
+.shell[data-wide="true"] .artifact-reader:focus-visible,
+.shell[data-wide="true"] .artifact-reader .reader-body:focus-visible,
+.shell[data-wide="true"] .pdf-scroll:focus-visible {
+  outline: none;
+}
+
+/* The strip's page field, at its top: "Page 3". */
+.pdf-strip .pdf-where {
+  justify-content: center;
+  margin: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+}
+
+.pdf-where-prefix {
+  margin-right: 6px;
+  color: var(--text-muted);
+}
+
+.pdf-strip {
+  user-select: none;
+}
+
+/* The chat's composer, floating at the foot of the view, at most 720 px wide, with its shadow. */
+.reading-composer {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  z-index: 13;
+  width: min(720px, calc(100% - 32px));
+  transform: translateX(-50%);
+}
+
+.reading-composer .composer {
+  padding: 0;
+}
+
+.reading-composer .composer-inner {
+  max-width: none;
+}
+
+.reading-composer .composer-box {
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    var(--shadow-pop);
+}
+
+.reading-composer .chip,
+.reading-composer .composer-shelf {
+  user-select: none;
+}
+
+.page-chip {
+  flex: none;
+  align-self: center;
+}
+
+/* A narrow window: the pill from the left edge, taking what room is left; the bar keeps the page
+   count, Find, Download and Close, and zoom is by pinch and ⌘+ / ⌘−. */
+@container app (max-width: 687px) {
+  /* One pane at a time: the view is the one shown, whatever the list or conversation was. */
+  .shell[data-wide="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell[data-wide="true"] > .rail {
+    display: none;
+  }
+
+  .shell[data-wide="true"] > .main-pane {
+    display: flex;
+  }
+
+  .reading-bar {
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  .reading-pill {
+    flex: 1;
+    justify-content: flex-start;
+    max-width: none;
+  }
+
+  .reading-tools {
+    position: static;
+    flex: none;
+  }
+
+  .reading-zoom,
+  .reading-divider {
+    display: none;
+  }
+
+  /* The file's title stays in the pill, cut at its end, where the chat's pill drops the task. */
+  .reading-pill .title-pill-task {
+    display: block;
+  }
 }

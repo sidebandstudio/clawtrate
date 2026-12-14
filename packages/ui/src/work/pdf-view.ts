@@ -15,6 +15,13 @@ export const CSS_PER_POINT = 96 / 72;
 /** Space around the pages and between two of them, in CSS pixels. */
 export const PAGE_GAP = 12;
 
+/** Room around the pages: between them, and at each side. */
+export type PageSpacing = { gap: number; side: number };
+/** In the pane: the same gap between the pages as at their sides. */
+export const PANE_SPACING: PageSpacing = { gap: PAGE_GAP, side: PAGE_GAP };
+/** In the whole window, the reading view: 16 px between the pages, 32 px at each side. */
+export const READING_SPACING: PageSpacing = { gap: 16, side: 32 };
+
 /** "Fit width" never draws a page wider than this: in the whole window a page stays readable. */
 export const FIT_WIDEST = 960;
 
@@ -24,11 +31,18 @@ export type Zoom = "fit" | number;
 /** A page's size in points, as the PDF gives it (its rotation applied). */
 export type PageSize = { width: number; height: number };
 
-/** The zoom that fits the widest page to `available` CSS pixels, never wider than `FIT_WIDEST`. */
-export function fitScale(sizes: readonly PageSize[], available: number): number {
-  const widest = Math.max(0, ...sizes.map((size) => size.width));
-  if (!(widest > 0) || !(available > 0)) return 1;
-  return Math.min(available, FIT_WIDEST) / (widest * CSS_PER_POINT);
+/**
+ * The zoom that fits the widest page to `available` CSS pixels, never wider than `widest` (the
+ * pane's `FIT_WIDEST`; the reading view's page opens at its full width, so has none).
+ */
+export function fitScale(
+  sizes: readonly PageSize[],
+  available: number,
+  widest: number = FIT_WIDEST,
+): number {
+  const page = Math.max(0, ...sizes.map((size) => size.width));
+  if (!(page > 0) || !(available > 0)) return 1;
+  return Math.min(available, widest) / (page * CSS_PER_POINT);
 }
 
 /** The scale drawn for a zoom: fit width's own, or the step chosen. */
@@ -70,7 +84,7 @@ export function scrollKeeping(
   const y = scroll.top + at.y;
   let page = before.tops.length - 1;
   for (let index = 0; index < before.tops.length; index += 1)
-    if (before.tops[index]! + before.heights[index]! + PAGE_GAP / 2 > y) {
+    if (before.tops[index]! + before.heights[index]! + before.gap / 2 > y) {
       page = index;
       break;
     }
@@ -110,15 +124,21 @@ export type Layout = {
   heights: number[];
   /** From the top of the first page's gap to the bottom of the last one's. */
   height: number;
-  /** The widest page, with the gap at each side. */
+  /** The widest page, with the room at each side. */
   width: number;
+  /** The room between two pages, and above the first. */
+  gap: number;
 };
 
-export function pageLayout(sizes: readonly PageSize[], scale: number): Layout {
+export function pageLayout(
+  sizes: readonly PageSize[],
+  scale: number,
+  { gap, side }: PageSpacing = PANE_SPACING,
+): Layout {
   const tops: number[] = [];
   const widths: number[] = [];
   const heights: number[] = [];
-  let at = PAGE_GAP;
+  let at = gap;
   let widest = 0;
   for (const size of sizes) {
     const width = Math.max(1, Math.round(size.width * CSS_PER_POINT * scale));
@@ -127,9 +147,9 @@ export function pageLayout(sizes: readonly PageSize[], scale: number): Layout {
     widths.push(width);
     heights.push(height);
     widest = Math.max(widest, width);
-    at += height + PAGE_GAP;
+    at += height + gap;
   }
-  return { tops, widths, heights, height: at, width: widest + 2 * PAGE_GAP };
+  return { tops, widths, heights, height: at, width: widest + 2 * side, gap };
 }
 
 /**
@@ -139,7 +159,7 @@ export function pageLayout(sizes: readonly PageSize[], scale: number): Layout {
 export function pageAt(layout: Layout, scrollTop: number, viewHeight: number): number {
   const line = scrollTop + viewHeight / 3;
   for (let index = 0; index < layout.tops.length; index += 1)
-    if (layout.tops[index]! + layout.heights[index]! + PAGE_GAP / 2 > line) return index;
+    if (layout.tops[index]! + layout.heights[index]! + layout.gap / 2 > line) return index;
   return Math.max(0, layout.tops.length - 1);
 }
 
@@ -168,14 +188,65 @@ export function pagesNear(
 
 /** Where the view scrolls to show a page from its top, from 0. */
 export const pageTop = (layout: Layout, index: number): number =>
-  Math.max(0, (layout.tops[index] ?? 0) - PAGE_GAP);
+  Math.max(0, (layout.tops[index] ?? 0) - layout.gap);
 
-/** The page a typed number names, from 1, kept to the pages there are; null for no number. */
-export function pageFromInput(text: string, total: number): number | null {
+/**
+ * A page asked for by number, from 1, and what to say when it isn't one the viewer holds: past
+ * the pages the preview shows, or past the file's own. The viewer goes to the nearest page it
+ * holds either way, and says so in words. Null for no number.
+ */
+export function pageAsked(
+  text: string,
+  shown: number,
+  total: number,
+): { page: number; beyond: { asked: number; shown: number; total: number } | null } | null {
   const match = /^\s*(\d{1,6})\s*$/.exec(text);
-  if (!match || total < 1) return null;
-  return Math.min(total, Math.max(1, Number(match[1])));
+  if (!match || shown < 1) return null;
+  const asked = Number(match[1]);
+  const page = Math.min(shown, Math.max(1, asked));
+  return { page, beyond: asked > shown ? { asked, shown, total: Math.max(total, shown) } : null };
 }
+
+/** What the viewer says of a page asked for past what it holds: "page" or "slide" in its words. */
+export function beyondWords(
+  beyond: { asked: number; shown: number; total: number },
+  noun: "page" | "slide" = "page",
+): string {
+  const many = `${noun}s`;
+  const count = (value: number) => value.toLocaleString("en-US");
+  if (beyond.asked > beyond.total)
+    return `This file has ${count(beyond.total)} ${beyond.total === 1 ? noun : many}.`;
+  const Noun = noun === "page" ? "Page" : "Slide";
+  return `${Noun} ${count(beyond.asked)} is past this preview, which shows the first ${count(beyond.shown)} ${many}.`;
+}
+
+/**
+ * What the field says of a number asked for: the words for one past what the viewer holds, only
+ * when its caller gave the file's own count (a PDF); otherwise (a deck) it only goes to the
+ * nearest, and says nothing, so a deck never speaks of pages.
+ */
+export const askedNote = (
+  asked: ReturnType<typeof pageAsked>,
+  total: number | undefined,
+  noun: "page" | "slide" = "page",
+): string | null => (asked?.beyond && total !== undefined ? beyondWords(asked.beyond, noun) : null);
+
+/**
+ * The point a zoom keeps in place: the pointer's for a pinch; otherwise, for a key or a button,
+ * the top of the view across its middle, so the line being read stays at the top.
+ */
+export const zoomAnchor = (
+  pointer: { x: number; y: number } | null,
+  viewWidth: number,
+): { x: number; y: number } => pointer ?? { x: viewWidth / 2, y: 0 };
+
+/**
+ * The PDF's own controls the reader's head holds: the page field and the zoom while the viewer is
+ * wide enough to put its page field there; none in a narrower one, where both stand in the bar
+ * under the pages, never folded away into More.
+ */
+export const headPdfControls = (place: "head" | "row"): Array<"page" | "zoom"> =>
+  place === "head" ? ["page", "zoom"] : [];
 
 /** The viewer's width from which the head has room for the page indicator, in CSS pixels. */
 export const INDICATOR_HEAD_FROM = 440;
@@ -366,4 +437,16 @@ export function thumbPlan(
       ),
     budget,
   );
+}
+
+/**
+ * The zoom a PDF reopens at, from the one kept with its place: Fit stays Fit (the choice, which
+ * follows the pane's width, never the share it drew at); a share is kept to 50%–400% as a pinch
+ * is; anything else is Fit.
+ */
+export function reopenedZoom(kept: { kind: string; zoom?: unknown } | null): Zoom {
+  if (!kept || kept.kind !== "pdf") return "fit";
+  const share = kept.zoom;
+  if (typeof share !== "number" || !Number.isFinite(share)) return "fit";
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, share));
 }

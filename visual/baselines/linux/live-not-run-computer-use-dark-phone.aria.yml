@@ -58,6 +58,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -70,6 +71,7 @@
       - paragraph: Codex couldn't finish checking Computer Use, so your message didn't run.
       - paragraph: This sometimes clears by itself.
       - button "Try again"
+      - button "Get help"
       - button "Details"
     - status
   - button "Attach files"

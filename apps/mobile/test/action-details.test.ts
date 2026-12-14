@@ -514,6 +514,19 @@ describe("Raw on iPhone", () => {
     });
   });
 
+  it("names the engine's machine where Raw loads or fails to", () => {
+    expect(rawShown({ state: "loading" }, redact, "Garden Mac")).toEqual({
+      state: "loading",
+      text: "Loading what Garden Mac sent…",
+    });
+    const retry = () => {};
+    expect(rawShown({ state: "failed", retry }, redact, "Garden Mac")).toEqual({
+      state: "failed",
+      text: "Couldn't load what Garden Mac sent.",
+      retry,
+    });
+  });
+
   it("says an error the gateway cut was cut, and a result from history with no engine step, as the desktop's Raw does", () => {
     const cutError = rawShown(
       { state: "loaded", tool: "read", error: "No such file", truncated: true, ids: [] },

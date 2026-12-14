@@ -1,0 +1,118 @@
+// Bringing bots over on the engine, from a made-up OpenClaw home in a temporary folder: the first
+// run, open by itself, says what it found, the sheet brings both bots over, and both are in the rail, the first one's
+// main chat ending in the line where it was brought over. The host is the web host on an engine of
+// its own in this process, which looks only in that home; its scripted agents look signed in.
+import { expect, test, type Page } from "@playwright/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { scriptedAgents } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import { makeHome } from "../packages/import/test/make-home.ts";
+
+/** The scripted agents, each signed in as the engine's look sees it. */
+const signedIn = () =>
+  new Map(
+    [...scriptedAgents()].map(([kind, adapter]) => [
+      kind,
+      { ...adapter, look: async () => ({ found: true as const, signedIn: true }) },
+    ]),
+  );
+
+/**
+ * The window's bridge, its state frames passed on except those that show an import running other
+ * than the first: as a busy window's bridge, which writes only the newest state, can skip them.
+ */
+async function missingSecondImport(page: Page) {
+  let first: string | null = null;
+  await page.routeWebSocket(/\/bridge/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (typeof message === "string") {
+        const frame = JSON.parse(message) as { state?: { engineImport?: { id: string } } };
+        const id = frame.state?.engineImport?.id;
+        if (id !== undefined) first ??= id;
+        if (id !== undefined && id !== first) return;
+      }
+      ws.send(message);
+    });
+  });
+}
+
+/** Brings the made-up home's two bots over, with the window's bridge as `bridge` makes it. */
+async function bringsBoth(page: Page, bridge?: (page: Page) => Promise<void>) {
+  const made = makeHome();
+  const dir = mkdtempSync(join(tmpdir(), "bring-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  try {
+    const runtime = (await startHostRuntime({
+      kind: "web",
+      displayName: "Clawtrate Web",
+      version: "0.2.0",
+      engine: {
+        home: join(dir, "engine"),
+        agents: signedIn(),
+        env: {},
+        importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+      },
+    })) as EngineHostRuntime;
+    stops.push(() => runtime.stop());
+    const token = createAccessToken();
+    const host = startWebHost({
+      runtime,
+      staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+      host: "127.0.0.1",
+      port: 0,
+      accessToken: token,
+    });
+    stops.unshift(() => host.close());
+    await new Promise((listening) => host.server.once("listening", listening));
+    const { port } = host.server.address() as AddressInfo;
+    await bridge?.(page);
+    await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+
+    const found = page.getByTestId("first-run").getByTestId("bring-found");
+    await expect(found).toContainText("Found 2 in OpenClaw");
+    await found.getByRole("button", { name: "Bring them over" }).click();
+
+    const sheet = page.getByTestId("bring-bots-over");
+    // "this Mac" on a Mac, "this computer" on Linux.
+    await expect(sheet.getByTestId("bring-source")).toContainText(/2 bots on this (Mac|computer)/);
+    await sheet.getByRole("button", { name: "Bring over" }).click();
+    await expect(sheet.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
+    await expect(sheet.getByTestId("bring-bot")).toHaveText([/^Pebble/, /^Scout/]);
+    await sheet.getByRole("button", { name: "Bring 2 bots over" }).click();
+    await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(sheet.getByTestId("bring-here")).toHaveText([/^Pebble.*Open$/, /^Scout.*Open$/]);
+    await sheet.getByTestId("bring-here").first().getByRole("button", { name: "Open" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByTestId("first-run")).toHaveCount(0);
+
+    const rail = page.getByTestId("bot-list");
+    await expect(rail.getByRole("button", { name: /^Pebble\b/ })).toBeVisible();
+    await expect(rail.getByRole("button", { name: /^Scout\b/ })).toBeVisible();
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript.getByText("Standup at ten.")).toBeVisible();
+    const line = transcript.getByTestId("fresh-start");
+    await expect(line).toContainText("Brought over from OpenClaw on");
+    await expect(line).toContainText("Pebble starts fresh from here, with its memory.");
+  } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("brings a home's two bots over, and the main chat ends in its line", async ({ page }) => {
+  await bringsBoth(page);
+});
+
+test("ends the bringing over when the window never sees the second bot's import running", async ({
+  page,
+}) => {
+  await bringsBoth(page, missingSecondImport);
+});

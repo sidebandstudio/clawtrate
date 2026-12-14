@@ -1,0 +1,16 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - status:
+    - heading "Still connecting to studio…" [level=2]
+    - paragraph: Check that the machine is online.
+  - button "Try now"
+  - button "studio, reconnecting."
+  - button "Settings"
+- status

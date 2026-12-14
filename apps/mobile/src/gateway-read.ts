@@ -17,8 +17,18 @@ import {
   type GatewayStamp,
   type Task,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  createRef,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AppState } from "react-native";
+import type { Route } from "./navigation.ts";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
 
 const onAppState = (changed: () => void) => {
@@ -47,12 +57,26 @@ export function useOpenedOn(
   return opened;
 }
 
+// A reconnect can remount the chat. Only navigating to the task again starts a new visit.
+export function useTaskVisit(route: Route) {
+  return useMemo(
+    () =>
+      route.name === "task" || route.name === "new"
+        ? { key: route.key, keptUnread: createRef<boolean>() }
+        : null,
+    [route],
+  );
+}
+
+export const TaskVisit = createContext<ReturnType<typeof useTaskVisit>>(null);
+
 export function useGatewayRead(
   connection: ConnectionState,
   task: Task,
   ready: boolean,
   send: (command: BridgeCommand) => Promise<unknown>,
 ): void {
+  const visit = useContext(TaskVisit);
   const foreground = useSyncExternalStore(onAppState, inForeground);
   const openedOn = useOpenedOn(connection);
   const may =
@@ -71,7 +95,8 @@ export function useGatewayRead(
   const marker = task.unreadMarker ?? null;
   useEffect(() => {
     if (!may || (opened.current && !(unread && marker === null))) return;
-    const read = (asked: Task) =>
+    const read = (asked: Task) => {
+      if (visit?.key === asked.key && visit.keptUnread.current) return;
       void send({ type: "markTask", key: asked.key, unread: false, opened: true }).then(
         () => {
           opened.current = true;
@@ -87,6 +112,7 @@ export function useGatewayRead(
         },
         () => {},
       );
+    };
     read(now.current.task);
-  }, [may, unread, marker, task.key, send]);
+  }, [may, unread, marker, task.key, send, visit]);
 }

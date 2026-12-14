@@ -1,0 +1,175 @@
+// A subscription's own folder, which the engine makes inside its home when a person adds one and
+// gives no folder: new for each subscription, and private to the person. When the subscription is
+// removed the engine removes that folder only while it is empty and still, beyond doubt, the one it
+// made at the one path it gives it. A folder that holds anything is kept whole, since nothing tells
+// who put what is in it there; a folder the person gave, and an agent's own default home, are never
+// touched. Nothing in a folder is ever opened or read.
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  rmdirSync,
+  type BigIntStats,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import type { EffectHandler, EffectReport } from "../worker.ts";
+
+/** The folder in the engine's home that holds the subscriptions' own folders. */
+export const SUBSCRIPTIONS_FOLDER = "subscriptions";
+
+/** An id that is one plain name in a path. */
+const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/** The engine's own home as the system names it; as given when it cannot be resolved. */
+function realOrGiven(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** The one path the engine gives subscription `id`'s own folder; undefined for an id that can't be one. */
+export function madeHomePath(engineHome: string, id: string): string | undefined {
+  if (!PLAIN_ID.test(id)) return undefined;
+  return join(realOrGiven(engineHome), SUBSCRIPTIONS_FOLDER, id);
+}
+
+/**
+ * Makes subscription `id`'s own folder, readable by the person alone, and answers its path. Its
+ * parent is made too when there is none; a parent that is not a plain folder (a link, a file) and
+ * anything already at the path are refused, as an `Error`: a folder is never taken over.
+ */
+export function makeHome(engineHome: string, id: string): string {
+  const folder = madeHomePath(engineHome, id);
+  if (folder === undefined) throw new Error("That subscription's folder can't be named.");
+  const parent = join(folder, "..");
+  try {
+    mkdirSync(parent, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  if (!lstatSync(parent).isDirectory()) {
+    throw new Error("The app's folder for subscriptions isn't a folder.");
+  }
+  mkdirSync(folder, { mode: 0o700 });
+  // The mode a mask may have narrowed, set as it is meant.
+  chmodSync(folder, 0o700);
+  return folder;
+}
+
+/**
+ * How the removal of a subscription's own folder ended, as the record keeps it: `deleted`, it was
+ * empty and is removed; `gone`, nothing was at its path; `kept`, left whole; `unchecked`, the
+ * system would not let it be checked, so it is left as it is.
+ */
+export type MadeHomeEnd = "deleted" | "gone" | "kept" | "unchecked";
+
+/**
+ * Why it was left: `holds-files`, something is in it; `not-the-folder`, what is at its path is not
+ * beyond doubt the folder the engine made (another folder, a link, a parent that is a link, or a
+ * folder confirmed in its place); `unreachable`, it or its parent can't be reached.
+ */
+export type MadeHomeReason = "holds-files" | "not-the-folder" | "unreachable";
+
+/** How a removal ended, and why when it left the folder. */
+export type MadeHomeResult = { end: MadeHomeEnd; reason?: MadeHomeReason };
+
+const KEPT = (reason: MadeHomeReason): MadeHomeResult => ({
+  end: reason === "unreachable" ? "unchecked" : "kept",
+  reason,
+});
+
+/**
+ * Removes a subscription's own folder when it is empty: only at the path the engine gives it, only
+ * while it is the very folder the engine made (`made`, its identity when it was made, which a
+ * confirm never changes) under a plain parent, never through a link. One removal of an empty
+ * folder, never of anything in it: a folder that holds anything, even something that appears while
+ * this runs, is kept whole.
+ */
+export function removeMadeHome(
+  engineHome: string,
+  subscriptionId: string,
+  home: string,
+  made: string | null,
+): MadeHomeResult {
+  const folder = madeHomePath(engineHome, subscriptionId);
+  if (folder === undefined || home !== folder || made === null) return KEPT("not-the-folder");
+  const parent = lstatOrCode(join(folder, ".."));
+  if (typeof parent === "string")
+    return parent === "ENOENT" ? { end: "gone" } : KEPT("unreachable");
+  if (!parent.isDirectory()) return KEPT("not-the-folder");
+  const found = lstatOrCode(folder);
+  if (typeof found === "string") return found === "ENOENT" ? { end: "gone" } : KEPT("unreachable");
+  // A link, a file, or another folder put at the path is not the one the engine made.
+  if (!found.isDirectory() || !sameFolder(made, found)) return KEPT("not-the-folder");
+  try {
+    // The folder alone: the system refuses it when anything is in it.
+    rmdirSync(folder);
+    return { end: "deleted" };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { end: "gone" };
+    // Something is in it, or came into it: kept whole, with whatever it holds.
+    return KEPT(code === "ENOTEMPTY" || code === "EEXIST" ? "holds-files" : "unreachable");
+  }
+}
+
+/** `removeMadeHome`'s end alone. */
+export const deleteMadeHome = (
+  engineHome: string,
+  subscriptionId: string,
+  home: string,
+  made: string | null,
+): MadeHomeEnd => removeMadeHome(engineHome, subscriptionId, home, made).end;
+
+/** What is at `path`, not following a link; the system's code when it won't say. */
+function lstatOrCode(path: string): BigIntStats | string {
+  try {
+    return lstatSync(path, { bigint: true });
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code ?? "unknown";
+  }
+}
+
+/** The kept identity's last two parts against what is at the path, as `ownHome` compares them. */
+function sameFolder(kept: string, found: BigIntStats): boolean {
+  const [ino, birth] = kept.split(":").slice(-2);
+  return ino === String(found.ino) && (birth === "0" || birth === String(found.birthtimeNs));
+}
+
+export interface SubscriptionEffectOptions {
+  /** Ends the sign-in the engine started for a subscription, and waits for its program to end. */
+  readonly endSignIn?: (subscriptionId: string) => Promise<void>;
+}
+
+/**
+ * The effect a removal of a subscription whose folder the engine made queues: a sign-in the engine
+ * started for it ended first, then that folder removed when it is empty, once. How it ended is
+ * reported, so the record says so after the subscription is gone; it is never tried again.
+ */
+export function subscriptionEffectHandlers(
+  engineHome: string,
+  options: SubscriptionEffectOptions = {},
+): Record<string, EffectHandler> {
+  return {
+    async "subscription.home.remove"(effect): Promise<EffectReport> {
+      const { subscriptionId, home, made } = effect.payload;
+      const id = String(subscriptionId);
+      let result: MadeHomeResult;
+      try {
+        await options.endSignIn?.(id);
+        result = removeMadeHome(
+          engineHome,
+          id,
+          String(home),
+          typeof made === "string" ? made : null,
+        );
+      } catch {
+        result = KEPT("unreachable");
+      }
+      return { kind: "subscription.home.cleaned", payload: { subscriptionId: id, ...result } };
+    },
+  };
+}

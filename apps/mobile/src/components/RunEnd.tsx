@@ -5,9 +5,10 @@
 // its title that opens it again. Try again sends what the desktop's does (`turnErrorOf`): the same
 // message as a new run, on the gateway the chat was opened on, with write held, once per press;
 // a refusal is said under it, scrubbed. Raw is read from core when it opens and shown scrubbed.
-// The run line opens, in place, to the run's record (7.7): the model, the effort the task asks
-// for and the run id with "Copy run id". What it can't do on a phone: it has no hover, so the
-// record is its tooltip only once opened, and it folds in no skill notes, which the phone doesn't
+// The run line opens, in place, to the run's record (7.7): the model and the effort the task asks
+// for, each only when reported. The run id is a level down, in the sheet touch and hold on the
+// line opens with "Copy run id" (RunActivity.tsx). What it can't do on a phone: it has no hover,
+// so the record shows only once opened, and it folds in no skill notes, which the phone doesn't
 // read (F-560). Opening or closing any of them keeps the reader where they are.
 
 import {
@@ -20,23 +21,26 @@ import {
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { useView, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
-import { endingOf, turnErrorOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
 import { scrubValue } from "../presentation/action-details.ts";
-import { COMPOSER_WORDS, refusalWords, sendWait } from "../presentation/composer.ts";
+import { refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
   ENDING_WORDS as W,
+  onEngine,
+  turnErrorPlan,
   type RunLineRow,
   type StopNoteRow,
   type TurnErrorRow,
 } from "../presentation/endings.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
-import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { CloseIcon, WarnIcon } from "./icons.tsx";
+import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /** What an ending acts in: the task, its bot's name, and the gateway the chat was opened on. */
 export type EndingEnv = { taskKey: string; bot: string; opened: GatewayStamp };
@@ -84,7 +88,7 @@ export function StopNote({ row }: { row: StopNoteRow }) {
 
 /** A failed run's Raw, once read: what it holds, scrubbed, or why it is not here. */
 function RunRaw({ read }: { read: RunRawRead | null }) {
-  const { redact } = useRuntime();
+  const { redact, engine } = useRuntime();
   if (!read) return <Txt color="text-muted">{W.reading}</Txt>;
   if (read.status === "available")
     return (
@@ -100,7 +104,9 @@ function RunRaw({ read }: { read: RunRawRead | null }) {
     <Txt testID="run-raw-state" size={S["text-sm"]} color="text-muted">
       {read.status === "too-large"
         ? W.tooLarge(W.holds[read.holds], read.chars, read.limit)
-        : W.notKept(read.holds ? W.holds[read.holds] : null)}
+        : engine && !read.holds
+          ? W.notKeptHere
+          : W.notKept(read.holds ? W.holds[read.holds] : null)}
     </Txt>
   );
 }
@@ -120,10 +126,13 @@ export function TurnError({
   onToggle: (open: boolean) => void;
 }) {
   const { c } = useTheme();
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, engine } = useRuntime();
   const [dismissed, setDismissed] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
-  const [read, setRead] = useState<RunRawRead | { status: "failed" } | null>(null);
+  const [payloadOpen, setPayloadOpen] = useState(false);
+  const [read, setRead] = useState<
+    RunRawRead | { status: "failed" } | { status: "not-yet"; line: string } | null
+  >(null);
   const reading = useRef(false);
   const [retrying, setRetrying] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -151,17 +160,18 @@ export function TurnError({
     onToggle(!next);
   };
 
-  const showRaw = (open: boolean) => {
-    setRawOpen(open);
-    onToggle(open);
-    // Read when it is opened, as a step's raw is; it is not in the state.
-    if (open && !reading.current && (!read || read.status === "failed")) {
+  const readPayload = () => {
+    if (!reading.current && (!read || read.status === "failed")) {
       reading.current = true;
       setRead(null);
       void send({ type: "readRunRaw", key: env.taskKey, runId: row.runId })
         .then(
           (answer) => mounted.current && setRead(answer ?? { status: "not-kept", holds: null }),
-          () => mounted.current && setRead({ status: "failed" }),
+          (error: unknown) => {
+            if (!mounted.current) return;
+            const line = notAvailable(W.raw, error);
+            setRead(line ? { status: "not-yet", line } : { status: "failed" });
+          },
         )
         .finally(() => {
           reading.current = false;
@@ -169,18 +179,26 @@ export function TurnError({
     }
   };
 
+  const showRaw = (open: boolean) => {
+    setRawOpen(open);
+    onToggle(open);
+    if (!open) setPayloadOpen(false);
+    else if (!row.details) readPayload();
+  };
+
   /** Try again: what the card's run sends now, as the chat is now, once per press. */
   const tryAgain = () => {
     if (pressing.current || AppState.currentState !== "active") return;
     const state = client.store.get();
     const waits = sendWait(env.opened, state);
-    if (waits) return setRefused(COMPOSER_WORDS[waits]);
+    if (waits) return setRefused(waitWords(waits, state.connection));
     if (!canWrite(state.connection)) return setRefused(TASK_ACTION_WORDS.connectionChanged);
     const transcript = state.transcripts[env.taskKey];
     const run = transcript?.runs.find((each) => each.id === row.runId);
-    const ending = run && endingOf(run, transcript);
+    const on = engine ? engineMachine(state.connection) : undefined;
+    const ending = run && endingOf(run, transcript, onEngine(on));
     if (!transcript || !run || !ending) return;
-    const said = turnErrorOf(run, ending as TurnErrorEnding, transcript, env.taskKey, env.bot);
+    const said = turnErrorPlan(run, ending as TurnErrorEnding, transcript, env.bot, on);
     const resend = said.resend;
     if (!resend || said.sending) return;
     const key = env.taskKey;
@@ -254,32 +272,29 @@ export function TurnError({
         <Txt testID="turn-error-title" weight="medium" style={{ flex: 1 }}>
           {row.title}
         </Txt>
-        <Pressable
+        <RoundButton
           ref={close}
           testID="turn-error-dismiss"
-          accessibilityRole="button"
-          accessibilityLabel={W.dismiss}
-          hitSlop={(TOUCH.taskRow - 28) / 2}
+          label={W.dismiss}
+          small
+          fill="button-fill"
           onPress={() => {
             fold(true);
+            // On the engine, held to the engine the chat was opened on, as its other writes are.
             if (row.releases)
-              void send({ type: "dismissNotRun", key: env.taskKey, runId: row.runId }).catch(
-                () => {},
-              );
-          }}
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 14,
-            alignItems: "center",
-            justifyContent: "center",
+              void send({
+                type: "dismissNotRun",
+                key: env.taskKey,
+                runId: row.runId,
+                ...(engine ? { stamp: env.opened } : {}),
+              }).catch(() => {});
           }}
         >
           <CloseIcon color={c["text-muted"]} size={14} />
-        </Pressable>
+        </RoundButton>
       </View>
       {row.reason !== "" && (
-        <Txt testID="turn-error-reason" size={S["text-sm"]}>
+        <Txt testID="turn-error-reason" size={S["text-sm"]} color="text-muted">
           {row.reason}
         </Txt>
       )}
@@ -352,16 +367,32 @@ export function TurnError({
               </Txt>
             </View>
           )}
-          {row.details && (
-            <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+          {row.details && !payloadOpen && (
+            <Txt testID="turn-error-details" size={S["text-sm"]} selectable>
               {row.details}
             </Txt>
           )}
-          {/* What the gateway sent of the failure; with only its words, nothing more. */}
-          {!row.details &&
+          {row.details && row.rawEvent && (
+            <Button
+              label={W.raw}
+              testID="turn-error-payload-toggle"
+              variant="quiet"
+              onPress={() => {
+                setPayloadOpen(!payloadOpen);
+                onToggle(!payloadOpen);
+                if (!payloadOpen) readPayload();
+              }}
+            />
+          )}
+          {/* Keep the gateway's sentence visible once, even when the raw event is open. */}
+          {(!row.details || payloadOpen) &&
             (read?.status === "failed" ? (
               <Txt testID="run-raw-error" color="text-muted">
                 Couldn't read Raw.
+              </Txt>
+            ) : read?.status === "not-yet" ? (
+              <Txt testID="run-raw-not-yet" color="text-muted">
+                {read.line}
               </Txt>
             ) : (
               <RunRaw read={read} />
@@ -372,82 +403,18 @@ export function TurnError({
   );
 }
 
-/**
- * The run line (7.7): one quiet line after everything the run put in the transcript, with its
- * chevron; opened, the run's record. Open stays open, as the desktop keeps it (`viewKeys.run`).
- */
-export function RunLine({
-  row,
-  taskKey,
-  effort,
-  onToggle,
-}: {
-  row: RunLineRow;
-  taskKey: string;
-  /** The reasoning effort the task asks for. */
-  effort: string | null;
-  onToggle: (open: boolean) => void;
-}) {
-  const { c } = useTheme();
-  const [open, setOpen] = useView<boolean>(taskKey, viewKeys.run(row.runId), false);
-  const R = actionWords.RUN_LINE;
-  const record = `${row.model ?? R.modelNotReported} · ${R.effort(effort)}`;
+/** The gateway's run record, inside the activity disclosure: only what the gateway reported. */
+export function RunRecord({ row, effort }: { row: RunLineRow; effort: string | null }) {
+  const record = actionWords.RUN_LINE.record(row.model, effort);
+  if (!record) return null;
   return (
-    <View>
-      <Pressable
-        testID="run-line"
-        accessibilityRole="button"
-        accessibilityLabel={row.text}
-        accessibilityState={{ expanded: open }}
-        onPress={() => {
-          setOpen(!open);
-          onToggle(!open);
-        }}
-        style={{
-          minHeight: TOUCH.taskRow,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: S["space-2"],
-          paddingHorizontal: 14,
-        }}
-      >
-        <Txt
-          testID="run-line-text"
-          size={S["text-sm"]}
-          color="text-faint"
-          style={{ flexShrink: 1 }}
-        >
-          {row.head}
-          {row.failed && (
-            <Txt size={S["text-sm"]} color="danger">
-              {` · ${row.failed}`}
-            </Txt>
-          )}
-          {row.problems !== "" && ` · ${row.problems}`}
-        </Txt>
-        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-          <ChevronIcon color={c["text-faint"]} size={12} />
-        </View>
-      </Pressable>
-      {open && (
-        <View
-          testID="run-record"
-          style={{ paddingHorizontal: 14, gap: S["space-1"], paddingBottom: S["space-2"] }}
-        >
-          <Txt size={S["text-sm"]} color="text-muted">
-            {record}
-          </Txt>
-          <Txt testID="run-id" size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-            {row.runId}
-          </Txt>
-          <Button
-            testID="copy-run-id"
-            label={W.copyRunId}
-            variant="quiet"
-            onPress={() => void copy(row.runId, W.copiedRunId)}
-          />
-        </View>
-      )}
-    </View>
+    <Txt
+      testID="run-record"
+      size={S["text-sm"]}
+      color="text-muted"
+      style={{ paddingHorizontal: 14, paddingBottom: S["space-2"] }}
+    >
+      {record}
+    </Txt>
   );
 }

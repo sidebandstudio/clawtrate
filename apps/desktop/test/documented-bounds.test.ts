@@ -48,7 +48,6 @@ import {
   ACCOUNT_STATUS_WAIT_MS,
   FIRST_BOT_ACCOUNT_CHECK_MS,
   FIRST_BOT_PROBE_MS,
-  UNLOCK_NEWER_READ_WAIT_MS,
 } from "../../../packages/core/src/accounts.ts";
 import * as actions from "../../../packages/core/src/actions.ts";
 import * as attachments from "../../../packages/core/src/attachments.ts";
@@ -57,14 +56,19 @@ import * as botRequests from "../../../packages/core/src/bot-requests.ts";
 import * as bounds from "../../../packages/core/src/bounds.ts";
 import * as bridge from "../../../packages/core/src/bridge.ts";
 import * as chatFiles from "../../../packages/core/src/chat-files.ts";
+import * as claudeCode from "../../../packages/core/src/claude-code.ts";
 import * as client from "../../../packages/core/src/client.ts";
+import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
+import * as desktop from "../../../packages/core/src/desktop.ts";
+import * as fileNames from "../../../packages/core/src/file-names.ts";
 import * as files from "../../../packages/core/src/files.ts";
 import * as gatewaySchema from "../../../packages/core/src/gateway-schema.ts";
 import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
 import * as notifications from "../../../packages/core/src/notifications.ts";
+import * as nothingNew from "../../../packages/core/src/nothing-new.ts";
 import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as quotes from "../../../packages/core/src/quotes.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
@@ -72,6 +76,7 @@ import * as search from "../../../packages/core/src/search.ts";
 import * as setupCode from "../../../packages/core/src/setup.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
 import * as usageEngine from "../../../packages/core/src/usage-engine.ts";
+import * as wholeReads from "../../../packages/core/src/whole-reads.ts";
 import {
   FIRST_BOT_RECONNECT_WAIT_MS,
   FIRST_BOT_REREAD_MS,
@@ -130,10 +135,15 @@ it("F-504: the first bot's setup documents its waiting limits", () => {
   expect(lastCell("First-bot later re-read")).toBe(written(FIRST_BOT_REREAD_SLOW_MS));
 });
 
+it("F-642: a quiet run's two minutes are registered with the app's bounds", () => {
+  expect(docs).toContain(
+    `\n  - \`NOTHING_NEW_AFTER_MS\` ${written(nothingNew.NOTHING_NEW_AFTER_MS)}: `,
+  );
+});
+
 it("#1008: a sign-in's confirmation documents its wait", () => {
   expect(lastCell("Sign-in confirmation")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
   expect(lastCell("Where a sign-in landed")).toBe(written(ACCOUNT_LANDED_WAIT_MS));
-  expect(lastCell("Unlock's newer read")).toBe(written(UNLOCK_NEWER_READ_WAIT_MS));
 });
 
 /** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */
@@ -380,14 +390,19 @@ const constantModules = {
   bounds,
   bridge,
   chatFiles,
+  claudeCode,
   client,
   computer,
   computerLimits,
+  desktop,
+  diagnostics,
+  fileNames,
   files,
   gatewaySchema,
   gatewaySettings,
   mapping,
   notifications,
+  nothingNew,
   pictures,
   quotes,
   runs,
@@ -397,6 +412,7 @@ const constantModules = {
   stateBounds,
   usageEngine,
   webHost,
+  wholeReads,
 };
 /** The values the constant `name` has in those modules: one, unless it is missing or exported twice. */
 const constantValues = (name: string) =>

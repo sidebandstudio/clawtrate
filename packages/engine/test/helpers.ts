@@ -1,0 +1,197 @@
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
+
+/**
+/**
+ * Takes the machines bots work on back out, for a test that stands in for a record from before
+ * them. The check-in tables keep the run statuses they allow: nothing before wrote the new one.
+ * The newest link: each earlier one builds on it.
+ */
+export const BEFORE_MACHINES =
+  "DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
+
+/**
+ * Takes the folder a task's saved conversation was made in back out, for a test that stands in for
+ * a record from before it.
+ */
+export const BEFORE_AGENT_HOME = `${BEFORE_MACHINES} ALTER TABLE tasks DROP COLUMN agent_home;`;
+
+/** Takes the work items' changes back out, for a test that stands in for a record from before them. */
+export const BEFORE_ITEM_CHANGES = `${BEFORE_AGENT_HOME} ALTER TABLE items DROP COLUMN changes_json;`;
+
+/** Takes where messages came into their turns back out, for a test that stands in for a record from before it. */
+export const BEFORE_MESSAGE_PLACE = `${BEFORE_ITEM_CHANGES} ALTER TABLE messages DROP COLUMN calls_before;`;
+
+/** Takes the push key's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_PUSH_KEY = `${BEFORE_MESSAGE_PLACE} ALTER TABLE devices DROP COLUMN push_key_json;`;
+
+/** Takes the replies' references back out, for a test that stands in for a record from before them. */
+export const BEFORE_REPLIES = `${BEFORE_PUSH_KEY} ALTER TABLE messages DROP COLUMN reply_json; DROP INDEX receipts_by_started_message;`;
+
+/** Takes the retries' table back out, for a test that stands in for a record from before it. */
+export const BEFORE_RETRIES = `${BEFORE_REPLIES} DROP TABLE retries; DROP TABLE turn_homes;`;
+
+/** Takes the work items' times back out, for a test that stands in for a record from before them. */
+export const BEFORE_ITEM_TIMES = `${BEFORE_RETRIES} ALTER TABLE items DROP COLUMN started_at; ALTER TABLE items DROP COLUMN ended_at;`;
+
+/** Takes the started tasks' bindings back out, for a test that stands in for a record from before them. */
+export const BEFORE_HANDOFFS = `${BEFORE_ITEM_TIMES} DROP TABLE handoffs;`;
+
+/** Takes the made homes' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_MADE_HOME = `${BEFORE_HANDOFFS} ALTER TABLE subscriptions DROP COLUMN home_made; ALTER TABLE subscriptions DROP COLUMN made_identity; DROP TABLE subscription_removals;`;
+
+/**
+ * Takes the model choice's migration back out, for a test that stands in for a record from before
+ * it. The turns' table keeps the failure kinds it allows: nothing before it wrote one.
+ */
+export const BEFORE_MODEL_CHOICE = `${BEFORE_MADE_HOME} ALTER TABLE turns DROP COLUMN failure_choice; ALTER TABLE bots DROP COLUMN model_subscription;`;
+
+/**
+ * Takes the turn's subscription's migration back out, for a test that stands in for a record from
+ * before it. The turns' table keeps the failure kind it allows: nothing before it wrote one.
+ */
+export const BEFORE_TURN_SUBSCRIPTION = `${BEFORE_MODEL_CHOICE} ALTER TABLE turns DROP COLUMN subscription_id;`;
+
+/** Takes the push choices' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_PUSH_CHOICES = `${BEFORE_TURN_SUBSCRIPTION} ALTER TABLE devices DROP COLUMN push_choices_json;`;
+
+/** Takes the item input's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_ITEM_INPUT = `${BEFORE_PUSH_CHOICES} ALTER TABLE items DROP COLUMN input_json;`;
+
+/** Takes the message command's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_MESSAGE_COMMAND = `${BEFORE_ITEM_INPUT} ALTER TABLE messages DROP COLUMN command_id;`;
+
+/** Takes the started task's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_STARTED_TASK = `${BEFORE_MESSAGE_COMMAND} ALTER TABLE items DROP COLUMN started_task_id;`;
+
+/** Takes the push address's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_PUSH_ADDRESS = `${BEFORE_STARTED_TASK} ALTER TABLE devices DROP COLUMN push_address;`;
+
+/** Takes the closed bots' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_CLOSED_TO = `${BEFORE_PUSH_ADDRESS} ALTER TABLE bots DROP COLUMN closed_to_json;`;
+
+/** Takes the failure detail's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_FAILURE_DETAIL = `${BEFORE_CLOSED_TO} ALTER TABLE turns DROP COLUMN failure_detail;`;
+
+/** Takes the picture count's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_PICTURE_REV = `
+  ${BEFORE_FAILURE_DETAIL}
+  ALTER TABLE bots DROP COLUMN picture_rev;
+  DROP TABLE purged_picture_revs;
+`;
+
+/** Takes the kept commands' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_KEPT_COMMANDS = `
+  ${BEFORE_PICTURE_REV}
+  ALTER TABLE bots DROP COLUMN label;
+  ALTER TABLE messages DROP COLUMN reactions_json;
+  DROP TABLE settings;
+  ALTER TABLE turns DROP COLUMN stop_reason;
+  DROP INDEX messages_handed;
+`;
+
+/** Takes the home identity's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_HOME_IDENTITY = `
+  ${BEFORE_KEPT_COMMANDS}
+  ALTER TABLE subscriptions DROP COLUMN home_identity;
+  ALTER TABLE subscriptions DROP COLUMN home_changed;
+`;
+
+/** Takes the bot makes' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_BOT_MAKES = `
+  ${BEFORE_HOME_IDENTITY}
+  DROP TABLE bot_makes;
+  ALTER TABLE bots DROP COLUMN client_changed;
+  ALTER TABLE messages DROP COLUMN line_json;
+`;
+
+/** Takes the handover mark's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_HANDED = `${BEFORE_BOT_MAKES} ALTER TABLE messages DROP COLUMN handed_at;`;
+
+/** Takes the client's mark's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_CLIENT_MARK = `${BEFORE_HANDED} ALTER TABLE messages DROP COLUMN by_client; ALTER TABLE receipts DROP COLUMN refused_for;`;
+
+/** Takes the message links' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_MESSAGE_LINKS = `${BEFORE_CLIENT_MARK} ALTER TABLE messages DROP COLUMN links_json;`;
+
+/** Takes the agents' lists' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_AGENT_COMMANDS = `
+  ${BEFORE_MESSAGE_LINKS}
+  ALTER TABLE bots DROP COLUMN commands_json;
+  ALTER TABLE bots DROP COLUMN commands_at;
+  ALTER TABLE bots DROP COLUMN commands_under;
+  ALTER TABLE bots DROP COLUMN commands_rev;
+`;
+
+/** Takes the task changes' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_TASK_CHANGES = `
+  ${BEFORE_AGENT_COMMANDS}
+  DROP TABLE task_changes;
+  ALTER TABLE tasks DROP COLUMN changed_files;
+  ALTER TABLE tasks DROP COLUMN files_rev;
+  ALTER TABLE tasks DROP COLUMN files_cut;
+`;
+
+/**
+ * Takes the models' migration back out, for a test that stands in for a record from before it. The
+ * turns' table keeps the failure kind it allows: nothing before it wrote one.
+ */
+export const BEFORE_MODELS = `
+  ${BEFORE_TASK_CHANGES}
+  ALTER TABLE subscription_state DROP COLUMN models_seen_json;
+  ALTER TABLE bots DROP COLUMN fast;
+  ALTER TABLE tasks DROP COLUMN model;
+  ALTER TABLE tasks DROP COLUMN effort;
+  ALTER TABLE tasks DROP COLUMN fast;
+  ALTER TABLE tasks DROP COLUMN fast_unavailable;
+  ALTER TABLE subscription_state DROP COLUMN models_json;
+  ALTER TABLE subscription_state DROP COLUMN models_at;
+`;
+
+/** Takes the message files' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_MESSAGE_FILES = `${BEFORE_MODELS} ALTER TABLE messages DROP COLUMN files_json;`;
+
+/** Takes the subscriptions' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_SUBSCRIPTIONS = `
+  ${BEFORE_MESSAGE_FILES}
+  DROP TABLE subscriptions;
+  DROP TABLE subscription_state;
+  ALTER TABLE bots DROP COLUMN subscription;
+  ALTER TABLE tasks DROP COLUMN agent_subscription;
+`;
+
+/** A path for a new record in a folder this test owns. */
+export const recordPath = (): string => join(tempDir("engine-"), "record.sqlite");
+
+/** A record with counting ids and a ready bot `bot-1` (put in without an event), closed when the test ends. */
+export function testRecord(path = recordPath(), options: RecordOptions = {}): EngineRecord {
+  let next = 0;
+  const record = openRecord(path, { newId: () => `id-${++next}`, ...options });
+  onTestFinished(() => record.close());
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(
+      `INSERT OR IGNORE INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+       VALUES ('bot-1', 'Bot', 'null', 'codex', 'full', 0, 'ready')`,
+    );
+  } finally {
+    db.close();
+  }
+  return record;
+}
+
+export const createTask = (record: EngineRecord, id = "create-1", at = 1000) =>
+  record.commit({ id, kind: "task.create", payload: { botId: "bot-1", title: "Plan" }, at });
+
+export const sendMessage = (record: EngineRecord, taskId: string, id: string, at = 2000) =>
+  record.commit({ id, kind: "message.send", payload: { taskId, text: "Hello" }, at });
+
+/** The created task's id, from the result of `createTask`. */
+export const taskIdOf = (result: ReturnType<typeof createTask>): string => {
+  const taskId = result.events[0]?.taskId;
+  if (taskId == null) throw new Error("no task was created");
+  return taskId;
+};

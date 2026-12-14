@@ -11,13 +11,24 @@ export const MERMAID_WORDS = {
   drawing: "Drawing the diagram…",
   /** The disclosure that shows a drawn diagram's source. */
   source: "Source",
-  /** The picture's tooltip: a click opens it in the picture viewer. */
+  /** The picture's tooltip and the control beside Source: each opens it in the picture viewer. */
   openLarger: "Open larger",
+  /** The control's full name, which diagram it opens: its visible words first. */
+  openLargerName: (label: string) => `Open larger: ${label}`,
   /** The picture's text, for a screen reader and the larger view. */
   sequenceLabel: (title: string | null, participants: string[]): string =>
     title
       ? `Sequence diagram: ${title}`
       : `Sequence diagram between ${listed(participants.slice(0, 6))}${participants.length > 6 ? " and others" : ""}`,
+  pieLabel: (title: string | null, slices: string[]): string =>
+    title
+      ? `Pie chart: ${title}`
+      : `Pie chart of ${listed(slices.slice(0, 5))}${slices.length > 5 ? " and others" : ""}`,
+  /** How a pie's slices are read by keyboard, and what each says. */
+  pieKeys: "Arrow keys go through its slices.",
+  pieSlice: (at: number, count: number, label: string, value: string, share: string) =>
+    `Slice ${at + 1} of ${count}: ${label}, ${value}, ${share}`,
+  pieTable: { label: "Slice", value: "Value", share: "Share" },
   flowchartLabel: (title: string | null, nodes: string[]): string =>
     title
       ? `Flowchart: ${title}`

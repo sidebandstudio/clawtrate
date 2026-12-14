@@ -73,6 +73,9 @@ const LINKS: Array<[string, Link]> = [
   ["<-.->", { line: "dotted", head: "arrow", both: true }],
   ["<==>", { line: "thick", head: "arrow", both: true }],
   ["<-->", { line: "solid", head: "arrow", both: true }],
+  // Read only where a link is due, after a node: `ops o--o xray` joins the nodes `ops` and `xray`.
+  ["o--o", { line: "solid", head: "circle", both: true }],
+  ["x--x", { line: "solid", head: "cross", both: true }],
   ["-.->", { line: "dotted", head: "arrow", both: false }],
   ["-.-", { line: "dotted", head: "none", both: false }],
   ["==>", { line: "thick", head: "arrow", both: false }],

@@ -34,7 +34,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -136,6 +136,7 @@
     - heading "disk_sizes.py" [level=3]
     - button "About disk_sizes.py"
     - button "Find in this file"
+    - button "Compare disk_sizes.py with another file"
     - button "Download disk_sizes.py"
     - button "Copy the text of disk_sizes.py"
     - button "Show in the whole window"

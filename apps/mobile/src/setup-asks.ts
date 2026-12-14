@@ -1,0 +1,145 @@
+import {
+  botMainConversation,
+  randomId,
+  sameStamp,
+  unansweredSend,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
+import type { SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { botListStamp } from "../../../packages/ui/src/stamp.ts";
+import type { Runtime } from "./runtime.ts";
+
+export type PhoneAsk = SetupAsk & { firstMessage?: true };
+
+type Pending = PhoneAsk & {
+  /** Every press sends under it, so a repeat of one that went is that message (`sendSetupMessage`). */
+  id: string;
+  key: string | null;
+  sessionId: string | null;
+  messageId: string | null;
+};
+
+/** A cached roster from a different connection cannot confirm either presence or removal. */
+function botListed(state: ClawtrateState, botId: string): boolean | null {
+  if (!botListStamp(state.connection, state.discovery)) return null;
+  return state.bots.some((bot) => bot.id === botId);
+}
+
+function available(ask: Pending, state: ClawtrateState, key: string, sessionId: string | null) {
+  const main = botMainConversation(ask.botId, state.tasksByBot[ask.botId]);
+  const historySession = state.transcripts[key]?.sessionId;
+  const session = historySession ?? main.sessionId;
+  return (
+    ask.state !== "sending" &&
+    sameStamp(ask.stamp, state.connection) &&
+    botListed(state, ask.botId) === true &&
+    main.key === key &&
+    (ask.key === null || ask.key === key) &&
+    (!main.sessionId || main.sessionId === session) &&
+    (sessionId === null || session === sessionId) &&
+    (!ask.messageId || outgoing(ask, state)?.status === "failed")
+  );
+}
+
+const outgoing = (ask: Pending, state: ClawtrateState) =>
+  ask.key !== null
+    ? state.transcripts[ask.key]?.outbox.find((message) => message.id === ask.messageId)
+    : undefined;
+
+/** The phone keeps each new bot's first message until core settles or removes it. */
+export function createSetupAsks(
+  read: () => ClawtrateState,
+  send: Runtime["send"],
+  changed: () => void,
+) {
+  const pending = new Map<string, Pending>();
+  return {
+    created(botId: string, ask?: PhoneAsk) {
+      const state = read();
+      if (ask && (ask.botId !== botId || !sameStamp(ask.stamp, state.connection))) return;
+      if (!ask || botListed(state, botId) === false) {
+        if (pending.delete(botId)) changed();
+        return;
+      }
+      // The gateway may list the main conversation after Create returns.
+      pending.set(ask.botId, {
+        ...ask,
+        id: ask.id ?? randomId(),
+        key: null,
+        sessionId: null,
+        messageId: null,
+      });
+      changed();
+    },
+    reconcile() {
+      if (pending.size === 0) return;
+      const state = read();
+      for (const ask of pending.values()) {
+        const status = outgoing(ask, state)?.status;
+        const settled =
+          ask.messageId !== null &&
+          (!status || status === "sent" || status === "handled" || status === "cancelled");
+        if (
+          ask.stamp?.target !== state.connection.target ||
+          (sameStamp(ask.stamp, state.connection) &&
+            (settled || botListed(state, ask.botId) === false))
+        ) {
+          pending.delete(ask.botId);
+          changed();
+        }
+      }
+    },
+    forTask(task: Task | undefined, state: ClawtrateState) {
+      if (!task?.isMain) return null;
+      const ask = pending.get(task.botId);
+      if (!ask) return null;
+      const key = task.key;
+      const sessionId =
+        ask.sessionId ?? task.sessionId ?? state.transcripts[task.key]?.sessionId ?? null;
+      if (!available(ask, state, key, sessionId)) return null;
+      const id = ask.messageId;
+      return {
+        state: ask.state,
+        ...(ask.firstMessage ? { firstMessage: ask.text } : {}),
+        // On the engine, a made bot's whole job, shown before the ask is pressed.
+        ...(ask.job !== undefined ? { job: ask.job } : {}),
+        ask: async () => {
+          const now = read();
+          if (pending.get(task.botId) !== ask || !available(ask, now, key, sessionId) || !ask.stamp)
+            return;
+          const sending: Pending = { ...ask, key, sessionId, state: "sending" };
+          pending.set(task.botId, sending);
+          changed();
+          let messageId = id;
+          let unanswered = false;
+          try {
+            if (id) await send({ type: "retryMessage", key, messageId: id });
+            else {
+              const receipt = await send({
+                type: "sendSetupMessage",
+                key,
+                text: ask.text,
+                stamp: ask.stamp,
+                id: ask.id,
+              });
+              messageId = receipt.messageId;
+            }
+          } catch (error) {
+            // A refusal leaves the same ask available for a press. One that went and whose answer
+            // was lost is in the chat or on its way there, as the composer's: never offered again.
+            unanswered = unansweredSend(error);
+          } finally {
+            if (pending.get(task.botId) === sending) {
+              // Only a queued message belongs to the conversation where it was sent.
+              const bound = messageId !== null ? sending : ask;
+              if (unanswered) pending.delete(task.botId);
+              else pending.set(task.botId, { ...bound, state: "unasked", messageId });
+              changed();
+            }
+          }
+        },
+      };
+    },
+  };
+}

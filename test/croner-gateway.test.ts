@@ -17,9 +17,9 @@ const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<
 
 /**
  * The croner each listed OpenClaw loads. A version added to OPENCLAW_VERSIONS needs its entry here.
- * The second test reads the OpenClaw a run installed: ci.yml's `check` installs the pin, and the
- * OpenClaw latest workflow installs npm's newest, which need not be listed yet. A listed version
- * is checked against its entry; any other against the croner packages/ui pins.
+ * The second test reads the OpenClaw a run installed: ci.yml's `test` installs the pin, and a run
+ * with another OpenClaw installed may meet one that is not listed yet. A listed version is
+ * checked against its entry; any other against the croner packages/ui pins.
  */
 const GATEWAY_CRONER: Record<OpenclawVersion, string> = {
   "2026.10.6": "10.0.1",
@@ -27,6 +27,7 @@ const GATEWAY_CRONER: Record<OpenclawVersion, string> = {
   "2026.11.11": "10.0.1",
   "2026.11.12": "10.0.1",
   "2026.11.13": "10.0.1",
+  "2026.12.1": "10.0.1",
 };
 
 it("@clawtrate/ui pins the croner version every listed OpenClaw runs", () => {

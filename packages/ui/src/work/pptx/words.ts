@@ -30,7 +30,12 @@ export const PPTX_WORDS = {
   cut: "Some of this deck is past what the preview draws; Download gives the whole file.",
   unreadable: "This presentation can't be shown here. Download saves it as it is.",
   notes: "Notes",
-  slide: "Slide",
+  /** The slide field's name: it is typed into to go to a slide. */
+  slide: "Go to slide",
+  /** The strip of slides: its control's and its own name. */
+  strip: "Slides",
+  showStrip: "Show the slides",
+  hideStrip: "Hide the slides",
   picture: "A picture on the slide",
   slideName: (n: number, total: number) => `Slide ${n} of ${total}`,
 };

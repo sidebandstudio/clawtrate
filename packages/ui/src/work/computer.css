@@ -119,11 +119,6 @@
   color: var(--text);
 }
 
-.screen-blank .button {
-  background: var(--bg-bubble);
-  color: var(--text);
-}
-
 .screen-watch {
   display: inline-flex;
   align-items: center;
@@ -726,6 +721,11 @@
 
 .computer-failure .files-alert {
   margin: 0;
+}
+
+.computer-steps-lead {
+  margin: 12px 0 10px;
+  font-size: var(--text-md);
 }
 
 .computer-none {

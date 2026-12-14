@@ -28,6 +28,7 @@ import {
   formatJson,
   MAX_INDENT_DEPTH,
   moreWords,
+  rawPlace,
   RAW_WORDS,
 } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
@@ -39,6 +40,7 @@ type Redact = (text: string) => string;
 
 export const ACTION_DETAIL_WORDS = {
   copyResult: "Copy result",
+  copyCommand: "Copy command",
   copyList: "Copy list",
   /** What a copy of a result the gateway cut says it copied. */
   received: "what was received",
@@ -46,6 +48,7 @@ export const ACTION_DETAIL_WORDS = {
   collapsed: "collapsed",
   /** Raw, while the connection is on another gateway than the one the chat was opened on. */
   elsewhere: "This chat was opened on another gateway. What it sent is read only from that one.",
+  elsewhereHere: "This chat was opened on another machine. What it sent can only be read there.",
 } as const;
 
 // Scrubbing ---------------------------------------------------------------------------
@@ -173,6 +176,8 @@ export type ShownLine = {
   uncut?: string;
   /** The detail is a command line. */
   mono: boolean;
+  /** The whole command line, where the line shows it as its object (`ActionLine.command`). */
+  command?: string;
   /** "exit 1", after the detail. */
   exit: string;
   /** A fold's detail names a problem. */
@@ -187,13 +192,16 @@ export function callLine(call: ActionCall, ctx: ReadingContext): ShownLine {
   const line = lineOf(call, ctx);
   const s = line.state;
   const took = tookOf(call);
+  // A command line is the object, whole and in one typeface, not its program over the rest.
+  const command = line.command;
   return {
     verb: line.verb,
-    object: line.object,
+    object: command ?? line.object,
     icon: line.icon,
     working: isOpenOutcome(line.outcome) && line.outcome !== "waiting" && !line.leaves,
-    detail: line.detail,
+    detail: command === undefined ? line.detail : "",
     ...(line.uncut !== undefined ? { uncut: line.uncut } : {}),
+    ...(line.command !== undefined ? { command: line.command } : {}),
     mono: line.mono,
     exit: line.exit,
     detailTone: null,
@@ -438,12 +446,13 @@ export type ShownRaw =
 /**
  * What Raw shows, as the desktop's panel lays it out, from the scrubbed call and payload
  * (`rawContentOf` over `redactCall`, `redactRaw`, `redactStep`). The ids and times it adds of its
- * own are scrubbed too.
+ * own are scrubbed too. On the engine, its loading and failed words name the machine (`on`).
  */
-export function rawShown(raw: RawContent, redact: Redact): ShownRaw {
-  if (raw.state === "loading") return { state: "loading", text: RAW_WORDS.loading };
+export function rawShown(raw: RawContent, redact: Redact, on?: string): ShownRaw {
+  const place = rawPlace(on);
+  if (raw.state === "loading") return { state: "loading", text: place.loading };
   if (raw.state === "unavailable") return { state: "unavailable", text: redact(raw.reason) };
-  if (raw.state === "failed") return { state: "failed", text: RAW_WORDS.failed, retry: raw.retry };
+  if (raw.state === "failed") return { state: "failed", text: place.failed, retry: raw.retry };
   const parts: RawPart[] = [];
   const block = (label: string, value: unknown, danger = false, truncated = false) =>
     parts.push({ type: "block", label, text: formatJson(value), danger, truncated });

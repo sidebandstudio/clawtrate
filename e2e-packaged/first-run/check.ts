@@ -13,11 +13,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
+import { ON_ENGINE } from "../../apps/desktop/src/engine/mode.ts";
 import { appEnv } from "../desktop-driver.ts";
 import { ACCOUNT_SAVE_PATIENCE_MS, RESULT_RESERVE_MS, WALK_BUDGET_MS } from "./patience.ts";
 import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
@@ -45,7 +47,8 @@ import {
   REQUIRED_SCOPES,
 } from "./screens.ts";
 import { observeMac } from "./system-observation.ts";
-import { forbiddenKind, STEPS, type Element } from "./verdict.ts";
+import { ENGINE_STEPS, forbiddenKind, STEPS, type Element, type Step } from "./verdict.ts";
+import { shownWhole, thisMacPhase } from "./this-mac.ts";
 
 // `out` is uploaded and gets only the sanitized result, the pictures of recognised screens and
 // the settings-read log. `raw` stays on the runner: the app's own output, the system
@@ -118,7 +121,8 @@ class Stop extends Error {
   }
 }
 
-const stepResults: RawStep[] = STEPS.map((step) => ({
+// The app on its own engine is walked only to its first screen; the gateway's set-up isn't taken.
+const stepResults: RawStep[] = (ON_ENGINE ? ENGINE_STEPS : STEPS).map((step) => ({
   step,
   status: "not-reached",
   seconds: 0,
@@ -162,6 +166,10 @@ let saveTries: number | null = null;
 let installLogWatch: ReturnType<typeof setInterval> | undefined;
 let active = stepResults[0]!;
 let latest: Element[] = [];
+/** How the this-Mac job's phase sets this Mac up: through first run's offer, or the row's press. */
+const thisMacWay = process.env.FIRST_RUN_THIS_MAC_WAY === "offer" ? "offer" : "row";
+/** First run offered this Mac after the first bot was made. */
+let offered = false;
 let child: ChildProcess | undefined;
 let appData: string | undefined;
 let launchError: Error | undefined;
@@ -210,7 +218,7 @@ function osascript(mode: string, target: string) {
   ).then(({ stdout }) => stdout.trimEnd());
 }
 
-const READS = new Set(["read", "conversation"]);
+const READS = new Set(["read", "conversation", "composer-value"]);
 
 async function ax(mode: string, target = ""): Promise<string> {
   if (launchError) throw new Stop("app-did-not-start", launchError.message);
@@ -264,7 +272,7 @@ function refuseForbidden(elements: Element[]) {
 
 async function sample(atStep = false) {
   try {
-    return await system.sample(active.step as (typeof STEPS)[number], child?.pid, atStep);
+    return await system.sample(active.step as Step, child?.pid, atStep);
   } catch (error) {
     throw new Stop("system-observation-failed", show(error));
   }
@@ -370,7 +378,7 @@ async function readElements(): Promise<Element[] | null> {
   try {
     const [snapshot, systemWindows] = await Promise.all([
       ax("read"),
-      system.sample(active.step as (typeof STEPS)[number], child?.pid, false, { retry: false }),
+      system.sample(active.step as Step, child?.pid, false, { retry: false }),
     ]);
     return [...systemWindows, ...parse(snapshot)];
   } catch {
@@ -392,7 +400,10 @@ async function capture(file: string): Promise<boolean> {
   let before: Element[] | null = null;
   let after: Element[] | null = null;
   let bounds: string | null = null;
+  let whole = false;
   try {
+    // Kept only when it can show nothing but the app: in front, uncovered, on the screen.
+    whole = child?.pid ? await shownWhole(child.pid) : false;
     before = await readElements();
     bounds = await windowBounds();
     // Without the window's rectangle macOS would take the whole display: still kept, privately.
@@ -407,7 +418,7 @@ async function capture(file: string): Promise<boolean> {
     pictures.push({ file, screen: null, withheld: "capture-failed" });
     return false;
   }
-  const decision = pictureDecision(before, after, bounds !== null);
+  const decision = pictureDecision(before, after, bounds !== null, whole);
   if (decision.withheld === null) renameSync(staged, join(out, file));
   pictures.push({ file, ...decision });
   return decision.withheld === null;
@@ -643,6 +654,55 @@ async function observeAccountSheet(savedAt: number): Promise<NonNullable<typeof 
   }
 }
 
+/** The engine's own process: a Node utility process of the app's, started by its main process. */
+function engineProcessRuns(): boolean {
+  const out = execFileSync("/bin/ps", ["-axww", "-o", "ppid=,command="], { encoding: "utf8" });
+  return out
+    .split("\n")
+    .some(
+      (line) =>
+        Number(line.trim().split(/\s+/)[0]) === child?.pid &&
+        /\s--utility-sub-type=node\.mojom\.NodeService(\s|$)/.test(line),
+    );
+}
+
+/**
+ * On a clean Mac the packaged app opens on its own engine: the bots, or first run's page of what
+ * the bots run on or its welcome when there are none, and never the screens of connecting a
+ * gateway. The engine runs in a process of its own and said nothing went wrong: it started inside
+ * the app, with its record and the login shell's PATH, or the window would not have opened.
+ */
+async function opensOnEngine(): Promise<Outcome> {
+  launch();
+  const bots = () =>
+    latest.some(({ role, text }) => role === "AXLandmarkNavigation" && text === "Bots");
+  const connectScreen = () =>
+    hasText(/^(?:Clawtrate didn't find OpenClaw here|Where does OpenClaw run\?)$/);
+  await waitFor(
+    "engine-workspace",
+    () => {
+      if (connectScreen())
+        throw new Stop("connect-screen-on-engine", "The app opened on a connect screen.", {
+          waitingFor: "engine-workspace",
+          lastHeading: heading(),
+        });
+      return (
+        bots() || firstBotWelcome() || hasText(/^(?:What your bots run on|Welcome to Clawtrate)$/)
+      );
+    },
+    60,
+  );
+  await ax("focus");
+  const output = readFileSync(appOutput, "utf8");
+  if (!engineProcessRuns() || /^\[engine\] /m.test(output))
+    throw new Stop("engine-not-running", "The app's engine isn't running.");
+  connectedAt = performance.now();
+  return "opened-on-engine";
+}
+
+/** Ends the walk after its steps on the engine; nothing failed. */
+class WalkEnded extends Error {}
+
 /** The open conversation's Conversation region: its composer and its Transcript's turns. */
 const readConversation = async () =>
   conversationView(await ax("conversation"), SCRIPTED_REPLY, FIRST_MESSAGE);
@@ -654,6 +714,10 @@ try {
     await system.confirmAudit();
     return "clean";
   });
+  if (ON_ENGINE) {
+    await step(1, opensOnEngine);
+    throw new WalkEnded();
+  }
   await step(1, async () => {
     launch();
     const notFound = () => hasText(/^Clawtrate didn't find OpenClaw here$/);
@@ -749,9 +813,27 @@ try {
       const label = composerLabel(latest);
       return !hasText(/^Make your first bot$/) && label !== null && label !== composerBefore;
     };
-    await waitFor("account-check-or-conversation", () => checking() || newConversation(), 60);
+    // On the gateway's own computer with this Mac not set up, the first bot's creation offers
+    // this Mac (BotComputer.tsx, #1803) over the new conversation: a person answers it first.
+    // Known by its two buttons together, which no other screen has: a check by its heading (the
+    // bot's name between two words) never saw it on the hosted Mac.
+    const offer = () =>
+      latest.some(({ role, text }) => role === "AXButton" && text === "Set up") &&
+      latest.some(({ role, text }) => role === "AXButton" && text === "Skip");
+    await waitFor(
+      "account-check-or-conversation",
+      () => checking() || newConversation() || offer(),
+      60,
+    );
     const checkingScreenObserved = checking();
     if (checkingScreenObserved) await capture("06-checking-account.png");
+    if (!offer()) await waitFor("new-conversation", () => newConversation() || offer(), 60);
+    if (offer()) {
+      offered = true;
+      // The this-Mac job's "offer" way sets this Mac up through it; every other run skips it.
+      await press(thisMacWay === "offer" ? "Set up" : "Skip");
+      await waitFor("the-offer-closes", () => !offer(), 30);
+    }
     await waitFor("new-conversation", newConversation, 60);
     const conversation = composerLabel(latest);
     accountProbe = {
@@ -808,6 +890,8 @@ try {
     await press("Settings", "inspection");
     await waitFor("gateway-settings", () => hasButton("Gateway") || hasText(/^Granted scopes$/));
     if (!hasText(/^Granted scopes$/)) await press("Gateway", "inspection");
+    await waitFor("gateway-details", () => hasButton("Details") || hasText(/^Granted scopes$/));
+    if (!hasText(/^Granted scopes$/)) await press("Details", "inspection");
     scopes.inspected = true;
     const readRows = () => {
       const rows = gatewayRows(latest);
@@ -860,14 +944,10 @@ try {
   if (!appAlive() && stepResults.every(({ status }) => status === "passed")) {
     fail(new Stop("app-stopped", "Clawtrate quit during the diagnostics."));
   }
-  const helper = existsSync(join(app, "Contents/Helpers/ClawtrateLocalGateway"))
-    ? process.env.FIRST_RUN_HELPER_SOURCE === "added-by-check"
-      ? "added-by-check"
-      : "bundled"
-    : "missing";
   const at = (moment: number | null) => (moment === null ? null : seconds(moment));
   const result: RawResult = {
     mode,
+    onEngine: ON_ENGINE,
     testedCommit: process.env.FIRST_RUN_TESTED_COMMIT ?? null,
     pullRequestHead: process.env.FIRST_RUN_PULL_REQUEST_HEAD || null,
     releaseVersion: process.env.FIRST_RUN_RELEASE_VERSION || null,
@@ -906,7 +986,6 @@ try {
       homeMode: homeInfo ? (homeInfo.mode & 0o777).toString(8) : null,
       homeOwnedByAppUser: homeInfo?.uid === process.geteuid?.(),
       homeIsDirectory: homeInfo?.isDirectory() === true,
-      localGatewayHelper: helper,
     },
   };
   // The full messages stay on the runner, beside the app's own output.
@@ -915,6 +994,50 @@ try {
     const checked = assertPublic(publicResult(result));
     verdict = checked.verdict;
     writeFileSync(join(out, "result.json"), JSON.stringify(checked, null, 2) + "\n");
+    // The this-Mac job's last phase, once the walk itself passed (this-mac.ts): its steps and
+    // fixed check names, in a file of their own.
+    // On the engine the app sets up no gateway, which the phase gives this Mac to: not taken.
+    if (verdict === "passed" && process.env.FIRST_RUN_THIS_MAC === "1" && !ON_ENGINE) {
+      const phase = await thisMacPhase({
+        appPid: child!.pid!,
+        appPath: app,
+        way: thisMacWay,
+        offered,
+        providerUrl: `http://127.0.0.1:${(provider!.address() as AddressInfo).port}`,
+        testWindowLog: process.env.TEST_WINDOW_LOG ?? "",
+        testWindowPid: Number(process.env.TEST_WINDOW_PID),
+        raw,
+        press: (name) => press(name, "inspection"),
+        read: async () => parse(await ax("read")),
+        focus: async () => void (await ax("focus")),
+        compose: async () => void (await ax("compose")),
+        composerValue: async () => {
+          const said = await ax("composer-value");
+          return said.startsWith("value:") ? said.slice("value:".length) : null;
+        },
+        type: async (text) => void (await ax("type", text)),
+        enter: async () => void (await ax("enter")),
+        conversation: () => ax("conversation"),
+        alive: appAlive,
+        capture: async (file) =>
+          (await capture(file))
+            ? null
+            : (pictures.findLast((picture) => picture.file === file)?.withheld ?? "capture-failed"),
+        appOutput: () => (existsSync(appOutput) ? readFileSync(appOutput, "utf8") : ""),
+        outcomeOf: (error) => (error instanceof Stop ? error.outcome : null),
+        privately,
+      }).catch((error: unknown) => {
+        privately("this-mac", error);
+        console.log("this-mac: the phase stopped on an unexpected error");
+        return { steps: [], checks: [{ check: "the this-Mac phase ran to its end", ok: false }] };
+      });
+      writeFileSync(join(out, "this-mac.json"), JSON.stringify(phase, null, 2) + "\n");
+      const passed =
+        phase.steps.length > 0 &&
+        phase.steps.every(({ status }) => status === "passed") &&
+        phase.checks.every(({ ok }) => ok);
+      if (!passed) verdict = "failed";
+    }
     writeFileSync(
       join(out, "settings-read.log"),
       checked.settingsReads.lines.map((line) => `${line}\n`).join(""),

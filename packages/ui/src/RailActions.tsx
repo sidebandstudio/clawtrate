@@ -446,11 +446,6 @@ export function ArchivedGroup({
 
 // The actions ----------------------------------------------------------------------
 
-/**
- * Run one action and report how it went: a refusal is announced and shown in
- * the rail's notice; while the engine waits for the gateway's owner to grant
- * access, the access bar says so.
- */
 /** The rail's notice for one action: a refusal, or what an action did beyond its name, with a way back. */
 export type RailNotice = {
   text: string;
@@ -458,6 +453,7 @@ export type RailNotice = {
   action?: { label: string; onSelect: () => void };
 };
 
+/** Run one action and report how it went: a refusal is announced and shown in the rail's notice. */
 export function useActionRunner(announce: (text: string) => void) {
   const [notice, setNotice] = useState<RailNotice | null>(null);
   useEffect(() => {

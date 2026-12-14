@@ -29,7 +29,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -113,6 +113,7 @@
     - button "About garden-plan.md"
     - button "Outline"
     - button "Find in this file"
+    - button "Compare garden-plan.md with another file"
     - button "Download garden-plan.md"
     - button "Copy the text of garden-plan.md"
     - button "Show in the whole window"
@@ -146,9 +147,10 @@
     - paragraph: The seed order took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
     - heading "Watering <b>schedule</b>" [level=2]
     - paragraph: The watering took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
-    - code: print("water", 2, "litres")
-    - button "Copy the code"
-    - status
+    - group "Python":
+      - button "Copy the code"
+      - code: print("water", 2, "litres")
+      - status
     - heading "Rain barrel" [level=3]
     - paragraph: The rain barrel took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
     - heading "Costs" [level=2]

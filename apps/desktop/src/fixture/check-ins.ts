@@ -139,8 +139,10 @@ export function fixtureCheckIns(
 /** The check-in commands, answered on the fixture's state; undefined for any other command. */
 export function checkInCommands(params: CheckInParams) {
   const config = configFor(params);
-  // With `updated`, the first read is answered before the update and every later one after it.
+  // With `updated`, the page's first read is answered before the update and every later one
+  // after it; a read for one bot's dialog is not the page's.
   let routines = params.checkins === "routines";
+  let pageReads = 0;
   return (
     command: BridgeCommand,
     get: () => ClawtrateState,
@@ -152,13 +154,16 @@ export function checkInCommands(params: CheckInParams) {
     };
     switch (command.type) {
       case "refreshCheckIns": {
+        if (params.checkins === "updated" && !command.botId) {
+          pageReads += 1;
+          routines = pageReads >= 2;
+        }
         const snapshot = shown(
           routines,
           config,
           Date.now(),
           get().bots.map((bot) => bot.id),
         );
-        if (params.checkins === "updated") routines = true;
         const stamp = gatewayStamp(get().connection);
         set({
           ...get(),

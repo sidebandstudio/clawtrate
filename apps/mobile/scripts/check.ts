@@ -10,6 +10,13 @@
 // (check-run.ts). A device or an instance it cannot remove is reported, and the
 // record kept.
 //
+// `node apps/mobile/scripts/check.ts --boot` creates and boots the device alone, ahead of the
+// checks, and says in `build/check-boot.json` how that went. CI runs it as a step of its own after
+// the app builds (booting during the build made the build about three times as long). The next
+// `pnpm mobile:check` in the checkout then waits for it if it's still booting and uses that device;
+// when that boot failed, it removes the device and boots a new one once more itself. The early
+// boot starts no development gateway, so its record has no instance to reset.
+//
 // Set CLAWTRATE_IOS_SHOTS=<folder> to also save each screen in light and dark.
 // Arguments after the command go to Vitest (`pnpm mobile:check --bail=1`).
 // CLAWTRATE_IOS_DEVICE_TYPE and CLAWTRATE_IOS_RUNTIME choose another device;
@@ -17,11 +24,12 @@
 // The checks and the device run in one time zone and locale, whatever the shell's (pin.ts).
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
+import { selectedTitles } from "../simulator/jobs.ts";
 import { saveDevLogs } from "../simulator/harness.ts";
 import { bootDevice, installApp, type SimctlRun } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
@@ -41,14 +49,16 @@ import {
   CHECKS_ENV,
   checksSetting,
   deviceSetting,
+  localeCommands,
   pinDiffers,
-  pinLocale,
   SIMULATOR_ENV,
 } from "./pin.ts";
 import { findDeveloperDir } from "./xcode.ts";
 
 const REPO = join(import.meta.dirname, "../../..");
 const RECORD = join(BUILD_DIR, "check-run.json");
+/** How the device's early boot (`--boot`) went, for the run that uses it. */
+const BOOT = join(BUILD_DIR, "check-boot.json");
 /** iPhone sizes the checks prefer, in order. */
 const DEVICE_TYPES = ["iPhone 17", "iPhone 16", "iPhone 17 Pro", "iPhone 18 Pro"];
 /** The foldable iPhone, which the iOS 27.1 runtime has. */
@@ -152,7 +162,7 @@ const CLEANUP = { timeout: 6 * 60_000, killSignal: "SIGKILL" } as const;
  * device by its recorded identity, the instance through the
  * dev tool with the run's id. A step that fails is reported and the record kept.
  */
-function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
+function clean(record: CheckRecord, env: NodeJS.ProcessEnv, gateway = true): boolean {
   let ok = true;
   if (record.device !== null || record.deviceName !== undefined) {
     const devices = JSON.parse(simctl(env, "list", "devices", "-j")) as {
@@ -204,7 +214,10 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
       } else console.log(`Removed the Simulator device ${found.name}.`);
     }
   }
-  if (devGateway("reset", "--instance", record.instance, "--run-id", record.run).status !== 0) {
+  if (
+    gateway &&
+    devGateway("reset", "--instance", record.instance, "--run-id", record.run).status !== 0
+  ) {
     console.error(
       `Could not reset the development gateway instance ${record.instance}; it was left as it is.`,
     );
@@ -215,32 +228,203 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
   return ok;
 }
 
-export async function main(): Promise<number> {
+/** An early boot's device and how its boot went. */
+type EarlyBoot = {
+  run: string;
+  state: "booting" | "booted" | "failed";
+  type?: string;
+  runtime?: string;
+  message?: string;
+};
+
+function readBoot(): EarlyBoot | null {
+  try {
+    const value = JSON.parse(readFileSync(BOOT, "utf8")) as Partial<EarlyBoot>;
+    if (typeof value.run !== "string" || !["booting", "booted", "failed"].includes(value.state!))
+      return null;
+    return value as EarlyBoot;
+  } catch {
+    return null;
+  }
+}
+
+function writeBoot(boot: EarlyBoot) {
+  writeFileSync(BOOT, `${JSON.stringify(boot, null, 2)}\n`, { mode: 0o600 });
+}
+
+/**
+ * `simctl` within a limit, killed outright at it: a hung simctl may ignore SIGTERM, and spawnSync
+ * would wait.
+ */
+const within =
+  (env: NodeJS.ProcessEnv): SimctlRun =>
+  (args, limitMs) =>
+    spawnSync("xcrun", ["simctl", ...args], {
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: limitMs,
+      killSignal: "SIGKILL",
+    });
+
+/** Create the run's device of the chosen kind, record it, and boot it. */
+function createAndBoot(
+  record: CheckRecord,
+  choice: ReturnType<typeof chooseDevice>,
+  env: NodeJS.ProcessEnv,
+) {
+  record.device = simctl(env, "create", record.deviceName!, choice.type, choice.runtime).trim();
+  writeRecord(RECORD, record);
+  console.log(`Device: ${record.deviceName} (${choice.label}), ${record.device}`);
+  // Appearance and locale writes run inside the boot's recovery so a device that stops being
+  // booted before the locale is written still gets the one boot more (#2043).
+  bootDevice(
+    record.device,
+    [["ui", record.device, "appearance", "light"], ...localeCommands(record.device)],
+    within(env),
+  );
+}
+
+/** The device's state as `simctl list` gives it, or undefined when it isn't listed. */
+function deviceState(udid: string, env: NodeJS.ProcessEnv): string | undefined {
+  const devices = JSON.parse(simctl(env, "list", "devices", "-j")) as {
+    devices: { [runtime: string]: Array<{ udid: string; state: string }> };
+  };
+  return Object.values(devices.devices)
+    .flat()
+    .find((device) => device.udid === udid)?.state;
+}
+
+/**
+ * Remove what an earlier run that has ended left. One that was an early boot started no
+ * development gateway, so it has none to reset.
+ */
+function cleanEarlier(previous: CheckRecord, env: NodeJS.ProcessEnv) {
+  console.log("Cleaning up after an earlier run that did not finish…");
+  if (!clean(previous, env, readBoot()?.run !== previous.run))
+    throw new Error("An earlier run's device or instance could not be removed.");
+}
+
+/**
+ * `--boot`: create and boot the device ahead of the run that uses it, and write how that went to
+ * BOOT. The run's record holds the device, so a later run cleans it up as any other.
+ */
+export function bootEarly(): number {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    DEVELOPER_DIR: findDeveloperDir(),
+    ...SIMULATOR_ENV,
+  };
+  // It may run before the app is built, which makes this folder too.
+  mkdirSync(BUILD_DIR, { recursive: true });
+  const previous = readRecord(RECORD);
+  if (previous && runnerAlive(previous))
+    throw new Error(`Another pnpm mobile:check (PID ${previous.pid}) is running in this checkout.`);
+  if (previous) cleanEarlier(previous, env);
+  const run = newRun();
+  const record: CheckRecord = {
+    run,
+    pid: process.pid,
+    started: startTime(process.pid) ?? "",
+    device: null,
+    deviceName: deviceName(run),
+    instance: instanceName(run),
+  };
+  // Named in BOOT before the record, so a run that finds the record knows it for this boot's.
+  const boot: EarlyBoot = { run, state: "booting" };
+  writeBoot(boot);
+  writeRecord(RECORD, record);
+  try {
+    const choice = chooseDevice(env);
+    Object.assign(boot, { type: choice.type, runtime: choice.runtime });
+    writeBoot(boot);
+    createAndBoot(record, choice, env);
+    writeBoot({ ...boot, state: "booted" });
+    console.log("The Simulator device is booted for the checks.");
+    return 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    writeBoot({ ...boot, state: "failed", message });
+    console.error(`The early boot failed: ${message}`);
+    return 1;
+  }
+}
+
+/**
+ * The device an early boot left booted for this run, after waiting for that boot to end, or
+ * undefined when there is none to use: then any earlier run is cleaned up as before. A boot that
+ * failed, or a device that is no longer booted, is removed, and why is returned for the boot this
+ * run tries once more.
+ */
+async function earlyDevice(
+  env: NodeJS.ProcessEnv,
+  choice: ReturnType<typeof chooseDevice>,
+): Promise<{ record: CheckRecord } | { failed: string } | undefined> {
+  const previous = readRecord(RECORD);
+  let boot = readBoot();
+  if (!previous || boot?.run !== previous.run) {
+    if (previous && runnerAlive(previous))
+      throw new Error(
+        `Another pnpm mobile:check (PID ${previous.pid}) is running in this checkout.`,
+      );
+    if (previous) cleanEarlier(previous, env);
+    // An early boot's file with no record of its own is left from one that ended before it.
+    if (boot) rmSync(BOOT, { force: true });
+    return undefined;
+  }
+  if (boot.state === "booting" && runnerAlive(previous)) {
+    console.log("Waiting for the Simulator device's early boot…");
+    const started = performance.now();
+    while (boot?.state === "booting" && runnerAlive(previous)) {
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      boot = readBoot();
+    }
+    console.log(`Waited ${Math.round((performance.now() - started) / 1000)} s for it.`);
+  }
+  const state =
+    boot?.state === "booted" && previous.device ? deviceState(previous.device, env) : undefined;
+  let failed: string | undefined;
+  if (boot?.state === "failed") failed = boot.message ?? "it said no more";
+  else if (boot?.state !== "booted") failed = "it ended before it said how it went";
+  else if (boot.type !== choice.type || boot.runtime !== choice.runtime)
+    failed = `it booted another kind of device than ${choice.label}`;
+  else if (state !== "Booted") failed = `its device was ${state ?? "not listed"} afterwards`;
+  if (failed === undefined) {
+    // This run's now: its own PID, so a later run doesn't take it for one that ended.
+    const record = { ...previous, pid: process.pid, started: startTime(process.pid) ?? "" };
+    writeRecord(RECORD, record);
+    rmSync(BOOT, { force: true });
+    console.log(`Device: ${record.deviceName} (${choice.label}), ${record.device}, booted early`);
+    return { record };
+  }
+  console.log(`The early boot failed (${failed}). Removing its device and booting once more…`);
+  if (!clean(previous, env, false))
+    throw new Error("The early boot's device could not be removed.");
+  rmSync(BOOT, { force: true });
+  return { failed };
+}
+
+export async function main(vitestArgs = process.argv.slice(2)): Promise<number> {
   if (!existsSync(APP_PATH))
     throw new Error(`There is no build at ${APP_PATH}. Run pnpm mobile:build first.`);
   const developerDir = findDeveloperDir();
   const env: NodeJS.ProcessEnv = { ...process.env, DEVELOPER_DIR: developerDir, ...SIMULATOR_ENV };
   const { maestro, javaHome } = tools(env);
 
-  const previous = readRecord(RECORD);
-  if (previous && runnerAlive(previous))
-    throw new Error(`Another pnpm mobile:check (PID ${previous.pid}) is running in this checkout.`);
-  if (previous) {
-    console.log("Cleaning up after an earlier run that did not finish…");
-    if (!clean(previous, env))
-      throw new Error("An earlier run's device or instance could not be removed.");
-  }
+  const choice = chooseDevice(env);
+  const early = await earlyDevice(env, choice);
+  const adopted = early && "record" in early ? early.record : undefined;
 
-  const run = newRun();
-  const name = deviceName(run);
-  const record: CheckRecord = {
+  const run = adopted?.run ?? newRun();
+  const record: CheckRecord = adopted ?? {
     run,
     pid: process.pid,
     started: startTime(process.pid) ?? "",
     device: null,
-    deviceName: name,
+    deviceName: deviceName(run),
     instance: instanceName(run),
   };
+  let engine: { close(): Promise<void> } | undefined;
   let child: ChildProcess | null = null;
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
@@ -263,90 +447,165 @@ export async function main(): Promise<number> {
   // Record the full device name before create and its identifier as soon as create returns.
   writeRecord(RECORD, record);
   try {
-    const choice = chooseDevice(env);
-    record.device = simctl(env, "create", name, choice.type, choice.runtime).trim();
-    writeRecord(RECORD, record);
-    console.log(`Device: ${name} (${choice.label}), ${record.device}`);
-    // Killed outright at its limit: a hung simctl may ignore SIGTERM, and spawnSync would wait.
-    const within: SimctlRun = (args, limitMs) =>
-      spawnSync("xcrun", ["simctl", ...args], {
-        env,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: limitMs,
-        killSignal: "SIGKILL",
-      });
-    bootDevice(record.device, ["ui", record.device, "appearance", "light"], within);
-    // Before the app is installed: the device's locale, then both sides' zone and locale compared.
-    pinLocale(record.device, within);
+    if (!adopted)
+      try {
+        createAndBoot(record, choice, env);
+      } catch (error) {
+        if (!early || !("failed" in early) || !(error instanceof Error)) throw error;
+        throw new Error(
+          `The Simulator device did not boot once more, after the early boot failed (${early.failed}): ${error.message}`,
+          { cause: error },
+        );
+      }
+    const device = record.device!;
+    // Before the app is installed: compare both sides' time zone and locale.
     const checks = checksSetting({ ...env, ...CHECKS_ENV });
-    const differs = pinDiffers(checks, deviceSetting(record.device, within));
+    const differs = pinDiffers(checks, deviceSetting(device, within(env)));
     if (differs) throw new Error(differs);
     console.log(
       `Time zone and locale, on the checks and the Simulator: ${checks.zone}, ${checks.locale}`,
     );
-    // Timed apart from the appearance command, which `bootDevice` times, so CI shows each.
-    installApp(record.device, APP_PATH, within);
+    // Timed apart from the boot's commands, which `bootDevice` times, so CI shows each.
+    installApp(device, APP_PATH, within(env));
     if (stopping) return 130;
 
-    console.log(
-      `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
-    );
-    const start = () => devGateway("start", "--instance", record.instance, "--run-id", run);
-    let started = start();
-    // These are the gateway health wait's two failures (startProblem in the dev tool).
-    if (
-      !stopping &&
-      started.status === 1 &&
-      /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
-        started.stderr ?? "",
-      )
-    ) {
-      console.log("The development gateway did not answer during startup. Starting it once more.");
-      started = start();
-    }
-    if (started.status !== 0)
-      throw new Error("pnpm dev-gateway start failed; its output above says which step.");
-    const gateway = readDevConnection(REPO, { instance: record.instance });
-    if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
-    const driverEnv = maestroEnv(await closedPort());
-    if (stopping) return 130;
-
-    child = spawn(
-      join(REPO, "node_modules/.bin/vitest"),
-      // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
-      ["run", "--root", join(import.meta.dirname, "../simulator"), ...process.argv.slice(2)],
+    const form = choice.type === DUO ? "duo" : "phone";
+    const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
+    const onlyLookedAt = titles.length === 1 && titles[0]!.startsWith("F-683:");
+    const fixtures = [
       {
-        cwd: REPO,
-        stdio: "inherit",
-        detached: true,
-        env: {
-          ...env,
-          ...CHECKS_ENV,
-          ...driverEnv,
-          JAVA_HOME: javaHome,
-          CLAWTRATE_IOS_MAESTRO: maestro,
-          CLAWTRATE_IOS_DEVICE: record.device,
-          CLAWTRATE_IOS_FORM: choice.type === DUO ? "duo" : "phone",
-          CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
-          CLAWTRATE_IOS_APP: APP_PATH,
-          CLAWTRATE_IOS_INSTANCE: record.instance,
-          CLAWTRATE_IOS_GATEWAY: gateway.url,
-          CLAWTRATE_IOS_TOKEN: gateway.token,
-        },
+        name: "ordinary",
+        filter: "!bot-pictures && !engine",
+        // This check pairs its own phone and uses no sample chats.
+        flags: onlyLookedAt ? ["--no-seed"] : [],
       },
+      { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
+      // These run on the engine, started here instead of the development gateway.
+      { name: "engine", filter: "engine", flags: [] },
+    ];
+    const selected = new Set<string>(
+      titles.map((title) => {
+        if (title.startsWith("F-535:")) return "pictures";
+        if (title.startsWith("on the engine:")) return "engine";
+        return "ordinary";
+      }),
     );
-    const code = await new Promise<number>((resolve) =>
-      child!.on("exit", (status) => resolve(status ?? 1)),
-    );
-    return stopping ? 130 : code;
+    if (!titles.length) selected.add("ordinary"); // Let Vitest report an empty selection.
+    const groups = fixtures.filter(({ name }) => selected.has(name));
+    for (const [index, group] of groups.entries()) {
+      const previous = groups[index - 1];
+      if (previous) {
+        saveDevLogs(record.instance, run, {
+          output: join(BUILD_DIR, "maestro", "logs", previous.name),
+        });
+        if (devGateway("reset", "--instance", record.instance, "--run-id", run).status !== 0)
+          throw new Error(
+            `Could not reset the development gateway before the ${group.name} check.`,
+          );
+      }
+      let target: NodeJS.ProcessEnv;
+      if (group.name === "engine") {
+        console.log("Starting the engine…");
+        // Loaded only here, so a run with no check on the engine never loads it.
+        const { serveEngine } = await import("../simulator/engine-fixture.ts");
+        const served = await serveEngine();
+        engine = served;
+        target = {
+          CLAWTRATE_IOS_ENGINE: served.url,
+          CLAWTRATE_IOS_ENGINE_CREDENTIAL: served.credential,
+        };
+      } else {
+        const seeding = group.flags.includes("--no-seed")
+          ? ""
+          : " (it seeds its bots; a few minutes)";
+        console.log(`Starting the development gateway instance ${record.instance}${seeding}…`);
+        const start = () =>
+          devGateway(
+            "start",
+            "--instance",
+            record.instance,
+            "--run-id",
+            run,
+            // No check calls the coding agent, and its start held turns up to 30 s each (#1479).
+            "--no-coding-agent",
+            ...group.flags,
+          );
+        let started = start();
+        // These are the gateway health wait's two failures (startProblem in the dev tool).
+        if (
+          !stopping &&
+          started.status === 1 &&
+          /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
+            started.stderr ?? "",
+          )
+        ) {
+          console.log(
+            "The development gateway did not answer during startup. Starting it once more.",
+          );
+          started = start();
+        }
+        if (started.status !== 0)
+          throw new Error("pnpm dev-gateway start failed; its output above says which step.");
+        const gateway = readDevConnection(REPO, { instance: record.instance });
+        if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
+        target = { CLAWTRATE_IOS_GATEWAY: gateway.url, CLAWTRATE_IOS_TOKEN: gateway.token };
+      }
+      const driverEnv = maestroEnv(await closedPort());
+      if (stopping) return 130;
+
+      child = spawn(
+        join(REPO, "node_modules/.bin/vitest"),
+        // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
+        [
+          "run",
+          "--root",
+          join(import.meta.dirname, "../simulator"),
+          ...vitestArgs,
+          ...(groups.length > 1 ? [`--tagsFilter=${group.filter}`] : []),
+        ],
+        {
+          cwd: REPO,
+          stdio: "inherit",
+          detached: true,
+          env: {
+            ...env,
+            ...CHECKS_ENV,
+            ...driverEnv,
+            JAVA_HOME: javaHome,
+            CLAWTRATE_IOS_MAESTRO: maestro,
+            CLAWTRATE_IOS_DEVICE: device,
+            CLAWTRATE_IOS_FORM: form,
+            CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
+            CLAWTRATE_IOS_APP: APP_PATH,
+            CLAWTRATE_IOS_INSTANCE: record.instance,
+            ...target,
+          },
+        },
+      );
+      const code = await new Promise<number>((resolve) =>
+        child!.on("exit", (status) => resolve(status ?? 1)),
+      );
+      child = null;
+      await engine?.close();
+      engine = undefined;
+      if (stopping || code !== 0) return stopping ? 130 : code;
+    }
+    return 0;
   } finally {
+    await engine?.close();
     saveDevLogs(record.instance, record.run);
     if (!clean(record, env)) process.exitCode = 1;
   }
 }
 
-if (process.argv[1] === import.meta.filename) {
+if (process.argv[1] === import.meta.filename && process.argv.slice(2).join(" ") === "--boot") {
+  try {
+    process.exitCode = bootEarly();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
+} else if (process.argv[1] === import.meta.filename) {
   main().then(
     (code) => {
       process.exitCode = process.exitCode || code;

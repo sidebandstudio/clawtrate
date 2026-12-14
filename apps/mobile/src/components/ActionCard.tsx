@@ -23,13 +23,14 @@ import {
   type ConnectionState,
   type GatewayStamp,
   type ReadingContext,
+  type Run,
   readingContextOf,
   type Step,
   type StepRaw,
   type Transcript,
 } from "@clawtrate/core";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -47,6 +48,7 @@ import {
 } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
   copiedWords,
+  rawPlace,
   RAW_WORDS,
   truncatedWords,
 } from "../../../../packages/ui/src/cards/raw-format.ts";
@@ -78,7 +80,9 @@ import {
 import { elsewhere } from "../presentation/composer.ts";
 import { createKept, createLast, useCurrent } from "../presentation/kept.ts";
 import { generationOf } from "../host/secrets.ts";
+import { useMachine } from "../machine.ts";
 import type { ShownRow } from "../presentation/outbox.ts";
+import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { ChevronIcon, KindIcon } from "./icons.tsx";
@@ -90,6 +94,7 @@ type ActionRow = Extract<ShownRow, { kind: "action" }>;
 /** What the action cards of one task's chat read: the reading's context, its steps, and Raw. */
 export type ActionCards = Omit<RawEnv, "rawState"> & {
   taskKey: string;
+  thoughtScope: string;
   ctx: ReadingContext;
   /** A step's raw payload as one open Raw panel (`panel`) shows it, read whole when needed. */
   rawState: (stepId: string, panel: RawPanel) => StepRawState;
@@ -105,8 +110,6 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   ask: (stepId: string, panel: RawPanel) => void;
   /** The panel no longer shows Raw: a read waiting its turn for it alone goes unasked. */
   release: (panel: RawPanel) => void;
-  /** Each card's line VoiceOver stands on, by its first call's id, while drawn. */
-  lines: Map<string, ComponentRef<typeof View>>;
 };
 
 /** A whole read asked for: what it is kept under, and whether its answer came too late to take. */
@@ -123,8 +126,18 @@ const LOADING: Read = { status: "loading" };
  * What a whole read is kept under: the task, the gateway the chat was opened on (`useOpenedOn`),
  * the run, the step and which of its results it is (`correction`).
  */
-const readKey = (taskKey: string, opened: GatewayStamp, runId: string, step: Step) =>
-  JSON.stringify([taskKey, opened.gatewayId, opened.target, runId, step.id, step.correction]);
+const readKey = (taskKey: string, opened: GatewayStamp, run: Run, step: Step) =>
+  JSON.stringify([
+    taskKey,
+    opened.gatewayId,
+    opened.target,
+    run.id,
+    step.id,
+    step.correction,
+    ...(step.kind === "reasoning"
+      ? [run.reasoningRevision, step.continuation, step.rowTimes === true]
+      : []),
+  ]);
 
 /**
  * The action cards' reading of one task: the gateway's map of tool names and the bot's
@@ -151,7 +164,7 @@ export function useActionCards(
   /** The chat's opening of its task has settled: a read of it may go. */
   taskOpen = true,
 ): ActionCards | null {
-  const { send, redact } = useRuntime();
+  const { send, redact, engine } = useRuntime();
   const [reads, setReads] = useState<ReadonlyMap<string, Read>>(NO_READS);
   // Reads asked for and not answered yet, waiting their turn or on their way.
   const [pending, setPending] = useState<ReadonlySet<string>>(NO_KEYS);
@@ -159,14 +172,16 @@ export function useActionCards(
   const here = !elsewhere(opened, gatewayStamp(connection));
   // The engine's step for each call, by the gateway's tool call id, and what its read is kept under.
   const index = new Map<string, { step: Step; runId: string; key: string }>();
+  const callSteps = new Map<string, string>();
   for (const run of transcript?.runs ?? [])
-    for (const step of run.steps)
-      if (step.kind === "tool" && step.toolCallId)
-        index.set(step.toolCallId, {
-          step,
-          runId: run.id,
-          key: readKey(taskKey, opened, run.id, step),
-        });
+    for (const step of run.steps) {
+      if (step.kind === "tool" && step.toolCallId) callSteps.set(step.toolCallId, step.id);
+      index.set(step.id, {
+        step,
+        runId: run.id,
+        key: readKey(taskKey, opened, run, step),
+      });
+    }
   // The keys current now, for an answer that comes later, and the request each awaits.
   const keys = here ? new Set([...index.values()].map((each) => each.key)) : new Set<string>();
   const current = useRef<ReadonlySet<string>>(keys);
@@ -186,13 +201,11 @@ export function useActionCards(
   const whileOpen = useRef(new WeakSet<Read>());
   // Each payload scrubbed once for the credentials known now, as long as it is kept.
   const [scrubbed] = useState(() => createKept<StepRaw, StepRaw>());
-  const [lines] = useState(() => new Map<string, ComponentRef<typeof View>>());
   const [last] = useState(() => createLast<object>());
   const drawn = last(
     [transcript?.sessionKey, opened.gatewayId, opened.target, reads, pending, here],
     () => ({}),
   );
-  const byStep = (stepId: string) => [...index.values()].find((each) => each.step.id === stepId);
   const settled = (key: string) =>
     setPending((now) => {
       if (!now.has(key)) return now;
@@ -239,7 +252,11 @@ export function useActionCards(
       void send({ type: "readStepRaw", key: taskKey, stepId: step.id })
         .then(
           (answer) => answered(readOf(answer, step.correction)),
-          () => answered({ status: "failed" }),
+          (error: unknown) => {
+            // The engine doesn't keep it yet: one quiet line, no Try again.
+            const line = notAvailable(RAW_WORDS.raw, error);
+            answered(line ? { status: "not-yet", reason: line } : { status: "failed" });
+          },
         )
         .finally(() => {
           flight.current.count -= 1;
@@ -259,7 +276,7 @@ export function useActionCards(
       ? {
           drawn,
           ask: (stepId, panel) => {
-            const found = byStep(stepId);
+            const found = index.get(stepId);
             if (!here || !found || found.step.raw) return;
             const waiting = wanting.current.get(found.key) ?? new Set<RawPanel>();
             wanting.current.set(found.key, waiting.add(panel));
@@ -274,21 +291,25 @@ export function useActionCards(
               if (each === panel) early.current.delete(stepId);
           },
           taskKey,
-          lines,
+          thoughtScope: JSON.stringify([opened.gatewayId, opened.target, taskKey]),
           sessionKey: transcript.sessionKey,
           ctx: readingContextOf(transcript),
           stepOf: (callId) => {
-            const found = index.get(callId);
+            const stepId = callSteps.get(callId);
+            const found = stepId === undefined ? undefined : index.get(stepId);
             return found && { step: redactStep(found.step, redact), runId: found.runId };
           },
           rawState: (stepId, panel) => {
             if (!here)
               return {
                 state: "pending",
-                content: { state: "unavailable", reason: W.elsewhere },
+                content: {
+                  state: "unavailable",
+                  reason: engine ? W.elsewhereHere : W.elsewhere,
+                },
                 load: () => {},
               };
-            const found = byStep(stepId);
+            const found = index.get(stepId);
             const known =
               found && (reads.get(found.key) ?? (pending.has(found.key) ? LOADING : undefined));
             // A "not yet" from while the step ran says nothing of its result once it has ended.
@@ -388,7 +409,8 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
   const tone = line.state.type === "word" ? line.state.tone : null;
   // At the largest sizes the state takes a line of its own, so the sentence keeps its room.
   const stack = stacked(fontScale);
-  const wholeReason = open ? line.uncut : undefined;
+  // Opened, the detail is whole: Readable leaves out a command the line shows (rule 16).
+  const whole = open ? (line.uncut ?? line.detail) : line.detail;
   const right = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
       {state !== null && (
@@ -410,13 +432,18 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
           testID="action-sentence"
           size={sentence}
           color="text-muted"
-          numberOfLines={2}
+          // Opened, a command shows whole: Readable leaves out the command the line shows.
+          numberOfLines={open && line.command !== undefined ? undefined : 2}
           style={{ flex: 1 }}
         >
           {line.verb}{" "}
           {line.working ? <WorkingMark /> : <KindIcon icon={line.icon} color={c["text-faint"]} />}
           {line.object ? (
-            <Txt size={sentence} weight="medium">
+            <Txt
+              size={sentence}
+              weight="medium"
+              style={line.command !== undefined ? { fontFamily: FONTS.mono } : undefined}
+            >
               {` ${line.object}`}
             </Txt>
           ) : null}
@@ -428,7 +455,7 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
           testID="action-detail"
           size={S["text-md"]}
           color={line.detailTone === "danger" ? "danger" : "text-muted"}
-          numberOfLines={wholeReason === undefined ? 1 : undefined}
+          numberOfLines={open ? undefined : 1}
         >
           {line.detail ? (
             <Txt
@@ -436,7 +463,7 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
               color={line.detailTone === "danger" ? "danger" : "text-muted"}
               style={line.mono ? { fontFamily: FONTS.mono } : undefined}
             >
-              {wholeReason ?? line.detail}
+              {whole}
             </Txt>
           ) : null}
           {line.exit ? (
@@ -515,16 +542,30 @@ export function ActionCard({
         readableShown(calls[0]!, ctx, cutByGateway(calls[0]!, cards.stepOf(first)?.step)),
       )
     : null;
-  const copyChoice = single
-    ? result && {
-        label: W.copyResult,
-        act: () =>
-          void copy(result.text, copiedWords("result", result.cut ? W.received : undefined)),
-      }
-    : {
-        label: W.copyList,
-        act: () => void copy(listToCopy(calls, ctx), copiedWords("list")),
-      };
+  const copyChoices = single
+    ? [
+        ...(result
+          ? [
+              {
+                name: "copy",
+                label: W.copyResult,
+                act: () =>
+                  void copy(
+                    result.text,
+                    copiedWords("result", result.cut ? W.received : undefined),
+                  ),
+              },
+            ]
+          : []),
+        ...commandChoice(line),
+      ]
+    : [
+        {
+          name: "copy",
+          label: W.copyList,
+          act: () => void copy(listToCopy(calls, ctx), copiedWords("list")),
+        },
+      ];
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
   const hold = () => {
@@ -532,7 +573,7 @@ export function ActionCard({
     if (!held || heldAt.current !== held.scrolls()) return;
     held.sheet(
       row.text,
-      copyChoice ? [{ label: copyChoice.label, writes: false, act: copyChoice.act }] : [],
+      copyChoices.map(({ label, act }) => ({ label, writes: false, act })),
     );
   };
 
@@ -555,18 +596,13 @@ export function ActionCard({
     >
       <Pressable
         testID="action-line"
-        ref={(node) => {
-          if (!node) return;
-          cards.lines.set(first, node);
-          return () => void (cards.lines.get(first) === node && cards.lines.delete(first));
-        }}
         accessibilityRole="button"
         accessibilityLabel={open && line.uncut !== undefined ? undefined : row.spoken}
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
-        accessibilityActions={copyChoice ? [{ name: "copy", label: copyChoice.label }] : []}
+        accessibilityActions={copyChoices.map(({ name, label }) => ({ name, label }))}
         onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
-          if (nativeEvent.actionName === "copy") copyChoice?.act();
+          copyChoices.find((each) => each.name === nativeEvent.actionName)?.act();
         }}
         delayLongPress={HOLD_MS}
         onPressIn={() => {
@@ -598,6 +634,7 @@ export function ActionCard({
                 key={call.id}
                 call={call}
                 cards={cards}
+                held={held}
                 onDisclosureChange={onDisclosureChange}
               />
             ))
@@ -608,19 +645,37 @@ export function ActionCard({
   );
 }
 
+/** Copy command, where a line shows a command: Readable leaves it out, and the line isn't selectable. */
+function commandChoice(line: ShownLine) {
+  const { command } = line;
+  return command
+    ? [
+        {
+          name: "copyCommand",
+          label: W.copyCommand,
+          act: () => void copy(command, copiedWords("command")),
+        },
+      ]
+    : [];
+}
+
 /** A row inside an opened fold: the action in the singular, opening to its own detail (7.4). */
 function FoldRow({
   call,
   cards,
+  held,
   onDisclosureChange,
 }: {
   call: ActionCall;
   cards: ActionCards;
+  held: MessageEnv | null | undefined;
   onDisclosureChange: (open: boolean) => void;
 }) {
   const { c } = useTheme();
   const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(call.id), false);
   const line = callLine(call, cards.ctx);
+  const choices = commandChoice(line);
+  const heldAt = useRef<number | null>(null);
   return (
     <View testID="action-row-item" style={{ gap: S["space-2"] }}>
       <Pressable
@@ -629,6 +684,22 @@ function FoldRow({
         accessibilityLabel={open && line.uncut !== undefined ? undefined : line.spoken}
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
+        accessibilityActions={choices.map(({ name, label }) => ({ name, label }))}
+        onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
+          choices.find((each) => each.name === nativeEvent.actionName)?.act();
+        }}
+        delayLongPress={HOLD_MS}
+        onPressIn={() => {
+          heldAt.current = held?.scrolls() ?? null;
+        }}
+        onLongPress={() => {
+          // The conversation moved under the finger, or there is nothing to copy: no sheet.
+          if (!held || heldAt.current !== held.scrolls() || choices.length === 0) return;
+          held.sheet(
+            [line.verb, line.object, line.detail].filter(Boolean).join(" "),
+            choices.map(({ label, act }) => ({ label, writes: false, act })),
+          );
+        }}
         onPress={() => {
           onDisclosureChange(!open);
           setOpen(!open);
@@ -653,6 +724,7 @@ function FoldRow({
 function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const on = useMachine();
   const [view, setView] = useView<string>(cards.taskKey, viewKeys.view(call.id), "readable");
   // This panel, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<RawPanel>(() => ({ asked: null }));
@@ -710,7 +782,7 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
         {tab("raw", RAW_WORDS.raw)}
       </View>
       {view === "raw" ? (
-        <RawPanel raw={rawShown(raw.content, redact)} />
+        <RawPanel raw={rawShown(raw.content, redact, on)} />
       ) : (
         <ReadablePanel
           view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
@@ -833,6 +905,7 @@ function ReadablePanel({ view }: { view: ShownReadable }) {
 
 /** Raw, what the gateway sent, as `rawShown` lays it out: also a Messaged card's (`MessagedCard`). */
 export function RawPanel({ raw }: { raw: ShownRaw }) {
+  const place = rawPlace(useMachine());
   if (raw.state === "loading")
     return (
       <Txt testID="action-raw" accessibilityState={{ busy: true }} color="text-muted">
@@ -858,7 +931,7 @@ export function RawPanel({ raw }: { raw: ShownRaw }) {
       </View>
     );
   return (
-    <View testID="action-raw" accessibilityLabel={RAW_WORDS.region} style={{ gap: S["space-3"] }}>
+    <View testID="action-raw" accessibilityLabel={place.region} style={{ gap: S["space-3"] }}>
       {raw.parts.map((part, i): ReactNode => {
         switch (part.type) {
           case "note":

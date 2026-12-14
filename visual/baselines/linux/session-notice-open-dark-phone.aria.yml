@@ -1,0 +1,26 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:38 PM
+    - paragraph: Clear the build cache in the background and tell me when it's done.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Started. I'll tell you when it finishes.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: The gateway started a turn by itself
+    - group:
+      - text: Text that came with it
+      - paragraph: OpenClaw's own notice to the bot that another task changed.
+      - paragraph: "Session \"agent:otto:backup-check\" changed (other actor). Reconcile before acting: session_status sessionKey \"agent:otto:backup-check\" changesSince 4."
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- status

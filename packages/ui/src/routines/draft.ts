@@ -3,15 +3,25 @@
 // and the preview. A draft opened on a routine keeps the routine's own fields
 // (`original`), so a save writes only what the person changed.
 
-import type { Routine, RoutineFields, RoutineSchedule } from "@clawtrate/core";
+import {
+  changedFields,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
+  utf8Bytes,
+  type Routine,
+  type RoutineFields,
+  type RoutineSchedule,
+} from "@clawtrate/core";
 import { Cron } from "croner";
 import {
   occurrences,
   parseCron,
+  scheduleWords,
   viewerZone,
+  zoneCity,
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
+import { atStart } from "../format.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -21,6 +31,30 @@ export const MIN_GAP_MINUTES = 5;
 export const MAX_NAME_CHARS = 80;
 
 export type WhenKind = "daily" | "weekdays" | "days" | "every" | "once";
+
+export const SCHEDULE_KINDS: Array<[WhenKind, string]> = [
+  ["daily", "Every day"],
+  ["weekdays", "Weekdays"],
+  ["days", "Some days of the week"],
+  ["every", "Every few hours or minutes"],
+  ["once", "Once"],
+];
+
+export const WEEK_DAYS: Array<[number, string]> = [
+  [1, "Mon"],
+  [2, "Tue"],
+  [3, "Wed"],
+  [4, "Thu"],
+  [5, "Fri"],
+  [6, "Sat"],
+  [0, "Sun"],
+];
+
+/** Where the engine runs a routine, as its target: a new task each run, or the same task. */
+export const ENGINE_TARGETS: Array<[Routine["target"], string]> = [
+  ["isolated", "A new task each run"],
+  ["other", "The same task every time"],
+];
 
 export type Draft = {
   botId: string;
@@ -37,6 +71,11 @@ export type Draft = {
   date: string;
   /** The zone the times are in; "auto" writes this device's zone as a fixed name. */
   tz: string;
+  /**
+   * The person chose `tz` (F-196), or it is the routine's own: a new routine's untouched zone
+   * follows its bot, and a chosen one is kept.
+   */
+  tzChosen: boolean;
   /** A cron expression from More: while filled, it replaces the choice list. */
   cron: string;
   target: Routine["target"];
@@ -101,16 +140,43 @@ function plain(cron: ParsedCron | null): cron is ParsedCron {
 const sorted = (days: Iterable<number>) =>
   [...new Set([...days].map((day) => day % 7))].sort((a, b) => a - b);
 
-/** The zone most of a bot's routines use, for a new one (section 9). */
-export function usualZone(routines: Routine[], botId: string): string | null {
-  const counts = new Map<string, number>();
-  for (const each of routines)
-    if (each.botId === botId && each.schedule.tz)
-      counts.set(each.schedule.tz, (counts.get(each.schedule.tz) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+/** Whether `tz` names a time zone this device knows (an IANA name such as "Europe/London"). */
+function knownZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-export function newDraft(botId: string, routines: Routine[], now: number): Draft {
+/**
+ * The zone a bot's new routine starts in (F-196, section 9): the one valid zone its routines use
+ * more than any other. Null, so Auto-detect, when none has one, two or more share the most, or
+ * `complete` is false: a list that leaves some of the bot's routines out can't say which is most.
+ */
+export function usualZone(routines: Routine[], botId: string, complete = true): string | null {
+  if (!complete) return null;
+  const counts = new Map<string, number>();
+  for (const each of routines) {
+    const tz = each.schedule.tz;
+    if (each.botId === botId && tz && knownZone(tz)) counts.set(tz, (counts.get(tz) ?? 0) + 1);
+  }
+  const most = Math.max(0, ...counts.values());
+  const leaders = [...counts].filter(([, count]) => count === most);
+  return leaders.length === 1 ? leaders[0]![0] : null;
+}
+
+/** The draft moved to another bot: an untouched zone follows the bot (F-196); a chosen one stays. */
+export function forBot(draft: Draft, botId: string, routines: Routine[], complete = true): Draft {
+  return {
+    ...draft,
+    botId,
+    ...(draft.tzChosen ? {} : { tz: usualZone(routines, botId, complete) ?? "auto" }),
+  };
+}
+
+export function newDraft(botId: string, routines: Routine[], now: number, complete = true): Draft {
   return {
     botId,
     name: "",
@@ -121,7 +187,8 @@ export function newDraft(botId: string, routines: Routine[], now: number): Draft
     count: "30",
     unit: "minutes",
     date: wall(now + DAY, viewerZone()).date,
-    tz: usualZone(routines, botId) ?? "auto",
+    tz: usualZone(routines, botId, complete) ?? "auto",
+    tzChosen: false,
     cron: "",
     target: "isolated",
     delivery: "none",
@@ -144,6 +211,7 @@ function readDraft(routine: Routine, now: number): Draft {
     target: routine.target,
     delivery: routine.delivery,
     tz: routine.schedule.tz ?? "auto",
+    tzChosen: true,
   };
   const { schedule } = routine;
   if (routine.gated) return { ...base, locked: schedule };
@@ -182,7 +250,31 @@ function readDraft(routine: Routine, now: number): Draft {
   return { ...base, locked: schedule };
 }
 
-export const zoneOf = (draft: Draft) => (draft.tz === "auto" ? viewerZone() : draft.tz);
+/**
+ * The draft the editor opens with: an existing routine's own, its time and zone kept, so a save
+ * sends its schedule only once the person changes it (F-189); a new routine's in its bot's usual
+ * zone, else this device's (F-196). `complete`: `routines` holds every routine of the bot.
+ */
+export function openingDraft(
+  routine: Routine | undefined,
+  botId: string,
+  routines: Routine[],
+  now: number,
+  complete = true,
+): Draft {
+  return routine ? draftOf(routine, now) : newDraft(botId, routines, now, complete);
+}
+
+/**
+ * The zone the draft's times are read in. Once is always this device's: its date and time are
+ * the viewer's own wall clock, written as an instant.
+ */
+export const zoneOf = (draft: Draft) =>
+  draft.when === "once" && !draft.cron.trim()
+    ? viewerZone()
+    : draft.tz === "auto"
+      ? viewerZone()
+      : draft.tz;
 
 const schedule = (over: Partial<RoutineSchedule>): RoutineSchedule => ({
   kind: "cron",
@@ -303,13 +395,33 @@ export type Problems = Partial<Record<"name" | "text" | "when" | "cron", string>
 const FLOOR = "Routines run at least 5 minutes apart.";
 const NEVER = "This never runs in the next eight years.";
 
+const VALID_TIME = /^([01]\d|2[0-3]):[0-5]\d$/u;
+
+function validDate(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) return false;
+  const [year, month, day] = date.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year!, month! - 1, day!));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() + 1 === month &&
+    parsed.getUTCDate() === day
+  );
+}
+
 /** What stops a save, before any request is made (section 9). */
-export function problems(draft: Draft, now: number, textLocked = false): Problems {
+export function problems(
+  draft: Draft,
+  now: number,
+  /** The machine the routine runs on, as words name it. */
+  on: string,
+): Problems {
   const out: Problems = {};
   if (!draft.name.trim()) out.name = "Give it a name.";
   else if (draft.name.trim().length > MAX_NAME_CHARS)
     out.name = `Keep the name to ${MAX_NAME_CHARS} characters.`;
-  if (!textLocked && !draft.text.trim()) out.text = "Say what it should do.";
+  if (!draft.text.trim()) out.text = "Say what it should do.";
+  else if (utf8Bytes(draft.text).length > MAX_ENGINE_ROUTINE_TEXT_BYTES)
+    out.text = "This instruction is longer than a routine can hold. Shorten it to save a change.";
   if (draft.locked) return out;
   if (draft.cron.trim()) {
     try {
@@ -317,7 +429,7 @@ export function problems(draft: Draft, now: number, textLocked = false): Problem
         out.cron = FLOOR;
       else if (nextRuns(draft, now).length === 0) out.cron = NEVER;
     } catch (error) {
-      out.cron = `The gateway can't read this: ${(error as Error).message}`;
+      out.cron = `${atStart(on)} can't read this: ${(error as Error).message}`;
     }
     return out;
   }
@@ -333,14 +445,13 @@ export function problems(draft: Draft, now: number, textLocked = false): Problem
   }
   if (draft.when === "days" && draft.days.length === 0) out.when = "Choose at least one day.";
   if (draft.when === "once") {
-    if (!/^\d{4}-\d{2}-\d{2}$/u.test(draft.date)) out.when = "Choose a date.";
-    else if (!/^\d{2}:\d{2}$/u.test(draft.time)) out.when = "Choose a time.";
+    if (!validDate(draft.date)) out.when = "Choose a date.";
+    else if (!VALID_TIME.test(draft.time)) out.when = "Choose a time.";
     else {
       const at = scheduleOf(draft).at;
       if (!at || Date.parse(at) <= now) out.when = "Pick a time in the future.";
     }
-  } else if (draft.when !== "every" && !/^\d{2}:\d{2}$/u.test(draft.time))
-    out.when = "Choose a time.";
+  } else if (draft.when !== "every" && !VALID_TIME.test(draft.time)) out.when = "Choose a time.";
   return out;
 }
 
@@ -390,4 +501,76 @@ export function nextRuns(draft: Draft, now: number): number[] {
     nextRunAt: schedule.kind === "every" ? now + schedule.everyMs! : null,
   } as Routine;
   return occurrences(probe, now, now + 400 * DAY).slice(0, 3);
+}
+
+/** One-line summary of a saved schedule, with its zone city when named. */
+export function whenWords(fields: RoutineFields): string {
+  const words = scheduleWords(fields.schedule).text;
+  return fields.schedule.tz ? `${words}, ${zoneCity(fields.schedule.tz)}` : words;
+}
+
+/** The other version, with only the fields the person changed from their base put back. */
+export function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineFields }): Draft {
+  const changed = changedFields(mine.base, fieldsOfDraft(mine.draft));
+  const { when, time, days, count, unit, date, tz, cron, locked } = mine.draft;
+  return {
+    ...theirs,
+    ...(changed.includes("name") ? { name: mine.draft.name } : {}),
+    ...(changed.includes("text") ? { text: mine.draft.text } : {}),
+    ...(changed.includes("schedule")
+      ? { when, time, days, count, unit, date, tz, cron, locked }
+      : {}),
+    ...(changed.includes("delivery") ? { delivery: mine.draft.delivery } : {}),
+  };
+}
+
+/** The schedule's plain-language preview and next three times (automation.md section 9). */
+export function schedulePreview(
+  draft: Draft,
+  now: number,
+  on: string,
+): { text: string; hasNext: boolean } {
+  const tz = zoneOf(draft);
+  const viewer = viewerZone();
+  const schedule = scheduleOf(draft);
+  const next = nextRuns(draft, now);
+  const day = (ms: number) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: schedule.kind === "every" ? viewer : tz,
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    })
+      .format(ms)
+      .replace(",", "");
+  const clock = (ms: number, zone: string) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(
+      ms,
+    );
+  const words = scheduleWords(schedule);
+  const lead = words.written
+    ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
+    : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
+  if (next.length === 0) return { text: `${lead}.`, hasNext: false };
+  const zone = schedule.kind === "every" ? viewer : tz;
+  const firstDay = day(next[0]!);
+  const firstClock = clock(next[0]!, zone);
+  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
+  let prevDay = firstDay;
+  let prevClock = firstClock;
+  const rest = next
+    .slice(1)
+    .map((ms) => {
+      const d = day(ms);
+      const t = clock(ms, zone);
+      const label = d === prevDay ? t : t !== prevClock ? `${d} ${t}` : d;
+      prevDay = d;
+      prevClock = t;
+      return label;
+    })
+    .join(", ");
+  return {
+    text: `${lead}. Next: ${first}${rest ? `, then ${rest}` : ""}.`,
+    hasNext: true,
+  };
 }

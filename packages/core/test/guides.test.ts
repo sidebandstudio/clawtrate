@@ -1,7 +1,6 @@
 // Clawtrate's guides as a marked section in a bot's AGENTS.md (#532, #544, #628, #795): render,
 // find and keep current; each bot's state; Clawtrate's own pass, with nothing asked and no
-// switch; and the client's guards. The gateway's half is the guide checks of `pnpm scenarios`
-// (guide-checks.ts).
+// switch; and the client's guards.
 import { describe, expect, it, vi } from "vitest";
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 import { VOICE_GUIDE, WHERE_GUIDE } from "../src/guide-text.ts";
@@ -25,11 +24,13 @@ import {
 } from "../src/guides.ts";
 import type { BotGuidesAnswer } from "../src/guides.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
+import { THREAD_LINK_PREFIX } from "../src/thread-link.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { agentEvent, grantingGateway, openTask as openNamedTask } from "./client-harness.ts";
 import { GatewayError, memoryStorage, sleep, testHost, tokenKey, until } from "./fake-gateway.ts";
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
-import { ClawtrateClient, CONNECTION_CHANGED, ROUTE_IDENTITY_CHANGED } from "../src/client.ts";
+import { ClawtrateClient, ROUTE_IDENTITY_CHANGED } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import { PUBLISHED_SECTIONS } from "./guides-published.ts";
 import { V2_SECTION, v2Pass } from "./guides-build-v2.ts";
 import { V3_SECTION, v3Pass } from "./guides-build-v3.ts";
@@ -145,7 +146,7 @@ function fakeFiles(
 describe("the section", () => {
   it("is the two guides between Clawtrate's markers, says changes inside it are replaced, and is bounded", () => {
     const lines = GUIDES_SECTION.split("\n");
-    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v5 sha256=[a-f0-9]{64} -->$/);
+    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v10 sha256=[a-f0-9]{64} -->$/);
     expect(lines[1]).toBe(GUIDES_NOTICE);
     expect(GUIDES_NOTICE).toBe(
       "<!-- Added by Clawtrate, which keeps it current. Changes inside this section are replaced, so edit outside it. -->",
@@ -157,9 +158,11 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(4_456);
-    // Version 5's paragraph on making a bot took it past 4,100 (#1444).
-    expect(GUIDES_SIZE).toBeLessThanOrEqual(4_600);
+    expect(GUIDES_SIZE).toBe(6_647);
+    // Version 5's paragraph on making a bot took it past 4,100 (#1444), version 6's on drafts
+    // past 4,900, version 7's on a linked task past 5,000, version 8's on asking past 5,600,
+    // version 9's on pictures past 6,200, and version 10's on a bot's name past 6,600.
+    expect(GUIDES_SIZE).toBeLessThanOrEqual(6_700);
   });
 
   it("is added at the top, and every other byte of the file stays as it was", () => {
@@ -291,7 +294,7 @@ describe("the section", () => {
         `^<!-- clawtrate:guides begin v${GUIDES_VERSION} sha256=${GUIDES_PINNED_SHA256}[a-f0-9]{48} -->$`,
       ),
     );
-    expect(GUIDES_VERSION).toBe(5);
+    expect(GUIDES_VERSION).toBe(10);
   });
 });
 
@@ -617,7 +620,10 @@ describe("the gateway's length limit", () => {
     for (const content of [long, olderSection("## Old\n") + long])
       for (const bot of [undefined, "pip"]) {
         const files = fakeFiles({ pip: content });
-        await keepGuidesCurrent(files.request, bot);
+        // Logged, as a refused write is.
+        expect((await keepGuidesCurrent(files.request, bot)).errors).toEqual([
+          "pip: AGENTS.md is too long to take Clawtrate's section, so it was left as it is.",
+        ]);
         expect(files.sets).toEqual([]);
       }
     // A lowered limit counts: 8,000 characters fit 10,000 whole; with the section they wouldn't.
@@ -636,9 +642,13 @@ describe("the gateway's length limit", () => {
   it("reads the limit again just before writing, and leaves the file when it no longer fits", async () => {
     // 9,500 characters fit a limit of 10,000 whole; with the section they wouldn't.
     const long = `# Pip\n${"x".repeat(9_500)}\n`;
-    for (const [name, second, written] of [
-      ["lowered while the pass read the files", 10_000, 0],
-      ["unchanged", null, 1],
+    const said = "pip: AGENTS.md is too long to take Clawtrate's section, so it was left as it is.";
+    for (const [name, second, written, errors] of [
+      // Found by the second read, it is said as the first is.
+      ["lowered while the pass read the files", 10_000, 0, [said]],
+      ["unchanged", null, 1, []],
+      // A limit the second read can't establish leaves the file, and isn't said as a refusal.
+      ["not known at the second read", "unknown", 0, []],
     ] as const) {
       const files = fakeFiles({ pip: long });
       let reads = 0;
@@ -647,14 +657,17 @@ describe("the gateway's length limit", () => {
         reads += 1;
         const limit = reads === 1 ? null : second;
         return Promise.resolve({
-          config: limit === null ? {} : { agents: { defaults: { bootstrapMaxChars: limit } } },
+          config:
+            limit === null || limit === "unknown"
+              ? {}
+              : { agents: { defaults: { bootstrapMaxChars: limit } } },
           hash: "h",
-          valid: true,
-          configRevisionHash: "r1",
+          valid: limit !== "unknown",
+          configRevisionHash: limit === "unknown" ? null : "r1",
           appliedConfigHash: "r1",
         });
       };
-      await keepGuidesCurrent(request);
+      expect((await keepGuidesCurrent(request)).errors, name).toEqual(errors);
       expect(reads, name).toBe(2);
       expect(files.sets, name).toHaveLength(written);
     }
@@ -1496,7 +1509,7 @@ describe("the guides in the client", () => {
 // so it is brought up to date by itself under the same rules as any write.
 describe("the sections earlier builds wrote", () => {
   it("each is pinned, of a lower version, and reads as Clawtrate's own, unedited and older", () => {
-    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4]);
+    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     for (const { version, pin, section } of PUBLISHED_SECTIONS) {
       expect(section.split("\n")[0]).toMatch(
         new RegExp(`^<!-- clawtrate:guides begin v${version} sha256=${pin}[a-f0-9]{48} -->$`),
@@ -1537,7 +1550,68 @@ describe("the sections earlier builds wrote", () => {
       "**Making a bot.** When your person asks you for a new bot, ask what to call it, then what it's for, each with its own question (`ask_user`). Then write `NEW-BOT.md` at the top of your folder with exactly two lines, `Name: ` and the name, then `Job: ` and what it's for in their words, and nothing else. Clawtrate makes the bot and says so here. Don't make a bot any other way.\n\n";
     expect(WHERE_GUIDE).toContain(paragraph);
     const inner = (section: string) => section.split("\n").slice(1).join("\n");
-    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v4));
+    const v5 = PUBLISHED_SECTIONS.find((each) => each.version === 5)!.section;
+    expect(inner(v5).replace(paragraph, "")).toBe(inner(v4));
+  });
+
+  it("version 6 adds only the paragraph on marking a draft, before the last line", () => {
+    const v5 = PUBLISHED_SECTIONS.find((each) => each.version === 5)!.section;
+    const paragraph =
+      "**Drafts.** When you draft something for your person to send elsewhere, put one draft in a reply, as a block: a line `Draft post for <place>` (or `reply`, `email`, `message`; the place is optional), then for a reply `In reply to <name> (@handle)` and the text it answers as `> ` lines, for an email `To: ` and `Subject: ` lines, for a message a `To: ` line, then the exact text and a line `End draft`, with blank lines between. Keep your own words outside the block.\n\n";
+    const v6 = PUBLISHED_SECTIONS.find((each) => each.version === 6)!.section;
+    expect(v6).toContain(`${paragraph}Only a message your person sent`);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(v6).replace(paragraph, "")).toBe(inner(v5));
+  });
+
+  it("version 7 adds only the paragraph on a task the person links, which reads its escapes", () => {
+    const v6 = PUBLISHED_SECTIONS.find((each) => each.version === 6)!.section;
+    const paragraph =
+      "**Linked tasks.** In a `clawtrate://thread/<gateway>/<key>` link, `<key>` with its `%XX` escapes decoded (`%20` is a space) is a session key: read it with `sessions_history`. If that's refused or the session is gone, say so.\n\n";
+    expect(WHERE_GUIDE).toContain(paragraph);
+    // The link it names is the one Clawtrate writes.
+    expect(paragraph).toContain(THREAD_LINK_PREFIX);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    const v7 = PUBLISHED_SECTIONS.find((each) => each.version === 7)!.section;
+    expect(inner(v7).replace(paragraph, "")).toBe(inner(v6));
+  });
+
+  it("version 8 adds only the paragraph on asking: the hour, the two kinds, two answers", () => {
+    const v7 = PUBLISHED_SECTIONS.find((each) => each.version === 7)!.section;
+    const paragraph =
+      "**Asking your person.** Every `ask_user` call sets `timeoutSeconds: 3600` and offers two or more answers. Start an `id` with `needs_` if you can't go on without the answer (goes out, costs, deletes, can't be undone, no safe default): with no answer, whatever the tool says, do nothing more on it, say you're waiting and stop; don't re-ask. Otherwise use `default_`, first option being what you'll do; with no answer, do it and say so. A later message starting `About your question` is their answer; a skip means do nothing that needed it.\n\n";
+    expect(WHERE_GUIDE).toContain(`${paragraph}Only a message your person sent`);
+    expect(paragraph.trim().length).toBeLessThanOrEqual(540);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    const v8 = PUBLISHED_SECTIONS.find((each) => each.version === 8)!.section;
+    expect(inner(v8).replace(paragraph, "")).toBe(inner(v7));
+  });
+
+  it("version 9 adds only the paragraph on pictures, beside Drafts: make one as a PNG, and send it with a bare MEDIA: line", () => {
+    const v8 = PUBLISHED_SECTIONS.find((each) => each.version === 8)!.section;
+    const paragraph =
+      "**Pictures.** When your person asks for a picture, an image, a diagram or a chart, make one and send it. Don't answer with text instead. For anything with exact words or numbers, like a table, a timeline or a map of how things connect, draw it with code as a PNG so every word comes out right. Use image generation only for pictures that need no exact words. To send a picture you drew, save it in your folder and make the last line of your reply MEDIA: followed by its path, such as MEDIA:./table.png, with nothing else on that line and no formatting around it. If you can't make one, say why in one line.\n\n";
+    const v9 = PUBLISHED_SECTIONS.find((each) => each.version === 9)!.section;
+    expect(v9).toContain(
+      `End draft\`, with blank lines between. Keep your own words outside the block.\n\n${paragraph}**Asking your person.**`,
+    );
+    // OpenClaw reads the line only when it is bare: no backtick, bold or quote around it, so a bot
+    // copying the guide can't wrap it (the desk's ruling).
+    expect(paragraph).toContain(" MEDIA:./table.png, ");
+    expect(paragraph).not.toMatch(/[`*"]MEDIA:|MEDIA:[^ ,]*[`*"]/);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(v9).replace(paragraph, "")).toBe(inner(v8));
+  });
+
+  it("F-552: version 10 adds only the paragraph on a bot's name, beside making a bot", () => {
+    const v9 = PUBLISHED_SECTIONS.find((each) => each.version === 9)!.section;
+    const paragraph =
+      "**Your name.** When your person gives you a new name, change only the `- Name:` line of your `IDENTITY.md`. Clawtrate renames you after your turn and shows your person an Undo; there is nothing for them to confirm. If your name doesn't change, say so in one line. Don't change the gateway's settings for it, and don't search the computer for why.\n\n";
+    expect(WHERE_GUIDE).toContain(
+      `Don't make a bot any other way.\n\n${paragraph}**Linked tasks.**`,
+    );
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v9));
   });
 
   it("an unedited one is brought up to date, and nothing else in the file changes", async () => {

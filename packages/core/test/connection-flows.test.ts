@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION } from "@openclaw/gateway-client/browser";
 import { describe, expect, it } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { ClawtrateClient, GatewayChangedError } from "../src/client.ts";
+import { gatewayStamp } from "../src/types.ts";
 import { MAX_GATEWAY_URL_CHARS } from "../src/gateway-url.ts";
 import { pairingEnded, protocolMismatch } from "../src/connect-errors.ts";
 import {
@@ -482,6 +483,46 @@ describe("connecting", () => {
     expect(savedSettings(storage)).toMatchObject({ url: URL, suspended: true });
     expect(client.state.connection).toMatchObject({ status: "disconnected", gatewayUrl: URL });
     client.stop();
+  });
+
+  it("F-662: a queued Settings action for the old gateway cannot affect the gateway being saved", async () => {
+    const gateway = new FakeGateway();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk(["operator.read"], "device-token"),
+    });
+    const storage = orderedStorage();
+    storage.data.set("connection", JSON.stringify({ url: URL, suspended: true }));
+    const client = new ClawtrateClient(testHost(gateway, storage), FAST);
+    const bridge = createBridgeSession(client);
+    await client.start();
+    const stamp = gatewayStamp(client.state.connection);
+    const release = storage.holdAnswer("connection");
+    try {
+      const switched = bridge.apply({ type: "connect", url: OTHER_URL, token: "second" });
+      await until(() => savedSettings(storage)?.url === OTHER_URL);
+      expect(client.state.connection.target).toBe(stamp.target);
+      expect(client.state.connection.gatewayUrl).toBe(URL);
+      const stale = Promise.allSettled([
+        bridge.apply(parseBridgeCommand({ type: "retry", stamp })),
+        bridge.apply(parseBridgeCommand({ type: "suspend", stamp })),
+      ]);
+      release();
+      await switched;
+      expect((await stale).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+      await until(() => client.state.connection.status === "connected");
+      await expect(
+        bridge.apply(parseBridgeCommand({ type: "requestAccess", stamp })),
+      ).rejects.toThrow("connection changed");
+      expect(client.state.connection.gatewayUrl).toBe(OTHER_URL);
+      expect(savedSettings(storage)?.suspended).not.toBe(true);
+      expect(gateway.sockets).toHaveLength(1);
+      expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(0);
+    } finally {
+      release();
+      bridge.dispose();
+      client.stop();
+    }
   });
 
   it.each(["Connect", "Reconnect"])(

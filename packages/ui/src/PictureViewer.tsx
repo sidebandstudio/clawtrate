@@ -37,6 +37,7 @@ import { CloseIcon, MoreIcon } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { downloadBytes } from "./work/download.ts";
 import { useZoom } from "./ZoomView.tsx";
+import type { View } from "./zoom.ts";
 
 /** Where a menu opens: at the pointer, or under the control that opened it. */
 type Point = { x: number; y: number };
@@ -191,6 +192,23 @@ const under = (element: HTMLElement | null): Point => {
   return rect ? { x: rect.right - MENU_WIDTH, y: rect.bottom + 4 } : { x: 8, y: 8 };
 };
 
+/** Whether a key or a context menu event comes from inside a picture's open menu. */
+const inMenu = (event: { target: EventTarget }) =>
+  event.target instanceof Element && event.target.closest(".picture-menu") !== null;
+
+/**
+ * Where focus goes back to in the large view `view` as its menu closes: `from`, what had focus as
+ * the menu opened, while it is still one of the view's own buttons that Tab reaches; else Close.
+ */
+const backInView = (view: HTMLElement | null, from: Element | null) =>
+  from instanceof HTMLButtonElement &&
+  from.isConnected &&
+  !from.disabled &&
+  from.tabIndex >= 0 &&
+  view?.contains(from)
+    ? from
+    : view?.querySelector<HTMLElement>(".picture-viewer-close");
+
 /** The picture's menu, at `at`, kept inside the window, over everything (the view included). */
 function PictureMenu({
   at,
@@ -230,6 +248,7 @@ export function PictureViewer({
   onMenu,
   menu,
   announcer,
+  view,
 }: {
   url?: string;
   /** Instead of a picture, an element of a given size, zoomed as one: a deck's slide (F-652). */
@@ -243,6 +262,8 @@ export function PictureViewer({
   /** The menu while it is open, and the line that says what an item did. */
   menu?: ReactNode;
   announcer?: ReactNode;
+  /** Set to the view's element while it is open. */
+  view?: RefObject<HTMLDivElement | null>;
 }) {
   const close = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -269,9 +290,9 @@ export function PictureViewer({
       event.preventDefault();
       onClose();
     } else if (event.key === "Tab") {
-      // Focus goes round the view's controls, Fit and Actual size to Close, and never leaves it;
-      // from anywhere else in it (its menu, the picture) Tab goes to Close. Tab with Control, Alt
-      // or Command moves nothing: no shortcut acts behind the view.
+      // Focus goes round the view's controls, Fit, Actual size and More to Close, and never
+      // leaves it; from anywhere else in it (its menu, the picture) Tab goes to Close. Tab with
+      // Control, Alt or Command moves nothing: no shortcut acts behind the view.
       event.preventDefault();
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       const stops = [
@@ -282,8 +303,10 @@ export function PictureViewer({
         at === -1 ? null : stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length];
       (next ?? close.current)?.focus();
     } else if (onMenu && asksForMenu(event)) {
+      // Asked again from inside the open menu, it stays as it is, with its focused item and what it
+      // was opened from; the browser's own menu never opens.
       event.preventDefault();
-      onMenu(under(more.current), more.current);
+      if (!inMenu(event)) onMenu(under(more.current), more.current);
     } else if (plainKey(event)) {
       const { handled, step } = zoom.onKey(event.key);
       if (handled || (step && onStep)) event.preventDefault();
@@ -299,7 +322,13 @@ export function PictureViewer({
       // A click on the picture keeps focus inside, so Escape still closes it.
       tabIndex={-1}
       data-testid="picture-viewer"
+      ref={view}
       onKeyDown={onKey}
+      onContextMenu={(event) => {
+        // Windows sends the Menu key's own context menu event as the key comes up, at the item the
+        // menu opened on: the browser's menu never opens over the picture's.
+        if (inMenu(event)) event.preventDefault();
+      }}
     >
       {/* The backdrop is for a pointer; Close is the named way out. */}
       <div className="picture-viewer-scrim" aria-hidden="true" onClick={onClose} />
@@ -308,7 +337,7 @@ export function PictureViewer({
       <div className="picture-viewer-bar">
         <div className="picture-viewer-zoom">{zoom.controls}</div>
         <div className="picture-viewer-controls">
-          {/* For a pointer and touch; a keyboard has Shift+F10 or the Menu key. */}
+          {/* A Tab stop too (#1572); Shift+F10 or the Menu key opens its menu from anywhere. */}
           {onMenu && (
             <button
               type="button"
@@ -317,7 +346,6 @@ export function PictureViewer({
               aria-label="More"
               title="More"
               aria-haspopup="menu"
-              tabIndex={-1}
               onClick={(event) => onMenu(under(event.currentTarget), event.currentTarget)}
             >
               <MoreIcon />
@@ -353,6 +381,7 @@ function PanePicture({
   onMenu,
   onOpen,
   more,
+  place,
 }: {
   url: string;
   alt: string;
@@ -365,8 +394,11 @@ function PanePicture({
   /** Open it larger, from the control focus comes back to when it closes. */
   onOpen: (from: HTMLElement | null) => void;
   more: ReactNode;
+  place?: PicturePlace | undefined;
 }) {
   const zoom = useZoom({
+    initial: place?.initial ?? null,
+    onView: place?.onView,
     url,
     alt,
     acrossWidth: true,
@@ -410,10 +442,13 @@ function PanePicture({
   );
 }
 
+/** Where the pane's picture was read last (F-634): the view it opens at, and where each is kept. */
+export type PicturePlace = { initial: View | null; onView: (chosen: View | null) => void };
+
 /**
  * A drawn picture that opens larger: its name is its text alternative. `name` is the file's own
  * name, which Save image… and Open in default app use; null for a picture a bot made. `inPane`,
- * the Work pane's body, zooms and pans in place too.
+ * the Work pane's body, zooms and pans in place too, from `place`; the large view opens at fit.
  */
 export function OpenablePicture({
   url,
@@ -421,12 +456,17 @@ export function OpenablePicture({
   name = null,
   onError,
   inPane = false,
+  place,
+  withMore = true,
 }: {
   url: string;
   alt: string;
   name?: string | null;
   onError?: (() => void) | undefined;
   inPane?: boolean;
+  place?: PicturePlace | undefined;
+  /** Its More button; false for a thumbnail, whose actions are in the view it opens. */
+  withMore?: boolean;
 }) {
   const bridge = useBridgeIfAny();
   const [open, setOpen] = useState(false);
@@ -444,13 +484,17 @@ export function OpenablePicture({
   // The menu and More only once the picture has decoded: its items draw from what is shown.
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const loaded = loadedUrl === url;
+  /** What had focus as the menu opened, and the large view while it is open. */
+  const menuFrom = useRef<Element | null>(null);
+  const view = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(
     (refocus: boolean) => {
       setMenu(null);
-      // Back to the picture; in the view, to its Close, which takes the focus it had.
+      // Back to the picture; in the view, to the button it was opened from (More, Close, Fit),
+      // or else to Close, which takes the focus a click on the picture gave the view.
       if (refocus)
         (open
-          ? document.querySelector<HTMLElement>(".picture-viewer-close")
+          ? backInView(view.current, menuFrom.current)
           : inPane
             ? stop.current
             : button.current
@@ -459,7 +503,8 @@ export function OpenablePicture({
     [open, inPane],
   );
   // The items are read as the menu opens: what the picture holds and what the host offers then.
-  const openMenu = (at: Point, trigger: HTMLElement | null) =>
+  const openMenu = (at: Point, trigger: HTMLElement | null) => {
+    menuFrom.current = document.activeElement;
     setMenu({
       at,
       trigger,
@@ -478,6 +523,7 @@ export function OpenablePicture({
             },
       ),
     });
+  };
   const shownMenu = menu && (
     <PictureMenu
       at={menu.at}
@@ -488,7 +534,7 @@ export function OpenablePicture({
     />
   );
   // For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture.
-  const more = loaded && (
+  const more = loaded && withMore && (
     <button
       type="button"
       className="picture-more"
@@ -508,6 +554,7 @@ export function OpenablePicture({
       onMenu={loaded ? openMenu : undefined}
       menu={shownMenu}
       announcer={announcer}
+      view={view}
       onClose={() => {
         setMenu(null);
         setOpen(false);
@@ -534,6 +581,7 @@ export function OpenablePicture({
             setOpen(true);
           }}
           more={more}
+          place={place}
         />
         {!open && shownMenu}
         {!open && announcer}

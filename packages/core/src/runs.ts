@@ -16,13 +16,16 @@ import {
 import { projectArgs, projectDetails } from "./actions.ts";
 import {
   asRecord,
+  interSessionStart,
   liveTextFromChatMessage,
   RUN_FAILED_BEFORE_REPLY,
+  storedTerminalError,
   type RawRecord,
 } from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
-import type { TranscriptItem } from "./types.ts";
+import { steersInto } from "./no-reply.ts";
+import type { Transcript, TranscriptItem } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
   MAX_CLOSED_CARDS_PER_RUN,
@@ -197,6 +200,22 @@ export type Step = {
   /** Paths of fields cut to their bound (`bounds.ts`); the transcript or `readStepRaw` holds them whole. */
   cut?: string[];
   /**
+   * On the engine, a `message_bot` call that started a task of another bot: that bot and that task,
+   * which draw the call as its Messaged card (`selectMessageCards`), and that task's first turn, the
+   * recipient's run, when the engine named it. `raw` stays the engine's record.
+   */
+  messaged?: {
+    botId: string;
+    taskId: string;
+    turnId?: string;
+    unavailable?: "archived" | "gone" | "unlisted";
+  };
+  /**
+   * On the engine, a `start_task` call that started a task of the bot's own: that task, which
+   * draws the call as its "Started a task" card (`selectStartedTasks`).
+   */
+  startedTask?: string;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge
@@ -331,6 +350,13 @@ export function markTurnLimit(
 }
 
 /**
+ * On the engine, what a person's Stop of a run did to a run its `message_bot` call started, as the
+ * engine's record keeps it. Only `stopped` is a confirmed stop.
+ */
+export type HandoffStop =
+  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
+
+/**
  * What this client's Stop of a run did to what the run started, each as the gateway said. The
  * recipients come from the run's own record (its `sessions_send` results), however the stop's
  * end reached this client. Processes are not here: the gateway's process list does not say which
@@ -437,7 +463,45 @@ export type RunError = {
    * only when its history says it answered nothing (`Run.quietEnd`).
    */
   quiet?: true;
+  /**
+   * Why the provider refused it, as the gateway classified the failure (`errorDetail`
+   * `failoverReason`, OpenClaw 2026.10.6 and 2026.11.10): only on the live end, which carries it.
+   */
+  reason?: FailureReason;
+  /** On the engine, a run its subscription's usage limit stopped: when that limit resets. */
+  resetsAt?: number;
+  /**
+   * On the engine, the subscription the run ran on, by the engine's id for it (an account's
+   * `subscription`), as the record kept it when the run began. Not there when it isn't known.
+   */
+  subscription?: string;
+  /**
+   * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
+   * It is about that choice alone; no subscription is signed out by it.
+   */
+  choice?: string;
 };
+
+/** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */
+export type FailureReason = "auth" | "billing" | "rate-limit" | "timeout";
+
+/** The gateway's failover reasons Get help names, each as one of `FailureReason`. */
+const FAILOVER_REASONS: Readonly<Record<string, FailureReason>> = {
+  auth: "auth",
+  auth_permanent: "auth",
+  billing: "billing",
+  rate_limit: "rate-limit",
+  overloaded: "rate-limit",
+  timeout: "timeout",
+};
+
+/** A chat error's typed reason (`errorDetail.failoverReason`), or null for any other. */
+export function failoverReasonOf(detail: unknown): FailureReason | null {
+  const reason = asRecord(detail)?.failoverReason;
+  return typeof reason === "string" && Object.hasOwn(FAILOVER_REASONS, reason)
+    ? FAILOVER_REASONS[reason]!
+    : null;
+}
 
 /** What a failed run's Raw holds (F-301). */
 export type RunErrorRaw = {
@@ -621,6 +685,13 @@ export type Run = {
    */
   answeredInHistory?: true;
   /**
+   * On the engine, the run gave the person something no message of its own holds after the last
+   * message sent into it: a task it started, also one it started by messaging another bot, or a
+   * question it asked. Also when where it stands against that message is not known. Absent
+   * otherwise.
+   */
+  gaveBack?: true;
+  /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run
    * so its start is not visible, or null for the run's start.
@@ -666,6 +737,12 @@ export type Run = {
    * (F-296, F-297, F-298). Absent until a Stop of this client's is confirmed.
    */
   stoppedWith?: StoppedWith;
+  /**
+   * On the engine, what a person's Stop of this run did to each run its `message_bot` calls
+   * started, in the order they were started, read from the engine's record: each by the task it
+   * started (two may be one bot's) and that task's bot. Absent when none.
+   */
+  handoffs?: { taskId: string; botId: string; stop: HandoffStop }[];
   /**
    * This client stopped the run because that many of its tool calls in a row timed out
    * (`TIMEOUTS_IN_A_ROW`; F-101). 0 once that stop failed (the gateway refused it): the run goes
@@ -832,6 +909,11 @@ export type OutgoingMessage = {
    * so, never Failed (#1299). A new id, or a press of a Failed one, clears it.
    */
   earlierDelivery?: "unknown" | "unconfirmed";
+  /**
+   * On the engine: its command went, again under its id, and no answer came. It is never sent
+   * again, nor waits for a connection: the engine's own message takes its place if it has one.
+   */
+  unanswered?: true;
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
@@ -1185,6 +1267,14 @@ export const MAX_ATTEMPT_ERRORS = 5;
 
 export function capError(text: string): string {
   return text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS - 1)}…` : text;
+}
+
+/** OpenClaw escapes the provider's rejection for Markdown. A run's reason is plain text. */
+function runErrorWords(text: string): string {
+  const prefix = "LLM request rejected: ";
+  return text.startsWith(prefix)
+    ? prefix + text.slice(prefix.length).replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    : text;
 }
 
 function capRunError(error: RunError | null, ctx: EngineContext): RunError | null {
@@ -1937,7 +2027,17 @@ export function historyQueuePairs(
   const waiting = new Set<string>();
   let unkeyed = false;
   let sendId: string | null = null;
-  for (const entry of Array.isArray(messages) ? messages : []) {
+  const rows = Array.isArray(messages) ? messages : [];
+  // The runs a message from another session started (`interSessionStart`): each is that message's
+  // own, never a queued send's under another id. Neither the message's row, which names the run on
+  // some gateways, nor any row of that run is evidence of a pair.
+  const startedElsewhere = new Set<string>();
+  for (const entry of rows) {
+    const message = asRecord(entry);
+    const started = message ? interSessionStart(message) : null;
+    if (started !== null) startedElsewhere.add(started);
+  }
+  for (const entry of rows) {
     const message = asRecord(entry);
     if (!message) continue;
     if (message.role === "user") {
@@ -1949,8 +2049,9 @@ export function historyQueuePairs(
       } else unkeyed = true;
       continue;
     }
+    if (interSessionStart(message) !== null) continue;
     const runId = str(meta(message).runId);
-    if (!runId) continue;
+    if (!runId || startedElsewhere.has(runId)) continue;
     // A failure's row never pairs by its place: a later message may sit between the send and it,
     // and the failure, with its Try again, would then belong to that one. Only a key, or a pairing
     // the gateway names (`sessions.changed` `clientRunId`), gives a failure its message (#686).
@@ -2001,6 +2102,91 @@ export function settleRunFromSendAnswer(
     }
     return run;
   });
+}
+
+/**
+ * Whether an active run under a steer's own id holds nothing of its own: no step, no reply text,
+ * no pending card, no assistant row in history, no error, and no live `lifecycle start`. A run
+ * built only from `chat.history`'s `inFlightRun` carries `startedAt` in `reportedStartAt`
+ * (`origin: "history"`, `followed` unset), which OpenClaw 2026.10.6 populates from any admitted
+ * steer's abort controller before the steer joins; that is not a turn of its own.
+ */
+function isEmptySteerRun(run: Run): boolean {
+  return (
+    isActive(run.state) &&
+    run.steps.length === 0 &&
+    !run.text &&
+    run.pendingCards.length === 0 &&
+    !run.ranInHistory &&
+    run.error === null &&
+    (run.reportedStartAt === null || (run.origin === "history" && run.followed === undefined))
+  );
+}
+
+/**
+ * #1723: a run kept under a steer's own id never outlives the run the steer joined. The gateway
+ * acknowledges a joined steer with one bare `chat final` under the steer's id and nothing else
+ * (OpenClaw 2026.10.6 and 2026.11.13); that acknowledgement is recorded in the joined run's
+ * `steers` (`tookSteer`). Once that run has ended on the gateway's word (`outcomeKnown`), a run still
+ * in flight under one of its steers' ids that holds nothing of its own (`isEmptySteerRun`) is only
+ * the steer, and goes, with no line of its own. A steer the gateway ran as a turn of its own reports
+ * its own live start (or has steps, text or history rows), and is never touched. Never on a timer.
+ */
+export function settleJoinedSteerRuns(runs: Run[]): Run[] {
+  const joined = new Set<string>();
+  for (const run of runs)
+    if (isTerminal(run.state) && run.outcomeKnown)
+      for (const steer of run.steers ?? []) joined.add(steer);
+  if (joined.size === 0) return runs;
+  const stray = (run: Run) => joined.has(run.id) && isEmptySteerRun(run);
+  return runs.some(stray) ? runs.filter((run) => !stray(run)) : runs;
+}
+
+/**
+ * #1723: OpenClaw 2026.10.6 registers every admitted steer in `chatAbortControllers` with a newer
+ * `startedAtMs` than the run it steers into, so `chat.history` reports the steer's id as
+ * `inFlightRun` (with no events or text) while the steer waits to join. Drop that empty
+ * history-only run before merging while the run it steered into is active, or once the steer is
+ * known to have joined or been withdrawn. A late steer that became its own turn after the joined
+ * run ended (and never got a bare `chat final`) is kept.
+ */
+export function dropSteerInFlightRuns(
+  fromHistory: Run[],
+  activity: TaskActivity,
+  inFlightRunId: string | null,
+): Run[] {
+  if (inFlightRunId === null) return fromHistory;
+  const candidate = fromHistory.find((run) => run.id === inFlightRunId);
+  if (!candidate || !isEmptySteerRun(candidate)) return fromHistory;
+  const existing = findRun(activity, inFlightRunId);
+  if (existing && !isEmptySteerRun(existing)) return fromHistory;
+  const settled =
+    activity.runs.some((run) => run.steers?.includes(inFlightRunId)) ||
+    activity.outbox.some(
+      (message) =>
+        message.id === inFlightRunId &&
+        (message.steer === "joined" || message.steer === "withdrawn"),
+    );
+  let activeTarget = false;
+  if (!settled && Object.hasOwn(activity.steerAliases, inFlightRunId)) {
+    const targetId = canonicalRunId(activity, activity.steerAliases[inFlightRunId]!);
+    const fromTarget = fromHistory.find((run) => run.id === targetId);
+    const liveTarget = findRun(activity, targetId);
+    const ended =
+      (fromTarget !== undefined && isTerminal(fromTarget.state) && fromTarget.outcomeKnown) ||
+      (liveTarget !== undefined && isTerminal(liveTarget.state) && liveTarget.outcomeKnown);
+    activeTarget =
+      !ended &&
+      ((liveTarget !== undefined && isActive(liveTarget.state)) ||
+        (fromTarget !== undefined && isActive(fromTarget.state)));
+  }
+  if (!settled && !activeTarget) return fromHistory;
+  return fromHistory.filter((run) => run !== candidate);
+}
+
+function settleJoinedSteers(activity: TaskActivity): TaskActivity {
+  const runs = settleJoinedSteerRuns(activity.runs);
+  return runs === activity.runs ? activity : { ...activity, runs };
 }
 
 /**
@@ -2469,15 +2655,28 @@ export function applyChatEvent(
   projectedText: string | null,
   ctx: EngineContext,
 ): TaskActivity {
+  return settleJoinedSteers(applyChatEventTo(activity, payload, projectedText, ctx));
+}
+
+function applyChatEventTo(
+  activity: TaskActivity,
+  payload: RawRecord,
+  projectedText: string | null,
+  ctx: EngineContext,
+): TaskActivity {
   const raw = str(payload.runId);
   if (!raw) return activity;
   const runId = canonicalRunId(activity, raw);
   const own = steerOwnRun(activity, runId, "chat", payload);
   // The bare final is the gateway's word that the steer joined the run (its id is the message's).
-  if (!own)
-    return payload.state === "final"
-      ? tookSteer(updateMessage(activity, runId, { steer: "joined" }), runId)
-      : activity;
+  if (!own) {
+    if (payload.state !== "final") return activity;
+    const joined = tookSteer(updateMessage(activity, runId, { steer: "joined" }), runId);
+    const stray = findRun(joined, runId);
+    return stray && isEmptySteerRun(stray)
+      ? { ...joined, runs: joined.runs.filter((run) => run !== stray) }
+      : joined;
+  }
   activity = own;
   const existing = findRun(activity, runId);
   const state = payload.state;
@@ -2527,9 +2726,11 @@ export function applyChatEvent(
         return finishRun({ ...run, ending: endingOf(payload, run.ending) }, "stopped", ctx);
       case "error": {
         const ended = { ...run, ending: endingOf(payload, run.ending) };
+        const reason = failoverReasonOf(payload.errorDetail);
         const error: RunError = {
-          message: str(payload.errorMessage) ?? "The run failed.",
+          message: runErrorWords(str(payload.errorMessage) ?? "The run failed."),
           kind: str(payload.errorKind),
+          ...(reason ? { reason } : {}),
           raw: rawEvent(ctx, run.id, "chat-event", payload),
           ...(payload.suppressErrorNotice === true ? { quiet: true as const } : {}),
         };
@@ -2546,6 +2747,16 @@ export function applyChatEvent(
 
 /** An `agent` event for this task. */
 export function applyAgentEvent(
+  activity: TaskActivity,
+  payload: RawRecord,
+  ctx: EngineContext,
+): ApplyResult {
+  const applied = applyAgentEventTo(activity, payload, ctx);
+  const settled = settleJoinedSteers(applied.activity);
+  return settled === applied.activity ? applied : { ...applied, activity: settled };
+}
+
+function applyAgentEventTo(
   activity: TaskActivity,
   payload: RawRecord,
   ctx: EngineContext,
@@ -2806,7 +3017,8 @@ export function isDefinitiveLifecycleError(data: RawRecord): boolean {
 
 /** A lifecycle event's error, sent as text or as `{ message }`: read the same whenever it arrives. */
 function lifecycleErrorText(data: RawRecord): string | null {
-  return str(data.error) ?? str(asRecord(data.error)?.message);
+  const text = str(data.error) ?? str(asRecord(data.error)?.message);
+  return text === null ? null : runErrorWords(text);
 }
 
 function terminalFromLifecycle(
@@ -3099,7 +3311,7 @@ function applyTool(run: Run, data: RawRecord, ts: number, ctx: EngineContext): R
             toolName: name ?? step.toolName,
             title: toolTitle(name ?? step.toolName),
             argsText: capText(prettyArgs(data.args)),
-            args: projectArgs(data.args),
+            args: projectArgs(data.args, name ?? step.toolName, ctx.scrub),
             ...(data.commandBearing === true ? { commandBearing: true } : {}),
             ...withFiles(stepFiles(name ?? step.toolName, data.args)),
           },
@@ -3462,8 +3674,10 @@ export function runsFromHistory(
   const beforeReply = new Map<string, string>();
   const rows = Array.isArray(messages) ? messages : [];
   const first = asRecord(rows[0]);
+  // A page that begins with the message that started a run begins at that run's start, whether or
+  // not the gateway names the run on that row (`interSessionStart`): nothing of it is cut.
   const cutRunId =
-    options.windowCut && first && first.role !== "user"
+    options.windowCut && first && first.role !== "user" && interSessionStart(first) === null
       ? (str(meta(first).runId) ?? str(asRecord(first.openclawAbort)?.runId))
       : null;
 
@@ -3486,12 +3700,13 @@ export function runsFromHistory(
       return;
     }
     const provenance = asRecord(message.provenance) ?? asRecord(meta(message).provenance);
-    if (provenance?.kind === "inter_session" && !str(meta(message).runId)) {
-      const key = rowIdempotencyKey(message);
-      if (key?.endsWith(":user"))
-        startedBy.set(key.slice(0, -":user".length), historyItemId(message, index));
+    // Told by its key, whether or not the gateway names the run on it (`interSessionStart`).
+    const started = interSessionStart(message);
+    if (started !== null) {
+      startedBy.set(started, historyItemId(message, index));
       return;
     }
+    if (provenance?.kind === "inter_session" && !str(meta(message).runId)) return;
     // The gateway's injected aborted-partial row names its run in `openclawAbort`.
     const runId = str(meta(message).runId) ?? str(asRecord(message.openclawAbort)?.runId);
     if (!runId) return;
@@ -3590,7 +3805,7 @@ export function runsFromHistory(
             // The row's time is when the message was written, not when the call started.
             rowTimes: true,
             argsText: capText(prettyArgs(block.arguments ?? block.input)),
-            args: projectArgs(block.arguments ?? block.input),
+            args: projectArgs(block.arguments ?? block.input, name, ctx.scrub),
             ...withFiles(stepFiles(name, block.arguments ?? block.input)),
             truncated: meta(message).truncated === true,
           });
@@ -3731,19 +3946,23 @@ export function runsFromHistory(
     }
     if (stopReason === "error") {
       // The gateway writes the failure as the run's last row; its text is the error itself.
-      const message =
-        str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.";
+      const message = runErrorWords(
+        str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.",
+      );
       const failedRun = finishRun(run, "failed", ctx, { message, kind: null }, run.endedAt);
       const content = last?.content;
       const textOnly =
         typeof content === "string" ||
         (Array.isArray(content) && content.every((part) => asRecord(part)?.type === "text"));
-      // Left to the row unless the card says its whole text in the gateway's own error message:
-      // an error the card cuts, a message where the row holds other words, or a row with no
-      // message whose text may be the model's partial reply, keeps the row.
+      // Left to the row unless the card says its whole text in the gateway's own error message,
+      // and only for a row with the gateway's own id (never a positional id on the page, #1277):
+      // an error the card cuts, a message where the row holds other words, a row with no
+      // message whose text may be the model's partial reply, or an ID-less row keeps the row.
       const said =
-        str(last?.errorMessage) !== null &&
-        failedRun.error?.message === liveTextFromChatMessage(last).trim();
+        last !== undefined &&
+        str(meta(last).id) !== null &&
+        (str(last.errorMessage) !== null || storedTerminalError(last, run.id)) &&
+        failedRun.error?.message === runErrorWords(liveTextFromChatMessage(last).trim());
       return textOnly && said
         ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
         : failedRun;
@@ -3820,7 +4039,8 @@ function mergeStep(live: Step, history: Step): { step: Step; source: "live" | "h
  * Merge one run's steps by id. Reasoning ids are derived from their place
  * (`reasoningStepId`), live and from history alike, so nothing is matched.
  * Once history holds the finished run and every live tool step, its steps,
- * reasoning included, replace the live ones and its order wins. Until then
+ * reasoning included, give the order. A confirmed reasoning-only reply keeps its observed
+ * segment times and events. All other reasoning comes from history. Until then
  * history reasoning is not added. Either way no reasoning text is shown
  * twice, and none is dropped before the transcript has it.
  */
@@ -3841,13 +4061,35 @@ function mergeSteps(
     (history.steps.some((step) => step.kind === "reasoning") ||
       !live.steps.some((step) => step.kind === "reasoning"));
   if (complete) {
-    // The transcript holds the whole run: its steps, all of them, replace the
-    // live ones, and retention counts again from there. A reasoning block
-    // has the id its place gives it, which a live card at that place had too.
+    // The reply's history has no segment times or live events. Keep the ones actually observed
+    // only when the whole reasoning-only sequence agrees at every derived id, including text
+    // beyond the display bound. A split, re-anchor or correction takes history in full.
+    const sameThought =
+      (runHasAnswer(live) || runHasAnswer(history)) &&
+      !history.omittedSteps &&
+      !live.omittedSteps &&
+      history.steps.length === live.steps.length &&
+      history.steps.every((step, i) => {
+        const seen = live.steps[i]!;
+        return (
+          step.kind === "reasoning" &&
+          step.id === seen.id &&
+          seen.status === "done" &&
+          !seen.rowTimes &&
+          !seen.truncated &&
+          !step.truncated &&
+          seen.continuation &&
+          step.continuation &&
+          sameDigest(seen.continuation, step.continuation)
+        );
+      });
+    // Retention counts again from the transcript's complete record, in its order.
     return {
       steps: history.steps.map((step) => {
-        if (step.kind === "reasoning") return pick({ step, source: "history" });
         const current = liveById.get(step.id);
+        if (step.kind === "reasoning")
+          return sameThought && current ? current : pick({ step, source: "history" });
+
         const merged = pick(current ? mergeStep(current, step) : { step, source: "history" });
         // Retention counts again from history's whole record: its own gaps, not the live run's.
         const { omittedBefore: _, ...rest } = merged;
@@ -4040,7 +4282,9 @@ export function mergeHistoryRuns(
     // The row history marks as the error is left out only while the card says its words: a live
     // error the merge kept can say something else, and a mark from an earlier read goes (#723).
     const { errorItemId: _earlier, ...unmarked } = run;
-    return fromRun.errorItemId !== undefined && run.error?.message === fromRun.error?.message
+    return fromRun.errorItemId !== undefined &&
+      (run.error?.message === fromRun.error?.message ||
+        runErrorWords(run.error?.message ?? "") === fromRun.error?.message)
       ? { ...unmarked, errorItemId: fromRun.errorItemId }
       : unmarked;
   });
@@ -4567,4 +4811,143 @@ export function markUnconfirmed(activity: TaskActivity): TaskActivity {
     return { ...message, status: "unconfirmed" as const, error: UNCONFIRMED_ERROR };
   });
   return changed ? { ...activity, outbox } : activity;
+}
+
+/**
+ * Whether a failed run's card shows `run.error.message` as its reason: a plain failure, not
+ * a message the gateway couldn't run, a gateway time limit, or a refused send (which draws no card).
+ */
+export function cardSaysError(run: Run): boolean {
+  return (
+    run.state === "failed" &&
+    run.error?.kind !== "not-started" &&
+    Boolean(run.error?.message?.trim()) &&
+    !neverRan(run) &&
+    !run.ending?.timeoutPhase
+  );
+}
+
+/**
+ * The history item a failed run's card says word for word (#723, #1277): the card stands in for
+ * it, so the conversation, replies, activity and search leave the row out. A card with words of
+ * its own, such as the gateway's time limit, leaves its row drawn.
+ */
+export function saidErrorRow(run: Run): string | undefined {
+  return cardSaysError(run) ? run.errorItemId : undefined;
+}
+
+/**
+ * The person's message that comes after a run's anchor, under which the run's ending is drawn: by
+ * where the anchor stands in the transcript, since the anchor may be another session's message,
+ * an assistant row (#645). An anchor the transcript doesn't show keeps the earlier rule (the user
+ * message after it among the person's own). Null: the ending goes last.
+ */
+export function userMessageAfter(
+  items: ReadonlyArray<{ id: string; role: string }>,
+  anchor: string,
+): string | null {
+  const at = items.findIndex((item) => item.id === anchor);
+  if (at < 0) {
+    const users = items.filter((item) => item.role === "user").map((item) => item.id);
+    return users[users.indexOf(anchor) + 1] ?? null;
+  }
+  return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
+}
+
+/**
+ * Where a finished run that history holds draws its ending and its line: before the person's
+ * next message after every message sent into it, its steers included (#1244), or last (null).
+ */
+export function endingPlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): string | null {
+  const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
+  return last === null ? null : userMessageAfter(transcript.items, last);
+}
+
+/**
+ * A history item whose visible text is exactly a failed run's error, when the card shown
+ * says those words: a gateway time limit or not-run card has words of its own (#1277).
+ */
+export function echoesError(item: TranscriptItem, run: Run): boolean {
+  if (!cardSaysError(run)) return false;
+  const text = item.blocks
+    .flatMap((block) => (block.kind === "text" && block.text.trim() ? [block.text] : []))
+    .join("\n\n");
+  return echoesRunError(text, run);
+}
+
+/** A reply consisting of the gateway's failure, including escaped copies of the same words. */
+export function echoesRunError(text: string, run: Run): boolean {
+  if (run.state !== "failed") return false;
+  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
+  const plain = (value: string) => value.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
+  const error = plain(run.error?.message ?? "");
+  return error !== "" && plain(text) === error;
+}
+
+/**
+ * The row of a stopped or failed run that history holds, between its message and `at`, that its
+ * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ */
+export function cutRow(
+  run: Run,
+  items: readonly TranscriptItem[],
+  at: string | null,
+): { kind: "echo" | "incomplete"; itemId: string } | null {
+  if (run.state !== "stopped" && run.state !== "failed") return null;
+  const group = items.slice(
+    items.findIndex((item) => item.id === run.anchorItemId) + 1,
+    at === null ? undefined : items.findIndex((item) => item.id === at),
+  );
+  const last = [...group]
+    .reverse()
+    .find(
+      (item) =>
+        item.role === "assistant" &&
+        item.runless !== true &&
+        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
+    );
+  if (!last || stopNoteSaysCut(run)) return null;
+  if (run.state === "failed" && echoesError(last, run))
+    return last.blocks.every((block) => block.kind === "text")
+      ? { kind: "echo", itemId: last.id }
+      : null;
+  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
+}
+
+/**
+ * A confirmed stop draws its note, "Stopped after …", under the reply, so the reply needs no
+ * "Incomplete" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
+ * say it.
+ */
+export function stopNoteSaysCut(run: Pick<Run, "state" | "outcomeKnown" | "turnLimit">): boolean {
+  return run.state === "stopped" && run.outcomeKnown && (run.turnLimit ?? 0) === 0;
+}
+
+const saidRows = new WeakMap<object, ReadonlySet<string>>();
+
+/**
+ * The history item ids that a transcript's failed-turn cards stand in for: the row the gateway's
+ * id ties to its run (`saidErrorRow`), and an anchored run's last row that only repeats its error
+ * (`cutRow`), the only way a row with no gateway id is known (#1277). Read once per transcript:
+ * every reply link of a conversation asks.
+ */
+export function saidErrorRows(
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): ReadonlySet<string> {
+  const kept = saidRows.get(transcript);
+  if (kept) return kept;
+  const ids = new Set<string>();
+  for (const run of transcript.runs ?? []) {
+    const id = saidErrorRow(run);
+    if (id !== undefined) ids.add(id);
+    if (run.anchorItemId === null) continue;
+    const cut = cutRow(run, transcript.items, endingPlace(run, transcript));
+    if (cut?.kind === "echo") ids.add(cut.itemId);
+  }
+  saidRows.set(transcript, ids);
+  return ids;
 }
