@@ -180,6 +180,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (unrunnable !== undefined) return { refused: unrunnable };
     const depth = (parent.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+    // A call that does not wait has the reply come back, unless the turn making it answers a reply
+    // that came back: two bots never answer each other's replies on and on.
+    const answering = source && state.message(source.messageId)?.fromTask !== undefined;
+    const replyBack = tool === "message_bot" && command.payload.replyBack === true && !answering;
     const taskId = newId();
     const named = words(title);
     // Checked as every message is; a tool's carries no file and links no task.
@@ -200,7 +204,13 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
           // Bound together when made: the turn and tool that started it, and its own first turn.
           ...(source === undefined
             ? {}
-            : { turnId: source.id, tool, to: botId, firstTurnId: message.payload.startsTurn }),
+            : {
+                turnId: source.id,
+                tool,
+                to: botId,
+                firstTurnId: message.payload.startsTurn,
+                ...(replyBack ? { replyBack } : {}),
+              }),
         },
       },
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
@@ -324,11 +334,12 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
         event.taskId,
       );
     if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
-    const { turnId, tool, to, firstTurnId } = event.payload;
+    const { turnId, tool, to, firstTurnId, replyBack } = event.payload;
     if (typeof turnId !== "string") return;
     db.prepare(
-      `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id,
+         reply_back)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       event.taskId,
       String(event.payload.taskId),
@@ -336,6 +347,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       String(tool),
       String(to),
       typeof firstTurnId === "string" ? firstTurnId : null,
+      replyBack === true ? 1 : 0,
     );
   },
   "file.sent"(db, event) {

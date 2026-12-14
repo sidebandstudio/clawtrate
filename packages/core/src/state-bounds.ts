@@ -540,6 +540,7 @@ export const STEP: Bound = flagged<Step>()({
     taskId: ID,
     turnId: ID,
     unavailable: ENUM,
+    replied: FLAG,
   }),
   startedTask: ID,
 });

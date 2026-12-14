@@ -167,6 +167,7 @@ export const PROJECT: Record<string, Projector> = {
       status: typeof payload.status === "string" ? payload.status : "sent",
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
       fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
+      ...(typeof payload.fromTask === "string" ? { fromTask: payload.fromTask } : {}),
       file: null,
       files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
       links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],
