@@ -3,6 +3,7 @@
 // setup message sent; the line when that message wasn't sent; and the job's row in Settings. The
 // fixture is made the engine's (visual/bots-helpers.ts).
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateBridge, BridgeCommand } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -16,6 +17,19 @@ import {
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 const JOB = "Keeps my reading list and tells me what to read next.";
+const PERSONALITY =
+  [
+    "# Trail planner",
+    "Plan **day hikes** for our walking group. Find a route that everyone can finish before sunset.",
+    "## Before we leave",
+    "- Check the latest trail notices.\n- Flag closed footbridges and any change in the weather.\n- Include distance and ascent.",
+    "## How to describe the route",
+    "Start with the best option and say why. Compare alternatives in a table when there are several good choices. Include a map if a junction might be confusing.",
+    "If the park has not published a current report, say when the last update was.",
+  ].join("\n\n") + "\n";
+
+type Fixture = { clawtrateFixture: ClawtrateBridge & { sent: BridgeCommand[] } };
+
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
@@ -99,6 +113,73 @@ for (const size of [WIDE, PHONE]) {
       await expect(page.locator('.msg[data-role="user"]')).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-not-asked-dark-${size.name}.png`);
+    });
+
+    test("F-627 F-040: a long personality opens in Instructions and keeps the full draft", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ADMIN}&job=${encodeURIComponent(PERSONALITY.trimEnd())}`, "dark");
+      await onEngine(page);
+      await page.evaluate(async (content) => {
+        const { clawtrateFixture: bridge } = window as unknown as Fixture;
+        const { gatewayId, target } = bridge.getState().connection;
+        const stamp = { gatewayId, target };
+        const instructions = await bridge.invoke({
+          type: "readBotInstructions",
+          botId: "otto",
+          stamp,
+        });
+        await bridge.invoke({
+          type: "writeBotInstruction",
+          botId: "otto",
+          name: "SOUL.md",
+          content,
+          expectedHash: instructions.find((read) => read.name === "SOUL.md")!.hash,
+          stamp,
+        });
+      }, PERSONALITY);
+      if (!(await page.getByTestId("work-panel").isVisible()))
+        await page.keyboard.press("ControlOrMeta+\\");
+      await page.getByRole("tab", { name: "Settings" }).click();
+      const row = page.getByTestId("bot-job");
+      await expect(row).toContainText("for our walking group.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`personality-row-dark-${size.name}.png`);
+      await expect(row).not.toContainText("**");
+      await expect(row).not.toContainText("footbridges");
+      await row.getByRole("button", { name: "View personality" }).click();
+      const preview = page.getByRole("region", { name: "Personality preview" });
+      await expect(preview.getByRole("heading", { name: "Trail planner" })).toBeVisible();
+      await expect(preview.getByRole("listitem")).toHaveCount(3);
+      await expect(preview).toContainText("last update was.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`personality-preview-dark-${size.name}.png`);
+      const file = page.getByTestId("instructions-SOUL.md");
+      await file.getByRole("button", { name: "Source" }).click();
+      const source = file.getByRole("textbox", { name: "Personality" });
+      await expect(source).toHaveValue(PERSONALITY);
+      const next = PERSONALITY.replace("day hikes", "weekend walks");
+      await source.fill(next);
+      await file.getByRole("button", { name: "Preview" }).click();
+      await expect(preview.locator("strong")).toHaveText("weekend walks");
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      await save.click();
+      await expect(save).toBeDisabled();
+      const sent = await page.evaluate(() =>
+        (window as unknown as Fixture).clawtrateFixture.sent.filter(
+          (c) => c.type === "writeBotInstruction" || c.type === "setBotJob",
+        ),
+      );
+      expect(sent).toHaveLength(2);
+      expect(sent.at(-1)).toMatchObject({
+        type: "writeBotInstruction",
+        name: "SOUL.md",
+        content: next,
+      });
+      await page.getByRole("button", { name: "Back to settings" }).click();
+      await expect(row.getByRole("button", { name: "View personality" })).toBeFocused();
     });
 
     test("F-627: the job shows in the bot's Settings, and changes in place", async ({ page }) => {

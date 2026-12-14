@@ -168,7 +168,7 @@ export function RunReply({ run }: { run: Run }) {
   const bubble = (text: string) => (
     <div className="msg" data-role="assistant">
       <div className="bubble" data-live="true">
-        <Markdown text={text} />
+        <Markdown text={text} reply />
       </div>
     </div>
   );

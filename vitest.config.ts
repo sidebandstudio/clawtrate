@@ -1,4 +1,9 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+const extraExclude = (process.env.CLAWTRATE_TEST_EXCLUDE ?? "")
+  .split(",")
+  .map((entry) => entry.trim())
+  .filter(Boolean);
 
 export default defineConfig({
   test: {
@@ -9,6 +14,7 @@ export default defineConfig({
       "test/**/*.test.ts",
       "plugins/*/test/**/*.test.ts",
     ],
+    exclude: [...configDefaults.exclude, ...extraExclude],
     // The run's own temporary folder, removed when it ends; tests that pass leave it empty.
     globalSetup: ["test/run-temp.ts"],
     // A test that drives a real server or a child process can pass the default five seconds on
