@@ -1,5 +1,5 @@
 - group:
-  - text: Message from Otto Stopped
+  - text: "Message from Otto · Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. Stopped"
   - list:
     - listitem:
       - text: Otto sent

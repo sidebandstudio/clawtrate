@@ -11,14 +11,22 @@ import type {
   Run,
   Task,
 } from "@clawtrate/core";
-import { useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { Avatar } from "../Avatar.tsx";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type AnimationEvent,
+  type ReactNode,
+} from "react";
+import { Avatar, type FaceState } from "../Avatar.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
 import {
   botFor,
   botMessageIds,
   botMessageKey,
+  botLine,
   botMessageNote,
   callRaw,
   clockOf as clock,
@@ -31,6 +39,7 @@ import {
   MESSAGED_STATES,
   RECEIVED_STATES,
   receivedNote,
+  receivedLine,
   receivedPending,
   receivedState,
   recipientName,
@@ -161,8 +170,9 @@ export function BotMessageCardView({
   const recipientBot = botFor(env.bots, recipient.id, recipient.name);
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
-  const [, word] = MESSAGED_STATES[key];
-  const shown = lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
+  const line = botLine(key, lost, task !== null);
+  // Lands only when the state moves on from in flight, not when the connection drops.
+  const landed = useLanded(LIVE_STATES.has(key));
   const first = firstLineOf(card.text);
   // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
   const onlyTask = env.connection.engine === true && card.text === null && card.reply === null;
@@ -218,35 +228,40 @@ export function BotMessageCardView({
   const opens = recipientTask(card);
   const canOpen = opens !== null && env.openTask !== null;
   // A follow-up to a task the bot started names that task, not the bot.
-  const verb = task ? "Sent to" : "Messaged";
   const target = task ? task.title : recipient.name;
+  const [, , tone] = MESSAGED_STATES[key];
 
+  // One short line in the conversation, centred, that names the recipient; opened, the exchange.
+  // While the message is in flight the recipient's Clawling works and a sweep crosses the line;
+  // when an event confirms where it went, the motion ends and the Clawling lands.
   return (
     <details
-      className="card messaged"
+      className="peer-line"
       data-target="bot"
       data-call={card.toolCallId ?? undefined}
       data-state={key}
       data-connection={lost ? "lost" : undefined}
+      data-live={line.live ? "" : undefined}
+      data-landed={landed.on ? "" : undefined}
       id={domId}
       data-testid="messaged-card"
     >
-      <summary
-        aria-label={
-          first ? `${verb} ${target}: ${first} ${shown}.` : `${verb} ${target}. ${shown}.`
+      <LineSummary
+        bot={recipientBot}
+        face={line.live ? "working" : "idle"}
+        verb={line.verb}
+        who={target}
+        first={first}
+        word={line.word}
+        tone={tone}
+        name={
+          first
+            ? `${line.verb} ${target}: ${first} ${line.name}.`
+            : `${line.verb} ${target}. ${line.name}.`
         }
-        title={first}
-      >
-        <span className="messaged-verb">{verb}</span>
-        <span className="messaged-who">
-          <Avatar bot={recipientBot} />
-          {target}
-        </span>
-        <span className="messaged-first">{first}</span>
-        <StateWord state={key} lost={lost} />
-        <ChevronIcon className="chevron" />
-      </summary>
-      <div className="messaged-body">
+        onLanded={landed.end}
+      />
+      <div className="card peer-line-body">
         {thought && <div className="action-thought">{thought}</div>}
         {full && partial && (
           <p className="exchange-note" data-testid="exchange-partial">
@@ -352,6 +367,64 @@ export function BotMessageCardView({
       </div>
     </details>
   );
+}
+
+/** The folded line of a message between bots: a Clawling, the verb, who, the first line, the state. */
+function LineSummary({
+  bot,
+  face,
+  verb,
+  who,
+  first,
+  word,
+  tone,
+  name,
+  onLanded,
+}: {
+  bot: Bot;
+  face: FaceState;
+  verb: string;
+  who: string;
+  first: string;
+  word: string | null;
+  tone: "accent" | "warn" | "danger" | null;
+  /** The line's accessible name. */
+  name: string;
+  onLanded: (event: AnimationEvent) => void;
+}) {
+  return (
+    <summary aria-label={name} title={first} onAnimationEnd={onLanded}>
+      <Avatar bot={bot} state={face} />
+      <span className="peer-line-verb">{verb}</span>
+      <span className="peer-line-who">{who}</span>
+      {first && <span className="peer-line-first">{first}</span>}
+      {word && (
+        <span className="state" data-tone={tone ?? undefined}>
+          {word}
+        </span>
+      )}
+      <ChevronIcon className="chevron" />
+    </summary>
+  );
+}
+
+/**
+ * Whether a line's recipient has just landed: it was in flight while this line was on screen and
+ * an event has now confirmed where the message went. Never on a line that arrives already settled.
+ */
+function useLanded(inFlight: boolean): { on: boolean; end: (event: AnimationEvent) => void } {
+  const [was, setWas] = useState(inFlight);
+  const [on, setOn] = useState(false);
+  if (was !== inFlight) {
+    setWas(inFlight);
+    setOn(was);
+  }
+  return {
+    on,
+    end: (event) => {
+      if (event.animationName === "peer-line-land") setOn(false);
+    },
+  };
 }
 
 // "Messaged T3 Code" ---------------------------------------------------------------
@@ -570,81 +643,111 @@ export function ReceivedCardView({
   const first = firstLineOf(message.text);
   const lost = env.connection.status !== "connected";
   const pending = receivedPending(state, run, env.transcript.approvals, env.transcript.questions);
+  const line = receivedLine(state, lost);
+  const landed = useLanded(line.inFlight);
+  const id = `received-${message.itemId.replace(/[^\w-]/g, "_")}`;
 
+  const body = (
+    <>
+      <ol className="exchange">
+        {routine ? (
+          <li className="exchange-item">
+            <span />
+            <div className="exchange-text">{message.text}</div>
+          </li>
+        ) : (
+          <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
+        )}
+        {state !== "queued" && state !== "working" && (
+          <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
+            <p className="exchange-note">{receivedNote(state, me, pending?.kind ?? null, run)}</p>
+          </NoteItem>
+        )}
+      </ol>
+      <CardFoot disclosure={raw} raw={incomingRaw(message, run)}>
+        {pending && (
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => focusCard(cardDomId({ kind: pending.kind, id: pending.id }))}
+          >
+            {pending.kind === "approval" ? "Show the approval" : "Show the question"}
+          </button>
+        )}
+        {message.sourceSessionKey && senderId && env.openTask && (
+          <button
+            type="button"
+            className="link-button"
+            aria-label={`Open this message in ${senderName}'s task`}
+            onClick={() => {
+              if (returnPoint?.taskKey !== message.sourceSessionKey) {
+                // Not arrived from there: open the sender's task at its end.
+                returnPoint = null;
+              }
+              if (!goBack(env.taskKey, env.openTask!)) {
+                env.openTask!(senderId, message.sourceSessionKey!);
+              }
+            }}
+          >
+            Open in {senderName}
+          </button>
+        )}
+      </CardFoot>
+    </>
+  );
+
+  // A routine's message keeps its card: "Routine" in the place of who sent it.
+  if (routine)
+    return (
+      <details
+        className="card messaged"
+        data-run-id={run?.id}
+        data-target="routine"
+        data-state={state}
+        data-connection={lost ? "lost" : undefined}
+        data-testid="received-card"
+        id={id}
+      >
+        <summary aria-label={`${ROUTINE}: ${first} ${word}.`} title={first}>
+          <span className="messaged-verb">{ROUTINE}</span>
+          <span className="messaged-first">{first}</span>
+          <span className="state" data-tone={tone ?? undefined}>
+            <Glyph state={mark} />
+            {line.word}
+          </span>
+          <ChevronIcon className="chevron" />
+        </summary>
+        <div className="messaged-body">{body}</div>
+      </details>
+    );
+
+  // Another bot's message: the same short line as the sender's, with the sender's Clawling, opening
+  // to the exchange. The sweep runs while this run is in flight; the sender's Clawling only rests,
+  // since nothing says what the sender is doing.
   return (
     <details
-      className="card messaged"
+      className="peer-line"
       data-run-id={run?.id}
-      data-target={routine ? "routine" : "from"}
+      data-target="from"
       data-state={state}
       data-connection={lost ? "lost" : undefined}
+      data-live={line.live ? "" : undefined}
+      data-landed={landed.on ? "" : undefined}
       data-testid="received-card"
-      id={`received-${message.itemId.replace(/[^\w-]/g, "_")}`}
+      id={id}
     >
-      <summary
-        aria-label={`${routine ? ROUTINE : `Message from ${senderName}`}: ${first} ${word}.`}
-        title={first}
-      >
-        <span className="messaged-verb">{routine ? ROUTINE : "Message from"}</span>
-        {!routine && (
-          <span className="messaged-who">
-            <Avatar bot={sender} />
-            {senderName}
-          </span>
-        )}
-        <span className="messaged-first">{first}</span>
-        <span className="state" data-tone={tone ?? undefined}>
-          <Glyph state={mark} />
-          {lost && state === "working" ? "Last seen working" : word}
-        </span>
-        <ChevronIcon className="chevron" />
-      </summary>
-      <div className="messaged-body">
-        <ol className="exchange">
-          {routine ? (
-            <li className="exchange-item">
-              <span />
-              <div className="exchange-text">{message.text}</div>
-            </li>
-          ) : (
-            <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
-          )}
-          {state !== "queued" && state !== "working" && (
-            <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
-              <p className="exchange-note">{receivedNote(state, me, pending?.kind ?? null, run)}</p>
-            </NoteItem>
-          )}
-        </ol>
-        <CardFoot disclosure={raw} raw={incomingRaw(message, run)}>
-          {pending && (
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => focusCard(cardDomId({ kind: pending.kind, id: pending.id }))}
-            >
-              {pending.kind === "approval" ? "Show the approval" : "Show the question"}
-            </button>
-          )}
-          {message.sourceSessionKey && senderId && env.openTask && (
-            <button
-              type="button"
-              className="link-button"
-              aria-label={`Open this message in ${senderName}'s task`}
-              onClick={() => {
-                if (returnPoint?.taskKey !== message.sourceSessionKey) {
-                  // Not arrived from there: open the sender's task at its end.
-                  returnPoint = null;
-                }
-                if (!goBack(env.taskKey, env.openTask!)) {
-                  env.openTask!(senderId, message.sourceSessionKey!);
-                }
-              }}
-            >
-              Open in {senderName}
-            </button>
-          )}
-        </CardFoot>
-      </div>
+      <LineSummary
+        bot={sender}
+        face="idle"
+        verb="Message from"
+        who={senderName}
+        first={first}
+        word={line.word}
+        tone={tone}
+        name={`Message from ${senderName}: ${first} ${word}.`}
+        onLanded={landed.end}
+      />
+      <div className="card peer-line-body">{body}</div>
     </details>
   );
 }
