@@ -3,6 +3,7 @@
 // engine and the machine's `work`, each in a temporary home of its own on one computer, with the
 // scripted agent.
 import { readdirSync, readFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -238,6 +239,13 @@ describe("a turn on the machine a bot works on", () => {
     const server = agent.opened[0]!.toolServer!;
     const url = new URL(server.url);
     expect(url.hostname).toBe("127.0.0.1");
+    // Nothing answers at the same port on this computer's other addresses.
+    const outside = Object.values(networkInterfaces())
+      .flat()
+      .filter((each) => each !== undefined && !each.internal && each.family === "IPv4");
+    for (const { address } of outside.slice(0, 1) as { address: string }[]) {
+      await expect(fetch(`http://${address}:${url.port}/mcp`, { method: "POST" })).rejects.toThrow();
+    }
     const initialize = JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
