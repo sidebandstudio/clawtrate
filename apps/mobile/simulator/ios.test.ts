@@ -10561,6 +10561,18 @@ describe("the iOS app", () => {
         (await layout()).get("action-line")?.find((box) => /cat AGENTS\.md/.test(box.text));
       // Arguments and Result share an id. On the folded Duo the result can be below the composer.
       const rawResult = { id: "action-raw-block-text", text: lit(ENGINE_INSTRUCTIONS) };
+      const showRawResult: Step[] = [
+        {
+          scrollUntilVisible: {
+            element: rawResult,
+            direction: "DOWN",
+            timeout: TRANSCRIPT_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+        see(rawResult),
+      ];
       launch({ fresh: true, engine: true });
       await steps("engine-action-card", [
         waitFor({ id: "home" }, 120_000),
@@ -10625,8 +10637,7 @@ describe("the iOS app", () => {
           { id: "action-raw-block-text", text: `(?s).*"cwd": "${lit(ENGINE_FOLDER)}".*` },
           30_000,
         ),
-        ...scrollToChat(rawResult, "DOWN", TRANSCRIPT_SCROLL_MS),
-        see(rawResult),
+        ...showRawResult,
       ]);
       await shoot("engine-action-raw");
 
@@ -10639,8 +10650,7 @@ describe("the iOS app", () => {
         waitFor({ id: "transcript" }, 60_000),
         scrollTo({ id: "action-line", text: read }, "UP", TRANSCRIPT_SCROLL_MS),
         see({ id: "action-tab-raw", selected: true }),
-        ...scrollToChat(rawResult, "DOWN", TRANSCRIPT_SCROLL_MS),
-        see(rawResult),
+        ...showRawResult,
       ]);
 
       // F-090: the run's id is off its record; touch and hold on the run line copies it.
