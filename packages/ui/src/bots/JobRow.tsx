@@ -79,7 +79,9 @@ export function JobRow({
   const open = editing?.botId === bot.id && editing.at === at ? editing : null;
   const canEdit = canChangeJob(connection, info.readOnly) && shown !== null && shown !== stale;
   const value = shown?.job ?? null;
-  const document = connection.engine && isJobDocument(value);
+  // A new read after a refused save may be a full personality. Leave the field
+  // and its draft in place until the person dismisses the conflict.
+  const document = !open && connection.engine && isJobDocument(value);
   const excerpt = useMemo(
     () => (document && value ? personalityExcerpt(value) : null),
     [document, value],
