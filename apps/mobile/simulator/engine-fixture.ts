@@ -1041,6 +1041,21 @@ export function engineRoutine(url: string, credential: string, checkInId: string
   });
 }
 
+/** One bot's routines as the engine lists them, as its owner reads them. */
+export function engineBotRoutines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    const page = (await client.read("checkins.list", { botId, limit: 200 })) as {
+      checkIns: Array<{
+        id: string;
+        name: string;
+        text: string;
+        schedule: { kind: string; ms?: number };
+      }>;
+    };
+    return page.checkIns;
+  });
+}
+
 /**
  * The task's messages as the engine records them, once its history is read: whose each is (its
  * role, the routine that sent it, the bot that sent it) and its words.

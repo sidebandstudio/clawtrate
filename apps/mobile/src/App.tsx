@@ -1385,7 +1385,9 @@ function Screens({
                     : {}),
                 }}
                 covered={!routinesVisible}
-                onRoutine={(id) => setRoute({ ...routinePlace, id })}
+                onRoutine={(id, botId) =>
+                  setRoute({ ...routinePlace, id, ...(botId ? { botId } : {}) })
+                }
                 onTask={(task) =>
                   setRoute({
                     name: "task",

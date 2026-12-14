@@ -278,10 +278,12 @@ export function EmptyPane({
   title,
   body,
   testID,
+  children,
 }: {
   title?: string;
   body: string;
   testID: string;
+  children?: ReactNode;
 }) {
   return (
     <View
@@ -290,7 +292,7 @@ export function EmptyPane({
         flex: 1,
         justifyContent: "center",
         alignItems: "center",
-        gap: S["space-1"],
+        gap: S["space-2"],
         padding: S["space-3"],
       }}
     >
@@ -302,6 +304,7 @@ export function EmptyPane({
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
         {body}
       </Txt>
+      {children}
     </View>
   );
 }
