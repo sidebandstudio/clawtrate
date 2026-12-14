@@ -105,6 +105,9 @@ export function InPlaceField({
     setError(null);
     try {
       await onSave(next);
+      // Left by Escape, or given way to another field, while the save was out: whatever is open
+      // now, and its text, isn't this save's to end.
+      if (settled.current || !ref.current) return;
       settled.current = true;
       onDone(true);
     } catch (failure) {
@@ -195,7 +198,7 @@ export function HeroText({
   seen: string | null;
   onOpen: (field: "name" | "label") => void;
   onSave: (text: string) => Promise<void>;
-  onDone: (field: "name" | "label") => void;
+  onDone: () => void;
 }) {
   return (
     <>
@@ -208,7 +211,7 @@ export function HeroText({
           className="work-name-field"
           testId="work-name-field"
           onSave={(text) => onSave(text)}
-          onDone={() => onDone("name")}
+          onDone={onDone}
         />
       ) : canEdit ? (
         // The heading keeps the bot's name as its own: the button's name is the heading's content.
@@ -243,7 +246,7 @@ export function HeroText({
           className="work-label-field"
           testId="work-label-field"
           onSave={(text) => onSave(text)}
-          onDone={() => onDone("label")}
+          onDone={onDone}
         />
       ) : canEdit ? (
         <button

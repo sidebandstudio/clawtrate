@@ -28,11 +28,16 @@
   flex-direction: column;
 }
 
-/* The sheet itself never draws a focus ring: when it holds focus (no control could take it),
-   Dialog moves focus to one of its controls. */
+/* The sheet itself draws a focus ring only when nothing inside it could take focus as it opened;
+   a click on its blank space focuses it, with no ring. */
 .b-dialog:focus,
 .b-dialog:focus-visible {
   outline: none;
+}
+
+.b-dialog[data-ring]:focus {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
 }
 
 .b-dialog::backdrop {
@@ -136,23 +141,6 @@
   font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--text-muted);
-}
-
-/* The person's Claude plan offered where they are stuck (#1657): one choice beside the others,
-   set apart by its own heading; its link's address said after it, in the hint's grey. */
-.b-plan-offer {
-  margin-top: var(--space-4);
-}
-/* Found first, above the providers: it opens the page, with room before what follows. */
-.b-plan-offer[data-placed="first"] {
-  margin: 0 0 var(--space-4);
-}
-.b-plan-offer > .b-hint {
-  margin: 0 2px var(--space-3);
-}
-.b-plan-offer .b-actions .b-hint {
-  align-self: center;
-  margin: 0;
 }
 
 /* A small grey word above a group, as in the rail and the Work pane. */
@@ -1823,11 +1811,6 @@ button.b-open > .icon {
   margin: 4px 2px 0 30px;
 }
 
-/* Remove OpenClaw…'s steps (setup/RemoveOpenClaw.tsx), aligned with the sheet's text. */
-.b-dialog[data-kind="delete"] .setup-steps {
-  margin: 0;
-}
-
 /* No box above it: the note lines up with the lists. */
 .b-delete-folder[data-alone] {
   margin: 8px 2px 0;
@@ -2898,129 +2881,6 @@ button.b-open > .icon {
   color: var(--danger);
 }
 
-/* Settings › OpenClaw › All OpenClaw settings (gateway-settings.md section 5). */
-.b-all {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.b-all-search .input {
-  width: 100%;
-}
-
-.b-all-group .b-group {
-  margin-bottom: 6px;
-}
-
-.b-all-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-radius: var(--radius-md);
-  background: var(--bg-inset);
-}
-
-.b-all-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--border);
-}
-
-.b-all-row:first-child {
-  border-top: 0;
-}
-
-.b-all-main {
-  display: flex;
-  flex: 1 1 240px;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.b-all-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  overflow-wrap: anywhere;
-}
-
-/* "Restarts OpenClaw": a fact about the setting, so a grey pill. */
-.b-all-tag {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--bg-code);
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.b-all-waiting,
-.b-all-value {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.b-all-value {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.b-all-control {
-  flex: none;
-  max-width: 100%;
-}
-
-.b-all-control .input {
-  max-width: 100%;
-}
-
-.b-all-number {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.b-all-number .input {
-  width: 7em;
-  height: 36px;
-  padding: 0 12px;
-  text-align: right;
-}
-
-.b-all-range {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.b-all-problem {
-  margin: 0;
-  color: var(--danger);
-  font-size: var(--text-sm);
-}
-
-.b-all-row > .info-tip-card {
-  flex-basis: 100%;
-}
-
-.b-all-help,
-.b-all-key {
-  display: block;
-}
-
-.b-all-key {
-  margin-top: 4px;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-
 /* A bot's Notifications switch (docs/design/notifications.md, section 5): its name, a mark while
    the system has notifications off, the "i", and the switch on one row. */
 .b-notify > div {
@@ -3228,4 +3088,41 @@ pre.instructions-text {
 /* A subscription whose folder moved or changed: its line on top of its page, amber as in its row. */
 .settings-card-text > small[data-tone="warn"] {
   color: var(--warn);
+}
+
+.b-job-fact dd:has(> .b-job-document) {
+  flex-basis: 100%;
+  text-align: left;
+}
+
+.b-job-document {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.instructions-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.instructions-preview-head .b-group {
+  margin: 0;
+}
+
+.instructions-preview {
+  min-width: 0;
+  max-height: 50dvh;
+  padding: 14px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  line-height: 1.55;
+}
+
+.instructions-preview .md > :is(h1, h2) {
+  font-size: var(--text-lg);
 }

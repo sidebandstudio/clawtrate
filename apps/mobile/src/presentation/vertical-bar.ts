@@ -1,5 +1,5 @@
 import type { WindowShape } from "./panes.ts";
-import type { ChatMenu, ChatMenuChoice } from "./chat-menu.ts";
+import type { MenuActions, ChatMenu, ChatMenuChoice } from "./chat-menu.ts";
 
 export type BarItem = {
   id: string;
@@ -15,7 +15,7 @@ export type BarItem = {
   menu?: ChatMenu;
 };
 
-type BarButton = BarItem & { press: () => void };
+type BarButton = BarItem & { press: () => void; choose?: MenuActions["choose"] };
 type BarMenu = BarItem & { menu: ChatMenu; choose: (choice: ChatMenuChoice) => void };
 export type BarAction = BarButton | BarMenu;
 
@@ -30,9 +30,16 @@ export function barAction(
   return { id, symbol, title, group, enabled: true, press, ...options };
 }
 
-export function barBack(title: string, press: () => void, id = "back"): BarButton {
-  return barAction(id, "chevron.backward", title, "leading", press);
+export function barBack(
+  title: string,
+  press: () => void,
+  id = "back",
+  backMenu?: MenuActions,
+): BarButton {
+  return { ...barAction(id, "chevron.backward", title, "leading", press), ...backMenu };
 }
+
+export type Sidebar = { hidden: boolean; toggle: (after: () => void) => void };
 
 export function chatBarActions(
   back: string,
@@ -40,9 +47,22 @@ export function chatBarActions(
   title: string,
   menu: ChatMenu,
   choose: (choice: ChatMenuChoice) => void,
+  backMenu?: MenuActions,
+  sidebar?: Sidebar,
 ): [BarButton, BarMenu] {
   return [
-    { ...barBack(back, onBack), quiet: true },
+    {
+      ...(sidebar
+        ? barAction(
+            "conversation-list-toggle",
+            "sidebar.left",
+            sidebar.hidden ? "Show list" : "Hide list",
+            "leading",
+            () => sidebar.toggle(() => {}),
+          )
+        : barBack(back, onBack, "back", backMenu)),
+      quiet: true,
+    },
     {
       id: "chat-more",
       symbol: "ellipsis",

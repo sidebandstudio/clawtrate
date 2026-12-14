@@ -1062,7 +1062,7 @@ export function launch(
   options: {
     fresh?: boolean;
     args?: string[];
-  } & ({ devGateway: string } | { engine: true | "joined" }),
+  } & ({ devGateway: string } | { engine: true | "joined"; push?: string }),
 ) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
@@ -1075,6 +1075,8 @@ export function launch(
         ...process.env,
         SIMCTL_CHILD_CLAWTRATE_ENGINE_URL: engine.url,
         SIMCTL_CHILD_CLAWTRATE_ENGINE_CREDENTIAL: engine.credential,
+        // A stand-in for the notifications' sender, on loopback (`src/host/push.ts`).
+        ...("push" in options && options.push && { SIMCTL_CHILD_CLAWTRATE_PUSH_URL: options.push }),
       }
     : undefined;
   launchArgs = [

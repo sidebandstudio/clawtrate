@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
 import {
   ScriptedAgent,
+  STARTED_TASK_ADDRESS,
   type AgentCommand,
   type AgentEvent,
   type AgentLook,
@@ -333,7 +334,7 @@ function leaveSkills(cwd: string) {
 /** Each pause's wake, in the order they began: a hand-over ends its own turn's pause. */
 const pauses: Array<() => void> = [];
 
-/** Calls one of the engine's tools as the turn whose server it is. */
+/** Calls one of the engine's tools as the turn whose server it is, and resolves with its result. */
 async function callTool(server: ToolServer, name: string, args: Record<string, string>) {
   const answer = await fetch(server.url, {
     method: "POST",
@@ -349,8 +350,12 @@ async function callTool(server: ToolServer, name: string, args: Record<string, s
       params: { name, arguments: args },
     }),
   });
-  const { result } = (await answer.json()) as { result?: { isError?: boolean } };
+  type Content = { type: string; text?: string; uri?: string };
+  const { result } = (await answer.json()) as {
+    result?: { isError?: boolean; content?: Content[] };
+  };
   if (!result || result.isError === true) throw new Error(`${name} refused`);
+  return result.content ?? [];
 }
 
 /** Writes each file in the turn's folder and calls the engine's `send_file` as that turn. */
@@ -619,6 +624,23 @@ class LookedAgent extends ScriptedAgent {
       else if (turn.text.includes(ENGINE_PASS_ON)) {
         const bot = turn.text.split(ENGINE_PASS_ON)[1]?.trim().split(/\s/)[0] ?? "";
         void callTool(server, "message_bot", { bot, message: ENGINE_PASSED })
+          .then((content) => {
+            // The call's item, as an agent's program reports its call of the engine's tool once it
+            // is done: with the task the engine says it started, which the Messaged card opens.
+            const started = content
+              .find((each) => each.uri?.startsWith(STARTED_TASK_ADDRESS))
+              ?.uri?.slice(STARTED_TASK_ADDRESS.length);
+            tell({
+              type: "work_item",
+              turnId: turn.turnId,
+              id: `${turn.turnId}:message-bot`,
+              kind: "tool_call",
+              status: "completed",
+              title: "clawtrate: message_bot",
+              detail: content.find((each) => each.type === "text")?.text ?? "",
+              ...(started === undefined ? {} : { startedTaskId: started }),
+            });
+          })
           .catch((error: unknown) => console.error(`Messaging ${bot} failed: ${String(error)}`))
           .finally(wake);
       }
@@ -1019,6 +1041,26 @@ export function engineRoutine(url: string, credential: string, checkInId: string
   });
 }
 
+/** One bot's routines as the engine keeps them whole, as its owner reads them. */
+export function engineBotRoutines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    const page = (await client.read("checkins.list", { botId, limit: 200 })) as {
+      checkIns: Array<{ id: string }>;
+    };
+    return Promise.all(
+      page.checkIns.map(
+        (each) =>
+          client.read("checkin.get", { checkInId: each.id }) as Promise<{
+            id: string;
+            name: string;
+            text: string;
+            schedule: { kind: string; ms?: number };
+          }>,
+      ),
+    );
+  });
+}
+
 /**
  * The task's messages as the engine records them, once its history is read: whose each is (its
  * role, the routine that sent it, the bot that sent it) and its words.
@@ -1309,7 +1351,7 @@ export function engineTaskPlace(url: string, credential: string, botId: string, 
     const listed = tasks.find((task) => task.key === key);
     if (listed !== undefined) {
       const { title, status, unread } = listed;
-      return { place: "listed" as const, title, status, unread };
+      return { place: "listed" as const, title, status, unread, pinned: listed.pinned === true };
     }
     const read = (await client.read("tasks.archived", { botId, limit: 50 })) as {
       tasks: { id: string; title: string }[];
@@ -1444,7 +1486,8 @@ export function engineMadeLines(url: string, credential: string, botId: string) 
  * A task of `fromId`'s whose second message had its agent send `ENGINE_PASSED` to the bot named
  * `to` with `message_bot`, and the task of `to`'s that it started, once that task's first reply
  * has ended. Who sent the message is read from the engine's record of it, as the owner's client
- * folds it: its sender, and the task it says it came from.
+ * folds it: its sender, and the task it says it came from; and the task the sender's call started
+ * (`opens`), from the engine's record of that call.
  */
 export function engineMessagedBot(url: string, credential: string, fromId: string, to: string) {
   return asOwner(url, credential, async (client, session) => {
@@ -1484,7 +1527,12 @@ export function engineMessagedBot(url: string, credential: string, fromId: strin
       // The item the message is drawn from: another bot's, never the person's.
       sender: transcript.items.find((item) => item.id === each.itemId)?.sender ?? null,
     }));
-    return { key, there, received };
+    // The engine's record of the sender's call: the task it says the call started, which the
+    // sender's Messaged card opens.
+    const opens = (client.record(key)?.items ?? []).flatMap((item) =>
+      item.startedTaskId === undefined ? [] : [item.startedTaskId],
+    );
+    return { key, there, received, opens };
   });
 }
 

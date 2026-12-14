@@ -1,37 +1,24 @@
-// A person's own picture on iPhone (F-557): the iOS host's fetch, with a stand-in for its
-// native module (modules/clawtrate-fetch), under core's own read of the gateway's media
-// route; then the whole read for a message in the chat, through a client and its bridge
-// session as the app runs them; and the chat's words, which are the desktop's. The native
-// request itself (no cache, no cookies, no stored credentials, a redirect refused) runs
-// only on a device: the Simulator check covers it (simulator/ios.test.ts).
+// A person's own picture on iPhone (F-557): read back for their message in the chat over the
+// engine's socket, through its client and session as the app runs them; why a picture didn't
+// load, as the app's log keeps it; and the chat's words, which are the desktop's. The engine's
+// own reads are in packages/engine-client's tests (files.test.ts, send-shows-at-once.test.ts).
 
+import { randomUUID } from "node:crypto";
 import {
-  ClawtrateClient,
-  createBridgeSession,
-  fetchInboundPicture,
+  AttachmentStore,
   initialState,
-  INBOUND_MEDIA_ROUTE,
   MAX_PICTURE_BYTES,
   toBase64,
+  validateAttachmentMeta,
   type BridgeCommand,
-  type ClientOptions,
-  type HttpFetch,
   type SentAttachment,
-  type Task,
 } from "@clawtrate/core";
+import { createEngineSession } from "@clawtrate/engine-client";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { FAST, grantingGateway, KEY } from "../../../packages/core/test/client-harness.ts";
-import {
-  memoryStorage,
-  testHost,
-  tokenKey,
-  until,
-} from "../../../packages/core/test/fake-gateway.ts";
-import { SHOT, sentRow, solidPng } from "../../../packages/core/test/sent-attachments-rows.ts";
+import { describe, expect, it } from "vitest";
+import { bot, engine, peer, until } from "../../../packages/engine-client/test/engine.ts";
 import { shownStamp } from "../../../packages/ui/src/stamp.ts";
-import { createHostFetch, type NativeFetch } from "../src/host/fetch.ts";
 import {
   drawsAsPicture,
   fileSize,
@@ -45,343 +32,66 @@ import {
 } from "../src/presentation/sent-files.ts";
 import { loadSentPicture } from "../src/sent-pictures.ts";
 import { chatRows } from "../src/transcript.ts";
+import { creaturePng } from "./fixtures/creature-png.ts";
+import { task } from "./fixtures/run-model.ts";
 
-const PROTECTED = "wss://gateway.example";
-const TOKEN = "device-token";
-const RED = solidPng(48, 32, [220, 40, 40]);
+const KEY = "agent:otto:disk-space";
 /** A ticket in the gateway's form: `v1`, a payload and a signature, each base64url. Made up. */
 const TICKET = ["v1", "c2NvcGU", "c2lnbmF0dXJl"].join(".");
-const ascii = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0));
+/** A small PNG, as base64. */
+const PNG = creaturePng;
 
-type Answer =
-  | { status: number; headers: Record<string, string>; parts: Uint8Array[] }
-  | { refused: string }
-  | "never";
-
-const ticketAnswer = (): Answer => ({
-  status: 200,
-  headers: { "content-type": "application/json; charset=utf-8" },
-  parts: [
-    ascii(
-      JSON.stringify({
-        available: true,
-        mimeType: "image/png",
-        sizeBytes: RED.length,
-        mediaTicket: TICKET,
-        mediaTicketExpiresAt: new Date(Date.now() + 300_000).toISOString(),
-      }),
-    ),
-  ],
-});
-const pictureAnswer = (parts = [RED.slice(0, 10), RED.slice(10)]): Answer => ({
-  status: 200,
-  headers: { "content-type": "image/png" },
-  parts,
-});
-const isTicket = (url: string) => new URL(url).searchParams.get("meta") === "1";
-const refusal = (code: string) => Object.assign(new Error(code), { code });
-
-/**
- * A stand-in for the native module: it records each request it is asked for, answers from
- * `answer`, gives the body one part per read, and stops a request when it is cancelled.
- */
-function fakeNative(
-  answer: (url: string) => Answer = (url) => (isTicket(url) ? ticketAnswer() : pictureAnswer()),
-) {
-  const started: Array<{ id: string; url: string; authorization: string | null }> = [];
-  const cancelled: string[] = [];
-  let reads = 0;
-  const bodies = new Map<string, Uint8Array[]>();
-  const waiting = new Map<string, (error: Error) => void>();
-  const hold = (id: string) => new Promise<never>((_, reject) => waiting.set(id, reject));
-  const native: NativeFetch = {
-    async start(id, url, authorization) {
-      started.push({ id, url, authorization });
-      const answered = answer(url);
-      if (answered === "never") return hold(id);
-      if ("refused" in answered) throw refusal(answered.refused);
-      bodies.set(id, [...answered.parts]);
-      return { status: answered.status, headers: answered.headers };
-    },
-    async read(id) {
-      reads += 1;
-      const body = bodies.get(id);
-      if (!body) throw refusal("ERR_CANCELLED");
-      if (body.length === 0) return null;
-      const part = body.shift()!;
-      // An empty part stands for a body that stops sending without ending.
-      return part.length === 0 ? hold(id) : part;
-    },
-    async cancel(id) {
-      cancelled.push(id);
-      bodies.delete(id);
-      waiting.get(id)?.(refusal("ERR_CANCELLED"));
-    },
-  };
-  return { native, started, cancelled, reads: () => reads };
-}
-
-const ctx = (fetch: HttpFetch) => ({
-  fetch,
-  gatewayUrl: PROTECTED,
-  token: TOKEN,
-  now: () => Date.now(),
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-});
-
-describe("F-557: your picture read back through the iPhone host's fetch", () => {
-  it("F-557: the token is the one header, on the ticket request only, and the bytes are the gateway's", async () => {
-    const fake = fakeNative();
-    expect(await fetchInboundPicture(ctx(createHostFetch(fake.native)), KEY, SHOT.url)).toEqual({
-      status: "bytes",
-      mimeType: "image/png",
-      bytes: RED,
-    });
-    expect(fake.started.map((each) => each.authorization)).toEqual([`Bearer ${TOKEN}`, null]);
-    expect(fake.started.every((each) => !each.url.includes(TOKEN))).toBe(true);
-    expect(fake.started.map((each) => new URL(each.url).pathname)).toEqual([
-      INBOUND_MEDIA_ROUTE,
-      INBOUND_MEDIA_ROUTE,
-    ]);
-    expect(fake.started.map((each) => new URL(each.url).searchParams.get("sessionKey"))).toEqual([
-      KEY,
-      KEY,
-    ]);
-    // Both bodies ended on their own: nothing was left to stop.
-    expect(fake.cancelled).toEqual([]);
-  });
-
-  it("F-557: a redirect isn't followed, and the picture is one this connection can't load", async () => {
-    for (const on of ["ticket", "bytes"]) {
-      const fake = fakeNative((url) =>
-        isTicket(url) === (on === "ticket") ? { refused: "ERR_REDIRECT" } : ticketAnswer(),
-      );
-      expect(await fetchInboundPicture(ctx(createHostFetch(fake.native)), KEY, SHOT.url)).toEqual({
-        status: "cannot-load",
-      });
-      expect(fake.started).toHaveLength(on === "ticket" ? 1 : 2);
-    }
-  });
-
-  it("F-557: only a GET that follows no redirect and sends no cookies, to an https address, with core's one header, reaches the native request", async () => {
-    const fake = fakeNative();
-    const fetch = createHostFetch(fake.native);
-    const signal = new AbortController().signal;
-    const init = { method: "GET", redirect: "error", credentials: "omit", signal } as const;
-    for (const [url, changed] of [
-      ["https://gateway.example/a", { method: "POST" }],
-      ["https://gateway.example/a", { redirect: "follow" }],
-      ["https://gateway.example/a", { credentials: "include" }],
-      ["http://gateway.example/a", {}],
-      ["file:///etc/hosts", {}],
-      ["data:image/png;base64,AAAA", {}],
-    ] as const)
-      await expect(
-        fetch(url, { ...init, ...changed } as unknown as Parameters<HttpFetch>[1]),
-      ).rejects.toThrow(TypeError);
-    expect(fake.started).toEqual([]);
-    // Anything beside core's one header stays here.
-    await fetch("https://gateway.example/a", {
-      ...init,
-      headers: { authorization: "Bearer x", cookie: "session=1" } as { authorization: string },
-    });
-    await fetch("https://gateway.example/b", init);
-    expect(fake.started.map(({ url, authorization }) => [url, authorization])).toEqual([
-      ["https://gateway.example/a", "Bearer x"],
-      ["https://gateway.example/b", null],
-    ]);
-  });
-
-  it("F-557: core's time limit stops the request, waiting for an answer or in the middle of the body", async () => {
-    vi.useFakeTimers();
-    for (const answer of [
-      (): Answer => "never",
-      (url: string): Answer =>
-        isTicket(url) ? ticketAnswer() : pictureAnswer([RED.slice(0, 10), new Uint8Array()]),
-    ]) {
-      const fake = fakeNative(answer);
-      const read = fetchInboundPicture(ctx(createHostFetch(fake.native)), KEY, SHOT.url);
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(await read).toEqual({
-        status: "failed",
-        message: "The picture took too long to arrive.",
-      });
-      expect(fake.cancelled).toEqual([fake.started.at(-1)!.id]);
-    }
-  });
-
-  it("F-557: a read after the abort rejects, even for a part already on its way, and never gives it", async () => {
-    // The native side resolved the part before its cancel came, so the cancel rejects nothing.
-    const controller = new AbortController();
-    const cancelled: string[] = [];
-    const native: NativeFetch = {
-      start: async () => ({ status: 200, headers: { "content-type": "image/png" } }),
-      read: () =>
-        new Promise((resolve) =>
-          controller.signal.addEventListener("abort", () => resolve(RED.slice(0, 10))),
-        ),
-      cancel: async (id) => void cancelled.push(id),
-    };
-    const response = await createHostFetch(native)("https://gateway.example/a", {
-      method: "GET",
-      redirect: "error",
-      credentials: "omit",
-      signal: controller.signal,
-    });
-    const reader = response.body!.getReader();
-    const first = reader.read();
-    controller.abort();
-    await expect(first).rejects.toMatchObject({ name: "AbortError" });
-    await expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
-    expect(cancelled).toEqual(["1"]);
-  });
-
-  it("F-557: a picture cut off by the time limit is a read to try again, never drawn", async () => {
-    vi.useFakeTimers();
-    // The bytes' first part, a picture's start, is still on its way when the 30 s run out.
-    let late: (() => void) | null = null;
-    const fake = fakeNative();
-    const native: NativeFetch = {
-      ...fake.native,
-      read: (id) =>
-        id === "2"
-          ? new Promise((resolve) => (late = () => resolve(RED.slice(0, 10))))
-          : fake.native.read(id),
-    };
-    const read = fetchInboundPicture(ctx(createHostFetch(native)), KEY, SHOT.url);
-    await vi.advanceTimersByTimeAsync(30_000);
-    late!();
-    expect(await read).toEqual({
-      status: "failed",
-      message: "The picture took too long to arrive.",
-    });
-  });
-
-  it("F-557: a body that passes 5 MB is stopped as it passes, and nothing more is read", async () => {
-    const MIB = new Uint8Array(1024 * 1024);
-    MIB.set(RED.slice(0, 8));
-    const fake = fakeNative((url) =>
-      isTicket(url) ? ticketAnswer() : pictureAnswer(Array.from({ length: 8 }, () => MIB)),
-    );
-    expect(await fetchInboundPicture(ctx(createHostFetch(fake.native)), KEY, SHOT.url)).toEqual({
-      status: "not-a-picture",
-    });
-    expect(fake.cancelled).toEqual([fake.started[1]!.id]);
-    // The ticket's one part and its end, then six parts of the picture: 6 MB is past 5.
-    expect(fake.reads()).toBe(2 + Math.ceil(MAX_PICTURE_BYTES / MIB.length) + 1);
-  });
-
-  it("F-557: a request that fails, before or during the body, is a read to try again", async () => {
-    const fake = fakeNative((url) => (isTicket(url) ? { refused: "ERR_FETCH" } : pictureAnswer()));
-    expect(await fetchInboundPicture(ctx(createHostFetch(fake.native)), KEY, SHOT.url)).toEqual({
-      status: "failed",
-      message: "The gateway couldn't be reached for this picture.",
-    });
-  });
-});
-
-/** The iPhone's client on another device of this person, at `url`, with the host's fetch. */
-async function iphone(native: NativeFetch, url = PROTECTED) {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages: [sentRow("m1", "look", [SHOT])] });
-  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
-  const storage = memoryStorage({
-    connection: JSON.stringify({ url, token: null }),
-    [tokenKey(url)]: JSON.stringify({
-      token: TOKEN,
-      grantedScopes: ["operator.read"],
-      heldScopes: ["operator.read"],
-    }),
-  });
-  const options: ClientOptions = { ...FAST, readOnly: true };
-  const client = new ClawtrateClient(
-    { ...testHost(gateway, storage), fetch: createHostFetch(native) },
-    options,
-  );
-  const session = createBridgeSession(client);
-  await client.start();
-  await until(() => client.state.discovery.status === "ready");
-  await session.apply({ type: "openSession", key: KEY });
-  await until(() => client.state.transcripts[KEY]?.status === "ready");
-  const task: Task = {
-    key: KEY,
-    botId: "otto",
-    sessionId: null,
-    title: "Disk space",
-    preview: null,
-    updatedAt: null,
-    status: "idle",
-    unread: false,
-  };
-  const [row] = chatRows(task, client.state.transcripts[KEY]!, "Otto", Date.now(), {
-    connected: true,
-    closed: false,
-  }).filter((each) => each.kind === "user");
-  const source = { getState: client.store.get, subscribe: client.store.subscribe };
-  const load = (drawnOn = shownStamp(client.store.get().connection)) =>
-    loadSentPicture((command) => session.apply(command), source, drawnOn, {
-      key: KEY,
-      messageKey: row?.kind === "user" ? row.messageKey! : "",
-      index: 0,
-    });
-  return { client, row, load };
+/** The phone's store of the files a person picks. */
+class PhoneFiles extends AttachmentStore {
+  constructor() {
+    super({ newId: randomUUID, maxTotalBytes: 1024 * 1024 });
+  }
+  override check(meta: { fileName: unknown; mimeType: unknown }) {
+    return validateAttachmentMeta(meta.fileName, meta.mimeType);
+  }
 }
 
 describe("F-557: your picture in the iPhone chat", () => {
-  it("F-557: at a protected address, your message carries the picture, read back from the gateway for the screen's gateway", async () => {
-    const fake = fakeNative();
-    const { client, row, load } = await iphone(fake.native);
-    await until(() => client.state.connection.gatewayId === "gateway-1");
-    expect(row).toEqual({
-      kind: "user",
-      id: expect.any(String),
+  it("F-557: on the engine, your message carries the picture, read back over the engine's socket for the screen's engine", async () => {
+    const { address } = await engine([[]]);
+    const me = await peer(address);
+    const botId = await bot(me, "Otto");
+    const files = new PhoneFiles();
+    const session = createEngineSession(me.client, { attachments: files });
+    const { key } = await session.apply({ type: "newTask", botId, label: "Disk space" });
+    await session.apply({ type: "openSession", key });
+    const bytes = Buffer.from(PNG, "base64").byteLength;
+    const shot = files.add({ fileName: "shot.png", mimeType: "image/png" }, bytes, () => PNG).id;
+    await session.apply({
+      type: "sendMessage",
+      key,
       text: "look",
-      messageKey: "m1:user",
-      files: [{ fileName: "shot.png", mimeType: "image/png", sizeBytes: 111 }],
-      messageId: expect.any(String),
+      mode: "auto",
+      attachmentIds: [shot],
     });
-    expect(await load()).toEqual({
-      status: "shown",
-      uri: `data:image/png;base64,${toBase64(RED)}`,
+    const rows = () =>
+      chatRows(
+        task({ key, botId, title: "Disk space" }),
+        me.client.state.transcripts[key]!,
+        "Otto",
+        Date.now(),
+        { connected: true, closed: false },
+      ).filter((each) => each.kind === "user");
+    await until(me.client, () => rows()[0]?.kind === "user" && rows()[0]!.messageKey);
+    const [row] = rows();
+    expect(row).toMatchObject({
+      kind: "user",
+      text: "look",
+      files: [{ fileName: "shot.png", mimeType: "image/png", sizeBytes: bytes }],
     });
-    expect(fake.started).toHaveLength(2);
-    client.stop();
-  });
-
-  it("F-557: at a loopback or ws:// address, it says this connection can't load it, and asks for nothing", async () => {
-    for (const url of ["ws://127.0.0.1:19001", "ws://gateway.example"]) {
-      const fake = fakeNative();
-      const { client, load } = await iphone(fake.native, url);
-      expect(await load()).toEqual({ status: "cannot-load" });
-      expect(fake.started).toEqual([]);
-      client.stop();
-    }
-  });
-
-  it("F-557: a read for a screen drawn on another gateway asks for nothing, and the picture didn't load", async () => {
-    const fake = fakeNative();
-    const { client, load } = await iphone(fake.native);
-    await until(() => client.state.connection.gatewayId === "gateway-1");
-    const drawn = shownStamp(client.store.get().connection);
-    expect(await load({ ...drawn, gatewayId: "gateway-2" })).toEqual({
-      status: "failed",
-      reason: "connection-changed",
-    });
-    expect(fake.started).toEqual([]);
-    client.stop();
-  });
-
-  it("F-557: a picture that didn't load keeps core's reason for the app's log", async () => {
-    const fake = fakeNative((url) =>
-      isTicket(url) ? { status: 503, headers: {}, parts: [] } : pictureAnswer(),
+    const source = { getState: me.client.store.get, subscribe: me.client.store.subscribe };
+    const shown = await loadSentPicture(
+      (command) => session.apply(command),
+      source,
+      shownStamp(me.client.store.get().connection),
+      { key, messageKey: row?.kind === "user" ? row.messageKey! : "", index: 0 },
     );
-    const { client, load } = await iphone(fake.native);
-    await until(() => client.state.connection.gatewayId === "gateway-1");
-    expect(await load()).toEqual({ status: "failed", reason: "gateway-answered", answered: 503 });
-    client.stop();
+    expect(shown).toEqual({ status: "shown", uri: `data:image/png;base64,${PNG}` });
   });
 
   it("F-557: a picture whose parts didn't all arrive, or whose read threw, says so for the app's log", async () => {
@@ -399,8 +109,8 @@ describe("F-557: your picture in the iPhone chat", () => {
           status: "content",
           kind: "image",
           mimeType: "image/png",
-          bytes: RED.length,
-          transfer: { id: "t1", chunks: 2, data: toBase64(RED.slice(0, 10)) },
+          bytes: 48,
+          transfer: { id: "t1", chunks: 2, data: toBase64(new Uint8Array(10)) },
         };
       if (command.type === "readFileChunk") throw new Error("The transfer was released.");
       return undefined;

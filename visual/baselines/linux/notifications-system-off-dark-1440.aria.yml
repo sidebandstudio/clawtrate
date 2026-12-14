@@ -31,7 +31,7 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -99,9 +99,7 @@
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
   - status
 - complementary "Work":
   - separator "Work pane width"
@@ -112,7 +110,6 @@
   - tablist "Work":
     - tab "Details"
     - tab "Files"
-    - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - heading "About" [level=3]
@@ -120,27 +117,19 @@
     - term: What it's for
     - definition: Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
-    - 'button "Account: OpenAI openai:work, Locked. Open."': Account OpenAI openai:work Locked
-    - 'button "Model: gpt-5.5" [disabled]': Model gpt-5.5
-    - 'button "Effort: Medium" [disabled]': Effort Medium
-    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
-    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
-    - switch "Fast mode" [disabled]
+    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
+    - 'button "Model: Codex''s default" [disabled]': Model Codex's default
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes" [disabled]
     - button "Memory"
     - text: Notifications
     - button "About Notifications" [expanded]
     - switch "Notifications" [checked]
     - note: Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. Kept on this device.
-    - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
     - button "About Duplicate"
     - button "Export…"
     - button "Delete bot…"
-    - region "Access":
-      - text: Read-only. Changing Otto's settings needs admin access.
-      - button "Request admin access"
   - status
 - status

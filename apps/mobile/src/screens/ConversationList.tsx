@@ -1,5 +1,15 @@
-import type { ClawtrateState } from "@clawtrate/core";
-import { memo, useCallback, useRef, useState } from "react";
+import { createStore, type Bot, type ClawtrateState, type Store, type Task } from "@clawtrate/core";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type Ref,
+} from "react";
 import {
   FlatList,
   Pressable,
@@ -7,16 +17,20 @@ import {
   useWindowDimensions,
   View,
   type FlatListProps,
-  type ListRenderItem,
+  type ListRenderItemInfo,
 } from "react-native";
+import { BackButton } from "../components/Top.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
-import { ChevronIcon, PlusIcon, SearchIcon } from "../components/icons.tsx";
+import { ChevronIcon, PinIcon, PlusIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow, TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
+import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
+import { useTaskActions, type HeldRow } from "../components/TaskActions.tsx";
 import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { loadFolded, toggleFolded } from "../folded.ts";
 import { homeArrangement } from "../lists.ts";
 import {
   createConversationRows,
@@ -24,10 +38,13 @@ import {
   type ListRow,
   type MoreRow,
 } from "../presentation/conversation-list.ts";
+import { READS_STORE } from "../reads-store.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 type OpenConversation = (target: { botId: string; key: string }) => void;
+export type TaskActions = ReturnType<typeof useTaskActions>;
+type Swipe = { actions: SwipeAction[]; open: boolean; onOpenChange: (open: boolean) => void };
 
 /** The line a bot's tasks hang off, under the middle of its avatar. */
 function TreeLine() {
@@ -49,12 +66,19 @@ const ConversationCell = memo(function ConversationCell({
   stack,
   divided,
   onOpen,
+  onFold,
+  held,
+  swipe,
 }: {
   item: ConversationRow;
   stack: boolean;
-  /** A bot's row after another bot's group: a hairline sets the groups apart. */
   divided: boolean;
   onOpen: OpenConversation;
+  /** Absent until the gateway names itself: no chevron. */
+  onFold?: ((botId: string) => void) | undefined;
+  /** A task's row: its touch and hold, and VoiceOver's actions. */
+  held?: HeldRow;
+  swipe?: Swipe | null;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -71,6 +95,12 @@ const ConversationCell = memo(function ConversationCell({
       {title}
     </Name>
   );
+  const pin =
+    item.nested && item.pinned ? (
+      <View testID={`pane-task-pin-${redact(item.key)}`} collapsable={false}>
+        <PinIcon size={14} color={c["text-faint"]} />
+      </View>
+    ) : null;
   const time = item.time ? (
     <Txt
       size={S["text-xs"]}
@@ -87,11 +117,10 @@ const ConversationCell = memo(function ConversationCell({
       accessibilityRole="button"
       accessibilityLabel={redact(item.nested ? `${item.spoken}, ${item.bot.name}` : item.spoken)}
       accessibilityState={{ selected: item.selected }}
-      onPress={() => {
-        if (!item.selected) onOpen({ botId: item.bot.id, key: item.key });
-      }}
+      {...held}
+      onPress={() => onOpen({ botId: item.bot.id, key: item.key })}
       style={({ pressed }) => ({
-        flex: item.nested ? 1 : undefined,
+        flex: item.nested || (item.fold && onFold) ? 1 : undefined,
         minHeight: item.nested ? TOUCH.taskRow : TOUCH.row,
         flexDirection: "row",
         alignItems: stack ? "flex-start" : "center",
@@ -102,6 +131,18 @@ const ConversationCell = memo(function ConversationCell({
         backgroundColor: item.selected ? c["bg-selected"] : pressed ? c["bg-hover"] : "transparent",
       })}
     >
+      {item.nested && divided && (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: S["space-2"] * 2 + 12,
+            right: S["space-2"],
+            height: StyleSheet.hairlineWidth,
+            backgroundColor: c.border,
+          }}
+        />
+      )}
       {item.nested ? (
         // A fixed space whether or not it has a state, so its title lines up with its neighbours'.
         <View style={{ width: 12, alignItems: "center" }}>
@@ -118,11 +159,18 @@ const ConversationCell = memo(function ConversationCell({
       <View style={{ flex: 1, gap: 2 }}>
         {stack ? (
           <View style={{ gap: S["space-1"] }}>
-            {name}
+            {pin ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+                {pin}
+                <View style={{ flex: 1 }}>{name}</View>
+              </View>
+            ) : (
+              name
+            )}
             {time}
           </View>
         ) : item.nested ? (
-          <TaskTitleRow name={name} time={time} gap={S["space-1"]} />
+          <TaskTitleRow name={name} pin={pin} time={time} gap={S["space-1"]} />
         ) : (
           <PriorityRow name={name} nameKey={title} time={time} gap={S["space-1"]} alignTimeRight />
         )}
@@ -150,8 +198,41 @@ const ConversationCell = memo(function ConversationCell({
     return (
       <View style={{ flexDirection: "row" }}>
         <TreeLine />
-        {row}
+        {swipe && swipe.actions.length > 0 ? (
+          <View style={{ flex: 1 }}>
+            <SwipeRow {...swipe}>{row}</SwipeRow>
+          </View>
+        ) : (
+          row
+        )}
       </View>
+    );
+  const bot =
+    item.fold && onFold ? (
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        {row}
+        <Pressable
+          testID={`pane-fold-${redact(item.bot.id)}`}
+          accessibilityRole="button"
+          accessibilityLabel={redact(`${item.bot.name}'s tasks`)}
+          accessibilityState={{ expanded: item.fold === "open" }}
+          onPress={() => onFold(item.bot.id)}
+          style={({ pressed }) => ({
+            width: TOUCH.taskRow,
+            minHeight: TOUCH.row,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: S["radius-sm"],
+            backgroundColor: pressed ? c["bg-hover"] : "transparent",
+          })}
+        >
+          <View style={{ transform: [{ rotate: item.fold === "open" ? "90deg" : "0deg" }] }}>
+            <ChevronIcon size={12} color={c["text-faint"]} />
+          </View>
+        </Pressable>
+      </View>
+    ) : (
+      row
     );
   return divided ? (
     <View
@@ -162,12 +243,102 @@ const ConversationCell = memo(function ConversationCell({
         borderTopColor: c.border,
       }}
     >
-      {row}
+      {bot}
     </View>
   ) : (
-    row
+    bot
   );
 });
+
+/** A task's row with its bot's actions: held for its sheet, swiped for Archive. */
+function TaskCell({
+  item,
+  divided,
+  task,
+  stack,
+  actions,
+  swiped,
+  onSwiped,
+  onOpen,
+}: {
+  item: ConversationRow;
+  task: Task | undefined;
+  divided: boolean;
+  stack: boolean;
+  actions: TaskActions | undefined;
+  swiped: boolean;
+  onSwiped: (key: string | null) => void;
+  onOpen: OpenConversation;
+}) {
+  return (
+    <ConversationCell
+      item={item}
+      stack={stack}
+      divided={divided}
+      onOpen={onOpen}
+      {...(actions && task
+        ? {
+            held: actions.row(task, item.unread),
+            swipe: {
+              actions: actions.swipe(task, () => onSwiped(null)),
+              open: swiped,
+              onOpenChange: (opened) => onSwiped(opened ? item.key : null),
+            },
+          }
+        : {})}
+    />
+  );
+}
+
+/**
+ * A bot's task actions, as its own task list has them: what its rows are given, published for
+ * them, and its line after an action and its rename sheet, drawn here.
+ */
+export function BotTaskHost({
+  hosts,
+  ...options
+}: Parameters<typeof useTaskActions>[0] & { hosts: Store<ReadonlyMap<string, TaskActions>> }) {
+  const actions = useTaskActions(options);
+  const id = options.bot.id;
+  useLayoutEffect(() => hosts.update((all) => new Map(all).set(id, actions)));
+  useLayoutEffect(
+    () => () =>
+      hosts.update((all) => {
+        const next = new Map(all);
+        next.delete(id);
+        return next;
+      }),
+    [hosts, id],
+  );
+  return (
+    <>
+      {actions.notice}
+      {actions.sheet}
+    </>
+  );
+}
+
+/**
+ * The list, drawn again when a bot's task actions change. It holds the one subscription for every
+ * row, whatever the number of rows, and its drawing never draws the hosts that change them.
+ */
+export function HostedList<T>({
+  hosts,
+  renderRow,
+  ...props
+}: Omit<FlatListProps<T>, "renderItem"> & {
+  ref?: Ref<FlatList<T>>;
+  hosts: Store<ReadonlyMap<string, TaskActions>>;
+  renderRow: (
+    info: ListRenderItemInfo<T>,
+    actions: ReadonlyMap<string, TaskActions>,
+  ) => ReactElement;
+}) {
+  const actions = useSyncExternalStore(hosts.subscribe, hosts.get);
+  return (
+    <FlatList {...props} extraData={actions} renderItem={(info) => renderRow(info, actions)} />
+  );
+}
 
 function MoreCell({ item, onToggle }: { item: MoreRow; onToggle: (botId: string) => void }) {
   const { c } = useTheme();
@@ -215,9 +386,12 @@ export function ConversationList({
   selectedKey,
   onOpen,
   onSearch,
+  onBack,
   onNew,
   onNewTask,
   onProfile,
+  onTaskGone = () => {},
+  onOpenBeside,
 }: {
   state: ClawtrateState;
   seen: SeenMap;
@@ -226,30 +400,56 @@ export function ConversationList({
   selectedKey: string | null;
   onOpen: OpenConversation;
   onSearch: () => void;
+  onBack?: (() => void) | undefined;
   onNew?: (() => void) | undefined;
   onNewTask: (botId: string) => void;
   onProfile: (botId: string) => void;
+  /** This phone archived or deleted the task whose chat is open. */
+  onTaskGone?: (key: string) => void;
+  onOpenBeside?: ((task: Task) => void) | undefined;
 }) {
   const { c } = useTheme();
+  const { sample } = useRuntime();
   const stack = stacked(useWindowDimensions().fontScale);
   const [showHidden, setShowHidden] = useState(false);
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(() => new Set());
   const list = useRef<FlatList<ListRow>>(null);
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
   const model = homeArrangement(state, kept, actions.arrangement);
+  // Folded by hand, kept on this phone for the gateway's bots.
+  // Until the gateway names itself there is nothing to keep them under: nothing folds.
+  const settings = sample?.readsStore ?? READS_STORE;
+  const gatewayId = state.connection.gatewayId;
+  const [folds, setFolds] = useState(() => loadFolded(settings));
+  const folded = useMemo(
+    () => new Set(gatewayId === null ? [] : folds[gatewayId]),
+    [folds, gatewayId],
+  );
+  const toggleFold = useCallback(
+    (botId: string) => {
+      if (gatewayId !== null) setFolds(toggleFolded(settings, folds, gatewayId, botId));
+    },
+    [settings, folds, gatewayId],
+  );
   const [rowsFor] = useState(createConversationRows);
-  const rows = rowsFor(
-    state,
-    [
-      ...model.pinned,
-      ...model.list,
-      ...model.sections.flatMap(({ bots }) => bots),
-      ...(showHidden ? model.hidden : []),
-    ],
-    seen,
-    now,
-    selectedKey,
-    showAll,
+  const bots: Bot[] = [
+    ...model.pinned,
+    ...model.list,
+    ...model.sections.flatMap(({ bots }) => bots),
+    ...(showHidden ? model.hidden : []),
+  ];
+  const rows = rowsFor(state, bots, seen, now, selectedKey, showAll, folded);
+  const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
+  // The task row swiped open: one at a time, closed by a scroll or a tap on any row.
+  const [swiped, setSwiped] = useState<string | null>(null);
+  if (swiped !== null && !rows.some((row) => row.key === swiped)) setSwiped(null);
+  // A tap closes a row swiped open, and opens nothing; the open chat's row opens nothing either.
+  const open = useCallback<OpenConversation>(
+    (target) => {
+      if (swiped !== null) setSwiped(null);
+      else if (target.key !== selectedKey) onOpen(target);
+    },
+    [swiped, onOpen, setSwiped, selectedKey],
   );
   // Show fewer takes away the rows between the bot and the press. A bot scrolled out of view comes
   // back to the top, so the person isn't left among another bot's tasks.
@@ -272,19 +472,42 @@ export function ConversationList({
     },
     [rows, showAll],
   );
-  const renderItem = useCallback<ListRenderItem<ListRow>>(
-    ({ item, index }) =>
+  const renderRow = useCallback(
+    ({ item, index }: ListRenderItemInfo<ListRow>, actions: ReadonlyMap<string, TaskActions>) =>
       "count" in item ? (
         <MoreCell item={item} onToggle={toggleShowAll} />
+      ) : item.nested ? (
+        <TaskCell
+          item={item}
+          divided={!item.selected && rows[index - 1]?.key !== selectedKey}
+          task={state.tasksByBot[item.bot.id]?.find((task) => task.key === item.key)}
+          stack={stack}
+          actions={actions.get(item.bot.id)}
+          swiped={swiped === item.key}
+          onSwiped={setSwiped}
+          onOpen={open}
+        />
       ) : (
         <ConversationCell
           item={item}
           stack={stack}
-          divided={index > 0 && !item.nested}
-          onOpen={onOpen}
+          divided={index > 0 && !item.selected && rows[index - 1]?.key !== selectedKey}
+          onOpen={open}
+          onFold={gatewayId === null ? undefined : toggleFold}
         />
       ),
-    [onOpen, stack, toggleShowAll],
+    [
+      open,
+      stack,
+      toggleShowAll,
+      toggleFold,
+      gatewayId,
+      state.tasksByBot,
+      swiped,
+      setSwiped,
+      rows,
+      selectedKey,
+    ],
   );
   return (
     <ScreenFrame rail pane="list" style={{ flex: 1, backgroundColor: c.bg }}>
@@ -297,6 +520,14 @@ export function ConversationList({
           paddingVertical: S["space-2"],
         }}
       >
+        {onBack && (
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+            <BackButton label="Back to Home" onPress={onBack} />
+            <Txt accessibilityRole="header" weight="strong" style={{ flex: 1 }}>
+              All tasks
+            </Txt>
+          </View>
+        )}
         <RoundButton testID="pane-search" label="Search" onPress={onSearch}>
           <SearchIcon color={c.text} />
         </RoundButton>
@@ -306,15 +537,20 @@ export function ConversationList({
           </RoundButton>
         )}
       </View>
-      <FlatList
+      <HostedList
         ref={list}
+        hosts={hosts}
         testID="conversation-list"
+        keyboardShouldPersistTaps="handled"
         accessibilityLabel="Conversations"
         data={rows}
         keyExtractor={(row) => row.key}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-3"] }}
-        renderItem={renderItem}
+        renderRow={renderRow}
         onViewableItemsChanged={onViewableItemsChanged}
+        onScroll={() => hosts.get().forEach((actions) => actions.scrolled())}
+        scrollEventThrottle={100}
+        onScrollBeginDrag={() => setSwiped(null)}
         // Rows far above aren't drawn, so their place is the average row's.
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           list.current?.scrollToOffset({ offset: index * averageItemLength })
@@ -329,6 +565,20 @@ export function ConversationList({
           ) : undefined
         }
       />
+      <View style={{ paddingHorizontal: S["space-2"] }}>
+        {bots.map((bot) => (
+          <BotTaskHost
+            key={bot.id}
+            hosts={hosts}
+            state={state}
+            bot={bot}
+            now={now}
+            openKey={selectedKey}
+            onTaskGone={onTaskGone}
+            onOpenBeside={onOpenBeside}
+          />
+        ))}
+      </View>
     </ScreenFrame>
   );
 }

@@ -1121,3 +1121,59 @@ html:not(.js) .begin-pic ~ .begin-pic {
     transform: none;
   }
 }
+
+/* Existing section links open the guide that owns them. */
+[data-switch-guide] {
+  display: none;
+}
+.js [data-switch-guide] {
+  display: block;
+  background: var(--bg-bubble);
+  font-size: 15px;
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-radius: 28px;
+  border: 0;
+  cursor: pointer;
+}
+[data-switch-guide]:hover {
+  color: var(--accent);
+}
+.js:not([data-earlier])
+  :is(
+    .legacy-guide,
+    .begin,
+    .chapter:not(#local-engine),
+    .rail-bot:not([data-chapter="local-engine"])
+  ),
+.js[data-earlier] :is(#local-engine, [data-chapter="local-engine"], .lead-say) {
+  display: none;
+}
+#local-engine {
+  padding-top: 48px;
+  scroll-margin-top: -24px;
+}
+.legacy-guide {
+  margin: 48px auto 0;
+  max-width: calc(var(--wide) + 2 * var(--pad));
+  padding: 0 var(--pad) 120px;
+}
+.legacy-guide p {
+  margin-top: 18px;
+  max-width: 42em;
+}
+#local-engine .engine-shot {
+  width: min(100%, 560px);
+  margin: 32px auto;
+}
+.js:not([data-earlier]) .lead {
+  max-width: calc(var(--measure) + 2 * var(--pad));
+}
+.docs-page .lead-say {
+  max-width: var(--measure);
+}
+@media (max-width: 400px) {
+  .docs-page .brand span {
+    display: none;
+  }
+}

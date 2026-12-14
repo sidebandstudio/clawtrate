@@ -277,6 +277,8 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
       "Move to…",
       "Move down",
       "Copy link",
+      "Duplicate…",
+      "Share…",
       "Hide from sidebar",
       "Cancel",
     ]);
@@ -287,6 +289,8 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
       { name: "section", label: "Move to…, this device only" },
       { name: "move-down", label: "Move down, this device only" },
       { name: "copy", label: "Copy link" },
+      { name: "duplicate", label: "Duplicate…" },
+      { name: "share", label: "Share…" },
       { name: "hide", label: "Hide from sidebar, this device only" },
     ]);
     askedNothing(drawn);
@@ -326,7 +330,15 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     await press(toggle);
     expect(where(drawn)).toEqual({ pinned: [], rows: ["pip", "otto"] });
     const sheet = await hold(drawn, "bot-otto");
-    expect(sheet.options.options).toEqual(["New task", "Profile", "Copy link", "Unhide", "Cancel"]);
+    expect(sheet.options.options).toEqual([
+      "New task",
+      "Profile",
+      "Copy link",
+      "Duplicate…",
+      "Share…",
+      "Unhide",
+      "Cancel",
+    ]);
     expect(sheet.options.message).toBe(W.deviceOnly);
     await press(one(drawn, "unhide-otto"));
     await settle(() => !has(drawn, "hidden-toggle"));

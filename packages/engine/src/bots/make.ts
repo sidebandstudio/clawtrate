@@ -3,12 +3,11 @@
 // client's. Whether the person asked is read from the record, never from what the message says.
 import type { DatabaseSync } from "node:sqlite";
 import { cleanText } from "@clawtrate/agents";
-import { stopTurn } from "../turns/commands.ts";
-import type { Command, Decider, NewEffect, NewEvent, Projector, StoredEvent } from "../types.ts";
+import type { Command, Decider, NewEvent, Projector, StoredEvent } from "../types.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
-import { BOT_DECIDERS, removal } from "./record.ts";
+import { BOT_DECIDERS, stoppingRemoval } from "./record.ts";
 
 /**
  * A bot a person made is at depth 0, and a bot made by a bot is one deeper than its maker. A bot
@@ -169,9 +168,22 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     const subscription = state.newBotSubscription(agent) ?? maker.subscription;
     const payload = { name, job, agent, subscription, model, effort, fast, permissions };
     const create = BOT_DECIDERS["bot.create"] as Decider;
-    const created = create(state, { ...command, payload }, newId);
-    if ("refused" in created) return created;
-    const bot = created.events[0]?.payload.bot as Bot;
+    const made$ = create(state, { ...command, payload }, newId);
+    if ("refused" in made$) return made$;
+    // Its model is the maker's, so its choice is the maker's as kept, not one made now.
+    const [reserved, ...others] = made$.events;
+    if (reserved === undefined) throw new Error("A new bot is reserved first.");
+    const created = {
+      ...made$,
+      events: [
+        {
+          ...reserved,
+          payload: { ...reserved.payload, modelSubscription: maker.modelSubscription },
+        },
+        ...others,
+      ],
+    };
+    const bot = reserved.payload.bot as Bot;
     const makeId = newId();
     const messageId = newId();
     const made = { makeId, botId: bot.id, makerId: maker.id, taskId: task.id, turnId: turn.id };
@@ -215,20 +227,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     }
     if (state.usedByPerson(row.id)) return { refused: usedRefusal(row.name) };
     if (row.pending > 0 || state.botWorkWaiting(row.id)) return { refused: BUSY };
-    // A turn another bot's message or its own check-in started is stopped; its session closes
-    // before the folder moves, as for any removal.
-    const events: NewEvent[] = [];
-    const effects: NewEffect[] = [];
-    for (const turnId of state.botActiveTurns(row.id)) {
-      const turn = state.turn(turnId);
-      if (turn === undefined) continue;
-      const stopped = stopTurn(turn);
-      events.push(...stopped.events);
-      effects.push(...stopped.effects);
-    }
-    const removed = removal(row, command.at, { makeId: make.id });
-    if ("refused" in removed) return removed;
-    return { events: [...events, ...removed.events], effects: [...effects, ...removed.effects] };
+    // A turn another bot's message or its own check-in started is stopped.
+    return stoppingRemoval(state, row, command.at, { makeId: make.id });
   },
 
   /** The engine's, after a client wrote one of the bot's files: a bot a bot made notes it. */

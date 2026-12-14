@@ -8,6 +8,7 @@ import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { shellImport } from "./import/record.ts";
+import { SETTLED_LINE } from "./import/started.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
@@ -180,6 +181,14 @@ export class EngineRecord {
     return deviceRows(this.#db);
   }
 
+  /** The machines bots work on that some bot works on, by their sessions' ids. */
+  machinesWorkedOn(): string[] {
+    return this.#db
+      .prepare("SELECT DISTINCT works_on FROM bots WHERE works_on IS NOT NULL")
+      .all()
+      .map((row) => String(row.works_on));
+  }
+
   /** The port the engine keeps between starts, once a device or a tunnel points at it. */
   rememberedPort(): number | undefined {
     const port = Number(readMeta(this.#db, PORT));
@@ -299,6 +308,14 @@ export class EngineRecord {
       };
     }
     made.unshift(...(decision.made ?? []));
+    if (decision.seal !== undefined) {
+      if (command.kind !== "import.settle") throw new Error(`${command.kind} can't settle a start`);
+      // Settled before it came: a start under that id, arriving later, is given this refusal.
+      db.prepare(
+        `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, error)
+         VALUES (?, 'import.settled', ?, ?, 'refused', ?)`,
+      ).run(decision.seal, command.at, log.headSequence(db), SETTLED_LINE);
+    }
     const events = decision.events.map((event) => this.#append(command, event));
     markClientUse(db, command, events);
     for (const effect of decision.effects) {

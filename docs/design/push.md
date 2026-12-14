@@ -2,7 +2,7 @@
 
 When the app is closed, the iPhone tells the person that a bot finished, that it waits for them, or that a routine reported back. Choosing the notification opens that task. This document picks the route a notification takes to the phone, lays out what one may say for the owner to choose, and sets when permission is asked, what shows when notifications are off, what a tap opens, the app icon's badge, quiet hours and Live Activities. It follows [the desktop design](notifications.md) wherever the phone can.
 
-It is a proposal for #77. The routes were checked against the engine's code and tests and against a development gateway ([the Web Push spike](../research/web-push-spike.md)). Nothing here has reached an iPhone yet.
+It is a proposal for #77. The routes were checked against the engine's code and tests and against a development gateway (the Web Push spike). Nothing here has reached an iPhone yet.
 
 Parity: F-011, F-205, F-206, F-207 (iOS part), F-247, F-370, F-401, F-402, F-405, and the iPhone halves of F-202, F-203, F-367 and F-368. F-396's phone warning uses the same route.
 
@@ -22,7 +22,7 @@ Parity: F-011, F-205, F-206, F-207 (iOS part), F-247, F-370, F-401, F-402, F-405
 - **The desktop notifies, with no service and no push.** The desktop host compares each state with the one before and shows a system notification ([notifications.md](notifications.md), sections 1 to 3). The four sentences are `NOTICE_WORDS` in `packages/core/src/notifications.ts`.
 - **The iPhone has nothing.** `apps/mobile/app.json` and `apps/mobile/package.json` have no `expo-notifications`, no `aps-environment` entitlement and no `UIBackgroundModes`. Nothing asks for permission or sets a badge.
 - **The engine already notifies a closed device** (`packages/engine/src/devices/push.ts`, merged in #2212; [engine-v2.md](../engine-v2.md#notifications-to-a-closed-phone)). A device sets a push address with `device.push.set {address}` at the `read` scope. For each of four moments (`question`, `approval`, `finished`, `failed`), the engine sends `{address, kind, engineId, botId, taskId, botName}` and nothing else to the sender named by `CLAWTRATE_ENGINE_PUSH_URL`. It skips a device that has a socket open at that moment. A `410` drops the address. A routine's own run never sends `finished`. **No sender exists, no build names one, and the phone never calls `device.push.set`.**
-- **An OpenClaw gateway's Web Push reaches an endpoint of ours** ([the spike](../research/web-push-spike.md), on 2026.10.6). It sends generic English words about OpenClaw. A failed run sends nothing, and an approval reaches only the device whose run asked for it. APNs from the gateway itself is for OpenClaw's own iPhone app only ([gateway-capabilities.md](../research/gateway-capabilities.md), section 16).
+- **An OpenClaw gateway's Web Push reaches an endpoint of ours** (the spike, on 2026.10.6). It sends generic English words about OpenClaw. A failed run sends nothing, and an approval reaches only the device whose run asked for it. APNs from the gateway itself is for OpenClaw's own iPhone app only (gateway-capabilities.md, section 16).
 - **Nothing in `plugins/` or `packages/relay-protocol` sends a push.**
 
 ## 2. The route
@@ -56,7 +56,7 @@ An OpenClaw gateway gets notifications later, through the same sender with a Web
 - **The person's computer:** the engine, built with `CLAWTRATE_ENGINE_PUSH_URL` naming the sender (`packages/engine/scripts/build.ts` takes it). The engine makes outbound HTTPS requests to the sender. Nothing listens.
 - **Clawtrate's sender, one small service:**
   - It holds the APNs signing key for the app's bundle id `dev.clawtrate.mobile`. The key is the owner's secret and never enters the repository.
-  - `POST /register` from the app takes `{ apnsToken, environment }` and answers `{ address }`. The address is a random handle of at least 128 bits, kept with the token. A later `POST /register` with the same address and a new token replaces the token, since iOS can hand the app a new one.
+  - `POST /register` from the app takes `{ apnsToken, environment }` and answers `{ address }`. The address is a random handle of at least 128 bits, kept with the token. A later `POST /register` with the same address and a new token replaces the token, since iOS can hand the app a new one. The phone gives that address as `address` in the same body; one the sender doesn't know gets a new address. `environment` is the app's `aps-environment`, `development` or `production`.
   - `POST /` takes the engine's body, looks up the handle, writes the alert (section 3) and sends it to APNs. The engine's ids go along as custom keys for the tap (section 4.3). An unknown handle answers `410`. So does an APNs `410 Unregistered` or `400 BadDeviceToken`, after which the handle is dropped, so the engine drops the address.
   - It keeps handles and tokens and nothing else. It never logs a body, a name or an address. It limits how often each handle can be pushed.
 - **The iPhone:** permission, APNs registration with the `aps-environment` entitlement, `/register`, then `device.push.set {address}` on the engine it is paired with, on every connection. It calls `device.push.clear` when notifications are off, and it forgets the address with the engine.
@@ -172,7 +172,7 @@ F-205 asks that finished runs skip the phone while the desktop app is in use, an
 
 **On the engine: possible, later.** ActivityKit updates an activity while the app is closed only through APNs pushes of type `liveactivity`, sent to that activity's push token. On iOS 17.2 and later, a push-to-start token lets the server start an activity. The phone would give the engine those tokens. The engine would send moments for a run starting, its status phrase, a card waiting and the run ending. The sender would send them as `liveactivity` pushes. It costs a widget extension (SwiftUI, added to the Expo app by a config plugin), new engine calls and moments, `liveactivity` pushes in the sender, and keeping within the update budget iOS gives each app. The status phrase raises the same locked-screen question as section 3. None of this was tried here. It rests on Apple's documentation.
 
-**On an OpenClaw gateway: not possible.** Web Push carries no run start and no progress, and the gateway takes no ActivityKit token ([gateway-capabilities.md](../research/gateway-capabilities.md); the F-247 row). The phone shows no Live Activity there, and says nothing as if it could.
+**On an OpenClaw gateway: not possible.** Web Push carries no run start and no progress, and the gateway takes no ActivityKit token (gateway-capabilities.md; the F-247 row). The phone shows no Live Activity there, and says nothing as if it could.
 
 Activities for dictation and voice chat need no push. They belong with the voice work.
 
@@ -214,8 +214,9 @@ Activities for dictation and voice chat need no push. They belong with the voice
 ## 8. For builders
 
 - **The engine:** `packages/engine/src/devices/push.ts` holds the kinds, the body, the retry, the `410` rule and `PUSH_URL_ENV`. `packages/engine/src/address.ts` holds the build's address. Its tests are `packages/engine/test/push.test.ts`, which use the stand-in sender `test/push-sender.ts`. A new field on `device.push.set` goes through `wire/scopes.ts` and `src/wire/frames.ts`, as [engine-v2.md](../engine-v2.md#devices) lists.
-- **The words** are `NOTICE_WORDS` in `packages/core/src/notifications.ts`. The sender uses the same four, so the phone and the desktop say the same thing.
+- **The sender** is `packages/push-sender`, and [its development page](../development/push-sender.md) says how to run it against a stand-in APNs. [decisions.md](../decisions.md#the-push-sender) records what its build settled.
+- **The words** are `NOTICE_WORDS` in `packages/core/src/notifications.ts`. The sender uses the same four, so the phone and the desktop say the same thing, and adds the routine's own (`PUSH_WORDS` in `packages/push-sender/src/handler.ts`).
 - **The phone:** `apps/mobile/app.json` (entitlement and plugin), `apps/mobile/src/engine.ts` and `runtime.ts` (where the engine's client is made, and where `device.push.set` goes), `apps/mobile/src/screens/Settings.tsx` (the group, after Appearance) and `apps/mobile/src/App.tsx` (the tap, and the socket in the background).
-- **OpenClaw gateways:** the payloads, headers, defaults and limits are in [the spike](../research/web-push-spike.md).
+- **OpenClaw gateways:** the payloads, headers, defaults and limits are in the spike.
 - **Parity:** once the owner agrees, F-205, F-247 and F-405 should name this route in place of "proposed P3 `clawtrate-push` or a Web Push relay". Their statuses stay as they are.
 - **Unverified:** delivery through APNs, every iOS behavior above (it rests on Apple's documentation, not on a device), the sender's hosting, and how an engine tells a routine's quiet run from one with a result.

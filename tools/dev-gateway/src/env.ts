@@ -82,26 +82,9 @@ export function assertInstanceStateDir(
   }
 }
 
-/** The hosted T3 Code check's own instance (t3-code-hosted.ts). */
-export const HOSTED_T3_INSTANCE = "t3-hosted";
-
-/** A GitHub-hosted Linux runner: the only place the hosted T3 Code check runs. */
-export function onHostedRunner(): boolean {
-  return (
-    process.platform === "linux" &&
-    process.env.GITHUB_ACTIONS === "true" &&
-    process.env.RUNNER_ENVIRONMENT === "github-hosted"
-  );
-}
-
-/**
- * An instance that may trust a check's own HTTPS name (`--ios-t3-proof-ca`): the iPhone check's,
- * or the hosted T3 Code check's, and that one only on a GitHub-hosted runner.
- */
+/** An instance that may trust a check's own HTTPS name (`--ios-t3-proof-ca`): the iPhone check's. */
 export function mayTrustCheckName(instance: string | null): boolean {
-  return (
-    instance?.startsWith("ios-") === true || (instance === HOSTED_T3_INSTANCE && onHostedRunner())
-  );
+  return instance?.startsWith("ios-") === true;
 }
 
 /** Variables passed through from the caller's shell. Everything else is dropped. */
@@ -247,7 +230,7 @@ export function gatewayPath(
 /**
  * The folder in an instance's state that holds one link, `npm`, to the npm beside the Node its
  * gateway runs on: `plugins.install` runs `npm` by name on both versions. Only a start with
- * `--with-npm` or `--install-plugin` makes it, and `reset` removes it with the state.
+ * `--with-npm` makes it, and `reset` removes it with the state.
  */
 export const npmDirIn = (stateDir: string) => join(stateDir, "npm-path");
 

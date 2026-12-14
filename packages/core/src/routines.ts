@@ -650,9 +650,6 @@ export type RoutineRemove =
   | { status: "refused"; error: string }
   | { status: "unknown"; error: string };
 
-/** The gateway's inbound hooks (`hooks.*`, admin config): global, not a routine's. */
-export type GatewayHooks = { enabled: boolean; path: string };
-
 /** Every routine Clawtrate creates names its draft, so a create in doubt is found exactly, never guessed. */
 export const DECLARATION_PREFIX = "clawtrate:";
 /** A draft's key: what the editor makes once per new routine and reuses for every try of it. */
@@ -1578,15 +1575,6 @@ export class RoutinesEngine {
       if (failed.status === "deleted") return drop();
       return failed as RoutineRemove;
     }
-  }
-
-  /** The gateway's inbound hooks, read from its config (admin); null below admin. */
-  async hooks(): Promise<GatewayHooks | null> {
-    if (this.blocked()) return null;
-    const hooks = asRecord(
-      asRecord(asRecord(await this.ctx.request("config.get", {}))?.config)?.hooks,
-    );
-    return { enabled: hooks?.enabled === true, path: str(hooks?.path) ?? "/hooks" };
   }
 
   /**

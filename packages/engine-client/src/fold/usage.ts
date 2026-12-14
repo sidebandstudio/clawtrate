@@ -10,7 +10,7 @@ import {
   type ProviderLimit,
   type ProviderLimits,
 } from "@clawtrate/core";
-import type { ShellSubscription } from "@clawtrate/engine/wire";
+import { isOffered, type ShellSubscription } from "@clawtrate/engine/wire";
 import { accountIdOf, AGENT_NAMES } from "./accounts.ts";
 
 /** A window, with how long it is: what the engine has beyond what the screens read. */
@@ -71,7 +71,9 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
 }
 
 export function limitsOf(subscriptions: readonly ShellSubscription[]): SubscriptionLimits {
-  const providers = subscriptions.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
+  // Only the agents this app offers: one a newer engine has of another is never listed here.
+  const offered = subscriptions.filter((each) => isOffered(each.agent));
+  const providers = offered.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
   // The figures are as of the oldest time any of them was seen. With no figures, the screens say
   // the time of every subscription, so one never read leaves it out (#2211).
   const seen = providers.flatMap((each) => (each.seenAt === null ? [] : [each.seenAt]));

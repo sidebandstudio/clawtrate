@@ -28,8 +28,6 @@ export const CLAUDE_CODE_SOURCE_REFUSED =
   "This bot's model is set through a file or a variable your gateway's config includes, so Clawtrate couldn't undo the change exactly. Nothing was changed.";
 /** The most characters of a bot's model setting kept for Undo, encoded. */
 export const MAX_CLAUDE_CODE_UNDO_CHARS = 4_096;
-/** The most moves the desktop host keeps for Undo: past it, the oldest is let go. */
-export const MAX_CLAUDE_CODE_MOVES = 8;
 /** The plan names the program is known to report; any other is kept as no name. */
 export const CLAUDE_PLANS = ["pro", "max", "team", "enterprise"] as const;
 export type ClaudePlanName = (typeof CLAUDE_PLANS)[number];

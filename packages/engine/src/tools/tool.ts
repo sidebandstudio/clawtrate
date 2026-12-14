@@ -41,19 +41,29 @@ export interface ToolContext {
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
 export const MAX_TASKS_PER_TURN = 5;
 
+/** The tools that start a task of a bot, as a started task's binding names them. */
+export type StartingTool = "message_bot" | "start_task";
+
 /**
  * Starts a task with `task.start` as the token's bot, counted against the running turn's limit;
- * the commit's events, or a refusal the agent reads.
+ * the commit's events, or a refusal the agent reads. The task is bound to that turn and `tool`
+ * in the same commit that makes it.
  */
-export function startCounted(context: ToolContext, payload: Payload): CommitResult["events"] {
-  const started = context.startedThisTurn(runningTurn(context));
+export function startCounted(
+  context: ToolContext,
+  payload: Payload,
+  tool: StartingTool,
+): CommitResult["events"] {
+  const turnId = runningTurn(context);
+  const started = context.startedThisTurn(turnId);
   if (started.count >= MAX_TASKS_PER_TURN) {
     return refuse(
       `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`,
     );
   }
   const { botId, taskId } = context;
-  const result = context.commit("task.start", { ...payload, startedBy: { botId, taskId } });
+  const startedBy = { botId, taskId, turnId, tool };
+  const result = context.commit("task.start", { ...payload, startedBy });
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
   started.count += 1;
   return result.events;
@@ -68,8 +78,9 @@ export const refuse = (message: string): never => {
   throw new ToolRefusal(message);
 };
 
-/** What a tool returns: its text, with the task it started when it started one. */
-export type ToolResult = string | { readonly text: string; readonly startedTaskId: string };
+/** A tool can return its text with a started task or a private PNG preview. */
+export type ToolResult =
+  string | { readonly text: string; readonly startedTaskId?: string; readonly png?: string };
 
 export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;

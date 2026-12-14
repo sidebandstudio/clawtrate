@@ -189,7 +189,7 @@ test.describe("bot pages behaviour", () => {
     await copy.click();
     await expect(page.getByTestId("announcer")).toHaveText("Couldn't copy. The text is selected.");
     await expect(code.locator(".code-line")).toHaveCount(total);
-    await page.keyboard.press("Control+C");
+    await page.keyboard.press("ControlOrMeta+c");
     // Windows reads the clipboard's line breaks back as \r\n, and the browser copies a selection
     // without its last line's break.
     const copied = await page.evaluate(() => navigator.clipboard.readText());

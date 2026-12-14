@@ -1,19 +1,17 @@
 // Messages between bots on iPhone (#58): the sender's Messaged card and the recipient's "Message
 // from" card. Their words and states, apart from how they are drawn (presentation/messaged.ts,
-// core's engine building the runs), where "Open in <bot>" goes and what Back does then
-// (src/navigation.ts); then the real chat over the real core client and bridge session, against
-// the in-memory gateway core's own tests use, as in action-cards.test.ts. React Native's
+// over runs written as core keeps them), where "Open in <bot>" goes and what Back does then
+// (src/navigation.ts); then the real chat drawn from core's state (fixtures/plain-state.ts), the
+// history written as core keeps it. React Native's
 // components are host elements that keep their props; the system's sheet is a list of the sheets
 // asked for, and the clipboard a list of what was put on it. Every name and text is invented.
 
 import {
   AttachmentStore,
-  createBridgeSession,
-  GATEWAY_CUT_NOTE,
+  emptyActivity,
   MAX_INTER_SESSION_CHARS,
   type Bot,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
   type InterSessionMessage,
   type LinkedRun,
@@ -21,18 +19,15 @@ import {
   type Step,
   type Task,
   type TaskActivity,
+  type TranscriptBlock,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_HISTORY_READ_CHARS } from "../../../packages/core/src/client.ts";
-import {
-  agentEvent,
-  grantingGateway,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import { memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
-import { applyAgentEvent, emptyActivity, RawTable } from "../../../packages/core/src/runs.ts";
+import { connected, plainClient, type PlainClient } from "./fixtures/plain-state.ts";
+import { run, said, stepText, toolStep, transcript } from "./fixtures/run-model.ts";
+import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { callRaw, NOT_LISTED_LINE } from "../../../packages/ui/src/cards/model.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -126,7 +121,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -176,42 +171,42 @@ const task = (botId: string, key: string, title: string): Task => ({
 const MESSAGE = `Could you look over the plan?\nMy token is ${SECRET}`;
 const REPLY = `Looks sound. Keep ${SECRET} out of it.`;
 
-// The engine's runs, built from tool events shaped as the gateway sends them -----------------
+// The sender's run, as core keeps it --------------------------------------------------------
 
-const SENDER = "agent:otto:plans";
-let raw: RawTable;
-let seq = 0;
-function event(
-  activity: TaskActivity,
-  stream: string,
-  data: Record<string, unknown>,
-  runId = "run-s",
-) {
-  seq += 1;
-  return applyAgentEvent(
-    activity,
-    { runId, seq, stream, ts: AT + seq, sessionKey: SENDER, data },
-    { sessionKey: SENDER, now: AT, raw },
-  ).activity;
-}
-/** One message sent with `sessions_send`, and its result's details, if it returned. */
-function sent(details: Record<string, unknown> | null, args: object = {}) {
-  let activity = event(emptyActivity, "lifecycle", { phase: "start" });
-  activity = event(activity, "tool", {
-    phase: "start",
-    name: "sessions_send",
-    toolCallId: "c1",
-    args: { sessionKey: MARLOW_KEY, message: MESSAGE, ...args },
+/**
+ * A run of the sender's that sent one message with `sessions_send`, and the call's result with
+ * its details, if it returned.
+ */
+function sent(details: Record<string, unknown> | null, args: object = {}): TaskActivity {
+  const called = { sessionKey: MARLOW_KEY, message: MESSAGE, ...args };
+  const failed = details?.status === "error";
+  const answer = details && JSON.stringify(details);
+  const step = toolStep("c1", "sessions_send", {
+    title: "Sessions Send",
+    startedAt: AT + 1,
+    argsText: stepText(JSON.stringify(called, null, 2)),
+    args: called,
+    raw: {
+      source: "live",
+      runId: "run-s",
+      call: { phase: "start", name: "sessions_send", toolCallId: "c1", args: called },
+      result: details && {
+        phase: "result",
+        name: "sessions_send",
+        toolCallId: "c1",
+        isError: failed,
+        result: { content: [{ type: "text", text: answer }], details },
+      },
+    },
+    ...(answer && {
+      status: failed ? "failed" : "done",
+      endedAt: AT + 2,
+      result: stepText(answer),
+      error: failed ? answer : null,
+      details,
+    }),
   });
-  if (details)
-    activity = event(activity, "tool", {
-      phase: "result",
-      name: "sessions_send",
-      toolCallId: "c1",
-      isError: details.status === "error",
-      result: { content: [{ type: "text", text: JSON.stringify(details) }], details },
-    });
-  return activity;
+  return { ...emptyActivity, runs: [run("run-s", { startedAt: AT, steps: [step] })] };
 }
 const linked = (state: LinkedRun["state"], hasAnswer = false): Record<string, LinkedRun> => ({
   "run-r": {
@@ -252,7 +247,6 @@ function viewOf(activity: TaskActivity, linkedRuns = {}, env: Partial<MessagedEn
 }
 
 beforeEach(() => {
-  raw = new RawTable();
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.sheets = [];
@@ -636,107 +630,193 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
 
 // The chat, drawn --------------------------------------------------------------------------
 
-const meta = (id: string, seq: number, more: object = {}) => ({
-  __openclaw: { id, seq, runId: "run-0", ...more },
-});
-const toolCall = (id: string, name: string, args: object) => ({
-  type: "toolCall",
-  id,
+/** A task's history as core keeps it: its rows, its finished turns and its messages from bots. */
+type Earlier = {
+  items: TranscriptItem[];
+  runs: Run[];
+  interSession?: InterSessionMessage[];
+};
+/** A call in a bot's message, with its result. */
+const call = (callId: string, name: string, args: object, result: string): TranscriptBlock => ({
+  kind: "tool-call",
+  callId,
   name,
-  arguments: args,
+  argumentsText: JSON.stringify(args, null, 2),
+  result: { isError: false, text: result },
 });
-const result = (id: string, name: string, seq: number, text: string, more: object = {}) => ({
-  role: "toolResult",
-  toolCallId: id,
-  toolName: name,
-  content: [{ type: "text", text }],
-  isError: false,
-  timestamp: AT + seq * 1000,
-  ...meta(`r${seq}`, seq),
+/** The step of a call in run-0, as its history row gave it, its result returned at `at`. */
+const ran = (
+  callId: string,
+  name: string,
+  title: string,
+  args: Record<string, unknown>,
+  result: string,
+  at: number,
+  details: Record<string, unknown> | null = null,
+) =>
+  toolStep(callId, name, {
+    title,
+    status: "done",
+    startedAt: AT + 2000,
+    endedAt: at,
+    argsText: stepText(JSON.stringify(args, null, 2)),
+    args,
+    result: stepText(result),
+    details,
+    rowTimes: true,
+    raw: {
+      source: "history",
+      runId: "run-0",
+      call: { type: "toolCall", id: callId, name, arguments: args },
+      result: {
+        role: "toolResult",
+        toolCallId: callId,
+        toolName: name,
+        content: [{ type: "text", text: result }],
+        ...(details && { details }),
+        isError: false,
+        timestamp: at,
+      },
+    },
+  });
+/** A finished turn of `id`, which began at `anchor`. */
+const finished = (id: string, anchor: string, fields: Partial<Run> = {}) =>
+  run(id, { state: "completed", origin: "history", anchorItemId: anchor, ...fields });
+/** Otto's words in a message of their own. */
+const words = (text: string, messageId: string, more: object = {}): TranscriptBlock => ({
+  kind: "text",
+  text,
+  messageId,
   ...more,
 });
-/** Otto reads the plan, asks Marlow and waits for the reply, and hands Pip a part without waiting. */
-const SENT = [
-  {
-    role: "user",
-    content: "Get the plan checked",
-    timestamp: AT,
-    __openclaw: { id: "u1", seq: 1 },
-  },
-  {
-    role: "assistant",
-    content: [
-      toolCall("c1", "read", { path: "plan.md" }),
-      toolCall("c2", "sessions_send", { agentId: "marlow", message: MESSAGE, timeoutSeconds: 180 }),
-      toolCall("c3", "sessions_send", {
-        agentId: "pip",
-        message: "Draw the route.",
-        timeoutSeconds: 0,
+const ASKED_MARLOW = (message: string) => ({ agentId: "marlow", message, timeoutSeconds: 180 });
+const MARLOW_ANSWER = JSON.stringify({
+  status: "ok",
+  runId: "run-r",
+  sessionKey: MARLOW_KEY,
+  reply: REPLY,
+});
+const ASKED_PIP = { agentId: "pip", message: "Draw the route.", timeoutSeconds: 0 };
+const PIP_ANSWER = JSON.stringify({ status: "accepted", runId: "run-p", sessionKey: PIP_KEY });
+/**
+ * Otto reads the plan, asks Marlow with `message` and waits for the reply, and hands Pip a part
+ * without waiting.
+ */
+function sentHistory(message = MESSAGE): Earlier {
+  return {
+    items: [
+      said("user", "u1:0", "Get the plan checked", { timestamp: AT, messageId: "u1" }),
+      said(
+        "assistant",
+        "a1:1",
+        [
+          call("c1", "read", { path: "plan.md" }, "the plan"),
+          call("c2", "sessions_send", ASKED_MARLOW(message), MARLOW_ANSWER),
+          call("c3", "sessions_send", ASKED_PIP, PIP_ANSWER),
+          words("Marlow replied.", "a2"),
+        ],
+        { timestamp: AT + 2000, runId: "run-0", messageId: "a2" },
+      ),
+    ],
+    runs: [
+      finished("run-0", "u1:0", {
+        startedAt: AT + 2000,
+        endedAt: AT + 6000,
+        textComplete: true,
+        outcomeKnown: false,
+        steps: [
+          ran("c1", "read", "Read", { path: "plan.md" }, "the plan", AT + 3000),
+          ran(
+            "c2",
+            "sessions_send",
+            "Sessions Send",
+            ASKED_MARLOW(message),
+            MARLOW_ANSWER,
+            AT + 4000,
+            {
+              sessionKey: MARLOW_KEY,
+            },
+          ),
+          ran("c3", "sessions_send", "Sessions Send", ASKED_PIP, PIP_ANSWER, AT + 5000, {
+            sessionKey: PIP_KEY,
+          }),
+        ],
       }),
     ],
-    timestamp: AT + 2000,
-    ...meta("a1", 2),
-  },
-  result("c1", "read", 3, "the plan"),
-  result(
-    "c2",
-    "sessions_send",
-    4,
-    JSON.stringify({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: REPLY }),
-    { details: { sessionKey: MARLOW_KEY } },
-  ),
-  result(
-    "c3",
-    "sessions_send",
-    5,
-    JSON.stringify({ status: "accepted", runId: "run-p", sessionKey: PIP_KEY }),
-    { details: { sessionKey: PIP_KEY } },
-  ),
-  {
-    role: "assistant",
-    content: [{ type: "text", text: "Marlow replied." }],
-    timestamp: AT + 6000,
-    ...meta("a2", 6),
-  },
-];
-/** In Marlow's task: Otto's message, which started a run, and one from Pip that started none. */
-const RECEIVED = [
-  {
-    role: "user",
-    content: [{ type: "text", text: "Please check the route" }],
-    provenance: {
-      kind: "inter_session",
-      sourceSessionKey: "agent:otto:plans",
-      sourceTool: "sessions_send",
-    },
-    senderLabel: "Otto",
-    timestamp: AT,
-    __openclaw: { id: "i1", seq: 1, idempotencyKey: "run-x:user" },
-  },
-  {
-    role: "assistant",
-    content: [{ type: "text", text: "The route is fine." }],
-    stopReason: "stop",
-    timestamp: AT + 1000,
-    __openclaw: { id: "a1", seq: 2, runId: "run-x" },
-  },
-  {
-    role: "assistant",
-    content: [{ type: "text", text: "Here is the map." }],
-    provenance: { kind: "inter_session", sourceSessionKey: PIP_KEY, sourceTool: "sessions_send" },
-    senderLabel: "Pip",
-    timestamp: AT + 2000,
-    __openclaw: { id: "p1", seq: 3 },
-  },
-];
+  };
+}
+const SENT = sentHistory();
+/** A message that came from another bot's task with `sessions_send`. */
+const from = (
+  itemId: string,
+  text: string,
+  source: string,
+  senderLabel: string,
+  timestamp: number,
+): InterSessionMessage => ({
+  itemId,
+  text,
+  sourceSessionKey: source,
+  sourceTool: "sessions_send",
+  senderLabel,
+  senderAgentId: null,
+  timestamp,
+});
+/**
+ * In Marlow's task: Otto's message, which started a run, and one from Pip that started none,
+ * with `otto` and `pip` their words.
+ */
+function receivedHistory(otto = "Please check the route", pip = "Here is the map."): Earlier {
+  /** As core keeps a message from another task: whole in its row, cut in its card's text. */
+  const kept = (message: InterSessionMessage) =>
+    message.text.length > MAX_INTER_SESSION_CHARS
+      ? { ...message, text: message.text.slice(0, MAX_INTER_SESSION_CHARS - 2), cut: ["text"] }
+      : message;
+  return {
+    items: [
+      said("user", "i1:0", otto, { timestamp: AT, messageId: "i1", idempotencyKey: "run-x:user" }),
+      said("assistant", "a1:1", [words("The route is fine.", "a1")], {
+        timestamp: AT + 1000,
+        runId: "run-x",
+        messageId: "a1",
+      }),
+      said("assistant", "p1:2", [words(pip, "p1")], {
+        timestamp: AT + 2000,
+        runless: true,
+        messageId: "p1",
+      }),
+    ],
+    runs: [
+      finished("run-x", "i1:0", {
+        startedAt: AT + 1000,
+        endedAt: AT + 1000,
+        textComplete: true,
+        anchorKeyed: true,
+        answeredInHistory: true,
+      }),
+    ],
+    interSession: [
+      kept(from("i1:0", otto, "agent:otto:plans", "Otto", AT)),
+      kept(from("p1:2", pip, PIP_KEY, "Pip", AT + 2000)),
+    ],
+  };
+}
+const RECEIVED = receivedHistory();
 
 let tasks = 0;
-async function chatOn(history: unknown[], botId = "otto") {
+async function chatOn(history: Earlier, botId = "otto") {
   const key = `agent:${botId}:task-${(tasks += 1)}`;
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false });
-  const open = await openTask({ gateway, key });
-  return { ...open, gateway, task: task(botId, key, "Plans") };
+  const client = plainClient(
+    connected({
+      transcripts: {
+        [key]: transcript(key, history.items, {
+          runs: history.runs,
+          interSession: history.interSession ?? [],
+        }),
+      },
+    }),
+  );
+  return { client, task: task(botId, key, "Plans") };
 }
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
@@ -759,15 +839,20 @@ type Drawn = {
 
 /** The chat of a task, drawn from the client's state as it changes, with Otto, Marlow and Pip. */
 async function draw(
-  client: ClawtrateClient,
+  client: PlainClient,
   shown: Task,
   me: Bot,
   screen: Screen = {},
 ): Promise<Drawn> {
-  const session = createBridgeSession(client);
   const runtime = {
     client,
-    send: (command: BridgeCommand) => session.apply(command),
+    // A message's whole row, which a cut card reads, as core reads it from the task's history.
+    send: async (command: BridgeCommand) =>
+      command.type === "readHistoryItem"
+        ? (client.state.transcripts[command.key]?.items.find(
+            (item) => item.id === command.itemId,
+          ) ?? null)
+        : undefined,
     redact,
     redactExcerpt: redact,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
@@ -963,22 +1048,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
   });
 
   it("F-122 F-440: an address that carries a credential percent-encoded is scrubbed from the card, what VoiceOver says and what Copy message copies", async () => {
-    const history = SENT.map((row) =>
-      row.role === "assistant" && Array.isArray(row.content) && row.content.length === 3
-        ? {
-            ...row,
-            content: [
-              row.content[0],
-              toolCall("c2", "sessions_send", {
-                agentId: "marlow",
-                message: `Read ${ADDRESS} first\nthen the rest`,
-                timeoutSeconds: 180,
-              }),
-              row.content[2],
-            ],
-          }
-        : row,
-    );
+    const history = sentHistory(`Read ${ADDRESS} first\nthen the rest`);
     const { client, task: shown } = await chatOn(history);
     const drawn = await draw(client, shown, OTTO);
     await settle(() => all(drawn, "messaged-card").length === 2);
@@ -1016,6 +1086,21 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     client.stop();
   });
 
+  it("F-646: the main conversation with messages has a compact header that names only the bot", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, { ...shown, title: "Main", isMain: true }, OTTO);
+    const header = one(drawn, "chat-header-compact");
+    expect(all(drawn, "chat-header-overlay")).toHaveLength(0);
+    expect(one(drawn, "title-pill", header).props.accessibilityLabel).toBe("Otto");
+    expect(all(drawn, "task-line")).toHaveLength(0);
+    // The first message's stamp starts the transcript: no margin parts it from a message above.
+    const [first, ...later] = all(drawn, "stamp");
+    expect(first!.props.style).toContainEqual(expect.objectContaining({ marginTop: 0 }));
+    for (const stamp of later)
+      expect(stamp.props.style).toContainEqual(expect.objectContaining({ marginTop: 22 }));
+    client.stop();
+  });
+
   it("F-121: opening holds the reader's place: nothing scrolls, and the end isn't followed", async () => {
     const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO);
@@ -1050,19 +1135,37 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
   });
 
   it("F-122 F-435 F-438: a card follows the recipient's run in place as this phone sees it, and never moves back", async () => {
-    const { client, gateway, task: shown } = await chatOn(SENT);
+    const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO);
     await settle(() => all(drawn, "messaged-card").length === 2);
     const pip = () => card(drawn, "Messaged Pip");
+    /** Pip's run, as this phone sees it. */
+    const seen = (state: LinkedRun["state"], endedAt: number | null = null) =>
+      act(async () =>
+        client.transcript(shown.key, (now) => ({
+          ...now,
+          linkedRuns: {
+            "run-p": {
+              id: "run-p",
+              sessionKey: PIP_KEY,
+              state,
+              outcomeKnown: true,
+              hasAnswer: false,
+              startedAt: AT + 10_000,
+              endedAt,
+            },
+          },
+        })),
+      );
     expect(pip().props.accessibilityLabel).toMatch(/Sent\.$/);
     const line = pip();
-    gateway.emit("agent", agentEvent("run-p", 1, "lifecycle", { phase: "start" }, PIP_KEY));
+    await seen("running");
     await settle(() => /Working\.$/.test(pip().props.accessibilityLabel as string));
     // In place: the same line, not a new one.
     expect(pip()).toBe(line);
     await press(pip());
     expect(textOf(one(drawn, "messaged-live"))).toContain("Pip");
-    gateway.emit("agent", agentEvent("run-p", 2, "lifecycle", { phase: "end" }, PIP_KEY));
+    await seen("completed", AT + 20_000);
     await settle(() => /Finished\.$/.test(pip().props.accessibilityLabel as string));
     client.stop();
   });
@@ -1092,9 +1195,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     "shows and reads the whole shortened incoming message from $sender",
     async ({ index, sender }) => {
       const text = `Notes from ${sender}. ${"A".repeat(MAX_INTER_SESSION_CHARS)} The last line.`;
-      const history = RECEIVED.map((row, i) =>
-        i === index ? { ...row, content: [{ type: "text", text }] } : row,
-      );
+      const history = index === 0 ? receivedHistory(text) : receivedHistory(undefined, text);
       const { client, task: shown } = await chatOn(history, "marlow");
       try {
         const drawn = await draw(client, shown, MARLOW);
@@ -1112,36 +1213,6 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     },
   );
 
-  it("reads the text from the gateway when it shortened an incoming message", async () => {
-    const start = "Here are the measurements.";
-    const whole = `${start} The last reading is 23.`;
-    const row = RECEIVED[2]!;
-    const page = {
-      ...row,
-      content: [{ type: "text", text: start + GATEWAY_CUT_NOTE }],
-      __openclaw: { ...row.__openclaw, truncated: true },
-    };
-    const { client, gateway, task: shown } = await chatOn([page], "marlow");
-    gateway.handlers["chat.history"] = (args) => ({
-      messages: [
-        (args as { maxChars?: number }).maxChars === MAX_HISTORY_READ_CHARS
-          ? { ...row, content: [{ type: "text", text: whole }] }
-          : page,
-      ],
-    });
-    try {
-      const drawn = await draw(client, shown, MARLOW);
-      await press(card(drawn, "Message from Pip"));
-      expect(textOf(one(drawn, "messaged-sent"))).toBe(start);
-      expect(textOf(one(drawn, "messaged-ellipsis"))).toBe("…");
-      await press(one(drawn, "messaged-show-all"));
-      await settle(() => all(drawn, "select-text-field").length > 0);
-      expect(one(drawn, "select-text-field").props.value).toBe(whole);
-    } finally {
-      client.stop();
-    }
-  });
-
   it("F-124: opened from a Messaged card, the chat brings the Message from card of that run into view, open, and VoiceOver hears its line", async () => {
     const { client, task: shown } = await chatOn(RECEIVED, "marlow");
     const drawn = await draw(client, shown, MARLOW, { arrive: { runId: "run-x" } });
@@ -1150,16 +1221,13 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(isOpen(from)).toBe(false);
     let row = shell(from).parent!;
     while (typeof row.props.onLayout !== "function") row = row.parent!;
-    let body = row.parent!;
-    while (typeof body.props.onLayout !== "function") body = body.parent!;
     const layout = (y: number, height: number) => ({
       nativeEvent: { layout: { x: 0, y, width: 390, height } },
     });
     await act(async () => {
       one(drawn, "transcript").props.onLayout(layout(0, 600));
       one(drawn, "transcript").props.onContentSizeChange(390, 3_000);
-      body.props.onLayout(layout(60, 2_900));
-      row.props.onLayout(layout(1_500, 60));
+      row.props.onLayout(layout(1_560, 60));
       await sleep(5);
     });
     expect(isOpen(card(drawn, "Message from Otto"))).toBe(true);
@@ -1199,52 +1267,75 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
 
 describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () => {
   const ERROR = "Out of credits.";
-  const rowsOf = (shown: Task, client: ClawtrateClient, bot: string) =>
+  const rowsOf = (shown: Task, client: PlainClient, bot: string) =>
     chatRows(shown, client.store.get().transcripts[shown.key]!, bot, AT, {
       connected: true,
       closed: false,
     }).filter((row) => row.kind !== "stamp");
+  /** A run that ended at `at`, in history, as core read its end from the rows. */
+  const ended = (id: string, anchor: string, at: number, fields: Partial<Run>) =>
+    run(id, {
+      origin: "history",
+      anchorItemId: anchor,
+      anchorKeyed: true,
+      startedAt: at,
+      endedAt: at,
+      ...fields,
+    });
   /**
    * In Marlow's task: a person's run a stop cut off, then Otto's message, whose run fails. The
-   * gateway keeps a bot's message as a user row, or as a row of its own (OpenClaw 2026.10.6).
+   * message is a row of yours, or of the bot's own, as a gateway kept it (OpenClaw 2026.10.6).
    */
-  const ended = (role: "user" | "assistant") => [
-    {
-      role: "user",
-      content: "Look at the map",
-      timestamp: AT,
-      __openclaw: { id: "u0", seq: 1, idempotencyKey: "run-a:user" },
-    },
-    {
-      role: "assistant",
-      content: [{ type: "text", text: "Looking at the" }],
-      stopReason: "aborted",
-      timestamp: AT + 1000,
-      ...meta("a0", 2, { runId: "run-a" }),
-    },
-    {
-      role,
-      content: [{ type: "text", text: "Please check the route" }],
-      provenance: { kind: "inter_session", sourceSessionKey: SENDER, sourceTool: "sessions_send" },
-      senderLabel: "Otto",
-      timestamp: AT + 2000,
-      __openclaw: { id: "i1", seq: 3, idempotencyKey: "run-x:user" },
-    },
-    {
-      role: "assistant",
-      content: [{ type: "text", text: ERROR }],
-      stopReason: "error",
-      errorMessage: ERROR,
-      timestamp: AT + 3000,
-      ...meta("a1", 4, { runId: "run-x" }),
-    },
-  ];
+  const endings = (role: "user" | "assistant"): Earlier => ({
+    items: [
+      said("user", "u0:0", "Look at the map", {
+        timestamp: AT,
+        messageId: "u0",
+        idempotencyKey: "run-a:user",
+      }),
+      said("assistant", "a0:1", [words("Looking at the", "a0")], {
+        timestamp: AT + 1000,
+        runId: "run-a",
+        messageId: "a0",
+      }),
+      role === "user"
+        ? said("user", "i1:2", "Please check the route", {
+            timestamp: AT + 2000,
+            messageId: "i1",
+            idempotencyKey: "run-x:user",
+          })
+        : said("assistant", "i1:2", [words("Please check the route", "i1")], {
+            timestamp: AT + 2000,
+            messageId: "i1",
+            runless: true,
+          }),
+      said("assistant", "a1:3", [words(ERROR, "a1")], {
+        timestamp: AT + 3000,
+        runId: "run-x",
+        messageId: "a1",
+      }),
+    ],
+    runs: [
+      ended("run-a", "u0:0", AT + 1000, { state: "stopped" }),
+      ended("run-x", "i1:2", AT + 3000, {
+        state: "failed",
+        error: { message: ERROR, kind: null },
+        unansweredInHistory: true,
+        errorItemId: "a1:3",
+      }),
+    ],
+    interSession: [
+      {
+        ...from("i1:2", "Please check the route", "agent:otto:plans", "Otto", AT + 2000),
+        ...(role === "assistant" && { runId: "run-x" }),
+      },
+    ],
+  });
 
   it.each(["user", "assistant"] as const)(
     "F-102 F-125 F-433: each run's ending goes to its own run: the run before a bot's message (a %s row) ends above its card, its stop's note saying its reply was cut off, and the run the message started ends under it, its error row left to its card",
     async (role) => {
-      const { client, task: shown } = await chatOn(ended(role), "marlow");
-      await until(() => client.store.get().transcripts[shown.key]?.runs.length === 2);
+      const { client, task: shown } = await chatOn(endings(role), "marlow");
       const rows = rowsOf(shown, client, "Marlow");
       expect(rows.map((row) => `${row.kind}:${row.id}`)).toEqual([
         "user:u0:0",
@@ -1265,47 +1356,52 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
   ])(
     "F-102 F-119: a Messaged card is never a run's ending or its error row: a run that failed %s keeps its card in its call's place, and its failure is its own card",
     async (_where, together) => {
-      const call = toolCall("c2", "sessions_send", {
-        agentId: "marlow",
-        message: MESSAGE,
-        timeoutSeconds: 180,
-      });
-      const failure = { stopReason: "error", errorMessage: ERROR };
-      const history = [
-        {
-          role: "user",
-          content: "Get the plan checked",
-          timestamp: AT,
-          __openclaw: { id: "u1", seq: 1, idempotencyKey: "run-0:user" },
-        },
-        {
-          role: "assistant",
-          content: together ? [call, { type: "text", text: ERROR }] : [call],
-          ...(together ? failure : {}),
-          timestamp: AT + 2000,
-          ...meta("a1", 2),
-        },
-        result(
-          "c2",
-          "sessions_send",
-          3,
-          JSON.stringify({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: REPLY }),
-          { details: { sessionKey: MARLOW_KEY } },
-        ),
-        ...(together
-          ? []
-          : [
-              {
-                role: "assistant",
-                content: [{ type: "text", text: ERROR }],
-                ...failure,
-                timestamp: AT + 4000,
-                ...meta("a4", 4),
-              },
-            ]),
-      ];
+      // The run's failure, after the call's result in a row of its own, or in the call's row.
+      const history: Earlier = {
+        items: [
+          said("user", "u1:0", "Get the plan checked", {
+            timestamp: AT,
+            messageId: "u1",
+            idempotencyKey: "run-0:user",
+          }),
+          said(
+            "assistant",
+            "a1:1",
+            [
+              call("c2", "sessions_send", ASKED_MARLOW(MESSAGE), MARLOW_ANSWER),
+              words(ERROR, together ? "a1" : "a4", together ? { afterCall: true } : {}),
+            ],
+            { timestamp: AT + 2000, runId: "run-0", messageId: together ? "a1" : "a4" },
+          ),
+        ],
+        runs: [
+          run("run-0", {
+            state: "failed",
+            origin: "history",
+            anchorItemId: "u1:0",
+            anchorKeyed: true,
+            startedAt: AT + 2000,
+            endedAt: together ? AT + 3000 : AT + 4000,
+            error: { message: ERROR, kind: null },
+            unansweredInHistory: true,
+            ...(together ? {} : { errorItemId: "a4:3" }),
+            steps: [
+              ran(
+                "c2",
+                "sessions_send",
+                "Sessions Send",
+                ASKED_MARLOW(MESSAGE),
+                MARLOW_ANSWER,
+                AT + 3000,
+                {
+                  sessionKey: MARLOW_KEY,
+                },
+              ),
+            ],
+          }),
+        ],
+      };
       const { client, task: shown } = await chatOn(history);
-      await until(() => client.store.get().transcripts[shown.key]?.runs[0]?.state === "failed");
       const rows = rowsOf(shown, client, "Otto");
       const kinds = rows.map((row) => row.kind);
       expect(kinds).toContain("messaged");

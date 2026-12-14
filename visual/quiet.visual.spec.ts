@@ -292,7 +292,7 @@ test.describe("the default conversation (7.11)", () => {
     }
   });
 
-  test("F-551 F-531 F-519 F-563: Settings → General holds Show commands, Show thinking, Show external channel chats and Show sessions from other tools, all off; Show thinking brings the thinking back at once, is kept, and leaves the commands hidden", async ({
+  test("F-551 F-531: Settings → General holds Show commands and Show thinking, both off; Show thinking brings the thinking back at once, is kept, and leaves the commands hidden", async ({
     page,
   }) => {
     // The fixture keeps the gateway's own bot shown; here every switch is at its default.
@@ -306,27 +306,12 @@ test.describe("the default conversation (7.11)", () => {
     await expect(commands).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAccessibleDescription(/Thought lines/);
-    // General's switches, in this order: the two that show more of a run, then Bot voice.
+    // General's switches, in this order: the two that show more of a run.
     expect(
       await settings
         .getByRole("switch")
         .evaluateAll((all) => all.map((s) => s.getAttribute("aria-labelledby"))),
-    ).toEqual(["show-thinking-label", "show-commands-label", "bot-voice-label"]);
-    // Other chats, one level down: the two that hide other apps' sessions, then the gateway's own bot.
-    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
-    expect(
-      await settings
-        .getByRole("switch")
-        .evaluateAll((all) => all.map((s) => s.getAttribute("aria-labelledby"))),
-    ).toEqual(["channel-chats-label", "other-tools-label", "gateway-bot-label"]);
-    await expect(settings.getByRole("switch", { name: "Chats from channels" })).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-    const others = settings.getByRole("switch", { name: "Sessions other tools started" });
-    await expect(others).toHaveAttribute("aria-checked", "false");
-    await expect(others).toHaveAccessibleDescription(/API client, a scheduled routine/);
-    await settings.getByRole("button", { name: "Back to General" }).click();
+    ).toEqual(["show-thinking-label", "show-commands-label"]);
     await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "true");
     expect(await page.evaluate(() => localStorage.getItem("clawtrate.thinking"))).toBe("show");
@@ -404,15 +389,12 @@ for (const size of SIZES) {
       await expect(page).toHaveScreenshot(`quiet-default-${size.name}.png`);
     });
 
-    test(`F-551 F-519 F-563: Settings → General, at ${size.name}`, async ({ page }) => {
+    test(`F-551: Settings → General, at ${size.name}`, async ({ page }) => {
       await open(page, "actions-failed", "&gatewaybot=off");
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
       await settings.getByRole("button", { name: "General", exact: true }).click();
       await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
-      await expect(
-        settings.getByRole("button", { name: "Other chats", exact: true }),
-      ).toBeVisible();
       await paintedFinal(page);
       await picture(page, `quiet-advanced-${size.name}.png`);
     });

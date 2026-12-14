@@ -103,19 +103,27 @@ export type MenuAt = { trigger: "/" | "@"; query: string; start: number };
 /**
  * The menu the words before the caret open, or null. "/" opens only at the start of the message,
  * as a command is written, and only while no skill or command is `chosen`: the gateway runs one
- * per message, so a second is never offered.
+ * per message, so a second is never offered. An "@" query ends at a space, unless `continues`
+ * (given only where the menu takes one) says the words after the "@" on the same line, spaces
+ * and all, still go on what it offers, so a title with a space can be typed in full.
  */
-export function menuAt(before: string, chosen: boolean): MenuAt | null {
+export function menuAt(
+  before: string,
+  chosen: boolean,
+  continues?: (phrase: string, start: number) => boolean,
+): MenuAt | null {
   const found = /(^|\s)([/@])([^\s/@]*)$/.exec(before);
-  if (!found) return null;
+  if (!found) {
+    const phrase = /(^|\s)@([^\r\n/@]*[^\S\r\n][^\r\n/@]*)$/.exec(before);
+    if (!phrase || continues === undefined) return null;
+    const start = before.length - phrase[2]!.length - 1;
+    return continues(phrase[2]!, start) ? { trigger: "@", query: phrase[2]!, start } : null;
+  }
   const trigger = found[2] as "/" | "@";
   const start = before.length - found[3]!.length - 1;
   if (trigger === "/" && (before.slice(0, start).trim() !== "" || chosen)) return null;
   return { trigger, query: found[3]!, start };
 }
-
-/** The most rows a menu shows at once. */
-export const MAX_SHOWN = 50;
 
 /**
  * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread

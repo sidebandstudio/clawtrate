@@ -4,15 +4,19 @@
 import { ScriptedAgent } from "@clawtrate/agents";
 import type { BridgeCommand, ClawtrateState } from "@clawtrate/core";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
-import { startEngine } from "@clawtrate/engine";
+import { FILE_NOT_REMOVED_LINE, startEngine } from "@clawtrate/engine";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -399,7 +403,150 @@ describe("the engine's process, from the main process", () => {
       expect(children).toHaveLength(again ? 3 : 2);
     }
   });
+
+  it("says a stored file a sweep left in the app's log, in its own words, before and after the engine listens", async () => {
+    const said = consoleLines();
+    const written = stderrWrites();
+    const listening = process.stderr.listenerCount("error");
+    const { engine, channels } = supervised();
+    const { port1, port2 } = channels[0]!;
+    // Anything more than the type, and anything else, is no such message: nothing of it is said.
+    for (const data of [
+      { type: "file-not-removed", path: "C:\\home of 7f3a canary\\files\\0a" },
+      { type: "file-not-removed", line: "7f3a canary" },
+      FILE_NOT_REMOVED_LINE,
+      "[engine] 7f3a canary",
+      { type: "log", line: FILE_NOT_REMOVED_LINE },
+      ["file-not-removed"],
+      null,
+    ])
+      port2.postMessage(data);
+    await settle();
+    expect(written).toEqual([]);
+    // Before the engine listens and after, one line each.
+    port2.postMessage({ type: "file-not-removed" });
+    await settle();
+    expect(written).toEqual([`[engine] ${FILE_NOT_REMOVED_LINE}\n`]);
+    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1" });
+    await expect(engine.ready).resolves.toMatchObject({ port: 4100, engineId: "engine-1" });
+    port2.postMessage({ type: "file-not-removed" });
+    await settle();
+    expect(written).toEqual([
+      `[engine] ${FILE_NOT_REMOVED_LINE}\n`,
+      `[engine] ${FILE_NOT_REMOVED_LINE}\n`,
+    ]);
+    // Nothing through the console, and no listener left on standard error once its writes ended.
+    expect(said).toEqual([]);
+    expect(process.stderr.listenerCount("error")).toBe(listening);
+    // Nothing is answered, and the engine runs on as it was.
+    expect(port1.sent).toEqual([]);
+    expect(engine.running()).toMatchObject({ port: 4100 });
+  });
+
+  it("goes on in a process of its own once the reader of its standard error has closed, however many sweeps say it", async () => {
+    // The main process's side alone, in a Node process of its own: the test plays the engine's
+    // process, saying on standard input what the engine says on its port. Each word is taken on a
+    // turn of its own, and answered on standard output a few turns later.
+    const source = [
+      'import { EventEmitter } from "node:events";',
+      "const { startEngineProcess } = await import(process.env.CLAWTRATE_PROCESS_SOURCE);",
+      "const port1 = Object.assign(new EventEmitter(), { postMessage() {}, start() {}, close() {} });",
+      "const forked = Object.assign(new EventEmitter(), { postMessage() {}, kill: () => true });",
+      "startEngineProcess({",
+      '  home: "/data/engine",',
+      '  agents: "scripted",',
+      "  fork: () => forked,",
+      "  channel: () => ({ port1, port2: {} }),",
+      "  listening: (engine) => process.stdout.write(`listening on ${engine.port}\\n`),",
+      "  down: () => {},",
+      "});",
+      'process.stdin.setEncoding("utf8").on("data", (text) => {',
+      '  for (const word of text.split("\\n").filter(Boolean)) {',
+      '    const ready = { type: "ready", port: 4100, engineId: "engine-1" };',
+      '    port1.emit("message", { data: word === "ready" ? ready : { type: "file-not-removed" } });',
+      "    setTimeout(() => process.stdout.write(`took ${word}\\n`), 50);",
+      "  }",
+      "});",
+      'process.stdin.on("end", () => process.exit(0));',
+    ].join("\n");
+    const child = spawn(process.execPath, ["--input-type=module", "-e", source], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      env: {
+        ...process.env,
+        CLAWTRATE_PROCESS_SOURCE: new URL("../src/engine/process.ts", import.meta.url).href,
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const said = { out: "", err: "" };
+    child.stdout.on("data", (data: Buffer) => (said.out += String(data)));
+    child.stderr.on("data", (data: Buffer) => (said.err += String(data)));
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      child.once("close", (code, signal) => resolve({ code, signal })),
+    );
+    onTestFinished(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await ended;
+    });
+    /** Says `word` as the engine and waits for its answer, failing with how the process ended. */
+    const says = (word: string): Promise<unknown> =>
+      Promise.race([
+        (async () => {
+          child.stdin.write(`${word}\n`);
+          while (!said.out.includes(`took ${word}\n`))
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        })(),
+        ended.then(({ code, signal }) => {
+          throw new Error(`The main process ended (${code ?? signal}) at ${word}: ${said.err}`);
+        }),
+      ]);
+
+    // A sweep before the engine listens: its one line, and nothing else.
+    await says("first");
+    expect(said.err).toBe(`[engine] ${FILE_NOT_REMOVED_LINE}\n`);
+    // Then the reader closes, and each line written there after fails in the system's own pipe.
+    const closed = new Promise((resolve) => child.stderr.once("close", resolve));
+    child.stderr.destroy();
+    await closed;
+    // It still takes the engine's ready, and each later sweep's line, each on a turn of its own.
+    await says("ready");
+    expect(said.out).toContain("listening on 4100\n");
+    for (const word of ["second", "third", "fourth"]) await says(word);
+    child.stdin.end();
+    expect(await ended).toEqual({ code: 0, signal: null });
+  }, 60_000);
 });
+
+/** Each line said on the console until the test ends, with the method that said it. */
+function consoleLines(): string[] {
+  const said: string[] = [];
+  for (const method of ["error", "warn", "log", "info", "debug"] as const) {
+    const spy = vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      said.push(`${method}: ${args.map(String).join(" ")}`);
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+  return said;
+}
+
+/**
+ * What the process writes to its standard error until the test ends, kept in place of written; each
+ * write's callback is called after, as a written one's is.
+ */
+function stderrWrites(): string[] {
+  const written: string[] = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation(((
+    chunk: unknown,
+    ...rest: unknown[]
+  ) => {
+    written.push(String(chunk));
+    const done = rest.find((each) => typeof each === "function") as (() => void) | undefined;
+    if (done !== undefined) process.nextTick(done);
+    return true;
+  }) as typeof process.stderr.write);
+  onTestFinished(() => spy.mockRestore());
+  return written;
+}
 
 /** The app's log of a failed start, kept out of the test's output for this test. */
 function quietErrors() {
@@ -696,7 +843,71 @@ describe("the desktop app on its engine", () => {
     expect(await letsIn(newPort, first!)).toBe(false);
     expect(await letsIn(newPort, second!)).toBe(true);
   });
+
+  it("says each sweep that leaves a stored file once in the app's log, naming nothing of it, until it goes", async () => {
+    // A stored file no task holds, whose removal the system refuses in words naming its path, which
+    // carries a mark.
+    const where = join(tempDir("engine-process-"), "home of 7f3a canary");
+    mkdirSync(join(where, "files"), { recursive: true });
+    const bytes = "made-up refused\n";
+    const refused = join(where, "files", createHash("sha256").update(bytes).digest("hex"));
+    writeFileSync(refused, bytes);
+    const refusal = refuseRemoving(refused);
+    const said = consoleLines();
+    const written = stderrWrites();
+    const line = `[engine] ${FILE_NOT_REMOVED_LINE}\n`;
+
+    // The start's sweep, before the engine listens.
+    const engine = inProcessEngine(where);
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+    onTestFinished(() => desktop.stop());
+    const runtime = await desktop.started;
+    expect(written).toEqual([line]);
+    // A task's deletion sweeps again once it listens.
+    const { window, botId } = await newBot(runtime);
+    const deleteTask = async () => {
+      const { key } = await window.apply({ type: "newTask", botId, label: null });
+      await until(runtime, (state) => !!state.tasksByBot[botId]?.some((task) => task.key === key));
+      const { gatewayId, target } = runtime.client.state.connection;
+      await window.apply({ type: "deleteTask", key, stamp: { gatewayId, target } });
+    };
+    await deleteTask();
+    await vi.waitFor(() => expect(written).toEqual([line, line]));
+    // Once the system lets it go, the next sweep removes it and says nothing.
+    refusal.end();
+    await deleteTask();
+    await vi.waitFor(() => expect(existsSync(refused)).toBe(false));
+    expect(written).toEqual([line, line]);
+    expect(said).toEqual([]);
+  });
 });
+
+/** Until `end`, the system refuses to remove `path`, in words that name it, as the system's do. */
+function refuseRemoving(path: string): { end(): void } {
+  const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+  const { rmSync, unlinkSync } = fs;
+  let refusing = true;
+  const refused =
+    <T extends (at: NodeFs.PathLike, ...rest: never[]) => void>(name: string, real: T) =>
+    (at: NodeFs.PathLike, ...rest: never[]): void => {
+      if (!refusing || String(at) !== path) return real(at, ...rest);
+      const words = `EPERM: operation not permitted, ${name} '${path}'`;
+      throw Object.assign(new Error(words), { code: "EPERM", syscall: name, path });
+    };
+  fs.rmSync = refused("rm", rmSync) as typeof rmSync;
+  fs.unlinkSync = refused("unlink", unlinkSync) as typeof unlinkSync;
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    fs.rmSync = rmSync;
+    fs.unlinkSync = unlinkSync;
+    syncBuiltinESMExports();
+  });
+  return {
+    end: () => {
+      refusing = false;
+    },
+  };
+}
 
 describe("the desktop app on an engine whose kept port is taken", () => {
   it("says so, and on Try again starts again in the same home with a new secret", async () => {
@@ -779,5 +990,44 @@ describe("the desktop's runtime on an engine it started", () => {
     // And told of this one again, it comes back.
     await runtime.reattach(engine);
     expect(runtime.client.state.connection.status).toBe("connected");
+  });
+
+  it("brought back, a socket that goes before any welcome leaves the client as it was, for the host to dial again", async () => {
+    const engine = await listeningEngine();
+    let drops = 0;
+    const runtime = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.0",
+      engine: { ...engine, dropped: () => (drops += 1) },
+    });
+    onTestFinished(() => runtime.stop());
+    const session = runtime.session({});
+    const { gatewayId, target } = runtime.client.state.connection;
+    await session.apply({
+      type: "createBot",
+      name: "Ada",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      stamp: { gatewayId, target },
+    });
+    await until(runtime, (state) => state.bots.length === 1);
+    // Where the host says the engine is now, a socket opens and goes before any welcome.
+    const cutting = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    onTestFinished(() => new Promise<void>((resolve) => cutting.close(() => resolve())));
+    await new Promise((resolve) => cutting.once("listening", resolve));
+    cutting.on("connection", (socket) => socket.terminate());
+    const port = (cutting.address() as { port: number }).port;
+    await expect(runtime.reattach({ ...engine, port })).rejects.toThrow();
+    // Waiting as after a drop, with what it holds: not let go, and the host told to dial again.
+    expect(runtime.client.state.connection.status).toBe("reconnecting");
+    expect(runtime.client.state.bots.map((each) => each.name)).toEqual(["Ada"]);
+    expect(drops).toBeGreaterThan(0);
+    await runtime.reattach(engine);
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect(runtime.client.state.bots.map((each) => each.name)).toEqual(["Ada"]);
   });
 });

@@ -50,11 +50,9 @@ import {
   parseModelRef,
   prefBotId,
   prefProfileId,
-  providerNotListed,
   readBotView,
   readAccountProbe,
   unavailableReason,
-  unconfirmedOrder,
   readCatalog,
   readFirstBotModels,
   readPickerCuts,
@@ -119,9 +117,6 @@ import {
   type LockCheck,
   type ModelRef,
   MAX_PUT_BACK_MODEL_CHARS,
-  ORDER_CLEAR_WAIT_MS,
-  UNLOCK_NEWER_READ_WAIT_MS,
-  type OrderClear,
   type SignInResult,
   type SignInState,
   type StoredOrder,
@@ -331,9 +326,6 @@ const noAnswerInTime = () => ({
     message: "The gateway didn't answer in time.",
   },
 });
-
-/** How often Unlock looks again for a newer read's answer while it waits (`newerRead`). */
-const NEWER_READ_POLL_MS = 20;
 
 /** The reads that confirm a sign-in, and what ends them (`beginConfirmation`). */
 type Confirmation = {
@@ -563,15 +555,13 @@ export class AccountsEngine {
   /** The connection the gateway's finder was last asked on: it is asked once a connection. */
   private findAsked: string | null = null;
   /**
-   * The engine's reads of an order and its sends of a clear, numbered as each begins: what orders
-   * them (`LockEvidence.readSeq`, `OrderClear.sentSeq`), since the clock can give two the same
-   * millisecond. A number, not a collection.
+   * The engine's reads of an order, numbered as each begins: what orders them
+   * (`LockEvidence.readSeq`), since the clock can give two the same millisecond. A number, not a
+   * collection.
    */
   private seq = 0;
   /** The settings in the newest account read published: where that read began (`seq`), and on what. */
   private settingsRead: { seq: number; on: ReadStamp; answer: RawRecord } | null = null;
-  /** The one Unlock or Clear under way: its bot and provider. */
-  private clearing: { botId: string; provider: string } | null = null;
   private loadAgain = false;
   /** The Refresh under way (#565), which a second press of the same provider shares. */
   private refreshing: {
@@ -852,22 +842,10 @@ export class AccountsEngine {
         if (resets !== this.resets) return;
         const gateway = answeredBy(readOn, ctx.readStamp());
         ctx.update((a) =>
-          settleClear(
-            this.patchBinding(a, botId, (b) =>
-              b.evidence.attemptSeq !== null && b.evidence.attemptSeq > own
-                ? b
-                : this.binding(
-                    botId,
-                    entry,
-                    view,
-                    b,
-                    startedAt,
-                    own,
-                    gateway,
-                    applied,
-                    appliedHash,
-                  ),
-            ),
+          this.patchBinding(a, botId, (b) =>
+            b.evidence.attemptSeq !== null && b.evidence.attemptSeq > own
+              ? b
+              : this.binding(botId, entry, view, b, startedAt, own, gateway, applied, appliedHash),
           ),
         );
       };
@@ -929,7 +907,7 @@ export class AccountsEngine {
         // A read sent after this one is shown: its defaults are newer.
         const defaults = showDefaults ? {} : { defaults: a.defaults, defaultModel: a.defaultModel };
         const shown = showDefaults ? endHeldBackups(composed) : composed;
-        return settleClear({
+        return {
           ...shown,
           ...defaults,
           // Otherwise the refusals read before stay (for the bots still listed).
@@ -943,7 +921,7 @@ export class AccountsEngine {
             seq > this.allowedSeq ? settledAllowed(a.allowed, config, read.gatewayId) : a.allowed,
           ...(same ? {} : { modelsCut: initialAccountsState.modelsCut }),
           readOn: read,
-        });
+        };
       });
       // The default bot's picker, the Model menu's rows (section 9), asked once the accounts are
       // published and in the same read, so it never overlaps another account read or what a
@@ -1682,314 +1660,15 @@ export class AccountsEngine {
         appliedConfig(config),
         appliedConfigHashOf(config),
       );
-      return settleClear({
+      return {
         ...a,
         bindings: a.bindings.map((each) => (each.botId === botId ? next : each)),
-      });
+      };
     });
     return { view, applied, gateway, seq };
   }
 
-  /**
-   * Unlock, or Clear a kept order (#660): the person's press, after its confirmation, with the id
-   * its screen chose. The order is read first, and the press goes on only while the bot's own
-   * stored order for `provider` still names `account` alone, the order the confirmation showed.
-   * Then `models.authOrderSet {provider, agentId}` with no account ids (`operator.admin`), which
-   * clears it on the running gateway on OpenClaw 2026.10.6 and 2026.11.10 alike, and the order
-   * read again: the outcome is `cleared` only when that read finds no stored order. One press at a
-   * time: another while one is under way sends nothing (for the same bot and provider it leaves
-   * the first's line; for another it is refused). `beforeSend` as for `changeAccount`; after
-   * another gateway (`reset`) nothing more is sent or published.
-   */
-  async clearOrder(
-    id: string,
-    botId: string,
-    provider: string,
-    account: string,
-    kind: OrderClear["kind"],
-    beforeSend?: (sent: boolean) => void,
-  ): Promise<void> {
-    this.requireAdmin(kind === "unlock" ? "Unlocking a bot" : "Clearing a bot's order");
-    const under = this.clearing;
-    if (under) {
-      if (under.botId === botId && under.provider === provider) return;
-      throw new Error("Another Unlock or Clear order is under way. Try again when it has ended.");
-    }
-    const mine = { botId, provider };
-    this.clearing = mine;
-    try {
-      await this.pressClear(id, botId, provider, account, kind, beforeSend);
-    } finally {
-      if (this.clearing === mine) this.clearing = null;
-    }
-  }
-
-  /**
-   * Until the newest read of `botId` sent after read `after` has answered or failed, at most
-   * `UNLOCK_NEWER_READ_WAIT_MS`, or `ended()` says the press no longer belongs here (#1234). A read
-   * sent before `after` never delays it. The bound is its own timer, not the clock, so a clock set
-   * back can't lengthen it; it looks again every `NEWER_READ_POLL_MS` and leaves no timer behind.
-   * "none": no newer read was out. "answered": the one waited on ended, on a binding still here.
-   * Anything else (the bound passed, the binding or its stamp gone, `ended()`) confirms nothing.
-   */
-  private async newerRead(
-    botId: string,
-    after: number,
-    ended: () => boolean,
-  ): Promise<"none" | "answered" | "expired" | "gone" | "ended"> {
-    const { ctx } = this;
-    const evidence = () => ctx.get().bindings.find((each) => each.botId === botId)?.evidence;
-    const waitedOn = evidence()?.startedSeq ?? null;
-    if (waitedOn === null || waitedOn <= after || (evidence()!.attemptSeq ?? 0) >= waitedOn)
-      return "none";
-    if (ended()) return "ended";
-    let expired = false;
-    const bound = setTimeout(() => (expired = true), UNLOCK_NEWER_READ_WAIT_MS);
-    try {
-      for (;;) {
-        // The bound first: an answer applied after it passed, before this look, is too late.
-        if (expired) return "expired";
-        if (ended()) return "ended";
-        const now = evidence();
-        // The bot dropped from the list, the accounts read again without it: no answer to wait on.
-        if (now?.startedSeq == null || now.startedSeq < waitedOn) return "gone";
-        if ((now.attemptSeq ?? 0) >= now.startedSeq) return "answered";
-        await new Promise<void>((resolve) => setTimeout(resolve, NEWER_READ_POLL_MS));
-      }
-    } finally {
-      clearTimeout(bound);
-    }
-  }
-
-  private async pressClear(
-    id: string,
-    botId: string,
-    provider: string,
-    account: string,
-    kind: OrderClear["kind"],
-    beforeSend?: (sent: boolean) => void,
-  ): Promise<void> {
-    const resets = this.resets;
-    const base = this.ctx;
-    const live = () => this.resets === resets;
-    const gatewayId = base.gatewayNow();
-    let sentSeq: number | null = null;
-    let checkedSeq: number | null = null;
-    let checkedAt: number | null = null;
-    const publish = (patch: Pick<OrderClear, "status" | "error">) => {
-      if (!live()) return;
-      const error = patch.error === null ? null : this.scrub(patch.error).slice(0, 400);
-      // An unsure ending meets the newest read the page shows in the same update: one begun since
-      // the send that finds the order gone settles it, and the bot's evidence with it.
-      base.update((a) =>
-        settleClear({
-          ...a,
-          clear: {
-            id,
-            gatewayId,
-            botId,
-            provider,
-            kind,
-            account,
-            ...patch,
-            error,
-            at: base.now(),
-            sentSeq,
-            checkedSeq,
-            checkedAt,
-          },
-        }),
-      );
-    };
-    const { ctx: checked, check } = this.checked(beforeSend);
-    const ctx: AccountsContext = {
-      ...checked,
-      update: (change) => {
-        if (live()) base.update(change);
-      },
-    };
-    const holds = (view: BotView) => {
-      const order = view.orders[provider];
-      return order?.stored === true && order.ids.length === 1 && order.ids[0] === account;
-    };
-    publish({ status: "sending", error: null });
-    const before = base.get().bindings.find((each) => each.botId === botId);
-    if (!before) {
-      publish({ status: "unsent", error: "The bot is no longer listed." });
-      return;
-    }
-    let first: Awaited<ReturnType<AccountsEngine["readOrder"]>>;
-    try {
-      // A failure is said on the bot's page by the read itself, as Check now says it.
-      first = await this.readOrder(botId, before, ctx);
-    } catch (error) {
-      publish({ status: "unsent", error: errorText(error) });
-      return;
-    }
-    if (first === null) {
-      publish({ status: "unsent", error: "The gateway says its account status is unavailable." });
-      return;
-    }
-    const firstSeq = first.seq;
-    // An answer that doesn't list the provider says nothing of its order: nothing is sent.
-    if (!first.view.providers.includes(provider)) {
-      publish({ status: "unsent", error: providerNotListed(provider) });
-      return;
-    }
-    // A read of the bot sent after this one and still out: the press waits for it, at most
-    // `UNLOCK_NEWER_READ_WAIT_MS`, and then decides on what it answered (#1234). Another gateway
-    // since, or the connection's check failing, ends the wait at once. Only a newer read that
-    // answered lets the press go on: any other ending sends nothing.
-    let refusedBy: unknown = null;
-    const waited = await this.newerRead(botId, firstSeq, () => {
-      if (!live()) return true;
-      try {
-        check();
-        return false;
-      } catch (error) {
-        refusedBy = error;
-        return true;
-      }
-    });
-    if (waited !== "none" && waited !== "answered") {
-      publish({
-        status: "unsent",
-        error: refusedBy === null ? unconfirmedOrder(kind) : errorText(refusedBy),
-      });
-      return;
-    }
-    // A read begun after this one may have been shown meanwhile (Check now, a load, another
-    // device's change): the press acts on the newest the page has, never on one it superseded.
-    const latest = base.get().bindings.find((each) => each.botId === botId);
-    if (
-      latest?.evidence.attemptSeq != null &&
-      latest.evidence.attemptSeq > firstSeq &&
-      latest.evidence.startedSeq === latest.evidence.attemptSeq &&
-      latest.provider === provider &&
-      !latest.evidence.providerRead
-    ) {
-      publish({ status: "unsent", error: providerNotListed(provider) });
-      return;
-    }
-    // Any read of the bot sent after this one (a load, Check now, a sign-in's read): only once the
-    // newest of them has been applied here as a reading may the press go on. Still out or failed,
-    // it confirmed nothing, so nothing is sent: what this rests on is when each read was sent,
-    // never whether a failure was recorded.
-    const started = latest?.evidence.startedSeq ?? null;
-    if (started !== null && started > firstSeq && latest!.evidence.readSeq !== started) {
-      publish({ status: "unsent", error: unconfirmedOrder(kind) });
-      return;
-    }
-    // Any attempt begun after it, shown or failed, for any provider: the press goes on only while
-    // what the page took last still shows the bot's own stored order for `provider` naming
-    // `account` alone. A failed read may have moved the bot without a reading of that order.
-    const newer =
-      latest !== undefined &&
-      Math.max(latest.evidence.attemptSeq ?? 0, latest.evidence.readSeq ?? 0) > firstSeq;
-    const superseded =
-      newer &&
-      !(
-        latest.provider === provider &&
-        latest.evidence.providerRead &&
-        latest.order?.stored === true &&
-        latest.order.ids.length === 1 &&
-        latest.order.ids[0] === account
-      );
-    if (!holds(first.view) || superseded) {
-      publish({ status: "moved", error: null });
-      return;
-    }
-    // Another gateway since (`reset`): nothing is sent, whatever the caller checks.
-    if (!live()) return;
-    try {
-      // The host's check, at once before the send: a connection changed since is said as unsent.
-      check();
-    } catch (error) {
-      publish({ status: "unsent", error: errorText(error) });
-      return;
-    }
-    let refused: string | null = null;
-    let lost: string | null = null;
-    sentSeq = this.nextSeq();
-    try {
-      await ctx.request(
-        "models.authOrderSet",
-        { provider, agentId: botId },
-        { timeoutMs: ORDER_CLEAR_WAIT_MS },
-      );
-    } catch (error) {
-      if (isRefusal(error)) refused = errorText(error);
-      else lost = errorText(error);
-    }
-    // Null when the read after failed, or the gateway said its status is unavailable.
-    let after: Awaited<ReturnType<AccountsEngine["readOrder"]>> = null;
-    const afterAt = base.now();
-    let onConnection = true;
-    try {
-      // The connection the press was sent on, still: a read on another says nothing of this one.
-      check();
-    } catch (error) {
-      // Nothing read: as Check now says a failed read.
-      onConnection = false;
-      this.readFailed(ctx, botId, this.nextSeq(), "failed", this.scrub(errorText(error)));
-    }
-    // Its number and time are the ones the line and the announcement name, one each. A failure is
-    // said on the bot's page by the read itself.
-    if (onConnection) after = await this.readOrder(botId, before, ctx, afterAt).catch(() => null);
-    const afterSeq = after?.seq ?? null;
-    // What the gateway's reads say of the order since the send: the read after it while the page
-    // still shows it as its newest, answered by the gateway the press was sent to and listing the
-    // provider; when the page took a newer one instead (before the read after, or between its
-    // publishing and now), or the read after failed, the newest read the page shows, only when it
-    // began after the send, is the newest attempt (none failed since) and is as good. Anything
-    // else is no reading: the press can't say the order is gone.
-    const now = base.get().bindings.find((each) => each.botId === botId)?.evidence;
-    const newest = afterSeq !== null && now?.readSeq === afterSeq && now.attemptSeq === afterSeq;
-    const decided = ((): { gone: boolean; seq: number; at: number | null } | null => {
-      if (after?.applied && newest) {
-        const { view, gateway } = after;
-        if (gatewayId === null || gateway !== gatewayId || !view.providers.includes(provider))
-          return null;
-        return { gone: view.orders[provider]?.stored !== true, seq: after.seq, at: afterAt };
-      }
-      const b = base.get().bindings.find((each) => each.botId === botId);
-      const e = b?.evidence;
-      if (
-        !b ||
-        !e ||
-        e.readSeq === null ||
-        e.readSeq <= (sentSeq ?? Infinity) ||
-        e.attemptSeq !== e.readSeq ||
-        gatewayId === null ||
-        e.readGateway !== gatewayId ||
-        !e.providerRead ||
-        b.provider !== provider
-      )
-        return null;
-      return { gone: b.order?.stored !== true, seq: e.readSeq, at: e.checkedAt };
-    })();
-    // The gateway's read decides before its answer does: a refusal whose order is gone is cleared.
-    if (decided?.gone) {
-      checkedSeq = decided.seq;
-      checkedAt = decided.at;
-      // The person's own unlock: not a lock lost, so no "The lock is gone" for it, and no lock to
-      // remember either, so a later read that fails doesn't bring "Locked, as of …" back.
-      // Only while the page still shows that read: a newer one that confirmed a lock keeps it.
-      ctx.update((a) =>
-        this.patchBinding(a, botId, (b) =>
-          b.evidence.readSeq === decided.seq && b.provider === provider
-            ? { ...b, evidence: { ...b.evidence, lostAt: null, lastMatchAt: null } }
-            : b,
-        ),
-      );
-      publish({ status: "cleared", error: null });
-    } else if (refused !== null) publish({ status: "refused", error: refused });
-    else if (lost !== null) publish({ status: "unanswered", error: lost });
-    else if (decided === null) publish({ status: "unread", error: null });
-    else publish({ status: "kept", error: null });
-  }
-
-  /** The next number in the order reads and sends began (`seq`). */
+  /** The next number in the order reads began (`seq`). */
   private nextSeq(): number {
     this.seq += 1;
     return this.seq;
@@ -4282,10 +3961,7 @@ export class AccountsEngine {
    * gateway's alone: it is not shown, kept or finished here. The same gateway back keeps it.
    */
   onGateway(gatewayId: string): void {
-    // An Unlock's line is about the gateway it was pressed for, even one at the same address.
-    const clear = this.ctx.get().clear;
-    if (clear && clear.gatewayId !== gatewayId) this.ctx.update((a) => ({ ...a, clear: null }));
-    // So is a Models change's line, kept unconfirmed when its gateway was slow to come back.
+    // A Models change's line, kept unconfirmed when its gateway was slow to come back.
     const change = this.ctx.get().defaultsChange;
     if (change && change.gatewayId !== null && change.gatewayId !== gatewayId)
       this.ctx.update((a) => ({ ...a, defaultsChange: null }));
@@ -5655,13 +5331,10 @@ export class AccountsEngine {
     // A write under way belongs to the gateway it was asked of: retired, it sends nothing more.
     this.resets += 1;
     this.findAsked = null;
-    // An Unlock's line is about the gateway it was pressed for.
-    if (this.ctx.get().clear) this.ctx.update((a) => ({ ...a, clear: null }));
     // A model list's line and its refusals are the gateway's they were read from (#799).
     if (this.ctx.get().allowed || this.ctx.get().modelsRefused.length > 0)
       this.ctx.update((a) => ({ ...a, allowed: null, modelsRefused: [] }));
     this.refusedOn = null;
-    this.clearing = null;
     this.creating = null;
     this.creationGateway = null;
     this.creationTarget = null;
@@ -5764,55 +5437,6 @@ function answeredBy(began: ReadStamp, ended: ReadStamp): string | null {
   if (ended.target !== began.target || ended.connectedAt !== began.connectedAt) return null;
   if (began.gatewayId !== null && ended.gatewayId !== began.gatewayId) return null;
   return ended.gatewayId;
-}
-
-/**
- * An Unlock or Clear that ended unsure (`unanswered`, `unread`, `kept`), settled by the read the
- * page shows when that read began after its send, was answered by the gateway the press was sent
- * to, and finds no stored order for its provider: the press becomes `cleared` with that read's
- * number and time, and the bot's evidence forgets the lock at once, so the page never shows
- * "Unlocked" beside "The lock is gone". A change with no press behind it keeps its warning, and a
- * read of a gateway not yet named, or of another, settles nothing, nor does one a newer attempt
- * has failed after.
- */
-function settleClear(a: AccountsState): AccountsState {
-  const clear = a.clear;
-  if (
-    !clear ||
-    clear.sentSeq === null ||
-    (clear.status !== "unanswered" && clear.status !== "unread" && clear.status !== "kept")
-  )
-    return a;
-  const binding = a.bindings.find((each) => each.botId === clear.botId);
-  const seq = binding?.evidence.readSeq ?? null;
-  if (
-    !binding ||
-    seq === null ||
-    seq <= clear.sentSeq ||
-    // The newest attempt for the bot: one that failed since leaves the press as it was.
-    binding.evidence.attemptSeq !== seq ||
-    clear.gatewayId === null ||
-    binding.evidence.readGateway !== clear.gatewayId ||
-    !binding.evidence.providerRead ||
-    binding.provider !== clear.provider ||
-    binding.order?.stored === true
-  )
-    return a;
-  return {
-    ...a,
-    clear: {
-      ...clear,
-      status: "cleared",
-      error: null,
-      checkedSeq: seq,
-      checkedAt: binding.evidence.checkedAt,
-    },
-    bindings: a.bindings.map((each) =>
-      each === binding
-        ? { ...each, evidence: { ...each.evidence, lostAt: null, lastMatchAt: null } }
-        : each,
-    ),
-  };
 }
 
 /** A sign-in still under way on the gateway. */

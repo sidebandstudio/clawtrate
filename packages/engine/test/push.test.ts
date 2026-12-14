@@ -1,5 +1,6 @@
-// Notifications to a closed phone: the push address a device keeps, the four kinds sent to a
-// stand-in sender, and the ping that ends a socket that stopped answering.
+// Notifications to a closed phone: the push address a device keeps with its choices, the five kinds
+// sent to a stand-in sender, and the ping that ends a socket that stopped answering.
+import { createECDH, randomBytes } from "node:crypto";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +13,7 @@ import {
   PING_INTERVAL_MS,
   PUSH_ADDRESS_MAX_CHARS,
   PUSH_BODY_MAX_BYTES,
+  PUSH_CHOICES_MAX,
   PUSH_FAILED_LINE,
   PUSH_MAX_IN_FLIGHT,
   PUSH_RETRY_MS,
@@ -21,14 +23,41 @@ import {
   startEngine,
   type EngineRecord,
 } from "../src/index.ts";
-import { createPushNotifier, pushUrlAllowed } from "../src/devices/push.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import {
+  createPushNotifier,
+  pushAllowed,
+  pushKindOf,
+  pushUrlAllowed,
+} from "../src/devices/push.ts";
+import {
+  BRIEF_MAX_CHARS,
+  briefOf,
+  pushKeyFrom,
+  sealBrief,
+  type PushKey,
+} from "../src/devices/brief.ts";
+import type { StateView, StoredEvent } from "../src/types.ts";
+import { BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
+import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const ADDRESS = "sealed-push-address-7f3a9c";
 const NO_DEVICE = "Only a paired device can keep a push address.";
 const BAD_ADDRESS = "That push address can't be used.";
+const BAD_CHOICES = "Those notification choices can't be used.";
+const BAD_KEY = "That notification key can't be used.";
+
+/** A phone's key pair for its briefs, made for the test: the key it gives, and what opens a brief. */
+function phoneKey(): { key: PushKey; open(sealed: string): string } {
+  const own = createECDH("prime256v1");
+  own.generateKeys();
+  const auth = randomBytes(16);
+  return {
+    key: { p256dh: own.getPublicKey().toString("base64url"), auth: auth.toString("base64url") },
+    open: (sealed) => openBrief(sealed, own.getPrivateKey(), auth),
+  };
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Long enough for a send that was going to happen to have come. */
@@ -81,10 +110,12 @@ async function closeDevice(me: Peer, device: { peer: Peer; id: string }) {
   }
 }
 
-/** A device that keeps `address` and has no socket open. */
-async function closedDevice(port: number, me: Peer, address = ADDRESS) {
+/** A device that keeps `address`, with `choices`, and has no socket open. */
+async function closedDevice(port: number, me: Peer, address = ADDRESS, choices: Frame = {}) {
   const device = await pairDevice(port, me);
-  expect(await ask(device.peer, "call", "device.push.set", { address })).toEqual({ value: null });
+  expect(await ask(device.peer, "call", "device.push.set", { address, ...choices })).toEqual({
+    value: null,
+  });
   await closeDevice(me, device);
   return device;
 }
@@ -147,6 +178,100 @@ describe("a device's push address", () => {
         value: null,
       });
     }
+  });
+
+  it("refuses choices that can't be used or hold a key it doesn't read, leaving those kept, until a set replaces them", async () => {
+    const path = recordPath();
+    const { port, me } = await setUp(testRecord(path));
+    const device = await pairDevice(port, me);
+    const at = (hour: number, minute = 0) => ({ hour, minute });
+    const quiet = { from: at(22), to: at(8), timeZone: "Europe/Paris" };
+    const bad: Frame[] = [
+      { quiet: { ...quiet, from: at(24) } },
+      { quiet: { ...quiet, to: at(8, 1.5) } },
+      { quiet: { ...quiet, timeZone: "Mars/Base" } },
+      { quiet: { from: at(22), to: at(8) } },
+      { quiet: null },
+      { quiet: { ...quiet, on: "yes" } },
+      { quiet: { ...quiet, days: [1, 2] } },
+      { quiet: { ...quiet, from: { ...at(22), second: 0 } } },
+      { quiet: { ...quiet, to: [8, 0] } },
+      { showWords: true },
+      { off: "bot" },
+      { off: [42] },
+      { off: ["two words"] },
+      { off: Array.from({ length: PUSH_CHOICES_MAX + 1 }, (_, n) => `bot-${n}`) },
+      { tasks: [{ taskId: "task" }] },
+      { tasks: [{ taskId: "", on: true }] },
+      { tasks: { taskId: "task", on: true } },
+      { tasks: [{ taskId: "task", on: true, until: 0 }] },
+    ];
+    const kept = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return db
+          .prepare("SELECT push_address, push_choices_json FROM devices WHERE id = ?")
+          .get(device.id);
+      } finally {
+        db.close();
+      }
+    };
+    expect(kept()).toEqual({ push_address: null, push_choices_json: null });
+    const choices = {
+      quiet: { on: true, ...quiet },
+      off: ["bot-1"],
+      tasks: [{ taskId: "task-1", on: true }],
+    };
+    expect(
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS, ...choices }),
+    ).toEqual({ value: null });
+    const saved = { push_address: ADDRESS, push_choices_json: JSON.stringify(choices) };
+    expect(kept()).toEqual(saved);
+    for (const choices of bad) {
+      expect(
+        await ask(device.peer, "call", "device.push.set", { address: "other", ...choices }),
+      ).toEqual({ refused: BAD_CHOICES });
+    }
+    expect(kept()).toEqual(saved);
+    // An address alone, as a phone from before choices sends it, keeps none.
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_address: ADDRESS, push_choices_json: null });
+  });
+
+  it("F-709: upgrades schema 40, keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const before = new DatabaseSync(path);
+    before.exec(`${BEFORE_PUSH_KEY} UPDATE meta SET value = '40' WHERE key = 'schema_version';`);
+    before.close();
+
+    const { port, me } = await setUp(testRecord(path));
+    const device = await pairDevice(port, me);
+    const kept = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return db.prepare("SELECT push_key_json FROM devices WHERE id = ?").get(device.id);
+      } finally {
+        db.close();
+      }
+    };
+    const { key } = phoneKey();
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_key_json: JSON.stringify(key) });
+    for (const bad of [{ p256dh: key.p256dh }, { ...key, auth: "short" }, "key", null]) {
+      expect(
+        await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key: bad }),
+      ).toEqual({ refused: BAD_KEY });
+    }
+    expect(kept()).toEqual({ push_key_json: JSON.stringify(key) });
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_key_json: null });
   });
 
   it("is in no stored event, receipt, effect or answer, and goes with a revoked device or sharing off", async () => {
@@ -263,33 +388,195 @@ describe("the ping", () => {
   });
 });
 
+describe("pushKindOf", () => {
+  /** A routine's turn that started at 100 and finished, in a task holding `messages`. */
+  const routineEnd = (messages: Frame[]) => {
+    const turn = { id: "turn", taskId: "task", messageId: "start", startedAt: 100 };
+    const start = { id: "start", role: "person", checkInId: "routine", turnId: null, file: null };
+    const state = {
+      turn: (id: string) => (id === turn.id ? turn : undefined),
+      message: (id: string) => (id === start.id ? start : undefined),
+      messages: () => [start, ...messages],
+    } as unknown as StateView;
+    const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
+    return pushKindOf(event as unknown as StoredEvent, state);
+  };
+  const file = { id: "file", name: "report.pdf", type: "application/pdf", size: 3 };
+  const bot = (fields: Frame) => ({ role: "bot", text: "", file: null, createdAt: 150, ...fields });
+
+  it("counts a routine's run as `routine` when it left words or a file, and nothing else", () => {
+    expect(routineEnd([bot({ turnId: "turn", text: "Done." })])).toBe("routine");
+    // A file handed with `send_file` names no turn.
+    expect(routineEnd([bot({ turnId: null, file })])).toBe("routine");
+    expect(routineEnd([bot({ turnId: "turn", file })])).toBe("routine");
+    expect(routineEnd([])).toBeUndefined();
+    expect(routineEnd([bot({ turnId: "turn", text: " \n" })])).toBeUndefined();
+    // A file handed before the run started, or words of another turn, are not its own.
+    expect(routineEnd([bot({ turnId: null, file, createdAt: 50 })])).toBeUndefined();
+    expect(routineEnd([bot({ turnId: "earlier", text: "Done." })])).toBeUndefined();
+  });
+});
+
+describe("sealBrief", () => {
+  it("F-709: seals RFC 8291's example to the RFC's own bytes", () => {
+    // RFC 8291, section 5: the example's keys, salt and words, published for this check.
+    const own = createECDH("prime256v1");
+    own.setPrivateKey(Buffer.from("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw", "base64url"));
+    const sealed = sealBrief(
+      {
+        p256dh:
+          "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        auth: "BTBZMqHH6r4Tts7J_aSIgg",
+      },
+      "When I grow up, I want to be a watermelon",
+      own,
+      Buffer.from("DGv6ra1nlYgDCS1FRnbzlw", "base64url"),
+    );
+    expect(sealed).toBe(
+      "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
+    );
+  });
+
+  it("F-709: seals each brief afresh, and only the phone's own key opens it", () => {
+    const phone = phoneKey();
+    const other = phoneKey();
+    const first = sealBrief(phone.key, "Cleared the cache.");
+    expect(sealBrief(phone.key, "Cleared the cache.")).not.toBe(first);
+    expect(phone.open(first)).toBe("Cleared the cache.");
+    expect(() => other.open(first)).toThrow();
+  });
+});
+
+describe("pushKeyFrom", () => {
+  it("F-709: takes a P-256 point and a 16-byte auth secret, base64url, and nothing else", () => {
+    const { key } = phoneKey();
+    expect(pushKeyFrom(key)).toEqual(key);
+    const notOnCurve = Buffer.alloc(65, 1);
+    notOnCurve[0] = 4;
+    for (const bad of [
+      null,
+      "key",
+      [key.p256dh, key.auth],
+      { p256dh: key.p256dh },
+      { ...key, extra: 1 },
+      { ...key, auth: randomBytes(15).toString("base64url") },
+      { ...key, auth: `${key.auth}=` },
+      { ...key, p256dh: notOnCurve.toString("base64url") },
+      { ...key, p256dh: Buffer.from(key.p256dh, "base64url").toString("base64") },
+    ]) {
+      expect(pushKeyFrom(bad)).toBeUndefined();
+    }
+  });
+});
+
+describe("briefOf", () => {
+  const turn = { id: "turn", taskId: "task", messageId: "start" };
+  /** The brief of a finished turn whose reply is `text`, in a routine's run when `routine` names one. */
+  const finished = (text: string, routine?: string) => {
+    const start = { id: "start", role: "person", checkInId: routine ? "routine" : null };
+    const reply = { role: "bot", turnId: "turn", text, file: null };
+    const state = {
+      turn: () => turn,
+      message: () => start,
+      messages: () => [start, { ...reply, turnId: "earlier", text: "An earlier reply." }, reply],
+      checkIn: () => (routine ? { name: routine } : undefined),
+    } as unknown as StateView;
+    const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
+    return briefOf(event as unknown as StoredEvent, state, routine ? "routine" : "finished");
+  };
+  const asked = (prompt: string, kind: "question" | "approval" = "question") =>
+    briefOf(
+      { kind: "request.changed", payload: { prompt } } as unknown as StoredEvent,
+      {} as StateView,
+      kind,
+    );
+
+  it("F-709: is a reply's first sentence, plain, and a question's first line, cut to 120 characters", () => {
+    expect(finished("Cleared 14 GB of old transcodes on the media box. Then I tidied up.")).toBe(
+      "Cleared 14 GB of old transcodes on the media box.",
+    );
+    expect(
+      finished("## Done\n\n**Cleared** `14.5 GB`, see [the log](https://example.invalid)."),
+    ).toBe("Done Cleared 14.5 GB, see the log.");
+    expect(finished("Two notes need an answer.", "Morning digest")).toBe(
+      "Morning digest: Two notes need an answer.",
+    );
+    expect(asked("\n  Which route on Saturday?\nThe coast or the hills.")).toBe(
+      "Which route on Saturday?",
+    );
+    expect(finished("[".repeat(30_000))).toBe("[".repeat(BRIEF_MAX_CHARS - 1) + "…");
+    expect(finished("[unfinished [the log](https://example.invalid).")).toBe(
+      "[unfinished the log.",
+    );
+    const long = finished("word ".repeat(100));
+    expect([...long!]).toHaveLength(BRIEF_MAX_CHARS);
+    expect(long!.endsWith("word…")).toBe(true);
+  });
+
+  it("F-709: is none for an approval, a failure, or a reply with no words", () => {
+    expect(asked("rm -rf ./build", "approval")).toBeUndefined();
+    expect(finished(" \n ")).toBeUndefined();
+    const failed = { kind: "turn.ended", payload: { turnId: "turn", status: "failed" } };
+    expect(briefOf(failed as unknown as StoredEvent, {} as StateView, "failed")).toBeUndefined();
+  });
+});
+
+describe("pushAllowed", () => {
+  const at = (hour: number, minute = 0) => ({ hour, minute });
+  const paris = { from: at(22), to: at(8), timeZone: "Europe/Paris" };
+
+  it("reads quiet hours by the device's time zone on each side of a clock change", () => {
+    // Paris moves from UTC+1 to UTC+2 at 01:00 UTC on 29 March 2026: 06:30 UTC is 07:30 the
+    // day before, inside, and 08:30 the day of, outside.
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 2, 28, 6, 30))).toBe(false);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 2, 29, 6, 30))).toBe(true);
+    // And back at 01:00 UTC on 25 October 2026: 06:30 UTC is 08:30 the day before, outside, and
+    // 07:30 the day of, inside.
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 9, 24, 6, 30))).toBe(true);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 9, 25, 6, 30))).toBe(false);
+  });
+
+  it("takes quiet hours switched off as none, as the desktop's `inQuietHours` does", () => {
+    const night = Date.UTC(2026, 0, 10, 23, 0);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", night)).toBe(false);
+    expect(pushAllowed({ quiet: { on: true, ...paris } }, "bot", "task", night)).toBe(false);
+    expect(pushAllowed({ quiet: { on: false, ...paris } }, "bot", "task", night)).toBe(true);
+  });
+});
+
 describe("pushBody", () => {
-  it("holds the six fields alone and cuts a bot name of 10,000 characters to the bound", () => {
+  it("F-709: keeps the empty name older senders require with or without a sealed brief", () => {
     const moment = {
       kind: "finished" as const,
       engineId: "e".repeat(36),
       botId: "b".repeat(36),
       taskId: "t".repeat(36),
     };
-    // The longest address, all of it characters JSON escapes.
+    const fields = ["address", "kind", "engineId", "botId", "taskId", "botName"];
+    const phone = phoneKey();
+    expect(Object.keys(JSON.parse(pushBody("a", moment, phone.key)))).toEqual(fields);
+    // The longest address, all of it characters JSON escapes, and the longest brief in bytes.
     const address = '"'.repeat(PUSH_ADDRESS_MAX_CHARS);
-    for (const botName of ["x".repeat(10_000), "\u{1f469}‍\u{1f4bb}".repeat(10_000)]) {
-      const body = pushBody(address, { ...moment, botName });
-      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
-      const parsed = JSON.parse(body) as Record<string, string>;
-      expect(Object.keys(parsed)).toEqual([
-        "address",
-        "kind",
-        "engineId",
-        "botId",
-        "taskId",
-        "botName",
-      ]);
-      expect(parsed.botName!.length).toBeGreaterThan(100);
-      expect(botName.startsWith(parsed.botName!)).toBe(true);
+    const brief = briefOf(
+      {
+        kind: "request.changed",
+        payload: { prompt: "\u{1f469}‍\u{1f4bb}".repeat(10_000) },
+      } as never,
+      {} as StateView,
+      "question",
+    )!;
+    const body = pushBody(address, { ...moment, brief }, phone.key);
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
+    const parsed = JSON.parse(body) as Record<string, string>;
+    expect(Object.keys(parsed)).toEqual([...fields, "brief"]);
+    expect(parsed.botName).toBe("");
+    expect(phone.open(parsed.brief!)).toBe(brief);
+    for (const key of [null, phone.key]) {
+      const long = { ...moment, botId: "b".repeat(256) };
+      const fixed = pushBody(address, { ...long, brief }, key);
+      expect(Buffer.byteLength(fixed)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
+      expect(JSON.parse(fixed)).toEqual({ address, ...long, botName: "" });
     }
-    const cleaned = JSON.parse(pushBody("a", { ...moment, botName: " Ada\n‮\u0007 Bot " }));
-    expect(cleaned.botName).toBe("Ada Bot");
   });
 
   it("takes the sender's address from the environment, https only, and says when one set can't be used", () => {
@@ -345,10 +632,13 @@ describe("pushBody", () => {
       engineId: "e",
       botId: "b",
       taskId: "t",
-      botName: "",
     };
     const targets = (count: number, from = 0) =>
-      Array.from({ length: count }, (_, at) => ({ id: `d${from + at}`, address: `a${from + at}` }));
+      Array.from({ length: count }, (_, at) => ({
+        id: `d${from + at}`,
+        address: `a${from + at}`,
+        key: null,
+      }));
     notifier.notify(targets(PUSH_MAX_IN_FLIGHT), moment);
     while (held.length < PUSH_MAX_IN_FLIGHT) await sleep(5);
     expect(lines).toEqual([]);
@@ -456,7 +746,7 @@ const parsed = (sender: StandInSender) =>
   sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
 
 describe("notifications to a closed device", () => {
-  it("sends each kind once, with the six fields alone, to a device with an address and no socket", async () => {
+  it("sends each kind once, with an empty bot name, to a device with an address and no socket", async () => {
     const sender = await standInSender();
     const { engine, me, lines } = await engineWith([[say("Done"), FAIL, APPROVAL], [QUESTION]], {
       pushUrl: sender.url,
@@ -469,7 +759,7 @@ describe("notifications to a closed device", () => {
       engineId: engine.engineId,
       botId,
       taskId: task,
-      botName: "Ada",
+      botName: "",
     });
 
     await message(me, taskId);
@@ -487,10 +777,51 @@ describe("notifications to a closed device", () => {
     expect(parsed(sender)[3]).toEqual(expected("question", other));
     await settle();
     expect(sender.bodies).toHaveLength(4);
-    for (const words of ["Done", "Private", "Hi"]) {
+    for (const words of ["Done", "Private", "Hi", "Ada"]) {
       expect(sender.bodies.join("\n")).not.toContain(words);
     }
     expect(lines.join("\n")).not.toContain(ADDRESS);
+  });
+
+  it("F-709: seals each brief to the device's own key, with no word of it nor the bot's name in the body", async () => {
+    const sender = await standInSender();
+    const reply = "Cleared 14 GB of old transcodes on the media box. Then I slept.";
+    const sessions = [[say(reply), FAIL, APPROVAL], [QUESTION]];
+    const { engine, me } = await engineWith(sessions, { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    const phone = phoneKey();
+    const device = await pairDevice(engine.port, me);
+    await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key: phone.key });
+    await closeDevice(me, device);
+    // A device that gave no key gets the same moments with no brief.
+    await closedDevice(engine.port, me, "keyless-address");
+
+    await message(me, taskId);
+    await sender.received(2);
+    await message(me, taskId);
+    await message(me, taskId, "request.changed");
+    const other = await newTask(me, botId);
+    await message(me, other, "request.changed");
+    await sender.received(8);
+    await settle();
+    expect(sender.bodies).toHaveLength(8);
+    for (const address of [ADDRESS, "keyless-address"]) {
+      const bodies = parsed(sender).filter((body) => body.address === address);
+      const base = { address, engineId: engine.engineId, botId, taskId, botName: "" };
+      const keyed = address === ADDRESS;
+      expect(bodies).toEqual([
+        { ...base, kind: "finished", ...(keyed && { brief: expect.any(String) }) },
+        { ...base, kind: "failed" },
+        { ...base, kind: "approval" },
+        { ...base, kind: "question", taskId: other, ...(keyed && { brief: expect.any(String) }) },
+      ]);
+      if (keyed) {
+        expect(phone.open(bodies[0]!.brief!)).toBe(
+          "Cleared 14 GB of old transcodes on the media box.",
+        );
+        expect(phone.open(bodies[3]!.brief!)).toBe("Private question?");
+      }
+    }
   });
 
   it("sends nothing while the device has a socket open, nor with no sender set", async () => {
@@ -542,10 +873,17 @@ describe("notifications to a closed device", () => {
     expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
   });
 
-  it("sends a routine's question, approval and failure, never its finish; a stopped turn sends nothing", async () => {
+  it("sends a routine's reply once, and its question, approval and failure; a routine with no reply and a stopped turn send nothing", async () => {
     const sender = await standInSender();
     // Each run is a task of its own, its session the next; the person's task opens last.
-    const sessions = [[say("Checked")], [FAIL], [QUESTION], [APPROVAL], [HOLD, say("Person's")]];
+    const sessions = [
+      [[]],
+      [say("Checked")],
+      [FAIL],
+      [QUESTION],
+      [APPROVAL],
+      [HOLD, say("Person's")],
+    ];
     const { engine, me } = await engineWith(sessions, { pushUrl: sender.url });
     const { botId, taskId } = await botAndTask(me);
     await closedDevice(engine.port, me);
@@ -583,28 +921,95 @@ describe("notifications to a closed device", () => {
 
     const first = await routine();
     await ended(await runOf(first));
-    await ended(await runOf(first));
+    await settle();
+    expect(sender.bodies).toEqual([]);
+    const replied = await runOf(first);
+    await ended(replied);
     await sender.received(1);
-    const asked = await runOf(first);
+    await ended(await runOf(first));
     await sender.received(2);
+    const asked = await runOf(first);
+    await sender.received(3);
     const second = await routine();
     await runOf(second);
-    await sender.received(3);
-    expect(parsed(sender).map((body) => body.kind)).toEqual(["failed", "question", "approval"]);
-    expect(parsed(sender)[1]?.taskId).toBe(asked);
+    await sender.received(4);
+    expect(parsed(sender).map((body) => body.kind)).toEqual([
+      "routine",
+      "failed",
+      "question",
+      "approval",
+    ]);
+    expect(parsed(sender)[0]).toMatchObject({ taskId: replied, botId });
+    expect(parsed(sender)[2]?.taskId).toBe(asked);
+    expect(sender.bodies.join("\n")).not.toContain("Checked");
 
     // A person's turn, stopped while it runs.
     const began = await message(me, taskId, "turn.began");
     await command(me, "turn.stop", { turnId: began.payload.turnId });
     expect((await eventOf(me, taskId, "turn.ended")).payload.status).toBe("stopped");
     await message(me, taskId);
-    await sender.received(4);
+    await sender.received(5);
     await settle();
     expect(parsed(sender).map((body) => body.kind)).toEqual([
+      "routine",
       "failed",
       "question",
       "approval",
       "finished",
+    ]);
+  });
+
+  it("skips a device inside its quiet hours, or with the bot or the task switched off, and keeps nothing for later", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: sender.url,
+    });
+    const { botId, taskId } = await botAndTask(me);
+    const at = (hour: number, minute = 0) => ({ hour, minute });
+    // The engine's clock starts at midnight UTC, 19:00 the evening before in New York.
+    const devices: [string, Frame][] = [
+      ["plain", {}],
+      ["quiet", { quiet: { from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["across-midnight", { quiet: { from: at(23), to: at(0, 30), timeZone: "UTC" } }],
+      ["quiet-elsewhere", { quiet: { from: at(0), to: at(1), timeZone: "America/New_York" } }],
+      ["equal-ends", { quiet: { from: at(0), to: at(0), timeZone: "UTC" } }],
+      ["quiet-on", { quiet: { on: true, from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["quiet-switched-off", { quiet: { on: false, from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["bot-off", { off: [botId] }],
+      ["task-off", { tasks: [{ taskId, on: false }] }],
+      ["task-on", { off: [botId], tasks: [{ taskId, on: true }] }],
+      ["other-task-on", { off: [botId], tasks: [{ taskId: "another", on: true }] }],
+    ];
+    for (const [address, choices] of devices) {
+      await closedDevice(engine.port, me, address, choices);
+    }
+    const sentTo = () => parsed(sender).map((body) => body.address);
+
+    await message(me, taskId);
+    await sender.received(5);
+    await settle();
+    expect(sentTo().sort()).toEqual([
+      "equal-ends",
+      "plain",
+      "quiet-elsewhere",
+      "quiet-switched-off",
+      "task-on",
+    ]);
+
+    // Quiet hours end at their end's minute; what they silenced is not sent now.
+    clock.jump(60 * 60_000);
+    await message(me, taskId);
+    await sender.received(13);
+    await settle();
+    expect(sentTo().slice(5).sort()).toEqual([
+      "across-midnight",
+      "equal-ends",
+      "plain",
+      "quiet",
+      "quiet-elsewhere",
+      "quiet-on",
+      "quiet-switched-off",
+      "task-on",
     ]);
   });
 

@@ -48,7 +48,6 @@ import {
   ACCOUNT_STATUS_WAIT_MS,
   FIRST_BOT_ACCOUNT_CHECK_MS,
   FIRST_BOT_PROBE_MS,
-  UNLOCK_NEWER_READ_WAIT_MS,
 } from "../../../packages/core/src/accounts.ts";
 import * as actions from "../../../packages/core/src/actions.ts";
 import * as attachments from "../../../packages/core/src/attachments.ts";
@@ -63,6 +62,7 @@ import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as desktop from "../../../packages/core/src/desktop.ts";
+import * as fileNames from "../../../packages/core/src/file-names.ts";
 import * as files from "../../../packages/core/src/files.ts";
 import * as gatewaySchema from "../../../packages/core/src/gateway-schema.ts";
 import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
@@ -76,6 +76,7 @@ import * as search from "../../../packages/core/src/search.ts";
 import * as setupCode from "../../../packages/core/src/setup.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
 import * as usageEngine from "../../../packages/core/src/usage-engine.ts";
+import * as wholeReads from "../../../packages/core/src/whole-reads.ts";
 import {
   FIRST_BOT_RECONNECT_WAIT_MS,
   FIRST_BOT_REREAD_MS,
@@ -143,7 +144,6 @@ it("F-642: a quiet run's two minutes are registered with the app's bounds", () =
 it("#1008: a sign-in's confirmation documents its wait", () => {
   expect(lastCell("Sign-in confirmation")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
   expect(lastCell("Where a sign-in landed")).toBe(written(ACCOUNT_LANDED_WAIT_MS));
-  expect(lastCell("Unlock's newer read")).toBe(written(UNLOCK_NEWER_READ_WAIT_MS));
 });
 
 /** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */
@@ -396,6 +396,7 @@ const constantModules = {
   computerLimits,
   desktop,
   diagnostics,
+  fileNames,
   files,
   gatewaySchema,
   gatewaySettings,
@@ -411,6 +412,7 @@ const constantModules = {
   stateBounds,
   usageEngine,
   webHost,
+  wholeReads,
 };
 /** The values the constant `name` has in those modules: one, unless it is missing or exported twice. */
 const constantValues = (name: string) =>

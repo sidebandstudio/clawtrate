@@ -114,7 +114,12 @@ export function placeOf(
 /** Profile, New task and the choices that change the sidebar. */
 export type ArrangementAction = "pin" | "unpin" | "hide" | "unhide";
 export type MoveAction = "move-up" | "move-down";
-export type BotAction = "new" | "profile" | "copy" | ArrangementAction | MoveAction | "section";
+export type BotAction =
+  "new" | "profile" | "copy" | "duplicate" | "share" | ArrangementAction | MoveAction | "section";
+
+/** Whether a choice changes where the bot is shown on Home, which may be this phone's alone. */
+export const arranges = (action: BotAction) =>
+  !["new", "profile", "copy", "duplicate", "share"].includes(action);
 
 /** Home opens a bot's main conversation. Its link is offered once the gateway lists it. */
 export function mainTaskForCopy(botId: string, tasks: readonly Task[]): Task | null {
@@ -174,15 +179,21 @@ export function botActions(options: {
   moves?: MoveAction[];
   copy?: boolean;
   pins?: boolean;
+  /** Duplicate…: on an engine, to a connection that manages bots. */
+  duplicate?: boolean;
+  /** Share…: on an engine, which reads the bot to write its file. */
+  share?: boolean;
 }): BotAction[] {
-  const { writes, editable, pinned, hidden, moves = [], copy = false, pins = true } = options;
+  const { writes, editable, pinned, hidden, moves = [], pins = true } = options;
   return [
     ...(writes ? (["new"] as const) : []),
     "profile",
     ...(editable && pins && !hidden ? [pinned ? ("unpin" as const) : ("pin" as const)] : []),
     ...(writes && editable && !hidden && !pinned ? (["section"] as const) : []),
     ...(writes && editable && !hidden ? moves : []),
-    ...(copy ? (["copy"] as const) : []),
+    ...(options.copy ? (["copy"] as const) : []),
+    ...(options.duplicate ? (["duplicate"] as const) : []),
+    ...(options.share ? (["share"] as const) : []),
     ...(editable ? [hidden ? ("unhide" as const) : ("hide" as const)] : []),
   ];
 }
@@ -235,6 +246,10 @@ export function botActionWords(action: BotAction): string {
       return W.profile;
     case "copy":
       return TASK_MENU_WORDS.copyLink;
+    case "duplicate":
+      return "Duplicate…";
+    case "share":
+      return "Share…";
     case "pin":
       return W.pin;
     case "unpin":
@@ -255,9 +270,7 @@ export function botActionWords(action: BotAction): string {
 /** A choice as VoiceOver's custom action names it: the sheet's words, and where it is kept. */
 export function spokenBotWords(action: BotAction, place: ArrangementPlace): string {
   const words = botActionWords(action);
-  return action === "new" || action === "profile" || action === "copy" || place.synced
-    ? words
-    : `${words}, ${W.deviceOnly.toLowerCase()}`;
+  return !arranges(action) || place.synced ? words : `${words}, ${W.deviceOnly.toLowerCase()}`;
 }
 
 /**
@@ -265,9 +278,7 @@ export function spokenBotWords(action: BotAction, place: ArrangementPlace): stri
  * this phone's own, the line under the name says so.
  */
 export function botSheet(name: string, actions: BotAction[], place: ArrangementPlace): TaskSheet {
-  const local =
-    !place.synced &&
-    actions.some((action) => action !== "new" && action !== "profile" && action !== "copy");
+  const local = !place.synced && actions.some(arranges);
   return {
     title: name,
     ...(local ? { message: W.deviceOnly } : {}),

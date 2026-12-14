@@ -55,6 +55,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "ask_question",
   // Hands the person a file from the bot's own folder, in the task they are reading.
   "send_file",
+  // Runs in the page sandbox or delivers a page to the bot’s own conversation.
+  "preview_page",
+  "render_page",
   // Changes the bot's own name, with a line in the task the person can undo.
   "rename_bot",
   // Changes the bot's own picture.

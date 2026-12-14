@@ -1,4 +1,3 @@
-import { useOpenHelp } from "./GetHelp.tsx";
 import type {
   ArchivedTask,
   Bot,
@@ -101,6 +100,8 @@ import {
   linkOffered,
   markWords,
   neighbour,
+  pinWords,
+  sortTasksPinnedFirst,
   stopAndArchiveQuestion,
   TASK_FAILED,
   TASK_MENU_WORDS,
@@ -373,17 +374,20 @@ function TaskRows({
 }) {
   const currentKey = selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(bot.id);
-  const rows = [
-    ...tasks.map((task) => ({ key: task.key, at: task.updatedAt, pinned: task.pinned, task })),
+  const rows = sortTasksPinnedFirst([
+    ...tasks.map((task) => ({
+      key: task.key,
+      updatedAt: task.updatedAt,
+      pinned: task.pinned,
+      task,
+    })),
     ...routineRuns.map((routine) => ({
       key: `routine:${routine.id}`,
-      at: routine.runningAt ?? routine.lastRunAt,
+      updatedAt: routine.runningAt ?? routine.lastRunAt,
       pinned: false,
       routine,
     })),
-  ].sort(
-    (a, b) => Number(b.pinned === true) - Number(a.pinned === true) || (b.at ?? 0) - (a.at ?? 0),
-  );
+  ]);
   const showTip = (element: HTMLElement, text: string) => {
     const title = element.querySelector(".task-title");
     if (!title || title.scrollWidth <= title.clientWidth) return onTip(null);
@@ -709,8 +713,6 @@ export function Rail({
   updating?: UpdatingHere | null;
 }) {
   const send = useCommand();
-  // Get help (#1649), where the app offers it.
-  const openHelp = useOpenHelp();
   const bridge = useBridge();
   const now = useMinuteClock();
   /**
@@ -807,8 +809,9 @@ export function Rail({
           loading ??
           (connection.status === "connected"
             ? "Running"
-            : // Another computer that let this one go: not connected, rather than the gateway's words.
-              connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED"
+            : // Another computer that let this one go or could not restart: not connected.
+              connection.otherComputer?.current &&
+                (connection.error?.code === "DEVICE_SESSION_ENDED" || connection.wait?.stopped)
               ? "Not connected"
               : connection.status === "error" && !updating
                 ? `Can't reach ${machineName(connection)}`
@@ -885,6 +888,19 @@ export function Rail({
     },
     [menu],
   );
+  // The New menu closes when focus goes somewhere else without Tab or Escape (⌘I to the message
+  // field): focus stays where it went.
+  const plusTrigger = menu?.kind === "plus" ? menu.trigger : null;
+  useEffect(() => {
+    if (!plusTrigger) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Element;
+      if (plusTrigger.contains(target) || target.closest?.(".plus-menu")) return;
+      setMenu((current) => (current?.kind === "plus" ? null : current));
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, [plusTrigger]);
 
   const openTask = (botId: string, key: string) => {
     selection.selectTask(botId, key);
@@ -1267,11 +1283,11 @@ export function Rail({
       });
     } catch (failure) {
       // What the bot is called now, as the list read for the rename shows it: Enter sends over it.
+      // Only the edit that failed moves on: an earlier one's refusal landing late leaves a newer
+      // edit held to the name it opened on.
       const now = bridge.getState().bots.find((each) => each.id === bot.id)?.name;
       if (now !== undefined)
-        setBotRenaming((current) =>
-          current?.botId === bot.id ? { ...current, seen: now } : current,
-        );
+        setBotRenaming((current) => (current === open ? { ...current, seen: now } : current));
       setAnnouncement("Couldn't rename");
       throw failure;
     }
@@ -1614,12 +1630,7 @@ export function Rail({
     {
       kind: "head",
       title: gateway,
-      lines: engineAt
-        ? [engineAt.state]
-        : [
-            `${words} · ${connection.gatewayUrl ?? "no address"}`,
-            ...(connection.serverVersion ? [`OpenClaw ${connection.serverVersion}`] : []),
-          ],
+      lines: engineAt ? [engineAt.state] : [`${words} · ${connection.gatewayUrl ?? "no address"}`],
     },
     // The engine doesn't answer `nameGateway` yet.
     ...(forgetUrl && !connection.engine
@@ -1722,19 +1733,6 @@ export function Rail({
         onOpenSettings();
       },
     },
-    // Get help's checks aren't the engine's yet.
-    ...(openHelp && !connection.engine
-      ? [
-          {
-            kind: "item",
-            label: "Get help…",
-            onSelect: () => {
-              closeMenu(true);
-              openHelp();
-            },
-          } satisfies MenuEntry,
-        ]
-      : []),
     // A window may not disconnect the engine.
     ...(forgetUrl && !connection.engine
       ? [
@@ -2124,18 +2122,21 @@ export function Rail({
         ? [
             {
               kind: "item" as const,
-              label: task.pinned ? TASK_MENU_WORDS.unpin : TASK_MENU_WORDS.pin,
+              label: pinWords(task.pinned === true),
               icon: <PinIcon />,
               onSelect: () => {
                 close();
-                void runner.run(task.pinned ? "unpin it" : "pin it", async () => {
+                const pinned = !task.pinned;
+                void runner.run(TASK_FAILED.pin(pinned), async () => {
                   await bridge.invoke({
                     type: "pinTask",
                     key: task.key,
-                    pinned: !task.pinned,
+                    pinned,
                     stamp: await screenStamp(bridge, listedOn()),
                   });
-                  setAnnouncement(`${task.pinned ? "Unpinned" : "Pinned"} ${task.title}.`);
+                  setAnnouncement(
+                    pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title),
+                  );
                   setFocusTask({ key: task.key, bot: bot.id });
                 });
               },
@@ -2296,8 +2297,12 @@ export function Rail({
               testId="bot-rename"
               onSave={(name) => renameBot(bot, name)}
               onDone={() => {
+                // Focus taken while the save was out, by a task's title or any other control,
+                // stays there.
+                const at = document.activeElement;
+                const taken = at !== null && at !== document.body && !at.closest(".bot-rename");
                 setBotRenaming(null);
-                setFocusTask({ key: null, bot: bot.id });
+                if (!taken) setFocusTask({ key: null, bot: bot.id });
               }}
             />
           </div>
@@ -2545,12 +2550,10 @@ export function Rail({
             (discovery.status === "loading" ? (
               <li className="rail-empty">
                 <strong>Loading bots</strong>
-                {!connection.engine && "Loading this gateway's bots."}
               </li>
             ) : (
               <li className="rail-empty">
                 <strong>No bots</strong>
-                {!connection.engine && "Bots appear here once the gateway has one."}
               </li>
             ))}
           {matches ? (
@@ -2667,11 +2670,6 @@ export function Rail({
             <CloseIcon />
           </button>
         </div>
-      )}
-      {interactive && connection.upgrade.status === "pending" && (
-        <p className="rail-notice" data-tone="wait" role="status" data-testid="rail-access-wait">
-          Waiting for the gateway's owner to approve access. The change is made once they do.
-        </p>
       )}
       {notice}
       <div className="rail-footer">

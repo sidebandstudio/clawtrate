@@ -65,6 +65,7 @@ export {
 export {
   pushBody,
   PUSH_BODY_MAX_BYTES,
+  PUSH_CHOICES_MAX,
   PUSH_FAILED_LINE,
   PUSH_GONE_STATUS,
   PUSH_MAX_IN_FLIGHT,
@@ -144,7 +145,13 @@ export {
   SKILL_MAX_BYTES,
   type ImportFrom,
 } from "./import/work.ts";
-export { CHOSEN_PATH_MAX_CHARS, CHOSEN_REFUSED, FRESH_START_TEXT } from "./import/record.ts";
+export {
+  CHOSEN_LINK,
+  CHOSEN_MISSING,
+  CHOSEN_PATH_MAX_CHARS,
+  CHOSEN_REFUSED,
+  FRESH_START_TEXT,
+} from "./import/record.ts";
 export type {
   Counts,
   ImportedBot,

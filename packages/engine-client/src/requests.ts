@@ -9,7 +9,7 @@ import {
   type Payload,
   type ServerFrame,
 } from "@clawtrate/engine/wire";
-import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
+import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "./errors.ts";
 
 export const NOT_CONNECTED = "Not connected to the engine.";
 
@@ -49,6 +49,8 @@ interface Pending {
   frame: Request;
   /** Its id, and how many times it went out. */
   went: Went;
+  /** A read sent once: never kept for a later connection, and never sent again. */
+  once: boolean;
   resolve(value: unknown): void;
   reject(error: unknown): void;
 }
@@ -57,19 +59,32 @@ export function createRequests(prefix: string) {
   const pending = new Map<string, Pending>();
   let count = 0;
 
-  /** Every request `keep` does not take fails: one that went out may have taken effect. */
+  /**
+   * Every request `keep` does not take fails: one that went out may have taken effect. A read sent
+   * once is cut off, whatever `keep` says: it is never sent again.
+   */
   const fail = (keep: (entry: Pending) => boolean = () => false) => {
     for (const [id, entry] of pending) {
-      if (keep(entry)) continue;
+      if (!entry.once && keep(entry)) continue;
       pending.delete(id);
-      entry.reject(entry.went.sends > 0 ? new OutcomeUnknownError() : new Error(NOT_CONNECTED));
+      entry.reject(
+        entry.once
+          ? new ReadCutOff()
+          : entry.went.sends > 0
+            ? new OutcomeUnknownError()
+            : new Error(NOT_CONNECTED),
+      );
     }
   };
 
   return {
     /**
-     * A new request; `send` gives it to the socket when one is ready, else it waits for one.
-     * `went`, when given, is kept up to date with its id and how many times it went out.
+     * A new request; `send` gives it to the socket when one is ready. A read the socket didn't take
+     * waits for the next connection. A command or call it didn't take fails at once, not
+     * connected, and is never kept to go later: nothing changes on an engine without a press made
+     * while it is there. `went`, when given, is kept up to date with its id and how many times it
+     * went out. A read `once` goes now or not at all: one the socket didn't take fails at once, not
+     * connected, and one that went is never sent again.
      */
     add(
       t: Request["t"],
@@ -77,30 +92,53 @@ export function createRequests(prefix: string) {
       payload: Payload,
       send: ((frame: Request) => boolean) | null,
       went: Went = { id: null, sends: 0 },
+      once = false,
     ) {
       return new Promise<unknown>((resolve, reject) => {
         if (send === null) return reject(new Error(NOT_CONNECTED));
         const frame = { t, id: `${prefix}:${++count}`, kind, payload };
         went.id = frame.id;
-        const entry: Pending = { frame, went, resolve, reject };
+        const entry: Pending = { frame, went, once, resolve, reject };
         pending.set(frame.id, entry);
-        if (send(frame)) went.sends = 1;
+        let taken: boolean;
+        try {
+          taken = send(frame);
+        } catch {
+          taken = false;
+          if (t === "read") {
+            pending.delete(frame.id);
+            return reject(new Error(NOT_CONNECTED));
+          }
+        }
+        if (taken) went.sends = 1;
+        else if (t !== "read" || once) {
+          pending.delete(frame.id);
+          reject(new Error(NOT_CONNECTED));
+        }
       });
     },
     /** On a new connection: everything still waiting goes (again). */
     resend(send: (frame: Request) => void) {
       for (const entry of pending.values()) {
+        if (entry.once) continue;
         send(entry.frame);
         entry.went.sends += 1;
       }
     },
     /** After a drop: what went twice, or a call that went at all, will never be known. */
     dropped: () => fail((entry) => entry.went.sends < (entry.frame.t === "call" ? 1 : 2)),
+    /**
+     * After the engine went silent (#2576): a command or call that went is never known and never
+     * goes again, under any id, since the engine may have taken it before it stopped answering; a
+     * read that went once may go once more.
+     */
+    silenced: () => fail((entry) => entry.frame.t === "read" && entry.went.sends < 2),
     /** The connection ended for good. */
     fail: () => fail(),
     /** Another engine answers: nothing meant for the old one is sent, whether it went or not. */
     forget() {
-      for (const entry of pending.values()) entry.reject(new OutcomeUnknownError());
+      for (const entry of pending.values())
+        entry.reject(entry.once ? new ReadCutOff() : new OutcomeUnknownError());
       pending.clear();
     },
     settle(frame: Extract<ServerFrame, { t: "result" | "answer" }>) {

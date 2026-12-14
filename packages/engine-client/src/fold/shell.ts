@@ -11,7 +11,14 @@ import type {
   TaskFast,
   TaskStatus,
 } from "@clawtrate/core";
-import type { Shell, ShellAgent, ShellBot, ShellTask } from "@clawtrate/engine/wire";
+import { plainPreview } from "@clawtrate/core";
+import {
+  isOffered,
+  type Shell,
+  type ShellAgent,
+  type ShellBot,
+  type ShellTask,
+} from "@clawtrate/engine/wire";
 import { DEFAULT_MODEL } from "./accounts.ts";
 
 const TASK_STATUS: Record<string, TaskStatus> = {
@@ -74,7 +81,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     botId: task.botId,
     sessionId: task.id,
     title: titleOf(task.title),
-    preview: task.preview === "" ? null : task.preview,
+    preview: plainPreview(task.preview),
     // The list goes by a task's last message, as the engine orders it.
     updatedAt: task.lastMessageAt ?? task.updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",
@@ -82,6 +89,11 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
+    // Only a task its own bot started: one another bot's `message_bot` started is drawn from that
+    // message, and listed as started from the sender's task its Messaged card would read "Sent to".
+    ...(task.startedBy === null || task.startedBy.botId !== task.botId
+      ? {}
+      : { startedBy: { botId: task.startedBy.botId, fromKey: task.startedBy.taskId } }),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
   };
@@ -124,6 +136,9 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.version === undefined ? {} : { version: agent.version }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
+  // Absent from an engine that gives no mark: the page then keeps to what it saw running.
+  ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
+  ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -183,7 +198,8 @@ export function foldShell(
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
-  const agents = shell.agents?.map(agentOf);
+  // Only the agents this app offers: a row a newer engine sends for another is never listed here.
+  const agents = shell.agents?.filter((agent) => isOffered(agent.agent)).map(agentOf);
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
   const running = importOf(shell);

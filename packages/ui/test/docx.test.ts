@@ -30,6 +30,7 @@ import { DOCX_WORDS } from "../src/work/docx/words.ts";
 import { parseXml, XmlRefused } from "../src/work/docx/xml.ts";
 import { openZip, ZipRefused } from "../src/work/docx/zip.ts";
 import {
+  annotatedDocx,
   docxFiles,
   hostileDocx,
   longDocx,
@@ -817,5 +818,95 @@ describe("a Word document in the reader", () => {
     expect(DOCX_WORDS.unreadable).toBe(
       "This Word document can't be shown here. Download saves it as it is.",
     );
+  });
+});
+
+describe("Word review notes", () => {
+  const id = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+  const start = '<w:commentRangeStart w:id="2"/>';
+  const end = '<w:commentRangeEnd w:id="2"/>';
+  const ref = '<w:r><w:commentReference w:id="2"/></w:r>';
+  const entry = (text: string) =>
+    '<w:comment w:id="2" w:author="Reviewer">' + para(run(text)) + "</w:comment>";
+  const part = (entries: string) =>
+    '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    entries +
+    "</w:comments>";
+  const read = (body: string, xml: string, external = false) =>
+    readDocx(
+      zip(
+        docxFiles({
+          body,
+          rels: [["rReview", id, "review.xml", external]],
+          extra: [{ name: "word/review.xml", data: xml }],
+        }),
+      ),
+    );
+  const body = para(run("Before ") + start + run("the crossing") + end + ref + run(" after"));
+
+  it("F-650: numbers comments by their real anchors and keeps the original paragraph boundaries", async () => {
+    const doc = await readDocx(annotatedDocx());
+    expect(doc.comments).toBe(2);
+    expect(doc.left).toEqual([]);
+    const all = inlinesOf(doc.blocks);
+    expect(all.filter((each) => each.kind === "comment").map((each) => each.comment)).toEqual([
+      {
+        number: 1,
+        author: "Site lead",
+        text: "Keep the detour on the map until both inspections are complete.\nCheck the west bridge first.",
+      },
+      { number: 2, author: "Trail crew", text: "Add the elevation gain to the route card." },
+    ]);
+    expect(
+      all.flatMap((each) => (each.kind === "text" && each.marks.highlight ? [each.text] : [])),
+    ).toEqual([
+      "Both footbridges are closed for repairs.",
+      "Allow an extra 20 minutes for the climb.",
+    ]);
+  });
+
+  it("F-650: a point comment has a marker alone and an explicit highlight keeps its exact text", async () => {
+    const doc = await read(
+      para(run("A") + run("B", ['highlight w:val="yellow"']) + run("C") + ref),
+      part(entry("One")),
+    );
+    expect(inlinesOf(doc.blocks)).toEqual([
+      { kind: "text", text: "A", marks: {} },
+      { kind: "text", text: "B", marks: { highlight: true } },
+      { kind: "text", text: "C", marks: {} },
+      { kind: "comment", comment: { number: 1, author: "Reviewer", text: "One" } },
+    ]);
+  });
+
+  it("F-650: missing, duplicate, oversized or external notes never hide or mark the body", async () => {
+    const one = part(entry("Note"));
+    for (const doc of [
+      await read(body, "<!DOCTYPE note>"),
+      await read(body, part("")),
+      await read(body, part(entry("First") + entry("Second"))),
+      await read(body, part(entry("x".repeat(MAX_DOCX_CHARS)))),
+      await read(body, one, true),
+      await read(body.replace(end, ""), one),
+      await read(body.replace(ref, ref + ref), one),
+    ]) {
+      expect(doc.left).toContain("comments");
+      expect(doc.comments).toBeUndefined();
+      expect(doc.cut).toBe(false);
+      expect(textOf(doc.blocks)).toContain("Before the crossing after");
+      expect(
+        inlinesOf(doc.blocks).some((each) => each.kind === "text" && each.marks.highlight),
+      ).toBe(false);
+    }
+  });
+
+  it("F-650: comment words remain plain text and a partial set is called out", async () => {
+    const text = "<img src='https://example.com/never-loaded'>";
+    const doc = await read(
+      body + para('<w:r><w:commentReference w:id="3"/></w:r>'),
+      part(entry(text)),
+    );
+    expect(doc.left).toEqual(["some-comments"]);
+    expect(doc.comments).toBe(1);
+    expect(inlinesOf(doc.blocks).find((each) => each.kind === "comment")?.comment?.text).toBe(text);
   });
 });

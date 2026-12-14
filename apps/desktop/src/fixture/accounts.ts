@@ -81,9 +81,6 @@
 //                             host's reply to it was lost with the link
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
-//   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
-//                             kept, unread, moved (the order is Home's alone), unsent, or hold
-//                             (sending until releaseClear(), then cleared)
 
 import { isUpdateRunScene, type UpdateRunScene } from "./openclaw-update.ts";
 import { GATEWAY_ID } from "./bridge-fixture.ts";
@@ -193,11 +190,12 @@ export type AccountParams = {
   picturesave:
     "hold" | "refused" | "unconfirmed" | "release" | "changed" | "nobot" | "config" | null;
   /**
-   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, refused
-   * by the gateway, or changed elsewhere first (the bot is then called "Juniper Two", or labelled
-   * "Writing").
+   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, when
+   * the page answers it (`heldSaves.get(text)(refused)`, so held saves land in the order a test
+   * chooses), refused by the gateway, or changed elsewhere first (the bot is then called "Juniper
+   * Two", or labelled "Writing").
    */
-  botedit: "hold" | "refused" | "elsewhere" | null;
+  botedit: "hold" | "release" | "refused" | "elsewhere" | null;
   /**
    * A bot's instructions (F-040): how a save is answered (refused as changed elsewhere, its answer
    * lost, refused by the gateway, never), or AGENTS.md too long to edit. `unknownlanded`: the
@@ -223,8 +221,6 @@ export type AccountParams = {
   openclawRun: UpdateRunScene | null;
   /** The OpenClaw version the gateway runs, when the address names one. */
   version: string | null;
-  /** How Unlock or Clear order ends, when the address names it. */
-  clear: string | null;
   /** Settings › Models' last change, when the address names one: held or since. */
   models: "held" | "since" | "refused" | "long" | "cut" | "indirect" | "indirectlong" | null;
   /** A Models save is never answered. */
@@ -291,11 +287,9 @@ export function accountParams(params: URLSearchParams): AccountParams {
         (each) => each === params.get("instructions"),
       ) ?? null,
     botedit:
-      params.get("botedit") === "hold" ||
-      params.get("botedit") === "refused" ||
-      params.get("botedit") === "elsewhere"
-        ? (params.get("botedit") as "hold" | "refused" | "elsewhere")
-        : null,
+      (["hold", "release", "refused", "elsewhere"] as const).find(
+        (each) => params.get("botedit") === each,
+      ) ?? null,
     finish:
       params.get("finish") === "release" || params.get("finish") === "release-failed"
         ? (params.get("finish") as "release" | "release-failed")
@@ -327,7 +321,6 @@ export function accountParams(params: URLSearchParams): AccountParams {
     version: /^\d{4}\.\d{1,2}\.\d{1,3}$/.test(params.get("version") ?? "")
       ? params.get("version")
       : null,
-    clear: params.get("clear"),
     models: ["held", "since", "refused", "long", "cut", "indirect", "indirectlong"].includes(
       params.get("models") ?? "",
     )
@@ -413,7 +406,6 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   allowlist: false,
   openclawRun: null,
   version: null,
-  clear: null,
   models: null,
   modelsHold: false,
   modelsFail: false,
@@ -421,15 +413,6 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   claudeCode: null,
   modellist: null,
   undo: null,
-};
-
-/** The fixture's endings of an Unlock or Clear that keep the order, with the words each carries. */
-const CLEAR_WORDS: Partial<Record<NonNullable<AccountsState["clear"]>["status"], string | null>> = {
-  refused: "auth profile order is temporarily unavailable",
-  unanswered: "gateway request timeout for models.authOrderSet",
-  kept: null,
-  unread: null,
-  unsent: "The gateway says its account status is unavailable.",
 };
 
 const MINUTE = 60_000;
@@ -2502,12 +2485,20 @@ export function accountCommand(
       const state = get();
       const bot = state.bots.find((each) => each.id === command.botId);
       if (!bot) return Promise.reject(new Error("This bot is no longer on the gateway."));
-      if (params.botedit === "refused")
-        return Promise.reject(
-          new Error(
-            `${command.type === "renameBot" ? "agents.update" : "config.patch"}: INVALID_REQUEST (a gateway's own words)`,
-          ),
-        );
+      const refusal = `${command.type === "renameBot" ? "agents.update" : "config.patch"}: INVALID_REQUEST (a gateway's own words)`;
+      if (params.botedit === "refused") return Promise.reject(new Error(refusal));
+      // `release`: held until the page answers it, saved or refused, by the text sent.
+      const answer = <T>(text: string, save: () => T) =>
+        params.botedit === "release"
+          ? new Promise<T>((resolve, reject) => {
+              const page = globalThis as unknown as {
+                heldSaves?: Map<string, (refused: boolean) => void>;
+              };
+              (page.heldSaves ??= new Map()).set(text, (refused) =>
+                refused ? reject(new Error(refusal)) : resolve(save()),
+              );
+            })
+          : Promise.resolve(save());
       if (command.type === "renameBot") {
         const name = command.name.replace(/\s+/g, " ").trim();
         if (params.botedit === "elsewhere" && command.seen !== "Juniper Two") {
@@ -2519,47 +2510,50 @@ export function accountCommand(
           });
           return Promise.reject(new Error(renamedElsewhere(command.seen, "Juniper Two")));
         }
-        const run = runTag(`fixture\n${bot.id}\n${name}`);
-        const at = Date.now();
-        set({
-          ...state,
-          bots: state.bots.map((each) => (each.id === bot.id ? { ...each, name } : each)),
-          botNames: [
-            ...(state.botNames ?? []).filter((each) => each.botId !== bot.id),
-            {
-              botId: bot.id,
-              from: bot.name,
-              to: name,
-              stamp: command.stamp,
-              run,
-              whose: "person",
-              source: null,
-              status: "renamed",
-              reason: null,
-              after: null,
-              error: null,
-            },
-          ],
-          botNameRecord: {
-            stamp: command.stamp,
-            changes: [
-              ...(state.botNameRecord?.changes ?? []),
+        return answer(name, () => {
+          const now = get();
+          const from = now.bots.find((each) => each.id === bot.id)?.name ?? bot.name;
+          const run = runTag(`fixture\n${bot.id}\n${name}`);
+          const at = Date.now();
+          set({
+            ...now,
+            bots: now.bots.map((each) => (each.id === bot.id ? { ...each, name } : each)),
+            botNames: [
+              ...(now.botNames ?? []).filter((each) => each.botId !== bot.id),
               {
-                bot: bot.id,
-                field: "name",
-                from: bot.name,
+                botId: bot.id,
+                from,
                 to: name,
-                at,
+                stamp: command.stamp,
                 run,
                 whose: "person",
                 source: null,
-                file: runTag(bot.name),
-                done: at,
+                status: "renamed",
+                reason: null,
+                after: null,
+                error: null,
               },
             ],
-          },
+            botNameRecord: {
+              stamp: command.stamp,
+              changes: [
+                ...(now.botNameRecord?.changes ?? []),
+                {
+                  bot: bot.id,
+                  field: "name",
+                  from,
+                  to: name,
+                  at,
+                  run,
+                  whose: "person",
+                  source: null,
+                  file: runTag(from),
+                  done: at,
+                },
+              ],
+            },
+          });
         });
-        return Promise.resolve();
       }
       const label = command.label.replace(/\s+/g, " ").trim() || null;
       if (params.botedit === "elsewhere" && command.seen !== "Writing") {
@@ -2571,86 +2565,14 @@ export function accountCommand(
         });
         return Promise.reject(new Error(labelChangedElsewhere("Writing")));
       }
-      set({
-        ...state,
-        bots: state.bots.map((each) => (each.id === bot.id ? { ...each, theme: label } : each)),
-      });
-      return Promise.resolve({ label, confirmed: true });
-    }
-    case "clearBotOrder": {
-      // As the engine ends a press (`clearOrder`): the state from the read after it.
-      // As the host does (`requireSameGateway`): a press confirmed for another gateway sends nothing.
-      if (!sameStamp(command.stamp, gatewayStamp(get().connection)))
-        return Promise.reject(
-          new Error("This change was made for another gateway, so nothing was sent."),
-        );
-      const end = params.clear ?? "cleared";
-      // The gateway it was pressed for: a held press released on another writes nothing.
-      const asked = get().connection.gatewayId;
-      const outcome = (status: NonNullable<AccountsState["clear"]>["status"]) => {
-        const now = Date.now();
-        put((a) => ({
-          ...a,
-          clear: {
-            id: command.press,
-            gatewayId: asked,
-            botId: command.botId,
-            provider: command.provider,
-            kind: command.kind,
-            account: command.account,
-            status,
-            error: CLEAR_WORDS[status] ?? null,
-            at: now,
-            sentSeq: status === "sending" ? null : 1,
-            checkedSeq: status === "cleared" ? 2 : null,
-            checkedAt: status === "cleared" ? now : null,
-          },
-        }));
-      };
-      const order = (ids: string[] | null) =>
-        put((a) => ({
-          ...a,
-          bindings: a.bindings.map((b) =>
-            b.botId === command.botId
-              ? {
-                  ...b,
-                  order: ids ? { ids, stored: true, configured: null } : null,
-                  evidence: {
-                    ...b.evidence,
-                    status: ids ? "other" : "none",
-                    checkedAt: Date.now(),
-                    lostAt: null,
-                    // The press's own read, as the engine numbers it (`clearShown`).
-                    readSeq: 2,
-                    attemptSeq: 2,
-                    startedSeq: 2,
-                    readGateway: asked,
-                    providerRead: true,
-                  },
-                }
-              : b,
-          ),
-        }));
-      outcome("sending");
-      if (end === "hold")
-        return new Promise<void>((resolve) => {
-          (globalThis as unknown as { releaseClear: () => void }).releaseClear = () => {
-            if (get().connection.gatewayId === asked) {
-              order(null);
-              outcome("cleared");
-            }
-            resolve();
-          };
+      return answer(label ?? "", () => {
+        const now = get();
+        set({
+          ...now,
+          bots: now.bots.map((each) => (each.id === bot.id ? { ...each, theme: label } : each)),
         });
-      if (end === "moved") {
-        order(["openai:home"]);
-        outcome("moved");
-      } else if (end in CLEAR_WORDS) outcome(end as keyof typeof CLEAR_WORDS);
-      else {
-        order(null);
-        outcome("cleared");
-      }
-      return Promise.resolve();
+        return { label, confirmed: true };
+      });
     }
     case "setModelDefaults": {
       // As the host does when another gateway is here (`requireSameGateway`): nothing is sent.

@@ -5,17 +5,18 @@ import {
   memoryItems,
   memoryItemSource,
   ROOT_MEMORY,
+  type ConnectionState,
   type GatewayStamp,
+  type HostInfo,
   type MemoryDocument,
   type MemoryItem,
   type MemoryList,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
-import type { AdminBar } from "../bots/parts.tsx";
-import { engineMachine, fullDate } from "../format.ts";
+import { fullDate, machineName } from "../format.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
@@ -132,8 +133,8 @@ export function MemoryView({
   on,
 }: {
   name: string;
-  /** On the engine, the machine the bot lives on. */
-  where?: string | undefined;
+  /** The machine the bot lives on. */
+  where: string;
   online: boolean;
   canEdit: boolean;
   busy: boolean;
@@ -313,7 +314,7 @@ export function MemoryView({
         <InfoTip id="memory-info" about={`${name}'s memory`} />
       </div>
       <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
-      {!online && <p className="b-hint">Connect to {where ?? "the gateway"} to read memory.</p>}
+      {!online && <p className="b-hint">Connect to {where} to read memory.</p>}
       {online && !data && <p role="status">Loading memory…</p>}
       {data && (
         <>
@@ -361,7 +362,9 @@ export function BotMemory({
   announce,
   onBack,
   visible,
-}: Pick<ComponentProps<typeof AdminBar>, "connection" | "info"> & {
+}: {
+  connection: ConnectionState;
+  info: HostInfo;
   botId: string;
   visible: boolean;
   name: string;
@@ -466,7 +469,7 @@ export function BotMemory({
   return (
     <MemoryView
       name={name}
-      where={engineMachine(connection)}
+      where={machineName(connection)}
       online={online}
       canEdit={canEdit}
       busy={busy}

@@ -119,8 +119,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
       await sheet.getByRole("button", { name: "Connect" }).click();
       await expect(sheet).toHaveCount(0);
-      await page.getByTestId("add-machine").getByRole("button", { name: "Close" }).click();
+      // Add a machine closes with it, as a finished setup over SSH does (#2627), and the keyboard
+      // goes back to Add a machine, where it came from.
+      await expect(page.getByTestId("add-machine")).toHaveCount(0);
       await expect(settings.locator('[data-machine="code"]')).toContainText("studioYour bots");
+      await expect(settings.getByRole("button", { name: /^Add a machine/ })).toBeFocused();
     });
 
     test("4: its page, connected, with a phone's code there", async ({ page }) => {
@@ -193,6 +196,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(screen.getByRole("button")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "studio" })).toContainText("Reconnecting…");
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
+    });
+
+    test("F-150: when Try now cannot start a fresh connection, it says to remove and add it again", async ({
+      page,
+    }) => {
+      await open(
+        page,
+        {
+          status: "error",
+          error: { code: "MALFORMED", message: "", hint: null },
+          retryAt: null,
+          wait: { ...wait(0, 0), stopped: true },
+        },
+        false,
+      );
+      const screen = await loading(
+        page,
+        "Couldn't connect to studio.",
+        "Remove it and add it again with a new setup code.",
+        "Not connected",
+      );
+      await expect(screen.getByRole("button")).toHaveText(["Open machine settings"]);
+      await picture(page, `other-computer-stopped-dark-${size.name}.png`);
+      await screen.getByRole("button", { name: "Open machine settings" }).click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByTestId("machine-page")).toBeVisible();
+      await expect(
+        settings.getByRole("button", { name: "Remove studio from this Mac…" }),
+      ).toBeVisible();
     });
 
     test("F-150: an open chat stays through a later reconnect: no cover over it", async ({

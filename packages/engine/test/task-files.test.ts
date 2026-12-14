@@ -561,6 +561,22 @@ describe("a task's files", () => {
       ["x1", "failed", "a.md, notes.md"],
     ]);
     expect(items[0]?.detail).toBe("File has not been read yet: draft.md");
+    // Each item keeps the changes its last event carried, named as the list names them.
+    expect(items.map((item) => item.changes)).toEqual([
+      [{ path: "draft.md", kind: "changed", applied: false }],
+      [{ path: "held.md", kind: "changed", applied: false }],
+      [{ path: "notes.md", kind: "changed", outside: true }],
+      [
+        { path: "bell\u0007.md", kind: "made" },
+        { path: "a\u200bb\ufeff\u2060\u00ad\u{e0041}.md", kind: "made" },
+      ],
+      [],
+      undefined,
+      [
+        { path: "a.md", kind: "made", applied: false },
+        { path: "notes.md", kind: "changed", outside: true, applied: false },
+      ],
+    ]);
     for (const item of items)
       expect(`${item.title}${item.detail ?? ""}`).not.toMatch(/[\p{Cc}\p{Cf}]/u);
     // Only what happened is listed; each with its exact path, and a name to show.
@@ -576,7 +592,9 @@ describe("a task's files", () => {
     const rows = [
       ...db.prepare("SELECT payload_json AS text FROM events").all(),
       ...db.prepare("SELECT COALESCE(error, '') || made_json AS text FROM receipts").all(),
-      ...db.prepare("SELECT title || detail_json AS text FROM items").all(),
+      ...db
+        .prepare("SELECT title || detail_json || COALESCE(changes_json, '') AS text FROM items")
+        .all(),
     ].map((row) => String(row.text));
     db.close();
     for (const text of [...rows, ...logged]) {

@@ -4,7 +4,8 @@
 // with it; any other refusal is the message's own, as before.
 import { describe, expect, it } from "vitest";
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
-import { mapSessionRow, plainPreview } from "../src/mapping.ts";
+import { mapSessionRow } from "../src/mapping.ts";
+import { plainPreview } from "../src/plain-preview.ts";
 import { readMessageSearch } from "../src/search.ts";
 import { isActive, runningRunId } from "../src/runs.ts";
 import {

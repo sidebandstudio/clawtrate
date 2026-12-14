@@ -5,13 +5,17 @@
 // nothing of the network and evaluates nothing, and its pieces are drawn as React elements, never
 // as HTML.
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { CopyIcon, ChevronIcon } from "../icons.tsx";
+import { CopyIcon, ChevronIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
 import type { Line } from "./highlight.ts";
+import { useBridgeIfAny } from "../bridge.tsx";
+import type { ReplyPage } from "../reply-markup.ts";
+import { ReplyPageView } from "./ReplyPage.tsx";
+import { downloadBytes } from "./download.ts";
 
 /** Lines shown before "Show all N lines". */
 export const CODE_CUT_LINES = 15;
@@ -170,6 +174,8 @@ const NAMES: Record<string, string> = {
   tsx: "TSX",
   jsx: "JSX",
   html: "HTML",
+  htm: "HTML",
+  svg: "SVG",
   css: "CSS",
   yaml: "YAML",
   yml: "YAML",
@@ -206,7 +212,8 @@ export function replyBlockOf(language: string | null): {
 } {
   const tag = language?.trim().toLowerCase() ?? "";
   if (!tag || PLAIN.has(tag)) return { name: null, markdown: false };
-  return { name: NAMES[tag] ?? language!.trim(), markdown: NAMES[tag] === "Markdown" };
+  const known = Object.hasOwn(NAMES, tag) ? NAMES[tag] : undefined;
+  return { name: known ?? language!.trim(), markdown: known === "Markdown" };
 }
 
 /**
@@ -220,20 +227,32 @@ export function ReplyCodeBlock({
   text,
   language,
   preview,
+  page,
 }: {
   text: string;
   language: string | null;
+  page?: ReplyPage | undefined;
   /** Markdown's Preview, drawn from the source; without it a Markdown block has no Preview. */
   preview?: (source: string) => React.ReactNode;
 }) {
   const block = replyBlockOf(language);
-  const lines = useLines(text, block.name === null ? null : language);
+  const id = useId();
+  const bridge = useBridgeIfAny();
   const [all, setAll] = useState(false);
-  const [view, setView] = useState<"source" | "preview">("source");
+  const [expanded, setExpanded] = useState(false);
+  // A streamed fence can still be open on its first render. Follow its requested view
+  // once complete, unless the person has already chosen a tab.
+  const [chosen, setView] = useState<"source" | "preview" | null>(null);
+  const view = chosen ?? (page?.first ? "preview" : "source");
+  const canPreview = page ? !page.refusal : block.markdown && preview !== undefined;
+  const previewed = canPreview && view === "preview";
+
+  const lines = useLines(previewed ? "" : text, previewed || block.name === null ? null : language);
+  const source = text.endsWith("\n") ? text.slice(0, -1) : text;
   const [say, said] = useSay();
   const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
-  const previewed = block.markdown && preview !== undefined && view === "preview";
+
   // Words wrap; code keeps each line whole and scrolls sideways, by touch, trackpad or keys.
   const wraps = block.name === null || block.markdown;
   const cut = !all && lines.length > CODE_CUT_LINES;
@@ -241,7 +260,7 @@ export function ReplyCodeBlock({
   const copy = async () => {
     // The block's own text, without the line end the fence adds: a command pasted into a terminal
     // waits for Return.
-    if ((await copyNow(text.endsWith("\n") ? text.slice(0, -1) : text)) === "copied") say("Copied");
+    if ((await copyNow(source)) === "copied") say("Copied");
     else {
       // The source, drawn whole first, so the selection holds all of it.
       flushSync(() => {
@@ -271,6 +290,7 @@ export function ReplyCodeBlock({
     <div
       className="reply-code"
       data-testid="reply-code"
+      data-page={page?.kind}
       data-plain={block.name === null || undefined}
       data-wraps={wraps || undefined}
       {...(block.name === null ? {} : { role: "group", "aria-label": block.name })}
@@ -280,15 +300,74 @@ export function ReplyCodeBlock({
           <span className="reply-code-name" aria-hidden="true">
             {block.name}
           </span>
-          {block.markdown && preview !== undefined && <ViewSwitch view={view} onView={setView} />}
+          {canPreview && <ViewSwitch view={view} onView={setView} panelId={id} />}
           {copyButton}
+          {page && bridge && (
+            <button
+              type="button"
+              className="icon-button reply-code-copy"
+              data-variant="quiet"
+              aria-label="Save source"
+              title="Save source"
+              onClick={() =>
+                void downloadBytes(bridge, "visual." + page.kind, new TextEncoder().encode(source))
+                  .then((outcome) => {
+                    if (outcome) say(outcome.announcement);
+                  })
+                  .catch(() => say("Couldn’t save the source."))
+              }
+            >
+              <DownloadIcon aria-hidden="true" />
+            </button>
+          )}
+          {page && previewed && (
+            <button
+              type="button"
+              className="icon-button reply-code-copy"
+              data-variant="quiet"
+              title="Expand preview"
+              aria-label="Expand preview"
+              aria-haspopup="dialog"
+              onClick={() => setExpanded(true)}
+            >
+              <ExpandIcon aria-hidden="true" />
+            </button>
+          )}
         </div>
       )}
-      {previewed ? (
-        <div className="reply-code-preview">{preview(text)}</div>
+      {page?.refusal && <p className="reply-code-note">{page.refusal} Showing source.</p>}
+      {previewed && page ? (
+        <>
+          <ReplyPageView
+            id={id}
+            page={page}
+            text={source}
+            expanded={expanded}
+            onClose={() => setExpanded(false)}
+          />
+          {/<script\b|\son[a-z]+\s*=/i.test(source) && (
+            <p className="reply-code-note">
+              Scripts are off in this preview. The source still includes them.
+            </p>
+          )}
+        </>
+      ) : previewed && preview ? (
+        <div
+          className="reply-code-preview"
+          id={id}
+          role="tabpanel"
+          aria-labelledby={id + "-preview"}
+          tabIndex={0}
+        >
+          {preview(text)}
+        </div>
       ) : (
         <>
-          <pre ref={pre} tabIndex={wraps ? -1 : 0}>
+          <pre
+            ref={pre}
+            tabIndex={wraps && !canPreview ? -1 : 0}
+            {...(canPreview && { id, role: "tabpanel", "aria-labelledby": id + "-source" })}
+          >
             <code>
               {shown.map((tokens, index) => (
                 <Fragment key={index}>
@@ -326,11 +405,13 @@ export function ReplyCodeBlock({
 
 const VIEWS = ["source", "preview"] as const;
 
-/** Markdown's Source | Preview: what the block shows, never what Copy copies. */
+/** Switch the view without changing what Copy gives. */
 function ViewSwitch({
   view,
   onView,
+  panelId,
 }: {
+  panelId: string;
   view: "source" | "preview";
   onView: (view: "source" | "preview") => void;
 }) {
@@ -341,14 +422,25 @@ function ViewSwitch({
           key={each}
           type="button"
           role="tab"
+          id={panelId + "-" + each}
+          aria-controls={panelId}
           aria-selected={view === each}
           tabIndex={view === each ? 0 : -1}
           data-view={each}
           onClick={() => onView(each)}
           onKeyDown={(event) => {
-            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            const next =
+              event.key === "Home"
+                ? "source"
+                : event.key === "End"
+                  ? "preview"
+                  : event.key === "ArrowRight" || event.key === "ArrowLeft"
+                    ? each === "source"
+                      ? "preview"
+                      : "source"
+                    : null;
+            if (!next) return;
             event.preventDefault();
-            const next = each === "source" ? "preview" : "source";
             onView(next);
             event.currentTarget.parentElement
               ?.querySelector<HTMLElement>(`[data-view="${next}"]`)

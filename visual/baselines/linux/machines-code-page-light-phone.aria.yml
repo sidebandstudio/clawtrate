@@ -10,6 +10,11 @@
     - text: Connect a phone Makes a setup code for studio.
     - button "Make a code"
     - paragraph: Turning sharing off is done on studio itself.
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
     - button "Remove studio from this Mac…"
   - status

@@ -86,7 +86,7 @@ function importedByChecks(): Set<string> {
  * started by path (the development gateway and the scripts it starts).
  */
 function reachedByChecks(): Set<string> {
-  let entries = [...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)];
+  let entries = [...new Set([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)])];
   for (;;) {
     const files = reached(entries);
     const more = [...files].filter((file) => /\.m?ts$/.test(file)).flatMap(startedBy);

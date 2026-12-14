@@ -24,6 +24,7 @@ import type * as ReactModule from "react";
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DETAIL_SHOWN_CHARS } from "../../../packages/ui/src/strip-detail.ts";
+import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { homeModel } from "../src/lists.ts";
 import { panesFor, statusPane } from "../src/navigation.ts";
@@ -48,6 +49,7 @@ import {
 } from "../src/presentation/strip.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
 import { SIZE_TOKENS } from "../src/theme/tokens.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 // Every state and ref a component asks for, kept by the order it asks in, so a later draw shows
 // what a press or a layout set. `phase` is the strip's phase as the chat reads it. A layout effect
@@ -150,13 +152,17 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<object>()),
   StatusStrip: "StatusStrip",
 }));
-// Its reads on the gateway are checked in access.test.ts.
+// Its reads of a task are checked in engine-task-read.test.ts.
 vi.mock("../src/gateway-read.ts", async () => ({
   useGatewayRead: () => {},
   useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
 }));
+const drafts = createDrafts(memoryStorage());
+const attached = { subscribe: () => () => {}, get: () => [] };
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({
+    drafts,
+    attached,
     send,
     redact,
     readOn: () => null,
@@ -1093,15 +1099,14 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
         .filter(isValidElement<Props>)
         .filter((row) => row.props.testID !== "refresh-note");
       expect(rows).toHaveLength(12);
-      const top = note ? NOTE + 4 : 0;
-      height = BODY_TOP + top + rows.length * ROW + 24;
+      const top = BODY_TOP + (note ? NOTE + 4 : 0);
+      height = top + rows.length * ROW + 24;
       if (first) {
         (view.props.onLayout as Handler<Layout>)(layout(0, VIEW));
         (line!.props.onLayout as Handler<Layout>)(layout(98, 24));
         first = false;
       }
       before?.();
-      (body!.props.onLayout as Handler<Layout>)(layout(BODY_TOP, height - BODY_TOP - 24));
       rows.forEach((row, i) =>
         (row.props.onLayout as Handler<Layout>)(layout(top + i * ROW, ROW - 8)),
       );

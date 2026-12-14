@@ -14,9 +14,16 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
 import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
-import { joinedWith, ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
+import { useMachineChange } from "../machine-change.ts";
+import {
+  phoneRowKey,
+  phoneSheetKey,
+  ThisMacPhoneCards,
+  ThisMacSharing,
+  useJoinedPhone,
+  wifiOffered,
+} from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringBotsOver.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -32,6 +39,7 @@ import {
   WaitCard,
 } from "../OtherComputer.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
+import { PairedDevices } from "./PairedDevices.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
@@ -135,7 +143,12 @@ function State({ tone, children }: { tone?: "ok" | "danger"; children: ReactNode
  */
 function listState(machine: Machine, waiting: string | null) {
   if (machine.state === "connected") return <State tone="ok">{W.connectedWord}</State>;
-  if (machine.state === "trying") return <State>{waiting ?? OTHER_WORDS.trying}</State>;
+  if (machine.state === "trying")
+    return waiting === W.notConnected ? (
+      <State tone="danger">{W.notConnected}</State>
+    ) : (
+      <State>{waiting ?? OTHER_WORDS.trying}</State>
+    );
   if (machine.state === "ended") return <State tone="danger">{W.notConnected}</State>;
   return null;
 }
@@ -368,7 +381,7 @@ export function MachinePhoneRow({
  * code sheet, with the phone that joined with it as that engine says it; what stopped it in the
  * row's grey line with its one button. The code is kept only in the sheet.
  */
-function MachinePhone({ name }: { name: string }) {
+function MachinePhone({ name, owner }: { name: string; owner: string }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
   const [code, setCode] = useState<MadeCode | null>(null);
@@ -376,15 +389,22 @@ function MachinePhone({ name }: { name: string }) {
   const [refused, setRefused] = useState<Refused | "failed" | null>(null);
   // Only the newest ask's answer is taken; a closed sheet takes none.
   const asked = useRef(0);
+  // Another owner (`phoneSheetKey`) closes the sheet, and nothing asked before it is taken after.
+  const stillOwned = useMachineChange(owner, () => {
+    setCode(null);
+    setAsking(false);
+    setRefused(null);
+  });
   const run = connection.machine?.run;
   // Install again is a setup run: the row waits on it.
   const busy = asking || (run?.name === name && run.status === "running");
   const stop = refused === null ? null : refusalOf(refused, name);
   const make = (retry: boolean) => {
     const mine = ++asked.current;
+    const still = stillOwned;
     setAsking(true);
     const answered = (answer: OtherComputerPhoneCode) => {
-      if (mine !== asked.current) return;
+      if (mine !== asked.current || !still()) return;
       setAsking(false);
       // A code opens the sheet; what stopped it closes the sheet and says so on the row.
       setCode(answer.kind === "made" ? answer : null);
@@ -407,6 +427,7 @@ function MachinePhone({ name }: { name: string }) {
     setAsking(false);
     setCode(null);
   };
+  const joined = useJoinedPhone(connection.joined, code?.codeId);
   return (
     <MachinePhoneRow name={name} stop={stop} asking={asking} busy={busy} onPress={press}>
       {code && (
@@ -419,19 +440,22 @@ function MachinePhone({ name }: { name: string }) {
           <PhoneCodeSheet
             code={machineCode(code, name)}
             machine={name}
-            joined={joinedWith(connection.joined, code.codeId)}
+            joined={joined}
             making={asking}
             // The code stays on screen while the new one is made.
             onNewCode={() => make(false)}
-            onRemove={(phone) =>
-              bridge.invoke({ type: "machinePhoneRemove", deviceId: phone.deviceId }).then(
+            onRemove={(phone) => {
+              // Its answer closes only the sheet it was pressed on: not one opened since.
+              const sheet = asked.current;
+              const still = stillOwned;
+              return bridge.invoke({ type: "machinePhoneRemove", deviceId: phone.deviceId }).then(
                 (answer) => {
-                  if (answer.kind === "removed") close();
+                  if (answer.kind === "removed" && sheet === asked.current && still()) close();
                   return answer.kind;
                 },
                 () => "failed" as const,
-              )
-            }
+              );
+            }}
             onClose={close}
           />
         </Dialog>
@@ -450,6 +474,7 @@ export function MachinePage({
   onDetails,
   onRemove,
   onClose,
+  announce = null,
 }: {
   machine: Machine;
   connection: ConnectionState;
@@ -461,6 +486,8 @@ export function MachinePage({
   onRemove: () => void;
   /** Closes Settings, for the agents page. */
   onClose: () => void;
+  /** Settings' announcer, for Paired devices. */
+  announce?: ((text: string) => void) | null;
 }) {
   const bridge = useBridge();
   const { engineAgents } = useClawtrateState();
@@ -511,20 +538,30 @@ export function MachinePage({
           ) : machine.kind === "here" && wifiOffered(bridge.info, connection) ? (
             // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
             <>
-              <ThisMacPhoneCards connection={connection} />
+              <ThisMacPhoneCards
+                key={phoneRowKey(connection, machine.name)}
+                connection={connection}
+                owner={phoneSheetKey(connection, machine.name)}
+              />
               <ThisMacSharing connection={connection} />
             </>
           ) : machine.kind === "ssh" ? (
-            <MachinePhone name={machine.name} />
+            <MachinePhone
+              key={phoneRowKey(connection, machine.name)}
+              name={machine.name}
+              owner={phoneSheetKey(connection, machine.name)}
+            />
           ) : (
             <div className="facts settings-card">
-              {machine.kind === "here" && phoneOffered(bridge.info ?? {}, connection) ? (
-                <ConnectPhoneButton />
-              ) : (
-                <NotYetRow />
-              )}
+              <NotYetRow />
             </div>
           )}
+          <PairedDevices
+            machine={machine.kind === "here" ? here : machine.name}
+            canManage={connection.canAdmin}
+            connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
+            announce={announce}
+          />
         </>
       )}
       {onDetails && (
@@ -729,15 +766,23 @@ export function useEngineMachines({
   hereState,
   toNav,
   onClose,
+  announce = null,
+  initialMachine = null,
 }: {
   active: boolean;
   connection: ConnectionState;
   hereState: ReactNode;
   toNav: ReactNode;
   onClose: () => void;
+  /** Settings' announcer: what a press on a machine's page did, said once it is known. */
+  announce?: ((text: string) => void) | null;
+  /** Open directly on this machine's page when present in the list. */
+  initialMachine?: Machine["kind"] | null;
 }): SectionView {
   const bridge = useBridge();
-  const [at, setAt] = useState<At>({ page: "list" });
+  const [at, setAt] = useState<At>(() =>
+    initialMachine ? { page: "machine", kind: initialMachine } : { page: "list" },
+  );
   const [removed, setRemoved] = useState<Removed | null>(null);
   // Said once: gone when Machines is left, so it isn't there when Machines is opened again.
   const [wasActive, setWasActive] = useState(active);
@@ -875,6 +920,7 @@ export function useEngineMachines({
           onDetails={version ? () => setAt({ page: "details", kind: shown.kind }) : null}
           onRemove={() => setRemoving(true)}
           onClose={onClose}
+          announce={announce}
         />
         {sheets}
       </>

@@ -121,12 +121,6 @@ export const ScreenIcon = (props: IconProps) => (
   </Icon>
 );
 
-export const PauseIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6 4v8M10 4v8" />
-  </Icon>
-);
-
 /** A setting's explanation, behind it (InfoTip.tsx). */
 export const InfoIcon = (props: IconProps) => (
   <Icon {...props}>
