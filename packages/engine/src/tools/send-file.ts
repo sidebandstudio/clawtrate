@@ -55,7 +55,7 @@ export const sendFile = defineTool({
     `message with the file, which the person can open or save. At most ${MAX_SENT_FILE_BYTES / MB} ` +
     `MB a file and ${MAX_TASK_FILE_BYTES / MB} MB in one task. Returns the file's name, type and ` +
     `size once it is in the task, or why it was refused. For documents, use only the returned ` +
-    "link if you need to refer to the file again. A path in a reply cannot deliver a file.",
+    "link if you need to refer to the file again. Never write a file's path in a reply.",
   input: {
     path: z
       .string()
