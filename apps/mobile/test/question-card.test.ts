@@ -957,6 +957,7 @@ describe("the keyboard and the chat's line while an engine's question is open (F
   it("a message sent while the question is open is held, shows as held, and runs once it is answered", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
+    await act(async () => one(drawn, "composer-field").props.onFocus());
     await press(one(drawn, "answer-clear"));
     expect(one(drawn, "composer-field").props.placeholder).toBe("Ask Otto");
     await act(async () => one(drawn, "composer-field").props.onChangeText("Pick the shortest"));
