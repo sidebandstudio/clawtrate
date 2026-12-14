@@ -9,10 +9,32 @@
 // Both fail when something is already there. Node has no calls relative to an open folder, so the
 // bot's agent can swap a folder on the way for a link between a check and the call; then the worst
 // either can do is leave, in some other folder, an empty folder or a link to `../../skills/<name>`
-// or `../../<place>/<name>` from there. It cannot delete, move or change anything that exists. A
-// test reads this file for any other call.
-import { mkdirSync, opendirSync, readlinkSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+// or `../../<place>/<name>` from there. It cannot delete, move or change anything that exists,
+// but for what Windows allows below. A test reads this file for any other call.
+//
+// Windows. A link there needs Developer Mode or an administrator, so the link made is a junction,
+// which any account may make. A junction holds the whole path its target resolves to. libuv makes
+// one in three steps, each by path: a new folder, the junction set on that folder, and the folder
+// removed when setting it fails. So while a place's links are made, each folder of the place below
+// the bot's own is held open sharing nothing, checked to be the folder `walk` saw. None of them,
+// and no folder above them, can then be renamed or removed, so every step lands in the place and
+// no junction is left elsewhere. The agent can still remove the new folder between two steps and
+// put an entry of its own at that name. If that entry is an empty folder or a junction, it becomes
+// the engine's junction; a link to a folder is removed, not what it points at; anything else stays.
+// While a place is held, no other program can list or rename it or a folder above it. A place that
+// another program has open gets no links that time and is said as a `place`.
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  opendirSync,
+  openSync,
+  readlinkSync,
+  symlinkSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
 import {
   BotError,
   codeOf,
@@ -78,7 +100,10 @@ function listUpTo(path: string, max: number): string[] {
 }
 
 const SYSTEM_CALLS: SkillCalls = {
-  link: (target, path) => symlinkSync(target, path),
+  link: (target, path) =>
+    process.platform === "win32"
+      ? symlinkSync(target, path, "junction")
+      : symlinkSync(target, path),
   list: listUpTo,
 };
 
@@ -97,6 +122,13 @@ const targetOf = (name: string, from: readonly string[] | "bot"): string =>
   from === "bot" ? `../../skills/${name}` : `../../${from.join("/")}/${name}`;
 
 /**
+ * What reading the link to `target` that the engine makes in the place at `at` gives: the target
+ * as written, or on Windows, where it is a junction, the whole path the target resolves to.
+ */
+const asRead = (at: string, target: string): string =>
+  process.platform === "win32" ? resolve(at, target) : target;
+
+/**
  * Whether the entry `name` of a place (`place`, its parts in the bot's folder, at the path `at`) is
  * a link the engine makes there: to the bot's skill of that name, or to the other place's.
  */
@@ -105,7 +137,10 @@ export function isEngineSkillEntry(at: string, place: readonly string[], name: s
   try {
     if (entryAt(path)?.isSymbolicLink() !== true) return false;
     const target = readlinkSync(path);
-    return target === targetOf(name, "bot") || target === targetOf(name, otherPlace(place));
+    return (
+      target === asRead(at, targetOf(name, "bot")) ||
+      target === asRead(at, targetOf(name, otherPlace(place)))
+    );
   } catch {
     return false; // Gone since it was seen.
   }
@@ -204,6 +239,36 @@ function makePlace(folder: string, place: readonly string[]): Folder[] {
   return walk(folder, place, false) as Folder[];
 }
 
+/**
+ * On Windows, holds each folder of a place below the bot's own open, sharing nothing, until the
+ * answer is called (see the top of this file). Each must be the very folder `walk` saw: the open
+ * folder's id and the id of the folder at its path compared whole, then each path checked against
+ * the walk. Elsewhere it holds nothing.
+ */
+function holdPlace(folders: readonly Folder[]): () => void {
+  const held: number[] = [];
+  const release = () => {
+    for (const fd of held.splice(0).reverse()) closeSync(fd);
+  };
+  if (process.platform !== "win32") return release;
+  try {
+    for (const { path } of folders.slice(1)) {
+      // 0x10000000 is libuv's UV_FS_O_EXLOCK, an open that shares nothing; Node does not name it.
+      held.push(openSync(path, constants.O_RDONLY | 0x10000000));
+      const opened = fstatSync(held.at(-1) as number, { bigint: true });
+      const there = lstatSync(path, { bigint: true });
+      if (!there.isDirectory() || there.dev !== opened.dev || there.ino !== opened.ino) {
+        throw new BotError("invalid", "a folder changed while it was in use");
+      }
+    }
+    confirmFolders(folders);
+  } catch (error) {
+    release();
+    throw error;
+  }
+  return release;
+}
+
 /** An entry looked at without following it, or undefined when it cannot be. */
 function seen(path: string): ReturnType<typeof entryAt> {
   try {
@@ -264,24 +329,30 @@ function linkPlace(
       continue; // Any other name is the agent's own.
     }
     if (entry === undefined) continue; // Gone since it was listed.
-    const linked = entry.isSymbolicLink() && readlinkSync(join(at, name)) === target;
+    const linked = entry.isSymbolicLink() && readlinkSync(join(at, name)) === asRead(at, target);
     if (!linked) inTheWay(name, entry);
   }
-  for (const [name, target] of wanted) {
-    // On a system that ignores case, another case of the name is the same entry: left to its owner.
-    if (taken.has(folded(name))) continue;
-    const path = join(at, name);
-    try {
-      confirmFolders(folders);
-      calls.link(target, path);
-      confirmFolders(folders);
-    } catch (error) {
-      // Anything else (a refused link, a place that changed) stops the place.
-      if (codeOf(error) !== "EEXIST") throw error;
-      // A name the file system takes as another one there (`claß` and `class`, say).
-      const entry = entryAt(path);
-      if (entry !== undefined) inTheWay(name, entry);
+  // On a system that ignores case, another case of the name is the same entry: left to its owner.
+  const missing = [...wanted].filter(([name]) => !taken.has(folded(name)));
+  if (missing.length === 0) return;
+  const release = holdPlace(folders);
+  try {
+    for (const [name, target] of missing) {
+      const path = join(at, name);
+      try {
+        confirmFolders(folders);
+        calls.link(target, path);
+        confirmFolders(folders);
+      } catch (error) {
+        // Anything else (a refused link, a place that changed) stops the place.
+        if (codeOf(error) !== "EEXIST") throw error;
+        // A name the file system takes as another one there (`claß` and `class`, say).
+        const entry = entryAt(path);
+        if (entry !== undefined) inTheWay(name, entry);
+      }
     }
+  } finally {
+    release();
   }
 }
 
@@ -289,9 +360,10 @@ function linkPlace(
  * Makes, in each place on its own, the links the bot's skills need: each skill of `skills/`, and
  * each skill the agent wrote as a folder of its own in the other place. Answers what it left as it
  * was; a place that cannot be made, listed or written (where the system makes no links, too) is
- * answered whole.
+ * answered whole. `given` stands in for some of the system's calls.
  */
-export function linkSkills(folder: string, calls: SkillCalls = SYSTEM_CALLS): LeftSkill[] {
+export function linkSkills(folder: string, given: Partial<SkillCalls> = {}): LeftSkill[] {
+  const calls: SkillCalls = { ...SYSTEM_CALLS, ...given };
   const own = skillsIn(folder, ["skills"], calls).skills;
   const ownFolded = new Set(own.map(folded));
   const left: LeftSkill[] = [];

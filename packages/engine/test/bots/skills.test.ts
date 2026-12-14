@@ -12,7 +12,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -33,13 +33,16 @@ import {
   writeBotFile,
   type SkillCalls,
 } from "../../src/index.ts";
+import { linkSkills } from "../../src/bots/skills.ts";
 import { SKILL_LINES_A_TURN } from "../../src/wire/frames.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
 import { manualClock } from "../socket.ts";
 
 const PLACES = [".claude/skills", ".agents/skills"];
 const SYSTEM: SkillCalls = {
-  link: (target, path) => symlinkSync(target, path),
+  // As the engine links: a junction on Windows.
+  link: (target, path) =>
+    symlinkSync(target, path, process.platform === "win32" ? "junction" : undefined),
   list: (path) => readdirSync(path),
 };
 
@@ -47,8 +50,18 @@ const SOURCE = readFileSync(new URL("../../src/bots/skills.ts", import.meta.url)
 
 /** What each module may give the skills code: the names it uses today, none renamed. */
 const ALLOWED_IMPORTS: Record<string, string[]> = {
-  "node:fs": ["mkdirSync", "opendirSync", "readlinkSync", "symlinkSync"],
-  "node:path": ["join"],
+  "node:fs": [
+    "closeSync",
+    "constants",
+    "fstatSync",
+    "lstatSync",
+    "mkdirSync",
+    "opendirSync",
+    "openSync",
+    "readlinkSync",
+    "symlinkSync",
+  ],
+  "node:path": ["join", "resolve"],
   "./files.ts": [
     "BotError",
     "codeOf",
@@ -80,7 +93,7 @@ function callsOf(code: string, name: string): string[] {
 /**
  * What in the skills code's source is not on the list: an import from another module, of another
  * name, renamed or whole; a `require` or a dynamic import; a call of `walk` whose last argument is
- * not the literal `false`.
+ * not the literal `false`; an open that is not for reading only, sharing nothing.
  */
 function scanSkillsSource(source: string): string[] {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
@@ -102,6 +115,9 @@ function scanSkillsSource(source: string): string[] {
   if (/\brequire\s*\(|\bimport\s*\(|process\.binding/.test(code)) problems.push("a loaded module");
   for (const args of callsOf(code, "walk")) {
     if (!/,\s*false\s*$/.test(args)) problems.push(`walk(${args})`);
+  }
+  for (const args of callsOf(code, "openSync")) {
+    if (!/,\s*constants\.O_RDONLY \| 0x10000000\s*$/.test(args)) problems.push(`openSync(${args})`);
   }
   return problems;
 }
@@ -174,11 +190,18 @@ function agentSkill(at: string, text = "the agent's\n"): void {
   writeFileSync(join(at, "SKILL.md"), text);
 }
 
+/**
+ * The target of the link at `path`. On Windows the engine's link is a junction, which holds the
+ * whole path it points at: one inside the bot's folder is given from the link's own folder, with
+ * `/`, as the engine writes the target elsewhere.
+ */
 const linkAt = (folder: string, path: string): string | undefined => {
   try {
-    return lstatSync(join(folder, path)).isSymbolicLink()
-      ? readlinkSync(join(folder, path))
-      : undefined;
+    const at = join(folder, path);
+    if (!lstatSync(at).isSymbolicLink()) return undefined;
+    const target = readlinkSync(at);
+    if (process.platform !== "win32" || !target.startsWith(`${folder}\\`)) return target;
+    return relative(dirname(at), target).replaceAll("\\", "/");
   } catch {
     return undefined;
   }
@@ -209,6 +232,8 @@ describe("the module that links a bot's skills", () => {
       'import { writeFile as put } from "./files.ts";',
       "walk(folder, parts, make);",
       'import { renameSync as move } from "node:fs";',
+      'openSync(path, "w");',
+      "openSync(path, constants.O_RDONLY | 0x10000000 | constants.O_CREAT);",
     ];
     for (const spelling of spellings) {
       expect(scanSkillsSource(`${SOURCE}\n${spelling}\n`), spelling).not.toEqual([]);
@@ -247,6 +272,24 @@ describe("a bot's skills where its agent finds them", () => {
     // The skill back under that name: the link is right again.
     addSkill(root, id, "beta");
     expect(readFileSync(join(folder, ".agents/skills/beta/SKILL.md"), "utf8")).toBe("# beta\n");
+  });
+
+  it("makes a folder's link while its skill is gone for a moment, which opens once it is back", () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    // The skill goes after `skills/` was read, as the place is listed before its links are made.
+    const away: Partial<SkillCalls> = {
+      list: (path, max) => {
+        if (path === join(folder, ".claude", "skills")) {
+          rmSync(join(folder, "skills", "alpha"), { recursive: true });
+        }
+        return readdirSync(path).slice(0, max);
+      },
+    };
+    expect(linkSkills(folder, away)).toEqual([]);
+    addSkill(root, id, "alpha");
+    for (const place of PLACES) {
+      expect(readdirSync(join(folder, place, "alpha")), place).toEqual(["SKILL.md"]);
+    }
   });
 
   it("leaves a link to elsewhere at a skill's name, says so, and leaves one at another name alone", () => {
@@ -298,16 +341,22 @@ describe("a bot's skills where its agent finds them", () => {
     expect(linkBotSkills(root, id)[0]).toMatchObject({ reason: "place", path: ".claude/skills" });
   });
 
-  it("fills one place when the other cannot be made, and says which", () => {
-    const { root, id, folder } = setUp();
-    mkdirSync(join(folder, ".claude"));
-    chmodSync(join(folder, ".claude"), 0o555);
-    onTestFinished(() => chmodSync(join(folder, ".claude"), 0o755));
-    expect(shape(linkBotSkills(root, id))).toEqual([["place", null, ".claude/skills"]]);
-    expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
-  });
+  // The tests below that `chmod` rest on mode bits, which Windows does not have: there `chmod` sets
+  // only the read-only flag, and a folder with it can still be listed and have folders made in it.
+  // windows-skills.test.ts keeps a place from being made or listed by Windows' own means.
+  it.skipIf(process.platform === "win32")(
+    "fills one place when the other cannot be made, and says which",
+    () => {
+      const { root, id, folder } = setUp();
+      mkdirSync(join(folder, ".claude"));
+      chmodSync(join(folder, ".claude"), 0o555);
+      onTestFinished(() => chmodSync(join(folder, ".claude"), 0o755));
+      expect(shape(linkBotSkills(root, id))).toEqual([["place", null, ".claude/skills"]]);
+      expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
+    },
+  );
 
-  it.skipIf(process.getuid?.() === 0)(
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
     "skips a skill folder it cannot read in a place, says so, and still lists the rest",
     () => {
       const { root, id, folder } = setUp(["alpha"]);
@@ -328,7 +377,7 @@ describe("a bot's skills where its agent finds them", () => {
   );
 
   for (const mode of [0o000, 0o300]) {
-    it.skipIf(process.getuid?.() === 0)(
+    it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
       `reports a place of mode ${mode.toString(8).padStart(3, "0")} and fills the other`,
       () => {
         const { root, id, folder } = setUp(["alpha"]);
@@ -388,7 +437,7 @@ describe("a bot's skills where its agent finds them", () => {
       ...SYSTEM,
       list: (path) =>
         readdirSync(path).map((name) =>
-          name === "class" && path.endsWith(".claude/skills") ? "claß" : name,
+          name === "class" && path === join(folder, ".claude", "skills") ? "claß" : name,
         ),
     };
     expect(shape(linkBotSkills(root, id, folds))).toEqual([
@@ -490,7 +539,9 @@ describe("a skill the agent wrote where its program looks", () => {
 /**
  * Starts a process that swaps `a` and `b` (a folder and a link beside it) over and over, each swap
  * one atomic call: `renamex_np` with its swap flag on macOS, `renameat2` with its exchange flag on
- * Linux. Elsewhere, or with no Python, it renames twice in a tight loop. Stopped by its handle.
+ * Linux. On Windows, which has no such call, or with no Python, each swap is three renames in a
+ * tight loop, and `a` back where a swap stopped half way. Either swaps back after an odd count.
+ * Stopped by its handle.
  */
 function startSwapper(a: string, b: string): { stop: () => Promise<number>; atomic: boolean } {
   const script = `
@@ -512,13 +563,18 @@ if n % 2 == 1:
 print(n)
 `;
   const stopFile = `${a}.stop-swapper`;
-  const python = spawnSync("python3", ["-c", "import ctypes"], { stdio: "ignore" }).status === 0;
+  const python =
+    process.platform !== "win32" &&
+    spawnSync("python3", ["-c", "import ctypes"], { stdio: "ignore" }).status === 0;
   const child = python
     ? spawn("python3", ["-c", script, a, b, stopFile])
     : spawn(process.execPath, [
         "-e",
         `const fs = require("node:fs"); const [a, b, stop] = process.argv.slice(1); let n = 0;
-         while (!fs.existsSync(stop)) { try { fs.renameSync(a, a + ".x"); fs.renameSync(b, a); fs.renameSync(a + ".x", b); n += 1; } catch {} }
+         const again = (from, to) => { for (let tries = 1; ; tries++) { try { return fs.renameSync(from, to); } catch (error) { if (tries === 1000) throw error; } } };
+         const swap = () => { fs.renameSync(a, a + ".x"); try { fs.renameSync(b, a); } catch (error) { again(a + ".x", a); throw error; } again(a + ".x", b); };
+         while (!fs.existsSync(stop)) { try { swap(); n += 1; } catch {} }
+         if (n % 2 === 1) { try { swap(); } catch {} }
          console.log(n);`,
         a,
         b,
@@ -581,10 +637,12 @@ describe("a folder on the way swapped for a link while the engine makes links", 
         const swaps = await swapper.stop();
         const added = onlyLeftovers(before, outside);
         console.log(
-          `${swapped}: 300 rounds, ${swaps} ${swapper.atomic ? "atomic swaps" : "two-rename swaps"}, ` +
+          `${swapped}: 300 rounds, ${swaps} ${swapper.atomic ? "atomic swaps" : "three-rename swaps"}, ` +
             `${places} places refused, leftovers outside: ${added.length}`,
         );
-        rmSync(beside, { force: true });
+        // The link, or the folder where a swap by renames could not be undone; a link is removed,
+        // never followed.
+        rmSync(beside, { recursive: true, force: true });
       }
       // Only what a race may leave was added outside; the check at the test's end allows none.
       // Each leftover is removed once: one inside another leftover goes with it.
@@ -679,7 +737,9 @@ describe("the turn runner and a bot's skills", () => {
 
   it("says at most five things a turn, cleaned, then how many more, and names those later", async () => {
     const { folder, turn, lines, clock } = runnerWith([]);
-    const names = ["odd‮name\nwith break", ...Array.from({ length: 7 }, (_, n) => `s-${n}`)];
+    // Windows takes no line break in a name.
+    const odd = process.platform === "win32" ? "odd‮name" : "odd‮name\nwith break";
+    const names = [odd, ...Array.from({ length: 7 }, (_, n) => `s-${n}`)];
     const own = join(folder, "skills");
     mkdirSync(own);
     const place = join(folder, ".claude", "skills");
