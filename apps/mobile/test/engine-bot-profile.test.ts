@@ -21,6 +21,7 @@ import { createProfileReader } from "../src/profile-read.ts";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
+vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",

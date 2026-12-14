@@ -78,6 +78,23 @@ const work = (
 /** The script a turn plays, by a phrase in its message; undefined for the web host's own. */
 function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
   const { text } = turn;
+  if (text === "Show the trail report")
+    return [
+      {
+        type: "say",
+        pieces: [
+          "Both bridges are closed.\n\n~~~html preview\n<h1>Take the ridge</h1>\n",
+          "~~~\n\n[Open the Word draft](sandbox:/out/report.docx)",
+        ],
+      },
+    ];
+  if (text === "Please attach the original file “report.docx” here, including its comments.")
+    return scriptFor("Please hand over out/report.docx");
+  // Refer back to an exact file the test has just read from this engine's record.
+  if (text.startsWith("Show the report again: ")) {
+    const url = text.slice("Show the report again: ".length);
+    return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
+  }
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;
@@ -206,7 +223,7 @@ export type ScriptEngine = {
   /** Ends every pause a turn waits in now. */
   release(): void;
   /** Writes files into the bot's own folder, as its agent writes them. */
-  write(botId: string, files: Record<string, string>): void;
+  write(botId: string, files: Record<string, string | Uint8Array>): void;
   /** Closes the engine under the host, as an engine's process goes down. */
   drop(): Promise<void>;
   /** Starts the engine again in its home, and the host's client goes back to it. */
