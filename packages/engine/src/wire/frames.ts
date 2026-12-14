@@ -692,6 +692,10 @@ export type BotFailure = BotErrorCode | "missing" | "interrupted";
 
 /** The line under a bot's name is at most this many characters, as a person sees them. */
 export const BOT_LABEL_MAX_CHARS = 40;
+/** Why `bot.rename` with `was` is refused: the bot's name is no longer the one the field opened on. */
+export const BOT_NAME_CHANGED = "That bot was renamed since its name was read.";
+/** Why `bot.update` with `labelWas` is refused: the label is no longer the one the field opened on. */
+export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
 
 /** The largest of the bot's own files that is read or written. */
 export const BOT_FILE_MAX_BYTES = 1024 * 1024;

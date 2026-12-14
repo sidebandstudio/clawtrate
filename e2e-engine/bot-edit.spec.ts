@@ -1,11 +1,13 @@
 // A bot's name and label edited where they are shown, on the engine (bots.md section 25): a rename
 // by double-click in the sidebar and one in the Work pane, where Escape sends nothing; a label
-// added and taken away in place. Each is read back from the bot's own `bot.json`, where the engine
+// added and taken away in place. A name or label changed in another window while the field is open
+// is said, and only a second Enter replaces it. Each is read back from the bot's own `bot.json`, where the engine
 // keeps its settings. The page is the engine's owner, so the fields are offered at once.
 
 import { expect, test, type Page } from "@playwright/test";
 import { keptBot } from "./bot-folder.ts";
-import { seedBot } from "./seed.ts";
+import { labelChangedElsewhere, renamedElsewhere } from "../packages/core/src/index.ts";
+import { seedBot, seedCommand } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -89,4 +91,72 @@ test("F-039: a label is added and taken away in place, read back from the engine
   await expect.poll(() => keptBot(botId) && "label" in keptBot(botId)!).toBe(false);
   await page.reload();
   await expect(botRow(page, "Cedar")).not.toContainText("Research help");
+});
+
+/** Another window's edit of the bot, sent while this page's field is open. */
+const elsewhere = (command: Record<string, unknown>) =>
+  seedCommand(URL, (stamp) => ({ ...command, stamp }));
+
+test("F-026: a rename typed over a name changed elsewhere is held until a second Enter", async ({
+  page,
+}) => {
+  const botId = await openBot(page, "Dogwood");
+  await botRow(page, "Dogwood").locator(".bot-name").dblclick();
+  const field = page.getByRole("textbox", { name: /^Rename Dogwood/ });
+  await expect(field).toBeFocused();
+  await elsewhere({ type: "renameBot", botId, name: "Dogwood Two", seen: "Dogwood" });
+  // The page has the other window's name before the person presses Enter.
+  await expect(page.getByRole("textbox", { name: "Rename Dogwood Two" })).toBeFocused();
+  await field.fill("Mine");
+  await field.press("Enter");
+  await expect(page.getByTestId("bot-rename").getByRole("alert")).toHaveText(
+    renamedElsewhere("Dogwood", "Dogwood Two"),
+  );
+  await expect(field).toHaveValue("Mine");
+  expect(keptBot(botId)?.name).toBe("Dogwood Two");
+  // The second Enter replaces the name just shown.
+  await field.press("Enter");
+  await expect.poll(() => keptBot(botId)?.name).toBe("Mine");
+  await expect(botRow(page, "Mine")).toHaveCount(1);
+});
+
+test("F-038: a rename in the Work pane over a name changed elsewhere is said, and Escape keeps it", async ({
+  page,
+}) => {
+  const botId = await openBot(page, "Elm");
+  await hero(page).getByRole("button", { name: "Elm. Rename" }).click();
+  const field = page.getByRole("textbox", { name: /^Rename Elm/ });
+  await elsewhere({ type: "renameBot", botId, name: "Elm Two", seen: "Elm" });
+  await expect(page.getByRole("textbox", { name: "Rename Elm Two" })).toBeFocused();
+  await field.fill("Mine");
+  await field.press("Enter");
+  await expect(hero(page).getByRole("alert")).toHaveText(renamedElsewhere("Elm", "Elm Two"));
+  await expect(field).toHaveValue("Mine");
+  await field.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(hero(page).getByRole("button", { name: "Elm Two. Rename" })).toBeVisible();
+  expect(keptBot(botId)?.name).toBe("Elm Two");
+});
+
+test("F-039: a label typed over one taken away elsewhere is held until a second Enter", async ({
+  page,
+}) => {
+  const botId = await openBot(page, "Fir");
+  await elsewhere({ type: "setBotLabel", botId, label: "Weekly", seen: null });
+  const labelled = hero(page).getByRole("button", { name: "Change Fir's label, Weekly" });
+  await labelled.click();
+  // A rename elsewhere is another field's: it doesn't stop this one.
+  await elsewhere({ type: "renameBot", botId, name: "Fir Two", seen: "Fir" });
+  await elsewhere({ type: "setBotLabel", botId, label: "", seen: "Weekly" });
+  const label = page.getByRole("textbox", { name: "Fir Two's label" });
+  await expect(label).toBeFocused();
+  await expect(botRow(page, "Fir Two")).not.toContainText("Weekly");
+  await label.fill("Daily");
+  await label.press("Enter");
+  await expect(hero(page).getByRole("alert")).toHaveText(labelChangedElsewhere(null));
+  await expect(label).toHaveValue("Daily");
+  expect(keptBot(botId) && "label" in keptBot(botId)!).toBe(false);
+  await label.press("Enter");
+  await expect.poll(() => keptBot(botId)?.label).toBe("Daily");
+  expect(keptBot(botId)?.name).toBe("Fir Two");
 });
