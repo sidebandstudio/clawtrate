@@ -5,10 +5,19 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /**
- * Takes the folder a task's saved conversation was made in back out, for a test that stands in for
- * a record from before it. The newest link: each earlier one builds on it.
+/**
+ * Takes the machines bots work on back out, for a test that stands in for a record from before
+ * them. The check-in tables keep the run statuses they allow: nothing before wrote the new one.
+ * The newest link: each earlier one builds on it.
  */
-export const BEFORE_AGENT_HOME = "ALTER TABLE tasks DROP COLUMN agent_home;";
+export const BEFORE_MACHINES =
+  "DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
+
+/**
+ * Takes the folder a task's saved conversation was made in back out, for a test that stands in for
+ * a record from before it.
+ */
+export const BEFORE_AGENT_HOME = `${BEFORE_MACHINES} ALTER TABLE tasks DROP COLUMN agent_home;`;
 
 /** Takes the work items' changes back out, for a test that stands in for a record from before them. */
 export const BEFORE_ITEM_CHANGES = `${BEFORE_AGENT_HOME} ALTER TABLE items DROP COLUMN changes_json;`;

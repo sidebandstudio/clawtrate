@@ -181,6 +181,14 @@ export class EngineRecord {
     return deviceRows(this.#db);
   }
 
+  /** The machines bots work on that some bot works on, by their sessions' ids. */
+  machinesWorkedOn(): string[] {
+    return this.#db
+      .prepare("SELECT DISTINCT works_on FROM bots WHERE works_on IS NOT NULL")
+      .all()
+      .map((row) => String(row.works_on));
+  }
+
   /** The port the engine keeps between starts, once a device or a tunnel points at it. */
   rememberedPort(): number | undefined {
     const port = Number(readMeta(this.#db, PORT));

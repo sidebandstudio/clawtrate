@@ -60,6 +60,13 @@ const STEPS: { step: string; uses: string[] }[] = [
     step: "vitest run ./apps/desktop/test/update/windows-download-acl.test.ts",
     uses: ["vitest.config.ts"],
   },
+  {
+    step: "vitest run ./packages/engine/test/windows-attachments.test.ts",
+    // The walk stops at packages/, where the engine's and agents' suites are, so the files they
+    // import from test/ are named here, with the run's global setup. The engine and agents they run
+    // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {
     step: "vitest run apps/desktop/test/windows-secure-storage.test.ts",

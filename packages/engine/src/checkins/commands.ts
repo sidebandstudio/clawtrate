@@ -1,6 +1,6 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
-import { sendToTask, whyNotRunnable } from "../turns/commands.ts";
+import { needsSubscription, sendToTask, whyNotRunnable } from "../turns/commands.ts";
 import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type {
@@ -162,6 +162,10 @@ function run(
   } else if (tooSoon) {
     status = "skipped-too-soon";
     reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
+  } else if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
+    // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
+    status = "skipped-no-subscription";
+    reason = unrunnable;
   } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
     status = "skipped-busy";
     reason = "Its last run has not finished.";

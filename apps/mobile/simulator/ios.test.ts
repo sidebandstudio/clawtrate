@@ -6107,6 +6107,43 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: F-017 plain: on iPhone, Recent shows a reply with Markdown as plain text",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
+      const errands = await engineTask(
+        url,
+        credential,
+        ada!,
+        "- **Groceries:** $412, paid with `card 2`",
+        "Errands",
+      );
+      if (await shoot()) {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        onTestFinished(() => {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        });
+      }
+      launch({ fresh: true, engine: true });
+      await steps("engine-home-plain", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `recent-preview-${errands}`, text: lit("Noted:") + ".*" }, 120_000),
+      ]);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      await shoot(`engine-home-plain-${form}`, "dark");
+      await steps("engine-home-plain-text", [
+        see({
+          id: `recent-preview-${errands}`,
+          text: lit("Noted: Groceries: $412, paid with card 2"),
+        }),
+      ]);
+    },
+  );
+
   /** Otto with two tasks and Pip with one, made on the engine, each task answered once. */
   const engineGarden = async () => {
     const engine = env.engine;
@@ -8626,6 +8663,8 @@ describe("the iOS app", () => {
       // The joined phone has the engine's full access: there is no access to ask for, and no
       // gateway to choose an account.
       await steps("engine-new-bot-look", [
+        scrollTo({ id: "new-bot-picture" }, "UP"),
+        tap({ id: "new-bot-picture" }),
         scrollTo({ id: "creature-shellfolk" }, "DOWN"),
         tap({ id: "creature-shellfolk" }),
         scrollTo({ id: "creature-black" }, "DOWN"),

@@ -147,10 +147,15 @@ export function createNamer(options: NamerOptions): Namer {
       if (bot === "stopped") return NOT_SAVED;
       // Never a bot the record has on an agent this engine doesn't offer, whatever adapter there is.
       // Nor one that needs a chosen model and has none: no model is picked for it in its place.
+      // Nor from a task with a message sent for another machine: this engine's agent never reads
+      // what was meant for that machine.
       const offered = record.view(
         (state) =>
           isOffered(state.bot(found.task.botId)?.agent) &&
-          whyNotRunnable(state, found.task) === undefined,
+          whyNotRunnable(state, found.task) === undefined &&
+          state
+            .messages(taskId)
+            .every((message) => state.turnOfMessage(message.id)?.worksOn === undefined),
       );
       const adapter = bot === undefined || !offered ? undefined : agents.get(bot.agent);
       if (bot === undefined || adapter?.nameTask === undefined) {
