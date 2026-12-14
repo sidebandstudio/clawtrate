@@ -94,6 +94,7 @@ async function capture(
       "--host-resolver-rules=MAP * ~NOTFOUND",
       "--remote-debugging-pipe",
       "--user-data-dir=" + folder,
+      ...(process.env.PREVIEW_EXTRA ? process.env.PREVIEW_EXTRA.split(" ") : []),
       "about:blank",
     ],
     {
@@ -233,7 +234,11 @@ async function capture(
   } catch (error) {
     mark(`threw ${String(error)} ran=${ran} late=${late}`);
     process.stderr.write(
-      `[preview-debug] FAILED ${input.offset}\n${marks.join("\n")}\n[chrome stderr]\n${err.slice(-8000)}\n[end]\n`,
+      `[preview-debug] FAILED ${input.offset}\n${marks.join("\n")}\n[chrome stderr]\n${err
+        .split("\n")
+        .filter((l) => !l.includes("dbus/"))
+        .slice(-60)
+        .join("\n")}\n[end]\n`,
     );
     // Nothing of the page ran: the browser failed as it started, and a fresh one may not.
     throw ran || late || signal.aborted ? error : failedToStart;

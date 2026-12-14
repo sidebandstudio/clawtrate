@@ -214,7 +214,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        extra: ["", "--disable-gpu"]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -224,7 +225,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: bash .github/scripts/install-browser.sh
+      - run: grep -m1 "model name" /proc/cpuinfo; google-chrome --version
       - run: pnpm exec playwright test -c playwright.engine.config.ts e2e-engine/page-runtime.spec.ts
+        env:
+          PREVIEW_EXTRA: ${{ matrix.extra }}
 
   # What needs a Mac: the native helpers' tests, local connect's proof, the desktop update tests,
   # Mac packaging and, except on a pull request, the macOS screenshot set. On a pull request it
