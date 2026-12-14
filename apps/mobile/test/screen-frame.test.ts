@@ -55,6 +55,8 @@ it.each(["left", "right"] as const)(
             ScreenContent,
             { testID: "body" },
             createElement(ClockRow, { testID: "heading" }),
+            createElement(ClockRow, { testID: "centred", centred: true }),
+            createElement(ClockRow, { testID: "unclear", clear: false }),
           ),
         ),
       );
@@ -67,17 +69,24 @@ it.each(["left", "right"] as const)(
       edges: ["top", "bottom"],
       style: [{ flex: 1 }, { paddingHorizontal: 8 }],
     });
-    expect(native("View", "heading").props.style).toContainEqual({
+    expect(native("View", "heading").props.style).toContainEqual(
+      edge === "left"
+        ? { alignSelf: "stretch", marginLeft: 76 }
+        : { alignSelf: "stretch", marginRight: 76 },
+    );
+    expect(native("View", "centred").props.style).toContainEqual({
       width: "100%",
       maxWidth: 298,
       alignSelf: "center",
     });
+    expect(native("View", "unclear").props.style).toBeUndefined();
     await act(async () => screen.update(frame(false, true)));
     expect(native("SafeAreaView").props.style).toEqual({ flex: 1 });
     expect(native("View", "body").props.style).toContainEqual({ marginHorizontal: 8 });
     await act(async () => screen.update(frame(true)));
     expect(native("SafeAreaView").props.edges).toEqual(["top", "bottom", "left", "right"]);
     expect(native("View", "heading").props.style).toBeUndefined();
+    expect(native("View", "centred").props.style).toBeUndefined();
     await act(async () => screen.unmount());
   },
 );
@@ -94,7 +103,12 @@ it("F-678: a native sheet uses the rail insets reported inside its own window", 
       createElement(
         VerticalBarHost.Provider,
         { value: { shape, BarView: () => null } },
-        createElement(ScreenFrame, null, createElement(ClockRow, { testID: "heading" })),
+        createElement(
+          ScreenFrame,
+          null,
+          createElement(ClockRow, { testID: "heading" }),
+          createElement(ClockRow, { testID: "centred", centred: true }),
+        ),
       ),
     );
   });
@@ -106,8 +120,88 @@ it("F-678: a native sheet uses the rail insets reported inside its own window", 
   const heading = screen.root.find(
     (node) => String(node.type) === "View" && node.props.testID === "heading",
   );
+  const centred = screen.root.find(
+    (node) => String(node.type) === "View" && node.props.testID === "centred",
+  );
   expect(frame.props.edges).toEqual(["top", "bottom"]);
   expect(frame.props.style).toContainEqual({ paddingHorizontal: 4 });
-  expect(heading.props.style).toContainEqual({ width: "100%", maxWidth: 290, alignSelf: "center" });
+  expect(heading.props.style).toContainEqual({ alignSelf: "stretch", marginRight: 76 });
+  expect(centred.props.style).toContainEqual({ width: "100%", maxWidth: 290, alignSelf: "center" });
+  await act(async () => screen.unmount());
+});
+
+it.each([
+  [
+    "regular iPhone portrait",
+    {
+      width: 393,
+      height: 852,
+      hasHinge: false,
+      sizeClass: "compact" as const,
+      verticalBarEdge: "none" as const,
+      safeArea: { left: 0, right: 0, top: 59, bottom: 34 },
+      regions: [],
+    },
+  ],
+  [
+    "regular iPhone landscape",
+    {
+      width: 852,
+      height: 393,
+      hasHinge: false,
+      sizeClass: "compact" as const,
+      verticalBarEdge: "none" as const,
+      safeArea: { left: 59, right: 59, top: 0, bottom: 21 },
+      regions: [],
+    },
+  ],
+  [
+    "open Duo upright",
+    {
+      width: 669,
+      height: 951,
+      hasHinge: true,
+      sizeClass: "regular" as const,
+      verticalBarEdge: "none" as const,
+      safeArea: { left: 0, right: 0, top: 24, bottom: 20 },
+      regions: [],
+    },
+  ],
+  [
+    "open Duo wide",
+    {
+      width: 951,
+      height: 669,
+      hasHinge: true,
+      sizeClass: "regular" as const,
+      verticalBarEdge: "none" as const,
+      safeArea: { left: 0, right: 0, top: 24, bottom: 20 },
+      regions: [],
+    },
+  ],
+])("F-678: %s leaves both left-aligned and centred clock rows unchanged", async (_name, shape) => {
+  let screen!: ReactTestRenderer;
+  await act(async () => {
+    screen = create(
+      createElement(
+        VerticalBarHost.Provider,
+        { value: { shape, insets: shape.safeArea, BarView: () => null } },
+        createElement(
+          ScreenFrame,
+          null,
+          createElement(ClockRow, { testID: "heading" }),
+          createElement(ClockRow, { testID: "centred", centred: true }),
+        ),
+      ),
+    );
+  });
+  const heading = screen.root.find(
+    (node) => String(node.type) === "View" && node.props.testID === "heading",
+  );
+  const centred = screen.root.find(
+    (node) => String(node.type) === "View" && node.props.testID === "centred",
+  );
+  expect(heading.props.style).toBeUndefined();
+  expect(centred.props.style).toBeUndefined();
   await act(async () => screen.unmount());
 });

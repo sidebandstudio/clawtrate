@@ -85,7 +85,8 @@ test("a real page", async ({ page }) => {
   test.skip(!compare);
   await page.setContent("<p>Saved</p>");
   // The words match; the picture is compared, and its missing PNG fails the test.
-  await expect(page).toHaveScreenshot("real.png");
+  // A missing PNG waits for two matching screenshots first, which can exceed 300 ms.
+  await expect(page).toHaveScreenshot("real.png", { timeout: 10_000 });
 });
 `,
 );

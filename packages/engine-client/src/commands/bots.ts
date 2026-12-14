@@ -178,7 +178,10 @@ export const BOT_COMMANDS = {
       picture: pictureOf(command.avatar),
     });
     const botId = ids[0]!;
-    await made(client, botId);
+    // The reservation survives a failed folder write or a lost connection while waiting for it.
+    await made(client, botId).catch((error: Error) => {
+      throw Object.assign(error, { made: ids });
+    });
     return { botId, missing: [] };
   },
   async renameBot(command, { client }) {

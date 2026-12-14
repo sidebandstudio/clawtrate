@@ -98,7 +98,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import type { SwipeAction } from "./SwipeRow.tsx";
-import { Button, Name, Txt } from "./ui.tsx";
+import { Button, Name, SHEET_TURNS, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -169,6 +169,7 @@ export function useTaskActions({
   now,
   openKey,
   onTaskGone,
+  onOpenBeside,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -176,6 +177,7 @@ export function useTaskActions({
   now: number;
   openKey: string | null;
   onTaskGone: (key: string) => void;
+  onOpenBeside?: ((task: Task) => void) | undefined;
 }) {
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
@@ -186,9 +188,9 @@ export function useTaskActions({
   // The list shown came from that gateway, which is the one named now.
   const here = sendWait(opened, state) === null;
   // The state as it is now, for a choice or an answer that comes later.
-  const latest = useRef({ state, opened, openKey, onTaskGone });
+  const latest = useRef({ state, opened, openKey, onTaskGone, onOpenBeside });
   useEffect(() => {
-    latest.current = { state, opened, openKey, onTaskGone };
+    latest.current = { state, opened, openKey, onTaskGone, onOpenBeside };
   });
   const mounted = useRef(false);
   // The owner of this list's sheets: putting them away never closes the chat's beside it.
@@ -633,6 +635,14 @@ export function useTaskActions({
 
   const choose = (action: HeldTaskAction, held: HeldTask, unread: boolean, at: GatewayStamp) => {
     if (action === "copy") return void copy(held, at);
+    if (action === "beside") {
+      const why = notHere(at, false);
+      const rows = listedNow();
+      if (why || !sameTask(held, rows, null))
+        return tell({ text: why ?? W.taskChanged, tone: "danger" });
+      latest.current.onOpenBeside?.(rows.find((row) => row.key === held.key)!);
+      return;
+    }
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     const task = listedNow().find((each) => each.key === held.key)!;
@@ -653,6 +663,7 @@ export function useTaskActions({
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
     const actions = heldTaskActions(task, writes, liveWrite, tasks);
+    if (onOpenBeside && task.key !== openKey) actions.unshift("beside");
     // Nothing to offer while the list isn't the opened gateway's, or a delete of it is out.
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;
@@ -667,7 +678,7 @@ export function useTaskActions({
       onLongPress: () => {
         // The list moved under the finger: no sheet, and it stays where it went.
         if (heldAt.current !== scrolls.current) return;
-        const why = notHere(at, !actions.includes("copy"));
+        const why = notHere(at, !actions.includes("copy") && !actions.includes("beside"));
         if (why) return tell({ text: why, tone: "danger" });
         showSheet(taskSheet(task, actions, unread, working), (index) => {
           const action = actions[index];
@@ -908,7 +919,13 @@ function RenameSheet({
     } else sent.current = true;
   };
   return (
-    <Modal visible animationType={sheet} presentationStyle="pageSheet" onRequestClose={onCancel}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      animationType={sheet}
+      presentationStyle="pageSheet"
+      onRequestClose={onCancel}
+    >
       <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
         <ClockRow
           testID="rename-header"

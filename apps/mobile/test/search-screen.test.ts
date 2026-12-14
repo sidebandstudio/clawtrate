@@ -682,7 +682,6 @@ describe("the chat a message result opened", () => {
       return up!;
     };
     const row = laidOut(one(renderer, "turn-bot"));
-    const body = laidOut(row);
     scroll.scrollTo.mockClear();
     const layout = (y: number, height: number) => ({
       nativeEvent: { layout: { x: 0, y, width: 390, height } },
@@ -692,8 +691,7 @@ describe("the chat a message result opened", () => {
       one(renderer, "transcript").props.onContentSizeChange(390, 3_000);
     };
     const rows = () => {
-      body.props.onLayout(layout(60, 2_900));
-      row.props.onLayout(layout(1_500, 120));
+      row.props.onLayout(layout(1_560, 120));
     };
     await act(async () => {
       if (order === "view first") {

@@ -24,15 +24,12 @@ import {
   accountLine,
   accountParts,
   defaultRef,
-  engineState,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
   levelWord,
   providerName,
-  sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
@@ -46,10 +43,12 @@ import {
   PICKER_VARIATION,
 } from "../components/CreaturePicker.tsx";
 import { BackIcon, CheckIcon, CloseIcon } from "../components/icons.tsx";
-import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
+  botAccounts,
+  useRefreshAccounts,
   drawBotPicture,
   newBotFoot,
   newBotSetup,
@@ -176,29 +175,13 @@ function NewBot({
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
   const [granted, setGranted] = useState(false);
   const hadAdmin = useRef(connection.canAdmin);
-  const connectedAt = connection.connectedAt;
-  const refreshing = useRef(false);
-  const [readingAccounts, setReadingAccounts] = useState(false);
-  const refresh = () => {
-    if (refreshing.current) return;
-    refreshing.current = true;
-    setReadingAccounts(true);
-    void send({ type: "refreshAccounts" })
-      .catch(() => {})
-      .finally(() => {
-        refreshing.current = false;
-        if (active.current) setReadingAccounts(false);
-      });
-  };
+  const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
     };
   }, []);
-  useEffect(() => {
-    if (connected) void send({ type: "refreshAccounts" }).catch(() => {});
-  }, [connected, connectedAt, send]);
   useEffect(() => {
     const newlyGranted =
       admin &&
@@ -216,14 +199,7 @@ function NewBot({
     const timer = setTimeout(() => setGranted(false), 4000);
     return () => clearTimeout(timer);
   }, [granted]);
-  const currentRead =
-    connected && sameStamp(stamp, accounts.readOn) && accounts.readOn?.connectedAt === connectedAt;
-  const failed = connected && accounts.status === "error";
-  const ready = currentRead && accounts.status === "ready";
-  const shared = ready ? sharedAccounts(accounts) : [];
-  // On the engine, its machine's name; there, one account that can answer is chosen for you.
-  const on = engine ? engineMachine(connection) : undefined;
-  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  const { currentRead, failed, ready, shared, on, answering } = botAccounts(state, stamp);
   const named =
     on === undefined
       ? firstNewBotAccount(accounts, shared)
@@ -402,7 +378,13 @@ function NewBot({
         : foot.note;
   return (
     // Keep the React Native root in the window to receive system appearance changes.
-    <Modal presentationStyle="overFullScreen" visible animationType={sheet} onRequestClose={close}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      presentationStyle="overFullScreen"
+      visible
+      animationType={sheet}
+      onRequestClose={close}
+    >
       <ScreenFrame
         testID="new-bot"
         accessibilityViewIsModal
