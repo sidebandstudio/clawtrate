@@ -515,7 +515,7 @@ button.b-job-text {
   overflow: hidden;
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
-  line-height: 20px;
+  line-height: 1.25rem;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -523,7 +523,7 @@ button.b-job-text {
 /* The note wraps: what a tile takes is read whole. */
 .b-tile-note {
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
   color: var(--text-faint);
 }
 
@@ -651,7 +651,7 @@ button.b-choice:hover {
   overflow: hidden;
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
-  line-height: 20px;
+  line-height: 1.25rem;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -674,7 +674,7 @@ button.b-choice:hover {
 .b-choice-title > .b-choice-id {
   display: block;
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -682,7 +682,7 @@ button.b-choice:hover {
 .b-choice-sub {
   overflow: hidden;
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--text-faint);
@@ -742,7 +742,7 @@ button.b-choice:hover {
 .b-model-plain {
   margin: 0 2px;
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: 1.25rem;
   color: var(--text);
 }
 
@@ -941,7 +941,7 @@ button.b-choice[data-state="unready"]:hover {
 
 .b-code code {
   font-family: var(--font-mono);
-  font-size: 26px;
+  font-size: 1.625rem;
   font-weight: 500;
   line-height: 1.2;
 }
