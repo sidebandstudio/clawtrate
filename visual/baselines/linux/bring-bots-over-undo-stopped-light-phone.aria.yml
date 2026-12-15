@@ -19,9 +19,10 @@
       - paragraph: Pip
       - paragraph: 2 routines, paused · 1 skill
       - button "Open"
+    - listitem:
+      - button "136 things stayed behind"
   - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
   - status: Undo stopped after removing 1 of 4 bots. Press Undo to remove the rest.
-  - button "136 things stayed behind"
   - button "Undo"
   - button "Done"
 - status

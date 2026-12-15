@@ -520,7 +520,51 @@ for (const theme of ["dark", "light"] as const) {
         for (const box of await opened.getByRole("checkbox").all()) await expect(box).toBeChecked();
         await expect(opened.getByTestId("bring-bot").nth(3)).toContainText("2 routines · 1 skill");
         await expect(opened.locator(".bring-word")).toHaveText(Array(4).fill("Claude Code"));
+        // A press anywhere on a bot's row toggles its checkbox; Space on the box still does.
+        const otto = opened.getByTestId("bring-bot").first();
+        const box = otto.getByRole("checkbox", { name: "Otto" });
+        await otto.getByText("112 chats", { exact: false }).click();
+        await expect(box).not.toBeChecked();
+        await otto.locator(".bring-face").click();
+        await expect(box).toBeChecked();
+        await box.focus();
+        await page.keyboard.press("Space");
+        await expect(box).not.toBeChecked();
+        await page.keyboard.press("Space");
+        await expect(box).toBeChecked();
+        await page.mouse.move(0, 0);
         await picture(page, name("choose"));
+      });
+
+      test("3: with two agents signed in, each row picks one, its arrow inside its field", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme);
+        await page.evaluate(
+          (agents) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({ ...state, engineAgents: agents }));
+          },
+          [agent("claude", "ready"), agent("codex", "ready")],
+        );
+        const picks = opened.getByRole("combobox");
+        await expect(picks).toHaveCount(4);
+        // The arrow is drawn inside the field's right padding, clear of its border.
+        for (const pick of await picks.all()) {
+          await expect(pick).toHaveCSS("appearance", "none");
+          await expect(pick).toHaveCSS("padding-right", "36px");
+        }
+        await page.mouse.move(0, 0);
+        await expect(
+          opened.getByRole("button", { name: "About Bring your bots over" }),
+        ).toHaveAttribute("aria-expanded", "false");
+        await picture(page, name("choose-two-agents"));
+        // A press on the select, inside the row's label, opens it and leaves the checkbox as it was.
+        await picks.first().click();
+        await expect(opened.getByRole("checkbox", { name: "Otto" })).toBeChecked();
+        await picks.first().selectOption("codex");
+        await expect(opened.getByRole("checkbox", { name: "Otto" })).toBeChecked();
+        await expect(picks.first()).toHaveValue("codex");
       });
 
       test("9: again later, only what is new", async ({ page }) => {
@@ -560,6 +604,30 @@ for (const theme of ["dark", "light"] as const) {
         ).toBeVisible();
         await expect(opened.getByRole("button", { name: "Undo" })).toBeVisible();
         await picture(page, name("done"));
+      });
+
+      test("5: no bots came over says so, and what to do next", async ({ page }) => {
+        const none: ImportResult = {
+          ...DONE,
+          bots: DONE.bots.map((bot) => ({
+            ...bot,
+            botId: null,
+            came: {},
+            left: { botNotOffered: 1 },
+            paused: 0,
+          })),
+        };
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: none });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "No bots came over" })).toBeVisible();
+        await expect(opened).toContainText(
+          "Open what stayed behind to see why, then bring them over again.",
+        );
+        await expect(opened).not.toContainText("0 bots");
+        await expect(opened.getByRole("button", { name: "4 things stayed behind" })).toBeVisible();
+        await expect(opened.getByRole("button", { name: "Undo" })).toHaveCount(0);
+        await picture(page, name("none-came"));
       });
 
       test("Undo that stopped partway says how many went", async ({ page }) => {
@@ -762,7 +830,11 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByTestId("bring-item")).toHaveCount(17);
         await expect(
           opened.getByTestId("bring-item").filter({ hasText: "Reading list" }),
-        ).toHaveText("Reading list120");
+        ).toHaveText("Reading listJuniper120");
+        // Four bots came over: each item says its bot.
+        await expect(
+          opened.getByTestId("bring-item").filter({ hasText: "/Volumes/Archive/pip-old" }),
+        ).toContainText("Pip");
         await picture(page, name("every-item"));
         await opened.getByRole("button", { name: "Back" }).click();
         await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
