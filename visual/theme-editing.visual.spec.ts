@@ -96,6 +96,8 @@ for (const size of [WIDE, PHONE]) {
         await expect(
           settings.getByRole("status").filter({ hasText: "Saved Harbour" }),
         ).toBeVisible();
+        // The notice leaves after a few seconds; the pictures are taken without it, whatever the pace.
+        await expect(settings.locator(".ap-notice")).toHaveCount(0, { timeout: 10_000 });
         const card = settings.getByRole("listitem").filter({ hasText: "Harbour" });
         await expect(card.getByRole("img", { name: "Saved theme" })).toBeVisible();
         await expect(card.getByRole("button", { name: "Harbour", exact: true })).toHaveAttribute(
