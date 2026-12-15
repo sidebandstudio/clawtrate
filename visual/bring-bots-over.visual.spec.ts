@@ -552,7 +552,7 @@ for (const theme of ["dark", "light"] as const) {
         // The arrow is drawn inside the field's right padding, clear of its border.
         for (const pick of await picks.all()) {
           await expect(pick).toHaveCSS("appearance", "none");
-          await expect(pick).toHaveCSS("padding-right", "36px");
+          await expect(pick).toHaveCSS("padding-right", "26px");
         }
         await page.mouse.move(0, 0);
         await expect(

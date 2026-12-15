@@ -1271,8 +1271,7 @@ button.b-choice[data-state="unready"]:hover {
 }
 
 select.input,
-select.b-select,
-select.bring-pick {
+select.b-select {
   appearance: none;
   padding-right: 36px;
   background-image:

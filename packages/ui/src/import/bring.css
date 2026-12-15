@@ -89,6 +89,13 @@ p.fr-line.bring-folder-note {
   display: block;
 }
 
+/* A name in a span (a label's or a button's) reads as the sheet's names in paragraphs do. */
+.bring-sheet span.fr-name {
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
 .bring-tick {
   flex: none;
   width: 20px;
@@ -131,13 +138,20 @@ p.fr-line.bring-folder-note {
   }
 }
 
+/* The arrow is drawn as the app's other selects draw theirs, inside the field's right padding. */
 .bring-pick {
   flex: none;
-  max-width: 40%;
-  padding: 6px 9px;
+  max-width: 45%;
+  padding: 6px 26px 6px 9px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--bg-inset);
+  appearance: none;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--text-muted) 50%) calc(100% - 15px) 50% / 5px 5px
+      no-repeat,
+    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%) calc(100% - 10px) 50% / 5px 5px
+      no-repeat,
+    var(--bg-inset);
   color: var(--text);
   font: inherit;
   font-size: var(--text-sm);
