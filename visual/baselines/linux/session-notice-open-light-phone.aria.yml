@@ -10,11 +10,11 @@
     - group "You":
       - paragraph: Clear the build cache in the background and tell me when it's done.
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Started. I'll tell you when it finishes.
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - paragraph: The gateway started a turn by itself
     - group:
       - text: Text that came with it

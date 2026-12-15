@@ -684,19 +684,33 @@ test.describe("approval cards", () => {
     await expect(card).toHaveAttribute("data-state", "pending");
   });
 
-  test("F-163: ⌘J moves focus to the oldest pending card", async ({ page }) => {
+  test("F-292: ⌘J on an approval focuses Allow once the whole request shows, and Show full request while it is cut", async ({
+    page,
+  }) => {
+    const jump = async () => {
+      // The card has arrived and is the task's pending one, and the page has focus, before the
+      // key: the app's handler, attached before the first paint, reads the transcript then.
+      await expect(approvalCard(page)).toBeVisible();
+      await expect(approvalCard(page)).toHaveAttribute("data-pending", "true");
+      // The page takes focus from a click on the transcript's corner, away from every control:
+      // the middle of the page is the card's Always allow…, whose form takes focus a frame later.
+      await page.getByTestId("transcript").click({ position: { x: 4, y: 4 } });
+      await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+      await expect(approvalCard(page)).not.toBeFocused();
+      await page.keyboard.press("ControlOrMeta+j");
+    };
     await openFixture(page, "commands=show&scene=approval-pending", "light");
-    // The card has arrived and is the task's pending one, and the page has focus, before the
-    // key: the app's handler, attached before the first paint, reads the transcript then.
-    await expect(approvalCard(page)).toBeVisible();
-    await expect(approvalCard(page)).toHaveAttribute("data-pending", "true");
-    // The page takes focus from a click on the transcript's corner, away from every control:
-    // the middle of the page is the card's Always allow…, whose form takes focus a frame later.
-    await page.getByTestId("transcript").click({ position: { x: 4, y: 4 } });
-    await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
-    await expect(approvalCard(page)).not.toBeFocused();
-    await page.keyboard.press("ControlOrMeta+j");
+    await jump();
+    await expect(approvalCard(page).getByRole("button", { name: "Allow once" })).toBeFocused();
+
+    await openFixture(page, "commands=show&scene=approval-cut", "light");
+    await jump();
     await expect(approvalCard(page).locator(".request-full summary")).toBeFocused();
+    // Read whole and on screen, the request lets ⌘J go to Allow.
+    await approvalCard(page).getByRole("button", { name: "Read the whole request" }).click();
+    await expect(approvalCard(page).getByRole("button", { name: "Allow once" })).toBeVisible();
+    await jump();
+    await expect(approvalCard(page).getByRole("button", { name: "Allow once" })).toBeFocused();
   });
 });
 

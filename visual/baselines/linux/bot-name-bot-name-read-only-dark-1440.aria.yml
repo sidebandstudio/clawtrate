@@ -30,19 +30,19 @@
     - group "You":
       - paragraph: can i name u
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "New bot":
       - paragraph: Yes. What would you like to call me?
     - toolbar "Actions for New bot's message":
-      - button "More"
+      - button "More for New bot's message"
     - group "You":
       - paragraph: Johnny
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "New bot":
       - paragraph: Johnny it is.
     - toolbar "Actions for New bot's message":
-      - button "More"
+      - button "More for New bot's message"
     - group: Worked 2 actions
     - status
   - region "New bot's name":

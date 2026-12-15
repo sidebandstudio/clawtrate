@@ -108,6 +108,9 @@ export function MessageUnit({
   const [arrived] = useState(
     () => message?.role === "assistant" && arrivesWhole(message.messageId),
   );
+  // The transcript is one Tab stop (TaskTranscript): what a message offers takes Tab only while
+  // focus is on that message.
+  const [inside, setInside] = useState(false);
   if (!message) return <>{children}</>;
   return (
     <div
@@ -116,11 +119,15 @@ export function MessageUnit({
       data-testid="message"
       data-arrived={arrived || undefined}
       ref={ref}
+      onFocus={() => setInside(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setInside(false);
+      }}
     >
       {children}
-      <Reactions message={message} />
-      <RepliesLink message={message} />
-      <MessageActions message={message} unitRef={ref} />
+      <Reactions message={message} inside={inside} />
+      <RepliesLink message={message} inside={inside} />
+      <MessageActions message={message} unitRef={ref} inside={inside} />
     </div>
   );
 }
@@ -284,9 +291,11 @@ function nearestFree(
 export function MessageActions({
   message,
   unitRef,
+  inside,
 }: {
   message: MessageRef;
   unitRef: RefObject<HTMLDivElement | null>;
+  inside: boolean;
 }) {
   const turnRef = unitRef;
   const role = message.role;
@@ -594,7 +603,8 @@ export function MessageActions({
     setCurrent(next);
     event.currentTarget.querySelectorAll<HTMLButtonElement>(":scope > button")[next]?.focus();
   };
-  const tab = (name: string) => (order.indexOf(name) === at ? 0 : -1);
+  const tab = (name: string) => (inside && order.indexOf(name) === at ? 0 : -1);
+  const whose = role === "user" ? "your message" : `${env.botName}'s message`;
 
   const reactEntries: MenuEntry[] = REACTIONS.map(({ emoji, name }) => ({
     kind: "item",
@@ -649,9 +659,7 @@ export function MessageActions({
       ref={bar}
       className="msg-actions"
       role="toolbar"
-      aria-label={
-        role === "user" ? "Actions for your message" : `Actions for ${env.botName}'s message`
-      }
+      aria-label={`Actions for ${whose}`}
       data-side={role === "user" ? "user" : "bot"}
       data-open={held || menu !== null ? "true" : undefined}
       data-testid="message-actions"
@@ -664,7 +672,7 @@ export function MessageActions({
           ref={reactRef}
           type="button"
           className="icon-button"
-          aria-label="Add a reaction"
+          aria-label={`Add a reaction to ${whose}`}
           title="Add a reaction"
           aria-haspopup="menu"
           aria-expanded={menu === "react"}
@@ -681,7 +689,7 @@ export function MessageActions({
         <button
           type="button"
           className="icon-button"
-          aria-label="Reply in a thread"
+          aria-label={`Reply in a thread to ${whose}`}
           title="Reply in a thread"
           tabIndex={tab("reply")}
           onClick={(event) => env.openThread(messageId, event.currentTarget)}
@@ -693,7 +701,7 @@ export function MessageActions({
         ref={moreRef}
         type="button"
         className="icon-button"
-        aria-label="More"
+        aria-label={`More for ${whose}`}
         title="More"
         aria-haspopup="menu"
         aria-expanded={menu === "more"}
@@ -722,7 +730,7 @@ export function MessageActions({
 }
 
 /** The reactions on a message, as small emoji badges under it. */
-function Reactions({ message }: { message: MessageRef }) {
+function Reactions({ message, inside }: { message: MessageRef; inside: boolean }) {
   const env = useMessages();
   const bridge = useBridge();
   if (!env) return null;
@@ -750,6 +758,7 @@ function Reactions({ message }: { message: MessageRef }) {
             aria-pressed={reaction.mine}
             aria-label={reactionName(reaction, true)}
             title={reactionName(reaction, true)}
+            tabIndex={inside ? 0 : -1}
             data-testid="reaction"
             onClick={() =>
               void bridge
@@ -891,7 +900,7 @@ export function QuestionQuote({ item }: { item: TranscriptItem }) {
 }
 
 /** Under a message that has replies: how many, opening its thread. */
-function RepliesLink({ message }: { message: MessageRef }) {
+function RepliesLink({ message, inside }: { message: MessageRef; inside: boolean }) {
   const env = useMessages();
   if (!env) return null;
   const { count } = repliesTo(env.transcript, message.messageId);
@@ -903,6 +912,7 @@ function RepliesLink({ message }: { message: MessageRef }) {
       className="replies-link"
       data-side={message.role === "user" ? "user" : "bot"}
       data-testid="replies-link"
+      tabIndex={inside ? 0 : -1}
       onClick={(event) => env.openThread(messageId, event.currentTarget)}
     >
       {repliesWord(count)}

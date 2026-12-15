@@ -49,22 +49,22 @@
     - group "You":
       - paragraph: Draft me a reply to Rin's post. Friendly, no link.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Here's one that agrees with her and names what you build on.
     - button "Draft discarded reply to @rin"
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group "You":
       - paragraph: Shorter, please.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Draft: Reply on X"':
       - text: Draft Reply on X Not sent
       - paragraph: Rin Okabe @rin
@@ -76,15 +76,15 @@
     - group "Otto":
       - paragraph: Want it warmer?
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group "You":
       - paragraph: Now an email to Dana moving Thursday's review to 3 PM.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Draft: Email"':
       - text: Draft Email Not sent
       - term: To
@@ -96,15 +96,15 @@
       - button "Discard"
       - button "Copy the email": Copy
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group "You":
       - paragraph: Text Sam that I'm running late.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Draft: Message on WhatsApp"':
       - text: Draft Message on WhatsApp Not sent
       - term: To
@@ -114,15 +114,15 @@
       - button "Discard"
       - button "Copy the message": Copy
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group "You":
       - paragraph: And a post for Bluesky about the release.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Draft: Post on Bluesky"':
       - text: Draft Post on Bluesky Not sent
       - paragraph: You
@@ -130,9 +130,9 @@
       - button "Discard"
       - button "Copy the post": Copy
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - status
   - button "Attach files"
   - textbox "Message Otto"

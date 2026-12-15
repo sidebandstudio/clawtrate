@@ -10,9 +10,9 @@
     - group "You":
       - paragraph: Which route should we take? Send the trail report, too.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group: 3 updates
     - group "Otto":
       - heading "Take the ridge trail" [level=2]
@@ -33,9 +33,9 @@
     - button "Save trail-report.docx": Save
     - status
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - status
   - button "Attach files"
   - textbox "Message Otto"

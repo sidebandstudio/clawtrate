@@ -15,24 +15,24 @@
       - button "More"
       - status
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "You":
       - paragraph: the flyer from last month
     - paragraph: flyer.png 1 KB The gateway no longer keeps this picture.
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "You":
       - paragraph: my boarding pass
     - paragraph:
       - text: pass.png 1 KB The picture didn't load.
       - button "Try again"
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "You":
       - paragraph: and the map
     - figure: "Loading Your picture: map.png"
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
