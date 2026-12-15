@@ -1008,6 +1008,8 @@ textarea {
   /* The reader's place is held in code (useHoldPlace), so the browser's own
      scroll anchoring would correct the same reflow twice. */
   overflow-anchor: none;
+  /* A message brought into view lands below the header, not under it. */
+  scroll-padding-top: var(--clear);
   scroll-padding-bottom: var(--space-8);
   -webkit-mask-image: linear-gradient(
     to bottom,

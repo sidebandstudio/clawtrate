@@ -102,6 +102,31 @@ describe("Copilot's own readings", () => {
     expect(ownCommandIn("please /allow-all")).toBeUndefined();
     expect(ownCommandIn("/")).toBeUndefined();
   });
+
+  // Copilot 1.0.86 trims exactly these ahead of a command, and runs it (copilot-real.test.ts):
+  // each one is read as space here, whatever the pattern is written as.
+  it.each([
+    0x9, 0xa, 0xb, 0xc, 0xd, 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
+    0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+  ])("reads a command behind code point %i, which Copilot trims", (point) => {
+    const space = String.fromCodePoint(point);
+    expect(ownCommandIn(`${space}/allow-all`)).toBe("allow-all");
+    expect(ownCommandIn(`${space}${space}/yolo`)).toBe("yolo");
+    expect(ownCommandIn(`/allow-all${space}on`)).toBe("allow-all");
+  });
+
+  // Copilot keeps these, so a "/" behind them is words to it, and goes as written.
+  it.each([0x85, 0x180e, 0x200b, 0x200c, 0x200d, 0x2060, 0xad, 0x61c, 0x200e, 0x200f])(
+    "reads no command behind code point %i, which Copilot keeps",
+    (point) => {
+      expect(ownCommandIn(`${String.fromCodePoint(point)}/allow-all`)).toBeUndefined();
+    },
+  );
+
+  it("reads no command on a later line, which Copilot reads as words", () => {
+    expect(ownCommandIn("hi\n/allow-all")).toBeUndefined();
+    expect(ownCommandIn("hi\n/allow-all\nthere")).toBeUndefined();
+  });
 });
 
 describe("a Copilot session", () => {
