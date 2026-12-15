@@ -1,0 +1,160 @@
+// Settle on the desktop: a task settles with one press of the circle at its row's left, the notice
+// says so with Undo, Undo puts it back, and the Settled group reopens it. Underneath it is the
+// engine's archive and restore. The desktop's words are its own; the iPhone keeps "archive".
+// Runs the real Rail and useSelection over a real in-process engine.
+import { describe, expect, it } from "vitest";
+import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import {
+  ARCHIVED_WORDS,
+  archiveWords,
+  SETTLE_FAILED,
+  SETTLE_MENU_WORDS,
+  SETTLE_SAID,
+  SETTLED_WORDS,
+  settleNote,
+  settleWords,
+  stopAndArchiveQuestion,
+  stopAndSettleQuestion,
+  TASK_MENU_WORDS,
+  TASK_SAID,
+} from "../src/task-menu.ts";
+import {
+  act,
+  byClass,
+  drawRail,
+  pressBot,
+  setUpRailWorld,
+  storage,
+  taskBlock,
+  textOf,
+  waitUntil,
+  type Instance,
+  type Renderer,
+} from "./rail-harness.ts";
+
+setUpRailWorld();
+
+describe("the desktop's settle words", () => {
+  it("say Settle and Reopen where the iPhone's say Archive and Restore", () => {
+    expect(settleWords({ status: "done" })).toBe("Settle");
+    expect(settleWords({ status: "running" })).toBe("Stop and settle…");
+    expect(settleNote({ status: "done" })).toBe("Find it again under Settled.");
+    expect(settleNote({ status: "waiting" })).toBeNull();
+    expect(SETTLE_MENU_WORDS.restore).toBe("Reopen");
+    expect(stopAndSettleQuestion("Disk space", "Otto")).toEqual({
+      title: "Stop and settle “Disk space”?",
+      body: ["Otto is still working on this task. Settling it will stop this run."],
+      confirm: "Stop and settle",
+    });
+    expect(SETTLE_SAID.archived("Disk space")).toBe("Settled “Disk space”");
+    expect(SETTLE_SAID.restored("Disk space")).toBe("Reopened Disk space.");
+    expect(SETTLE_SAID.stoppedByArchive).toBe("Settled. A run that had just started was stopped.");
+    expect(SETTLE_FAILED.archive("Disk space")).toBe("settle Disk space");
+    expect(SETTLE_FAILED.restore("Disk space")).toBe("reopen Disk space");
+    expect(SETTLED_WORDS.group).toBe("Settled");
+    expect(SETTLED_WORDS.list("Otto")).toBe("Otto's settled tasks");
+    expect(SETTLED_WORDS.row("Disk space")).toBe("Reopen Disk space");
+    expect(SETTLED_WORDS.none).toBe("Use the circle beside a task to settle it.");
+    expect(SETTLED_WORDS.control("Disk space")).toBe("Settle Disk space");
+    // The words both share stay as they were.
+    expect(SETTLE_MENU_WORDS.delete).toBe(TASK_MENU_WORDS.delete);
+    expect(SETTLE_SAID.deleted("Disk space")).toBe(TASK_SAID.deleted("Disk space"));
+  });
+
+  it("leave the iPhone's words as they were", () => {
+    expect(archiveWords({ status: "done" })).toBe("Archive");
+    expect(TASK_MENU_WORDS.restore).toBe("Restore");
+    expect(ARCHIVED_WORDS.group).toBe("Archived");
+    expect(TASK_SAID.archived("Disk space")).toBe("Archived Disk space.");
+    expect(stopAndArchiveQuestion("Disk space", "Otto").confirm).toBe("Stop and archive");
+  });
+});
+
+const ROW = { getBoundingClientRect: () => ({ left: 0, right: 200, top: 0, bottom: 30 }) };
+const rows = (tree: Renderer) => taskBlock(tree)!.findAllByProps({ "data-testid": "task" });
+const rowOf = (tree: Renderer, key: string) =>
+  taskBlock(tree)!.findAllByProps({ "data-testid": "task", "data-key": key });
+const circleOf = (tree: Renderer, title: string) =>
+  taskBlock(tree)!.findAllByProps({
+    "data-testid": "task-settle",
+    "aria-label": `Settle ${title}`,
+  });
+const notice = (tree: Renderer): Instance | undefined =>
+  tree.root.findAllByProps({ "data-testid": "rail-notice" })[0];
+const press = (node: Instance, event: unknown = {}) =>
+  act(async () => {
+    (node.props.onClick as (event: unknown) => void)(event);
+  });
+
+describe("Settle in the rail's task block", () => {
+  it("settles with one press, says so with Undo, puts it back, and Settled reopens it", async () => {
+    storage.clear();
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Checked."] }],
+      [{ type: "say", pieces: ["Read."] }],
+    ]);
+    const me = await peer(address);
+    const ottoId = await bot(me, "Otto");
+    const keys: string[] = [];
+    for (const label of ["Check the logs", "Read the report"]) {
+      const { key } = await me.apply({ type: "createTask", botId: ottoId, text: label, label });
+      keys.push(key);
+      await until(
+        me.client,
+        (state) =>
+          state.tasksByBot[ottoId]?.some((t) => t.key === key && t.status === "done") ?? false,
+      );
+    }
+    const [logs] = keys as [string, string];
+
+    const tree = await drawRail(me);
+    await pressBot(tree, ottoId);
+    expect(rows(tree)).toHaveLength(2);
+    // Every task but Main has its circle; Main has none.
+    expect(taskBlock(tree)!.findAllByProps({ "data-testid": "task-settle" })).toHaveLength(2);
+    expect(circleOf(tree, "Check the logs")).toHaveLength(1);
+
+    // One press settles it: the row leaves, and the notice says so with Undo.
+    await press(circleOf(tree, "Check the logs")[0]!, { currentTarget: ROW });
+    await waitUntil(() => rowOf(tree, logs).length === 0, "the settled row to leave");
+    expect(textOf(notice(tree)!)).toContain("Settled “Check the logs”");
+    expect(notice(tree)!.props.role).toBe("status");
+    const undo = notice(tree)!
+      .findAllByProps({ type: "button" })
+      .find((button) => textOf(button) === "Undo")!;
+    expect(undo).toBeDefined();
+    expect(me.client.state.tasksByBot[ottoId]?.some((t) => t.key === logs)).toBe(false);
+
+    // Undo puts it back, and the notice goes.
+    await press(undo);
+    await waitUntil(() => rowOf(tree, logs).length === 1, "Undo to put the task back");
+    expect(notice(tree)).toBeUndefined();
+
+    // Settled again, it is counted in the closed Settled group.
+    await press(circleOf(tree, "Check the logs")[0]!, { currentTarget: ROW });
+    await waitUntil(() => rowOf(tree, logs).length === 0, "the row to leave again");
+    const toggle = () => byClass(taskBlock(tree)!, "task task-more archived-toggle")[0]!;
+    expect(toggle().props["aria-expanded"]).toBe(false);
+    await waitUntil(() => textOf(toggle()) === "Settled1", "Settled to count the task");
+
+    // Opened, a press on its row reopens it and opens its conversation.
+    await press(toggle());
+    await waitUntil(
+      () => taskBlock(tree)!.findAllByProps({ "data-testid": "archived-task" }).length === 1,
+      "the settled row to show",
+    );
+    const settled = taskBlock(tree)!.findAllByProps({ "data-testid": "archived-task" })[0]!;
+    expect(settled.props["aria-label"]).toBe("Reopen Check the logs");
+    await press(settled);
+    await waitUntil(() => rowOf(tree, logs).length === 1, "Reopen to bring it back");
+    await waitUntil(
+      () => rowOf(tree, logs)[0]!.props["aria-current"] === "true",
+      "the reopened task to be open",
+    );
+    expect(me.client.state.bots.find((b) => b.id === ottoId)?.archivedTasks).toBeUndefined();
+
+    await act(async () => {
+      tree.unmount();
+    });
+  });
+});
