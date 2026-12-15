@@ -4,7 +4,7 @@
 // the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed environment and a
 // lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
-import type { KnownAgent } from "../wire/frames.ts";
+import { SIGN_IN_COMMANDS, type KnownAgent } from "../wire/frames.ts";
 
 /** The systems an installer line is given for. */
 type InstallSystem = "posix" | "windows";
@@ -60,13 +60,6 @@ const SIGNED_IN_BY: Readonly<Record<KnownAgent, "engine" | "person">> = {
 
 /** Who starts `agent`'s sign-in: the engine, or the person, who then asks it to look again. */
 export const signedInBy = (agent: KnownAgent): "engine" | "person" => SIGNED_IN_BY[agent];
-
-/** Each known kind's own sign-in, as a person runs it on the engine's computer. */
-const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
-  claude: "claude auth login",
-  codex: "codex login",
-  opencode: "opencode auth login",
-};
 
 const systemOf = (platform: NodeJS.Platform): InstallSystem | undefined =>
   platform === "darwin" || platform === "linux"

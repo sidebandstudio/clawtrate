@@ -686,6 +686,17 @@ export function offerUnreleased(on: boolean): void {
 export const isOffered = (value: unknown): value is BotAgent =>
   typeof value === "string" && (offered as readonly string[]).includes(value);
 
+/**
+ * Whether `value` names an agent the engine that sent `shell` offers: one it lists in `offered`
+ * that this build knows; from an engine that lists none, one a released build offers.
+ */
+export const offeredBy =
+  (shell: Pick<Shell, "offered">) =>
+  (value: unknown): value is BotAgent =>
+    shell.offered === undefined
+      ? (RELEASED as readonly unknown[]).includes(value)
+      : isKnown(value) && shell.offered.includes(value);
+
 /** Whether `value` names an agent kind this engine knows, offered or not. */
 export const isKnown = (value: unknown): value is KnownAgent =>
   typeof value === "string" && (KNOWN_AGENTS as readonly string[]).includes(value);
@@ -708,6 +719,20 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
   codex: false,
   claude: false,
   opencode: true,
+};
+
+/**
+ * A turn's line when its agent, one the person signs in to in a terminal of their own, refused it
+ * for want of a sign-in: what to run there. The command is the agent's own (`signInCommand`).
+ */
+export const signInNeededLine = (agent: KnownAgent): string =>
+  `${AGENT_NAMES[agent]} isn't signed in for this model. Run ${SIGN_IN_COMMANDS[agent]} in Terminal, then try again.`;
+
+/** Each known kind's own sign-in, as a person runs it on the engine's computer. */
+export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
+  claude: "claude auth login",
+  codex: "codex login",
+  opencode: "opencode auth login",
 };
 
 /** Why a message to a bot whose agent needs a chosen model, and has none, is not sent. */
@@ -1122,6 +1147,12 @@ export interface Shell {
   settings?: EngineSettings;
   /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
   agents?: ShellAgent[];
+  /**
+   * The agents this engine offers, in its order: the only ones a client lists, makes a bot or a
+   * subscription on, or offers to set up. Absent from an engine before it, which offers the agents
+   * a released build does (`offeredBy`).
+   */
+  offered?: BotAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */
   sharing?: Sharing;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */

@@ -24,13 +24,15 @@ import {
   KNOWN_AGENTS,
   NOT_OFFERED_LINE,
   offerUnreleased,
+  signInNeededLine,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
+/** Its models, as its look lists them: bravo/large is its own default. */
 const MODELS = [
   { id: "bravo/small", name: "bravo/small", isDefault: false, efforts: [], fast: false },
-  { id: "bravo/large", name: "bravo/large", isDefault: false, efforts: [], fast: false },
+  { id: "bravo/large", name: "bravo/large", isDefault: true, efforts: [], fast: false },
 ];
 
 /** OpenCode as the engine sees it: the ACP adapter's capabilities, a look, and scripted turns. */
@@ -40,7 +42,7 @@ function openCode(look: AgentLook, turns: ScriptStep[][]) {
     sessionId: "ses_one",
     capabilities: {
       canResumeAfterRestart: true,
-      ownPermissions: true,
+      permissionModes: ["ask", "full-access"],
       modelPerSession: true,
     },
   });
@@ -50,8 +52,6 @@ function openCode(look: AgentLook, turns: ScriptStep[][]) {
     capabilities: () => agent.capabilities(),
     look: async () => look,
     async openSession(input) {
-      // Refused as the ACP adapter refuses it.
-      if (input.permissionMode !== undefined) throw new Error("a permission mode was given");
       opened.push(input);
       return agent.openSession(input);
     },
@@ -138,6 +138,8 @@ describe("the switch", () => {
     const { adapter } = openCode({ found: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);
     const shell = await until(peer, (frame) => frame.t === "shell");
+    // The shell says what this engine offers: the released agents only.
+    expect(shell.offered).toEqual(["codex", "claude"]);
     expect(rowOf(shell)).toBeUndefined();
     expect(
       (shell.subscriptions as ShellSubscription[]).some((each) => each.agent === "opencode"),
@@ -173,25 +175,47 @@ describe("OpenCode, offered", () => {
     expect(fetched).toEqual([]);
   });
 
-  it("there: its sign-in unknown, its models listed, and its sign-in left to its own command", async () => {
-    const { adapter } = openCode({ found: true, models: MODELS }, []);
-    const { peer, setUp } = await engineWith(adapter);
-    const row = rowOf(await shellWith(peer, settled))!;
-    expect(row).toMatchObject({
-      state: "unknown",
-      modelsListed: true,
-      signInCommand: "opencode auth login",
-      canSignIn: false,
-    });
-    expect(row.models.map((model) => model.id)).toEqual(["bravo/small", "bravo/large"]);
-    for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
-      const asked = await send(peer, "call", kind, { agent: "opencode" });
-      expect(asked, kind).toMatchObject({
-        ok: true,
-        value: { result: "failed", reason: "not-supported" },
+  it("there: signed in, signed out or not known, as its look says, and its sign-in left to its own command", async () => {
+    for (const [signedIn, state] of [
+      [true, "ready"],
+      [false, "not-signed-in"],
+      [undefined, "unknown"],
+    ] as const) {
+      const look: AgentLook = {
+        found: true,
+        ...(signedIn === undefined ? {} : { signedIn }),
+        models: MODELS,
+      };
+      const { adapter } = openCode(look, []);
+      const { peer, setUp } = await engineWith(adapter);
+      const row = rowOf(await shellWith(peer, settled))!;
+      expect(row, state).toMatchObject({
+        state,
+        signInCommand: "opencode auth login",
+        canSignIn: false,
       });
+      for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
+        const asked = await send(peer, "call", kind, { agent: "opencode" });
+        expect(asked, kind).toMatchObject({
+          ok: true,
+          value: { result: "failed", reason: "not-supported" },
+        });
+      }
+      expect(setUp.started).toEqual([]);
     }
-    expect(setUp.started).toEqual([]);
+  });
+
+  it("lists the models its look gave, its own default marked", async () => {
+    const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer } = await engineWith(adapter);
+    const shell = await shellWith(peer, settled);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode"]);
+    const row = rowOf(shell)!;
+    expect(row.modelsListed).toBe(true);
+    expect(row.models.map(({ id, isDefault }) => ({ id, isDefault }))).toEqual([
+      { id: "bravo/small", isDefault: false },
+      { id: "bravo/large", isDefault: true },
+    ]);
   });
 
   it("runs on one subscription: its default, and no second", async () => {
@@ -211,64 +235,145 @@ describe("OpenCode, offered", () => {
     });
   });
 
-  it("a bot on it runs on the chosen model, with no permission mode, and opens anew on another", async () => {
-    const { adapter, opened, agent } = openCode({ found: true, models: MODELS }, [
+  /** A ready bot on OpenCode made over `peer`, and a task of it followed. */
+  async function botOn(peer: Peer, more: Frame = {}) {
+    const made = await send(peer, "command", "bot.create", {
+      name: "Otto",
+      job: "Helps.",
+      agent: "opencode",
+      ...more,
+    });
+    expect(made).toMatchObject({ ok: true });
+    const botId = (made.made as string[])[0]!;
+    const shell = await shellWith(peer, (frame) =>
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+    );
+    const bot = (shell.bots as Frame[]).find((each) => each.id === botId)!;
+    const task = await send(peer, "command", "task.create", { botId, title: "Plan" });
+    const taskId = (task.made as string[])[0]!;
+    peer.send({ t: "follow", stream: "task", taskId });
+    return { botId, taskId, bot };
+  }
+
+  const ended = (peer: Peer) =>
+    until(
+      peer,
+      (frame) =>
+        frame.t === "task.events" &&
+        (frame.events as { kind: string }[]).some((event) => event.kind === "turn.ended"),
+    );
+
+  it("a new bot starts on its own default model, asks first as set, and opens anew on another model", async () => {
+    const { adapter, opened, agent } = openCode({ found: true, signedIn: true, models: MODELS }, [
       [{ type: "say", pieces: ["Hello ", "there."] }],
       [{ type: "say", pieces: ["Still here."] }],
     ]);
     const { peer } = await engineWith(adapter);
     await shellWith(peer, settled);
-    const made = await send(peer, "command", "bot.create", {
-      name: "Otto",
-      job: "Helps.",
-      agent: "opencode",
-      permissions: "ask",
-    });
-    expect(made).toMatchObject({ ok: true });
-    const botId = (made.made as string[])[0]!;
-    await shellWith(peer, (frame) =>
-      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
-    );
-    const task = await send(peer, "command", "task.create", { botId, title: "Plan" });
-    const taskId = (task.made as string[])[0]!;
-
-    // No model chosen: nothing is sent.
-    const refused = await send(peer, "command", "message.send", { taskId, text: "Hello" });
-    expect(refused).toMatchObject({ ok: false, reason: CHOICE_NEEDED_LINE });
-    expect(opened).toEqual([]);
-
-    expect(
-      await send(peer, "command", "bot.update", { botId, model: "bravo/small" }),
-    ).toMatchObject({ ok: true });
-    peer.send({ t: "follow", stream: "task", taskId });
+    const { botId, taskId, bot } = await botOn(peer, { permissions: "ask" });
+    // No model named: OpenCode's own default, so nothing asks for one first.
+    expect(bot.model).toBe("bravo/large");
     expect(await send(peer, "command", "message.send", { taskId, text: "Hello" })).toMatchObject({
       ok: true,
     });
-    await until(
-      peer,
-      (frame) =>
-        frame.t === "task.events" &&
-        (frame.events as { kind: string; payload: Frame }[]).some(
-          (event) => event.kind === "turn.ended",
-        ),
-    );
+    await ended(peer);
     expect(opened).toHaveLength(1);
-    expect(opened[0]).toMatchObject({ model: "bravo/small", fast: false });
-    expect(opened[0]!.permissionMode).toBeUndefined();
+    expect(opened[0]).toMatchObject({ model: "bravo/large", fast: false, permissionMode: "ask" });
     expect(opened[0]!.resumeSessionId).toBeUndefined();
     expect(opened[0]!.instructions).toContain("Helps.");
-    // Its own settings say what it asks: it is never told it asks first.
-    expect(opened[0]!.instructions).not.toContain(ASKS_FIRST_TEXT);
+    // It asks first, and is told so.
+    expect(opened[0]!.instructions).toContain(ASKS_FIRST_TEXT);
 
     // Another model: the session opens anew on the same conversation.
     expect(
-      await send(peer, "command", "bot.update", { botId, model: "bravo/large" }),
+      await send(peer, "command", "bot.update", { botId, model: "bravo/small" }),
     ).toMatchObject({ ok: true });
     expect(await send(peer, "command", "message.send", { taskId, text: "Again" })).toMatchObject({
       ok: true,
     });
     await until(peer, () => opened.length === 2 && agent.started.length === 2);
-    expect(opened[1]).toMatchObject({ model: "bravo/large", resumeSessionId: "ses_one" });
-    expect(opened[1]!.permissionMode).toBeUndefined();
+    expect(opened[1]).toMatchObject({
+      model: "bravo/small",
+      resumeSessionId: "ses_one",
+      permissionMode: "ask",
+    });
+  });
+
+  it("a new bot starts on the first model listed when OpenCode names no default of its own", async () => {
+    const plain = MODELS.map((model) => ({ ...model, isDefault: false }));
+    const { adapter } = openCode({ found: true, signedIn: true, models: plain }, []);
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const { bot } = await botOn(peer);
+    expect(bot.model).toBe("bravo/small");
+  });
+
+  it("a model the person names is the one it starts on", async () => {
+    const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const { bot } = await botOn(peer, { model: "bravo/small" });
+    expect(bot.model).toBe("bravo/small");
+  });
+
+  it("a bot moved onto it starts on its own default, unless the move names a model", async () => {
+    const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const { botId } = await botOn(peer, { agent: "codex", model: "gpt-x" });
+    const modelOf = async (payload: Frame) => {
+      expect(await send(peer, "command", "bot.update", { botId, ...payload })).toMatchObject({
+        ok: true,
+      });
+      const shell = await shellWith(peer, (frame) =>
+        (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.agent === payload.agent),
+      );
+      return (shell.bots as Frame[]).find((bot) => bot.id === botId)!.model;
+    };
+    expect(await modelOf({ agent: "opencode" })).toBe("bravo/large");
+    expect(await modelOf({ agent: "codex", model: null })).toBeNull();
+    expect(await modelOf({ agent: "opencode", model: "bravo/small" })).toBe("bravo/small");
+  });
+
+  it("a turn it refuses for want of a sign-in says to run its own sign-in", async () => {
+    const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, [
+      [
+        {
+          type: "end",
+          outcome: "failed",
+          failure: { kind: "auth_required", choice: "bravo/large", message: "Unauthorized" },
+        },
+      ],
+    ]);
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const { taskId } = await botOn(peer);
+    expect(await send(peer, "command", "message.send", { taskId, text: "Hello" })).toMatchObject({
+      ok: true,
+    });
+    const frame = await ended(peer);
+    const end = (frame.events as { kind: string; payload: Frame }[]).find(
+      (event) => event.kind === "turn.ended",
+    )!;
+    expect(end.payload).toMatchObject({
+      status: "failed",
+      failureKind: "auth-required",
+      failureChoice: "bravo/large",
+      failureMessage: signInNeededLine("opencode"),
+    });
+    expect(signInNeededLine("opencode")).toBe(
+      "OpenCode isn't signed in for this model. Run opencode auth login in Terminal, then try again.",
+    );
+  });
+
+  it("with no list of its models kept yet, a bot has none and nothing is sent", async () => {
+    const { adapter, opened } = openCode({ found: true, signedIn: true }, []);
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const { taskId, bot } = await botOn(peer);
+    expect(bot.model ?? null).toBeNull();
+    const refused = await send(peer, "command", "message.send", { taskId, text: "Hello" });
+    expect(refused).toMatchObject({ ok: false, reason: CHOICE_NEEDED_LINE });
+    expect(opened).toEqual([]);
   });
 });

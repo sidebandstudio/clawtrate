@@ -835,12 +835,12 @@ describe("a turn that cannot finish", () => {
 });
 
 describe("what OpenCode is not offered", () => {
-  it("has no folder of its own to be given, a permission mode, or steering", async () => {
+  it("has no folder of its own to be given, a mode it can't hold, or steering", async () => {
     await expect(open(new ScriptedAcp(), { home: "/elsewhere" })).rejects.toThrow(
       "OpenCode has no setting for a folder of its own",
     );
-    await expect(open(new ScriptedAcp(), { permissionMode: "ask" })).rejects.toThrow(
-      'does not offer the permission mode "ask"',
+    await expect(open(new ScriptedAcp(), { permissionMode: "read-only" })).rejects.toThrow(
+      'does not offer the permission mode "read-only"',
     );
     const { session } = await open();
     await expect(session.steerTurn({ text: "more" })).rejects.toThrow();
