@@ -1,7 +1,7 @@
 import type { Task, TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { menuBarOf, staysOnLastClose, workingBots } from "../src/main/menu-bar.ts";
+import { menuBarOf, staysOnLastClose } from "../src/main/menu-bar.ts";
 
 type Engine = NonNullable<Parameters<typeof menuBarOf>[1]>;
 
@@ -91,9 +91,9 @@ describe("bots on this Mac keep working with the window closed", () => {
   });
 
   it("counts a bot while one of its tasks has a turn running", () => {
-    expect(workingBots(engine({}))).toBe(0);
-    expect(workingBots(engine({ a: ["running", "running", "idle"] }))).toBe(1);
-    expect(workingBots(engine({ a: ["failed", "stopped"], b: ["running"] }))).toBe(1);
+    expect(words(engine({}))?.count).toBe("");
+    expect(words(engine({ a: ["running", "running", "idle"] }))?.count).toBe("1");
+    expect(words(engine({ a: ["failed", "stopped"], b: ["running"] }))?.count).toBe("1");
   });
 
   it("quits with no menu bar item while bots are on another computer", () => {

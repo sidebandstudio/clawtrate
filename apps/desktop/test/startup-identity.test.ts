@@ -5,6 +5,7 @@
 // No build registers itself for Clawtrate links, and a link the app is given
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
+import type { Bot, Task } from "@clawtrate/core";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -55,6 +56,8 @@ const recorded = vi.hoisted(() => ({
   engineStop: null as Promise<void> | null,
   /** How many times the app asked to quit. */
   quits: 0,
+  ask: vi.fn<() => number>(),
+  tasks: {} as Record<string, Task[]>,
 }));
 
 vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
@@ -107,6 +110,10 @@ vi.mock("electron", () => {
     }
     once() {
       return this;
+    }
+    close() {
+      close(this);
+      emit("window-all-closed");
     }
     isDestroyed() {
       return this.closed;
@@ -183,7 +190,9 @@ vi.mock("electron", () => {
         { workArea: { x: -1280, y: 30, width: 1280, height: 720 } },
       ],
     },
-    dialog: { showMessageBoxSync: () => 0, showErrorBox() {} },
+    dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
+    powerMonitor: app,
+    autoUpdater: app,
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
       on() {},
@@ -239,7 +248,13 @@ vi.mock("../src/host/runtime.ts", async () => {
       Promise.resolve(
         watched("runtime", {
           client: watched("client", {
-            state: initialState,
+            state: {
+              ...initialState,
+              bots: Object.keys(recorded.tasks).map(
+                (id) => ({ id, name: id === "a" ? "Otto" : "Pip" }) as Bot,
+              ),
+              tasksByBot: recorded.tasks,
+            },
             store: { subscribe: () => () => {} },
             stop() {},
             setSetup() {},
@@ -284,6 +299,8 @@ beforeEach(() => {
   recorded.loads.length = 0;
   recorded.engineStop = null;
   recorded.quits = 0;
+  recorded.ask.mockReset().mockReturnValue(0);
+  recorded.tasks = {};
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
   vi.stubEnv("CLAWTRATE_DATA_DIR", dataDir);
   vi.stubEnv("CLAWTRATE_SCREENSHOT", "");
@@ -715,6 +732,78 @@ function close(window: FakeWindow): void {
   window.closed = true;
   window.listeners.get("closed")!();
 }
+
+describe("quitting with bots on this Mac", () => {
+  const open = { botId: "a", key: "open", status: "running" } as Task;
+  const other = { ...open, key: "other" };
+
+  it("F-749: Keep working closes the window and leaves the open task running", async () => {
+    recorded.tasks = { a: [open] };
+    const window = await startWith("darwin", []);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+        buttons: ["Keep working", "Quit and stop", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+      }),
+    );
+    expect(window.closed).toBe(true);
+    expect(recorded.quits).toBe(0);
+    emit("activate");
+    expect(recorded.windows).toHaveLength(2);
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
+  it("F-749: Cancel leaves the window and a run in another task alone", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }, other] };
+    recorded.ask.mockReturnValue(2);
+    const window = await startWith("darwin", []);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+      }),
+    );
+    expect(window.closed).toBe(false);
+    emit("second-instance", {}, [MAC_APP], "/");
+    expect(recorded.calls).toContain("focus");
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
+  it("F-749: Quit and stop counts bots once and asks only once through shutdown", async () => {
+    recorded.tasks = { a: [open, other], b: [{ ...open, botId: "b", key: "third" }] };
+    recorded.ask.mockReturnValue(1);
+    await startWith("darwin", []);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(quit()).toBe(false);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "2 bots are still working. Quit and stop them?",
+      }),
+    );
+    expect(recorded.runtimeUse).toContain("engine.stop");
+  });
+
+  it("F-749: an idle Mac quits without asking", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }] };
+    await startWith("darwin", []);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
+  it("F-749: shutdown or logout never waits for an answer", async () => {
+    recorded.tasks = { a: [open] };
+    await startWith("darwin", []);
+    emit("shutdown");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+});
 
 describe("the desktop window's size and position", () => {
   it("F-736: starts at the default size and reopens at the last normal bounds", async () => {

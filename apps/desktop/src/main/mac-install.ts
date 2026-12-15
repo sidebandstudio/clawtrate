@@ -14,7 +14,7 @@ import { pipeline } from "node:stream/promises";
 import type { AddressInfo } from "node:net";
 import { APP_ID } from "./identity.ts";
 import { ChangedMacArchive, holdMacArchive, type HeldMacArchive } from "./mac-archive.ts";
-import type { UpdateInstaller } from "./update/install.ts";
+import type { UpdateHanded, UpdateInstaller } from "./update/install.ts";
 import { rm } from "./update-tree-fs.ts";
 
 type HelperFailure = Omit<UpdateInspectionFailure, "stage" | "system">;
@@ -182,7 +182,7 @@ async function inspectBundle(
   }
 }
 
-type Stage = (url: string, signal: AbortSignal, handed: () => void) => Promise<void>;
+type Stage = (url: string, signal: AbortSignal, handed: UpdateHanded) => Promise<void>;
 
 /** The macOS updater reported an error, or that there is no update, or refused the call. */
 class UpdaterRefused extends Error {}
@@ -202,9 +202,8 @@ const stageWithElectron: Stage = async (url, signal, handed) => {
     const ready = () => {
       if (!checking) return;
       finish(() => {
-        handed();
         try {
-          autoUpdater.quitAndInstall();
+          if (handed() !== "defer") autoUpdater.quitAndInstall();
           resolve();
         } catch (error) {
           reject(error);
@@ -239,7 +238,7 @@ export async function serveMacArchive(
   archive: HeldMacArchive,
   signal: AbortSignal,
   stage: Stage,
-  handed: () => void,
+  handed: UpdateHanded,
   deadlineMs = 120000,
   submitted = () => {},
 ) {
