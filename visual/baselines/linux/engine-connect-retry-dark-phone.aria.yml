@@ -1,0 +1,11 @@
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - paragraph: Your agents, orchestrated.
+  - region "Couldn't start Clawtrate":
+    - heading "Couldn't start Clawtrate" [level=2]
+    - alert: Quit Clawtrate and open it again.
+    - group: Details
+    - button "Try again"
+    - link "Get help":
+      - /url: https://clawtrate.dev/docs/#troubleshooting

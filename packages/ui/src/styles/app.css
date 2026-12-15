@@ -2414,6 +2414,15 @@ button.thread-link:hover {
   margin: 0;
 }
 
+.engine-details > summary {
+  margin-inline: auto;
+}
+
+.engine-details p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .b-disclosure.connect-ids {
   display: grid;
   justify-items: center;
