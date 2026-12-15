@@ -482,7 +482,7 @@ describe("no engine screen says gateway", () => {
     const version = drawn("this Mac's version");
     const otherVersion = drawn("another machine's version");
     const title = (html: string) => /<h2[^>]*>([^<]*)<\/h2>/.exec(html)?.[1];
-    const lede = (html: string) => /<p class="panel-lede">([^<]*)<\/p>/.exec(html)?.[1];
+    const lede = (html: string) => /<p class="panel-lede"[^>]*>([^<]*)<\/p>/.exec(html)?.[1];
     expect(title(starting)).toBe("Starting Clawtrate on this Mac…");
     expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
     expect(lede(failed)).toBe("Press Try again.");
