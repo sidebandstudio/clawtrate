@@ -534,7 +534,7 @@ textarea {
   overflow: hidden;
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
-  line-height: 1.25rem;
+  line-height: 20px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -2267,7 +2267,7 @@ button.thread-link:hover {
 
 .panel h2 {
   margin: 0 0 6px;
-  font-size: 1.375rem;
+  font-size: 22px;
   font-weight: var(--weight-strong);
   letter-spacing: -0.005em;
   line-height: 1.25;
@@ -2634,7 +2634,7 @@ button.thread-link:hover {
 
 [data-input="touch"] .bot-name {
   font-size: var(--text-lg);
-  line-height: 1.375rem;
+  line-height: 22px;
 }
 
 [data-input="touch"] .bot-toggle {
@@ -2836,7 +2836,7 @@ button.thread-link:hover {
   border-radius: var(--radius-pill);
   background: var(--bg-code);
   font-size: var(--text-xs);
-  line-height: 1.125rem;
+  line-height: 18px;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--text-muted);

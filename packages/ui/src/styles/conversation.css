@@ -563,7 +563,7 @@ div.status-line:hover {
   color: var(--text);
   font: inherit;
   font-size: var(--text-base);
-  line-height: 1.375rem;
+  line-height: 22px;
   resize: none;
   field-sizing: content;
 }
@@ -1966,7 +1966,7 @@ button.reaction {
 .composer-menu-tag,
 .chip-tag {
   color: var(--text-faint);
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs, 12px);
 }
 
 /* On the engine, a bot's own skill: "<Bot>'s own", the name cut first, "'s own" never. */
@@ -1987,7 +1987,7 @@ button.reaction {
   display: block;
   max-width: 100%;
   padding-block: 5px;
-  line-height: 1.125rem;
+  line-height: 18px;
   text-align: center;
   overflow-wrap: anywhere;
 }

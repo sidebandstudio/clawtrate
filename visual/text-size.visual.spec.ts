@@ -4,18 +4,8 @@ import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
-  test.describe(`larger text and short windows, dark ${size.name}`, () => {
+  test.describe(`short windows, dark ${size.name}`, () => {
     test.use(contextFor(size));
-    test("F-745: conversation text follows the root size", async ({ page }) => {
-      await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=closed`);
-      await onEngine(page);
-      await expect(page.getByTestId("composer-input")).toHaveCSS("font-size", "15px");
-      await page.addStyleTag({ content: "html { font-size: 200% }" });
-      await settle(page);
-      await expect(page).toHaveScreenshot(`larger-text-dark-${size.name}.png`);
-      await expect(page.getByTestId("composer-input")).toHaveCSS("font-size", "30px");
-    });
-
     test("F-745: short windows keep the waiting question in view", async ({ page }) => {
       await page.setViewportSize({ width: size.width, height: 450 });
       await openFixture(

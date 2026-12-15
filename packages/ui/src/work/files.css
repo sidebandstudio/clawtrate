@@ -221,7 +221,7 @@
 .file-name {
   overflow: hidden;
   font-size: var(--text-md);
-  line-height: 1.25rem;
+  line-height: 20px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -236,7 +236,7 @@
   grid-column: 2 / 4;
   overflow: hidden;
   font-size: var(--text-xs);
-  line-height: 1rem;
+  line-height: 16px;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--text-faint);

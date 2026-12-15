@@ -1361,7 +1361,7 @@
   color: var(--text);
   font: inherit;
   font-size: var(--text-base);
-  line-height: 1.375rem;
+  line-height: 22px;
 }
 
 .card .own-answer textarea::placeholder {
