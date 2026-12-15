@@ -4,7 +4,7 @@
 // that bot's tasks, search hits or check-ins. Naming them again sends the shell again at once.
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
+import { answerForKinds, listsByKind, shellForKinds } from "../src/kinds-view.ts";
 import { KINDS_READ_UNNAMED, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
@@ -178,6 +178,24 @@ describe("an answer as an app that reads some kinds is sent it", () => {
       checkIns: [{ id: "a", botId: "bot-1" }],
       next: { at: 1, id: "b" },
     });
+    // Every routine's runs: none of a bot it is not sent, on a page that may be shorter, its
+    // cursor as it was.
+    const runs = {
+      runs: [
+        { id: "r3", checkInId: "a", botId: "bot-1" },
+        { id: "r2", checkInId: "b", botId: "kira" },
+        { id: "r1", checkInId: "b", botId: "kira" },
+      ],
+      next: { at: 1, id: "r1" },
+    };
+    expect(listsByKind("checkins.runs")).toBe(true);
+    expect(answerForKinds("checkins.runs", runs, kinds, left)).toEqual({
+      runs: [{ id: "r3", checkInId: "a", botId: "bot-1" }],
+      next: { at: 1, id: "r1" },
+    });
+    // A page of a bot it is sent alone, as it is.
+    const own = { runs: [{ id: "r3", checkInId: "a", botId: "bot-1" }], next: null };
+    expect(answerForKinds("checkins.runs", own, kinds, left)).toBe(own);
     // An answer it lists nothing of, or of another kind, as it is.
     const whole = { agents: [{ agent: "codex" }] };
     expect(answerForKinds("agents.look", whole, kinds, left)).toBe(whole);
