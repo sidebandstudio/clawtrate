@@ -54,7 +54,7 @@ export function botMainConversation(botId: string, tasks: readonly Task[] | unde
  * The engine's `make_bot` tool as each program names a call of it: Codex and the scripted agent
  * as `clawtrate: make_bot`, Claude Code as `mcp__clawtrate__make_bot`.
  */
-const MAKE_BOT_CALLS = new Set(["clawtrate: make_bot", "mcp__clawtrate__make_bot"]);
+const MAKE_BOT_CALL = /^(?:clawtrate: |mcp__clawtrate__)make_bot$/;
 
 /**
  * The main chat a failed `make_bot` call points to (F-726): its bot's, when the call failed in one
@@ -66,7 +66,7 @@ export function makeBotMainChat(
   taskKey: string,
   state: Pick<ClawtrateState, "bots" | "tasksByBot">,
 ): { bot: Bot; key: string } | null {
-  if (step?.status !== "failed" || !MAKE_BOT_CALLS.has(step.toolName ?? "")) return null;
+  if (step?.status !== "failed" || !MAKE_BOT_CALL.test(step.toolName ?? "")) return null;
   const task = Object.values(state.tasksByBot)
     .flat()
     .find((each) => each.key === taskKey);
