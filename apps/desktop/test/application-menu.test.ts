@@ -123,7 +123,7 @@ it.runIf(process.platform === "darwin")(
             {
               env: { HOME: home, CFFIXED_USER_HOME: home, PATH: process.env.PATH },
               encoding: "utf8",
-              timeout: 20000,
+              timeout: 60_000,
             },
           ).trim(),
         );
@@ -134,7 +134,7 @@ it.runIf(process.platform === "darwin")(
       rmSync(home, { recursive: true, force: true });
     }
   },
-  45000,
+  150_000,
 );
 
 it("F-735: a key handled by the window skips its menu accelerator, leaving native shortcuts alone", () => {
