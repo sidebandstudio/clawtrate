@@ -5637,6 +5637,8 @@ describe("the iOS app", () => {
         ]),
       );
       const openTask = [
+        // Home fills in after joining, and after Back: the row is brought on screen as it is now.
+        homeRow({ id: `bot-${rue}` }),
         ...openBotTasks(rue!),
         waitFor({ id: `bot-tasks-${rue}` }, 20_000),
         tap({ id: `task-${key}` }),
