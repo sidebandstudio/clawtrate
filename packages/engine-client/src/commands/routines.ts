@@ -482,20 +482,21 @@ export const ROUTINE_COMMANDS = {
       return { status: "none", reason: record.earlier ? "too-long" : "not-kept", error: null };
     const transcript = transcriptOf(taskId, record, null);
     const turn = transcript.runs.find((each) => each.anchorItemId === asked.id);
-    // file.sent has no turn id. A task runs one turn at a time. Where two
-    // turns share a clock tick, their starting messages settle the order.
-    const starts = new Set(transcript.runs.map((run) => run.anchorItemId));
-    let anchor: string | null = null;
     const items = transcript.items.filter((item) => {
       if (!turn) return false;
-      if (starts.has(item.id)) anchor = item.id;
       if (item.runId !== undefined) return item.runId === turn.id;
-      if (!item.files && !item.pictures) return false;
+      // Older engines kept no turn id on a file. Prefer the turn still finishing
+      // at that instant, even if the next prompt was already queued.
       const at = item.timestamp;
-      if (at === null || turn.startedAt === null || at < turn.startedAt) return false;
-      if (turn.endedAt !== null && at > turn.endedAt) return false;
-      if (at === turn.startedAt || at === turn.endedAt) return anchor === asked.id;
-      return true;
+      if (at === null || (!item.files && !item.pictures)) return false;
+      return (
+        transcript.runs.find(
+          (run) =>
+            run.startedAt !== null &&
+            run.startedAt <= at &&
+            (run.endedAt === null || at <= run.endedAt),
+        ) === turn
+      );
     });
     const actions =
       turn?.steps

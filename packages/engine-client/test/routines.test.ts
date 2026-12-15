@@ -1,6 +1,7 @@
 // Routines on the engine: its check-ins, through the session as the Routines screens send them,
 // against a real engine in this process with the scripted agent.
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -252,6 +253,65 @@ describe("routines on the engine", () => {
     // An anchor the draft names is held to.
     const anchored = { ...routine(botId), schedule: { ...HOURLY, anchorMs: 5 } };
     expect(await check(anchored)).toEqual({ status: "missing" });
+  });
+
+  it("F-190: a run keeps its file and picture when the queued turn sends files on the same tick", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { address, home } = await engine(
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "tool", id: "notes", tool: "send_file", input: { path: "AGENTS.md" } },
+          { type: "say", pieces: ["[Garden](garden.png)"] },
+        ],
+        [{ type: "tool", id: "later", tool: "send_file", input: { path: "SOUL.md" } }],
+      ],
+      { agent: { clock: { sleep: () => held } } },
+    );
+    const me = await peer(address);
+    const botId = await bot(me);
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+      "base64",
+    );
+    writeFileSync(join(home, "bots", botId, "garden.png"), png);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-files",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    await me.apply({ type: "runRoutineNow", id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    const { sessionKey, runId, runAt } = (
+      await me.apply({ type: "readRoutineRuns", id, offset: 0 })
+    ).runs[0]!;
+    const key = sessionKey!;
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "running");
+    await me.apply({ type: "sendMessage", key, text: "More", mode: "auto", attachmentIds: [] });
+    release();
+    await until(me.client, (state) => state.transcripts[key]?.runs[1]?.state === "completed");
+    const chat = me.client.state.transcripts[key]!;
+    expect(chat.items.flatMap((item) => item.files ?? []).map((file) => file.name)).toEqual([
+      "AGENTS.md",
+      "SOUL.md",
+    ]);
+    const read = { type: "readRunConversation", id, runId, runAt, sessionKey } as const;
+    for (const viewer of [me, await peer(address)]) {
+      await connected(viewer.client);
+      const conversation = await viewer.apply(read);
+      if (conversation.status !== "kept") throw new Error("not kept");
+      expect(
+        conversation.items.flatMap((item) => item.files ?? []).map((file) => file.name),
+      ).toEqual(["AGENTS.md"]);
+      expect(
+        conversation.items.flatMap((item) => item.pictures ?? []).map((picture) => picture.alt),
+      ).toEqual(["garden.png"]);
+    }
   });
 
   it("leaves no task followed when a run's conversation is never read", async () => {
