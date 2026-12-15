@@ -17,12 +17,14 @@ import type {
   OpenPictureResult,
   SaveResult,
 } from "@clawtrate/core";
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
   desktopUpdates: DesktopUpdates;
   platform: string;
+  /** The page's zoom: 2 after zooming in to 200%. */
+  zoomFactor(): number;
   hello(): Promise<{ info: HostInfo; state: ClawtrateState }>;
   /** Resolves with the command's answer (see `BridgeResultFor`). */
   send(command: BridgeCommand): Promise<unknown>;
@@ -142,6 +144,7 @@ function invokeUpdateTrack(
 
 const api: DesktopHostApi = {
   platform: process.platform,
+  zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on),

@@ -502,3 +502,61 @@ test.describe("window dragging", () => {
     });
   });
 });
+
+// The Mac app's window controls stay the same size in points at any zoom. The full title row
+// keeps the first 80 × 40 points of the window for them, so no control a press reaches may show
+// there. Each CSS px of that corner is pressed in turn, as hit testing sees it, so a row
+// scrolled out of sight under a header doesn't count.
+const CONTROLS = { width: 80, height: 40 };
+const inControls = (page: Page, zoom: number) =>
+  page.evaluate(
+    ({ width, height }) => {
+      const found = new Set<string>();
+      for (let x = 0; x < width; x++)
+        for (let y = 0; y < height; y++) {
+          const hit = document
+            .elementFromPoint(x, y)
+            ?.closest(
+              'a[href], button, input, select, textarea, summary, [role="button"], [tabindex]:not([tabindex="-1"])',
+            );
+          if (hit) found.add(hit.getAttribute("aria-label") ?? hit.textContent!.trim());
+        }
+      return [...found];
+    },
+    { width: CONTROLS.width / zoom, height: CONTROLS.height / zoom },
+  );
+
+// A 600 × 560 point window at 100%, and a 900 × 560 one zoomed in to 200%: both one pane.
+for (const [zoom, points] of [
+  [1, { width: 600, height: 560 }],
+  [2, { width: 900, height: 560 }],
+] as const)
+  test.describe(`Mac app at ${zoom * 100}%`, () => {
+    test.use(
+      contextFor({ name: "mac", width: points.width / zoom, height: points.height / zoom }, "dark"),
+    );
+
+    test("F-738: one pane keeps a title row for the window controls and drags by it", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&host=mac&zoom=${zoom}`);
+      const bar = page.getByTestId("titlebar");
+      await expect(page.getByRole("button", { name: "Back to bots" })).toBeVisible();
+      await expect(bar).toHaveCSS("-webkit-app-region", "drag");
+      expect(await bar.boundingBox()).toEqual({
+        x: 0,
+        y: 0,
+        width: points.width / zoom,
+        height: CONTROLS.height / zoom,
+      });
+      expect(await inControls(page, zoom)).toEqual([]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`titlebar/mac-one-pane-${zoom * 100}-chat-dark.png`);
+
+      await showList(page);
+      await expect(page.getByTestId("bot-list")).toBeVisible();
+      expect(await inControls(page, zoom)).toEqual([]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`titlebar/mac-one-pane-${zoom * 100}-list-dark.png`);
+    });
+  });
