@@ -9,6 +9,8 @@ const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.m
 const releases = JSON.parse(read("packages/engine/test/older-releases.json")) as {
   tag: string;
   commit: string;
+  /** Checked only for the agent kinds it is sent: the connected test's last case alone. */
+  kindsOnly?: true;
 }[];
 
 describe("the released apps checked against this engine", () => {
@@ -37,11 +39,13 @@ describe("the released apps checked against this engine", () => {
     expect(step).toContain(
       'CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients',
     );
-    // Each release's cases, as many as the connected test has for one.
+    // Each release's cases, as many as the connected test has for one; a release checked only for
+    // the kinds it is sent, that one case alone.
     const each = read("packages/engine/test/older-clients.connected.ts").match(
       /^ {4}it\(/gm,
     )?.length;
-    const expected = releases.length * (each ?? 0);
+    const kindsOnly = releases.filter((each) => each.kindsOnly === true).length;
+    const expected = (releases.length - kindsOnly) * (each ?? 0) + kindsOnly;
     expect(expected).toBeGreaterThan(0);
     expect(step).toContain(
       `ran.numTotalTests !== ${expected} || ran.numPassedTests !== ${expected}`,

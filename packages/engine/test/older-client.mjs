@@ -6,6 +6,9 @@
 //   again <id>   the app's Try again of a message; refused by the app itself before anything is
 //                sent, it says so by the release's own refusal (`NOT_TO_RETRY`), not by its words
 //   sent         every frame the app has sent, by `t` and `kind`
+//   state        what the app holds of the bots: their ids, the accounts, each bot's tasks, the
+//                agents' rows, and any error its code threw
+//   send <text>  the app's send of a message in the task it follows; answered with its id
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -13,6 +16,10 @@ import { createEngineClient, createEngineSession } from "./packages/engine-clien
 
 const [url, credential, taskId] = process.argv.slice(2);
 const sent = [];
+// What the app's own code threw where nothing caught it: an app that throws shows nothing more.
+const thrown = [];
+process.on("uncaughtException", (error) => thrown.push(String(error)));
+process.on("unhandledRejection", (error) => thrown.push(String(error)));
 const client = createEngineClient({
   credential,
   open(at) {
@@ -50,7 +57,33 @@ for await (const line of createInterface({ input: process.stdin })) {
   try {
     if (what === "look") out({ look: look() });
     else if (what === "sent") out({ sent });
-    else if (what === "stop") {
+    else if (what === "state") {
+      const { state } = client;
+      out({
+        state: {
+          bots: state.bots.map((bot) => bot.id),
+          accounts: state.accounts.accounts.map((account) => account.id),
+          tasks: Object.fromEntries(
+            Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+              botId,
+              tasks.map((task) => task.key),
+            ]),
+          ),
+          agents: (state.engineAgents ?? []).map((row) => row.agent),
+          thrown,
+        },
+      });
+    } else if (what === "send") {
+      const text = line.slice("send ".length);
+      const sentMessage = await session.apply({
+        type: "sendMessage",
+        key: taskId,
+        text,
+        mode: "auto",
+        attachmentIds: [],
+      });
+      out({ sent: sentMessage });
+    } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });
     } else if (what === "again") {

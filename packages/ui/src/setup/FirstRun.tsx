@@ -472,7 +472,7 @@ function AwaySignIn({
   );
 }
 
-/** The rows' order, as the page draws them. */
+/** The rows' order within each group, installed and not, as the page draws them. */
 const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode"];
 
 /** A Set up the page pressed, as `Done` keeps it. */
@@ -556,6 +556,14 @@ export function FirstRun({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  // Installed ones first, then the rest. A row keeps the group the page first saw it in, so one
+  // set up here doesn't move while the person works on it.
+  const [placed, setPlaced] = useState<Partial<Record<EngineAgentKind, boolean>>>({});
+  const seen = given.filter((each) => each.state !== "looking" && placed[each.agent] === undefined);
+  const groups = { ...placed };
+  for (const each of seen) groups[each.agent] = each.state !== "not-found";
+  if (seen.length > 0) setPlaced(groups);
+  const missing = (agent: EngineAgentKind) => (groups[agent] === false ? 1 : 0);
   // The first run lists an agent set up by hand only once it is on the computer.
   const agents = [...given]
     .filter(
@@ -564,7 +572,10 @@ export function FirstRun({
         !BY_HAND.includes(each.agent) ||
         (each.state !== "not-found" && each.state !== "looking"),
     )
-    .sort((a, b) => ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent));
+    .sort(
+      (a, b) =>
+        missing(a.agent) - missing(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
+    );
   const [open, setOpen] = useState<EngineAgentKind | null>(opened);
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
@@ -655,7 +666,7 @@ export function FirstRun({
   };
   const checkAgain = (agent: EngineAgentKind) => {
     void bridge
-      .invoke({ type: "refreshAccounts" })
+      .invoke({ type: "refreshAccounts", fresh: true })
       .catch(() => {})
       .then(() => mark(agent, { install: undefined, signIn: undefined }));
   };
@@ -666,7 +677,11 @@ export function FirstRun({
     setOpen(bothAtOnce[0]!.agent);
   };
 
-  const ready = agents.some((each) => each.state === "ready");
+  // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
+  // sign-in, which its row shows as Installed.
+  const ready = agents.some(
+    (each) => each.state === "ready" || (BY_HAND.includes(each.agent) && each.state === "unknown"),
+  );
   /** The one white button before one is Ready: the open row's step, else the first row's. */
   const lead = ready
     ? null
