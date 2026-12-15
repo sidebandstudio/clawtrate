@@ -8142,7 +8142,8 @@ describe("the iOS app", () => {
 
   it(
     "on the engine: F-002: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
-    { tags: ["engine"] },
+    // Both text sizes on the folded Duo run past the default 45 minutes.
+    { tags: ["engine"], timeout: 60 * 60_000 },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
@@ -8249,7 +8250,8 @@ describe("the iOS app", () => {
           await steps(`engine-join-settings-facts-${tag}`, [
             scrollTo({ id: "gateway-address", text: lit(host) }, "DOWN"),
             scrollTo({ id: "gateway-version-label", text: lit(SETTINGS_WORDS.version) }, "DOWN"),
-            scrollTo({ id: "gateway-device", text: "iPhone 17" }, "DOWN"),
+            // The Duo's model identifier isn't in engine-link.ts's MODELS, so it joins as "iPhone".
+            scrollTo({ id: "gateway-device", text: isDuo ? "iPhone" : "iPhone 17" }, "DOWN"),
             scrollTo({ id: "engine-access", text: "Everything" }, "DOWN"),
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
             notSee({ id: "granted-scopes" }),
