@@ -174,7 +174,7 @@ test("F-042 F-043: a bot's effort is one of its model's levels, chosen in its se
     await botRow(page, "Juniper").click();
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("tab", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Bot settings" }).click();
     const settings = page.getByTestId("bot-settings");
     await expect(settings).toBeVisible();
     return settings;

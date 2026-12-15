@@ -41,7 +41,7 @@ test.describe("back and forward, desktop", () => {
     await page.keyboard.press(BACK);
     await expect(shown(page)).toHaveAccessibleName(/^Pip\b/);
     // Settings is not a place.
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.keyboard.press("Escape");
     await page.keyboard.press(FORWARD);
     await expect(shown(page)).toHaveAccessibleName(/^Juniper\b/);

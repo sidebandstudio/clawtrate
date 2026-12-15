@@ -141,7 +141,7 @@ for (const size of [WIDE, PHONE]) {
       }, PERSONALITY);
       if (!(await page.getByTestId("work-panel").isVisible()))
         await page.keyboard.press("ControlOrMeta+\\");
-      await page.getByRole("tab", { name: "Settings" }).click();
+      await page.getByRole("button", { name: "Bot settings" }).click();
       const row = page.getByTestId("bot-job");
       await expect(row).toContainText("for our walking group.");
       await page.mouse.move(0, 0);
@@ -188,7 +188,7 @@ for (const size of [WIDE, PHONE]) {
       await onEngine(page);
       if (!(await page.getByTestId("work-panel").isVisible()))
         await page.keyboard.press("ControlOrMeta+\\");
-      await page.getByRole("tab", { name: "Settings" }).click();
+      await page.getByRole("button", { name: "Bot settings" }).click();
       const row = page.getByTestId("bot-job");
       await expect(row).toContainText("What it's for");
       await expect(row).toContainText(JOB);
@@ -302,7 +302,7 @@ for (const size of [WIDE, PHONE]) {
       await onEngine(page);
       if (!(await page.getByTestId("work-panel").isVisible()))
         await page.keyboard.press("ControlOrMeta+\\");
-      await page.getByRole("tab", { name: "Settings" }).click();
+      await page.getByRole("button", { name: "Bot settings" }).click();
       const row = page.getByTestId("bot-job");
       await expect(
         row.getByRole("button", { name: `What it's for: ${JOB}. Change` }),

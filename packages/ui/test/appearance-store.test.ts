@@ -57,6 +57,7 @@ describe("the appearance store", () => {
       light: "clawtrate",
       dark: "clawtrate",
       bubbles: "accent",
+      saved: [],
     });
     expect(page.dataset).toMatchObject({ theme: "dark", palette: "clawtrate" });
     expect(page.style.size).toBe(0);
@@ -210,5 +211,183 @@ describe("the appearance store", () => {
         delete (globalThis as Record<string, unknown>)[name];
     }
     expect(touched).toEqual([]);
+  });
+});
+
+const SIX = {
+  background: "#0e1a26",
+  sidebar: "#0a131c",
+  accent: "#e0b040",
+  messages: "#e0b040",
+  text: "#f2f2f0",
+  secondary: "#4080c0",
+};
+const LIGHT_SIX = { ...SIX, background: "#f7f4ec", sidebar: "#efe9dc", text: "#1a1a1a" };
+const DRAFT = { name: "Harbour", light: LIGHT_SIX, dark: SIX };
+const PLAIN = /^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|transparent)$/;
+
+describe("themes made on this device", () => {
+  it("keeps a theme across a restart, and uses it", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    const kept = store.keepDraft(DRAFT);
+    expect(kept.ok).toBe(true);
+    if (!kept.ok) return;
+    expect(kept.theme).toMatchObject({ name: "Harbour", saved: true });
+    expect(kept.theme.id).toMatch(/^custom-[0-9a-f]{16}$/);
+    expect(store.get()).toMatchObject({ light: kept.theme.id, dark: kept.theme.id });
+
+    const again = here.host();
+    const restarted = createAppearanceStore(again.host);
+    restarted.start();
+    expect(restarted.get().saved).toEqual([kept.theme]);
+    expect(again.dataset.palette).toBe(kept.theme.id);
+    // What is kept is only colours this code wrote.
+    const record = JSON.parse(here.storage.get("saved-themes")!);
+    for (const side of ["light", "dark"])
+      for (const value of Object.values(record[0][side])) expect(value).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it("checks a draft's colours itself, whoever made it", () => {
+    const store = createAppearanceStore(device().host().host);
+    for (const bad of ["url(https://example.com/x)", "var(--bg)", "red", "#123456;x", 7])
+      expect(store.keepDraft({ ...DRAFT, dark: { ...SIX, accent: bad as string } })).toEqual({
+        ok: false,
+        line: "accent isn't a color.",
+      });
+    expect(store.keepDraft({ ...DRAFT, name: "\u0000 " })).toEqual({
+      ok: false,
+      line: "Name your theme using 1–48 characters.",
+    });
+    expect(store.previewDraft({ ...DRAFT, light: { ...LIGHT_SIX, text: "url(x)" } })).toEqual({
+      ok: false,
+      line: "text isn't a color.",
+    });
+    expect(store.get().saved).toEqual([]);
+  });
+
+  it("previews a draft over the theme in use, keeps nothing, and puts it back", () => {
+    const here = device();
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    expect(store.previewDraft(DRAFT, "light")).toEqual({ ok: true });
+    expect(page.dataset).toMatchObject({ palette: "preview", theme: "light" });
+    expect(page.style.get("--bg")).toMatch(/^#/);
+    expect(here.storage.size).toBe(0);
+    store.previewDraft(null);
+    expect(page.dataset).toMatchObject({ palette: "clawtrate", theme: "dark" });
+    expect(page.style.size).toBe(0);
+  });
+
+  it("Undo after keeping takes the theme away and puts back what was in use", () => {
+    const store = createAppearanceStore(device().host().host);
+    store.chooseTheme("ember");
+    store.chooseMode("light");
+    const kept = store.keepDraft(DRAFT, "dark");
+    if (!kept.ok) throw new Error(kept.line);
+    expect(store.get()).toMatchObject({ mode: "dark", dark: kept.theme.id });
+    store.undoKeep(kept.undo);
+    expect(store.get()).toMatchObject({ mode: "light", light: "ember", dark: "ember", saved: [] });
+  });
+
+  it("deletes a theme with nothing asked, back to Clawtrate where it was used, and Undo brings both back", () => {
+    const store = createAppearanceStore(device().host().host);
+    const first = store.keepDraft({ ...DRAFT, name: "First" });
+    const second = store.keepDraft({ ...DRAFT, name: "Second" });
+    if (!first.ok || !second.ok) throw new Error("not kept");
+    store.chooseTheme(first.theme.id, "dark");
+    store.chooseTheme("iris", "light");
+    const undo = store.deleteTheme(first.theme.id)!;
+    expect(store.get()).toMatchObject({ dark: "clawtrate", light: "iris" });
+    expect(store.get().saved.map((theme) => theme.name)).toEqual(["Second"]);
+    store.restoreTheme(undo);
+    expect(store.get().saved.map((theme) => theme.name)).toEqual(["Second", "First"]);
+    expect(store.get()).toMatchObject({ dark: first.theme.id, light: "iris" });
+  });
+
+  it("names a copy and a taken name with a number", () => {
+    const store = createAppearanceStore(device().host().host);
+    expect(store.duplicateTheme("ocean")!.name).toBe("Ocean copy");
+    expect(store.duplicateTheme("ocean")!.name).toBe("Ocean copy 2");
+    const kept = store.keepDraft({ ...DRAFT, name: "ocean" });
+    expect(kept.ok && kept.theme.name).toBe("ocean 2");
+    const long = store.keepDraft({ ...DRAFT, name: "x".repeat(48) });
+    const again = store.keepDraft({ ...DRAFT, name: "x".repeat(48) });
+    expect(long.ok && long.theme.name).toBe("x".repeat(48));
+    expect(again.ok && again.theme.name).toBe(`${"x".repeat(46)} 2`);
+  });
+
+  it("edits a saved theme in place", () => {
+    const store = createAppearanceStore(device().host().host);
+    const kept = store.keepDraft(DRAFT);
+    if (!kept.ok) throw new Error(kept.line);
+    const edited = store.saveTheme({ ...kept.theme, name: "Harbour night" });
+    expect(edited.theme.id).toBe(kept.theme.id);
+    expect(store.get().saved.map((theme) => theme.name)).toEqual(["Harbour night"]);
+  });
+
+  it("imports a file as a new theme every time, and refuses one that isn't", () => {
+    const store = createAppearanceStore(device().host().host);
+    const kept = store.keepDraft(DRAFT);
+    if (!kept.ok) throw new Error(kept.line);
+    const text = JSON.stringify({
+      version: 1,
+      name: "Harbour",
+      appearance: "dark",
+      colors: { background: "#0e1a26", accent: "#e0b040" },
+      css: "body{}",
+    });
+    const done = store.importTheme(text);
+    expect(done).toMatchObject({ ok: true, line: "Imported Harbour 2, using its colors only." });
+    expect(store.get().saved).toHaveLength(2);
+    expect(store.importTheme("{nope")).toEqual({
+      ok: false,
+      line: "That isn't a Clawtrate theme file.",
+    });
+    expect(store.get().saved).toHaveLength(2);
+  });
+
+  it("paints and keeps for the first frame only plain colours", () => {
+    const here = device();
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    store.keepDraft(DRAFT);
+    for (const [name, value] of page.style)
+      if (!name.startsWith("--shadow")) expect(`${name}: ${value}`).toMatch(/: #|: transparent$/);
+    const paint = JSON.parse(here.storage.get("paint")!);
+    for (const side of ["light", "dark"])
+      for (const value of Object.values(paint[side])) expect(value).toMatch(PLAIN);
+  });
+
+  it("ignores saved records it can't read, and never paints them", () => {
+    const here = device({
+      "saved-themes": JSON.stringify([
+        { id: "custom-0123456789abcdef", name: "Bad", light: { background: "url(x)" }, dark: {} },
+      ]),
+      themes: JSON.stringify({ light: "custom-0123456789abcdef", dark: "custom-0123456789abcdef" }),
+    });
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    expect(store.get()).toMatchObject({ saved: [], light: "clawtrate", dark: "clawtrate" });
+    expect(page.style.size).toBe(0);
+  });
+});
+
+describe("keeping a theme from outside the dialog", () => {
+  it("refuses a palette colour that isn't one, and keeps nothing", () => {
+    const store = createAppearanceStore(device().host().host);
+    const ocean = store.catalog().find((theme) => theme.id === "ocean")!;
+    expect(() =>
+      store.saveTheme({
+        ...ocean,
+        id: "",
+        name: "Bad",
+        dark: { ...ocean.dark, canvas: "url(https://example.com/x)" },
+      }),
+    ).toThrow("canvas isn't a color.");
+    expect(store.get().saved).toEqual([]);
   });
 });

@@ -18,7 +18,7 @@ async function openInstructions(page: Page, name: string) {
     .click();
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Bot settings" }).click();
   await page.locator("[data-bs='instructions']").click();
   const instructions = page.getByTestId("instructions-page");
   await expect(instructions.getByTestId("instructions-SOUL.md")).toBeVisible();

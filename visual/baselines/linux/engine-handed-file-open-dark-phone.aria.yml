@@ -88,6 +88,7 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -95,9 +96,9 @@
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
-    - tab "Files" [selected]
-    - tab "Settings"
-  - tabpanel "Files":
+    - tab "Library" [selected]
+    - tab "Instructions"
+  - tabpanel "Library":
     - button "Back to this task's files"
     - heading "disk-report.md" [level=3]
     - button "About disk-report.md"

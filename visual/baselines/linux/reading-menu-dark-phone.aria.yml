@@ -70,10 +70,9 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
-  - button "Jump to latest"
   - status
 - dialog "Work":
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Otto, reviews-draft.pdf" [expanded]: Otto ·reviews-draft.pdf
     - menu "reviews-draft.pdf":
       - strong: reviews-draft.pdf

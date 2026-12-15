@@ -1955,6 +1955,19 @@ button.thread-link:hover {
   z-index: 1;
 }
 
+/* The bot's settings, beside Close. */
+.work-gear {
+  position: absolute;
+  top: 12px;
+  right: 52px;
+  z-index: 1;
+}
+
+.work-gear[aria-pressed="true"] {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
 /* new: who this is. Compact, so the pane reaches its content quickly. */
 .work-hero {
   flex: none;
@@ -2068,20 +2081,22 @@ button.thread-link:hover {
   text-align: center;
 }
 
-/* new: tabs are plain words; the chosen one gets a soft pill. */
+/* new: tabs are plain words on one hairline; the chosen one is underlined in the text's colour. */
 .tabs {
   display: flex;
   flex: none;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 2px;
-  padding: 0 12px 4px;
+  padding: 0 calc(var(--space-5) - 10px);
+  border-bottom: 1px solid var(--border);
 }
 
 .tab {
-  height: 32px;
-  padding: 0 14px;
+  position: relative;
+  height: 41px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: transparent;
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
@@ -2094,8 +2109,16 @@ button.thread-link:hover {
 }
 
 .tab[aria-selected="true"] {
-  background: var(--bg-selected);
   color: var(--text);
+}
+
+.tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text);
 }
 
 .work-sections {

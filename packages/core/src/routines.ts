@@ -239,6 +239,12 @@ export type BotRoutines = { routines: Routine[]; omitted: number };
 /** A routine's runs as shown, and where the gateway's next older page starts, null when it has none. */
 export type RoutineRuns = { runs: RoutineRun[]; nextOffset: number | null };
 
+/** A run in History: with its routine's name and bot, as the engine had them when it was read. */
+export type RoutineHistoryRun = RoutineRun & { name: string; botId: string };
+
+/** Every routine's runs, or one bot's, newest first, and where the next older page starts. */
+export type RoutineHistory = { runs: RoutineHistoryRun[]; nextOffset: number | null };
+
 /** The calendar's recorded runs for its dates, and whether older ones in them were left unread. */
 export type CalendarRuns = { runs: RoutineRun[]; partial: boolean };
 

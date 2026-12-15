@@ -65,7 +65,7 @@
     - button "Request access"
   - status
 - complementary "Work":
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Otto, disk-report.md": Otto ·disk-report.md
     - button "Find in this file"
     - button "Save disk-report.md"

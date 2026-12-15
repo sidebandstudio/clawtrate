@@ -427,7 +427,7 @@ test("F-227: Settings opened from a field in the Work drawer gives focus back to
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files&files=many`, "light");
   const drawer = page.getByTestId("work-panel");
   await expect(drawer).toHaveAttribute("role", "dialog");
-  const filter = drawer.getByRole("searchbox", { name: "Filter this task's files by name" });
+  const filter = drawer.getByRole("searchbox", { name: "Search library" });
   await filter.focus();
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = settingsPage(page);

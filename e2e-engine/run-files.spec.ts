@@ -18,7 +18,7 @@ test.afterAll(async () => {
 
 const field = (page: Page) => page.getByTestId("composer-input");
 const pane = (page: Page) => page.getByTestId("work-panel");
-const files = (page: Page) => pane(page).getByRole("tabpanel", { name: "Files" });
+const files = (page: Page) => pane(page).getByRole("tabpanel", { name: "Library" });
 const plan = (page: Page) => files(page).getByRole("button", { name: /^plan\.md,/ });
 const mark = (page: Page, which: "this-run" | "last-run") =>
   plan(page).locator(`[data-mark="${which}"]`);
@@ -44,7 +44,7 @@ test("F-321: on the engine, the file a run changed is marked Changed this run, t
     .click();
   await expect(field(page)).toBeVisible();
   if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane(page).getByRole("tab", { name: "Files" }).click();
+  await pane(page).getByRole("tab", { name: "Library" }).click();
 
   own.write(botId, { [PLAN]: "Beans by the fence.\n" });
   await send(page, "Write the plan.");
