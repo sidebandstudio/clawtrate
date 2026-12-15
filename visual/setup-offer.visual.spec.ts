@@ -1,7 +1,8 @@
 // The offer to ask a bot to set itself up after its first job is set in its Settings (#1743,
 // F-627), in the fixture mode: Marlow has no job and a main conversation with history. The offer
-// shows under the job and as a line in that conversation, stays through every way of leaving and
-// coming back, a reconnect and a restart, and goes for good once asked or declined.
+// shows in one place, a line above that conversation's composer, never under the job in Settings
+// (#2913); it stays through every way of leaving and coming back, a reconnect and a restart, and
+// goes for good once asked or declined.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -56,12 +57,15 @@ async function setFirstJob(page: Page) {
   await expect(page.getByTestId("bot-job-field")).toHaveCount(0);
 }
 
-/** Offered in Settings, then in the conversation, which has history. */
-async function offeredInBoth(page: Page) {
+/** Settings shows the job and no offer; the conversation, which has history, offers it once. */
+async function offeredOnce(page: Page) {
   await openSettings(page);
-  await expect(row(page).getByRole("button", { name: ASK })).toBeVisible();
-  await expect(row(page).getByRole("button", { name: "Not now" })).toBeVisible();
+  await expect(row(page)).toContainText(JOB);
+  await expect(row(page).getByRole("button", { name: ASK })).toHaveCount(0);
+  await expect(row(page).getByRole("button", { name: "Not now" })).toHaveCount(0);
   await closePane(page);
+  // The one Ask on the page is the line's.
+  await expect(page.getByRole("button", { name: ASK })).toHaveCount(1);
   await expect(line(page)).toContainText("Marlow hasn't been asked to set itself up yet.");
   await expect(line(page).getByRole("button", { name: ASK })).toBeVisible();
   await expect(page.locator('.msg[data-role="user"]').first()).toBeVisible();
@@ -88,13 +92,12 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await openFixture(page, NO_JOB, "dark");
       await setFirstJob(page);
-      await offeredInBoth(page);
+      await offeredOnce(page);
 
       // Another tab of the Work pane and back, by mouse, then by keyboard.
       await openSettings(page);
       await page.getByRole("tab", { name: "Files" }).click();
       await page.getByRole("tab", { name: "Settings" }).click();
-      await expect(row(page).getByRole("button", { name: ASK })).toBeVisible();
       await page.getByRole("tab", { name: "Settings" }).focus();
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute(
@@ -102,14 +105,14 @@ for (const size of [WIDE, PHONE]) {
         "false",
       );
       await page.keyboard.press("ArrowRight");
-      await expect(row(page).getByRole("button", { name: ASK })).toBeVisible();
+      await offeredOnce(page);
 
       // The pane closed and opened, by keyboard, then by mouse.
       await page.keyboard.press("ControlOrMeta+\\");
       await expect(pane(page)).toBeHidden();
       await page.keyboard.press("ControlOrMeta+\\");
       await page.getByRole("tab", { name: "Settings" }).click();
-      await expect(row(page).getByRole("button", { name: ASK })).toBeVisible();
+      await expect(row(page)).toContainText(JOB);
       // On a phone the pane covers the conversation and closes from its own bar.
       await (
         size === PHONE
@@ -118,8 +121,7 @@ for (const size of [WIDE, PHONE]) {
       ).click();
       await expect(pane(page)).toBeHidden();
       await page.getByRole("button", { name: "Show work panel" }).click();
-      await page.getByRole("tab", { name: "Settings" }).click();
-      await expect(row(page).getByRole("button", { name: ASK })).toBeVisible();
+      await offeredOnce(page);
 
       // Another bot and back.
       await closePane(page);
@@ -133,7 +135,7 @@ for (const size of [WIDE, PHONE]) {
         .getByTestId("bot-list")
         .getByRole("button", { name: /^Marlow\b/ })
         .click();
-      await offeredInBoth(page);
+      await offeredOnce(page);
 
       // A reconnect while it is offered.
       await page.evaluate(() =>
@@ -148,11 +150,11 @@ for (const size of [WIDE, PHONE]) {
           connection: { ...state.connection, connectedAt: Date.now() + 1 },
         })),
       );
-      await offeredInBoth(page);
+      await offeredOnce(page);
 
       // The app started again.
       await restart(page);
-      await offeredInBoth(page);
+      await offeredOnce(page);
       expect(await sends(page)).toBe(0);
     });
 
@@ -162,7 +164,8 @@ for (const size of [WIDE, PHONE]) {
       await openFixture(page, NO_JOB, "dark");
       await setFirstJob(page);
       await openSettings(page);
-      await expect(row(page).getByRole("button", { name: ASK })).toBeVisible();
+      await expect(row(page)).toContainText(JOB);
+      await expect(row(page).getByRole("button", { name: ASK })).toHaveCount(0);
       await row(page).scrollIntoViewIfNeeded();
       await settle(page);
       await expect(page).toHaveScreenshot(`setup-offer-settings-dark-${size.name}.png`);
@@ -185,14 +188,13 @@ for (const size of [WIDE, PHONE]) {
       expect(await sends(page)).toBe(0);
     });
 
-    test("F-627: Not now in Settings takes the offer away from both places, for good", async ({
+    test("F-627: Not now in the conversation's line takes the offer away, for good", async ({
       page,
     }) => {
       await openFixture(page, NO_JOB, "dark");
       await setFirstJob(page);
-      await openSettings(page);
-      await row(page).getByRole("button", { name: "Not now" }).click();
       await closePane(page);
+      await line(page).getByRole("button", { name: "Not now" }).click();
       await offeredNowhere(page);
       await restart(page);
       await offeredNowhere(page);
@@ -204,10 +206,9 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await openFixture(page, `${NO_JOB}&firstmsg=refused`, "dark");
       await setFirstJob(page);
-      await openSettings(page);
-      await row(page).getByRole("button", { name: ASK }).click();
-      await expect.poll(() => sends(page)).toBe(1);
       await closePane(page);
+      await line(page).getByRole("button", { name: ASK }).click();
+      await expect.poll(() => sends(page)).toBe(1);
       const said = "Couldn't send it, so Marlow wasn't asked.";
       // The line is titled by the refusal, and says it once (rule 16).
       await expect(line(page).locator(".name-line-words")).toHaveText(said);
@@ -215,19 +216,20 @@ for (const size of [WIDE, PHONE]) {
       await expect(line(page).getByRole("button", { name: ASK })).toBeEnabled();
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`setup-offer-refused-line-dark-${size.name}.png`);
+      // Settings doesn't repeat the refusal or the offer.
       await openSettings(page);
-      await expect(row(page)).toContainText(said);
-      await row(page).scrollIntoViewIfNeeded();
-      await settle(page);
-      await expect(page).toHaveScreenshot(`setup-offer-refused-settings-dark-${size.name}.png`);
+      await expect(row(page)).toContainText(JOB);
+      await expect(row(page)).not.toContainText(said);
+      await expect(row(page).getByRole("button", { name: ASK })).toHaveCount(0);
+      await closePane(page);
       await page.waitForTimeout(1000);
       expect(await sends(page)).toBe(1);
       // Asked again by a press, it is tried once more: once.
-      await row(page).getByRole("button", { name: ASK }).click();
+      await line(page).getByRole("button", { name: ASK }).click();
       await expect.poll(() => sends(page)).toBe(2);
     });
 
-    test("F-627: while the gateway hasn't taken the ask, Ask waits and Not now isn't offered, in both places", async ({
+    test("F-627: while the gateway hasn't taken the ask, Ask waits and Not now isn't offered", async ({
       page,
     }) => {
       await openFixture(page, `${NO_JOB}&firstmsg=waits`, "dark");
@@ -239,12 +241,6 @@ for (const size of [WIDE, PHONE]) {
       await expect(line(page).getByRole("button", { name: "Not now" })).toHaveCount(0);
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`setup-offer-waiting-line-dark-${size.name}.png`);
-      await openSettings(page);
-      await expect(row(page).getByRole("button", { name: ASK })).toBeDisabled();
-      await expect(row(page).getByRole("button", { name: "Not now" })).toHaveCount(0);
-      await row(page).scrollIntoViewIfNeeded();
-      await settle(page);
-      await expect(page).toHaveScreenshot(`setup-offer-waiting-settings-dark-${size.name}.png`);
       expect(await sends(page)).toBe(1);
     });
 
