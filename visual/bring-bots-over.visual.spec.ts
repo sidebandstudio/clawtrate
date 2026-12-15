@@ -508,7 +508,9 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("in-the-way"));
       });
 
-      test("3: every bot ticked, its counts, what it runs on, and one press", async ({ page }) => {
+      test("F-750: every bot ticked, its counts, what it runs on, one press; a press on a row toggles it", async ({
+        page,
+      }) => {
         const opened = await choose(page, theme);
         // At phone width the press on Bring over leaves the pointer where the "i" is drawn next, and
         // its card, opened by that hover, stays a moment after the pointer leaves.
@@ -536,7 +538,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("choose"));
       });
 
-      test("3: with two agents signed in, each row picks one, its arrow inside its field", async ({
+      test("F-750: with two agents signed in, each row picks one, its arrow inside its field", async ({
         page,
       }) => {
         const opened = await choose(page, theme);
@@ -606,7 +608,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("done"));
       });
 
-      test("5: no bots came over says so, and what to do next", async ({ page }) => {
+      test("F-750: no bots came over says so, and what to do next", async ({ page }) => {
         const none: ImportResult = {
           ...DONE,
           bots: DONE.bots.map((bot) => ({
@@ -809,7 +811,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("left"));
       });
 
-      test("7: every item that stayed behind, under its group, from Show every item", async ({
+      test("F-727: every item that stayed behind, under its group and its bot, from Show every item", async ({
         page,
       }) => {
         const opened = await landed(page, theme, LISTED);
