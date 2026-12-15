@@ -16,6 +16,7 @@ import {
   deleteLines,
   deleteOffer,
   finalLine,
+  folderLabel,
   folderOption,
   newestOnly,
   LEFT_LINE,
@@ -108,17 +109,24 @@ describe("Delete bot…: what goes and what stays", () => {
     });
   });
 
-  it("F-276: on the engine, the bot's one folder goes or stays as what it holds, with no sign-ins and no path", () => {
+  it("F-276: on the engine, the lists name only what the engine keeps for a bot: no channel routes, saved approvals or sign-ins, and one folder", () => {
     const engine = read({ workspace: null });
     const folder = "Its folder, with its job, instructions, memory, skills and files";
-    const ticked = deleteLines("Pip", engine, true);
-    const kept = deleteLines("Pip", engine, false);
-    expect(ticked.goes.slice(4)).toEqual([folder]);
-    expect(ticked.stays).toEqual(["What Pip said in other bots' tasks"]);
-    expect(kept.goes).not.toContain(folder);
-    expect(kept.stays).toEqual([folder, "What Pip said in other bots' tasks"]);
-    for (const line of [...ticked.goes, ...ticked.stays, ...kept.goes, ...kept.stays])
-      expect(line).not.toMatch(/sign-in|transcript|null/);
+    const goes = [
+      "Pip, with its settings and its place in your sidebar",
+      "Its tasks",
+      "Its routines",
+    ];
+    const said = "What Pip said in other bots' tasks";
+    expect(deleteLines("Pip", engine, true, "this Mac")).toEqual({
+      goes: [...goes, folder],
+      stays: [said],
+    });
+    expect(deleteLines("Pip", engine, false, "this Mac")).toEqual({ goes, stays: [folder, said] });
+    expect(folderLabel("this Mac")).toBe("Also remove this bot's folder");
+    // The gateway's words stay its own.
+    expect(folderLabel()).toBe("Also remove this bot's workspace folder");
+    expect(deleteLines("Pip", read(), false).goes).toContain("Its routines and channel routes");
   });
 
   it("F-276: a bot the gateway keeps no creation record for has no folder box, and says why", () => {

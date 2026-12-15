@@ -134,14 +134,17 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
       "This Mac removes",
       "• Pip, with its settings and its place in your sidebar",
       "• Its tasks",
-      "• Its routines and channel routes",
-      "• Approvals saved for its commands",
+      "• Its routines",
     ].join(""),
   );
   expect(textOf(byId("bot-delete-stays"))).toContain(
     "• Its folder, with its job, instructions, memory, skills and files",
   );
-  expect(folder().props).toMatchObject({ value: false, disabled: false });
+  expect(folder().props).toMatchObject({
+    value: false,
+    disabled: false,
+    accessibilityLabel: "Also remove this bot's folder",
+  });
   expect(textOf(byId("bot-delete-final"))).toBe(
     "This can't be undone. Pip and its tasks won't come back.",
   );
@@ -178,7 +181,7 @@ it("F-464: a folder another bot uses has the switch off and turned off, says who
   expect(folder().props).toMatchObject({ value: false, disabled: true });
   expect(textOf(byId("bot-delete-folder-line"))).toBe("Also used by Otto");
   expect(textOf(byId("bot-delete-stays"))).toContain(
-    "• Its workspace folder, with its files and memory. Also used by Otto.",
+    "• Its folder, with its job, instructions, memory, skills and files. Also used by Otto.",
   );
   // Even a switch turned on behind the rule's back sends the folder kept.
   await act(async () => folder().props.onValueChange(true));

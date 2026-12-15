@@ -130,14 +130,33 @@ export const keepsHeading = (on?: string) =>
 /** On the engine, the bot's one folder: what the engine's `BOT_OWN_FILES` and `BOT_OWN_FOLDERS` name. */
 const ENGINE_FOLDER_LINE = "Its folder, with its job, instructions, memory, skills and files";
 
+/** The folder box's label: on the engine, the one folder the list names. */
+export const folderLabel = (on?: string) =>
+  on === undefined ? FOLDER_OPTION : "Also remove this bot's folder";
+
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
   name: string,
   read: Pick<BotDeleteRead, "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted">,
   removeFolder: boolean,
+  /** On the engine, the machine the bot lives on. */
+  on?: string,
 ): { goes: string[]; stays: string[] } {
-  const shared = read.folder === "shared";
+  const said = `What ${name} said in other bots' tasks`;
   const folder = removeFolder && canRemoveFolder(read);
+  const shared = read.folder === "shared" ? sharedLine(read) : null;
+  // The engine keeps no channel routes and no approvals saved for a command; a bot's folder is
+  // its own (packages/engine/src/bots/record.ts, "bot.purged").
+  if (on !== undefined) {
+    const goes = [
+      `${name}, with its settings and its place in your sidebar`,
+      "Its tasks",
+      "Its routines",
+    ];
+    return folder
+      ? { goes: [...goes, ENGINE_FOLDER_LINE], stays: [said] }
+      : { goes, stays: [shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE, said] };
+  }
   const goes = [
     `${name}, with its settings and its place in your sidebar`,
     "Its tasks",
@@ -145,25 +164,21 @@ export function deleteLines(
     "Approvals saved for its commands",
   ];
   const stays: string[] = [];
-  // On the engine a bot's folder is its own and no path is read: one folder, as the engine keeps it.
-  if (read.folder === "own" && read.workspace === null)
-    (folder ? goes : stays).push(ENGINE_FOLDER_LINE);
   // The gateway decides at the delete, by folders this list may not show: never promised.
-  else if (folder)
+  if (folder)
     goes.push(
       `Its workspace folder, with its files and memory, if no other bot uses it: ${read.workspace}`,
       "Its own folder, which may hold its sign-ins, and its tasks' transcripts, if no other bot uses them",
     );
   else {
-    const line = sharedLine(read);
     stays.push(
-      shared && line
-        ? `Its workspace folder, with its files and memory. ${line}.`
+      shared
+        ? `Its workspace folder, with its files and memory. ${shared}.`
         : "Its workspace folder, with its files and memory",
       "Its own folder and its tasks' transcripts",
     );
   }
-  stays.push(`What ${name} said in other bots' tasks`);
+  stays.push(said);
   return { goes, stays };
 }
 

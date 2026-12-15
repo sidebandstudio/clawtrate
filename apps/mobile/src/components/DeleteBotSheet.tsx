@@ -20,7 +20,7 @@ import {
   deleteLines,
   deleteOffer,
   finalLine,
-  FOLDER_OPTION,
+  folderLabel,
   folderOption,
   keepsHeading,
   removesHeading,
@@ -134,7 +134,7 @@ export function DeleteBotSheet({
   const offered = read !== null && read.listed && (busy || offer === "ready");
   const option = read && folderOption(name, read, on);
   const ticked = removeFolder && !!option?.enabled;
-  const lines = read && deleteLines(name, read, ticked);
+  const lines = read && deleteLines(name, read, ticked, on);
   const canDelete =
     offered &&
     !busy &&
@@ -236,7 +236,7 @@ export function DeleteBotSheet({
                   {option.shown && (
                     <FastModeRow
                       id="bot-delete-folder"
-                      label={FOLDER_OPTION}
+                      label={folderLabel(on)}
                       line={option.line}
                       on={ticked}
                       disabled={!option.enabled || busy}
