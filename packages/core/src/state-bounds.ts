@@ -839,6 +839,7 @@ const picture = object<ChatPicture>()({
 });
 const chatFile = object<ChatFile>()({
   artifactId: ID,
+  updates: ID,
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
