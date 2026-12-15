@@ -2315,7 +2315,14 @@ describe("the iOS app", () => {
         waitFor({ id: "transcript" }, 60_000),
         // The chat opens on its latest: Tern's reply and the turn after it are below the run.
         ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
-        tap({ id: "run-line", text: ".*actions?.*" }),
+        // A relaunch keeps the run open, and its card shows under its line: a tap then would
+        // close it. The line is tapped only while the card isn't there.
+        {
+          runFlow: {
+            when: { notVisible: card },
+            commands: [tap({ id: "run-line", text: ".*actions?.*" })],
+          },
+        },
         // Maestro counts a row behind the composer in view, and at the largest size the card can
         // stop there: from the chat's end it comes in from above, to the middle.
         { tapOn: { id: "jump-to-latest", optional: true } },
