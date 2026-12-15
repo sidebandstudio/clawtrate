@@ -149,6 +149,16 @@ test("F-033: Cmd/Ctrl+K opens the palette from anywhere, the rail's Search butto
   await expect(settingsPage(page).first()).toBeVisible();
 });
 
+test("F-745: a link in search has room for two full lines of larger text", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await search(page, "example.org");
+  await page.addStyleTag({ content: "html { font-size: 150% }" });
+  const address = group(page, "links").locator(".s-address").first();
+  await expect(address).toBeVisible();
+  await expect(address).toHaveCSS("line-height", "27px");
+  await expect(address).toHaveCSS("height", "54px");
+});
+
 test("F-033: one query searches bots, tasks, messages, files, links, routines and settings, and only the groups that found something are drawn", async ({
   page,
 }) => {
