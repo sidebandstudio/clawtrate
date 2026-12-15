@@ -677,7 +677,7 @@ test("F-065 a preview with no check waits for a held-back start to fail", async 
     throw error;
   });
   test.skip(
-    !result || ("text" in result && /Preview needs Chrome/.test(result.text)),
+    !result || /Preview needs Chrome/.test(typeof result === "string" ? result : result.text),
     "No Chrome.",
   );
   expect(JSON.stringify(result)).toMatch(/late start broke/);
