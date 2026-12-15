@@ -532,11 +532,9 @@ for (const [zoom, points] of [
   [2, { width: 900, height: 560 }],
 ] as const)
   test.describe(`Mac app at ${zoom * 100}%`, () => {
-    // Drawn at the zoom's pixel density, so a picture shows the window at its size in points.
-    test.use({
-      ...contextFor({ name: "mac", width: points.width / zoom, height: points.height / zoom }),
-      deviceScaleFactor: zoom,
-    });
+    test.use(
+      contextFor({ name: "mac", width: points.width / zoom, height: points.height / zoom }, "dark"),
+    );
 
     test("F-738: one pane keeps a title row for the window controls and drags by it", async ({
       page,
