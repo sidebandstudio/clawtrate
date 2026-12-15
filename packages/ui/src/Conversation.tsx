@@ -891,7 +891,7 @@ function TranscriptView({
     else pinAt(near ? element.scrollTop : null);
     following.current = near;
     setAtEnd(near);
-    setFarFromEnd(distance >= element.clientHeight);
+    setFarFromEnd(!near && distance >= element.clientHeight);
     if (near) setSeenActivity(activity);
   }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
   useEffect(() => {
