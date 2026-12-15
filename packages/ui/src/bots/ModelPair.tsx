@@ -170,6 +170,7 @@ export function ModelPair({
   onModel,
   onEffort,
   placeholder,
+  modelLabelShown = true,
   announce,
 }: {
   accounts: AccountsState;
@@ -185,6 +186,8 @@ export function ModelPair({
   onEffort: (effort: string) => void;
   /** Shown while no model is chosen: "Choose". */
   placeholder?: string;
+  /** False where a heading above already names Model: the select shows its value alone. */
+  modelLabelShown?: boolean;
   /** The screen's polite announcer: what a Refresh found is said there once. */
   announce: (text: string) => void;
 }) {
@@ -290,6 +293,7 @@ export function ModelPair({
       >
         <Select
           label="Model"
+          labelShown={modelLabelShown}
           value={model ?? placeholder ?? "Choose"}
           choices={[
             ...(menu.pinned ? [{ value: menu.pinned, label: menu.pinned }] : []),
