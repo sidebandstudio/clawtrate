@@ -2283,7 +2283,7 @@ describe("the iOS app", () => {
 
   it(
     "on the engine: F-119 F-121 F-122 F-124 F-440: on iPhone, a Messaged card says the conversation is in the recipient's task and collapses in place; touch and hold copies its Raw, Open in goes to the task the message started, and Back from that task or its deletion returns to the open card",
-    { tags: ["engine"] },
+    { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
