@@ -185,6 +185,7 @@ export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   codex: "Codex",
   claude: "Claude Code",
   opencode: "OpenCode",
+  kiro: "Kiro",
 };
 
 /**

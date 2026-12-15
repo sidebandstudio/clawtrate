@@ -27,6 +27,12 @@ export const AGENT_FACTS: Readonly<
     plan: "OpenCode",
     account: "OpenCode sign-in",
   },
+  kiro: {
+    name: "Kiro",
+    maker: "Kiro",
+    plan: "Kiro",
+    account: "Kiro sign-in",
+  },
 };
 
 /** How an install that didn't finish ended, first in its sentence. */

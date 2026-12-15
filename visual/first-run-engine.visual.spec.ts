@@ -21,6 +21,7 @@ const COMMANDS = {
   claude: "curl -fsSL https://claude.ai/install.sh | bash",
   codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
   opencode: "npm install -g opencode-ai@1",
+  kiro: "curl -fsSL https://cli.kiro.dev/install | bash",
 };
 
 const row = (

@@ -18,9 +18,19 @@ type InstallSystem = "posix" | "windows";
  * is built for: the OpenCode that its general instructions install now is a later major under the
  * same program name, whose routing and ACP behaviour are not assumed. It needs npm where the bot
  * runs. The engine never runs it, so an installed copy is never changed, overwritten or downgraded.
+ *
+ * Kiro's are the person's too: its maker's own install script for each system, as Kiro's
+ * installation page gives them (kiro.dev/docs/getting-started/installation, the CLI tab). The
+ * engine never fetches or runs them.
  */
 /** OpenCode's line, the same on macOS, Linux and Windows: copied by the person, never run here. */
 export const OPENCODE_LINE = "npm install -g opencode-ai@1";
+
+/** Kiro's lines: copied by the person, never run here. */
+export const KIRO_LINES: Readonly<Record<InstallSystem, string>> = {
+  posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+  windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
+};
 
 const INSTALLERS: Readonly<
   Record<KnownAgent, { by: "engine" | "person"; lines: Readonly<Record<InstallSystem, string>> }>
@@ -44,18 +54,21 @@ const INSTALLERS: Readonly<
     by: "person",
     lines: { posix: OPENCODE_LINE, windows: OPENCODE_LINE },
   },
+  kiro: { by: "person", lines: KIRO_LINES },
 };
 
 /**
  * Who starts each known kind's sign-in: the engine, as a plain child with no terminal, or the
  * person, in a terminal of their own. OpenCode's sign-in asks its questions in the terminal it
  * runs in, which a program the engine starts never has, so the person runs it and then asks the
- * engine to look again.
+ * engine to look again. Kiro's opens a browser, or shows a code in its terminal where it can't,
+ * so it is the person's too.
  */
 const SIGNED_IN_BY: Readonly<Record<KnownAgent, "engine" | "person">> = {
   claude: "engine",
   codex: "engine",
   opencode: "person",
+  kiro: "person",
 };
 
 /** Who starts `agent`'s sign-in: the engine, or the person, who then asks it to look again. */

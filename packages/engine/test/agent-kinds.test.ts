@@ -72,10 +72,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const UNOFFERED = KNOWN_AGENTS.filter((kind) => !isOffered(kind));
 
 describe("the agents an engine knows and the ones it offers", () => {
-  it("offers Claude Code and Codex alone, and knows OpenCode besides", () => {
+  it("offers Claude Code and Codex alone, and knows OpenCode and Kiro besides", () => {
     expect([...AGENTS].sort()).toEqual(["claude", "codex"]);
-    expect(UNOFFERED).toEqual(["opencode"]);
-    expect(AGENTS.some((kind) => kind === ("opencode" as string))).toBe(false);
+    expect(UNOFFERED).toEqual(["opencode", "kiro"]);
+    for (const kind of UNOFFERED)
+      expect(AGENTS.some((each) => each === (kind as string))).toBe(false);
   });
 
   it("gives every known kind its own install line and sign-in, never another program's", () => {
@@ -104,28 +105,39 @@ describe("the agents an engine knows and the ones it offers", () => {
     }
     expect(installLine("opencode", "aix")).toBeUndefined();
     expect(installedBy("opencode")).toBe("person");
+    // Kiro's: its own sign-in, and its maker's own line for each system, which the person runs.
+    expect(signInCommand("kiro")).toBe("kiro-cli login");
+    expect(SIGN_INS.kiro).toEqual({ program: "kiro-cli", args: ["login"], homeVariable: null });
+    for (const platform of ["darwin", "linux"] as const) {
+      expect(installLine("kiro", platform)).toBe("curl -fsSL https://cli.kiro.dev/install | bash");
+    }
+    expect(installLine("kiro", "win32")).toBe("irm 'https://cli.kiro.dev/install.ps1' | iex");
+    expect(installLine("kiro", "aix")).toBeUndefined();
+    expect(installedBy("kiro")).toBe("person");
     expect(installedBy("claude")).toBe("engine");
     expect(installedBy("codex")).toBe("engine");
   });
 
-  it("says which kinds need a chosen model: OpenCode, and neither offered one", () => {
-    expect(CHOICE_REQUIRED).toEqual({ codex: false, claude: false, opencode: true });
+  it("says which kinds need a chosen model: OpenCode and Kiro, and neither offered one", () => {
+    expect(CHOICE_REQUIRED).toEqual({ codex: false, claude: false, opencode: true, kiro: true });
   });
 
   it("refuses a subscription, a bot or a change naming a kind it doesn't offer, saying so", async () => {
     const record = testRecord(recordPath(), {
       deciders: subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
     });
-    const home = realpathSync(tempDir("opencode-home-"));
-    for (const [kind, payload] of [
-      ["subscription.add", { agent: "opencode", name: "Work", home }],
-      ["subscription.default.set", { agent: "opencode", subscription: "opencode" }],
-      ["bot.create", { name: "Ada", job: "Helps.", agent: "opencode" }],
-      ["bot.update", { botId: "bot-1", agent: "opencode" }],
-    ] as const) {
-      const result = commit(record, kind, payload);
-      expect(refusal(result), kind).toContain(NOT_OFFERED_LINE);
-      expect(result.events, kind).toEqual([]);
+    for (const agent of UNOFFERED) {
+      const home = realpathSync(tempDir(`${agent}-home-`));
+      for (const [kind, payload] of [
+        ["subscription.add", { agent, name: "Work", home }],
+        ["subscription.default.set", { agent, subscription: agent }],
+        ["bot.create", { name: "Ada", job: "Helps.", agent }],
+        ["bot.update", { botId: "bot-1", agent }],
+      ] as const) {
+        const result = commit(record, kind, payload);
+        expect(refusal(result), `${agent} ${kind}`).toContain(NOT_OFFERED_LINE);
+        expect(result.events, `${agent} ${kind}`).toEqual([]);
+      }
     }
     // Nothing of it was made, and the bot that was named runs on Codex as it did.
     const shell = record.shell();
@@ -200,14 +212,19 @@ describe("an agent the engine knows and doesn't offer, at its own work", () => {
       new Map([
         ["codex", codexLooking(async () => ({ found: true, signedIn: true }))],
         ["opencode", counting],
+        ["kiro", { ...counting, kind: "kiro" }],
       ]),
     );
     await work.lookAll();
     expect(work.list().map((each) => each.agent)).toEqual(["codex"]);
-    expect(row("opencode")).toBeUndefined();
     expect(looked).toBe(0);
-    for (const kind of ["agent.install", "agent.sign-in", "agent.sign-in.away"]) {
-      expect(await call(kind, { agent: "opencode" }), kind).toEqual({ refused: NOT_OFFERED_LINE });
+    for (const agent of UNOFFERED) {
+      expect(row(agent)).toBeUndefined();
+      for (const kind of ["agent.install", "agent.sign-in", "agent.sign-in.away"]) {
+        expect(await call(kind, { agent }), `${agent} ${kind}`).toEqual({
+          refused: NOT_OFFERED_LINE,
+        });
+      }
     }
     await settle();
     // Nothing started, Codex's sign-in or installer least of all.

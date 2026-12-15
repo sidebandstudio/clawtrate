@@ -1,5 +1,5 @@
 // An agent that speaks ACP, driven through its own program. The engine has one for OpenCode and
-// starts it only for a bot on an agent it offers.
+// one for Kiro, and starts either only for a bot on an agent it offers.
 
 import {
   COULD_NOT_LOOK,
@@ -14,11 +14,13 @@ import {
 import type { Clock } from "../clock.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
-import { ProgramNotFoundError } from "../find.ts";
+import { ProgramNotFoundError, SignInNeededError } from "../find.ts";
 import type { ProgramLaunch } from "../adapter.ts";
 import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
 import { runProgram, spawnProgram, type StartProgram } from "../name.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
+import { ACP_ERRORS } from "./protocol.ts";
+import { AcpRpcError } from "./rpc.ts";
 import { AcpSession, shownId } from "./session.ts";
 
 export interface AcpAdapterOptions {
@@ -49,15 +51,18 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   /**
-   * No permission mode: the agent's own settings say what it asks, and each ask is the person's
-   * to answer. No steering and no faster mode: the protocol has neither.
+   * The permission modes the agent is held to; with none, its own settings say what it asks
+   * (`ownPermissions`), and each ask is the person's to answer. No steering and no faster mode:
+   * the protocol has neither.
    */
   capabilities(): AgentCapabilities {
+    const permissionModes = this.#options.agent.permissionModes ?? [];
     return {
       canSteer: false,
       canResumeAfterRestart: this.#options.agent.canResumeAfterRestart,
-      permissionModes: this.#options.agent.permissionModes ?? [],
+      permissionModes,
       hasSpeedOption: false,
+      ...(permissionModes.length === 0 ? { ownPermissions: true } : {}),
       // A held agent's process keeps the model it was started on.
       ...(this.#options.agent.bind === undefined ? {} : { modelPerSession: true }),
     };
@@ -65,7 +70,8 @@ export class AcpAdapter implements AgentAdapter {
 
   /**
    * One process a session. Resolves once the conversation is started, loaded or resumed. Fails
-   * with `ProgramNotFoundError` when the program is not there to start.
+   * with `ProgramNotFoundError` when the program is not there to start, and `SignInNeededError`
+   * when it refused the conversation for want of a sign-in.
    */
   async openSession(given: OpenSessionInput): Promise<AgentSession> {
     const { agent } = this.#options;
@@ -94,7 +100,13 @@ export class AcpAdapter implements AgentAdapter {
         `${agent.name} is not installed: there is no \`${agent.program}\` on the PATH`,
       );
     const launch = acpLaunch(agent, program, { ...input, env }, host);
-    return this.#oneAtATime(() => this.#open(launch, input, host, heldTo));
+    return this.#oneAtATime(() => this.#open(launch, input, host, heldTo)).catch(
+      (error: unknown) => {
+        if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
+          throw new SignInNeededError(error.message);
+        throw error;
+      },
+    );
   }
 
   /** The session's program started and its conversation opened, while no other is starting. */
@@ -155,6 +167,8 @@ export class AcpAdapter implements AgentAdapter {
       try {
         const said = agent.signInList && (await runOf(agent.signInList.args));
         let signedIn = said === undefined ? undefined : agent.signInList?.read(said);
+        if (agent.sessionModels !== undefined)
+          return await this.#lookInSession(program, input, host, signedIn);
         const listing = agent.modelList;
         /** Its models, listed once a look needs them. */
         let models: readonly AgentModel[] | undefined;
@@ -187,6 +201,61 @@ export class AcpAdapter implements AgentAdapter {
       input.signal.addEventListener("abort", () => resolve(COULD_NOT_LOOK), { once: true }),
     );
     return Promise.race([this.#oneAtATime(run), stopped]);
+  }
+
+  /**
+   * The rest of a look at an agent whose models are a session's (`sessionModels`): signed in as
+   * its own run said, else as a session it opens says, refused for want of a sign-in or not; then,
+   * when `readModels` says so, the models that session lists, its current one marked as its own.
+   * A session that could not open, or listed nothing usable, could not be looked at.
+   */
+  async #lookInSession(
+    program: string,
+    input: LookInput,
+    host: LaunchHost,
+    said: boolean | undefined,
+  ): Promise<AgentLook> {
+    let listed: readonly AgentModel[] | "signed-out" | undefined;
+    if (said === undefined) {
+      listed = await this.#sessionModels(program, input, host);
+      if (listed === undefined) return COULD_NOT_LOOK;
+      if (listed === "signed-out") return { found: true, signedIn: false };
+    }
+    if (input.readModels?.({ signedIn: true }) === false) return { found: true, signedIn: true };
+    listed ??= await this.#sessionModels(program, input, host);
+    if (listed === undefined) return COULD_NOT_LOOK;
+    if (listed === "signed-out") return { found: true, signedIn: false };
+    return { found: true, signedIn: true, models: listed };
+  }
+
+  /**
+   * The models a session lists, read by the agent's `sessionModels`: one opened with no model,
+   * given no instructions or tools, sent no prompt and closed at once. `signed-out` when the
+   * agent refused it for want of a sign-in, by the protocol's own code; undefined when it could
+   * not open, or listed nothing usable.
+   */
+  async #sessionModels(
+    program: string,
+    input: LookInput,
+    host: LaunchHost,
+  ): Promise<readonly AgentModel[] | "signed-out" | undefined> {
+    const read = this.#options.agent.sessionModels;
+    if (read === undefined || input.signal.aborted) return undefined;
+    const asked: OpenSessionInput = { cwd: input.cwd, instructions: "", env: { ...input.env } };
+    const launch = acpLaunch(this.#options.agent, program, asked, host);
+    let session: AcpSession;
+    try {
+      session = await this.#open(launch, asked, host, null);
+    } catch (error) {
+      const signedOut = error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired;
+      return signedOut ? "signed-out" : undefined;
+    }
+    try {
+      const setting = session.settings.model;
+      return setting === undefined ? undefined : read(setting.values, setting.current);
+    } finally {
+      await session.close();
+    }
   }
 
   /**
