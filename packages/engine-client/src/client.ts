@@ -6,7 +6,6 @@ import {
   createStore,
   initialState,
   MAX_HISTORY_ITEMS,
-  questionPending,
   randomId,
   unansweredSend,
   type ClawtrateState,
@@ -894,9 +893,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const running = runningTurn(records.get(taskId));
       const steer = running?.steers ? running.turn : undefined;
       const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
-      // A question waiting for its answer holds it, in the place held messages wait.
+      // Questions can stay open after their turn ends. Only this turn can hold a send.
       const drawn = store.get().transcripts[taskId];
-      const held = drawn !== undefined && questionPending(drawn, activeRun(drawn));
+      const held = drawn && activeRun(drawn)?.pendingCards.some((card) => card.kind === "question");
       const row: OutgoingMessage = {
         id,
         text: shown.text,

@@ -53,7 +53,6 @@ import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons
 import {
   composerFor,
   couldNotStart,
-  questionPending,
   sendName,
   shelfMessages,
   unconfirmedNewTask,
@@ -533,6 +532,7 @@ export function Composer({
     [text, setText, setTaskKeys, focusRef],
   );
   const threadLinks = useContext(ThreadLinksContext);
+  const engine = threadLinks?.engine === true;
   const gatewayNow = threadLinks?.gatewayId ?? null;
   const listedTask = useCallback(
     (key: string) =>
@@ -583,6 +583,7 @@ export function Composer({
     bot: bot.name,
     connected,
     holding: holding !== null,
+    engine,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -772,7 +773,6 @@ export function Composer({
       // what the message links is exactly what its text shows. On the engine every chip goes, or
       // the message waits: a chip whose task the list no longer holds says why on itself.
       const keysNow = readDraftTasks(draftKey);
-      const engine = threadLinks?.engine === true;
       let sent: LinkedThread[] | null | undefined = [];
       if (keysNow.length > 0) {
         const read = { type: "linkTasks", keys: keysNow } as const;
@@ -885,8 +885,7 @@ export function Composer({
           readingSent(taskKey);
           asking.onSent();
         }
-        // A pending question holds every message, however it was sent.
-        if (view.mode === "hold") onAnnounce("Held until you answer");
+        if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
         // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
@@ -926,7 +925,7 @@ export function Composer({
       missingFiles,
       tokens,
       linked,
-      threadLinks,
+      engine,
       setTaskKeys,
       quotes,
       place,
@@ -1497,9 +1496,10 @@ export function Composer({
 
   // Rows on the shelf, oldest first, newest at the bottom.
   const rows: ReactNode[] = [];
-  const run = transcript?.runs.find((each) => each.id === runId) ?? null;
-  const asking = transcript ? questionPending(transcript, run ?? undefined) : false;
-  for (const message of shelfMessages(transcript)) {
+  const asking = view.mode === "hold";
+  const sendLabel = engine && asking ? "Hold" : sendName(view.mode);
+  const shelf = shelfMessages(transcript);
+  for (const message of shelf) {
     rows.push(
       <ShelfRow
         key={message.id}
@@ -1508,13 +1508,12 @@ export function Composer({
         stopping={view.stopping}
         asking={asking}
         act={act}
-        engine={threadLinks?.engine === true}
+        engine={engine}
         offline={!connected}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
           bringBack(place, taken.quotes);
-          const engine = threadLinks?.engine === true;
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
           setTextState((current) => {
@@ -1556,14 +1555,27 @@ export function Composer({
     );
   }
   if (needsYou) {
+    let notice = needsYou.text;
+    if (needsYou.kind === "question" && asking) {
+      if (
+        engine &&
+        (hasContent ||
+          shelf.some((message) => message.status === "queued" || message.status === "held"))
+      )
+        notice = `${bot.name} asked a question. Queued messages still run if you stop.`;
+      else if (!engine && text.trim())
+        notice = `${bot.name} asked a question. A message sent now is held until you answer.`;
+    }
     rows.push(
-      <div className="shelf-row" data-tone="warn" key="needs-you" data-testid="needs-you">
+      <div
+        className="shelf-row"
+        data-tone="warn"
+        data-wrap={engine && asking ? "" : undefined}
+        key="needs-you"
+        data-testid="needs-you"
+      >
         <span className="glyph" data-state="waiting" aria-hidden="true" />
-        <span className="shelf-text">
-          {needsYou.kind === "question" && text.trim()
-            ? `${bot.name} asked a question. A message sent now is held until you answer.`
-            : needsYou.text}
-        </span>
+        <span className="shelf-text">{notice}</span>
         <button type="button" className="button" data-size="sm" onClick={onReview}>
           Review
         </button>
@@ -1684,7 +1696,7 @@ export function Composer({
           view.menu === "hold"
             ? {
                 kind: "radio",
-                label: "Hold until you answer",
+                label: sendLabel,
                 hint: "↵",
                 checked: true,
                 onSelect: () => pick("hold"),
@@ -1818,9 +1830,7 @@ export function Composer({
                   data-testid="token-chip"
                   aria-busy={token.attach ? true : undefined}
                 >
-                  <span className="chip-tag">
-                    {chipTag(token.kind, threadLinks?.engine === true)}
-                  </span>
+                  <span className="chip-tag">{chipTag(token.kind, engine)}</span>
                   <b>{shown(token)}</b>
                   <button
                     type="button"
@@ -1852,9 +1862,7 @@ export function Composer({
                   // On the engine, a thread the list no longer holds keeps the title it was last
                   // listed with, on its face and its Remove alike. A gateway's chip is as it was.
                   const title =
-                    threadLinks?.engine && chip.state !== "open"
-                      ? (titlesSeen[key] ?? chip.title)
-                      : chip.title;
+                    engine && chip.state !== "open" ? (titlesSeen[key] ?? chip.title) : chip.title;
                   return (
                     <li
                       key={key}
@@ -2053,9 +2061,9 @@ export function Composer({
               ref={sendRef}
               type="button"
               className="icon-button send-button"
-              aria-label={sendName(view.mode)}
+              aria-label={sendLabel}
               aria-description={refusalReason ?? undefined}
-              title={refusalReason ?? sendName(view.mode)}
+              title={refusalReason ?? sendLabel}
               disabled={!canSend}
               data-testid="send"
               onClick={() => {
@@ -2244,8 +2252,15 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
-  // The engine hasn't got it yet: Edit and Cancel would name a message it has never seen.
+  // Until the engine's row arrives, Edit and Cancel would name a local id it has never seen.
   const going = message.onItsWay === true;
+  const label = going
+    ? message.unanswered
+      ? "Send unconfirmed"
+      : "Sending"
+    : held
+      ? "Held until you answer"
+      : "Queued";
   const edit = (
     <button
       type="button"
@@ -2274,7 +2289,7 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
-        <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
+        <b>{label}</b> <span>{message.text}</span>
       </span>
       {!going && (engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (

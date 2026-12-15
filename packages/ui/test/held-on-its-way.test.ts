@@ -1,6 +1,5 @@
-// A message sent on the engine while a question waits is held, and drawn at once as a row on its
-// way, under an id the engine has never seen (#2507): it offers nothing to press until the engine's
-// own message replaces it, which offers Edit and Cancel as any held message does.
+// While a question waits, "held" puts the temporary row on the shelf. Its id is local
+// until the engine's own message replaces it, so it has no actions (#2507).
 
 import type { ClawtrateBridge, OutgoingMessage } from "@clawtrate/core";
 import { createElement } from "react";
@@ -12,7 +11,7 @@ import { ShelfRow } from "../src/Composer.tsx";
 const held = (extra: Partial<OutgoingMessage>): OutgoingMessage => ({
   id: "m-1",
   text: "Keep the yearly ones too.",
-  mode: "new",
+  mode: "queue",
   status: "held",
   runId: null,
   messageSeq: null,
@@ -44,14 +43,23 @@ const buttons = (html: string) =>
   [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
 
 describe("a held message on the engine", () => {
-  it("F-468: on its way, is shown held with nothing to press", () => {
+  it("F-468: on its way, shows Sending with nothing to press", () => {
     const html = row(held({ id: "sending:1", onItsWay: true }));
-    expect(html).toContain("Held until you answer");
+    expect(html).toContain("Sending");
+    expect(html).not.toContain("Held until you answer");
     expect(html).toContain("Keep the yearly ones too.");
     expect(buttons(html)).toEqual([]);
   });
 
-  it("F-468: once the engine has it, offers Edit and Cancel", () => {
-    expect(buttons(row(held({})))).toEqual(["Edit", "Cancel"]);
+  it("F-468: a lost confirmation leaves the row unconfirmed with nothing to press", () => {
+    const html = row(held({ id: "sending:1", onItsWay: true, unanswered: true }));
+    expect(html).toContain("Send unconfirmed");
+    expect(buttons(html)).toEqual([]);
+  });
+
+  it("F-468: once the engine queues it, offers Edit and Cancel", () => {
+    const html = row(held({ status: "queued" }));
+    expect(html).toContain("Queued");
+    expect(buttons(html)).toEqual(["Edit", "Cancel"]);
   });
 });
