@@ -73,6 +73,7 @@ import {
   run,
   Stop,
   type Run,
+  type RunResult,
   type Secrets,
   type Signing,
 } from "./release-beta.ts";
@@ -672,6 +673,8 @@ function moveIntoPlace(staged: string, out: string): void {
 export interface EngineSession {
   signing: Signing;
   folder: string;
+  stopping: Stopping;
+  submit: (args: string[], timeout: number) => Promise<RunResult>;
 }
 
 /** The whole run. Returns the files it wrote to `options.out`, by name. */
@@ -682,7 +685,7 @@ export async function packageEngine(
 ): Promise<string[]> {
   const { version, targets, out, unsigned } = options;
   const macTargets = targets.filter((target) => target.startsWith("darwin-"));
-  const stopping = new Stopping(deps.exit);
+  const stopping = session?.stopping ?? new Stopping(deps.exit);
   if (existsSync(out) && (!statSync(out).isDirectory() || readdirSync(out).length))
     stop(`${out} already holds files. Remove it, or pass another --out.`);
 
@@ -759,7 +762,15 @@ export async function packageEngine(
     const macNodes = macTargets.map((target) => ({ target, file: nodeFile(target, "node") }));
     if (team && session) {
       await codesignNodes(deps.runner, session.signing, macNodes, team, stopping);
-      await notarizeNodes(deps.runner, session.signing, session.folder, macNodes, team, stopping);
+      await notarizeNodes(
+        deps.runner,
+        session.signing,
+        session.folder,
+        macNodes,
+        team,
+        stopping,
+        session.submit,
+      );
     } else if (team) {
       await signMacNodes(deps.runner, secrets!, deps.state, macNodes, team, stopping);
     }

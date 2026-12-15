@@ -24,7 +24,9 @@ import {
 import { basename, dirname, join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { zstdCompressSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { Stopping } from "../packaging/engine-stop.ts";
+import * as enginePackaging from "../packaging/engine-package.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -86,6 +88,7 @@ import {
 import { engineDefines, enginePackage } from "../packaging/update-defines.ts";
 import {
   engineFiles,
+  packEngine,
   SECRET_NAMES,
   SECURITY,
   Stop,
@@ -890,11 +893,18 @@ describe("a signed package", () => {
       teamId: TEAM,
     };
     try {
-      const written = await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps, {
-        signing,
-        folder,
-      });
-      expect(written).toContain(SIGNATURE_FILE);
+      using deps = vi.spyOn(enginePackaging, "DEPS").mockReturnValue(w.deps);
+      const stopping = new Stopping(w.deps.exit);
+      const install = vi.spyOn(stopping, "install");
+      const out = outOf(w.root);
+      const submit = vi.fn(async (args: string[]) => w.deps.runner(XCRUN, args));
+      expect(
+        await packEngine(w.deps.runner, VERSION, out, { signing, folder, submit, stopping }),
+      ).toEqual({ team: TEAM });
+      expect(install).toHaveBeenCalledOnce();
+      expect(submit).toHaveBeenCalledOnce();
+      expect(readdirSync(out).sort()).toEqual(engineFiles(VERSION).sort());
+      expect(deps).toHaveBeenCalledOnce();
     } finally {
       release();
     }
@@ -931,6 +941,8 @@ describe("a signed package", () => {
       packageEngine(parseOptions(["--version", VERSION], w.root), w.deps, {
         signing,
         folder: tempDir("engine-session-"),
+        stopping: new Stopping(w.deps.exit),
+        submit: async (args) => w.deps.runner(XCRUN, args),
       }),
     ).rejects.toThrow(`The Developer ID is team ZZZZZ99999, not the pinned team ${TEAM}.`);
     expect(existsSync(outOf(w.root))).toBe(false);
