@@ -137,18 +137,46 @@ function lstatOrCode(path: string): BigIntStats | string {
 }
 
 /**
+ * Whether a birth time this system gives is the folder's own even where it equals the change time.
+ * A Mac always gives the folder's own. On Linux, Node reads it with `statx`, which gives the
+ * folder's own or 0 where the file system keeps none; only where `statx` can't be used does it
+ * give the change time in its place, and then for every read. So one read whose birth time is not
+ * its change time proves it: `/proc`, which keeps no birth time, read without following a link
+ * (`look`). Where that can't be read or proves nothing, and on any other system, it is not.
+ */
+export function birthTimesOwn(
+  platform: NodeJS.Platform = process.platform,
+  look: () => Pick<BigIntStats, "birthtimeNs" | "ctimeNs"> = () =>
+    lstatSync("/proc", { bigint: true }),
+): boolean {
+  if (platform === "darwin") return true;
+  if (platform !== "linux") return false;
+  try {
+    const found = look();
+    return found.birthtimeNs !== found.ctimeNs;
+  } catch {
+    return false;
+  }
+}
+
+let ownHere: boolean | undefined;
+/** `birthTimesOwn` of this system, read once. */
+const birthTimesOwnHere = (): boolean => (ownHere ??= birthTimesOwn());
+
+/**
  * Which folder this is beyond its path: its inode, and its birth time, which tells apart a folder
  * made later that the file system gave the same inode. Not its device, which a remount, a restore
  * or a new computer changes for the person's own folder. Where the system keeps no birth time,
- * Node gives 0, or on Linux the change time, which moves as files are made inside: so off a Mac a
- * birth time equal to the change time is kept as 0, and a 0 leaves the inode. A Mac always gives
- * the folder's own birth time, which stays as files are made inside, so it is kept as it is.
+ * Node gives 0, or the change time, which moves as files are made inside: so unless the birth time
+ * is known to be the folder's own (`own`, `birthTimesOwn`), one equal to the change time is kept as
+ * 0, and a 0 leaves the inode. The folder's own stays as files are made inside, so it is kept as it
+ * is.
  */
 export const identityOf = (
   found: Pick<BigIntStats, "ino" | "birthtimeNs" | "ctimeNs">,
-  platform: NodeJS.Platform = process.platform,
+  own: boolean = birthTimesOwnHere(),
 ): string => {
-  const unknown = found.birthtimeNs === found.ctimeNs && platform !== "darwin";
+  const unknown = found.birthtimeNs === found.ctimeNs && !own;
   return `${found.ino}:${unknown ? 0n : found.birthtimeNs}`;
 };
 

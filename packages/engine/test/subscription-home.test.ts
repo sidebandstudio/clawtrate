@@ -27,6 +27,7 @@ import {
   type Payload,
 } from "../src/index.ts";
 import {
+  birthTimesOwn,
   identityOf,
   sameFolder,
   SUBSCRIPTIONS_FOLDER,
@@ -350,14 +351,29 @@ describe("which folder this is: its inode and its birth time", () => {
   const read = (ino: bigint, birthtimeNs: bigint, ctimeNs: bigint) =>
     ({ ino, birthtimeNs, ctimeNs }) as BigIntStats;
 
-  it("keeps a Mac's birth time even while it equals the change time; elsewhere that reads as none", () => {
-    expect(identityOf(read(5n, 10n, 10n), "darwin")).toBe("5:10");
-    for (const platform of ["linux", "win32"] as const) {
-      expect(identityOf(read(5n, 10n, 10n), platform), platform).toBe("5:0");
+  it("keeps a birth time equal to the change time only where it is known to be the folder's own", () => {
+    expect(identityOf(read(5n, 10n, 10n), true)).toBe("5:10");
+    expect(identityOf(read(5n, 10n, 10n), false)).toBe("5:0");
+    for (const own of [true, false]) {
+      expect(identityOf(read(5n, 10n, 12n), own), String(own)).toBe("5:10");
+      expect(identityOf(read(5n, 0n, 12n), own), String(own)).toBe("5:0");
     }
-    for (const platform of ["darwin", "linux", "win32"] as const) {
-      expect(identityOf(read(5n, 10n, 12n), platform), platform).toBe("5:10");
-      expect(identityOf(read(5n, 0n, 12n), platform), platform).toBe("5:0");
+  });
+
+  it("knows birth times are a folder's own on a Mac, and on Linux once /proc shows one apart from its change time", () => {
+    const proc = (birthtimeNs: bigint, ctimeNs: bigint) => () => ({ birthtimeNs, ctimeNs });
+    const unread = () => {
+      throw new Error("ENOENT");
+    };
+    expect(birthTimesOwn("darwin", unread)).toBe(true);
+    // Read with statx: none kept for /proc, so 0 against its change time.
+    expect(birthTimesOwn("linux", proc(0n, 5n))).toBe(true);
+    expect(birthTimesOwn("linux", proc(3n, 5n))).toBe(true);
+    // The change time in its place, as where statx can't be used: nothing is proven.
+    expect(birthTimesOwn("linux", proc(5n, 5n))).toBe(false);
+    expect(birthTimesOwn("linux", unread)).toBe(false);
+    for (const platform of ["win32", "freebsd"] as const) {
+      expect(birthTimesOwn(platform, proc(0n, 5n)), platform).toBe(false);
     }
   });
 
@@ -375,14 +391,20 @@ describe("which folder this is: its inode and its birth time", () => {
 });
 
 describe("confirming the same folder again", () => {
-  /** A record whose folders are read as on a Mac, which a restart opens again. */
-  function confirming() {
+  /**
+   * A record whose folders' birth times are their own unless `own` is false (as on a Mac, or on
+   * Linux with statx), or as this system's are with `system`, which a restart opens again.
+   */
+  function confirming(own: boolean | "system" = true) {
     const engineHome = realpathSync(tempDir("engine-home-"));
     const path = recordPath();
     const open = () =>
       testRecord(path, {
         newId: randomUUID,
-        deciders: subscriptionDeciders({ engineHome, platform: "darwin" }),
+        deciders: subscriptionDeciders({
+          engineHome,
+          ...(own === "system" ? {} : { birthTimesOwn: own }),
+        }),
       });
     let record = open();
     /** Models seen for it, as a look saves them. */
@@ -462,6 +484,29 @@ describe("confirming the same folder again", () => {
         c.seeModels(id);
       }
     });
+  }
+
+  // Real folders on Linux, read as the engine reads them there, where a new folder's birth time is
+  // often its change time until something is written in it.
+  for (const [what, folder] of folders) {
+    it.runIf(process.platform === "linux")(
+      `on Linux, keeps the identity and models of ${what} after files are written in it, a restart included`,
+      () => {
+        expect(birthTimesOwn()).toBe(true);
+        const c = confirming("system");
+        const { id, home } = c.add(folder());
+        const before = c.kept(id);
+        expect(before.identity).toBe(real(home));
+        writeFileSync(join(home, "auth.json"), "sample");
+        expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+        expect(c.kept(id)).toEqual(before);
+        c.restart();
+        mkdirSync(join(home, "sessions"));
+        expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
+        expect(c.kept(id)).toEqual(before);
+        expect(before.models).toContain("alpha-model");
+      },
+    );
   }
 
   it("keeps an identity kept with its device in front when it is the same folder", () => {

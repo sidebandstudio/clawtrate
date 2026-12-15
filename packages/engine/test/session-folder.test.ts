@@ -28,7 +28,7 @@ import {
   type Payload,
 } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
-import { identityOf } from "../src/subscriptions/home.ts";
+import { birthTimesOwn, identityOf } from "../src/subscriptions/home.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { conversationGoesOn } from "../src/turns/runner.ts";
 import { BEFORE_AGENT_HOME, recordPath, testRecord } from "./helpers.ts";
@@ -729,9 +729,9 @@ for (const as of ["kept", "coarse", "absent"] as const)
         expect(back.ino).toBe(inoA);
         expect(e.identity(work.id)).toBe(identityOf(back));
         // Kept as 0 when added only where the birth time was the change time then on a system
-        // that may give the change time for none (not a Mac), or is none; read as itself now
-        // unless there is none.
-        const tiedAsNone = as === "coarse" && process.platform !== "darwin";
+        // that may give the change time for none (`birthTimesOwn`), or is none; read as itself
+        // now unless there is none.
+        const tiedAsNone = as === "coarse" && !birthTimesOwn();
         expect(a.endsWith(":0")).toBe(as === "absent" || tiedAsNone);
         expect(identityOf(back).endsWith(":0")).toBe(as === "absent");
         const prompts = e.stand.prompted.length;
