@@ -105,7 +105,7 @@ const bridgeOf = (state: ClawtrateState) =>
     subscribe: () => () => {},
   }) as unknown as ClawtrateBridge;
 
-/** The dialog as drawn first: New bot on its Account step with `chosen`, or first-bot setup. */
+/** The dialog as drawn first: New bot on its Runs on step with `chosen`, or first-bot setup. */
 function draw(
   {
     engine,
@@ -225,7 +225,7 @@ describe("New bot on the engine", () => {
     expect(create(chosen)).toContain("disabled");
   });
 
-  it("F-034: reopens a draft kept on Connect an account at its Account step, the draft kept", () => {
+  it("F-034: reopens a draft kept on Connect an account at its Runs on step, the draft kept", () => {
     remember("new-bot", {
       draft: {
         name: "Ada",
@@ -252,8 +252,9 @@ describe("New bot on the engine", () => {
         }),
       }),
     ).replaceAll("&#x27;", "'");
-    expect(html).toContain(">Account</h2>");
-    expect(html).toContain("Choose the account Ada runs on.");
+    expect(html).toContain(">Runs on</h2>");
+    expect(html).toContain("Choose the subscription Ada runs on.");
+    expect(html).toContain(">No subscriptions yet</h4>");
     expect(html).toContain("To run Ada, set up Claude Code or Codex on this Mac.");
     expect(html).not.toContain("Connect an account");
   });
@@ -291,8 +292,17 @@ describe("New bot on the engine", () => {
     expect(createLine(missing)).toBe("Claude Code isn't on this Mac, so it can't run this bot.");
   });
 
-  it("says to choose while nothing is, and why when nothing can be", () => {
-    expect(createLine(draw({ engine: true }))).toBe("Choose what this bot runs on.");
+  it("F-472: Runs on asks once which subscription the bot should use", () => {
+    const html = draw({ engine: true });
+    expect(html).toContain(">Runs on</h2>");
+    expect(html).toContain("Choose the subscription Ada runs on.");
+    expect(html).toContain('role="radiogroup" aria-label="Subscriptions"');
+    expect(html).not.toContain(">Subscriptions</h4>");
+    expect(create(html)).toContain("disabled");
+    expect(createLine(html)).toBeNull();
+  });
+
+  it("says why no subscription can be chosen", () => {
     expect(createLine(draw({ engine: true }, [CLAUDE, WORK]))).toBe(
       "Neither Claude Code nor Codex is ready on this Mac yet.",
     );

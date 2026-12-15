@@ -8,6 +8,7 @@
       name="description"
       content="Run Codex and Claude Code side by side with the free, open-source Mac app. Import bots from OpenClaw or Hermes. Join the Clawtrate Cloud and Enterprise waitlist."
     />
+    <link rel="canonical" href="https://clawtrate.dev/" />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#000000" />
     <!-- The link preview. tools/brand/src/make-cards.ts draws social.png. -->
@@ -28,6 +29,112 @@
       content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
     />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Clawtrate · Run Codex and Claude Code on your Mac" />
+    <meta
+      name="twitter:description"
+      content="Run Codex and Claude Code side by side with the free, open-source Mac app. Import bots from OpenClaw or Hermes. Join the Clawtrate Cloud and Enterprise waitlist."
+    />
+    <meta name="twitter:image" content="https://clawtrate.dev/social.png" />
+    <meta
+      name="twitter:image:alt"
+      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://clawtrate.dev/#organization",
+            "name": "Clawtrate",
+            "url": "https://clawtrate.dev/",
+            "logo": "https://clawtrate.dev/apple-touch-icon.png",
+            "sameAs": ["https://github.com/sidebandstudio/clawtrate"]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://clawtrate.dev/#website",
+            "url": "https://clawtrate.dev/",
+            "name": "Clawtrate",
+            "description": "Run Codex and Claude Code side by side with the free, open-source Mac app.",
+            "publisher": { "@id": "https://clawtrate.dev/#organization" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://clawtrate.dev/#app",
+            "name": "Clawtrate",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "macOS 13 or later",
+            "url": "https://clawtrate.dev/",
+            "downloadUrl": "https://clawtrate.dev/download/mac/",
+            "image": "https://clawtrate.dev/social.png",
+            "license": "https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "publisher": { "@id": "https://clawtrate.dev/#organization" },
+            "description": "Run Codex and Claude Code side by side with the free, open-source Mac app. Import bots from OpenClaw or Hermes."
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://clawtrate.dev/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What do I need?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "A Mac running macOS 13 or later, with Apple silicon or Intel, and access to Codex or Claude Code. The Mac beta is signed and notarized."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is the app free?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. The desktop app is free under the MIT license. Your provider's rates and usage limits still apply. Cloud is optional and has a separate waitlist."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Do I still need OpenClaw?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. Clawtrate runs your bots directly through Codex or Claude Code. If you have OpenClaw or Hermes bots, you can preview what will come across before you import them."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Where does my work go?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Your task history stays on the computer running the bot. Your agent program sends the context it needs to its provider under your account. Clawtrate doesn't keep a copy of your provider sign-in."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can my bots work together?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Give each bot a role. Ask a researcher to hand findings to a writer, or a coder to send a patch to a reviewer. Each bot gets its own task."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I use Windows or iPhone?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "The public beta is for Mac. Windows and iPhone builds are in development."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
     <link rel="icon" href="favicon.png" sizes="32x32" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <link

@@ -76,7 +76,7 @@ test("F-627: New bot with a job keeps it as the bot's SOUL.md, and its first con
   await job.fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
-    .getByRole("radiogroup", { name: "Accounts" })
+    .getByRole("radiogroup", { name: "Subscriptions" })
     .getByRole("radio", { name: /^Your ChatGPT plan/ })
     .click();
   await dialog.getByRole("button", { name: "Create and set up" }).click();

@@ -1,6 +1,6 @@
 // A person's first bot on the engine, made through New bot as it is: the engine's own accounts,
 // each in its own words, one of them chosen, then a message and the scripted reply; then a second
-// bot through New bot's Account step, whose one model reads as words. Each bot is checked in the
+// bot through New bot's Runs on step, whose one model reads as words. Each bot is checked in the
 // engine's own record, since both agents share the scripted adapter and their replies are alike:
 // the engine holds its record alone while it runs, so it is read once the host has stopped.
 
@@ -46,7 +46,7 @@ test("New bot makes a bot on an account the engine lists, in its words, and the 
     await page.keyboard.press("ControlOrMeta+n");
     const dialog = page.getByTestId("new-bot");
     await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
-    const accounts = dialog.getByRole("radiogroup", { name: "Account" });
+    const accounts = dialog.getByRole("radiogroup", { name: "Subscription" });
     for (const name of [CODEX, CLAUDE])
       await expect(accounts.getByRole("radio", { name, exact: true })).toBeVisible();
     await expect(accounts.getByRole("radio")).toHaveCount(2);
@@ -63,13 +63,13 @@ test("New bot makes a bot on an account the engine lists, in its words, and the 
       page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
     ).toHaveCount(1);
 
-    // A second bot, through New bot's own Account step.
+    // A second bot, through New bot's own Runs on step.
     await page.keyboard.press("ControlOrMeta+n");
     await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
     await dialog.getByRole("textbox", { name: "Name" }).fill("Bea");
     await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Helps.");
     await dialog.getByRole("button", { name: "Next" }).click();
-    const choices = dialog.getByRole("radiogroup", { name: "Accounts" });
+    const choices = dialog.getByRole("radiogroup", { name: "Subscriptions" });
     for (const name of [CODEX, CLAUDE])
       await expect(choices.getByRole("radio", { name, exact: true })).toBeVisible();
     await expect(choices.getByRole("radio")).toHaveCount(2);

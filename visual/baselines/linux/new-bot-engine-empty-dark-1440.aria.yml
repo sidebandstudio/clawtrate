@@ -108,16 +108,16 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "Account":
+- dialog "Runs on":
   - banner:
     - button "Back to the picture"
-    - heading "Account" [level=2]
+    - heading "Runs on" [level=2]
     - button "Close"
-  - paragraph: Choose the account Viral runs on.
-  - heading "No accounts yet" [level=4]
+  - paragraph: Choose the subscription Viral runs on.
+  - heading "No subscriptions yet" [level=4]
   - paragraph: To run Viral, set up Claude Code or Codex on this Mac.
   - button "Set up"
-  - radiogroup "Accounts"
+  - radiogroup "Subscriptions"
   - contentinfo:
     - button "Create and set up" [disabled]
   - status

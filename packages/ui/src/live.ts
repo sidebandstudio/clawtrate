@@ -333,11 +333,12 @@ export function lifecycleWords(
   bot: Pick<Bot, "name">,
   run: Run | undefined,
   last: Run | undefined,
+  waitingTitle?: string,
 ): string | null {
   if (run) {
     if (run.state === "stopping") return "Stopping";
     if (run.state === "waiting" || run.pendingCards.length > 0)
-      return `${bot.name} is waiting for you`;
+      return waitingTitle || `${bot.name} is waiting for you`;
     return `${bot.name} is working`;
   }
   // An ending nothing established is not announced as one.

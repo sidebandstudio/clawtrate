@@ -53,7 +53,7 @@ async function newBot(page: Page, engine: AccountsEngine, name: string) {
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
-    .getByRole("radiogroup", { name: "Accounts" })
+    .getByRole("radiogroup", { name: "Subscriptions" })
     .locator('[data-value="claude:claude"]')
     .click();
   await dialog.getByTestId("create").click();

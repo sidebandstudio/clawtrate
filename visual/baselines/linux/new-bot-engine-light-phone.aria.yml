@@ -69,14 +69,13 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "Account":
+- dialog "Runs on":
   - banner:
     - button "Back to the picture"
-    - heading "Account" [level=2]
+    - heading "Runs on" [level=2]
     - button "Close"
-  - paragraph: Choose the account Viral runs on.
-  - radiogroup "Accounts":
-    - heading "Subscriptions" [level=4]
+  - paragraph: Choose the subscription Viral runs on.
+  - radiogroup "Subscriptions":
     - list:
       - listitem:
         - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.

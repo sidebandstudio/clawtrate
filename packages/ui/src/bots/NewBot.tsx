@@ -1,7 +1,7 @@
 // New bot (bots.md sections 3 and 4): the picture, the name and what it is for, then the
-// Account step, then Create. What was entered is kept until the app quits, through a request for
+// Runs on step, then Create. What was entered is kept until the app quits, through a request for
 // access; Create clears it. First-bot setup names the bot, takes what it is for if the person gives
-// it, and chooses its account in one step, with the starter bots beside it.
+// it, and chooses its subscription in one step, with the starter bots beside it.
 
 import type { AccountsState, Bot, ConnectionState, CreatedBot, HostInfo } from "@clawtrate/core";
 import {
@@ -91,7 +91,7 @@ const freshDraft = (): Draft => ({
 
 /**
  * Kept until the app quits: closing the dialog does not lose what was entered. A draft kept on the
- * gateway's Connect page, by an earlier build, is on Account.
+ * gateway's Connect page, by an earlier build, opens on Runs on.
  */
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 const KEPT = "new-bot";
@@ -450,7 +450,7 @@ export function NewBot({
       }
       setPictureFailed(false);
       if (first && firstChoice) chooseFirstAccount(firstChoice.account.id);
-      announce(first ? "Checking this account…" : "Creating the bot");
+      announce(first ? "Checking this subscription…" : "Creating the bot");
       const starters = first && startersShown ? ticked : [];
       if (starters.length === 0) {
         await send(sent, avatar);
@@ -766,7 +766,7 @@ export function NewBot({
               {jobField(true)}
             </label>
             <AccountChoices
-              label="Account"
+              label="Subscription"
               list={accounts.accounts}
               accounts={accounts}
               bots={bots}
@@ -918,7 +918,7 @@ export function NewBot({
       <header className="b-head">
         {back("Back to the picture", () => setStep("look"))}
         <h2 id="create-title" tabIndex={-1}>
-          Account
+          Runs on
         </h2>
         {close}
       </header>
@@ -928,7 +928,9 @@ export function NewBot({
     const chosenAccount = accounts.accounts.find((each) => each.id === draft.account) ?? null;
     const anyReady = accounts.accounts.some((each) => engineState(each, computer) === null);
     const line =
-      !loading && accounts.accounts.length > 0 && (draft.account === null || chosenAccount !== null)
+      !loading &&
+      accounts.accounts.length > 0 &&
+      (chosenAccount !== null || (draft.account === null && !anyReady))
         ? engineCreateLine(chosenAccount, anyReady, computer)
         : null;
     // An agent that listed its models offers them; one with only its default says it in words.
@@ -956,9 +958,9 @@ export function NewBot({
             </button>
           </div>
         )}
-        <p className="b-lead">Choose the account {name} runs on.</p>
+        <p className="b-lead">Choose the subscription {name} runs on.</p>
         {loading && (
-          <div aria-busy="true" aria-label="Loading accounts" data-testid="accounts-loading">
+          <div aria-busy="true" aria-label="Loading subscriptions" data-testid="accounts-loading">
             <div className="skeleton" style={{ height: 58, width: "100%" }} />
             <div className="skeleton" style={{ height: 58, width: "100%" }} />
             <div className="skeleton" style={{ height: 58, width: "100%" }} />
@@ -969,7 +971,7 @@ export function NewBot({
             <span className="empty-mark">
               <LockIcon />
             </span>
-            <h4>No accounts yet</h4>
+            <h4>No subscriptions yet</h4>
             <p>{`To run ${name}, set up Claude Code or Codex on ${computer}.`}</p>
             {canSetUp && (
               <div style={{ marginTop: 12 }}>
@@ -988,7 +990,7 @@ export function NewBot({
           </div>
         )}
         <AccountChoices
-          label="Accounts"
+          label="Subscriptions"
           list={loading ? [] : accounts.accounts}
           accounts={accounts}
           bots={bots}

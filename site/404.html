@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Page not found · Clawtrate</title>
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#101112" />
+    <link rel="icon" href="/favicon.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/figtree-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <style>
+      body {
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+        min-height: 100svh;
+      }
+      .missing {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 40px var(--edge) max(48px, 12svh);
+        text-align: center;
+      }
+      .missing-art {
+        width: min(100%, 720px, 86svh);
+        height: auto;
+        color: var(--text);
+      }
+      .missing h1 {
+        margin: clamp(28px, 4svh, 44px) 0 0;
+        font-size: clamp(34px, 4.1vw, 64px);
+        line-height: 1.05;
+        letter-spacing: -0.055em;
+        font-weight: 600;
+      }
+      .missing .btn {
+        margin-top: clamp(24px, 4svh, 36px);
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-weight: 600;
+      }
+      .missing .btn:hover {
+        background: var(--bg-inverse);
+        color: var(--text-inverse);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .peek {
+          transform-origin: 360px 136px;
+          animation: peek 800ms var(--ease);
+        }
+        @keyframes peek {
+          from {
+            transform: rotate(-20deg);
+          }
+          65% {
+            transform: rotate(3deg);
+          }
+        }
+      }
+      @media (max-height: 480px) {
+        .missing {
+          padding-block: 20px 32px;
+        }
+        .missing-art {
+          width: min(100%, 70svh);
+        }
+        .missing h1 {
+          margin-top: 16px;
+        }
+        .missing .btn {
+          margin-top: 18px;
+        }
+      }
+    </style>
+    <script>
+      // Dark unless this visitor chose light on the site.
+      try {
+        if (localStorage.getItem("theme") === "light")
+          document.documentElement.dataset.theme = "light";
+      } catch (e) {}
+      document.documentElement.classList.add("js");
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+
+    <header class="bar">
+      <div class="bar-inner">
+        <a class="brand" href="/" aria-label="Clawtrate, home">
+          <img src="/logo.webp" width="32" height="32" alt="" />
+          <span>Clawtrate</span>
+        </a>
+        <nav aria-label="Sections">
+          <a href="/">Overview</a>
+          <a href="/use-cases/">Use cases</a>
+          <a href="/docs/">Docs</a>
+          <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
+        </nav>
+        <div class="bar-end">
+          <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
+            <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.75" />
+              <path
+                d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"
+              />
+            </svg>
+            <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />
+            </svg>
+          </button>
+          <a class="btn btn-small" href="/download/mac/">Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="missing">
+      <svg class="missing-art" viewBox="0 0 720 272" overflow="visible" aria-hidden="true">
+        <defs>
+          <path
+            id="four"
+            fill-rule="evenodd"
+            d="M124 10H178V168H208V210H178V262H130V210H12V172ZM130 81 65 168H130Z"
+          />
+          <!-- The Lantern looks through the zero. Leave room above the rim for its lamp. -->
+          <clipPath id="opening">
+            <circle cx="360" cy="136" r="87" />
+            <path d="M343 100V-28H520V125H410V100Z" />
+          </clipPath>
+          <clipPath id="lantern">
+            <path
+              d="M0 100Q53 64 119 81C137 15 198 -5 235 46L244 46 255 68A25.5 25.5 0 1 1 231 74L217 55 220 52C193 21 151 48 140 87C255 135 257 323 90 343H0Z"
+            />
+          </clipPath>
+          <radialGradient id="glow">
+            <stop offset=".3" stop-color="#ffb251" stop-opacity=".48" />
+            <stop offset="1" stop-color="#ff9f3b" stop-opacity="0" />
+          </radialGradient>
+        </defs>
+        <g fill="currentColor">
+          <use href="#four" />
+          <circle cx="360" cy="136" r="130" />
+          <use href="#four" x="500" />
+        </g>
+        <circle cx="360" cy="136" r="87" fill="var(--bg)" />
+        <g class="peek" clip-path="url(#opening)">
+          <g transform="translate(247 -12) scale(.82)">
+            <circle fill="url(#glow)" cx="249" cy="93" r="56" />
+            <image
+              href="/media/encore.webp"
+              width="1100"
+              height="366.67"
+              clip-path="url(#lantern)"
+            />
+          </g>
+        </g>
+      </svg>
+      <h1><span class="read">404. </span>Page not found</h1>
+      <a class="btn" href="/">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M16.5 10h-13M9 4.5 3.5 10 9 15.5" />
+        </svg>
+        Back home
+      </a>
+    </main>
+
+    <script src="/theme.js" defer></script>
+  </body>
+</html>

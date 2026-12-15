@@ -36,13 +36,13 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const dialog = (page: Page) => page.getByTestId("new-bot");
 
-/** New bot, named and given its job, on its Account step with an account chosen. */
+/** New bot, named and given its job, on its Runs on step with an account chosen. */
 async function toAccount(page: Page) {
   await page.keyboard.press("ControlOrMeta+n");
   await dialog(page).getByRole("textbox", { name: "Name" }).fill("Wren");
   await dialog(page).getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog(page).getByRole("button", { name: "Next" }).click();
-  await expect(dialog(page).getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
+  await expect(dialog(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
   await dialog(page)
     .getByRole("radio", { name: /^Your ChatGPT plan/ })
     .click();

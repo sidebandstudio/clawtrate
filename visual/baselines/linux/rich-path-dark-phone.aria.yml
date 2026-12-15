@@ -27,5 +27,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: Take the ridge trail The bridges are closed for repairs. The ridge takes 20 minutes longer. I saved the report with the trail crew’s notes. Open the Word draft"
 - status

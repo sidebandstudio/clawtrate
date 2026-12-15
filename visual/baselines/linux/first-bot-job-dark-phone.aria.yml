@@ -16,7 +16,7 @@
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
     - text: Keeps my reading list and tells me what to read next.
-  - radiogroup "Account":
+  - radiogroup "Subscription":
     - heading "Subscriptions" [level=4]
     - list:
       - listitem:
