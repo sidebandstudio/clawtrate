@@ -9300,6 +9300,7 @@ describe("the iOS app", () => {
         notSee({ id: "make-bot-main-chat" }),
         notSee(reply),
       ]);
+      await shoot("make-bot-main-chat-opened", "dark");
     },
   );
 
