@@ -168,7 +168,9 @@ export function buildHandoff(parts: HandoffParts): string | undefined {
   // The opening request: what the task is for, kept whatever came after it.
   const inWindow = !parts.earlier && entries[0]?.who === PERSON ? entries[0] : undefined;
   const opening = parts.opening ?? inWindow;
-  const rest = inWindow !== undefined && parts.opening === undefined ? entries.slice(1) : entries;
+  // An opening read on its own is also the first entry when the line it follows is just before
+  // the messages read: it is said once.
+  const rest = entries.filter((entry) => entry.id !== opening?.id);
   if (opening === undefined && rest.length === 0) return undefined;
   const max = parts.max ?? HANDOFF_MAX_CHARS;
   const shown = parts.files.slice(0, HANDOFF_FILES).map(named);
@@ -201,7 +203,7 @@ export function buildHandoff(parts: HandoffParts): string | undefined {
   let from = rest.length;
   while (from > 0 && take(texts[from - 1]!)) from -= 1;
   // An opening from the window that did not fit is the first of those left out.
-  const unkept = opening === inWindow && !pinned && opening !== undefined ? [opening] : [];
+  const unkept = opening !== undefined && !pinned && rest.length < entries.length ? [opening] : [];
   const left = [...unkept, ...rest.slice(0, from)];
   const said = leftOutLine(left, parts.earlier, rest[from]?.id, parts);
   const leftOut = said === undefined ? undefined : cutUnits(said, LEFT_OUT_CHARS);
