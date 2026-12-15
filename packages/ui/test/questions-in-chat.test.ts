@@ -226,7 +226,9 @@ describe("a bot's questions in a long turn on the engine", () => {
   it("draws every bot message the same way, short or long", () => {
     const html = render(asking());
     const bots = [
-      ...html.matchAll(/<div class="msg" data-role="assistant"><div class="(bubble)"/g),
+      ...html.matchAll(
+        /<div class="msg" data-role="assistant"><span class="msg-sender visually-hidden">Ada<\/span><div class="(bubble)"/g,
+      ),
     ];
     expect(bots).toHaveLength(2);
   });
