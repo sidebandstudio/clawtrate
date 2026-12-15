@@ -50,6 +50,10 @@ async function openPage(page: Page, name: string, query = ADMIN) {
     w.machineA = w.clawtrateFixture.getState();
   });
   await row(page, name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await expect(heading(page, name)).toBeVisible();
 }
 
@@ -244,11 +248,19 @@ test.describe("Routines across a change of machine", () => {
     });
     await page.getByRole("button", { name: "Routines", exact: true }).click();
     await row(page, "Plan the week").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(heading(page, "Plan the week")).toBeVisible();
     await toMachineB(page, "same");
     await expectHomeWithout(page, "Plan the week");
     // B's routine with the same id, and its own runs.
     await row(page, "Water the orchard").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(heading(page, "Water the orchard")).toBeVisible();
     const runs = view(page).getByTestId("run-row");
     await expect(runs.first()).toBeVisible();
@@ -349,6 +361,10 @@ test.describe("Routines across a change of machine", () => {
         await expect.poll(() => hasRoutine(page, "routine-week")).toBe(false);
         await away(page, routines);
         await row(page, "Water the orchard").locator(".r-row-main").click();
+        await page
+          .getByTestId("routine-editor")
+          .getByRole("button", { name: "Runs and details" })
+          .click();
         await expect(heading(page, "Water the orchard")).toBeVisible();
         // A's reply comes back now.
         await page.evaluate(() => (window as unknown as { releaseDelete(): void }).releaseDelete());
@@ -376,6 +392,7 @@ test.describe("Routines across a change of machine", () => {
       // A is away at the same target, its list kept; Routines is opened from it.
       await setConnection(page, { status: "reconnecting" });
       await openRoutines(page);
+      // Not connected, nothing writes: the row opens the routine's page.
       await row(page, "Plan the week").locator(".r-row-main").click();
       await expect(heading(page, "Plan the week")).toBeVisible();
       await toMachineB(page, routines);
@@ -422,6 +439,10 @@ test.describe("Routines across a change of machine", () => {
     await identityGap(page);
     await toMachineB(page, "same");
     await row(page, "Water the orchard").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(heading(page, "Water the orchard")).toBeVisible();
     await expect(view(page).getByTestId("routine-deleted")).toHaveCount(0);
     await expect(view(page).getByTestId("routine-actions")).toBeVisible();
@@ -435,6 +456,10 @@ test.describe("Routines across a change of machine", () => {
     await identityGap(page);
     await view(page).getByRole("button", { name: "Back to routines" }).first().click();
     await row(page, "Morning digest").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(heading(page, "Morning digest")).toBeVisible();
     await expect(view(page).getByTestId("routine-deleted")).toHaveCount(0);
     expect(await writes(page)).toEqual([]);

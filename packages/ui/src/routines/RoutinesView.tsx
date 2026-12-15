@@ -874,7 +874,36 @@ export function RoutinesView({
   } | null>(null);
   const edit = (target: EditorTarget) => admin && setEditor(target);
   const remove = (routine: Routine) => admin && setDeleting(routine);
-  const closeEditor = () => setEditor(null);
+  // A row pressed opens the editor; as it closes, focus goes back to that row, wherever its
+  // routine is listed now (a new time moves it to another day).
+  const pressed = useRef<string | null>(null);
+  const backToRow = () => {
+    const id = pressed.current;
+    pressed.current = null;
+    if (id === null) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active !== null && active !== document.body && active.isConnected) return;
+      document
+        .querySelector<HTMLElement>(`[data-routine="${CSS.escape(id)}"] .r-row-main`)
+        ?.focus();
+    });
+  };
+  const closeEditor = () => {
+    setEditor(null);
+    backToRow();
+  };
+  /**
+   * A routine's row or a day's entry pressed: with admin its editor, as the schedule is changed
+   * there; else its page. The page stays one press from the editor, with its runs and the rest.
+   */
+  const openRoutine = (id: string) => {
+    const routine = [...store.routines, ...fromBot].find((each) => each.id === id);
+    if (admin && routine) {
+      pressed.current = id;
+      setEditor({ mode: "edit", routine });
+    } else onNav({ ...nav, routine: id, run: null });
+  };
   // The delete confirmation holds nothing typed: it closes when admin goes.
   if (!admin && deleting) setDeleting(null);
   // A row's menu and the delete confirmation hold a routine from the list they were
@@ -1203,7 +1232,7 @@ export function RoutinesView({
                 days={SPAN_DAYS[mode]}
                 onDays={(days) => onNav({ ...nav, mode: SPAN_MODE[days] })}
                 now={now}
-                onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
+                onOpen={openRoutine}
                 onAdd={admin ? onDay : null}
               />
             ) : (
@@ -1216,7 +1245,7 @@ export function RoutinesView({
                     now={now}
                     admin={admin}
                     actions={actions}
-                    onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
+                    onOpen={openRoutine}
                     onOpenTask={onOpenTask}
                     onMenu={(routine, at, trigger) =>
                       setMenu({ routine, ...at, ...(trigger ? { trigger } : {}) })
@@ -1301,7 +1330,18 @@ export function RoutinesView({
             setEditor(null);
             announce(created ? "Routine created" : "Saved");
             if (created) onNav({ ...nav, routine: routine.id, run: null });
+            else backToRow();
           }}
+          // From the list or the calendar; on the routine's own page it is already there.
+          {...(editor.mode === "edit" && !shown
+            ? {
+                onDetails: () => {
+                  pressed.current = null;
+                  setEditor(null);
+                  onNav({ ...nav, routine: editor.routine.id, run: null });
+                },
+              }
+            : {})}
         />
       )}
       {deleting && (

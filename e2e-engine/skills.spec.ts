@@ -71,13 +71,15 @@ test("F-071 F-070: / lists the bot's skills by name and its agent's commands, a 
   await expect(composer(page)).toBeFocused();
   await page.keyboard.type("/");
   const rows = slashRows(page);
-  await expect(rows).toHaveCount(3);
-  // The skills, by name and in the agent's order, then its commands.
-  await expect(rows).toHaveText([/^\/weather/, /^\/tide-table/, /^\/status/]);
+  await expect(rows).toHaveCount(4);
+  // The app's own /theme first, on an engine that can ask a question; then the skills, by name
+  // and in the agent's order, then its commands.
+  await expect(rows).toHaveText([/^\/theme/, /^\/weather/, /^\/tide-table/, /^\/status/]);
   const kinds = await rows.evaluateAll((all) =>
     all.map((each) => [each.getAttribute("data-kind"), each.getAttribute("data-name")]),
   );
   expect(kinds).toEqual([
+    ["command", "theme"],
     ["skill", "weather"],
     ["skill", "tide-table"],
     ["command", "status"],

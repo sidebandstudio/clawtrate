@@ -44,6 +44,8 @@ const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" }>> =
   "agents.look": { list: "agents", by: "agent" },
   "messages.search": { list: "hits", by: "botId" },
   "checkins.list": { list: "checkIns", by: "botId" },
+  // Every routine's runs, each with its routine's bot.
+  "checkins.runs": { list: "runs", by: "botId" },
 };
 
 /** Whether an answer of `kind` may list something an app that reads only some kinds is not sent. */

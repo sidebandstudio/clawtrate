@@ -30,7 +30,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A missing bot folder at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("F-761: the chat offers to check the folder or remove the bot", async ({ page }) => {
+    test("F-762: the chat offers to check the folder or remove the bot", async ({ page }) => {
       await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
       await page.evaluate(
         ({ task, missingFolder }) => {
@@ -81,7 +81,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("delete-bot")).toBeVisible();
     });
 
-    test("F-761: Instructions gives the same path and remedy", async ({ page }) => {
+    test("F-762: Instructions gives the same path and remedy", async ({ page }) => {
       await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=settings`);
       await onEngine(page);
       await setMissing(page, true);
@@ -99,7 +99,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`missing-folder-work-dark-${size.name}.png`);
     });
 
-    test("F-761: a Memory draft survives the folder going missing and coming back", async ({
+    test("F-762: a Memory draft survives the folder going missing and coming back", async ({
       page,
     }) => {
       await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=details`);

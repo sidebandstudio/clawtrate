@@ -1009,7 +1009,7 @@ describe("bots in the record", () => {
     finish();
   });
 
-  it("F-761: a read reports a missing folder while a bot change is queued", async () => {
+  it("F-762: a read reports a missing folder while a bot change is queued", async () => {
     const botsRoot = tempDir("bots-");
     const record = testRecord(recordPath(), { botsRoot });
     const botId = "bot-1";

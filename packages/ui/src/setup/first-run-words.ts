@@ -45,7 +45,7 @@ export const AGENT_FACTS: Readonly<
  * The agents a person installs and signs in to in a terminal of their own: their row shows the
  * command to run and Check again.
  */
-export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro"];
+export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
 /** How an install that didn't finish ended, first in its sentence. */
 export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
