@@ -155,6 +155,7 @@ describe("the push sender", () => {
     expect((await push(address, "question", { brief, botName: "Otto" })).status).toBe(200);
     const sent = apnsStandIn.pushed.at(-1)!.payload as Record<string, unknown>;
     expect(sent.brief).toBe(brief);
+    expect(sent.aps).toMatchObject({ "mutable-content": 1 });
     expect(JSON.stringify({ ...sent, brief: undefined })).not.toContain("Otto");
     expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(4096);
   });

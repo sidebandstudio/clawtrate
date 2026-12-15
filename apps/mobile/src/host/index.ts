@@ -25,7 +25,14 @@ import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
-import { pushSender, tapOf, type PushHost, type PushSystem, type Taps } from "./push.ts";
+import {
+  pushSender,
+  tapOf,
+  type Briefs,
+  type PushHost,
+  type PushSystem,
+  type Taps,
+} from "./push.ts";
 import { createSecrets, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -169,7 +176,17 @@ export function createIosHost(): IosHost {
   const fetch = requireNativeModule<SimulatorCheck & { deviceModel(): string }>("ClawtrateFetch");
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   return {
-    push: sender === null ? null : { sender, system: iosPushSystem },
+    push:
+      sender === null
+        ? null
+        : {
+            sender,
+            system: iosPushSystem,
+            briefs:
+              process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1"
+                ? requireNativeModule<Briefs>("ClawtrateBriefs")
+                : null,
+          },
     taps: iosTaps,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
     randomId: randomUUID,

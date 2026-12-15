@@ -3768,6 +3768,35 @@ describe("the iOS app", () => {
     },
   );
 
+  // Only a build made with notifications' briefs offers the switch (config/with-briefs.mjs): the
+  // iOS workflow makes one for a run started by hand for this check.
+  it.skipIf(process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS !== "1")(
+    "on the engine: F-724: on iPhone, Settings offers Show what bots say under Notifications, off until turned on",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const push = await standInSender();
+      reinstall();
+      launch({ fresh: true, engine: true, push });
+      await steps("notifications-words-off", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "notifications" }),
+        waitFor(ASKING, 30_000),
+        tap({ text: "Allow" }),
+        waitGone(ASKING, 10_000),
+        waitFor(lit("Notifications, On"), 20_000),
+        scrollTo({ id: "notifications-words" }, "DOWN", SETTINGS_SCROLL_MS),
+        see(lit("Shows the first words of a bot's reply. Only this phone can read them.")),
+        still,
+      ]);
+      await shoot("notifications-words-off");
+      await steps("notifications-words-on", [tap({ id: "notifications-words" }), still]);
+      await shoot("notifications-words-on");
+    },
+  );
+
   it(
     "on the engine: F-017 jobs: on iPhone, a bot's job shows beside its name on Home only when it fits whole, and Recent shows the task's reply",
     { tags: ["engine"] },

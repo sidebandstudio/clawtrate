@@ -21,7 +21,20 @@ export type PushSystem = {
   registration(): Promise<ApnsRegistration | null>;
 };
 
-export type PushHost = { sender: string; system: PushSystem };
+/**
+ * This install's key for its notifications' briefs (modules/clawtrate-briefs), in a build made with
+ * `EXPO_PUBLIC_CLAWTRATE_BRIEFS` (config/with-briefs.mjs). Its private half stays in the keychain.
+ */
+export type Briefs = {
+  /** The key the engine seals briefs to, as `device.push.set` takes it: made the first time. */
+  key(): Promise<{ p256dh: string; auth: string }>;
+  /** What the extension titles a notification with: `{ engineId, names: { [botId]: name } }`. */
+  names(json: string): Promise<void>;
+  /** The key and the names go, so no brief sealed before can be read. */
+  forget(): Promise<void>;
+};
+
+export type PushHost = { sender: string; system: PushSystem; briefs: Briefs | null };
 
 const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
 
