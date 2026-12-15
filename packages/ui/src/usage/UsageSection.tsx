@@ -28,6 +28,7 @@ import {
   asOf,
   NO_LIMITS,
   noLimitsLine,
+  quietAgents,
   botBars,
   figureAge,
   botsLeftOut,
@@ -165,11 +166,14 @@ function Limits() {
         </p>
       </>
     );
-  // The agents that never report their limits: one line names them, with no bar.
+  // The agents that never report their limits: one line names those installed on the engine's
+  // computer, with no bar; one not there is not mentioned.
   const never = state.connection.engine
-    ? limits.providers.filter((each) => NO_LIMITS.includes(each.provider))
+    ? quietAgents(limits.providers, state.engineAgents ?? [])
     : [];
-  const others = limits.providers.filter((each) => !never.includes(each));
+  const others = limits.providers.filter(
+    (each) => !state.connection.engine || !NO_LIMITS.includes(each.provider),
+  );
   const reporting = others.filter((each) => each.windows.length > 0);
   // With nothing reported, one line says so; a provider that failed to say keeps its row.
   const silent = others.filter(
@@ -226,7 +230,7 @@ function Limits() {
             {never.length > 0 && (
               <div className="c-limit" role="status" data-testid="limit-never">
                 <span className="c-limit-which settings-card-title c-limit-none">
-                  {noLimitsLine(never.map((each) => each.provider))}
+                  {noLimitsLine(never)}
                 </span>
               </div>
             )}

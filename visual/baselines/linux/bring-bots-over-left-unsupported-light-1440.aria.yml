@@ -43,7 +43,7 @@
   - list:
     - listitem:
       - paragraph: Sign-ins and keys
-      - paragraph: Never opened. Your bots use the Codex or Claude Code signed in here.
+      - paragraph: Never opened. Your bots use the agent signed in here.
       - text: "6"
     - listitem:
       - paragraph: Pictures and files inside messages

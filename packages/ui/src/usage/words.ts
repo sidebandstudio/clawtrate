@@ -12,6 +12,7 @@ import {
   type BudgetInput,
   type BudgetPeriod,
   type DateRange,
+  type EngineAgent,
   type LimitWindow,
   type TaskContext,
   type UsageCost,
@@ -104,6 +105,27 @@ export const LIMITS_ERROR = "Couldn't read the providers' limits from the gatewa
 export const limitsErrorOn = (on: string) => `Couldn't read the limits from ${on}.`;
 /** The engine's agents that never report their limits: one line names them all, with no bar. */
 export const NO_LIMITS: readonly string[] = ["opencode"];
+
+/**
+ * Of the agents that never report their limits, those installed on the engine's computer, each
+ * once, in the order Usage lists them: only these are named. One not there, or not yet looked at,
+ * is not mentioned at all.
+ */
+export function quietAgents(
+  providers: readonly { provider: string }[],
+  agents: readonly Pick<EngineAgent, "agent" | "state">[],
+): string[] {
+  const installed = (provider: string) =>
+    agents.some(
+      (each) =>
+        each.agent === provider &&
+        (each.state === "ready" || each.state === "unknown" || each.state === "not-signed-in"),
+    );
+  const named = providers
+    .map((each) => each.provider)
+    .filter((provider) => NO_LIMITS.includes(provider) && installed(provider));
+  return [...new Set(named)];
+}
 
 /** The line naming such agents: "OpenCode doesn't…", "OpenCode and Kiro don't…". */
 export function noLimitsLine(agents: readonly string[]): string {

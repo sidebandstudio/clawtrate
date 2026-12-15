@@ -115,6 +115,12 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     await makeBot(page, "Wren", "claude:claude");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
+    // Not installed, Usage says nothing of OpenCode.
+    await settings.getByRole("button", { name: "Usage", exact: true }).click();
+    await expect(page.getByTestId("limits")).toBeVisible();
+    await expect(page.getByTestId("limit-never")).toHaveCount(0);
+    await expect(page.getByTestId("limits")).not.toContainText("OpenCode");
+    await picture(page, "usage-not-installed");
     await settings.getByRole("button", { name: "Machines", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
     await page.getByText(/Bots here work while this Mac is on/).click();
