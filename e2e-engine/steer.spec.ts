@@ -125,7 +125,7 @@ test("F-096 F-468: a steer sent while the turn waits on an approval is given to 
   await expect(said(page, "The gate is open.")).toHaveCount(1);
   await expect(said(page, STEER_ME)).toHaveCount(1);
   await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Tarragon finished" })).toBeVisible();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(mine(page, text)).toHaveCount(1);
   await expect(caption(page, text)).toHaveCount(0);
   // It ran no turn of its own.
@@ -174,7 +174,7 @@ test("F-096: a message steered into a working turn is the person's message, with
   await expect(mine(page, text)).toHaveCount(1);
   await expect(caption(page, text)).toHaveCount(0);
   await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Chamomile finished" })).toBeVisible();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(mine(page, text)).toHaveCount(1);
   await expect(caption(page, text)).toHaveCount(0);
   // The first message, which started the turn, is not a steer.
@@ -219,7 +219,8 @@ test("F-088: with a steer before the bot's first words, each action is drawn onc
   await steer(page, text);
   await expect(mine(page, text)).toHaveCount(1);
   await expect(caption(page, text)).toHaveCount(0);
-  await expect(page.getByRole("status").filter({ hasText: "Yarrow finished" })).toBeVisible();
+  await expect(said(page, NARRATED.last)).toHaveCount(1);
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   /** The bot's bubbles and the action cards, in the order the conversation draws them. */
   const parts = () =>
     transcript(page)
@@ -272,7 +273,7 @@ test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a s
   // it and left it Not sent.)
   await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Rue finished" })).toBeVisible();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(mine(page, text)).toHaveCount(1);
   await expect(caption(page, text)).toHaveCount(0);
   await expect(shelf(page)).toHaveCount(0);
