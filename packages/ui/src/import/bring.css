@@ -36,7 +36,7 @@
   margin: 0;
 }
 
-.bring-sheet p.fr-line {
+.bring-sheet :is(p, span).fr-line {
   margin-top: 2px;
   font-size: var(--text-sm);
   line-height: 1.4;
@@ -77,6 +77,16 @@ p.fr-line.bring-folder-note {
   font-size: var(--text-xs, 12px);
   text-align: right;
   color: var(--text-faint);
+}
+
+/* A bot's row on Choose is its checkbox's label: a press anywhere on it toggles the box. */
+.bring-toggle {
+  cursor: pointer;
+}
+
+.bring-toggle .fr-name,
+.bring-toggle .fr-line {
+  display: block;
 }
 
 .bring-tick {
@@ -184,25 +194,6 @@ p.fr-line.bring-folder-note {
   margin: 0;
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
-}
-
-.bring-unfold {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 12px 4px 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.bring-unfold svg {
-  width: 12px;
-  height: 12px;
 }
 
 .bring-foot {
