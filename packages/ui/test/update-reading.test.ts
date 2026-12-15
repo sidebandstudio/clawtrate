@@ -6,7 +6,10 @@ import {
   type DesktopUpdates,
   type DesktopUpdateReply,
 } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect, vi } from "vitest";
+import { EngineUpdate } from "../src/Updates.tsx";
 import { engineBehind, UpdateReading } from "../src/update-reading.ts";
 
 const base: DesktopUpdateSnapshot = {
@@ -360,7 +363,7 @@ it("F-748: only an older release of a connected, paired engine needs an update",
     "0.2",
     null,
   ])
-    expect(engineBehind({ ...paired, serverVersion }, app, host), serverVersion).toBeNull();
+    expect(engineBehind({ ...paired, serverVersion }, app, host), String(serverVersion)).toBeNull();
   for (const runningVersion of ["0.3.0-beta.1", "dev", null])
     expect(engineBehind(paired, { ...app, runningVersion }, host)).toBeNull();
   expect(
@@ -370,11 +373,23 @@ it("F-748: only an older release of a connected, paired engine needs an update",
       host,
     ),
   ).toBeNull();
-  expect(engineBehind({ ...paired, scopes: [...paired.scopes, "owner"] }, app, host)).toBeNull();
   expect(engineBehind({ ...paired, status: "disconnected" }, app, host)).toBeNull();
   const gateway = { ...paired };
   delete gateway.engine;
   expect(engineBehind(gateway, app, host)).toBeNull();
+});
+
+it("F-748: the engine row is for a paired machine, never the app's own engine", () => {
+  const row = (scopes: string[]) => {
+    const engine = engineBehind({ ...paired, scopes }, base, {
+      kind: "desktop",
+      version: "1.0.0",
+      devGateway: null,
+    });
+    return renderToStaticMarkup(createElement(EngineUpdate, { engine: engine ?? undefined }));
+  };
+  expect(row(paired.scopes)).toContain("on Devbox.");
+  expect(row([...paired.scopes, "owner"])).toBe("");
 });
 
 it("F-748: the web host supplies its version when there is no desktop updater", async () => {

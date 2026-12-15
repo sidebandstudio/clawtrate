@@ -235,6 +235,21 @@
   color: var(--text-muted);
 }
 
+.update-panel .engine-update {
+  padding: 0;
+}
+
+.update-panel .engine-update .settings-card-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.update-panel-foot + .engine-update {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
 /* The one-pane form: a round button the size of the rail's others. */
 .update-button[data-shape="round"] {
   justify-content: center;

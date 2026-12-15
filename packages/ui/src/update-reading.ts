@@ -1,9 +1,9 @@
 import type {
   ConnectionState,
   DesktopUpdates,
-  HostInfo,
   DesktopUpdateSnapshot,
   DesktopUpdateReply,
+  HostInfo,
   UpdateTrack,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
@@ -217,6 +217,7 @@ export class UpdateReading {
     );
 }
 
+// The three release numbers accepted by the desktop updater (main/update/version.ts).
 const release = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 
 export function engineBehind(
