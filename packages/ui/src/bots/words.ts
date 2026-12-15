@@ -585,7 +585,7 @@ export function engineWaitLine(
   platform: string | null,
 ): string {
   const where = computer ?? "this computer";
-  if (why === "looking") return "Looking for Claude Code and Codex…";
+  if (why === "looking") return "Looking for your agents…";
   if (why === "reconnecting")
     return where.startsWith("this ")
       ? "Reconnecting. This carries on by itself."

@@ -222,8 +222,11 @@ describe("the first-run page on the engine", () => {
     const found = page(run.client.state);
     expect(found).toContain("Your Claude plan. Not on this Mac.");
     expect(found).toContain("Not signed in");
-    // The one white button before one is ready: the first agent's Set up.
-    expect(found.match(/data-variant="primary"[^>]*>Set up</g)).toHaveLength(1);
+    // Installed ones first: Codex, signed out, above Claude Code, not on this Mac.
+    expect(found.indexOf('data-agent="codex"')).toBeLessThan(found.indexOf('data-agent="claude"'));
+    // The one white button before one is ready: the first row's, Codex's Sign in.
+    expect(found.match(/data-variant="primary"[^>]*>Sign in</g)).toHaveLength(1);
+    expect(found.match(/data-variant="primary"[^>]*>Set up</g)).toBeNull();
     expect(found).toContain("Skip for now");
     vi.unstubAllGlobals();
   });
@@ -246,6 +249,20 @@ describe("the first-run page on the engine", () => {
     run.signed.claude = true;
     run.engineClock.advance(LOOK_AGAIN_MS);
     await run.apply({ type: "refreshAccounts" });
+    await until(run.client, (state) => row(state, "claude")?.state === "ready");
+  });
+
+  it("Check again looks afresh, even a moment after the last look", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    run.signed.claude = true;
+    // The app's own read a moment later is answered with the look it just had.
+    await run.apply({ type: "refreshAccounts" });
+    expect(row(run.client.state, "claude")?.state).toBe("not-signed-in");
+    // A person's press looks again at once.
+    await run.apply({ type: "refreshAccounts", fresh: true });
     await until(run.client, (state) => row(state, "claude")?.state === "ready");
   });
 

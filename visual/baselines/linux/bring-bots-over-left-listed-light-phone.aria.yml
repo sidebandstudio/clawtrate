@@ -8,7 +8,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on Claude Code or Codex, on a plan you already pay for.
+  - paragraph: Your bots run on an agent you already have, on your own plan.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -31,7 +31,7 @@
   - list:
     - listitem:
       - paragraph: Sign-ins and keys
-      - paragraph: Never opened. Your bots use the Codex or Claude Code signed in here.
+      - paragraph: Never opened. Your bots use the agent signed in here.
       - text: "6"
     - listitem:
       - paragraph: Pictures and files inside messages

@@ -439,10 +439,13 @@ test.describe("the Work pane", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
     await page.getByRole("tab", { name: "Details" }).focus();
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(page.getByRole("tabpanel")).toContainText("No files yet");
     await page.keyboard.press("End");
-    await expect(page.getByRole("tab", { name: "Settings" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Computer" })).toBeFocused();
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
   });

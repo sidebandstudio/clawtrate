@@ -21,16 +21,19 @@ import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { engineMachine, stampTime } from "./format.ts";
-import { CloseIcon } from "./icons.tsx";
+import { CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { MacComputer } from "./work/MacComputer.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { FilesTab } from "./work/FilesTab.tsx";
+import { InstructionsTab } from "./work/InstructionsTab.tsx";
+import { useHasUnsaved } from "./bots/Instructions.tsx";
 import type { FileRequest } from "./work/links.tsx";
 import { TabBar } from "./work/TabBar.tsx";
 import "./work/files.css";
+import "./work/instructions.css";
 
 /** One opening of Edit picture, and what it is bound to. */
 type PictureSession = {
@@ -40,15 +43,18 @@ type PictureSession = {
   connectedAt: number | null;
 };
 
-/** The pane's tabs, in the order the designs give (work-pane.md §1, bots.md §8). */
+/**
+ * The pane's tabs, in order. The bot's settings are no tab: they open from the gear beside Close,
+ * and stand in the tabs' place until a tab is chosen again.
+ */
 export const WORK_TABS = [
   { id: "details", label: "Details" },
-  { id: "files", label: "Files" },
+  { id: "files", label: "Library" },
+  { id: "instructions", label: "Instructions" },
   { id: "computer", label: "Computer" },
-  { id: "settings", label: "Settings" },
 ] as const;
 
-export type WorkTab = (typeof WORK_TABS)[number]["id"];
+export type WorkTab = (typeof WORK_TABS)[number]["id"] | "settings";
 
 /**
  * The hero's name or label as a field (bots.md section 25): for one bot, on the connection it was
@@ -65,7 +71,7 @@ type HeroEdit = {
 };
 
 export function isWorkTab(value: string | null): value is WorkTab {
-  return WORK_TABS.some((tab) => tab.id === value);
+  return value === "settings" || WORK_TABS.some((tab) => tab.id === value);
 }
 
 /**
@@ -283,6 +289,7 @@ export function WorkPanel({
   const active = browserUse(transcript).active;
   const engine = connection.engine === true;
   const mac = engine && bot?.canUseMac !== undefined && connection.scopes.includes("owner");
+  const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
 
   return (
     <aside
@@ -298,6 +305,19 @@ export function WorkPanel({
       {edge}
       {/* The reading view is the file alone: the pane's own chrome is put away while it shows. */}
       <div className="work-chrome" hidden={wide} data-testid="work-chrome">
+        {bot && (
+          <button
+            type="button"
+            className="icon-button work-gear"
+            aria-label="Bot settings"
+            aria-pressed={tab === "settings"}
+            aria-controls="work-tabpanel-settings"
+            title="Bot settings"
+            onClick={() => onTab("settings")}
+          >
+            <GearIcon />
+          </button>
+        )}
         <button
           type="button"
           className="icon-button work-close"
@@ -360,7 +380,11 @@ export function WorkPanel({
         )}
         <TabBar
           tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map((each) =>
-            each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
+            each.id === "computer" && active
+              ? { ...each, mark: "Computer, in use" }
+              : each.id === "instructions" && unsavedInstructions
+                ? { ...each, mark: "Instructions, unsaved changes" }
+                : each,
           )}
           selected={tab}
           onSelect={onTab}
@@ -446,6 +470,28 @@ export function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
+        <div
+          role="tabpanel"
+          id="work-tabpanel-instructions"
+          aria-labelledby="work-tab-instructions"
+          tabIndex={-1}
+          hidden={tab !== "instructions"}
+        >
+          {bot ? (
+            <InstructionsTab
+              // Another bot or connection: another editor, and no answer of this one's lands on it.
+              key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
+              botId={bot.id}
+              name={name}
+              connection={connection}
+              info={info}
+              visible={tab === "instructions"}
+              announce={announce}
+            />
+          ) : (
+            <p className="work-note">Pick a bot to see its instructions.</p>
+          )}
+        </div>
         {(!engine || mac) && (
           <div
             role="tabpanel"
@@ -499,9 +545,9 @@ export function WorkPanel({
           </div>
         )}
         <div
-          role="tabpanel"
+          role="region"
           id="work-tabpanel-settings"
-          aria-labelledby="work-tab-settings"
+          aria-label="Bot settings"
           tabIndex={0}
           hidden={tab !== "settings"}
         >

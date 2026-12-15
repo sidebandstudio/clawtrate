@@ -118,6 +118,7 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - dialog "Otto's picture":
@@ -160,9 +161,9 @@
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details" [selected]
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions"
     - tab "Computer"
-    - tab "Settings"
   - tabpanel "Details":
     - paragraph: Disk almost full on the media box
     - term: Model

@@ -582,6 +582,7 @@ describe("Settings' parts on the engine", () => {
       "Usage",
       "Machines",
       "General",
+      "Appearance",
       "Updates",
     ]);
     // Providers has no default model on the engine: found by its name alone.

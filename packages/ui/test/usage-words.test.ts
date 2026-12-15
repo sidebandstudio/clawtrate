@@ -8,6 +8,7 @@ import { clock } from "../src/bots/words.ts";
 import {
   NO_LIMITS,
   noLimitsLine,
+  quietAgents,
   barText,
   botBars,
   botsLeftOut,
@@ -354,8 +355,24 @@ describe("a provider's limit, in the app's words", () => {
 });
 
 describe("an agent that never reports its limits", () => {
-  it("has one line naming it, and is OpenCode alone", () => {
+  it("has one line naming them, and is OpenCode alone", () => {
     expect(NO_LIMITS).toEqual(["opencode"]);
-    expect(noLimitsLine("opencode")).toBe("OpenCode doesn't report its limits.");
+    expect(noLimitsLine(["opencode"])).toBe("OpenCode doesn't report its limits.");
+    expect(noLimitsLine(["opencode", "kiro"])).toBe("OpenCode and Kiro don't report their limits.");
+    expect(noLimitsLine(["opencode", "kiro", "newer"])).toBe(
+      "OpenCode, Kiro and newer don't report their limits.",
+    );
+  });
+
+  it("names one only once it is installed on the engine's computer", () => {
+    const providers = [{ provider: "codex" }, { provider: "opencode" }];
+    const row = (state: string) => [{ agent: "opencode" as const, state } as never];
+    for (const state of ["ready", "unknown", "not-signed-in"])
+      expect(quietAgents(providers, row(state)), state).toEqual(["opencode"]);
+    for (const state of ["not-found", "looking", "unchecked"])
+      expect(quietAgents(providers, row(state)), state).toEqual([]);
+    expect(quietAgents(providers, [])).toEqual([]);
+    // Codex reports its limits: never named, whatever its row says.
+    expect(quietAgents(providers, [{ agent: "codex", state: "ready" }])).toEqual([]);
   });
 });

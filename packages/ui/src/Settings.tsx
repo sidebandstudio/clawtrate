@@ -41,14 +41,8 @@ import {
   UpdatesWithOpenClaw,
 } from "./bots/UpdateOpenClaw.tsx";
 import { machineName } from "./format.ts";
-import {
-  BUBBLE_CHOICES,
-  THEME_CHOICES,
-  useShowCommands,
-  useShowThinking,
-  type BubbleChoice,
-  type ThemeChoice,
-} from "./preferences.ts";
+import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
@@ -57,6 +51,7 @@ import {
   ChevronIcon,
   LinkIcon,
   MachineIcon,
+  PaletteIcon,
   RefreshIcon,
   SettingsIcon,
   ShieldIcon,
@@ -119,7 +114,8 @@ export function gatewayWords(connection: ConnectionState): string {
   return trying && state === "Offline" ? "Offline, trying again" : state;
 }
 
-export type SettingsSection = "accounts" | "general" | "usage" | "gateway" | "updates";
+export type SettingsSection =
+  "accounts" | "general" | "appearance" | "usage" | "gateway" | "updates";
 type Section = SettingsSection;
 /** The sections Settings registers, in its order, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
@@ -127,6 +123,7 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["usage", "Usage", "Tokens, cost and warning budgets"],
   ["gateway", "Gateway", "Device access requests"],
   ["general", "General", "Thinking, commands, the turn time limit and quiet hours"],
+  ["appearance", "Appearance", "Themes, light and dark, and your messages' colour"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];
 
@@ -141,6 +138,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return engine ? <MachineIcon /> : <ShieldIcon />;
     case "general":
       return <SettingsIcon />;
+    case "appearance":
+      return <PaletteIcon />;
     case "updates":
       return <RefreshIcon />;
   }
@@ -235,38 +234,6 @@ function OpenRow({
         )}
         <ChevronIcon />
       </button>
-    </div>
-  );
-}
-
-function AppearanceRow<T extends string>({
-  label,
-  choices,
-  value,
-  onChange,
-}: {
-  label: string;
-  choices: readonly (readonly [T, string])[];
-  value: T;
-  onChange: (choice: T) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="b-row">
-      <span id={id}>{label}</span>
-      <fieldset role="radiogroup" aria-labelledby={id}>
-        {choices.map(([choice, name]) => (
-          <label key={choice}>
-            <input
-              type="radio"
-              name={id}
-              checked={choice === value}
-              onChange={() => onChange(choice)}
-            />
-            {name}
-          </label>
-        ))}
-      </fieldset>
     </div>
   );
 }
@@ -446,10 +413,6 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
 }
 
 export function Settings({
-  theme,
-  onTheme,
-  bubbles,
-  onBubbles,
   connection,
   info,
   accounts,
@@ -463,10 +426,6 @@ export function Settings({
   onClose,
   onOpenBot = null,
 }: {
-  theme: ThemeChoice;
-  onTheme: (choice: ThemeChoice) => void;
-  bubbles: BubbleChoice;
-  onBubbles: (choice: BubbleChoice) => void;
   connection: ConnectionState;
   info: HostInfo;
   accounts: AccountsState;
@@ -825,21 +784,6 @@ export function Settings({
           back: toNav,
           body: (
             <div className="settings-cards settings-general">
-              <h4 className="b-group">Appearance</h4>
-              <div className="facts settings-card settings-appearance">
-                <AppearanceRow
-                  label="Theme"
-                  choices={THEME_CHOICES}
-                  value={theme}
-                  onChange={onTheme}
-                />
-                <AppearanceRow
-                  label="Your messages"
-                  choices={BUBBLE_CHOICES}
-                  value={bubbles}
-                  onChange={onBubbles}
-                />
-              </div>
               <h4 className="b-group">Conversation</h4>
               <div className="facts settings-card">
                 <ShownSwitches announce={announce} />
@@ -850,6 +794,8 @@ export function Settings({
           ),
           foot: null,
         };
+      case "appearance":
+        return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
         return usageSection;
       case "updates":
@@ -906,6 +852,7 @@ export function Settings({
             <h3 id="b-section-title" tabIndex={-1}>
               {view.title}
             </h3>
+            {section === "appearance" && page === null && <AppearanceModes />}
           </header>
           <div className="b-section-body">
             <PanelBoundary key={section}>{view.body}</PanelBoundary>

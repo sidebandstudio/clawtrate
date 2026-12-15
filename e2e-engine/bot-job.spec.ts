@@ -24,7 +24,7 @@ const replies = (page: Page) => page.getByTestId("transcript").getByText(HELLO, 
 async function openSettings(page: Page) {
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Bot settings" }).click();
 }
 
 /** The bot's `SOUL.md` saved as Personality saves it, from another window. */

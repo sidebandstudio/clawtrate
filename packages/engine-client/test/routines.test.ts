@@ -484,6 +484,68 @@ describe("routines on the engine", () => {
     expect(runOutcome(gone, true)).toEqual({ text: "Started", mark: null });
   });
 
+  it("reads every routine's runs for History, newest first, a page at a time, with each reply's opening", async () => {
+    const say = [{ type: "say", pieces: ["Beds watered; the tomatoes need stakes."] }] as const;
+    const { address, clock } = await engine(Array(30).fill(say));
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const make = async (name: string, key: string) => {
+      const made = await me.apply({
+        type: "createRoutine",
+        input: { ...routine(botId), name },
+        key,
+        stamp: stamp(me.client),
+      });
+      if (made.status !== "saved") throw new Error("not saved");
+      return made.routine.id;
+    };
+    const garden = await make("Garden", "draft-h1");
+    const quiet = await make("Quiet", "draft-h2");
+    const history = (offset: number, only: string | null = null) =>
+      me.apply({ type: "readRoutineHistory", botId: only, offset });
+    expect(await history(0)).toEqual({ runs: [], nextOffset: null });
+
+    // 21 runs of one routine, each a minute after the last, each turn done before the next.
+    for (let n = 0; n < 21; n++) {
+      clock.advance(60_000);
+      await me.apply({
+        type: "runRoutineNow",
+        id: garden,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+      await until(me.client, (state) =>
+        state.routines.routines.some((each) => each.id === garden && each.lastTurn === "done"),
+      );
+    }
+    const first = await history(0);
+    expect(first.runs).toHaveLength(20);
+    expect(first.nextOffset).toBe(20);
+    const times = first.runs.map((run) => run.runAt);
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    expect(first.runs[0]).toMatchObject({
+      jobId: garden,
+      name: "Garden",
+      botId,
+      status: "ok",
+      turn: "done",
+      summary: "Beds watered; the tomatoes need stakes.",
+    });
+    const rest = await history(20);
+    expect(rest.runs).toHaveLength(1);
+    expect(rest.nextOffset).toBeNull();
+    expect(rest.runs[0]!.runAt).toBeLessThan(times.at(-1)!);
+    // The same runs a routine's own page reads.
+    const own = await me.apply({ type: "readRoutineRuns", id: garden, offset: 0 });
+    expect(first.runs.map(({ name: _n, botId: _b, ...run }) => run)).toEqual(own.runs);
+    // A routine with no runs has none in it, one bot's reads alone, and a page is read in order.
+    expect([...first.runs, ...rest.runs].some((run) => run.jobId === quiet)).toBe(false);
+    expect((await history(0, botId)).runs).toHaveLength(20);
+    expect(await history(0, "no-such-bot")).toEqual({ runs: [], nextOffset: null });
+    await expect(history(40)).rejects.toThrow("Read the newest runs first.");
+  });
+
   it("says a routine its bot made was made by it, and a person's says nothing", async () => {
     const first = await engine([[{ type: "say", pieces: ["Hi."] }]]);
     const maker = await peer(first.address);

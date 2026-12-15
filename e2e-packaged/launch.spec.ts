@@ -273,6 +273,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "save",
     "saveHanded",
     "send",
+    "setBackground",
     "setBadge",
     "zoomFactor",
   ]);
@@ -601,6 +602,15 @@ test("runs its renderer in the operating system's sandbox", () => {
   }
   // The same query tells an unsandboxed process apart: the main process is not sandboxed.
   expect(kernelSaysSandboxed(APP_PID), "sandbox_check for the main process").toBe(0);
+});
+
+test("F-143: the Mac app includes both executables for computer use", () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  for (const name of ["ClawtrateConsole", "cua-driver"]) {
+    const file = lstatSync(join(APP, "Contents", "Helpers", name));
+    expect(file.isFile(), name).toBe(true);
+    expect(file.mode & 0o100, name).toBeTruthy();
+  }
 });
 
 test("keeps the fuses it was packaged with", async () => {

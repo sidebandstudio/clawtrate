@@ -5,7 +5,7 @@ Clawtrate builds on open-source software, specifications, typefaces, and icon se
 ## Core upstream projects
 
 - **[OpenClaw](https://github.com/openclaw/openclaw)** (MIT). The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.
-- **[T3 Code](https://github.com/pingdotgg/t3code)** (MIT). T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.
+- **[T3 Code](https://github.com/pingdotgg/t3code)** (MIT). T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, theme palettes and colour contrast code, and T3 Code card mark ported into Clawtrate.
 
 ## Viewers, parsers, and cryptography
 

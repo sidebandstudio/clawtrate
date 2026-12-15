@@ -1,6 +1,6 @@
 // The Work pane's tab bar (bots.md, section 19; work-pane.md, section 1). Tabs
 // never wrap or shorten their word. When they do not fit, each tab's side
-// padding narrows from 14 to 10 px first; if they still do not fit, the row
+// padding narrows from 10 to 7 px first; if they still do not fit, the row
 // scrolls sideways with no scroll bar, a 16 px fade at each edge that is
 // actually clipped, and the chosen tab kept in view.
 
@@ -104,6 +104,8 @@ export function TabBar<T extends string>({
       ?.focus({ preventScroll: true });
   };
 
+  // With none of them chosen (the bot's settings stand in their place), the first is the tab stop.
+  const stop = tabs.some((tab) => tab.id === selected) ? selected : tabs[0]?.id;
   return (
     <div
       className="tabs"
@@ -124,7 +126,7 @@ export function TabBar<T extends string>({
           aria-controls={`${idPrefix}panel-${tab.id}`}
           aria-selected={selected === tab.id}
           aria-label={tab.mark ?? undefined}
-          tabIndex={selected === tab.id ? 0 : -1}
+          tabIndex={stop === tab.id ? 0 : -1}
           onClick={() => onSelect(tab.id)}
         >
           {tab.label}

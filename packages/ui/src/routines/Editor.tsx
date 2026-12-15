@@ -15,20 +15,15 @@ import {
   type RoutineFields,
   type RoutineWrite,
 } from "@clawtrate/core";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
-import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Note } from "../bots/parts.tsx";
 import {
   draftOf,
+  AT_A_TIME,
   ENGINE_TARGETS,
   fieldsOfDraft,
   forBot,
@@ -40,15 +35,21 @@ import {
   schedulePreview,
   WEEK_DAYS,
   whenWords,
+  withKind,
+  zoneOf,
   type Draft,
   type Problems,
+  type WhenKind,
 } from "./draft.ts";
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { atStart, machineName } from "../format.ts";
 
+/** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
-  { mode: "new"; botId: string | null } | { mode: "edit"; routine: Routine };
+  { mode: "new"; botId: string | null; from?: Draft } | { mode: "edit"; routine: Routine };
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
 const ANSWER_MS = 30_000;
@@ -84,7 +85,8 @@ function Preview({ draft, now, on }: { draft: Draft; now: number; on: string }) 
   const { text, hasNext } = schedulePreview(draft, now, on);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
-      {text}
+      <ClockIcon />
+      <span>{text}</span>
     </p>
   );
 }
@@ -156,15 +158,17 @@ export function Editor({
   // A bot's usual zone is read only from a list that holds all of its routines (F-196).
   const complete = store.omitted === 0;
   const [draft, setDraft] = useState<Draft>(() =>
-    openingDraft(
-      initial,
-      (target.mode === "new" && target.botId) ||
-        (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-        "main",
-      store.routines,
-      now,
-      complete,
-    ),
+    target.mode === "new" && target.from
+      ? target.from
+      : openingDraft(
+          initial,
+          (target.mode === "new" && target.botId) ||
+            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
+            "main",
+          store.routines,
+          now,
+          complete,
+        ),
   );
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
@@ -560,26 +564,10 @@ export function Editor({
   const described = (field: keyof Problems) =>
     errors[field] ? { "aria-invalid": true as const, "aria-describedby": `e-${field}-error` } : {};
 
-  const onKindKey = (event: KeyboardEvent<HTMLUListElement>) => {
-    const at = SCHEDULE_KINDS.findIndex(([each]) => each === draft.when);
-    const step =
-      event.key === "ArrowDown" || event.key === "ArrowRight"
-        ? 1
-        : event.key === "ArrowUp" || event.key === "ArrowLeft"
-          ? -1
-          : 0;
-    if (!step) return;
-    event.preventDefault();
-    const next = SCHEDULE_KINDS[(at + step + SCHEDULE_KINDS.length) % SCHEDULE_KINDS.length]![0];
-    set({ when: next, cron: "" });
-    requestAnimationFrame(() =>
-      event.currentTarget?.querySelector<HTMLElement>(`[data-kind="${next}"]`)?.focus(),
-    );
-  };
-
-  // The zone of a daily kind, or of a cron expression typed under More, shown before Save and
-  // changeable (F-196). Every has no zone and Once is read in this device's: without a typed
-  // expression, neither shows one.
+  // The zone of a time-of-day kind, or of a cron expression typed under More: named by the time
+  // and changeable under it before Save (F-196). Every has no zone and Once is read in this
+  // device's: without a typed expression, neither shows one.
+  const zoned = draft.cron.trim() !== "" || AT_A_TIME.has(draft.when);
   const zones = [
     ...new Set(
       store.routines
@@ -588,8 +576,7 @@ export function Editor({
     ),
   ];
   const allZones = Intl.supportedValuesOf("timeZone");
-  const tzField = (draft.cron.trim() !== "" ||
-    (draft.when !== "every" && draft.when !== "once")) && (
+  const tzField = zoned && (
     <Field id="e-tz" label="Time zone" error={undefined}>
       <select
         className="b-select"
@@ -626,12 +613,28 @@ export function Editor({
     </Field>
   );
 
+  const timeInput = (
+    <input
+      className="input"
+      type="time"
+      id="e-time"
+      aria-label="Time"
+      value={draft.time}
+      onChange={(event) => set({ time: event.target.value })}
+    />
+  );
+  const timeLabel = (
+    <label htmlFor="e-time">
+      Time <small className="r-label-zone">{zoneCity(zoneOf(draft))}</small>
+    </label>
+  );
+
   let when: ReactNode;
   if (draft.locked) {
     const words = scheduleWords(draft.locked);
     when = (
       <div className="r-field">
-        <span className="r-label">When</span>
+        <span className="r-label">Repeats</span>
         <div className="r-locked" data-testid="locked">
           {words.written ? <code>{words.text}</code> : words.text}
           {draft.locked.tz && `, ${zoneCity(draft.locked.tz)}`}
@@ -641,143 +644,131 @@ export function Editor({
         </div>
       </div>
     );
-  } else {
-    const time = (
-      <input
-        className="input"
-        type="time"
-        aria-label="At"
-        id="e-time"
-        value={draft.time}
-        onChange={(event) => set({ time: event.target.value })}
-      />
-    );
+  } else if (draft.cron.trim()) {
     when = (
       <>
         <div className="r-field">
-          <span className="r-label" id="e-when-label">
-            When
-          </span>
-          {draft.cron.trim() ? (
-            <div className="r-inline">
-              <p className="r-hint">Set by the cron expression under More.</p>
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                onClick={() => {
-                  set({ cron: "" });
-                  requestAnimationFrame(() =>
-                    bodyRef.current
-                      ?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
-                      ?.focus(),
-                  );
-                }}
-              >
-                Use schedule picker
-              </button>
+          <span className="r-label">Repeats</span>
+          <div className="r-inline">
+            <p className="r-hint">Set by the cron expression under More.</p>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => {
+                set({ cron: "" });
+                requestAnimationFrame(() =>
+                  bodyRef.current?.querySelector<HTMLElement>("#e-when")?.focus(),
+                );
+              }}
+            >
+              Use schedule picker
+            </button>
+          </div>
+        </div>
+        {!errors.cron && <Preview draft={draft} now={checkedAt ?? now} on={on} />}
+      </>
+    );
+  } else {
+    const weekly = draft.when === "weekly";
+    when = (
+      <>
+        <div className="r-pair">
+          <div className="r-field">
+            <label htmlFor="e-when">Repeats</label>
+            <select
+              className="b-select"
+              id="e-when"
+              data-field="when"
+              value={draft.when}
+              onChange={(event) =>
+                setDraft((each) => withKind(each, event.target.value as WhenKind))
+              }
+              {...described("when")}
+            >
+              {SCHEDULE_KINDS.map(([kind, label]) => (
+                <option key={kind} value={kind}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {draft.when === "every" ? (
+            <div className="r-field">
+              <label htmlFor="e-count">Every</label>
+              <div className="r-inline">
+                <input
+                  className="input r-count"
+                  type="number"
+                  min={1}
+                  id="e-count"
+                  value={draft.count}
+                  onChange={(event) => set({ count: event.target.value })}
+                />
+                <select
+                  className="b-select r-unit"
+                  aria-label="Unit"
+                  value={draft.unit}
+                  onChange={(event) => set({ unit: event.target.value as Draft["unit"] })}
+                >
+                  <option value="minutes">minutes</option>
+                  <option value="hours">hours</option>
+                </select>
+              </div>
             </div>
           ) : (
-            <>
-              <ul
-                className="b-choices"
-                role="radiogroup"
-                aria-labelledby="e-when-label"
-                onKeyDown={onKindKey}
-                data-field="when"
-                tabIndex={-1}
-                {...described("when")}
-              >
-                {SCHEDULE_KINDS.map(([kind, label]) => (
-                  <li key={kind}>
-                    <button
-                      type="button"
-                      className="b-choice"
-                      role="radio"
-                      aria-checked={draft.when === kind}
-                      tabIndex={draft.when === kind ? 0 : -1}
-                      data-kind={kind}
-                      onClick={() => set({ when: kind })}
-                    >
-                      <span className="b-choice-text">
-                        <span className="b-choice-title">{label}</span>
-                      </span>
-                      <CheckIcon className="b-tick" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {draft.when === "days" && (
-                <div className="r-days" role="group" aria-label="Days">
-                  {WEEK_DAYS.map(([day, label]) => (
-                    <button
-                      key={day}
-                      type="button"
-                      aria-pressed={draft.days.includes(day)}
-                      onClick={() =>
-                        set({
-                          days: draft.days.includes(day)
-                            ? draft.days.filter((each) => each !== day)
-                            : [...draft.days, day],
-                        })
-                      }
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {(draft.when === "daily" || draft.when === "weekdays" || draft.when === "days") && (
-                <div className="r-inline">
-                  <label htmlFor="e-time">At</label>
-                  {time}
-                </div>
-              )}
-              {draft.when === "every" && (
-                <div className="r-inline">
-                  <label htmlFor="e-count">Every</label>
-                  <input
-                    className="input r-count"
-                    type="number"
-                    min={1}
-                    id="e-count"
-                    value={draft.count}
-                    onChange={(event) => set({ count: event.target.value })}
-                  />
-                  <select
-                    className="b-select r-unit"
-                    aria-label="Unit"
-                    value={draft.unit}
-                    onChange={(event) => set({ unit: event.target.value as Draft["unit"] })}
-                  >
-                    <option value="minutes">minutes</option>
-                    <option value="hours">hours</option>
-                  </select>
-                </div>
-              )}
-              {draft.when === "once" && (
-                <div className="r-inline">
-                  <label htmlFor="e-date">On</label>
-                  <input
-                    className="input"
-                    type="date"
-                    id="e-date"
-                    value={draft.date}
-                    onChange={(event) => set({ date: event.target.value })}
-                  />
-                  {time}
-                </div>
-              )}
-            </>
-          )}
-          {errors.when && (
-            <p className="r-error" id="e-when-error">
-              {errors.when}
-            </p>
+            <div className="r-field">
+              {timeLabel}
+              {timeInput}
+            </div>
           )}
         </div>
-        {tzField}
-        {!errors.when && !errors.cron && <Preview draft={draft} now={checkedAt ?? now} on={on} />}
+        {draft.when === "once" && (
+          <div className="r-field">
+            <label htmlFor="e-date">Date</label>
+            <input
+              className="input"
+              type="date"
+              id="e-date"
+              value={draft.date}
+              onChange={(event) => set({ date: event.target.value })}
+            />
+          </div>
+        )}
+        {(weekly || draft.when === "days") && (
+          <div
+            className="r-days"
+            role="group"
+            aria-label={weekly ? "Day of the week" : "Days of the week"}
+          >
+            {WEEK_DAYS.map(([day, label]) => (
+              <button
+                key={day}
+                type="button"
+                aria-pressed={draft.days.includes(day)}
+                aria-label={DAY_NAMES[day]}
+                onClick={() =>
+                  set({
+                    days: weekly
+                      ? [day]
+                      : draft.days.includes(day)
+                        ? draft.days.filter((each) => each !== day)
+                        : [...draft.days, day],
+                  })
+                }
+              >
+                {label.slice(0, 2)}
+              </button>
+            ))}
+          </div>
+        )}
+        {errors.when ? (
+          <p className="r-error" id="e-when-error">
+            {errors.when}
+          </p>
+        ) : (
+          <Preview draft={draft} now={checkedAt ?? now} on={on} />
+        )}
       </>
     );
   }
@@ -837,16 +828,54 @@ export function Editor({
     if (noteKeys) bodyRef.current?.scrollTo({ top: 0 });
   }, [noteKeys]);
 
+  // What was typed is never dropped by a stray Escape or click outside: a changed draft asks first.
+  const [opening] = useState(draft);
+  const [asking, setAsking] = useState(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(opening);
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
   const close = () => {
-    if (!saving) onClose();
+    if (saving) return;
+    if (asking) setAsking(false);
+    else if (dirty && admin && !deleted) setAsking(true);
+    else onClose();
   };
+  const title = mode.mode === "new" ? "New routine" : "Edit routine";
+  if (asking)
+    return (
+      <Dialog kind="confirm" labelledBy="r-discard-title" onClose={close} testId="routine-editor">
+        <div className="b-sheet r-dialog r-discard">
+          <header className="b-head">
+            <h2 id="r-discard-title" tabIndex={-1}>
+              Discard changes?
+            </h2>
+          </header>
+          <div className="b-body">
+            <p>Your changes to this routine haven&apos;t been saved.</p>
+          </div>
+          <footer className="b-foot">
+            <div className="b-actions">
+              <button
+                type="button"
+                className="button"
+                data-b-focus=""
+                onClick={() => setAsking(false)}
+              >
+                Keep editing
+              </button>
+              <button type="button" className="button" data-variant="danger" onClick={onClose}>
+                Discard
+              </button>
+            </div>
+          </footer>
+        </div>
+      </Dialog>
+    );
   return (
     <Dialog kind="create" labelledBy="r-edit-title" onClose={close} testId="routine-editor">
       <div className="b-sheet r-dialog">
         <header className="b-head">
           <h2 id="r-edit-title" tabIndex={-1}>
-            {mode.mode === "new" ? "New routine" : "Edit routine"}
+            {title}
           </h2>
           <button type="button" className="icon-button b-close" aria-label="Close" onClick={close}>
             <CloseIcon />
@@ -855,55 +884,67 @@ export function Editor({
         <div className="b-body" ref={bodyRef}>
           {notes}
           <fieldset className="r-fields" disabled={busy} aria-busy={saving || undefined}>
-            {mode.mode === "new" ? (
-              <Field id="e-bot" label="Bot" error={undefined}>
-                <select
-                  className="b-select"
-                  id="e-bot"
-                  value={draft.botId}
-                  onChange={(event) =>
-                    setDraft((each) => forBot(each, event.target.value, store.routines, complete))
-                  }
-                >
-                  {offered.map((each) => (
-                    <option key={each.id} value={each.id}>
-                      {each.name}
-                    </option>
-                  ))}
-                </select>
+            <div className="r-pair r-ident">
+              <Field id="e-name" label="Routine name" error={errors.name}>
+                <input
+                  className="input"
+                  id="e-name"
+                  data-field="name"
+                  data-b-focus=""
+                  maxLength={MAX_NAME_CHARS}
+                  autoComplete="off"
+                  placeholder="Morning briefing"
+                  value={draft.name}
+                  onChange={(event) => set({ name: event.target.value })}
+                  {...described("name")}
+                />
               </Field>
-            ) : (
-              <div className="r-field">
-                <span className="r-label">Bot</span>
-                <p className="r-hint">{botName}. To run it on another bot, make a new routine.</p>
-              </div>
-            )}
-            <Field id="e-name" label="Name" error={errors.name}>
-              <input
-                className="input"
-                id="e-name"
-                data-field="name"
-                data-b-focus=""
-                maxLength={MAX_NAME_CHARS}
-                autoComplete="off"
-                value={draft.name}
-                onChange={(event) => set({ name: event.target.value })}
-                {...described("name")}
-              />
-            </Field>
-            <Field id="e-text" label="Instruction" error={errors.text}>
+              {mode.mode === "new" ? (
+                <Field id="e-bot" label="Bot" error={undefined}>
+                  <span className="r-bot-pick">
+                    {bot && <Avatar bot={bot} />}
+                    <select
+                      className="b-select"
+                      id="e-bot"
+                      value={draft.botId}
+                      onChange={(event) =>
+                        setDraft((each) =>
+                          forBot(each, event.target.value, store.routines, complete),
+                        )
+                      }
+                    >
+                      {offered.map((each) => (
+                        <option key={each.id} value={each.id}>
+                          {each.name}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                </Field>
+              ) : (
+                <div className="r-field">
+                  <span className="r-label">Bot</span>
+                  <p className="r-bot-fixed" title="To run it on another bot, make a new routine.">
+                    {bot && <Avatar bot={bot} />}
+                    <span>{botName}</span>
+                  </p>
+                </div>
+              )}
+            </div>
+            <Field id="e-text" label="Instructions" error={errors.text}>
               <textarea
                 className="input"
                 id="e-text"
                 data-field="text"
-                rows={6}
-                placeholder={`What should ${botName} do each time? For example: Summarise yesterday's notes and list anything I need to answer.`}
+                rows={4}
+                placeholder={`What should ${botName} do each time?`}
                 value={draft.text}
                 onChange={(event) => set({ text: event.target.value })}
                 {...described("text")}
               />
             </Field>
             {when}
+            {!draft.locked && tzField}
             {more}
           </fieldset>
           {mine && (
@@ -930,13 +971,11 @@ export function Editor({
               </div>
             </details>
           )}
-          {mode.mode === "new" && (
-            <p className="r-hint">
-              It runs first at its next time; creating it doesn&apos;t run it.
-            </p>
-          )}
         </div>
-        <footer className="b-foot">
+        <footer className="b-foot r-editor-foot">
+          {mode.mode === "new" && (
+            <span className="r-foot-hint">Creating it doesn&apos;t run it.</span>
+          )}
           {admin && (
             <div className="b-actions">
               <button
@@ -951,12 +990,12 @@ export function Editor({
               {save.status !== "unknown" && !deleted && !changed && (
                 <button
                   type="button"
-                  className="button"
+                  className="button r-primary"
                   data-variant="primary"
                   disabled={saving}
                   onClick={() => submit()}
                 >
-                  {saving ? "Saving…" : "Save"}
+                  {saving ? "Saving…" : mode.mode === "new" ? "Create routine" : "Save changes"}
                 </button>
               )}
             </div>

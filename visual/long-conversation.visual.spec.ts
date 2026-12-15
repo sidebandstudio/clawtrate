@@ -106,5 +106,42 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(jump(page)).toHaveCount(0);
       await expect(page.locator(`[data-message="row-${COUNT - 1}"]`)).toBeInViewport();
     });
+
+    test(`F-752: content below a reader that grows past a screen with no scroll, as a page preview drawing, shows Jump to latest; shrinking back hides it`, async ({
+      page,
+    }) => {
+      await longConversation(page);
+      const height = await transcript(page).evaluate((el) => el.clientHeight);
+      await transcript(page).evaluate((el, by) => (el.scrollTop -= by), height / 2);
+      await settle(page);
+      await expect(jump(page)).toHaveCount(0);
+      await transcript(page).evaluate((el) => {
+        const seen = { count: 0 };
+        el.addEventListener("scroll", () => seen.count++);
+        (window as unknown as { seenScrolls: typeof seen }).seenScrolls = seen;
+      });
+      const last = page.locator(`[data-message="row-${COUNT - 1}"]`);
+      const grow = (by: number) =>
+        last.evaluate((el, by) => (el.style.paddingBottom = `${by}px`), by);
+      await grow(height);
+      await settle(page);
+      await expect(jump(page)).toHaveText("Jump to latest");
+      await grow(0);
+      await settle(page);
+      await expect(jump(page)).toHaveCount(0);
+      // Neither change was a scroll: only the content moved the end.
+      expect(
+        await page.evaluate(
+          () => (window as unknown as { seenScrolls: { count: number } }).seenScrolls.count,
+        ),
+      ).toBe(0);
+      // Following the end, content that grows is followed, with no way back shown.
+      await transcript(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await settle(page);
+      await grow(height * 2);
+      await settle(page);
+      await expect.poll(() => below(page)).toBeLessThanOrEqual(1);
+      await expect(jump(page)).toHaveCount(0);
+    });
   });
 }

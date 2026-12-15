@@ -27,8 +27,8 @@ test("F-201: on the engine a bot's check-ins are its routines: Settings has no C
 
   await page.getByRole("button", { name: "Routines", exact: true }).click();
   const view = page.getByTestId("routines-view");
-  await view.getByRole("combobox", { name: "Bots" }).selectOption({ label: "Sundew" });
-  await expect(view.getByTestId("routine-count")).toHaveText("0 routines");
+  // No routine on the engine yet: the templates lead, and no check-in shows above them.
+  await expect(view.getByTestId("routine-templates")).toContainText("Create your first routine");
   await expect(view.getByTestId("routines-check-ins")).toHaveCount(0);
   await expect(view.getByTestId("check-in-summary")).toHaveCount(0);
 

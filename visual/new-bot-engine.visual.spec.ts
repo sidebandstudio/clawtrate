@@ -190,7 +190,7 @@ async function noneReady(page: Page) {
 }
 
 const NONE_READY = "Neither Claude Code nor Codex is ready on this Mac yet.";
-const SET_UP_AGENTS = "Set up Claude Code or Codex";
+const SET_UP_AGENTS = "Set up an agent";
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`New bot on the engine at ${size.name}`, () => {
@@ -351,7 +351,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 // With no accounts, the Claude plan offer is the gateway's: the engine can't check Claude Code's
 // sign-in (`claude=unknown` is what the page makes of the refusal). On the engine New bot stays on
 // Runs on and says what to set up, with Set up only where this person may. A gateway is the control.
-const EMPTY_LINE = "To run Viral, set up Claude Code or Codex on this Mac.";
+const EMPTY_LINE = "To run Viral, set up an agent on this Mac.";
 
 /** How many times the page asked the host to check Claude Code's sign-in. */
 const claudeChecks = (page: Page) =>

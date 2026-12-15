@@ -118,6 +118,7 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings" [pressed]
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -125,10 +126,10 @@
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions, unsaved changes": Instructions
     - tab "Computer"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
+  - region "Bot settings":
     - button "Back to settings"
     - heading "Instructions" [level=3]
     - button "About Otto's instructions"

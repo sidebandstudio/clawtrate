@@ -56,7 +56,7 @@
     - button "Request access"
   - status
 - complementary "Work":
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Otto, lake-and-ridge-field-guide.pdf": Otto ·lake-and-ridge-field-guide.pdf
     - button "Page 1 of 40": 1 / 40
     - button "Find in this file"

@@ -111,7 +111,9 @@ import {
   MAX_PHONE_CODE_ID_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
+import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "./types.ts";
 import type {
+  AgentAskEnd,
   AgentInstallEnd,
   AgentSignInStart,
   EngineAgentKind,
@@ -148,6 +150,7 @@ import {
   type BotRoutines,
   type CalendarRuns,
   type RoutineRuns,
+  type RoutineHistory,
   type NewRoutine,
   type Routine,
   type RoutineFields,
@@ -573,6 +576,8 @@ export type BridgeCommand =
   | { type: "readBotRoutines"; botId: string }
   /** A page of a routine's runs in the gateway's order, newest finished first, from `offset`. */
   | { type: "readRoutineRuns"; id: string; offset: number }
+  /** On the engine: a page of every routine's runs, or one bot's, newest first, from `offset`. */
+  | { type: "readRoutineHistory"; botId: string | null; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
   | { type: "readCalendarRuns"; from: number; to: number }
   /** One run's conversation, when the gateway keeps it; the run by its id, else its start. */
@@ -630,9 +635,10 @@ export type BridgeCommand =
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
-   * engine, each added subscription is also looked at on its own folder.
+   * engine, each added subscription is also looked at on its own folder. `fresh`, from a person's
+   * Check again: on the engine, the agents are looked at again however recent the last look.
    */
-  | { type: "refreshAccounts"; named?: true }
+  | { type: "refreshAccounts"; named?: true; fresh?: true }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -648,6 +654,21 @@ export type BridgeCommand =
   | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
+  /**
+   * On the engine, one question asked of a subscription's own agent outside any bot or task, on
+   * the model named, with the shape its answer must have when one is given; no task is made and
+   * nothing is kept. One at a time on a connection: `stopAskingAgent` stops it. Which
+   * subscriptions can answer one: `listAskableSubscriptions`.
+   */
+  | {
+      type: "askAgent";
+      subscription: string;
+      model: string;
+      prompt: string;
+      schema?: Record<string, unknown>;
+    }
+  | { type: "stopAskingAgent" }
+  | { type: "listAskableSubscriptions" }
   /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
    * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
@@ -1342,6 +1363,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   refreshRoutines: void;
   readBotRoutines: BotRoutines;
   readRoutineRuns: RoutineRuns;
+  readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
@@ -1368,6 +1390,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   signInAgent: AgentSignInStart;
   stopAgentSignIn: void;
   sendAgentSignInCode: void;
+  askAgent: AgentAskEnd;
+  stopAskingAgent: void;
+  listAskableSubscriptions: { subscriptions: string[] };
   importHomes: ImportHome[];
   importPreview: ImportPreview;
   /**
@@ -2512,6 +2537,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
       };
+    case "readRoutineHistory":
+      return {
+        type: "readRoutineHistory",
+        botId: command.botId === null ? null : botId(command.botId),
+        offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
+      };
     case "readRunConversation":
       return {
         type: "readRunConversation",
@@ -2648,7 +2679,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "refreshAccounts":
-      return { type: command.type, ...(command.named === true ? { named: true as const } : {}) };
+      return {
+        type: command.type,
+        ...(command.named === true ? { named: true as const } : {}),
+        ...(command.fresh === true ? { fresh: true as const } : {}),
+      };
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };
@@ -2664,6 +2699,29 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         return { type: command.type, agent };
       return { type: command.type, agent, away: true };
     }
+    case "askAgent": {
+      const schema = command.schema;
+      if (
+        schema !== undefined &&
+        (schema === null ||
+          typeof schema !== "object" ||
+          Array.isArray(schema) ||
+          JSON.stringify(schema).length > ASK_AGENT_SCHEMA_MAX_CHARS)
+      )
+        throw new Error("invalid shape");
+      return {
+        type: "askAgent",
+        subscription: id(command.subscription, "subscription"),
+        model: id(command.model, "model"),
+        prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),
+        ...(schema === undefined
+          ? {}
+          : { schema: JSON.parse(JSON.stringify(schema)) as Record<string, unknown> }),
+      };
+    }
+    case "stopAskingAgent":
+    case "listAskableSubscriptions":
+      return { type: command.type };
     case "importHomes":
       return { type: "importHomes", ...importPath(command.path) };
     case "importPreview":
@@ -4092,6 +4150,8 @@ export type BridgeSession = {
 
 /** The refusal of a reread from a view that doesn't hold the task, so the view can open it instead. */
 export const NOT_OPEN_IN_VIEW = "That task isn't open in this view.";
+/** A gateway reads runs a routine at a time: every routine's runs together are the engine's. */
+export const HISTORY_ON_ENGINE = "Run history across routines needs the Clawtrate engine.";
 
 export function createBridgeSession(
   client: ClawtrateClient,
@@ -4205,7 +4265,9 @@ class ViewerSession implements BridgeSession {
     return { ...read, files };
   }
 
-  private routineResult(result: BotRoutines | RoutineRuns | CalendarRuns | RunConversation) {
+  private routineResult(
+    result: BotRoutines | RoutineRuns | RoutineHistory | CalendarRuns | RunConversation,
+  ) {
     const max = this.policy.maxResultChars;
     if (max !== undefined && JSON.stringify(result).length > max)
       throw new RangeError("The gateway returned more routine data than this view can receive.");
@@ -4318,6 +4380,8 @@ class ViewerSession implements BridgeSession {
         return this.routineResult(await client.readRoutineRuns(command.id, command.offset));
       case "readCalendarRuns":
         return this.routineResult(await client.readCalendarRuns(command.from, command.to));
+      case "readRoutineHistory":
+        throw new Error(HISTORY_ON_ENGINE);
       case "readRunConversation":
         return this.routineResult(
           await client.readRunConversation(command.id, {
@@ -4402,13 +4466,16 @@ class ViewerSession implements BridgeSession {
       case "signInAgent":
       case "stopAgentSignIn":
       case "sendAgentSignInCode":
+      case "askAgent":
+      case "stopAskingAgent":
+      case "listAskableSubscriptions":
       case "importHomes":
       case "importPreview":
       case "importStart":
       case "importStop":
       case "importResult":
       case "importUndo":
-        // Only the engine sets its agents' programs up, and brings bots over.
+        // Only the engine sets its agents' programs up, asks them a question, and brings bots over.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));

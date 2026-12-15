@@ -12,10 +12,12 @@ import {
   schedulePreview,
   shortestGap,
   usualZone,
+  withKind,
   zoneOf,
   type Draft,
 } from "../src/routines/draft.ts";
-import { zonedTime } from "../src/routines/schedule.ts";
+import { ROUTINE_TEMPLATES, templateDraft } from "../src/routines/templates.ts";
+import { viewerZone, zonedTime } from "../src/routines/schedule.ts";
 
 const NY = "America/New_York";
 const NOW = zonedTime(2026, 11, 18, 10, 0, NY);
@@ -415,5 +417,96 @@ describe("F-196: a new routine's time zone", () => {
     ).text;
     expect(multiTimeCron).toContain("Next: Wed Nov 18, 4:00 PM");
     expect(multiTimeCron).toContain("then Thu Nov 19 8:00 AM, 4:00 PM.");
+  });
+});
+
+describe("the form's Repeats, to and from the engine's schedules", () => {
+  const cron = (expr: string, tz = NY) =>
+    routine({ schedule: { kind: "cron", expr, tz, everyMs: null, at: null, name: null } });
+  const written = (over: Partial<Draft>) => fieldsOfDraft(draft({ tz: NY, ...over })).schedule;
+
+  it("reads each plain cron as the choice that writes it, and writes it back the same", () => {
+    for (const [expr, when, days] of [
+      ["30 7 * * *", "daily", undefined],
+      ["30 7 * * 1-5", "weekdays", undefined],
+      ["30 7 * * 3", "weekly", [3]],
+      ["30 7 * * 0", "weekly", [0]],
+      ["30 7 * * 1,3,5", "days", [1, 3, 5]],
+      ["30 7 * * 0,6", "days", [0, 6]],
+    ] as const) {
+      const opened = draftOf(cron(expr), NOW);
+      expect(opened).toMatchObject({ when, time: "07:30", locked: null });
+      if (days) expect(opened.days).toEqual(days);
+      expect(fieldsOfDraft(opened).schedule).toMatchObject({ kind: "cron", expr, tz: NY });
+      // Saved again from scratch, with the same choice, it is the same cron.
+      expect(fieldsOfDraft({ ...opened, from: null }).schedule.expr).toBe(expr);
+    }
+  });
+
+  it("writes Weekly as one day, Choose days as each day chosen, and Once as an instant", () => {
+    expect(written({ when: "weekly", time: "17:00", days: [3] })).toMatchObject({
+      kind: "cron",
+      expr: "0 17 * * 3",
+      tz: NY,
+    });
+    expect(written({ when: "days", time: "09:15", days: [5, 1, 3] }).expr).toBe("15 9 * * 1,3,5");
+    expect(written({ when: "daily", time: "06:00" }).expr).toBe("0 6 * * *");
+    expect(written({ when: "weekdays", time: "06:00" }).expr).toBe("0 6 * * 1-5");
+    expect(written({ when: "every", count: "2", unit: "hours" })).toMatchObject({
+      kind: "every",
+      everyMs: 7_200_000,
+    });
+    // Once is the viewer's own wall clock, written as an instant.
+    const once = fieldsOfDraft(draft({ when: "once", date: "2026-12-24", time: "09:00" }));
+    expect(once.schedule).toMatchObject({ kind: "at" });
+    expect(Date.parse(once.schedule.at!)).toBe(zonedTime(2026, 12, 24, 9, 0, viewerZone()));
+  });
+
+  it("moves between kinds keeping the days that still mean the same", () => {
+    const weekdays = draft({ when: "weekdays", days: [1] });
+    expect(withKind(weekdays, "days").days).toEqual([1, 2, 3, 4, 5]);
+    expect(withKind(draft({ when: "daily" }), "days").days).toEqual([1, 2, 3, 4, 5, 6, 0]);
+    expect(withKind(draft({ when: "days", days: [5, 2, 0] }), "weekly").days).toEqual([2]);
+    expect(withKind(draft({ when: "days", days: [] }), "weekly").days).toEqual([1]);
+    // A cron typed under More gives way to the choice made.
+    expect(withKind(draft({ cron: "0 8 * * 1" }), "daily").cron).toBe("");
+    expect(problems(draft({ when: "weekly", days: [] }), NOW).when).toBe("Choose a day.");
+  });
+
+  it("keeps a schedule the form can't say exactly as it is, and says it", () => {
+    for (const schedule of [
+      { kind: "cron", expr: "0 8 1 * *", tz: NY },
+      { kind: "cron", expr: "*/20 9-17 * * 1-5", tz: NY },
+      { kind: "every", everyMs: 90_500 },
+    ] as const) {
+      const kept = routine({
+        schedule: { expr: null, tz: null, everyMs: null, at: null, name: null, ...schedule },
+      });
+      const opened = draftOf(kept, NOW);
+      expect(opened.locked).toEqual(kept.schedule);
+      // A new name or instruction leaves it exactly as it was.
+      const edit = fieldsOfDraft({ ...opened, name: "Renamed", text: "Changed." });
+      expect(edit.schedule).toEqual(kept.schedule);
+      expect(changedFields(fieldsOf(kept), edit)).toEqual(["name", "text"]);
+    }
+  });
+
+  it("fills the form from a template, in the bot's usual zone, and makes nothing", () => {
+    const [morning, reading] = ROUTINE_TEMPLATES;
+    const usual = [routine({ botId: "otto" })];
+    const filled = templateDraft(morning!, "otto", usual, NOW);
+    expect(filled).toMatchObject({
+      botId: "otto",
+      name: "Morning briefing",
+      when: "weekdays",
+      time: "08:00",
+      tz: NY,
+      from: null,
+    });
+    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 8 * * 1-5");
+    expect(fieldsOfDraft(templateDraft(reading!, "otto", usual, NOW)).schedule.expr).toBe(
+      "0 17 * * 3",
+    );
+    expect(problems(filled, NOW)).toEqual({});
   });
 });

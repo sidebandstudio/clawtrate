@@ -1,13 +1,14 @@
-// The Routines view (automation.md sections 3 to 7): every routine on the
-// engine by bot, or one bot's; the calendar; a routine's page with its runs;
-// and a run's conversation. It takes the conversation's place in the main
-// pane. With admin access a routine is created and changed in the editor, and
-// paused, run and deleted from its row and its page (sections 9 and 10);
-// without it nothing that writes is offered.
+// The Routines view (automation.md sections 3 to 7): three tabs, Schedule (every routine on the
+// engine, or one bot's, by when it runs next, and templates to start from), Calendar and History
+// (every routine's runs, newest first); a routine's page with its runs; and a run's conversation.
+// It takes the conversation's place in the main pane. With admin access a routine is created and
+// changed in the editor, and paused, run, copied and deleted from its row and its page (sections
+// 9 and 10); without it nothing that writes is offered.
 
 import { BRING_WORDS } from "../import/words.ts";
 import { GetHelpButton } from "../GetHelp.tsx";
 import {
+  listedBots,
   type Bot,
   type ClawtrateState,
   type HostInfo,
@@ -24,8 +25,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent,
-  type MouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
@@ -36,22 +35,33 @@ import {
   canAdmin,
   DeleteRoutine,
   routineEntries,
-  RoutineSwitch,
   RunNoteLine,
-  TimeZoneLine,
   useRoutineActions,
   type RoutineActions,
 } from "./Actions.tsx";
 import { Editor, type EditorTarget } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
-import { BackIcon, ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
+import {
+  BackIcon,
+  ChevronIcon,
+  ClockIcon,
+  CopyIcon,
+  EditIcon,
+  MoreIcon,
+  PlusIcon,
+  TrashIcon,
+} from "../icons.tsx";
 import { BotFiles } from "../BotFiles.tsx";
 import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
+import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
+import { History } from "./History.tsx";
+import { ScheduleList, Templates } from "./Schedule.tsx";
+import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
 import { shownStamp } from "../stamp.ts";
@@ -60,7 +70,6 @@ import {
   routineZone,
   runKey,
   runOutcome,
-  ENGINE_RUN,
   scheduleWords,
   viewerZone,
   when,
@@ -70,7 +79,6 @@ import {
   nextRunWords,
   nextRunZoneWords,
   omittedWords,
-  ordered,
   ROUTINES_EMPTY,
   scheduleLine,
   zoneOf,
@@ -78,7 +86,8 @@ import {
 import { atStart, machineName } from "../format.ts";
 import "./routines.css";
 
-export type RoutinesMode = "list" | "day" | "3day" | "week";
+/** Schedule is `list`, Calendar one of its three spans, and History `history`. */
+export type RoutinesMode = "list" | "day" | "3day" | "week" | "history";
 
 /** Where the view is: its mode and bot, and the routine and run open in it. */
 export type RoutinesNav = {
@@ -98,13 +107,6 @@ const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
 export const ROUTINES_HOME: RoutinesNav = { mode: "list", bot: null, routine: null, run: null };
 
-const MODES: Array<[RoutinesMode, string]> = [
-  ["list", "List"],
-  ["day", "Day"],
-  ["3day", "3 days"],
-  ["week", "Week"],
-];
-
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -114,214 +116,41 @@ function useNow(): number {
   return now;
 }
 
-function lastWords(routine: Routine, now: number): { text: string; failed: boolean } {
-  if (routine.lastRunAt === null) return { text: "No runs yet", failed: false };
-  const day = when(routine.lastRunAt, now, zoneOf(routine)).replace(/ \d+:\d+\s[AP]M$/u, "");
-  const outcome =
-    routine.lastStatus === "error"
-      ? "failed"
-      : routine.lastStatus === "skipped"
-        ? "skipped"
-        : ENGINE_RUN[routine.lastTurn ?? "started"].toLowerCase();
-  return { text: `Last ${day}, ${outcome}`, failed: routine.lastStatus === "error" };
-}
-
-/**
- * A row's schedule in plain words; one with no plain form is a custom schedule, and the routine's
- * page shows its expression (rule 18).
- */
-function rowSchedule(routine: Routine): string {
-  return scheduleWords(routine.schedule).written ? CUSTOM_SCHEDULE : scheduleLine(routine).text;
-}
-const CUSTOM_SCHEDULE = "Custom schedule";
-
 /** On the engine, a routine its own bot made says so; a person's or an import's says nothing. */
 const madeWords = (routine: Routine, bot: string) =>
   routine.madeBy === "bot" ? `Made by ${bot}` : null;
 
-/** Line two of a row: running, paused, or schedule, next and last (section 5), and who made it. */
-function RowLine({ routine, now, bot }: { routine: Routine; now: number; bot: string }) {
-  const sched = rowSchedule(routine);
-  const made = madeWords(routine, bot);
-  if (routine.runningAt !== null)
-    return (
-      <span className="r-row-line">
-        Running since {when(routine.runningAt, now, zoneOf(routine)).replace(/^today /u, "")}
-      </span>
-    );
-  if (!routine.enabled)
-    return (
-      <span className="r-row-line">
-        Paused · {sched}
-        {made && ` · ${made}`}
-      </span>
-    );
-  const last = lastWords(routine, now);
+/** The view's tab: Schedule, one of Calendar's spans, or History. */
+const isCalendar = (mode: RoutinesMode): mode is "day" | "3day" | "week" =>
+  mode === "day" || mode === "3day" || mode === "week";
+const SPAN_DAYS = { day: 1, "3day": 3, week: 7 } as const;
+const SPAN_MODE = { 1: "day", 3: "3day", 7: "week" } as const;
+
+/** A play mark for Run now in a row's menu. */
+const RunIcon = () => (
+  <svg
+    className="icon"
+    aria-hidden="true"
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+  >
+    <path d="M5 4c0-1.3 1-1.7 2-1l9 6q1 .9 0 2l-9 6c-1 .7-2 .3-2-1Z" />
+  </svg>
+);
+
+function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean }) {
   return (
-    <span className="r-row-line">
-      {sched}
-      {routine.nextRunAt !== null && ` · Next ${when(routine.nextRunAt, now, zoneOf(routine))}`}
-      {" · "}
-      {last.failed ? (
-        <>
-          {last.text.replace(/failed$/u, "")}
-          <span data-tone="danger">failed</span>
-        </>
-      ) : (
-        last.text
-      )}
-      {made && ` · ${made}`}
-    </span>
-  );
-}
-
-function rowLabel(routine: Routine, bot: string, now: number): string {
-  const schedule = rowSchedule(routine);
-  if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
-  const made = madeWords(routine, bot);
-  const by = made === null ? "" : `, made by ${bot}`;
-  if (!routine.enabled) return `${routine.name}, ${bot}, paused, ${schedule}${by}`;
-  const next =
-    routine.nextRunAt === null ? "" : `, next run ${when(routine.nextRunAt, now, zoneOf(routine))}`;
-  return `${routine.name}, ${bot}, ${schedule}${next}, ${lastWords(routine, now).text.toLowerCase()}${by}`;
-}
-
-function Mark({ routine }: { routine: Routine }) {
-  if (routine.runningAt !== null)
-    return <span className="glyph" data-state="working" aria-hidden="true" />;
-  if (routine.enabled && routine.lastStatus === "error")
-    return <span className="glyph" data-state="failed" aria-hidden="true" />;
-  return null;
-}
-
-function List({
-  routines,
-  bots,
-  bot,
-  now,
-  onOpen,
-  admin,
-  actions,
-  onMenu,
-  announce,
-  create,
-}: {
-  routines: Routine[];
-  bots: Bot[];
-  bot: string | null;
-  now: number;
-  onOpen: (id: string) => void;
-  admin: boolean;
-  actions: RoutineActions;
-  onMenu: (routine: Routine, at: { x: number; y: number }) => void;
-  announce: (text: string) => void;
-  /** "New routine", with admin: in the empty state and under one bot's routines. */
-  create: ((botId: string | null) => void) | null;
-}) {
-  const groups = owners(bots, routines)
-    .filter((each) => bot === null || each.id === bot)
-    .map((each) => ({ bot: each, rows: ordered(routines.filter((r) => r.botId === each.id)) }))
-    .filter((group) => group.rows.length > 0 || bot !== null);
-  if (groups.length === 0 || (bot !== null && groups[0]!.rows.length === 0)) {
-    const named = bot !== null ? ownerOf(bots, bot) : null;
-    return (
-      <div className="work-empty r-empty" data-testid="routines-empty">
-        <span className="work-empty-mark">
-          <ClockIcon />
-        </span>
-        {named ? (
-          <p className="work-empty-title">{named.name} has no routines.</p>
-        ) : (
-          <>
-            <p className="work-empty-title">{ROUTINES_EMPTY.title}</p>
-            <p className="work-empty-text">{ROUTINES_EMPTY.body}</p>
-          </>
-        )}
-        {create && (
-          <button
-            type="button"
-            className="button"
-            data-variant={named ? undefined : "primary"}
-            onClick={() => create(bot)}
-          >
-            {named ? `New routine for ${named.name}` : "New routine"}
-          </button>
-        )}
-      </div>
-    );
-  }
-  return (
-    <>
-      {groups.map(({ bot: each, rows }) => (
-        <section key={each.id} aria-labelledby={`r-group-${each.id}`}>
-          <div className="r-group">
-            <Avatar bot={each} />
-            <h2 id={`r-group-${each.id}`}>{each.name}</h2>
-          </div>
-          <ul className="r-rows" aria-label={each.name}>
-            {rows.map((routine) => (
-              <li key={routine.id}>
-                <div
-                  className="r-row"
-                  data-paused={!routine.enabled || undefined}
-                  data-testid="routine-row"
-                  data-routine={routine.id}
-                >
-                  <button
-                    type="button"
-                    className="r-row-main"
-                    aria-label={rowLabel(routine, each.name, now)}
-                    title={routine.name}
-                    onClick={() => onOpen(routine.id)}
-                    onContextMenu={(event: MouseEvent) => {
-                      event.preventDefault();
-                      onMenu(routine, { x: event.clientX, y: event.clientY });
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-                        event.preventDefault();
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        onMenu(routine, { x: rect.left + 48, y: rect.bottom });
-                      }
-                    }}
-                  >
-                    <span className="r-row-mark">
-                      <Mark routine={routine} />
-                    </span>
-                    <span className="r-row-text">
-                      <span className="r-row-name">{routine.name}</span>
-                      <RowLine routine={routine} now={now} bot={each.name} />
-                    </span>
-                    {/* The row opens the routine's page (rule 10). */}
-                    <ChevronIcon className="icon r-chevron r-row-chevron" />
-                  </button>
-                  {admin && <RoutineSwitch routine={routine} actions={actions} />}
-                </div>
-                {actions.notes[routine.id] && (
-                  <p className="r-row-note" role="alert" data-testid="row-note">
-                    {actions.notes[routine.id]}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul>
-          {bot !== null && (
-            <TimeZoneLine
-              routines={rows}
-              botId={each.id}
-              botName={each.name}
-              admin={admin}
-              announce={announce}
-            />
-          )}
-          {bot !== null && create && (
-            <button type="button" className="button r-new-for" onClick={() => create(each.id)}>
-              New routine for {each.name}
-            </button>
-          )}
-        </section>
-      ))}
-    </>
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-variant={waiting ? "primary" : undefined}
+      onClick={onClick}
+    >
+      Open chat
+    </button>
   );
 }
 
@@ -355,7 +184,7 @@ function useRuns(
   const readKey =
     id === null
       ? null
-      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}`;
+      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitingSessionKey ?? ""}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
@@ -466,6 +295,7 @@ function Page({
   older,
   now,
   onRun,
+  onOpenTask,
   on,
   oneTask,
 }: {
@@ -475,6 +305,7 @@ function Page({
   older: OlderRuns;
   now: number;
   onRun: (run: RoutineRun) => void;
+  onOpenTask: (botId: string, key: string) => void;
   /** The machine the routine runs on. */
   on: string;
   /** Where a routine that runs in one task runs (`OneTask`). */
@@ -605,13 +436,18 @@ function Page({
               </li>
             )}
             {runs.value.runs.map((run) => {
-              const outcome = runOutcome(run, true);
+              const outcome = run.waiting
+                ? { text: "Waiting for you", mark: "waiting" }
+                : runOutcome(run, true);
               const at = when(run.runAt, now, viewer);
               return (
-                <li key={runKey(run.jobId, run.runId, run.runAt)}>
+                <li
+                  key={runKey(run.jobId, run.runId, run.runAt)}
+                  className={run.waiting ? "r-row" : undefined}
+                >
                   <button
                     type="button"
-                    className="r-run"
+                    className={run.waiting ? "r-row-main" : "r-run"}
                     data-testid="run-row"
                     data-run-at={run.runAt}
                     aria-label={`${at}${run.manual ? ", started by hand" : ""}, ${outcome.text}`}
@@ -629,13 +465,18 @@ function Page({
                       </span>
                       <span
                         className="r-run-how"
-                        data-tone={outcome.mark === "failed" ? "danger" : undefined}
+                        data-tone={
+                          run.waiting ? "warn" : outcome.mark === "failed" ? "danger" : undefined
+                        }
                       >
                         {outcome.text}
                       </span>
                     </span>
                     <ChevronIcon className="icon r-chevron" />
                   </button>
+                  {run.waiting && run.sessionKey && (
+                    <OpenChat waiting onClick={() => onOpenTask(routine.botId, run.sessionKey!)} />
+                  )}
                 </li>
               );
             })}
@@ -722,15 +563,7 @@ function RunView({
   );
   const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
   const chat = key !== null && (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      data-variant={waiting ? "primary" : undefined}
-      onClick={() => onOpenTask(routine.botId, key)}
-    >
-      Open chat
-    </button>
+    <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
   const outcome = runOutcome(run, true);
   const facts = [
@@ -871,54 +704,6 @@ function RunView({
   );
 }
 
-/** One radio group with one tab stop: arrows move and choose, Home and End go to the ends. */
-function ModeSwitch({
-  mode,
-  modes,
-  onMode,
-}: {
-  mode: RoutinesMode;
-  modes: Array<[RoutinesMode, string]>;
-  onMode: (mode: RoutinesMode) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const onKey = (event: KeyboardEvent) => {
-    const at = modes.findIndex(([each]) => each === mode);
-    const to =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
-        ? (at + 1) % modes.length
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? (at + modes.length - 1) % modes.length
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? modes.length - 1
-              : -1;
-    if (to < 0) return;
-    event.preventDefault();
-    onMode(modes[to]![0]);
-    requestAnimationFrame(() =>
-      ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(),
-    );
-  };
-  return (
-    <div className="r-seg" role="radiogroup" aria-label="Show" ref={ref} onKeyDown={onKey}>
-      {modes.map(([each, label]) => (
-        <button
-          key={each}
-          type="button"
-          role="radio"
-          aria-checked={each === mode}
-          tabIndex={each === mode ? 0 : -1}
-          onClick={() => onMode(each)}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function RoutinesView({
   state,
   info,
@@ -1021,8 +806,10 @@ export function RoutinesView({
     setEstablished(null);
   const deleted =
     deletedNow || (shown !== null && established !== null && established === nav.routine);
-  const modes = phone ? MODES.slice(0, 2) : MODES;
-  const mode = phone && nav.mode !== "list" ? "day" : nav.mode;
+  const mode = nav.mode;
+  // The span Calendar opens on: the one last shown, else three days on a phone and a week here.
+  const [span, setSpan] = useState<"day" | "3day" | "week">(phone ? "3day" : "week");
+  if (isCalendar(mode) && mode !== span) setSpan(mode);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const place = `${nav.routine ?? ""}:${nav.run === null ? "" : "run"}`;
   useEffect(() => {
@@ -1078,7 +865,13 @@ export function RoutinesView({
     };
   }, []);
   const [deleting, setDeleting] = useState<Routine | null>(null);
-  const [menu, setMenu] = useState<{ routine: Routine; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{
+    routine: Routine;
+    x: number;
+    y: number;
+    /** The More button it opened from: focus goes back to it as it closes. */
+    trigger?: HTMLElement;
+  } | null>(null);
   const edit = (target: EditorTarget) => admin && setEditor(target);
   const remove = (routine: Routine) => admin && setDeleting(routine);
   const closeEditor = () => setEditor(null);
@@ -1096,24 +889,95 @@ export function RoutinesView({
     setDeleting(null);
   }
   const live = shown && !deleted ? shown.routine : null;
-  const rowEntries = (routine: Routine): MenuEntry[] =>
-    routineEntries(
-      routine,
-      actions,
-      {
-        page: () => onNav({ ...nav, routine: routine.id, run: null }),
-        edit: () => edit({ mode: "edit", routine }),
-        remove: () => remove(routine),
+  // The list is complete for a bot's usual zone only when nothing of the engine's is left out.
+  const complete = store.omitted === 0;
+  const startFrom = (template: RoutineTemplate) => {
+    const botId =
+      nav.bot ?? (listedBots(state).find((each) => each.isDefault) ?? listedBots(state)[0])?.id;
+    if (botId)
+      edit({
+        mode: "new",
+        botId,
+        from: templateDraft(template, botId, store.routines, now, complete),
+      });
+  };
+  /** A copy, for the person to change and create: nothing is made until they press Create. */
+  const duplicate = (routine: Routine) => {
+    const opened = draftOf(routine, now);
+    edit({
+      mode: "new",
+      botId: routine.botId,
+      from: { ...opened, name: `${routine.name} copy`.slice(0, MAX_NAME_CHARS), from: null },
+    });
+  };
+  /** A new routine that runs once, at nine on `day`, or in an hour when that has passed. */
+  const onDay = (day: number) => {
+    const botId =
+      nav.bot ?? (listedBots(state).find((each) => each.isDefault) ?? listedBots(state)[0])?.id;
+    if (!botId) return;
+    const nine = day + 9 * 3_600_000;
+    const at = nine > now ? nine : Math.ceil((now + 1) / 3_600_000) * 3_600_000;
+    const wall = new Date(at);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    edit({
+      mode: "new",
+      botId,
+      from: {
+        ...newDraft(botId, store.routines, now, complete),
+        when: "once",
+        date: `${wall.getFullYear()}-${pad(wall.getMonth() + 1)}-${pad(wall.getDate())}`,
+        time: `${pad(wall.getHours())}:${pad(wall.getMinutes())}`,
       },
-      () => setMenu(null),
-      admin ? undefined : [],
-    );
+    });
+  };
+  const rowEntries = (routine: Routine): MenuEntry[] => {
+    const item = (label: string, icon: ReactNode, act: () => void, tone?: "danger"): MenuEntry => ({
+      kind: "item",
+      label,
+      icon,
+      ...(tone ? { tone } : {}),
+      onSelect: () => {
+        setMenu(null);
+        act();
+      },
+    });
+    return [
+      item("Edit routine", <EditIcon />, () => edit({ mode: "edit", routine })),
+      {
+        kind: "item",
+        label: routine.enabled ? "Run now" : "Run once now",
+        icon: <RunIcon />,
+        note: "Sends its instruction to the bot now, for real.",
+        onSelect: () => {
+          setMenu(null);
+          void actions.runNow(routine);
+        },
+      },
+      item("Duplicate", <CopyIcon />, () => duplicate(routine)),
+      item("Delete routine", <TrashIcon />, () => remove(routine), "danger"),
+    ];
+  };
+  const tabs: Array<[string, RoutinesMode]> = [
+    ["Schedule", "list"],
+    ["Calendar", span],
+    ["History", "history"],
+  ];
+  // As routines run, History reads its first page again.
+  const ranRevision = store.routines
+    .map(
+      (each) =>
+        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.runningAt}:${each.waitingSessionKey}`,
+    )
+    .join(",");
+  const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;
 
   return (
     <main
       className="r-view"
       aria-label="Routines"
-      data-r={!shown && mode !== "list" ? "calendar" : "list"}
+      data-r={
+        shown ? "list" : isCalendar(mode) ? "calendar" : mode === "history" ? "history" : "list"
+      }
       data-narrow={narrow || undefined}
       data-testid="routines-view"
     >
@@ -1145,28 +1009,21 @@ export function RoutinesView({
           </h1>
         )}
         <span className="spacer" />
-        {!shown && (
-          <ModeSwitch mode={mode} modes={modes} onMode={(next) => onNav({ ...nav, mode: next })} />
-        )}
         {!shown && admin && store.status === "loaded" && (
           <button
             type="button"
-            className={phone ? "icon-button" : "button"}
-            data-variant={
-              phone || (mode === "list" && !nav.bot && count === 0) ? undefined : "primary"
-            }
-            data-size={phone ? undefined : "sm"}
+            className="button r-primary r-new"
+            data-variant="primary"
             aria-label={
-              phone
-                ? nav.bot
-                  ? `New routine for ${bots.find((b) => b.id === nav.bot)?.name ?? nav.bot}`
-                  : "New routine"
+              nav.bot
+                ? `New routine for ${bots.find((b) => b.id === nav.bot)?.name ?? nav.bot}`
                 : undefined
             }
             data-testid="new-routine"
             onClick={() => edit({ mode: "new", botId: nav.bot })}
           >
-            {phone ? <PlusIcon /> : "New routine"}
+            <PlusIcon />
+            <span>New routine</span>
           </button>
         )}
         {live && !nav.run && admin && (
@@ -1233,6 +1090,7 @@ export function RoutinesView({
                 onRetry={retryRuns}
                 older={older}
                 now={now}
+                onOpenTask={onOpenTask}
                 onRun={(each) => onNav({ ...nav, run: each })}
                 on={on}
                 oneTask={
@@ -1249,26 +1107,39 @@ export function RoutinesView({
           )
         ) : (
           <>
-            <div className="r-toolbar">
-              <select
-                className="b-select"
-                aria-label="Bots"
-                value={nav.bot ?? ""}
-                onChange={(event) => onNav({ ...nav, bot: event.target.value || null })}
-              >
-                <option value="">All bots</option>
-                {botOptions.map((each) => (
-                  <option key={each.id} value={each.id}>
-                    {each.name}
-                  </option>
-                ))}
-              </select>
-              {store.status === "loaded" && (
-                <span data-testid="routine-count">
-                  {count} {count === 1 ? "routine" : "routines"}
+            {!firstEver && (
+              <div className="r-nav">
+                <div className="r-tabs" role="group" aria-label="Routine views">
+                  {tabs.map(([label, to]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-pressed={
+                        to === "list" || to === "history" ? mode === to : isCalendar(mode)
+                      }
+                      onClick={() => onNav({ ...nav, mode: to })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <span className="r-filter" data-set={nav.bot !== null || undefined}>
+                  <select
+                    aria-label="Bots"
+                    value={nav.bot ?? ""}
+                    onChange={(event) => onNav({ ...nav, bot: event.target.value || null })}
+                  >
+                    <option value="">All bots</option>
+                    {botOptions.map((each) => (
+                      <option key={each.id} value={each.id}>
+                        {each.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronIcon />
                 </span>
-              )}
-            </div>
+              </div>
+            )}
             {store.omitted > 0 && (
               <Note testId="routines-omitted">
                 <p>
@@ -1314,28 +1185,75 @@ export function RoutinesView({
                 error={botRead.error}
                 onRetry={retryBot}
               />
-            ) : mode === "list" ? (
-              <List
-                routines={listed}
-                bots={bots}
+            ) : mode === "history" ? (
+              <History
+                gateway={gateway}
+                target={state.connection.target}
                 bot={nav.bot}
+                revision={ranRevision}
                 now={now}
-                onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
-                admin={admin}
-                actions={actions}
-                onMenu={(routine, at) => setMenu({ routine, ...at })}
-                announce={announce}
-                create={admin ? (botId) => edit({ mode: "new", botId }) : null}
+                ownerOf={(id) => ownerOf(bots, id)}
+                onOpen={(run) => onNav({ ...nav, routine: run.jobId, run })}
               />
-            ) : (
+            ) : isCalendar(mode) ? (
               <Calendar
                 gateway={gateway}
                 routines={listed}
                 bots={bots}
-                days={mode === "day" ? 1 : mode === "3day" ? 3 : 7}
+                days={SPAN_DAYS[mode]}
+                onDays={(days) => onNav({ ...nav, mode: SPAN_MODE[days] })}
                 now={now}
                 onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
+                onAdd={admin ? onDay : null}
               />
+            ) : (
+              <>
+                {count > 0 ? (
+                  <ScheduleList
+                    routines={listed}
+                    bot={nav.bot}
+                    ownerOf={(id) => ownerOf(bots, id)}
+                    now={now}
+                    admin={admin}
+                    actions={actions}
+                    onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
+                    onOpenTask={onOpenTask}
+                    onMenu={(routine, at, trigger) =>
+                      setMenu({ routine, ...at, ...(trigger ? { trigger } : {}) })
+                    }
+                    announce={announce}
+                  />
+                ) : (
+                  !firstEver && (
+                    <div className="work-empty r-empty" data-testid="routines-empty">
+                      <span className="work-empty-mark">
+                        <ClockIcon />
+                      </span>
+                      {nav.bot !== null ? (
+                        <>
+                          <p className="work-empty-title">
+                            {ownerOf(bots, nav.bot).name} has no routines.
+                          </p>
+                          <button
+                            type="button"
+                            className="button"
+                            data-size="sm"
+                            onClick={() => onNav({ ...nav, bot: null })}
+                          >
+                            Show all bots
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <p className="work-empty-title">{ROUTINES_EMPTY.title}</p>
+                          <p className="work-empty-text">{ROUTINES_EMPTY.body}</p>
+                        </>
+                      )}
+                    </div>
+                  )
+                )}
+                {admin && <Templates first={firstEver} onUse={startFrom} />}
+              </>
             )}
             {/* An engine inside this app runs routines only while the app is open. */}
             {state.connection.scopes.includes("owner") && store.status === "loaded" && (
@@ -1362,11 +1280,15 @@ export function RoutinesView({
             left: Math.max(8, Math.min(menu.x, innerWidth - 228)),
             top: Math.max(
               8,
-              Math.min(menu.y, innerHeight - 8 - 40 * rowEntries(menu.routine).length),
+              Math.min(menu.y, innerHeight - 8 - 48 * rowEntries(menu.routine).length),
             ),
           }}
           entries={rowEntries(menu.routine)}
-          onClose={() => setMenu(null)}
+          {...(menu.trigger ? { trigger: menu.trigger } : {})}
+          onClose={(refocus) => {
+            if (refocus) menu.trigger?.focus();
+            setMenu(null);
+          }}
         />
       )}
       {editor && (

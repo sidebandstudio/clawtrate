@@ -65,6 +65,11 @@ import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
+import {
+  readWindowBackground,
+  windowBackgroundOf,
+  writeWindowBackground,
+} from "./window-background.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
@@ -315,8 +320,8 @@ function createWindow(): BrowserWindow {
     title: "Clawtrate",
     ...windowBounds(boundsPath),
     show: false,
-    // The dark theme's ground: the app opens dark until a person chooses otherwise.
-    backgroundColor: "#101112",
+    // The chosen theme's ground, as the page last gave it: dark until a person chooses otherwise.
+    backgroundColor: readWindowBackground(join(app.getPath("userData"), "window-background")),
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     // The window controls, centred in the 40 px title row (docs/design/titlebar.md). Measured in
     // a capture of this window: the buttons' circles start 1 px right of this point and their
@@ -820,6 +825,13 @@ async function main(): Promise<void> {
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
     width: 16,
     height: 16,
+  });
+  // The page's background, each time the theme changes: the window takes it now and opens on it.
+  ipcMain.on("clawtrate:background", (event, raw: unknown) => {
+    const color = windowBackgroundOf(raw);
+    if (!color || !fromAppPage(event)) return;
+    BrowserWindow.fromWebContents(event.sender)?.setBackgroundColor(color);
+    writeWindowBackground(join(app.getPath("userData"), "window-background"), color);
   });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);

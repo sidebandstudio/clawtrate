@@ -77,7 +77,10 @@ import { installedBy, installLine, signedInBy, signInCommand } from "./installer
 export const LOOK_DEADLINE_MS = 20_000;
 /** How recent a look at an agent must be for a client that follows the shell to get it without another. */
 export const FOLLOW_LOOK_MS = 60_000;
-/** How recent a look must be for `agents.look` to answer it again without another. */
+/**
+ * How recent a look must be for `agents.look` to answer it again without another: only for a look
+ * the app asks for by itself. One a person pressed for (`fresh`, Check again) always looks.
+ */
 export const LOOK_AGAIN_MS = 5_000;
 /**
  * How long the engine waits for an installer. Then it stops waiting and answers `timed-out`; the
@@ -1485,11 +1488,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     callers: {
       async "agents.look"(payload) {
         if (closed) return CLOSING;
+        // A person's press looks afresh; a look the app asks for by itself may be answered with
+        // one from a moment ago.
+        const held = (target: Target) => (payload.fresh === true ? undefined : recent(target));
         if (payload.subscription === undefined) {
           // A target looked at a moment ago is answered as it is, with nothing started.
           await Promise.all(
             kinds
-              .filter((agent) => recent(defaultTarget(agent)) === undefined)
+              .filter((agent) => held(defaultTarget(agent)) === undefined)
               .map((agent) => look(defaultTarget(agent), true, true)),
           );
           if (closed) return CLOSING;
@@ -1497,8 +1503,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         }
         const target = targetOf(payload.subscription);
         if (typeof target === "string") return { refused: target };
-        const held = recent(target);
-        if (held !== undefined) return { value: subscriptionLook(target, held) };
+        const kept = held(target);
+        if (kept !== undefined) return { value: subscriptionLook(target, kept) };
         const looked = await look(target, true, true);
         if (closed) return CLOSING;
         // A look of a folder replaced while it ran: nothing of either folder is said.

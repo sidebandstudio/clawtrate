@@ -123,7 +123,7 @@
     - button "Close"
   - paragraph: Choose the subscription Viral runs on.
   - heading "No subscriptions yet" [level=4]
-  - paragraph: To run Viral, set up Claude Code or Codex on this Mac.
+  - paragraph: To run Viral, set up an agent on this Mac.
   - button "Set up"
   - radiogroup "Subscriptions"
   - contentinfo:
