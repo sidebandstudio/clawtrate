@@ -8,6 +8,7 @@ import {
   type ClawtrateState,
   type HandedSaveResult,
   type HostInfo,
+  type NoticeTarget,
   NOT_OPEN_IN_VIEW,
   PendingSaves,
 } from "@clawtrate/core";
@@ -820,9 +821,8 @@ async function main(): Promise<void> {
     },
     chosen() {
       if (quitting) return;
-      if (!window) window = createWindow();
-      else bringForward();
-      if (!window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+      openWindow();
+      if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
   });
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
@@ -847,8 +847,10 @@ async function main(): Promise<void> {
   // While bots live on this Mac, Clawtrate is in the menu bar, and goes from it on a switch.
   if (engine) {
     const { client: shown } = engine;
-    shown.store.subscribe(() => showMenuBar(menuBarOf(process.platform, shown.state)));
-    showMenuBar(menuBarOf(process.platform, shown.state));
+    const refresh = () =>
+      showMenuBar(menuBarOf(process.platform, shown.state), notifications.choose);
+    shown.store.subscribe(refresh);
+    refresh();
   }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
@@ -871,7 +873,7 @@ app.on("window-all-closed", () => {
 let tray: Tray | null = null;
 let trayShows = "null";
 
-function showMenuBar(bar: MenuBar | null): void {
+function showMenuBar(bar: MenuBar | null, choose: (target: NoticeTarget) => void): void {
   const shows = JSON.stringify(bar);
   if (shows === trayShows) return;
   trayShows = shows;
@@ -889,13 +891,13 @@ function showMenuBar(bar: MenuBar | null): void {
   tray.setTitle(bar.count, { fontType: "monospacedDigit" });
   tray.setContextMenu(
     Menu.buildFromTemplate(
-      bar.lines.map((line) =>
-        line.kind === "separator"
-          ? { type: "separator" }
-          : line.kind === "action"
-            ? { label: line.label, click: line.action === "open" ? openWindow : () => app.quit() }
-            : { label: line.label, enabled: false },
-      ),
+      bar.lines.map((line) => {
+        if (line.kind === "separator") return { type: "separator" };
+        if (line.kind === "state") return { label: line.label, enabled: false };
+        const { label, action } = line;
+        if (action === "quit") return { label, click: () => app.quit() };
+        return { label, click: action === "open" ? openWindow : () => choose(action) };
+      }),
     ),
   );
 }
