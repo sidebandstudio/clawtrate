@@ -4,7 +4,7 @@
 // deleting one, and the words of the Archived group (visual-language.md, section 7; F-022, F-056,
 // F-277, F-278, F-424).
 
-import type { Task } from "@clawtrate/core";
+import { ACTIVE_RUN_MESSAGE, type Task } from "@clawtrate/core";
 
 /** A task's run is active: archiving or deleting it stops the run first. */
 export function isActive(task: Pick<Task, "status">): boolean {
@@ -186,9 +186,12 @@ export const SETTLE_MENU_WORDS = {
 export const settleWords = (task: Pick<Task, "status">) =>
   isActive(task) ? SETTLE_MENU_WORDS.stopAndArchive : SETTLE_MENU_WORDS.archive;
 
-/** What Settle says under it: nothing when it asks first, since the question says it. */
+/**
+ * What Settle says under it: while something runs, is queued or waits in the task, that settling
+ * ends it; otherwise where the task goes.
+ */
 export const settleNote = (task: Pick<Task, "status">) =>
-  isActive(task) ? null : SETTLE_MENU_WORDS.archiveNote;
+  isActive(task) ? TASK_MENU_WORDS.archiveNote : SETTLE_MENU_WORDS.archiveNote;
 
 /** The question before settling a task whose run is active. */
 export function stopAndSettleQuestion(title: string, botName: string): TaskQuestion {
@@ -206,6 +209,13 @@ export const SETTLE_SAID = {
   restored: (title: string) => `Reopened ${title}.`,
   stoppedByArchive: "Settled. A run that had just started was stopped.",
 } as const;
+
+/**
+ * Why the circle settles nothing on a task with something running, queued or waiting: only the
+ * menu's "Stop and settle…" ends a run.
+ */
+export const settleBusy = (title: string) =>
+  couldnt(SETTLE_FAILED.archive(title), new Error(ACTIVE_RUN_MESSAGE));
 
 /** What a refused settle or reopen failed to do, as "Couldn't …" says it. */
 export const SETTLE_FAILED = {

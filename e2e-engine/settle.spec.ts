@@ -76,3 +76,49 @@ test("Settle: one press settles a task with Undo, Settled keeps it closed, and R
   await botRow(page, "Primula").click();
   await expect(ferns).toHaveCount(1);
 });
+
+test("Settle: the circle on a working task stops nothing and settles nothing, and says why; the menu's Stop and settle still asks, then stops and settles it", async ({
+  page,
+}) => {
+  const botId = await seedBot(SHARED, "Quince");
+  await seedTask(SHARED, botId, "Stays listed");
+  await seedTask(SHARED, botId, "Keep working");
+  await openBot(page, "Quince");
+  const working = taskRow(page, "Quince", "Keep working");
+  await working.click();
+  const field = page.getByTestId("composer-input");
+  await field.fill("Please wait");
+  await field.press("Enter");
+  await expect(
+    page.getByTestId("transcript").getByText("Working on it.", { exact: true }),
+  ).toBeVisible();
+
+  const circle = tasksOf(page, "Quince").getByRole("button", { name: "Settle Keep working" });
+  await expect(circle).toHaveAttribute("aria-disabled", "true");
+  await circle.click({ force: true });
+  await expect(notice(page)).toHaveRole("alert");
+  await expect(notice(page)).toContainText(
+    "Couldn't settle Keep working. This task is still working. Stop it first.",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(working).toHaveCount(1);
+  await expect(working).toHaveAttribute("data-status", "running");
+
+  // The engine kept it as it was: still listed, still working, after a reload.
+  await page.reload();
+  await botRow(page, "Quince").click();
+  await expect(working).toHaveCount(1);
+  await expect(working).toHaveAttribute("data-status", "running");
+  await expect(settledToggle(page, "Quince")).toHaveText("Settled");
+
+  // Only the menu ends a run, and it asks first.
+  await working.focus();
+  await page.keyboard.press("Shift+F10");
+  const stopAndSettle = page.getByRole("menuitem", { name: "Stop and settle…" });
+  await expect(stopAndSettle).toHaveAccessibleDescription("Ends anything running in this task.");
+  await stopAndSettle.click();
+  const dialog = page.getByRole("dialog", { name: "Stop and settle “Keep working”?" });
+  await dialog.getByRole("button", { name: "Stop and settle" }).click();
+  await expect(working).toHaveCount(0);
+  await expect(settledToggle(page, "Quince")).toHaveText("Settled1");
+});

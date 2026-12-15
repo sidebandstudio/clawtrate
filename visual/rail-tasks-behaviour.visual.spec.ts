@@ -360,6 +360,98 @@ test("Settle: a task that starts working as Settle goes out gets the Stop and se
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
 });
 
+test("Settle: the circle on a running, waiting or queued task settles nothing, stops nothing and asks nothing; it says why", async ({
+  page,
+}) => {
+  for (const [botId, botName, title] of [
+    ["otto", "Otto", "Rotate the logs"],
+    ["pip", "Pip", "Birthday dinner"],
+    [
+      "quartermaster",
+      "Quartermaster of the Family Calendar and Errands",
+      "Pick up the dry cleaning",
+    ],
+  ] as const) {
+    await openFixture(page, `scene=rail-waiting&bot=${botId}`, "light");
+    const row = tasksOf(page, botName).filter({ hasText: title });
+    const circle = page
+      .getByRole("list", { name: `${botName}'s tasks` })
+      .getByRole("button", { name: new RegExp(`^Settle ${title}`) });
+    // Faint, said to be unavailable, and why, before any press.
+    await expect(circle).toHaveAttribute("aria-disabled", "true");
+    await expect(circle).toHaveAccessibleDescription("This task is still working. Stop it first.");
+    // A press still reaches it (Playwright waits for an aria-disabled control to be enabled).
+    await circle.click({ force: true });
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toHaveRole("alert");
+    await expect(notice).toContainText(`Couldn't settle ${title}`);
+    await expect(notice).toContainText("This task is still working. Stop it first.");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The keyboard gets the same answer.
+    await notice.getByRole("button", { name: "Dismiss" }).click();
+    await circle.focus();
+    await page.keyboard.press("Enter");
+    await expect(notice).toContainText("This task is still working. Stop it first.");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(row).toHaveCount(1);
+    expect(await sent(page, "archiveTask")).toEqual([]);
+    expect(await sent(page, "stopRun")).toEqual([]);
+  }
+});
+
+test("Settle: a task that starts working as the circle's settle goes out is refused with the same words, and nothing stops", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    bridge.invoke = (command) => {
+      if (command.type === "archiveTask")
+        bridge.setState((state) => {
+          const tasksByBot = state.tasksByBot as Record<string, Array<Record<string, unknown>>>;
+          return {
+            ...state,
+            tasksByBot: {
+              ...tasksByBot,
+              otto: tasksByBot.otto!.map((task) =>
+                task.key === command.key ? { ...task, status: "running" } : task,
+              ),
+            },
+          };
+        });
+      return invoke(command);
+    };
+  });
+  await page
+    .getByRole("list", { name: "Otto's tasks" })
+    .getByRole("button", { name: /^Settle Certificate renewal/ })
+    .click();
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toContainText("This task is still working. Stop it first.");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(taskRow(page, "Certificate renewal")).toHaveCount(1);
+  expect(await sent(page, "archiveTask")).toEqual([
+    { type: "archiveTask", key: "agent:otto:cert-renewal", stop: false, stamp: expect.any(Object) },
+  ]);
+  expect(await sent(page, "stopRun")).toEqual([]);
+});
+
+test("Settle: the menu's note says the run ends while one runs, waits or is queued, and where the task goes otherwise", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await taskMenu(page, "Rotate the logs");
+  await expect(
+    page.getByRole("menuitem", { name: "Stop and settle…" }),
+  ).toHaveAccessibleDescription("Ends anything running in this task.");
+  await page.keyboard.press("Escape");
+  await taskMenu(page, "Router firmware");
+  await expect(
+    page.getByRole("menuitem", { name: "Settle", exact: true }),
+  ).toHaveAccessibleDescription("Find it again under Settled.");
+});
+
 test("Settle: when the settle stopped a run that had just started, the notice says so, with Undo", async ({
   page,
 }) => {

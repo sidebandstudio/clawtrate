@@ -5077,7 +5077,7 @@ button.settings-card-open:hover {
   }
 
   /* The circle's name, after a moment's hover. */
-  .task-settle:not([data-pending]):hover::after {
+  .task-settle:not([data-pending], [data-busy]):hover::after {
     content: attr(data-tip);
     position: absolute;
     bottom: calc(100% - 6px);
@@ -5099,6 +5099,26 @@ button.settings-card-open:hover {
     opacity: 0;
     transform: translateY(2px);
   }
+}
+
+/* A task with something running, queued or waiting: the circle stays faint and still, and a press
+   only says why it settles nothing. */
+.task-settle[data-busy] {
+  cursor: default;
+}
+
+.task-settle[data-busy] > span,
+.task-settle[data-busy]:is(:hover, :focus-visible, :active) > span {
+  border-color: color-mix(in srgb, var(--text-faint) 60%, transparent);
+  background: none;
+  color: transparent;
+  opacity: 0.6;
+  transform: none;
+}
+
+.task-settle[data-busy] .icon,
+.task-settle[data-busy]:is(:hover, :focus-visible) .icon {
+  opacity: 0;
 }
 
 [data-input="touch"] .rail-tasks .task-list > li:has(> .task-settle) > .task {
@@ -5165,7 +5185,7 @@ button.settings-card-open:hover {
     transform: none;
   }
 
-  .task-settle:not([data-pending]):hover::after {
+  .task-settle:not([data-pending], [data-busy]):hover::after {
     animation: none;
   }
 }

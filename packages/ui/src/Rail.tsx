@@ -116,6 +116,7 @@ import {
   SETTLE_MENU_WORDS,
   SETTLE_SAID,
   SETTLED_WORDS,
+  settleBusy,
   settleNote,
   settleWords,
   sortTasksPinnedFirst,
@@ -343,7 +344,7 @@ type TaskActions = {
   endRename: (task: Task, renamed: boolean) => void;
   /** The tasks whose settle is on its way: each row fades as it leaves. */
   settling: ReadonlySet<string>;
-  /** Settle a task from the circle at its row's left. */
+  /** Settle a task from the circle at its row's left: never one with something running. */
   onSettle: (task: Task, trigger: HTMLElement) => void;
 };
 
@@ -450,6 +451,8 @@ function TaskRows({
           isUnread(task, selection.unreadSeen);
         const state = taskState(task, selection.seen, selection.task?.key ?? null);
         const settling = actions?.settling.has(task.key) === true;
+        // Something runs, is queued or waits: the circle settles nothing, and says why.
+        const busy = isActive(task);
         // The bot's own conversation reads "Main", whatever the engine or gateway titled it.
         const title = task.isMain ? "Main" : task.title;
         const spoken =
@@ -540,9 +543,11 @@ function TaskRows({
                 data-testid="task-settle"
                 data-current={current || undefined}
                 data-pending={settling || undefined}
-                data-tip={SETTLED_WORDS.tip}
+                data-busy={busy || undefined}
+                data-tip={busy ? undefined : SETTLED_WORDS.tip}
                 aria-label={SETTLED_WORDS.control(title)}
-                aria-disabled={settling || undefined}
+                aria-description={busy ? ACTIVE_RUN_MESSAGE : undefined}
+                aria-disabled={settling || busy || undefined}
                 onClick={(event) => {
                   onTip(null);
                   if (!settling) actions.onSettle(task, event.currentTarget);
@@ -1115,7 +1120,11 @@ export function Rail({
       );
   };
 
-  const archive = (bot: Bot, task: Task, trigger: HTMLElement | null) => {
+  /**
+   * Settle a task. From the menu, a task with something running, queued or waiting asks "Stop and
+   * settle" first; from the circle (`fromCircle`) it settles nothing, stops nothing and says why.
+   */
+  const archive = (bot: Bot, task: Task, trigger: HTMLElement | null, fromCircle = false) => {
     const tasks = tasksByBot[bot.id] ?? [];
     const remaining = tasks.filter((other) => other.key !== task.key);
     // The row focus moves to: a task listed under the bot, never its main conversation, which has
@@ -1161,18 +1170,22 @@ export function Rail({
         onConfirm: () => act(true),
         returnTo: trigger,
       });
+    const busy = () => runner.tell({ tone: "danger", text: settleBusy(task.title) });
     if (isActive(task)) {
-      askStop();
+      if (fromCircle) busy();
+      else askStop();
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
-    // and the person gets the same question as for a task that was already working.
+    // and the person gets the same answer as for a task that was already working.
     void runner.run(SETTLE_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
-        if (failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE)) askStop();
-        else throw failure;
+        if (failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE)) {
+          if (fromCircle) busy();
+          else askStop();
+        } else throw failure;
       }
     });
   };
@@ -1260,7 +1273,7 @@ export function Rail({
         onSettle: (task, trigger) => {
           setMenu(null);
           const bot = bots.find((each) => each.id === task.botId);
-          if (bot) archive(bot, task, trigger);
+          if (bot) archive(bot, task, trigger, true);
         },
       }
     : null;
@@ -2069,7 +2082,7 @@ export function Rail({
             {
               kind: "item" as const,
               label: "Settle task",
-              note: SETTLE_MENU_WORDS.archiveNote,
+              note: settleNote(only),
               icon: <ArchiveIcon />,
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
