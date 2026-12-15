@@ -4,8 +4,9 @@
 // when history shows that call, so the question shows once; otherwise after the message that
 // started its run (`placeCards`), or, while its run isn't placed, at the end, before what the run
 // writes and the line that says what it does. On the engine a card goes where it arrived among its
-// run's rows, one waiting for the person at the end, and only an open question is a card. The words and the rules for an answer are the
-// desktop's (packages/ui/src/cards/model.ts, question-draft.ts). A connection the gateway sends no
+// run's rows, one waiting for the person at the end, and only an open question is a card. The
+// words and the rules for an answer are the desktop's (packages/ui/src/cards/model.ts,
+// question-draft.ts). A connection the gateway sends no
 // questions (it lacks `operator.questions`, as a read-only one does) sees only the run's ask-user
 // call: while it is open, its line takes the card's place, with the question from the call's
 // arguments and why it can't be answered here (conversation.md 7.10). Pure, so the unit tests
