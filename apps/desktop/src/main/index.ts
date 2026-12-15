@@ -14,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   clipboard,
   dialog,
@@ -33,7 +34,12 @@ import {
   utilityProcess,
   type WebContents,
 } from "electron";
-import { fileTooLarge, NotAvailable, type EngineSocket } from "@clawtrate/engine-client";
+import {
+  fileTooLarge,
+  NotAvailable,
+  type EngineSocket,
+  type HostClient,
+} from "@clawtrate/engine-client";
 import { COMPUTER_USE } from "@clawtrate/engine";
 import { appComputer } from "./computer/mac.ts";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
@@ -70,7 +76,13 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
-import { menuBarOf, menuBarTemplate, staysOnLastClose, type MenuBar } from "./menu-bar.ts";
+import {
+  menuBarOf,
+  menuBarTemplate,
+  quitQuestion,
+  staysOnLastClose,
+  type MenuBar,
+} from "./menu-bar.ts";
 import { MENU_BAR_IMAGE } from "./menu-bar-image.ts";
 import {
   answerOtherComputerCommand,
@@ -157,6 +169,8 @@ function openExternally(raw: string): void {
 
 /** The engine's process and its client, from the moment it starts: what a quit stops. */
 let engineProcess: DesktopEngine | null = null;
+/** The client of the process we stop, even while the window shows a different machine. */
+let thisMac: HostClient | null = null;
 /**
  * The engine, in a process of its own, another computer's or a machine's reached over SSH, and its
  * client, once it listens.
@@ -177,6 +191,8 @@ let started = false;
  * or comes forward.
  */
 let quitting = false;
+let endingSession = false;
+let keepingWork = false;
 
 // A link waits here until the window takes it; the window is told one is waiting.
 const links = new LinkInbox(() => {
@@ -293,6 +309,7 @@ const KEYCHAIN_CHECK = keychainCheckName(
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
 function createWindow(): BrowserWindow {
+  keepingWork = false;
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   const win = new BrowserWindow({
     title: "Clawtrate",
@@ -500,7 +517,9 @@ async function startOnEngine(): Promise<boolean> {
   if (computerHost) {
     powerMonitor.on("lock-screen", computerHost.close);
     powerMonitor.on("suspend", computerHost.close);
-    app.on("before-quit", computerHost.close);
+    app.on("before-quit", () => {
+      if (quitting) computerHost.close();
+    });
   }
   // Which, in the app's log: never a path or a secret.
   console.warn(`[engine agents] ${typeof agents === "string" ? agents : `only:${agents.only}`}`);
@@ -549,6 +568,7 @@ async function startOnEngine(): Promise<boolean> {
       )
     : null;
   if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
+  thisMac = started.client;
   thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
   engine = await withMachines({
     computers: await withOtherComputer({
@@ -575,6 +595,16 @@ async function startOnEngine(): Promise<boolean> {
 async function main(): Promise<void> {
   await app.whenReady();
   lockDownSession();
+  if (process.platform === "darwin") {
+    // Electron receives macOS's will-power-off notification for logout too.
+    powerMonitor.on("shutdown", () => {
+      endingSession = true;
+    });
+    // The updater closes windows before before-quit. It already asked before staging.
+    autoUpdater.on("before-quit-for-update", () => {
+      quitting = true;
+    });
+  }
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,
@@ -607,7 +637,9 @@ async function main(): Promise<void> {
   if (runningTrack) info.runningTrack = runningTrack;
   app.on("will-quit", () => updates.quitting());
   app.on("quit", () => updates.shutdown());
-  ipcMain.handle("clawtrate:update:restart", (_event, id: unknown) => updates.restart(id));
+  ipcMain.handle("clawtrate:update:restart", (_event, id: unknown) =>
+    updates.restart(id, confirmQuit),
+  );
   ipcMain.handle("clawtrate:update:get", () => updates.get());
   ipcMain.handle("clawtrate:update:check", (_event, track: unknown, revision: unknown) =>
     updates.check(track, revision),
@@ -860,10 +892,14 @@ async function main(): Promise<void> {
   window = createWindow();
   // While bots live on this Mac, Clawtrate is in the menu bar, and goes from it on a switch.
   if (engine) {
-    const { client: shown } = engine;
     const refresh = () =>
-      showMenuBar(menuBarOf(process.platform, shown.state), notifications.choose);
-    shown.store.subscribe(refresh);
+      showMenuBar(menuBarOf(process.platform, menuState()), notifications.choose);
+    engine.client.store.subscribe(refresh);
+    thisMac?.store.subscribe(() => {
+      if (keepingWork) refresh();
+    });
+    app.on("window-all-closed", refresh);
+    app.on("browser-window-created", refresh);
     refresh();
   }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
@@ -876,9 +912,13 @@ async function main(): Promise<void> {
   });
 }
 
+function menuState(): ClawtrateState | null {
+  return (keepingWork ? thisMac : engine?.client)?.state ?? null;
+}
+
 app.on("window-all-closed", () => {
   // Bots on this Mac keep working with the window closed; only the Dock icon goes (`menu-bar.ts`).
-  const stays = staysOnLastClose(process.platform, engine?.client.state ?? null);
+  const stays = staysOnLastClose(process.platform, menuState());
   if (stays && !process.env.CLAWTRATE_SCREENSHOT) app.dock?.hide();
   else app.quit();
 });
@@ -919,12 +959,36 @@ function openWindow(): void {
   else bringForward();
 }
 
+function confirmQuit(): "keep" | "stop" | "cancel" | undefined {
+  if (process.platform !== "darwin" || endingSession || !thisMac) return;
+  const message = quitQuestion(thisMac.state);
+  if (!message) return;
+  const answer = dialog.showMessageBoxSync({
+    message,
+    buttons: ["Keep working", "Quit and stop", "Cancel"],
+    defaultId: 0,
+    cancelId: 2,
+  });
+  if (answer === 1) return "stop";
+  if (answer !== 0) return "cancel";
+  keepingWork = true;
+  window?.close();
+  return "keep";
+}
+
 /** Set once the engine has closed and its process has ended: quitting then goes ahead. */
 let engineStopped = false;
 /** The longest a quit waits for a machine's forward to close. */
 const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
-  quitting = true;
+  if (!quitting) {
+    const choice = confirmQuit();
+    if (choice === "keep" || choice === "cancel") {
+      event.preventDefault();
+      return;
+    }
+    quitting = true;
+  }
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
   // the transport's own grace before it kills one).

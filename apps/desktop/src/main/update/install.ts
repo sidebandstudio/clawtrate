@@ -16,6 +16,9 @@ export interface VerifiedArtifact {
   readonly size: number;
 }
 
+/** Once macOS has the update, "defer" leaves it staged for the next quit. */
+export type UpdateHanded = () => "defer" | void;
+
 export interface UpdateInstaller {
   /** Build policy alone can forbid an install. This check does no I/O. */
   unavailable: UpdateInstallRefusal | null;
@@ -33,7 +36,7 @@ export interface UpdateInstaller {
   launch(
     file: VerifiedArtifact,
     signal: AbortSignal,
-    handed: () => void,
+    handed: UpdateHanded,
     submitted?: () => void,
   ): Promise<UpdateInstallRefusal | "installer-failed" | "mac-updater-refused" | null>;
 }
