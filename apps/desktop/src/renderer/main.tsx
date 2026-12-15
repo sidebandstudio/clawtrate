@@ -8,7 +8,12 @@ async function boot() {
   const root = createRoot(document.getElementById("root")!);
   const api = window.clawtrateHost;
   document.documentElement.dataset.host = api ? "desktop" : "web";
-  if (api) document.documentElement.dataset.platform = api.platform;
+  if (api) {
+    document.documentElement.dataset.platform = api.platform;
+    api.onMenuShortcut((shortcut) => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, cancelable: true }));
+    });
+  }
   try {
     const bridge = api ? await createDesktopBridge(api) : await createWebBridge();
     root.render(

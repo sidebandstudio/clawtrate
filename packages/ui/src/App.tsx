@@ -65,7 +65,7 @@ export function App({
   onUnreadCount,
 }: {
   info: HostInfo;
-  /** The host's dock or taskbar badge: called with the number of unread tasks. */
+  /** The host's dock or taskbar badge: called with the number of waiting or unread tasks. */
   onUnreadCount?: ((count: number) => void) | undefined;
 }) {
   const state = useClawtrateState();

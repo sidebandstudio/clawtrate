@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyUnreadBadge, dotBitmap, parseBadgeCount, type BadgeHost } from "../src/main/badge.ts";
+import { applyTaskBadge, dotBitmap, parseBadgeCount, type BadgeHost } from "../src/main/badge.ts";
 
 function host(platform: string) {
   const calls: unknown[][] = [];
@@ -12,11 +12,11 @@ function host(platform: string) {
 }
 
 describe("F-023: the dock or taskbar badge", () => {
-  it("F-023: shows the unread count on the dock (macOS and Linux) and clears it at zero", () => {
+  it("F-023: shows the task count on the dock (macOS and Linux) and clears it at zero", () => {
     for (const platform of ["darwin", "linux"]) {
       const { target, calls } = host(platform);
-      applyUnreadBadge(target, 3);
-      applyUnreadBadge(target, 0);
+      applyTaskBadge(target, 3);
+      applyTaskBadge(target, 0);
       expect(calls).toEqual([
         ["count", 3],
         ["count", 0],
@@ -24,17 +24,19 @@ describe("F-023: the dock or taskbar badge", () => {
     }
   });
 
-  it("F-023: shows an overlay dot on the Windows taskbar while anything is unread", () => {
+  it("F-023: shows an overlay dot on the Windows taskbar while tasks need attention", () => {
     const { target, calls } = host("win32");
-    applyUnreadBadge(target, 2);
-    applyUnreadBadge(target, 0);
+    applyTaskBadge(target, 1);
+    applyTaskBadge(target, 2);
+    applyTaskBadge(target, 0);
     expect(calls).toEqual([
-      ["overlay", "dot", "2 unread"],
+      ["overlay", "dot", "1 task needs attention"],
+      ["overlay", "dot", "2 tasks need attention"],
       ["overlay", null, ""],
     ]);
   });
 
-  it("F-023: accepts only a whole number of unread tasks from the renderer", () => {
+  it("F-023: accepts only a whole number of tasks from the renderer", () => {
     expect(parseBadgeCount(4)).toBe(4);
     expect(parseBadgeCount(0)).toBe(0);
     for (const raw of [-1, 1.5, "3", null, undefined, 10_000, Number.NaN]) {

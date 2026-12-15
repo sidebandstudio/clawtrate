@@ -8,6 +8,7 @@ import {
   type ClawtrateState,
   type HandedSaveResult,
   type HostInfo,
+  type NoticeTarget,
   NOT_OPEN_IN_VIEW,
   PendingSaves,
 } from "@clawtrate/core";
@@ -53,7 +54,8 @@ import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
-import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -68,7 +70,7 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
-import { menuBarOf, staysOnLastClose, type MenuBar } from "./menu-bar.ts";
+import { menuBarOf, menuBarTemplate, staysOnLastClose, type MenuBar } from "./menu-bar.ts";
 import { MENU_BAR_IMAGE } from "./menu-bar-image.ts";
 import {
   answerOtherComputerCommand,
@@ -314,6 +316,10 @@ function createWindow(): BrowserWindow {
     },
   });
 
+  // The window already handles these keys. Only a menu click should send them over IPC.
+  win.webContents.on("before-input-event", (_event, input) => {
+    win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
+  });
   rememberWindowBounds(win, boundsPath);
   win.on("closed", () => {
     if (window === win) window = null;
@@ -569,6 +575,15 @@ async function startOnEngine(): Promise<boolean> {
 async function main(): Promise<void> {
   await app.whenReady();
   lockDownSession();
+  const menu = applicationMenu(
+    process.platform,
+    app.isPackaged,
+    (shortcut) => {
+      if (window && !window.isDestroyed()) window.webContents.send("clawtrate:shortcut", shortcut);
+    },
+    openExternally,
+  );
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
   if (process.platform === "darwin" && !app.isPackaged) {
     app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
   }
@@ -769,7 +784,7 @@ async function main(): Promise<void> {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     return pictures.open(raw);
   });
-  // Unread activity on the dock (macOS, Linux) or the taskbar button (Windows).
+  // Waiting or unread tasks on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
     width: 16,
     height: 16,
@@ -777,7 +792,7 @@ async function main(): Promise<void> {
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
-    applyUnreadBadge(
+    applyTaskBadge(
       {
         platform: process.platform,
         setBadgeCount: (value) => app.setBadgeCount(value),
@@ -820,9 +835,8 @@ async function main(): Promise<void> {
     },
     chosen() {
       if (quitting) return;
-      if (!window) window = createWindow();
-      else bringForward();
-      if (!window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+      openWindow();
+      if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
   });
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
@@ -847,8 +861,10 @@ async function main(): Promise<void> {
   // While bots live on this Mac, Clawtrate is in the menu bar, and goes from it on a switch.
   if (engine) {
     const { client: shown } = engine;
-    shown.store.subscribe(() => showMenuBar(menuBarOf(process.platform, shown.state)));
-    showMenuBar(menuBarOf(process.platform, shown.state));
+    const refresh = () =>
+      showMenuBar(menuBarOf(process.platform, shown.state), notifications.choose);
+    shown.store.subscribe(refresh);
+    refresh();
   }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
@@ -871,7 +887,7 @@ app.on("window-all-closed", () => {
 let tray: Tray | null = null;
 let trayShows = "null";
 
-function showMenuBar(bar: MenuBar | null): void {
+function showMenuBar(bar: MenuBar | null, choose: (target: NoticeTarget) => void): void {
   const shows = JSON.stringify(bar);
   if (shows === trayShows) return;
   trayShows = shows;
@@ -889,13 +905,7 @@ function showMenuBar(bar: MenuBar | null): void {
   tray.setTitle(bar.count, { fontType: "monospacedDigit" });
   tray.setContextMenu(
     Menu.buildFromTemplate(
-      bar.lines.map((line) =>
-        line.kind === "separator"
-          ? { type: "separator" }
-          : line.kind === "action"
-            ? { label: line.label, click: line.action === "open" ? openWindow : () => app.quit() }
-            : { label: line.label, enabled: false },
-      ),
+      menuBarTemplate(bar, { open: openWindow, quit: () => app.quit(), choose }),
     ),
   );
 }

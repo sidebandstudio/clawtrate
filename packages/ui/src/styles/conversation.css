@@ -868,6 +868,40 @@ div.status-line:hover {
     0 0 0 3px var(--accent-soft);
 }
 
+/* A file held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
+.file-drop {
+  position: absolute;
+  inset: 8px;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--bg-scrim);
+  box-shadow:
+    inset 0 0 0 2px var(--accent-line),
+    0 0 0 3px var(--accent-soft);
+  pointer-events: none;
+  animation: wait-in 120ms var(--ease-out);
+}
+
+.file-drop p {
+  margin: 0 16px;
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  color: var(--text);
+  font-size: var(--text-md);
+  text-align: center;
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-drop {
+    animation: none;
+  }
+}
+
 @keyframes thread-in {
   from {
     opacity: 0;
