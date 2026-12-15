@@ -2320,6 +2320,10 @@ describe("the iOS app", () => {
         // stop there: from the chat's end it comes in from above, to the middle.
         { tapOn: { id: "jump-to-latest", optional: true } },
         waitGone({ id: "jump-to-latest" }, 20_000),
+        // At the largest size that tap can land on the composer as the pill goes, and the swipes
+        // then fall on the keyboard: a drag in the transcript puts it away first.
+        dismissKeyboard,
+        still,
         {
           scrollUntilVisible: {
             element: card,
