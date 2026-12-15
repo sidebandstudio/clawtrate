@@ -9,6 +9,8 @@ async function _preview({ frame, worker, page, width, dark, check }) {
   const report = { width, height: 0, overflow: false, logs: [], errors: [] };
   const done = "page-check-completed";
   let checked = !check;
+  // The page says when its start is over. An error before then is the page failing to start.
+  let started = false;
   const probe = check
     ? "setTimeout(async()=>{\n" + check + "\n;console.log('" + done + "')},100);"
     : "";
@@ -40,6 +42,7 @@ async function _preview({ frame, worker, page, width, dark, check }) {
       report.overflow = !!data.wide;
       view.style.height = data.height + "px";
     }
+    if (data.started) started = true;
     if (data.error) report.errors.push(data.error);
     if (data.log === done) checked = true;
     else if (data.log) (data.level === "error" ? report.errors : report.logs).push(data.log);
@@ -48,7 +51,7 @@ async function _preview({ frame, worker, page, width, dark, check }) {
   document.body.append(view);
   const start = performance.now();
   while (performance.now() - start < 4000 && !report.errors.length) {
-    if (report.height && checked && performance.now() - last > 350) break;
+    if (report.height && checked && started && performance.now() - last > 350) break;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   if (!report.height && !report.errors.length)

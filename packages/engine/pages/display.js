@@ -118,7 +118,10 @@
         position = following;
       }
       if (fields && (tag === "input" || tag === "select" || tag === "textarea")) {
-        if (typeof fields[0] === "string" && el.value !== fields[0]) el.value = fields[0];
+        // A multiple select's options carry each choice. Its value is only the first.
+        if (tag === "select" && el.multiple)
+          for (const option of el.options) option.selected = option.hasAttribute("selected");
+        else if (typeof fields[0] === "string" && el.value !== fields[0]) el.value = fields[0];
         if (tag === "input" && /^(checkbox|radio)$/.test(el.type)) el.checked = !!fields[1];
       }
       return el;
@@ -126,6 +129,7 @@
     if (sheet.textContent !== styles) sheet.textContent = styles;
     visit(root, 0, false);
     nodes = next;
+    rewatch();
     cancelAnimationFrame(painted);
     painted = requestAnimationFrame(measure);
   }
@@ -133,6 +137,8 @@
   let sentBoxes = "";
   let lastWide = false;
   let resizes = 0;
+  let moving;
+  let wasMoving = false;
   const measure = () => {
     if (!worker || !nodes.size) return;
     const rect = body.getBoundingClientRect();
@@ -149,18 +155,43 @@
       ready = true;
       tell({ height, wide });
     }
-    // Every element's box, so the page can ask where anything is. Sent only when one moved.
+    // Every element's box, so the page can ask where anything is, whether it takes the pointer,
+    // and the z-index of each layer it sits in. Sent only when one changed. Nodes come parent
+    // first.
     const boxes = [];
+    const layers = new Map();
     for (const [id, node] of nodes) {
       if (boxes.length >= 1500) break;
       const at = node.getBoundingClientRect();
-      boxes.push([id, ...[at.x, at.y, at.width, at.height].map((n) => Math.round(n * 10) / 10)]);
+      const style = getComputedStyle(node);
+      const parent = node.parentElement;
+      const z = parseInt(style.zIndex, 10);
+      const stacked =
+        Number.isFinite(z) &&
+        (style.position !== "static" ||
+          (parent && /flex|grid/.test(getComputedStyle(parent).display)));
+      const layer = (layers.get(parent) ?? []).concat(stacked ? [z] : []);
+      layers.set(node, layer);
+      boxes.push([
+        id,
+        ...[at.x, at.y, at.width, at.height].map((n) => Math.round(n * 10) / 10),
+        style.pointerEvents !== "none" && style.visibility === "visible",
+        layer,
+      ]);
     }
     const next = JSON.stringify(boxes);
     if (next !== sentBoxes) {
       sentBoxes = next;
       worker.postMessage({ boxes });
     }
+    // CSS can move an element with no new draw. While anything animates, measure again
+    // shortly, and once more after it stops.
+    const animating = document.getAnimations().length > 0;
+    if (animating || wasMoving) {
+      clearTimeout(moving);
+      moving = setTimeout(() => requestAnimationFrame(measure), 100);
+    }
+    wasMoving = animating;
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
@@ -185,6 +216,10 @@
     "pointercancel",
     "mouseover",
     "mouseout",
+    "mouseenter",
+    "mouseleave",
+    "wheel",
+    "scroll",
     "focusin",
     "focusout",
   ]) {
@@ -214,6 +249,10 @@
           "offsetY",
           "pointerId",
           "pointerType",
+          "deltaX",
+          "deltaY",
+          "deltaZ",
+          "deltaMode",
         ])
           if (key in event) props[key] = event[key];
         worker.postMessage({
@@ -223,10 +262,159 @@
           ...(/^(input|select|textarea)$/.test(target.localName)
             ? { value: target.value, checked: target.checked }
             : {}),
+          ...(target.localName === "select"
+            ? { selected: Array.from(target.selectedOptions, (option) => option.index) }
+            : {}),
+          ...(type === "scroll" ? { scroll: [target.scrollTop, target.scrollLeft] } : {}),
         });
       },
-      true,
+      // The conversation scrolls under a wheel as it would over any page. A page cannot stop it.
+      { capture: true, passive: true },
     );
+  }
+  // The page's observers, made here as the browser's own on the drawn elements. Each reports
+  // only the elements of its own page.
+  const watchers = new Map();
+  const rect = (r) => [r.x, r.y, r.width, r.height];
+  const size = (s) => [s.inlineSize, s.blockSize];
+  function watch([n, kind, options]) {
+    if (!Number.isSafeInteger(n) || watchers.has(n) || watchers.size >= 500) return;
+    if (kind !== "intersection" && kind !== "resize") return;
+    watchers.set(n, {
+      kind,
+      options: options ?? {},
+      observer: null,
+      ids: new Set(),
+      seen: new WeakSet(),
+    });
+  }
+  function report(n, entries) {
+    const list = [];
+    for (const entry of entries) {
+      const id = identity.get(entry.target);
+      if (!watchers.get(n)?.ids.has(id)) continue;
+      list.push(
+        entry instanceof IntersectionObserverEntry
+          ? [
+              id,
+              entry.isIntersecting,
+              entry.intersectionRatio,
+              entry.time,
+              rect(entry.boundingClientRect),
+              rect(entry.intersectionRect),
+              entry.rootBounds && rect(entry.rootBounds),
+            ]
+          : [
+              id,
+              rect(entry.contentRect),
+              size(entry.borderBoxSize[0]),
+              size(entry.contentBoxSize[0]),
+            ],
+      );
+    }
+    if (list.length) worker?.postMessage({ observed: [n, list] });
+  }
+  function rewatch() {
+    for (const [n, watcher] of watchers) {
+      if (!watcher.observer) {
+        const { root, rootMargin, threshold } = watcher.options;
+        if (root != null && !nodes.has(root)) continue;
+        try {
+          watcher.observer =
+            watcher.kind === "resize"
+              ? new ResizeObserver((entries) => report(n, entries))
+              : new IntersectionObserver((entries) => report(n, entries), {
+                  root: root == null ? null : nodes.get(root),
+                  rootMargin: typeof rootMargin === "string" ? rootMargin : "0px",
+                  threshold: Array.isArray(threshold) ? threshold.filter(Number.isFinite) : 0,
+                });
+        } catch {
+          watchers.delete(n);
+          continue;
+        }
+      }
+      for (const id of watcher.ids) {
+        const el = nodes.get(id);
+        if (el && !watcher.seen.has(el)) {
+          watcher.seen.add(el);
+          watcher.observer.observe(el);
+        }
+      }
+    }
+  }
+  function observe([n, id]) {
+    const watcher = watchers.get(n);
+    if (!watcher || !Number.isSafeInteger(id) || watcher.ids.size >= 2000) return;
+    watcher.ids.add(id);
+    rewatch();
+  }
+  function unobserve([n, id]) {
+    const watcher = watchers.get(n);
+    if (!watcher) return;
+    if (id === undefined) {
+      watcher.observer?.disconnect();
+      watcher.ids.clear();
+      watcher.seen = new WeakSet();
+      return;
+    }
+    watcher.ids.delete(id);
+    const el = nodes.get(id);
+    if (el && watcher.seen.has(el)) {
+      watcher.seen.delete(el);
+      watcher.observer.unobserve(el);
+    }
+  }
+  // The page's element.animate, run by the browser on the drawn element. Only CSS values cross,
+  // and with reduced motion an animation ends where it starts, at once.
+  const playing = new Map();
+  const plain = (v) =>
+    (typeof v === "string" && v.length <= 400) || Number.isFinite(v) || v === null;
+  const keyframe = (values) =>
+    Object.fromEntries(
+      Object.entries(values && typeof values === "object" ? values : {})
+        .filter(
+          ([key, v]) =>
+            /^[a-zA-Z]{1,40}$/.test(key) &&
+            (plain(v) || (Array.isArray(v) && v.length <= 100 && v.every(plain))),
+        )
+        .slice(0, 40),
+    );
+  function timing(options) {
+    const kept = {};
+    for (const key of ["duration", "delay", "endDelay", "iterations", "iterationStart"])
+      if (typeof options?.[key] === "number" && options[key] >= 0) kept[key] = options[key];
+    for (const key of ["easing", "direction", "fill", "composite"])
+      if (typeof options?.[key] === "string" && options[key].length <= 100)
+        kept[key] = options[key];
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches)
+      Object.assign(kept, { duration: 0, delay: 0, endDelay: 0 });
+    return kept;
+  }
+  function animate([n, id, keyframes, options]) {
+    if (!Number.isSafeInteger(n) || playing.has(n)) return;
+    const ended = (how) => {
+      playing.delete(n);
+      worker?.postMessage({ animationEnd: [n, how] });
+    };
+    let animation;
+    try {
+      const el = nodes.get(id);
+      if (!el || playing.size >= 500) throw Error();
+      animation = el.animate(
+        Array.isArray(keyframes) ? keyframes.slice(0, 100).map(keyframe) : keyframe(keyframes),
+        timing(options),
+      );
+    } catch {
+      ended("finish");
+      return;
+    }
+    playing.set(n, animation);
+    animation.onfinish = () => ended("finish");
+    animation.oncancel = () => ended("cancel");
+  }
+  function command([n, how]) {
+    const animation = playing.get(n);
+    if (animation && /^(cancel|finish|pause|play|reverse)$/.test(how)) animation[how]();
   }
   function start(data) {
     // A previously sent HTML file can be a fragment with no document shell.
@@ -253,9 +441,24 @@
         level: "error",
       });
     }
+    // Each inline handler in the source becomes a function in the worker's script, which may
+    // not make code from text. A handler is found on its element, its form and the document.
+    const handlers = new Map();
+    for (const el of new DOMParser().parseFromString(source, "text/html").querySelectorAll("*"))
+      for (const { name, value } of el.attributes)
+        if (/^on[a-z]+$/.test(name)) handlers.set(name + "\0" + value, value);
+    const inline = Array.from(
+      handlers,
+      ([key, value]) =>
+        JSON.stringify(key) +
+        ":function(event){with(document)with(this.form||{})with(this){\n" +
+        value +
+        "\n}}",
+    );
     const code = [
       "globalThis.pageInput=" + JSON.stringify(input) + ";",
       data.runtime,
+      "pageHandlers({" + inline.join(",") + "});",
       ...scripts.map((node) => node.textContent),
       "pageMounted();",
       data.check || "",
@@ -274,7 +477,19 @@
       // Errors have their own allowance, so a talkative page cannot crowd one out.
       if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
+      if (msg.started) tell({ started: true });
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
+      if (msg.blur) nodes.get(msg.blur)?.blur();
+      if (Array.isArray(msg.scrollTo)) {
+        const [id, top, left] = msg.scrollTo;
+        const el = nodes.get(id);
+        if (el && Number.isFinite(top) && Number.isFinite(left)) el.scrollTo(left, top);
+      }
+      if (Array.isArray(msg.watch)) watch(msg.watch);
+      if (Array.isArray(msg.observe)) observe(msg.observe);
+      if (Array.isArray(msg.unobserve)) unobserve(msg.unobserve);
+      if (Array.isArray(msg.animate)) animate(msg.animate);
+      if (Array.isArray(msg.animation)) command(msg.animation);
       if (msg.bitmap instanceof ImageBitmap) {
         const canvas = nodes.get(msg.id);
         if (canvas instanceof HTMLCanvasElement)
