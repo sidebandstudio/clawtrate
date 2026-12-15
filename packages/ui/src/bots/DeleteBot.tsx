@@ -33,7 +33,7 @@ import {
   deleteOffer,
   finalLine,
   STOPS_WORK,
-  FOLDER_OPTION,
+  folderLabel,
   folderOption,
   keepsHeading,
   mainBotLine,
@@ -446,7 +446,7 @@ export function DeleteBot({
     const facts = phase.read;
     const option = folderOption(name, facts, on);
     const ticked = removeFolder && option.enabled;
-    const lines = deleteLines(name, facts, ticked);
+    const lines = deleteLines(name, facts, ticked, on);
     const blocked = facts.main || !facts.listed;
     // Typed exactly, case and all.
     const target = facts.confirm;
@@ -486,7 +486,7 @@ export function DeleteBot({
                   aria-describedby={option.line === null ? undefined : "b-delete-folder"}
                   onChange={(event) => setRemoveFolder(event.target.checked)}
                 />
-                <span>{FOLDER_OPTION}</span>
+                <span>{folderLabel(on)}</span>
               </label>
             )}
             {option.line !== null && (

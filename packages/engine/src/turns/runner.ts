@@ -421,6 +421,13 @@ interface Held {
   owes: boolean;
   /** It goes on with a conversation that began new and was never handed it: it is given as a note. */
   readonly resumedOwing: boolean;
+  /** An ordinary turn has taken the conversation so far. */
+  tookHistory: boolean;
+  /**
+   * The new conversation the task's line about the conversation so far is still to be written for:
+   * it is written once an ordinary turn has taken it, never before.
+   */
+  carriedTo?: string | undefined;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
   /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
@@ -842,16 +849,33 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
     });
-    // A new conversation where one was before: the task says whether what was said went with it.
+    // A new conversation where one was before: the task says whether what was said went with it,
+    // that it did only once a turn has taken it.
     if (!again && (held.gone || held.moved || (held.fresh && held.carries))) {
       held.moved = false;
       held.gone = false;
       held.fresh = false;
-      commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
-        taskId,
-        text: held.carries ? carriedOnLine(held.agent) : FRESH_CONVERSATION_LINE,
-      });
+      if (!held.carries) {
+        commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
+          taskId,
+          text: FRESH_CONVERSATION_LINE,
+        });
+      } else {
+        held.carriedTo = id;
+        sayCarried(taskId, held);
+      }
     }
+  };
+
+  /** The task's line that its new conversation has what was said, once a turn has taken it. */
+  const sayCarried = (taskId: string, held: Held): void => {
+    const id = held.carriedTo;
+    if (id === undefined || !held.tookHistory) return;
+    held.carriedTo = undefined;
+    commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
+      taskId,
+      text: carriedOnLine(held.agent),
+    });
   };
 
   /**
@@ -1078,6 +1102,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           carries: history !== undefined,
           owes: resume === null || owing,
           resumedOwing: owing,
+          tookHistory: false,
           sessionId,
           choice,
           unnamed: randomUUID(),
@@ -1291,6 +1316,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         held.history = undefined;
         held.owes = false;
         owed.delete(turn.taskId);
+        held.tookHistory = true;
+        // A conversation that began new and was owed it says so now, as one new here does.
+        if (owing) held.carriedTo ??= held.sessionId ?? held.unnamed;
+        sayCarried(turn.taskId, held);
       }
     } catch (error) {
       if (!(error instanceof EngineClosingError)) return failed(turn, error);
