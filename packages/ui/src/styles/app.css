@@ -1230,6 +1230,28 @@ textarea {
   padding-left: 1.3em;
 }
 
+/* GFM task lists (remark-gfm): drop the bullet and hang the checkbox beside the first line. */
+.md ul.contains-task-list {
+  list-style: none;
+  padding-left: 0;
+}
+
+.md li.task-list-item {
+  position: relative;
+  padding-left: 1.5em;
+}
+
+.md li.task-list-item > input[type="checkbox"],
+.md li.task-list-item > p:first-child > input[type="checkbox"] {
+  position: absolute;
+  top: calc((1lh - 0.95em) / 2);
+  left: 0;
+  width: 0.95em;
+  height: 0.95em;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .md li + li {
   margin-top: 0.2em;
 }
@@ -3198,17 +3220,7 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
-/* A wide table extends into the empty space beside the bot's message, up to
-   the transcript column; the bubble's text keeps its usual measure. Wider
-   still, the table scrolls inside itself. */
-.msg[data-role="assistant"] .bubble:has(.table-wrap) {
-  max-width: 100%;
-}
-
-.bubble:has(.table-wrap) .md > :not(.table-wrap) {
-  max-width: calc(640px - 28px);
-}
-
+/* A table wider than its column scrolls inside itself. */
 .table-wrap {
   max-width: 100%;
   overflow-x: auto;
@@ -4433,6 +4445,7 @@ button.settings-card-open:hover {
 
 .md .reply-code[data-plain] > pre {
   padding-right: 44px;
+  overflow-wrap: normal;
 }
 
 .reply-code-head {
