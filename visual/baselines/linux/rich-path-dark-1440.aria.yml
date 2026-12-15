@@ -57,9 +57,7 @@
       - text: The bridges are closed for repairs. The ridge takes
       - strong: 20 minutes
       - text: longer. I saved the report with the trail crew’s notes.
-    - paragraph:
-      - text: Open the Word draft trail-report.docx · Path only. No file attached to this link.
-      - button "Ask for file"
+    - paragraph: Open the Word draft
     - toolbar "Message actions":
       - button "Add a reaction"
       - button "Reply in a thread"

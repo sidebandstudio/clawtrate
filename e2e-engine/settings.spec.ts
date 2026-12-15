@@ -13,6 +13,7 @@ import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { startModelEngine, THOUGHT, THOUGHT_REPLY } from "./model-engine.ts";
 import { seedBot } from "./seed.ts";
+import { settingsPage } from "./settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const ROOT = join(import.meta.dirname, "..");
@@ -20,7 +21,7 @@ const ROOT = join(import.meta.dirname, "..");
 /** Settings, open on General. */
 async function general(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   return settings;
 }

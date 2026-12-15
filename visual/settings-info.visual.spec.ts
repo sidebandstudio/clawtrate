@@ -5,7 +5,16 @@
 // description, in its exact words, whether or not the "i" is open. Pictures: each section it is
 // in, desktop and phone, with one "i" open.
 import { test, type Locator, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -23,7 +32,7 @@ const WORDS = {
 async function section(page: Page, name: string, query = "", theme: "dark" | "light" = "dark") {
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&access=admin${query}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name, exact: true }).click();
   await expect(settings.getByRole("heading", { name, level: 3 })).toBeVisible();
   return settings;
@@ -121,7 +130,7 @@ test.describe("F-613: the explanation behind an i", () => {
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(card(settings, "turn-limit-note")).toBeHidden();
-    await expect(settings).toBeVisible();
+    await expect(settings.first()).toBeVisible();
     await expect(i).toBeFocused();
     // Enter opens it again from the keyboard.
     await page.keyboard.press("Enter");
@@ -165,7 +174,7 @@ test.describe("F-613: the explanation behind an i", () => {
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(card(settings, "turn-limit-note")).toBeHidden();
-    await expect(settings).toBeVisible();
+    await expect(settings.first()).toBeVisible();
   });
 
   test("a card put away with Escape after a press stays away when the pointer leaves", async ({

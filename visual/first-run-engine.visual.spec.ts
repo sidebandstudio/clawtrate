@@ -10,6 +10,7 @@ import {
   NOW,
   openFixture,
   OTTO_DISK,
+  settingsPage,
   settle,
   SIZES,
   type Theme,
@@ -760,7 +761,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
       await agents(page, [row("claude", "ready"), row("codex", "not-found")]);
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await settings
         .getByRole("button", { name: /^Machines/ })
         .first()

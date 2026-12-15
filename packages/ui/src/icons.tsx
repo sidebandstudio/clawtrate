@@ -353,6 +353,13 @@ export const ReplyIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Usage: three bars of different heights. */
+export const UsageIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3.5 13V8.5M8 13V3M12.5 13V6" />
+  </Icon>
+);
+
 export const LinkIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.75.75M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.75-.75" />

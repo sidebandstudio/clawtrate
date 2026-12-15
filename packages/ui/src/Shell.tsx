@@ -130,9 +130,10 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import type { SettingsSection } from "./Settings.tsx";
+import { SettingsSlotsContext, type SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
+import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
 import { engineMachine } from "./format.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
@@ -187,6 +188,8 @@ export function Shell({
   routinesLinkRef,
   botLinkRef,
   cover,
+  settings = null,
+  onCloseSettings,
 }: {
   state: ClawtrateState;
   info: HostInfo;
@@ -198,11 +201,18 @@ export function Shell({
   /** The brand and the update button the one-pane layout shows at the top of the rail. */
   railTop?: ReactNode;
   onOpenSettings: (section?: SettingsSection) => void;
-  /** Set while Settings covers the shell. */
+  /** Set while a window over the shell (Get help) covers it. */
   inert?: boolean;
-  /** Set to what opens a bot's routines, for Settings, which is outside the shell. */
+  /**
+   * Settings, while it is shown: its list takes the rail's place of the bots and its section the
+   * chat's. Both stay as they were underneath, for when it is closed.
+   */
+  settings?: ReactNode;
+  /** Back to the chats: opening a chat from Settings (search, a link) closes it. */
+  onCloseSettings?: () => void;
+  /** Set to what opens a bot's routines, for Settings. */
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
-  /** Set to what opens a bot's own conversation, for Settings, which is outside the shell. */
+  /** Set to what opens a bot's own conversation, for Settings. */
   botLinkRef?: RefObject<((botId: string) => void) | null>;
   /**
    * What stands where a chat would be while there are no bots to show (another computer that
@@ -371,7 +381,9 @@ export function Shell({
   // in the stylesheet by the same width (DOCK_FROM); nowhere else.
   const overlay = mainWidth !== null && mainWidth < DOCK_FROM;
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
-  const drawerOpen = panelOpen && overlay && !routines;
+  // Settings takes the main pane too, Work included.
+  const settingsShown = settings !== null;
+  const drawerOpen = panelOpen && overlay && !routines && !settingsShown;
   // The Work pane's width (#1370): the one this device keeps, else the default, fitted to the main
   // pane. Only docked: as a drawer, at phone width and in the whole window it has no width of its own.
   const [panelKept, setPanelKept] = useState(readPanelWidth);
@@ -658,6 +670,7 @@ export function Shell({
     firstPromptedTarget !== firstTarget &&
     !shellDialogOpen &&
     !inert &&
+    !settingsShown &&
     !drawerOpen &&
     !routinesOpen &&
     state.connection.fullOffer !== "offer" &&
@@ -1638,7 +1651,7 @@ export function Shell({
     [drawerOpen, setPanel],
   );
   // The whole window is the pane's only while it shows a handed-over file in Files.
-  const wideShown = workWide && panelOpen && !routines && workTab === "files";
+  const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
   const reading = readerOpen && workTab === "files";
   const panelWidth =
     mainWidth === null || onePane || overlay
@@ -1669,20 +1682,67 @@ export function Shell({
     return () => window.removeEventListener("keydown", onKey);
   }, [wideShown]);
 
+  // Settings' two places: the rail's, where the bots were, and the main pane's, over the chat.
+  // Settings is drawn once both are there.
+  const [settingsNav, setSettingsNav] = useState<HTMLElement | null>(null);
+  const [settingsPane, setSettingsPane] = useState<HTMLElement | null>(null);
+  // In one pane, which of the two Settings shows: its list (in the rail), or a section.
+  const [settingsShows, setSettingsShows] = useState<"nav" | "section">("section");
+  const settingsSlots = useMemo(
+    () => ({ nav: settingsNav, pane: settingsPane, onPane: setSettingsShows }),
+    [settingsNav, settingsPane],
+  );
+  // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
+  const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
+  // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
+  // shown: Settings closes. Only a change made while it is open counts.
+  const shownChat = `${selection.bot?.id ?? ""}\u0000${taskKey ?? ""}\u0000${routines ? "routines" : ""}`;
+  const chatAtSettings = useRef<string | null>(null);
+  const closeSettingsNow = useRef(onCloseSettings);
+  useEffect(() => {
+    closeSettingsNow.current = onCloseSettings;
+  });
+  useEffect(() => {
+    if (!settingsShown) {
+      chatAtSettings.current = null;
+      return;
+    }
+    if (chatAtSettings.current === null) chatAtSettings.current = shownChat;
+    else if (chatAtSettings.current !== shownChat) {
+      // Focus that was in Settings goes to the chat shown, not back to the gear.
+      requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        (
+          document.querySelector<HTMLElement>(".composer-input") ??
+          document.querySelector<HTMLElement>(".conversation h1")
+        )?.focus();
+      });
+      closeSettingsNow.current?.();
+    }
+  }, [settingsShown, shownChat]);
+
   return (
     <>
       <div
         className="shell"
         ref={shellRef}
-        data-panel={panelOpen && !routines ? "open" : "closed"}
-        data-view={cover && onePane ? "list" : view}
+        data-panel={panelOpen && !routines && !settingsShown ? "open" : "closed"}
+        data-view={
+          settingsShown
+            ? settingsShows === "nav"
+              ? "list"
+              : "detail"
+            : cover && onePane
+              ? "list"
+              : view
+        }
         data-wide={wideShown || undefined}
         data-covers-window={wideShown || undefined}
         // The default width is the stylesheet's, which follows the window at once; a kept or
         // dragged width is set here.
         style={
           {
-            ...(railWidth === null || (railKept === null && railLive === null)
+            ...(railWidth === null || (railKept === null && railLive === null) || settingsWide
               ? {}
               : { [EDGE_WIDTHS.rail.kept]: `${railWidth}px` }),
             ...(panelWidth === null || (panelKept === null && !reading)
@@ -1694,7 +1754,7 @@ export function Shell({
       >
         <Rail
           id="bots-rail"
-          pictures={railWidth === RAIL_PICTURES}
+          pictures={railWidth === RAIL_PICTURES && !settingsWide}
           bots={selection.listed}
           knownBotIds={state.bots.map((bot) => bot.id)}
           tasksByBot={state.tasksByBot}
@@ -1749,9 +1809,11 @@ export function Shell({
           interactive={interactive}
           sidebar={state.sidebar}
           newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
+          settingsSlot={settingsShown ? setSettingsNav : null}
         />
-        {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there. */}
-        {railWidth !== null && !wideShown && (
+        {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
+            Settings shows the rail at its own width when it is only pictures: no edge then either. */}
+        {railWidth !== null && !wideShown && !settingsWide && (
           <RailEdge
             width={railWidth}
             windowWidth={shellWidth}
@@ -1761,7 +1823,8 @@ export function Shell({
             onChange={keepRailWidth}
           />
         )}
-        <div className="main-pane" ref={mainRef}>
+        <div className="main-pane" ref={mainRef} data-settings={settingsShown || undefined}>
+          {settingsShown && <div className="settings-pane" ref={setSettingsPane} />}
           {cover && !onePane ? (
             cover
           ) : routines ? (
@@ -1951,10 +2014,11 @@ export function Shell({
             onClose={() => setOfferOpen(false)}
           />
         )}
-        {/* A device waiting for approval, opened by itself when it is the only one (§5). */}
+        {/* A device waiting for approval, opened by itself when it is the only one (§5); never over
+            Settings, which waits in its Gateway section too. */}
         {!state.connection.engine && (
           <DeviceRequestPrompt
-            busy={inert === true || shellDialogOpen}
+            busy={inert === true || shellDialogOpen || settingsShown}
             onOpenChange={setDeviceSheetOpen}
           />
         )}
@@ -1995,81 +2059,85 @@ export function Shell({
             }}
           />
         )}
-        {agentsPageOpen && whereFirst && (
-          <WhereBotsLive
-            here={state.connection.computer ?? "this computer"}
-            run={machine?.run ?? null}
-            before={info.gatewayBefore}
-            onThisMac={() => setHereChosen(true)}
-            onClose={() => {
-              setAgentsPage(false);
-              gatewaySeen();
-            }}
-          />
-        )}
-        {agentsPageOpen && !whereFirst && (
-          <FirstRun
-            key={agentsPage ? `open:${agentsPage.open}` : "first"}
-            agents={engineAgents}
-            accounts={state.accounts.accounts}
-            computer={state.connection.computer ?? "this computer"}
-            away={!state.connection.scopes.includes("owner")}
-            hello={state.connection.hello}
-            first={firstRunOn}
-            opened={agentsPage ? agentsPage.open : null}
-            machine={
-              onMachine
-                ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
-                : null
-            }
-            found={found}
-            onBringOver={openBring}
-            folderNote={folderNote}
-            gateway={firstRunOn && info.gatewayBefore !== undefined}
-            onChooseFolder={
-              chooseFolder
-                ? () =>
-                    void chooseFolder().then((home) => {
-                      if (home !== null) setBringOpen({ at: "choose", home });
-                    })
-                : typeFolder && openBring
-            }
-            onStart={() => {
-              setAgentsPage(false);
-              openNewBot();
-            }}
-            onClose={closeAgentsPage}
-          />
-        )}
-        {bringOpen !== null && state.connection.engine && (
-          <BringBotsOver
-            found={found}
-            over={bringOver}
-            agents={engineAgents}
-            running={state.engineImport}
-            bots={state.bots}
-            where={state.connection.computer ?? "this computer"}
-            initial={bringOpen}
-            onAgain={lookAgain}
-            onChooseFolder={chooseFolder}
-            onTypeFolder={typeFolder}
-            folderNote={folderNote}
-            onUpdates={() => {
-              setBringOpen(null);
-              onOpenSettings("updates");
-            }}
-            onOpen={(botId) => {
-              setBringOpen(null);
-              setAgentsPage(false);
-              selection.selectBot(botId);
-              lookAgain();
-            }}
-            onClose={() => {
-              setBringOpen(null);
-              lookAgain();
-            }}
-          />
-        )}
+        {/* The first run, and Bring your bots over from it, wait out of sight and as they were
+            while Settings is shown. */}
+        <DialogsWait.Provider value={settingsShown}>
+          {agentsPageOpen && whereFirst && (
+            <WhereBotsLive
+              here={state.connection.computer ?? "this computer"}
+              run={machine?.run ?? null}
+              before={info.gatewayBefore}
+              onThisMac={() => setHereChosen(true)}
+              onClose={() => {
+                setAgentsPage(false);
+                gatewaySeen();
+              }}
+            />
+          )}
+          {agentsPageOpen && !whereFirst && (
+            <FirstRun
+              key={agentsPage ? `open:${agentsPage.open}` : "first"}
+              agents={engineAgents}
+              accounts={state.accounts.accounts}
+              computer={state.connection.computer ?? "this computer"}
+              away={!state.connection.scopes.includes("owner")}
+              hello={state.connection.hello}
+              first={firstRunOn}
+              opened={agentsPage ? agentsPage.open : null}
+              machine={
+                onMachine
+                  ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
+                  : null
+              }
+              found={found}
+              onBringOver={openBring}
+              folderNote={folderNote}
+              gateway={firstRunOn && info.gatewayBefore !== undefined}
+              onChooseFolder={
+                chooseFolder
+                  ? () =>
+                      void chooseFolder().then((home) => {
+                        if (home !== null) setBringOpen({ at: "choose", home });
+                      })
+                  : typeFolder && openBring
+              }
+              onStart={() => {
+                setAgentsPage(false);
+                openNewBot();
+              }}
+              onClose={closeAgentsPage}
+            />
+          )}
+          {bringOpen !== null && state.connection.engine && (
+            <BringBotsOver
+              found={found}
+              over={bringOver}
+              agents={engineAgents}
+              running={state.engineImport}
+              bots={state.bots}
+              where={state.connection.computer ?? "this computer"}
+              initial={bringOpen}
+              onAgain={lookAgain}
+              onChooseFolder={chooseFolder}
+              onTypeFolder={typeFolder}
+              folderNote={folderNote}
+              onUpdates={() => {
+                setBringOpen(null);
+                onOpenSettings("updates");
+              }}
+              onOpen={(botId) => {
+                setBringOpen(null);
+                setAgentsPage(false);
+                selection.selectBot(botId);
+                lookAgain();
+              }}
+              onClose={() => {
+                setBringOpen(null);
+                lookAgain();
+              }}
+            />
+          )}
+        </DialogsWait.Provider>
         {bringOpen === null && (
           <BringNotice
             run={bringOver.run}
@@ -2164,6 +2232,11 @@ export function Shell({
         >
           {chatNote}
         </p>
+        {settingsShown && settingsNav && settingsPane && (
+          <SettingsSlotsContext.Provider value={settingsSlots}>
+            {settings}
+          </SettingsSlotsContext.Provider>
+        )}
       </div>
     </>
   );

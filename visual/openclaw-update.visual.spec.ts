@@ -17,6 +17,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   settle,
   SIZES,
   THEMES,
@@ -54,7 +55,7 @@ const asks = (page: Page) =>
 /** Settings, on its Updates pane. */
 async function updatesPane(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = settingsPage(page);
   await dialog.getByRole("button", { name: /^Updates/ }).click();
   // On a phone the section list gives way to the page under the pointer: a picture must not show
   // whichever row the click left it over.

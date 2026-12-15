@@ -489,7 +489,9 @@ for (const stage of ["check", "download"] as const) {
           .poll(async () => Number(await page.getByRole("progressbar").getAttribute("value")))
           .toBeGreaterThan(0);
         await page.keyboard.press("Escape");
+        // Settings opens on Providers each time: back to Updates, where the download goes on.
         await page.keyboard.press("ControlOrMeta+,");
+        await page.getByRole("button", { name: "Updates", exact: true }).click();
         await expect(page.getByRole("progressbar")).toBeVisible();
       }
       const before = stage === "check" ? ["/stable"] : ["/stable", filePath];

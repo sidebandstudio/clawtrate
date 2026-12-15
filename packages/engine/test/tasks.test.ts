@@ -431,7 +431,15 @@ describe("archiving and deleting", () => {
       const frame = await peer.next();
       kinds.push(...(frame.events as StoredEvent[]).map((event) => event.kind));
     }
-    expect(kinds).toEqual(["message.sent", "request.answered", "turn.stopping", "task.deleted"]);
+    // The answer is the person's message too, in its turn, given with the answer.
+    expect(kinds).toEqual([
+      "message.sent",
+      "request.answered",
+      "message.sent",
+      "message.handed",
+      "turn.stopping",
+      "task.deleted",
+    ]);
     live.publish({ taskId, turnId, messageId: "m", text: "late" });
     peer.send({ t: "ping" });
     expect(await peer.next()).toEqual({ t: "pong" });

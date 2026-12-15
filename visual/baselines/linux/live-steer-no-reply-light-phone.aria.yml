@@ -74,7 +74,7 @@
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - text: Steer Otto finished without replying.
+    - text: Otto finished without replying.
     - group: Worked for 22s 1 action
     - status
   - button "Attach files"

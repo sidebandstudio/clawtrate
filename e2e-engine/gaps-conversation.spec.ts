@@ -21,6 +21,7 @@ import {
   type ScriptEngine,
 } from "./script-engine.ts";
 import { openViewer } from "./viewer.ts";
+import { settingsPage } from "./settings-page.ts";
 
 let own: ScriptEngine;
 test.beforeAll(async () => {
@@ -91,7 +92,7 @@ async function recorded<T>(key: string, read: (state: ClawtrateState) => T): Pro
 /** Turns on Show commands, this device's setting in General: each action is a card of its own. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   await commands.click();
@@ -1255,7 +1256,7 @@ test("F-021: a host opened again while its turn waits for an approval shows the 
   await expect(row).not.toHaveAccessibleName(/waiting for you/);
 });
 
-test("F-115 F-650: ask for a missing Word draft, then open and download the exact version delivered", async ({
+test("F-115 F-650: a Word draft the reply links is handed as a file at once; its link opens and downloads the version delivered", async ({
   page,
 }) => {
   const { botId, key } = await botWithTask(page, "Waterthrush", "Field notes");
@@ -1264,21 +1265,17 @@ test("F-115 F-650: ask for a missing Word draft, then open and download the exac
   await send(page, "Show the trail report");
   const frame = transcript(page).getByTestId("page-frame").contentFrame();
   await expect(frame.getByRole("heading")).toHaveText("Take the ridge");
-  await transcript(page).getByRole("button", { name: "Ask for file" }).click();
-  await expect(field(page)).toHaveValue(
-    "Please attach the original file “report.docx” here, including its comments.",
+  // The engine handed the file the reply links in the bot's folder: its card, and the link opens
+  // it. Nothing asks the person for the bot's own file.
+  await expect(transcript(page).getByTestId("bot-file")).toHaveCount(1);
+  await expect(transcript(page).getByRole("button", { name: "Ask for file" })).toHaveCount(0);
+  await expect(transcript(page)).not.toContainText("Path only");
+  const handed = await recorded(key, (state) =>
+    state.transcripts[key]!.items.flatMap((item) => item.files ?? []).map((file) => file.name),
   );
-  await expect(transcript(page).getByTestId("bot-file")).toHaveCount(0);
-  await field(page).press("Enter");
-  await expect(said(page, HANDED_OVER)).toBeVisible();
-  const link = await recorded(key, (state) => {
-    const file = state.transcripts[key]!.items.flatMap((item) => item.files ?? [])[0]!;
-    return [state.connection.gatewayId!, key, file.artifactId!].map(encodeURIComponent).join("/");
-  });
+  expect(handed).toEqual(["report.docx"]);
+  // A later change in the folder changes nothing handed.
   own.write(botId, { "out/report.docx": siteNotesDocx() });
-  await send(page, "Please hand over out/report.docx");
-  await expect(said(page, HANDED_OVER)).toHaveCount(2);
-  await send(page, "Show the report again: clawtrate://file/" + link);
   const open = transcript(page).getByRole("button", { name: "report.docx", exact: true });
   await expect(open).toBeVisible();
   await openTask(page, "Waterthrush", "Field notes");
@@ -1635,9 +1632,7 @@ test.describe("on an agent that steers", () => {
     await expect.poll(() => shownOrder(page)).toEqual(recorded);
   });
 
-  test("F-096: a steer answered: the reply under it, captioned Steer, and no line", async ({
-    page,
-  }) => {
+  test("F-096: a steer answered: the reply under it, no caption, and no line", async ({ page }) => {
     await steeringTask(page, "Shoveler", "Steer answered");
     await send(page, "Please steer me");
     await expect(said(page, STEER_ME)).toBeVisible();
@@ -1647,7 +1642,7 @@ test.describe("on an agent that steers", () => {
       .locator('[data-testid="transcript-turn"][data-role="user"]')
       .filter({ hasText: "Only the photos from this year." });
     await expect(steer).toHaveCount(1);
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer");
+    await expect(steer.locator(".msg-caption")).toHaveCount(0);
     const reply = transcript(page)
       .getByTestId("transcript-turn")
       .filter({ hasText: "Steered: Only the photos from this year." });
@@ -1676,7 +1671,7 @@ test.describe("on an agent that steers", () => {
       .locator('[data-testid="transcript-turn"][data-role="user"]')
       .filter({ hasText: words });
     await expect(steer).toHaveCount(1);
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer");
+    await expect(steer.locator(".msg-caption")).toHaveCount(0);
     const top = async (locator: Locator) => (await locator.boundingBox())!.y;
     expect(await top(line)).toBeGreaterThan(await top(steer));
     const runLine = transcript(page).getByTestId("run-line");
@@ -1686,6 +1681,6 @@ test.describe("on an agent that steers", () => {
     await botRow(page, "Gadwall").click();
     await taskRow(page, "Gadwall", "Steer unanswered").click();
     await expect(line).toHaveText("Gadwall finished without replying.");
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer");
+    await expect(steer.locator(".msg-caption")).toHaveCount(0);
   });
 });

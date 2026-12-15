@@ -10,9 +10,9 @@ describe("Settings' sections", () => {
   it("are five, Accounts first, named as the iPhone app names Gateway and Usage", () => {
     expect(SETTINGS_SECTIONS.map(([id, name]) => [id, name])).toEqual([
       ["accounts", "Accounts"],
-      ["general", "General"],
       ["usage", "Usage"],
       ["gateway", "Gateway"],
+      ["general", "General"],
       ["updates", "Updates"],
     ]);
   });

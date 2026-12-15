@@ -67,9 +67,10 @@ export function OutgoingBubble({
   let caption: ReactNode = null;
   switch (message.status) {
     case "sent":
-      // "Steer" only once the gateway's record shows it joined the run (docs/research/steer-stop.md).
-      if (message.mode === "steer")
-        caption = <span>{message.steer === "joined" ? "Steer" : "Steer requested"}</span>;
+      // Until the gateway's record shows it joined the run (docs/research/steer-stop.md); once it
+      // did, it is the person's message like any other, with no caption.
+      if (message.mode === "steer" && message.steer !== "joined")
+        caption = <span>Steer requested</span>;
       break;
     case "awaiting-access":
     case "sending":

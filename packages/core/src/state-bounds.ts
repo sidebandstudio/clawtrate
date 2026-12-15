@@ -253,6 +253,7 @@ import type {
   MessageReaction,
   PairingRequest,
   ReplyReference,
+  AnsweredQuestion,
   ScopeUpgradeState,
   SendLimits,
   Task,
@@ -540,11 +541,18 @@ export const STEP: Bound = flagged<Step>()({
     taskId: ID,
     turnId: ID,
     unavailable: ENUM,
+    replied: FLAG,
   }),
   startedTask: ID,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
-const closedCard = object<ClosedCard>()({ id: ID, kind: ENUM, since: NUMBER, reason: ENUM });
+const closedCard = object<ClosedCard>()({
+  id: ID,
+  kind: ENUM,
+  since: NUMBER,
+  reason: ENUM,
+  answeredAt: NUMBER,
+});
 const runError = object<RunError>()({
   message: text(MAX_ERROR_JSON_CHARS),
   kind: NAME,
@@ -669,6 +677,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   steer: ENUM,
   earlierDelivery: ENUM,
   unanswered: FLAG,
+  onItsWay: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
 });
@@ -766,6 +775,8 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   relation: ENUM,
   exec: execDetail,
   plugin: pluginDetail,
+  // Kept whole or not at all: a cut list of files would count fewer than the change has.
+  action: json(MAX_RECORD_CHARS),
   systemAgent: systemAgentDetail,
   scope: json(MAX_RECORD_CHARS),
   decisionDigest: NAME,
@@ -921,6 +932,7 @@ const item = flagged<TranscriptItem>()({
   sender: ENUM,
   engineLine,
   followsCall: ID,
+  answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),

@@ -7,11 +7,13 @@
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { answeredAs } from "./answers.ts";
 import { CODER_LINK } from "./gaps-engine.ts";
 import { startCrashingEngine, startHeldEngine, STREAMED, type HeldEngine } from "./held-engine.ts";
 import { RETRY_FIRST_MS } from "../packages/engine-client/src/index.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
+import { settingsPage } from "./settings-page.ts";
 
 let own: HeldEngine;
 test.beforeAll(async () => {
@@ -45,7 +47,7 @@ async function send(page: Page, text: string): Promise<void> {
 /** Turns on Show commands, this device's setting in General: Raw is shown with it. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   if ((await commands.getAttribute("aria-checked")) !== "true") await commands.click();
@@ -184,7 +186,7 @@ test.describe("on a read-only device", () => {
     }
   });
 
-  test("F-112 F-113: a pending question reads whole, can't be answered, typed into or skipped, sends nothing, and its answer reads live and after a reload", async ({
+  test("F-112 F-113: a pending question reads whole, can't be answered, typed into or skipped, sends nothing, and its answer reads as the person's message, live and after a reload", async ({
     page,
     browser,
   }) => {
@@ -227,15 +229,11 @@ test.describe("on a read-only device", () => {
         .getByTestId("question-card")
         .getByRole("radio", { name: /Ridge trail/ })
         .click();
-      await expect(question).toHaveAttribute("data-state", "answered");
-      await expect(question.locator(".answer")).toHaveText([/Ridge trail/]);
+      await answeredAs(reader, "Which trail should I map?", "Ridge trail");
       await expect(said(reader, "Mapped the trail you chose.")).toHaveCount(1);
       await reader.reload();
       await botRow(reader, "Kittiwake").click();
-      await expect(reader.getByTestId("question-card")).toHaveAttribute("data-state", "answered");
-      await expect(reader.getByTestId("question-card").locator(".answer")).toHaveText([
-        /Ridge trail/,
-      ]);
+      await answeredAs(reader, "Which trail should I map?", "Ridge trail");
       await expect(said(reader, "Mapped the trail you chose.")).toHaveCount(1);
       expect(writes()).toEqual([]);
     } finally {
@@ -244,7 +242,7 @@ test.describe("on a read-only device", () => {
     }
   });
 
-  test("F-119 F-121: a Messaged card reads Sent, live and after a reload; the other bot's task, its message and its reply read there too; nothing is sent", async ({
+  test("F-119 F-121: a Messaged card reads Replied once the reply came back, live and after a reload; the other bot's task, its message and its reply read there too; nothing is sent", async ({
     page,
     browser,
   }) => {
@@ -265,7 +263,8 @@ test.describe("on a read-only device", () => {
         }
         await expect(said(reader, "I messaged Gannet.")).toHaveCount(1);
         await expect(messaged).toHaveCount(1);
-        await expect(summary).toHaveAttribute("aria-label", "Messaged Gannet. Sent.");
+        // The call did not wait: Gannet's reply came back to this task.
+        await expect(summary).toHaveAttribute("aria-label", "Messaged Gannet. Replied.");
       }
       // The reply has evidence of its own: in Gannet's task, the message from Fulmar and the
       // answer Gannet's agent gave it, read on the read-only device.
@@ -523,10 +522,30 @@ test("F-081 F-089 F-095 F-433: the busy line shows within a second of a send; wh
     );
   const words = "How full is the backup disk? Stream slowly";
   await field(page).fill(words);
-  const sent = Date.now();
+  // Timed in the page, from the key to the frame that shows the line: on a busy runner,
+  // Playwright's own press can take over a second (#2831).
+  await page.evaluate(() => {
+    const shown = new Promise<number>((resolve) => {
+      document.addEventListener(
+        "keydown",
+        () => {
+          const sent = performance.now();
+          const look = () =>
+            document.querySelector("[data-testid=status-line]")?.checkVisibility()
+              ? resolve(performance.now() - sent)
+              : requestAnimationFrame(look);
+          look();
+        },
+        { capture: true, once: true },
+      );
+    });
+    (window as unknown as { shown: Promise<number> }).shown = shown;
+  });
   await field(page).press("Enter");
-  await expect(page.getByTestId("status-line")).toBeVisible({ timeout: 1000 });
-  expect(Date.now() - sent).toBeLessThan(1000);
+  await expect(page.getByTestId("status-line")).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as unknown as { shown: Promise<number> }).shown),
+  ).toBeLessThan(1000);
 
   // The reply has begun: its first words are the engine's, and the turn goes on.
   await expect.poll(() => own.streamHeld()).toBe(true);

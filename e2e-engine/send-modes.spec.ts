@@ -237,6 +237,8 @@ test("F-468: a question holds a message typed while it is pending, and answering
   const row = shelf(page).filter({ hasText: "Also keep the seedlings warm." });
   await expect(row).toBeVisible();
   await expect(row.getByRole("button", { name: "Send now" })).toHaveCount(0);
+  // Edit and Cancel come once the engine's own message replaces the row drawn on its way.
+  await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(0);
 
   await card.getByRole("radio", { name: "North bed" }).click();

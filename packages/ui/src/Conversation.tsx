@@ -25,7 +25,6 @@ import {
   echoesError,
   gatewayStamp,
   isActive,
-  isSteerRow,
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
@@ -101,6 +100,7 @@ import {
   sendingLineFor,
   statusLineFor,
   steersOutside,
+  withOpenQuestions,
   type StatusLineView,
 } from "./live.ts";
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
@@ -127,6 +127,7 @@ import {
   itemText,
   MessageProvider,
   MessageUnit,
+  QuestionQuote,
   ReplyQuote,
   ThreadView,
   userCut,
@@ -134,7 +135,7 @@ import {
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
-import { ReplyFiles, type RequestFile } from "./ReplyFiles.tsx";
+import { ReplyFiles } from "./ReplyFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -163,14 +164,11 @@ const draftsPerEngineSince = () => {
 function Turn({
   taskKey,
   item,
-  steered = item.steered === true,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
-  /** The gateway took this message of the person's into a run (`isSteerRow`). */
-  steered?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -190,6 +188,7 @@ function Turn({
       data-testid="transcript-turn"
     >
       <ReplyQuote item={item} />
+      <QuestionQuote item={item} />
       {role === "assistant" ? (
         <>
           <ItemFeed itemId={item.id} />
@@ -239,11 +238,6 @@ function Turn({
             files={item.attachments ?? []}
           />
         </MessageUnit>
-      )}
-      {steered && role === "user" && (
-        <div className="msg-caption">
-          <span>Steer</span>
-        </div>
       )}
       {incomplete && <IncompleteCaption />}
     </div>
@@ -1022,7 +1016,6 @@ function TranscriptView({
           <Turn
             taskKey={task.key}
             item={item}
-            steered={isSteerRow(item, transcript)}
             incomplete={live.incomplete.has(item.id)}
             starter={starter}
           />
@@ -1577,7 +1570,7 @@ export function Conversation({
   bot,
   taskCount,
   discovery,
-  transcript,
+  transcript: given,
   openError,
   panelOpen,
   onTogglePanel,
@@ -1657,6 +1650,11 @@ export function Conversation({
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
 }) {
+  // On the engine a bot's question is a card only while it is open (`withOpenQuestions`).
+  const transcript = useMemo(
+    () => given && withOpenQuestions(given, connection.engine === true),
+    [given, connection.engine],
+  );
   const itemCount = transcript?.items.length ?? 0;
   const send = useCommand();
   // New bot's first message goes once the conversation it belongs to has loaded.
@@ -1681,7 +1679,6 @@ export function Conversation({
     return host;
   });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const requestFile = useRef<RequestFile>(null);
   const addDraft = useRef<AddDraft>(null);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
@@ -2177,12 +2174,7 @@ export function Conversation({
         status={transcript?.status}
         wrap={setTranscriptWrap}
       >
-        <ReplyFiles
-          taskKey={task.key}
-          transcript={transcript}
-          connection={connection}
-          ask={interactive && online && current && !held && !info.readOnly ? requestFile : null}
-        >
+        <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           {body}
         </ReplyFiles>
       </TaskTranscript>
@@ -2344,7 +2336,6 @@ export function Conversation({
               }}
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
-              requestFile={requestFile}
               addDraft={addDraft}
               holding={held}
             />,

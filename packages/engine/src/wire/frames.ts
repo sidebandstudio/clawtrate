@@ -76,6 +76,11 @@ export interface Message {
   turnId: string | null;
   /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
   fromBot: string | null;
+  /**
+   * On a bot's reply that came back to the task whose `message_bot` call started its task: that
+   * task, where the reply was written. Absent on every other message.
+   */
+  fromTask?: string;
   /** A file a bot's agent handed over with it, read with `task.file`. */
   file: TaskFile | null;
   /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
@@ -90,6 +95,13 @@ export interface Message {
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /**
+   * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
+   * id. An answer while its turn runs is kept in the turn, `sent`, at the time it was given, and
+   * the agent takes it as the answer; one after its turn ended starts a turn of its own. Absent on
+   * every other message, and on an answer from before the engine kept it (schema 48).
+   */
+  answers?: AnsweredRequest;
   /**
    * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
    * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
@@ -114,6 +126,12 @@ export interface MessageReply {
   text: string;
   /** The name of the bot that wrote it; null for the person's own and a routine's. */
   from: string | null;
+}
+
+/** The question a person's answer answers: a request, by its turn and its id. */
+export interface AnsweredRequest {
+  turnId: string;
+  requestId: string;
 }
 
 /** How much of the message it answers a reply keeps. */
@@ -598,6 +616,19 @@ export interface WorkItem {
   changes?: TaskChange[];
 }
 
+/**
+ * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
+ * its files, a tool and its name, or more access.
+ */
+export interface RequestAction {
+  kind: "command" | "file_change" | "tool" | "access";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+  /** Why the agent says it asks, in its own words, when it gave a reason. */
+  reason?: string;
+}
+
 export interface AgentRequest {
   id: string;
   turnId: string;
@@ -609,6 +640,10 @@ export interface AgentRequest {
   status: string;
   answer: unknown;
   createdAt: number;
+  /** None where the agent's call showed no such thing, and on a request kept before the engine kept it. */
+  action?: RequestAction;
+  /** When the person answered it. None before that, and on one answered before the engine kept it. */
+  answeredAt?: number;
 }
 
 /**

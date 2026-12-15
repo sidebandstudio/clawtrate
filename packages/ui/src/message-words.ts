@@ -133,6 +133,11 @@ export function replyQuoteWords(reference: Pick<ReplyReference, "text" | "sender
   return `${reference.sender ?? "A message"}: ${reference.text ?? "a message no longer shown"}`;
 }
 
+/** What the line above the person's answer to a bot's question says to a screen reader. */
+export function questionQuoteWords(question: string): string {
+  return `Answer to: ${question}`;
+}
+
 /** The words beside a message shown only in part. */
 export const CUT_WORDS = {
   notice: "Only the start of this message is shown.",

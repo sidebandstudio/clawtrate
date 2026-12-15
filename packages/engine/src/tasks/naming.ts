@@ -10,7 +10,7 @@ import type { Message, Payload } from "../types.ts";
 import { whyNotRunnable } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
-import { cutAtWord, TITLE_MAX_CHARS } from "./commands.ts";
+import { cutAtWord, NAME_FROM_MESSAGES, ownMessages, TITLE_MAX_CHARS } from "./commands.ts";
 
 /** At most this many name calls run at once, in a pool of their own; the rest wait in order. */
 export const NAME_CALLS_AT_ONCE = 2;
@@ -46,21 +46,25 @@ export interface Namer {
 type NameAnswer = { value: NameOutcome } | { refused: string };
 
 /**
- * What the agent names the task from: what the person asked and how the bot began. In a task
- * holding a conversation brought over, only what came after its last `fresh-start` line counts;
- * every other line is passed over, as the engine's and never the person's or the bot's.
+ * What the agent names the task from: what the person asked in their first
+ * `NAME_FROM_MESSAGES` messages, each with how the bot began its reply.
  */
 function nameFrom(all: readonly Message[]): string | undefined {
-  const fresh = all.findLastIndex((message) => message.line?.kind === "fresh-start");
-  const messages = all.slice(fresh + 1);
-  const asked = messages.find((message) => message.role === "person");
-  if (asked === undefined || asked.text.trim() === "") return undefined;
-  const reply = messages.find(
-    (message) => message.role === "bot" && message.ordinal > asked.ordinal,
-  );
-  const said = `The person wrote:\n${cutAtWord(asked.text.trim(), NAME_FROM_CHARS)}`;
-  if (reply === undefined || reply.text.trim() === "") return said;
-  return `${said}\n\nThe bot replied:\n${cutAtWord(reply.text.trim(), NAME_FROM_CHARS)}`;
+  const messages = ownMessages(all);
+  const asked = messages
+    .filter((message) => message.role === "person")
+    .slice(0, NAME_FROM_MESSAGES);
+  const said = asked.flatMap((message, index) => {
+    if (message.text.trim() === "") return [];
+    const before = asked[index + 1]?.ordinal ?? Infinity;
+    const reply = messages.find(
+      (each) => each.role === "bot" && each.ordinal > message.ordinal && each.ordinal < before,
+    );
+    const wrote = `The person wrote:\n${cutAtWord(message.text.trim(), NAME_FROM_CHARS)}`;
+    if (reply === undefined || reply.text.trim() === "") return [wrote];
+    return [wrote, `The bot replied:\n${cutAtWord(reply.text.trim(), NAME_FROM_CHARS)}`];
+  });
+  return said.length === 0 ? undefined : said.join("\n\n");
 }
 
 /** Settles as `work` does, or with "stopped" once `signal` aborts, whichever is first. */
@@ -141,7 +145,7 @@ export function createNamer(options: NamerOptions): Namer {
     const stop = (): void => call.stop.abort();
     given?.addEventListener("abort", stop, { once: true });
     asking.add(call);
-    let answer: string | "stopped";
+    let answer: string | undefined | "stopped";
     try {
       const bot = await unlessStopped(resolveBot(found.task.botId), signal);
       if (bot === "stopped") return NOT_SAVED;
@@ -205,6 +209,8 @@ export function createNamer(options: NamerOptions): Namer {
     }
     // Ended: by the engine's close, after which the record is not touched, or with nothing to save.
     if (answer === "stopped" || signal.aborted || closed) return NOT_SAVED;
+    // Nothing to name yet: the first-message name stays, and the person's next message asks again.
+    if (answer === undefined) return { status: "failed", reason: "empty" };
     const title = cutAtWord(answer, TITLE_MAX_CHARS);
     // From here to the commit nothing is awaited, so no name can be typed in between.
     if (press !== undefined && (typed.get(taskId) ?? 0) !== press.typedAt) {

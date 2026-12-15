@@ -622,7 +622,10 @@ test("sends a key typed into it to the gateway, and keeps it in none of its logs
   test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   // Admin access first: only admin connections start a sign-in.
   await page.keyboard.press("Meta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  // Settings is a page: its list in the rail, its section where the chat was.
+  const settings = page
+    .getByRole("navigation", { name: "Settings" })
+    .or(page.getByTestId("settings"));
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await settings.getByRole("button", { name: "Request admin access" }).click();
   await expect
@@ -674,7 +677,10 @@ test("F-561: carries the build's date and commit, and shows them under Settings 
   // and not while the app runs on its engine.
   if (WINDOWS || ON_ENGINE) return;
   await page.keyboard.press("Meta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  // Settings is a page: its list in the rail, its section where the chat was.
+  const settings = page
+    .getByRole("navigation", { name: "Settings" })
+    .or(page.getByTestId("settings"));
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const details = settings.getByTestId("build-details");
   await details.locator("summary").click();
