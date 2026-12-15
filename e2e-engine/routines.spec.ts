@@ -373,12 +373,16 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   await page.getByRole("radio", { name: /North bed/ }).click();
   const later = "Watered the bed you chose.";
   await expect(page.getByTestId("transcript")).toContainText(later);
+  await composer.fill("hand over AGENTS.md");
+  await composer.press("Enter");
+  await expect(page.getByTestId("transcript").getByTestId("bot-file")).toBeVisible();
   await page.getByRole("button", { name: "Routines", exact: true }).click();
   await openPage(page, name);
   await view(page).getByTestId("run-row").first().click();
   const run = view(page).getByTestId("run-view");
   await expect(run).toContainText("Hello from the scripted bot.");
   await expect(run).not.toContainText(later);
+  await expect(run.getByTestId("bot-file")).toHaveCount(0);
   await expect(run).toContainText("Done");
 });
 
@@ -402,9 +406,15 @@ test("F-190: a run shows the handed file and its reply without an empty bubble",
   await expect(run).toContainText("That's everything I made.");
   await expect(run.locator(".bubble").filter({ hasText: /^\s*$/ })).toHaveCount(0);
   const file = run.getByTestId("bot-file");
-  await expect(file.getByRole("button", { name: "Save AGENTS.md" })).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    file.getByRole("button", { name: "Save AGENTS.md" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("AGENTS.md");
   await file.getByText("Preview").click();
-  await expect(page.getByTestId("artifact-reader")).toContainText("AGENTS.md");
+  const reader = page.getByTestId("artifact-reader");
+  await expect(reader).toContainText("AGENTS.md");
+  await expect(reader).toHaveAttribute("data-body", "markdown");
 });
 
 test("F-190: a routine that runs in one task keeps each run there, and its page opens that task", async ({

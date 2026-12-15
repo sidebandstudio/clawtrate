@@ -2,9 +2,11 @@
 // screens read, its runs as routine runs. Every run goes to the bot as a message, in a new task each
 // run or in the same task every time, and nothing is delivered anywhere else.
 import {
+  callFromStep,
   changedFields,
   fieldsOf,
   gatewayStamp,
+  lineOf,
   MAX_CALENDAR_RUNS,
   MAX_ROUTINE_RUNS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
@@ -16,9 +18,7 @@ import {
   type RoutineFields,
   type RoutineRun,
   type RoutineSchedule,
-  type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { shownRecord } from "../fold/record.ts";
@@ -468,25 +468,48 @@ export const ROUTINE_COMMANDS = {
     }
     return { runs, partial: false };
   },
-  // A run's task, read while it is followed: the routine's message of that run and what came
-  // after it, up to the routine's next line there (a task it runs in every time holds them all).
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
     if (taskId === null) return { status: "none", reason: "no-session", error: null };
     const record = shownRecord(await recordOf(client, taskId, signal), client.hideOwn);
-    const ours = (each: Message) => each.checkInId === command.id;
-    const messages = record.messages;
-    const at = messages.findIndex(
-      (each) => ours(each) && each.role !== "system" && each.createdAt >= command.runAt,
+    // The check-in and its message share the command's time. A later run in this task
+    // must never stand in for one whose message has fallen out of the record.
+    const asked = record.messages.find(
+      (each) =>
+        each.checkInId === command.id && each.role === "person" && each.createdAt === command.runAt,
     );
-    const asked = messages[at];
     if (asked === undefined)
       return { status: "none", reason: record.earlier ? "too-long" : "not-kept", error: null };
-    const rest = messages.slice(at + 1);
-    const end = rest.findIndex(ours);
-    const shown = { ...record, messages: end < 0 ? rest : rest.slice(0, end) };
-    const items: TranscriptItem[] = transcriptOf(taskId, shown, null).items;
-    return { status: "kept", message: asked.text, messageCut: false, items, omitted: 0 };
+    const transcript = transcriptOf(taskId, record, null);
+    const turn = transcript.runs.find((each) => each.anchorItemId === asked.id);
+    // file.sent has no turn id. A task runs one turn at a time. Where two
+    // turns share a clock tick, their starting messages settle the order.
+    const starts = new Set(transcript.runs.map((run) => run.anchorItemId));
+    let anchor: string | null = null;
+    const items = transcript.items.filter((item) => {
+      if (!turn) return false;
+      if (starts.has(item.id)) anchor = item.id;
+      if (item.runId !== undefined) return item.runId === turn.id;
+      if (!item.files && !item.pictures) return false;
+      const at = item.timestamp;
+      if (at === null || turn.startedAt === null || at < turn.startedAt) return false;
+      if (turn.endedAt !== null && at > turn.endedAt) return false;
+      if (at === turn.startedAt || at === turn.endedAt) return anchor === asked.id;
+      return true;
+    });
+    const actions =
+      turn?.steps
+        .filter((step) => step.kind === "tool")
+        .map((step) => lineOf(callFromStep(step, turn), { quiet: true }).title) ?? [];
+    return {
+      status: "kept",
+      message: asked.text,
+      messageCut: false,
+      items,
+      waiting: turn?.state === "waiting",
+      actions,
+      omitted: 0,
+    };
   },
 
   async createRoutine(command, { client }) {

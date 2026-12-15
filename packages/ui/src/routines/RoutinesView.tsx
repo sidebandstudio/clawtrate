@@ -19,6 +19,7 @@ import {
   withOlderRuns,
 } from "@clawtrate/core";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -45,10 +46,13 @@ import { Editor, type EditorTarget } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
+import { BotFiles } from "../BotFiles.tsx";
+import { Pictures } from "../Pictures.tsx";
+import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
-import { useRunRefresh } from "./runHistory.ts";
+import { runTask, useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
 import { shownStamp } from "../stamp.ts";
 import {
@@ -687,19 +691,28 @@ function RunView({
   routine,
   run,
   on,
+  taskStatus,
+  onOpenTask,
+  workLinks,
 }: {
   gateway: string;
   routine: Routine;
   run: RoutineRun;
   /** The machine the routine runs on. */
   on: string;
+  taskStatus: Task["status"] | undefined;
+  onOpenTask: (botId: string, key: string) => void;
+  workLinks: WorkLinks | undefined;
 }) {
   const bridge = useBridge();
   // A run that sent its message is read in its task, whichever task that is; one that did not
   // shows the engine's reason.
   const unsent = run.status !== "ok";
+  const key = run.sessionKey;
   const [read, retry] = useKeyedRead(
-    unsent || run.sessionKey === null ? null : `${gateway}:${routine.id}:${run.runId ?? run.runAt}`,
+    unsent || key === null
+      ? null
+      : `${gateway}:${routine.id}:${run.runId ?? run.runAt}:${run.turn}:${taskStatus}`,
     () =>
       bridge.invoke({
         type: "readRunConversation",
@@ -708,6 +721,18 @@ function RunView({
         runAt: run.runAt,
         sessionKey: run.sessionKey,
       }),
+  );
+  const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
+  const chat = key !== null && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-variant={waiting ? "primary" : undefined}
+      onClick={() => onOpenTask(routine.botId, key)}
+    >
+      Open chat
+    </button>
   );
   const outcome = runOutcome(run, true);
   const facts = [
@@ -728,14 +753,29 @@ function RunView({
   const returned = summaryLine("What the run returned:");
   return (
     <div className="r-convo" data-testid="run-view">
+      {waiting && (
+        <div className="r-run-status" role="status">
+          <strong>Waiting for you</strong>
+          {chat}
+        </div>
+      )}
       {unsent ? (
         <Note testId="run-not-kept">
           <p>
             <strong>{run.status === "error" ? "Failed" : "Skipped"}</strong>
           </p>
           {run.error !== null && <p data-testid="run-summary">{run.error}</p>}
+          <div className="b-actions">
+            {chat}
+            {outcome.mark === "failed" && (
+              <GetHelpButton
+                quiet={false}
+                subject={{ botId: routine.botId, routine: routine.id }}
+              />
+            )}
+          </div>
         </Note>
-      ) : run.sessionKey === null ? (
+      ) : key === null ? (
         <Note testId="run-not-kept">
           <p>
             <strong>{atStart(on)} recorded no task for this run,</strong> so its conversation
@@ -760,20 +800,47 @@ function RunView({
               </p>
             )}
           </div>
-          {read.value.items.map((item) =>
-            item.blocks.map((block, index) =>
-              block.kind === "text" && item.role === "assistant" ? (
-                <div key={`${item.id}:${index}`} className="bubble r-bubble" data-role="assistant">
-                  <Markdown text={block.text} />
-                </div>
-              ) : block.kind === "tool-call" ? (
-                <p key={`${item.id}:${index}`} className="r-step">
-                  Used {block.name}
-                  {block.result?.isError ? ", which failed" : ""}
-                </p>
-              ) : null,
-            ),
-          )}
+          {read.value.actions?.map((action, index) => (
+            <p key={index} className="r-step">
+              {action}
+            </p>
+          ))}
+          <WorkLinksContext.Provider
+            value={
+              workLinks
+                ? {
+                    ...workLinks,
+                    openArtifact: (request) => {
+                      onOpenTask(routine.botId, key);
+                      workLinks.openArtifact?.(request);
+                    },
+                  }
+                : null
+            }
+          >
+            {read.value.items.map((item) => (
+              <Fragment key={item.id}>
+                {item.blocks.map((block, index) =>
+                  block.kind === "text" && item.role === "assistant" && block.text.trim() ? (
+                    <div key={index} className="msg" data-role="assistant">
+                      <div className="bubble">
+                        <Markdown text={block.text} reply />
+                      </div>
+                    </div>
+                  ) : block.kind === "tool-call" ? (
+                    <p key={index} className="r-step">
+                      Used {block.name}
+                      {block.result?.isError ? ", which failed" : ""}
+                    </p>
+                  ) : null,
+                )}
+                {item.pictures && <Pictures taskKey={key} pictures={item.pictures} />}
+                {item.files && (
+                  <BotFiles taskKey={key} files={item.files} sentAt={item.timestamp} />
+                )}
+              </Fragment>
+            ))}
+          </WorkLinksContext.Provider>
           {read.value.omitted > 0 && (
             <p className="r-hint">{read.value.omitted} later messages are not shown here.</p>
           )}
@@ -793,19 +860,15 @@ function RunView({
           {returned}
         </Note>
       )}
-      <div className="r-run-foot">
-        A run can&apos;t be answered; to change what it does, edit the routine.{" "}
-        {!unsent && (
-          <span data-tone={outcome.mark === "failed" ? "danger" : undefined}>{outcome.text}</span>
-        )}
-        {facts.length > 0 && <span className="r-run-facts">{facts.join(" · ")}</span>}
-        {/* A failed run's Get help (#1649, F-654): the routine's bot, and its recorded outcome. */}
-        {outcome.mark === "failed" && (
-          <span className="r-run-help">
-            <GetHelpButton subject={{ botId: routine.botId, routine: routine.id }} />
-          </span>
-        )}
-      </div>
+      {!waiting && !unsent && (
+        <div className="r-run-foot">
+          <div className="r-run-status">
+            <strong>{outcome.text}</strong>
+            {chat}
+          </div>
+          {facts.length > 0 && <span className="r-run-facts">{facts.join(" · ")}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -866,6 +929,7 @@ export function RoutinesView({
   onNav,
   onClose,
   onOpenTask,
+  workLinks,
   narrow,
   phone,
 }: {
@@ -877,6 +941,7 @@ export function RoutinesView({
   onNav: (nav: RoutinesNav) => void;
   onClose: () => void;
   onOpenTask: (botId: string, key: string) => void;
+  workLinks?: WorkLinks;
   /** Below 800 px: the header has less room. */
   narrow: boolean;
   /** One pane: the view switch offers List and Day, and Back goes to the bots. */
@@ -924,14 +989,17 @@ export function RoutinesView({
     !nav.run,
     announce,
   );
+  const selected = isRun(nav.run) ? nav.run : undefined;
   const match =
-    named !== null && runs.status === "ready"
-      ? runs.value.runs.find((each) => each.runAt === named)
+    nav.run && runs.status === "ready"
+      ? runs.value.runs.find(
+          (each) => each.runAt === nav.run?.runAt && (!selected || each.runId === selected.runId),
+        )
       : undefined;
   useEffect(() => {
-    if (match) onNav({ ...nav, run: match });
-  }, [match, nav, onNav]);
-  const run = isRun(nav.run) ? nav.run : undefined;
+    if (match && !selected) onNav({ ...nav, run: match });
+  }, [match, nav, onNav, selected]);
+  const run = selected && (match ?? selected);
   // Said only from the routines' own engine, connected to it: its removal of the routine, or a
   // complete read of its list. A reconnect or another machine's list never says it.
   const fromOwner =
@@ -1138,6 +1206,9 @@ export function RoutinesView({
                 gateway={gateway}
                 routine={shown.routine}
                 run={run}
+                taskStatus={run.turn === "running" ? runTask(state, run)?.status : undefined}
+                onOpenTask={onOpenTask}
+                workLinks={workLinks}
                 on={on}
               />
             ) : running ? (

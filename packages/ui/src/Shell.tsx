@@ -832,7 +832,7 @@ export function Shell({
     });
   }, []);
   const open = useCallback(
-    (key: string): Promise<void> => {
+    (key: string, preview = false): Promise<void> => {
       const asked = (opens.current.count += 1);
       opens.current.latest.set(key, asked);
       const settle = (error: string | null) => {
@@ -841,7 +841,11 @@ export function Shell({
         opens.current.latest.delete(key);
         setRefusal(key, error);
       };
-      return send({ type: "openSession", key }).then(
+      return send({
+        type: "openSession",
+        key,
+        ...(preview ? { preview: true as const } : {}),
+      }).then(
         () => settle(null),
         (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
       );
@@ -858,6 +862,15 @@ export function Shell({
       void send({ type: "closeSession", key: taskKey });
     };
   }, [taskKey, send, open]);
+  // File cards can read only an open task. Preview keeps the run's task open
+  // without replacing the chat this window remembers.
+  const runKey = routines?.run && "sessionKey" in routines.run ? routines.run.sessionKey : null;
+  const previewKey = runKey !== taskKey ? runKey : null;
+  useEffect(() => {
+    if (!previewKey) return;
+    void open(previewKey, true);
+    return () => void send({ type: "closeSession", key: previewKey });
+  }, [previewKey, open, send]);
   // The web bridge opens this view's tasks again after it reconnects to the host. One the host
   // refuses then is no longer held here, and the task shown says why, as for a refused open,
   // unless an open of it the Shell asked for since is still to answer.
@@ -1840,6 +1853,7 @@ export function Shell({
               back={{ label: "Close Routines", onClick: closeRoutines }}
             >
               <RoutinesView
+                workLinks={workLinks}
                 state={state}
                 info={info}
                 owner={lastVerified}
