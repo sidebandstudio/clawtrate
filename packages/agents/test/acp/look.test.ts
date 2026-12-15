@@ -110,7 +110,7 @@ describe("a look at OpenCode", () => {
 
   it("starts no sign-in of its own, takes no permission mode, and keeps its model a session", () => {
     const { adapter } = looking({ code: 0, stdout: "" });
-    expect(adapter.signInLaunch).toBeUndefined();
+    expect("signInLaunch" in adapter).toBe(false);
     expect(adapter.capabilities()).toMatchObject({
       permissionModes: [],
       ownPermissions: true,
