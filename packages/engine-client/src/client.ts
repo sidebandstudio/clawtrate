@@ -22,6 +22,7 @@ import {
   isDeviceName,
   isOffered,
   offeredBy,
+  KNOWN_AGENTS,
   type BotAgent,
   type BotPurged,
   type ClientFrame,
@@ -230,6 +231,9 @@ export interface EngineClient extends HostClient {
 }
 
 /** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
+/** The id of the call that names the agent kinds this app reads; its answer is not waited for. */
+const KINDS_CALL_ID = "kinds-read";
+
 const markUnanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
 
 /**
@@ -456,6 +460,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         shellRead = true;
         unanswered.clear();
+        // The agent kinds this app reads, before the shell: an engine sends nothing of another.
+        // Its answer is not waited for; an engine from before it answers that it doesn't know it.
+        send({
+          t: "call",
+          id: KINDS_CALL_ID,
+          kind: "connection.understands",
+          payload: { agents: [...KNOWN_AGENTS] },
+        });
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
         // What waits goes again before anything sees the connection, so a request a listener of
