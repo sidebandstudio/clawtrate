@@ -33,6 +33,24 @@ function listening(path: string): Promise<boolean> {
   });
 }
 
+async function socketReady(path: string): Promise<boolean> {
+  const socket = lstatSync(path, { throwIfNoEntry: false });
+  if (!socket) return false;
+  if (!socket.isSocket() || socket.uid !== process.getuid?.())
+    throw new Error("Computer socket is not private.");
+  // The daemon binds first, then sets private permissions. Wait for both before probing it.
+  if ((socket.mode & 0o777) !== 0o600 || !(await listening(path))) return false;
+  const checked = lstatSync(path);
+  if (
+    checked.dev !== socket.dev ||
+    checked.ino !== socket.ino ||
+    checked.uid !== socket.uid ||
+    checked.mode !== socket.mode
+  )
+    throw new Error("Computer socket changed during startup.");
+  return true;
+}
+
 /** A direct child of the app owns the macOS grants. Its proxy only speaks to this private socket. */
 export async function startDriver(binary: string, signal: AbortSignal): Promise<Driver> {
   signal.throwIfAborted();
@@ -104,10 +122,7 @@ export async function startDriver(binary: string, signal: AbortSignal): Promise<
   try {
     const startup = AbortSignal.any([signal, ended.signal, AbortSignal.timeout(10000)]);
     if (Buffer.byteLength(socket) >= 104) throw new Error("Computer socket path too long.");
-    while (!(await listening(socket))) await delay(40, undefined, { signal: startup });
-    const stat = lstatSync(socket);
-    if (!stat.isSocket() || stat.uid !== process.getuid?.() || stat.mode & 0o077)
-      throw new Error("Computer socket is not private.");
+    while (!(await socketReady(socket))) await delay(40, undefined, { signal: startup });
     startup.throwIfAborted();
     await client.connect(
       new StdioClientTransport({
