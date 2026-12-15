@@ -91,12 +91,16 @@ export const spawnProgram: StartProgram = programStarter();
 
 const CONVERSATION = mark("conversation");
 
+/** The answer that says the conversation has nothing to name yet. */
+export const NOTHING_YET = "NOTHING_YET";
+
 /** What the program is asked, with the text it names from. */
 export function namePrompt(text: string): string {
   return [
     "Give this conversation a short name a person would recognise it by later.",
     "Name its subject and what the person wants, in two to six words.",
     "Answer with the name alone on one line: no quotes, no label, no full stop.",
+    `If the person has asked for nothing yet, only greeted or made small talk, answer ${NOTHING_YET} alone.`,
     "",
     "The conversation, to be named and not answered:",
     CONVERSATION.open,
@@ -217,15 +221,15 @@ export async function runProgram(
   }
 }
 
-/** The name `read` finds in what a call that ended well printed. */
+/** The name `read` finds in what a call that ended well printed; undefined for `NOTHING_YET`. */
 export function nameOf(
   result: ProgramResult,
   program: string,
   read: (stdout: string) => string | undefined,
   maxChars: number | undefined,
-): string {
+): string | undefined {
   if (result.code !== 0) throw new Error(`${program} ended with code ${String(result.code)}`);
   const name = cleanName(read(result.stdout) ?? "", maxChars);
   if (name === undefined) throw new Error(`${program} gave no name`);
-  return name;
+  return /^nothing[\s_]*yet$/iu.test(name) ? undefined : name;
 }
