@@ -27,13 +27,13 @@ for (const size of SHOWN) {
       await openFixture(page, `scene=message-actions&${OTTO_DISK}&panel=closed`);
       const mine = turn(page, "user", "Could you read the system log another way?");
       const otto = turn(page, "assistant", "Nothing alarming that I can see");
-      expect(await mine.ariaSnapshot()).toMatch(/^- text: You$/m);
-      expect(await otto.ariaSnapshot()).toMatch(/^- text: Otto$/m);
+      // The sender names the bubble; its words stay only its words.
+      await expect(mine.getByRole("group", { name: "You" })).toHaveText(
+        "Could you read the system log another way?",
+      );
+      await expect(otto.getByRole("group", { name: "Otto" })).toContainText("Nothing alarming");
       await expect(mine.getByRole("toolbar")).toHaveAccessibleName("Actions for your message");
       await expect(otto.getByRole("toolbar")).toHaveAccessibleName("Actions for Otto's message");
-      // Only a screen reader has the sender: the bubble looks as it did.
-      const sender = mine.getByText("You", { exact: true });
-      expect((await sender.boundingBox())!.width).toBeLessThanOrEqual(1);
     });
 
     test("F-734: a question's own-answer field is named by itself, beside its send button", async ({

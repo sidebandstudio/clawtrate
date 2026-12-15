@@ -91,13 +91,6 @@ export const useMessageEnv = useMessages;
 /** The conversation's one polite live region, where a message is drawn in one; else null. */
 export const useConversationAnnounce = () => useContext(MessageContext)?.announce ?? null;
 
-/** Who wrote a bubble, for a screen reader: to the eye its side and colour say it. */
-export function Sender({ role }: { role: "user" | "assistant" }) {
-  const botName = useMessages()?.botName;
-  const name = role === "user" ? "You" : botName;
-  return name ? <span className="msg-sender visually-hidden">{name}</span> : null;
-}
-
 /**
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,
  * reply and more beside it. Without the gateway's id of its row it is the bubble alone.

@@ -43,7 +43,7 @@ import {
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { Sender } from "./Messages.tsx";
+import { useMessageEnv } from "./Messages.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { transcriptInSync } from "./live-flags.ts";
@@ -134,8 +134,13 @@ export function OutgoingBubble({
       <PersonText
         text={message.text}
         bubble={(words) => (
-          <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
-            <Sender role="user" />
+          <div
+            className="msg"
+            data-role="user"
+            data-pending={accepted ? undefined : "held"}
+            role="group"
+            aria-label="You"
+          >
             <div className="bubble">{words}</div>
           </div>
         )}
@@ -159,6 +164,7 @@ export function OutgoingBubble({
  * cut off keeps its text. A failure's is captioned "Incomplete"; a stop's note says it for a stop.
  */
 export function RunReply({ run }: { run: Run }) {
+  const botName = useMessageEnv()?.botName;
   if (!run.text || echoesRunError(run.text, run)) return null;
   // Written until the gateway reports the reply complete or the run is over: pressing Stop does
   // not end the reply; the confirmation does.
@@ -169,8 +175,7 @@ export function RunReply({ run }: { run: Run }) {
   const cut = replyCutOff(run);
   const gatewayCut = run.cut?.includes("text") ?? false;
   const bubble = (text: string) => (
-    <div className="msg" data-role="assistant">
-      <Sender role="assistant" />
+    <div className="msg" data-role="assistant" role="group" aria-label={botName}>
       <div className="bubble" data-live="true">
         <Markdown text={text} reply />
       </div>

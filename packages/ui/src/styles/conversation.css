@@ -393,11 +393,6 @@ div.status-line:hover {
   animation: none !important;
 }
 
-/* A bubble's sender is for a screen reader; a selection across bubbles leaves it out. */
-.msg-sender {
-  user-select: none;
-}
-
 .msg-caption {
   display: flex;
   flex-wrap: wrap;
