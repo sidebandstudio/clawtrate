@@ -1,5 +1,5 @@
 // New bot and first-bot setup on the engine against approved baselines, dark, at 1440 and at
-// phone width (the Account step in light too): each account in its own words beside its agent's
+// phone width (the Runs on step in light too): each account in its own words beside its agent's
 // logo, the one model as words, an account that can't answer saying why, and none of the
 // gateway's lines or choices. The fixture's state is made the
 // engine's as its client folds it (packages/engine-client/src/fold/accounts.ts); the accounts are
@@ -18,7 +18,7 @@ import {
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
-/** New bot's Account step on the engine, with "Your ChatGPT plan" chosen: its radio group. */
+/** New bot's Runs on step on the engine, with "Your ChatGPT plan" chosen: its radio group. */
 async function accountStep(page: Page, theme: Theme = "dark") {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, theme);
   await onEngine(page);
@@ -27,7 +27,7 @@ async function accountStep(page: Page, theme: Theme = "dark") {
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  const choices = newBot(page).getByRole("radiogroup", { name: "Accounts" });
+  const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
   await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
   await expect(choices.getByRole("radio", { name: /^Your ChatGPT plan/ })).toBeChecked();
   // Each account beside its agent's logo, one that can't answer too; its name is its own.
@@ -115,7 +115,7 @@ async function onEngine(page: Page, listed = false) {
 }
 
 /**
- * New bot's Account step with no accounts, the Claude Code check answering that it couldn't look:
+ * New bot's Runs on step with no accounts, the Claude Code check answering that it couldn't look:
  * on the engine (with `agents`, the rows that let this person set agents up), or on a gateway.
  */
 async function emptyAccountStep(page: Page, engine: boolean, agents = engine) {
@@ -196,7 +196,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`New bot on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("New bot's Account step: the accounts in their words, the model as words", async ({
+    test("New bot's Runs on step: the accounts in their words, the model as words", async ({
       page,
     }) => {
       const choices = await accountStep(page);
@@ -211,7 +211,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-engine-dark-${size.name}.png`);
     });
 
-    test("New bot's Account step on an agent that lists its models: model and effort", async ({
+    test("New bot's Runs on step on an agent that lists its models: model and effort", async ({
       page,
     }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
@@ -220,7 +220,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("textbox", { name: "Name" }).fill("Viral");
       await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
-      const choices = newBot(page).getByRole("radiogroup", { name: "Accounts" });
+      const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
       await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
       await expect(newBot(page).getByTestId("model-plain")).toHaveCount(0);
       await expect(newBot(page).getByTestId("model-select")).toHaveAccessibleName(
@@ -235,14 +235,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-models-engine-dark-${size.name}.png`);
     });
 
-    test("New bot's Account step with no accounts", async ({ page }) => {
+    test("New bot's Runs on step with no accounts", async ({ page }) => {
       await emptyAccountStep(page, true);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-empty-dark-${size.name}.png`);
     });
 
-    test("F-034: Set up opens what the bots run on; Done comes back to the draft's Account step, with what is ready now", async ({
+    test("F-034: Set up opens what the bots run on; Done comes back to the draft's Runs on step, with what is ready now", async ({
       page,
     }) => {
       await emptyAccountStep(page, true);
@@ -254,11 +254,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page);
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(firstRun).toHaveCount(0);
-      await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
-      await expect(newBot(page).getByText("Choose the account Viral runs on.")).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
+      await expect(newBot(page).getByText("Choose the subscription Viral runs on.")).toBeVisible();
       await expect(
         newBot(page)
-          .getByRole("radiogroup", { name: "Accounts" })
+          .getByRole("radiogroup", { name: "Subscriptions" })
           .getByRole("radio", { name: /^Your ChatGPT plan/ }),
       ).toBeVisible();
       await page.mouse.move(0, 0);
@@ -266,7 +266,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-engine-set-up-back-dark-${size.name}.png`);
     });
 
-    test("F-034: with no agent ready, Account says so and Set up opens the agents to set up; Create stays off", async ({
+    test("F-034: with no agent ready, Runs on says so and Set up opens the agents to set up; Create stays off", async ({
       page,
     }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
@@ -323,7 +323,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page);
       const dialog = newBot(page);
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
-      const choices = dialog.getByRole("radiogroup", { name: "Account" });
+      const choices = dialog.getByRole("radiogroup", { name: "Subscription" });
       await expect(choices.getByRole("radio", { name: /^Your ChatGPT plan/ })).toBeChecked();
       for (const name of [/Not on this Mac$/, /Not signed in$/])
         await expect(choices.getByRole("radio", { name })).toBeDisabled();
@@ -339,7 +339,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`New bot on the engine, light, at ${size.name}`, () => {
     test.use(contextFor(size, "light"));
 
-    test("New bot's Account step: each account beside its agent's logo", async ({ page }) => {
+    test("New bot's Runs on step: each account beside its agent's logo", async ({ page }) => {
       await accountStep(page, "light");
       await page.mouse.move(0, 0);
       await settle(page);
@@ -350,7 +350,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
 // With no accounts, the Claude plan offer is the gateway's: the engine can't check Claude Code's
 // sign-in (`claude=unknown` is what the page makes of the refusal). On the engine New bot stays on
-// Account and says what to set up, with Set up only where this person may. A gateway is the control.
+// Runs on and says what to set up, with Set up only where this person may. A gateway is the control.
 const EMPTY_LINE = "To run Viral, set up Claude Code or Codex on this Mac.";
 
 /** How many times the page asked the host to check Claude Code's sign-in. */
@@ -366,7 +366,7 @@ test.describe("New bot with no accounts", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
 
   for (const agents of [true, false])
-    test(`F-034: on the engine, Account says what to set up${agents ? ", with Set up" : ", where setup isn't offered"}`, async ({
+    test(`F-034: on the engine, Runs on says what to set up${agents ? ", with Set up" : ", where setup isn't offered"}`, async ({
       page,
     }) => {
       await emptyAccountStep(page, true, agents);
