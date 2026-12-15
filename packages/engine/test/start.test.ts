@@ -231,7 +231,7 @@ describe("starting the engine", () => {
     });
   });
 
-  it("F-761 a turn discovers a moved folder before the agent starts", async () => {
+  it("F-761: a turn discovers a moved folder before the agent starts", async () => {
     const home = newHome();
     const bot = scripted([]);
     const { engine } = await start(home, bot.agents);
@@ -256,7 +256,7 @@ describe("starting the engine", () => {
   });
 
   it.each(["startup", "instructions"])(
-    "F-761 %s reports a missing folder and checking after its return lets the bot run",
+    "F-761: %s reports a missing folder and checking after its return lets the bot run",
     async (when) => {
       const home = newHome();
       const bot = scripted([say("Back")]);
