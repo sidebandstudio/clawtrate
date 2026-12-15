@@ -44,3 +44,13 @@ export function shownPath(path: unknown): string | undefined {
   const tail = APPROVAL_PATH_MAX_CHARS - 1 - head;
   return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
+
+/** The text of a tool call's result: the text itself, or its text blocks one to a line. */
+export function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part: unknown) => (typeof part === "object" && part ? Reflect.get(part, "text") : null))
+    .filter((text): text is string => typeof text === "string")
+    .join("\n");
+}

@@ -11,6 +11,7 @@ import type {
 import { turnText } from "../context.ts";
 import { startedTaskOf } from "../engine-tools.ts";
 import { isPicture } from "../files.ts";
+import { resultText } from "../text.ts";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
@@ -108,6 +109,10 @@ export function workItem(
         title: `${item.server}: ${item.tool}`,
         input: item.arguments,
       } as const;
+      if (shown.status === "failed") {
+        const why = item.error?.message || resultText(item.result?.content);
+        return why ? { ...shown, detail: hide(why) } : shown;
+      }
       // Only the engine's own server names a task it started, on that call's own result.
       const ours = shown.status === "completed" && item.server === engineServer;
       const started = ours ? startedTaskOf(item.result?.content) : undefined;
