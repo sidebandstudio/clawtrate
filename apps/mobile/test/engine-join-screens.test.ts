@@ -35,6 +35,8 @@ const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
 const keyboardUp = vi.hoisted(() => ({ at: undefined as object | undefined }));
 /** Each move Animated is asked for: to where, over how long, on which curve. */
 const timings = vi.hoisted(() => [] as object[]);
+/** Each address the app asked the system to open. */
+const opened = vi.hoisted(() => [] as string[]);
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -67,7 +69,7 @@ vi.mock("react-native", async () => {
       },
       metrics: () => keyboardUp.at,
     },
-    Linking: { openURL: async () => {} },
+    Linking: { openURL: async (url: string) => void opened.push(url) },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (
@@ -232,6 +234,26 @@ describe("joining an engine, on screen", () => {
     expect(texts(another)).toContain("Connect to another machine");
     expect(texts(another)).toContain(SETUP_CODE_WORDS.hint);
     expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
+  });
+
+  it("F-684: the first screen says where to get Clawtrate for Mac, and its link opens the download page", async () => {
+    const first = await draw(createElement(Welcome, { onCode: () => {}, onSample: () => {} }), {});
+    const line = first.root.find(
+      (node) => node.props.testID === "get-mac" && (node.type as unknown) === "Text",
+    );
+    expect(line.props.children).toEqual(["Get Clawtrate for your Mac at ", expect.anything(), "."]);
+    const link = first.root.find(
+      (node) => node.props.testID === "get-mac-link" && (node.type as unknown) === "Text",
+    );
+    expect(link.props).toMatchObject({ accessibilityRole: "link", children: "clawtrate.dev" });
+    opened.length = 0;
+    await act(async () => link.props.onPress());
+    expect(opened).toEqual(["https://clawtrate.dev/download/mac/"]);
+    // A person adding another machine already has Clawtrate on a computer.
+    const another = await draw(createElement(Welcome, { onCode: () => {}, onBack: () => {} }), {
+      engine: true,
+    });
+    expect(another.root.findAll((node) => node.props.testID === "get-mac")).toEqual([]);
   });
 
   it("lifts the paste page's form with the keyboard, on the keyboard's own curve, and follows a frame change while it stays up (#2060, #2209)", async () => {

@@ -341,6 +341,9 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  */
 const SETTINGS_SCROLL_MS = 120_000;
 
+/** The welcome's line for someone with only the phone, as VoiceOver reads it, its link inside. */
+const getMacLine = `${SETUP_CODE_WORDS.getMac}${SETUP_CODE_WORDS.macSite}.`;
+
 const openSettings = [tap({ id: "settings-button" }), waitFor({ id: "settings" }, 20_000)];
 
 /** The system's dialog for notifications. */
@@ -528,6 +531,7 @@ describe("the iOS app", () => {
           see({ id: "scan-setup-code", text: lit(SETUP_CODE_WORDS.scan) }),
           see({ id: "paste-setup-code", text: lit(SETUP_CODE_WORDS.paste) }),
           see(lit(SETUP_CODE_WORDS.hint)),
+          see({ id: "get-mac", text: lit(getMacLine) }),
           see({ id: "try-sample-bots", text: "Try sample bots" }),
           see({ id: "connect-foot", text: lit(`${PRODUCT_NAME} ${version}`) }),
           // Nothing saved to reconnect to.
@@ -2694,6 +2698,7 @@ describe("the iOS app", () => {
         if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
         await open("welcome", [
           waitFor(welcome, 120_000),
+          see({ id: "get-mac", text: lit(getMacLine) }),
           see(footer),
           see({ id: "try-sample-bots" }),
         ]);
