@@ -320,7 +320,7 @@ function RunEndingCard({
   const bridge = useBridge();
   const announce = useAnnounce();
   const openHelp = useOpenHelp();
-  const { bots, connection, computerUseUndo, accounts } = useClawtrateState();
+  const { bots, connection, computerUseUndo, accounts, engineAgents } = useClawtrateState();
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -447,40 +447,6 @@ function RunEndingCard({
   }
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
-  // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
-  // the first-run page at that agent's row.
-  const agent =
-    connection?.engine === true
-      ? accounts.bindings.find((each) => each.botId === bot.id)?.provider
-      : undefined;
-  const missing = run.error?.kind === "not-found";
-  if (
-    connection?.engine === true &&
-    (agent === "claude" || agent === "codex") &&
-    (missing || run.error?.kind === "not-signed-in")
-  ) {
-    const where = connection.computer ?? "this computer";
-    const name = AGENT_FACTS[agent].name;
-    return (
-      <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
-        <p className="fr-name">{FR.cantAnswer(bot.name)}</p>
-        <p className="fr-line">{missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}</p>
-        {connection.canAdmin && (
-          <div className="fr-acts">
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              data-variant="primary"
-              onClick={() => requestAgentsPage(agent)}
-            >
-              {missing ? FR.setUp : FR.signIn}
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
   // On the engine, a turn its subscription's moved or changed folder stopped, as the record says:
   // the engine's own line, which opens the subscription the turn was to run on under Providers.
   const homeChanged =
@@ -553,12 +519,55 @@ function RunEndingCard({
       )
       .finally(() => setRetrying(false));
   };
-  // On the engine, a turn its subscription's usage limit stopped, as the record says: which one is
-  // used up and until when, then a move to another of the agent's, then Try again.
+  // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
+  // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
+  // with Try again.
   const binding =
     connection?.engine === true
       ? accounts.bindings.find((each) => each.botId === bot.id)
       : undefined;
+  const agent = binding?.provider;
+  const missing = run.error?.kind === "not-found";
+  if (
+    connection?.engine === true &&
+    (agent === "claude" || agent === "codex") &&
+    (missing || run.error?.kind === "not-signed-in")
+  ) {
+    const where = connection.computer ?? "this computer";
+    const name = AGENT_FACTS[agent].name;
+    const ready = engineAgents?.find((each) => each.agent === agent)?.state === "ready";
+    return (
+      <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
+        <p className="fr-name">{ready ? FR.readyOn(name, where) : FR.cantAnswer(bot.name)}</p>
+        {!ready && (
+          <p className="fr-line">
+            {missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}
+          </p>
+        )}
+        {ready && retryError && (
+          <p className="fr-line" role="alert">
+            {retryError}
+          </p>
+        )}
+        {(ready ? resend !== null : connection.canAdmin) && (
+          <div className="fr-acts">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              disabled={ready && (retrying || behind)}
+              onClick={ready ? tryAgain : () => requestAgentsPage(agent)}
+            >
+              {ready ? "Try again" : missing ? FR.setUp : FR.signIn}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  // On the engine, a turn its subscription's usage limit stopped, as the record says: which one is
+  // used up and until when, then a move to another of the agent's, then Try again.
   const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
   if (connection && binding && used) {
     return (

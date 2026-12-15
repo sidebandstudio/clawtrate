@@ -314,6 +314,8 @@ export function useProvidersSection({
   function subscriptionPage(account: GatewayAccount): SectionView {
     const named = !isAgentsOwn(account);
     const plan = planWord(account);
+    // The list's own used-up line, judged on its clock: a run's View in Providers lands here.
+    const usedUp = usedUpLine(account, now);
     const on = botsOn(account, accounts.bindings).map(
       (id) => bots.find((bot) => bot.id === id)?.name ?? id,
     );
@@ -459,6 +461,15 @@ export function useProvidersSection({
                 </small>
               </span>
               {confirmButton(account, "b-home-changed")}
+            </div>
+          </div>
+        )}
+        {usedUp !== null && (
+          <div className="facts settings-card" data-testid="used-up-line">
+            <div className="settings-card-row">
+              <span className="settings-card-text">
+                <small data-tone="warn">{usedUp}</small>
+              </span>
             </div>
           </div>
         )}
