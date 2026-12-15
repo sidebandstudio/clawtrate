@@ -520,7 +520,9 @@ test("F-081 F-089 F-095 F-433: the busy line shows within a second of a send; wh
           }
         ).seen,
     );
-  const words = "How full is the backup disk? Stream slowly";
+  // Its turn's start holds this process, the host's too, for 1.5 s (held-engine.ts): the line
+  // shows first.
+  const words = "How full is the backup disk? Start slowly, stream slowly";
   await field(page).fill(words);
   // Timed in the page, from the key to the frame that shows the line: on a busy runner,
   // Playwright's own press can take over a second (#2831).

@@ -772,7 +772,13 @@ export function startWebHost(options: WebHostOptions) {
           command.type === "setupCancelCode"
         )
           throw new Error(NO_SETUP_CODES_HERE);
-        session.apply(command).then(
+        const applied = session.apply(command);
+        // A send's message is in the state once its handler has begun, a microtask on: it goes
+        // now, before the engine takes the send up. An engine in this process holds the snapshot
+        // timer while it works, past a second on a busy machine (#2994).
+        if (command.type === "sendMessage")
+          queueMicrotask(() => channel.sendState(runtime.client.state));
+        applied.then(
           (value) => {
             // Opening a task the host already follows changes no state, so no snapshot would
             // carry it: this viewer gets its transcript now, whatever else happens.
