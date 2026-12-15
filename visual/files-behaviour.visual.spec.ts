@@ -25,7 +25,7 @@ test.describe("the pane's tab bar", () => {
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
-    await expect(tabs(page)).toHaveText(["Details", "Library", "Instructions", "Computer"]);
+    await expect(tabs(page)).toHaveText(["Library", "Instructions", "Details", "Computer"]);
     await expect(bar(page)).toHaveAttribute("data-fit", "normal");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     expect(
@@ -38,7 +38,7 @@ test.describe("the pane's tab bar", () => {
   test("F-152: tabs never wrap or shorten; padding narrows first, then the row scrolls with the chosen tab in view and a fade only at a clipped edge", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=details`, "light");
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files`, "light");
     const heights = async () => tabs(page).evaluateAll((all) => all.map((tab) => tab.clientHeight));
     const before = await heights();
     // A text size at which narrower padding is enough: the first, a quarter pixel at a time, at
@@ -94,14 +94,14 @@ test.describe("the pane's tab bar", () => {
       });
     expect(await inView("Computer")).toBe(true);
     // Left moves back across all four, each kept in view; Home goes to the start.
-    for (const name of ["Instructions", "Library", "Details"]) {
+    for (const name of ["Details", "Instructions", "Library"]) {
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByRole("tab", { name })).toBeFocused();
       expect(await inView(name)).toBe(true);
     }
     await page.keyboard.press("End");
     await page.keyboard.press("Home");
-    await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Library" })).toBeFocused();
     await expect(bar(page)).toHaveAttribute("data-clip", "end");
   });
 

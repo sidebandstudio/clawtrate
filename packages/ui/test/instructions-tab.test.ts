@@ -221,6 +221,37 @@ describe("the Instructions tab", () => {
   });
 });
 
+describe("the editor's width", () => {
+  it("Expand editor asks for the wide pane, and Restore width gives it back", async () => {
+    const asked: boolean[] = [];
+    vi.resetModules();
+    const tab = await import("../src/work/InstructionsTab.tsx");
+    const draw = (wide: boolean) =>
+      createElement(tab.InstructionsTab, {
+        botId: "pip",
+        name: "Pip",
+        connection: connection as never,
+        info: { readOnly: false } as never,
+        visible: true,
+        announce: () => {},
+        wide,
+        onWide: (next: boolean) => void asked.push(next),
+      });
+    await act(async () => {
+      tree = create(draw(false), {
+        createNodeMock: () => ({ focus() {}, querySelector: () => null }),
+      });
+    });
+    const named = (name: string) => all((node) => node.props["aria-label"] === name)[0];
+    await act(async () => (named("Expand editor")!.props.onClick as () => void)());
+    expect(asked).toEqual([true]);
+    await act(async () => (tree as unknown as { update(e: unknown): void }).update(draw(true)));
+    expect(named("Restore width")!.props["aria-pressed"]).toBe(true);
+    await act(async () => (named("Restore width")!.props.onClick as () => void)());
+    expect(asked).toEqual([true, false]);
+  });
+});
+
 describe("the sheet's status line", () => {
   it("says read only first, then saving, unsaved, saved, and what to do", async () => {
     const { sheetStatus } = await import("../src/work/InstructionsTab.tsx");

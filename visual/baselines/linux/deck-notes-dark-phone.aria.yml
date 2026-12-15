@@ -75,9 +75,9 @@
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library" [selected]
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer"
   - tabpanel "Library":
     - button "Back to this task's files"
@@ -118,7 +118,7 @@
           - paragraph: • Put up a new sign at the ridge top
           - paragraph: • Walk the loop again in July
     - button "Slides"
-    - textbox "Go to slide": "2"
+    - textbox "Go to slide": "3"
     - text: of 3
   - status
 - status

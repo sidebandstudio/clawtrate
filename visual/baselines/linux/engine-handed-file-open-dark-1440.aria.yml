@@ -134,9 +134,9 @@
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library" [selected]
     - tab "Instructions"
+    - tab "Details"
   - tabpanel "Library":
     - button "Back to this task's files"
     - heading "disk-report.md" [level=3]

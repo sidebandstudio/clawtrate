@@ -4,6 +4,9 @@
 import {
   COULD_NOT_LOOK,
   type AgentAdapter,
+  type AskOnceAnswer,
+  type AskOnceInput,
+  type TurnFailure,
   type AgentModel,
   type AgentCapabilities,
   type AgentLook,
@@ -17,7 +20,8 @@ import { spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.
 import { ProgramNotFoundError, SignInNeededError } from "../find.ts";
 import type { ProgramLaunch } from "../adapter.ts";
 import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
-import { runProgram, spawnProgram, type StartProgram } from "../name.ts";
+import { ASK_DEADLINE_MS, askPrompt } from "../ask.ts";
+import { runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { ACP_ERRORS } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
@@ -44,10 +48,16 @@ export class AcpAdapter implements AgentAdapter {
   readonly #options: AcpAdapterOptions;
   /** The last start of the program under way: a session opening, or a look's run. */
   #starting: Promise<void> = Promise.resolve();
+  /**
+   * One question, for an agent whose program can be held to no tools at all (`AcpAgent.ask`);
+   * none for any other, which is then never asked.
+   */
+  readonly askOnce?: (input: AskOnceInput) => Promise<AskOnceAnswer>;
 
   constructor(options: AcpAdapterOptions) {
     this.kind = options.agent.kind;
     this.#options = options;
+    if (options.agent.ask !== undefined) this.askOnce = (input) => this.#askOnce(input);
   }
 
   /**
@@ -119,8 +129,8 @@ export class AcpAdapter implements AgentAdapter {
     input: OpenSessionInput,
     host: LaunchHost,
     heldTo: string | null | undefined,
+    agent: AcpAgent = this.#options.agent,
   ): Promise<AcpSession> {
-    const { agent } = this.#options;
     let process: CodexProcess;
     try {
       process = (this.#options.start ?? spawnStdio)(launch);
@@ -141,6 +151,78 @@ export class AcpAdapter implements AgentAdapter {
     const session = new AcpSession(agent, process, input, this.#options.clock, restart, heldTo);
     await session.open(this.#options.version);
     return session;
+  }
+
+  /**
+   * One question in a session of its own: the program started as `ask` holds it, with no tool
+   * server, no instructions and no question form, one prompt on the chosen model, then the
+   * conversation removed where the agent offers that and the program ended. A tool call or a
+   * request the agent begins fails the question and ends the program at once: nothing it said is
+   * an answer. Errors name only the agent and what went wrong.
+   */
+  async #askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
+    const { agent } = this.#options;
+    const ask = agent.ask!;
+    const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
+    return withDeadline(agent.name, limits, async (signal) => {
+      const host = this.#options.host ?? THIS_HOST;
+      const binding = ask.bind?.(input.model);
+      if (ask.bind !== undefined && binding === undefined)
+        throw new Error(`${agent.name} cannot be held to the model ${shownId(input.model)}`);
+      // The question's own agent: started as `ask` says, and offering no form to ask with.
+      const { questionForm: _form, ...rest } = agent;
+      const asked: AcpAgent = { ...rest, args: [...agent.args, ...ask.args] };
+      const session: OpenSessionInput = {
+        cwd: input.cwd,
+        instructions: "",
+        env: { ...input.env, ...ask.env, ...binding },
+        ...(input.home === undefined ? {} : { home: input.home }),
+      };
+      const scripted = this.#options.start !== undefined;
+      const program = scripted
+        ? (this.#options.programPath ?? agent.program)
+        : await findAcpProgram(asked, session.env, this.#options.programPath, host);
+      if (program === undefined) throw new Error(`${agent.name} is not installed`);
+      if (signal.aborted) throw new Error(`${agent.name} was stopped`);
+      let launch: ProgramLaunch;
+      try {
+        launch = acpLaunch(asked, program, session, host);
+      } catch {
+        // Its own error can name the environment.
+        throw new Error(`${agent.name} could not be started`);
+      }
+      const held = binding === undefined ? undefined : input.model;
+      let opened: AcpSession;
+      try {
+        opened = await this.#oneAtATime(() => this.#open(launch, session, host, held, asked));
+      } catch (error) {
+        if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
+          return { failure: { kind: "not_signed_in" } };
+        // eslint-disable-next-line preserve-caught-error -- a cause could carry what it printed.
+        throw new Error(`${agent.name} could not open a conversation`);
+      }
+      let answered: AskOnceAnswer;
+      try {
+        answered = await answerOf(opened, agent.name, signal, {
+          turnId: "question",
+          text: askPrompt(input.prompt, input.schema),
+          files: [],
+          // A program held to the model by its environment runs on it; any other is set to it.
+          ...(held === undefined ? { choice: { model: input.model, fast: false } } : {}),
+        });
+      } catch (error) {
+        // A tool call, a request, the deadline or a stop: the program ends at once, asked nothing more.
+        await opened.close();
+        throw error;
+      }
+      // Ended well: out of the person's list of conversations where the agent offers that, then
+      // ended; the answer doesn't wait on either.
+      void opened
+        .remove()
+        .catch(() => undefined)
+        .finally(() => void opened.close());
+      return answered;
+    });
   }
 
   /**
@@ -364,4 +446,63 @@ export class AcpAdapter implements AgentAdapter {
     }
     return binding;
   }
+}
+
+/** A turn's failure as a question's: its kind alone, never the words the program gave. */
+function failureOf(failure: TurnFailure): AskOnceAnswer | undefined {
+  switch (failure.kind) {
+    case "usage_limit":
+      return {
+        failure: {
+          kind: "usage_limit",
+          ...(failure.resetsAt ? { resetsAt: failure.resetsAt } : {}),
+        },
+      };
+    case "not_signed_in":
+    case "auth_required":
+      return { failure: { kind: "not_signed_in" } };
+    case "model_refused":
+      return { failure: { kind: "model_refused" } };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The answer to `turn` in `session`: the text the agent said, once the turn has finished. A tool
+ * call (any work but thinking) or a request it begins fails it at once; so does any other end.
+ */
+function answerOf(
+  session: AcpSession,
+  name: string,
+  signal: AbortSignal,
+  turn: Parameters<AcpSession["startTurn"]>[0],
+): Promise<AskOnceAnswer> {
+  let unsubscribe = (): void => {};
+  let stop = (): void => {};
+  return new Promise<AskOnceAnswer>((resolve, reject) => {
+    const said = new Map<string, string>();
+    const fail = (why: string) => reject(new Error(`${name} ${why}`));
+    stop = () => fail("was stopped");
+    signal.addEventListener("abort", stop, { once: true });
+    unsubscribe = session.subscribe((event) => {
+      if (event.type === "message" && event.turnId === turn.turnId) said.set(event.id, event.text);
+      else if (event.type === "work_item" && event.kind !== "thinking")
+        fail("began to use a tool, so its answer is not used");
+      else if (event.type === "request") fail("asked for something, so its answer is not used");
+      else if (event.type === "turn_ended" && event.turnId === turn.turnId) {
+        if (event.outcome === "finished") resolve({ answer: [...said.values()].join("\n\n") });
+        else if (event.outcome === "failed") {
+          const failed = failureOf(event.failure);
+          if (failed === undefined) fail("gave no answer");
+          else resolve(failed);
+        } else fail("was stopped");
+      } else if (event.type === "session" && event.status === "closed") fail("ended");
+    });
+    if (signal.aborted) return stop();
+    session.startTurn(turn).catch(() => fail("could not be asked"));
+  }).finally(() => {
+    unsubscribe();
+    signal.removeEventListener("abort", stop);
+  });
 }

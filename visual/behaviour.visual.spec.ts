@@ -437,17 +437,20 @@ test.describe("the Work pane", () => {
   test("tabs move with the arrow keys", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
-    await page.getByRole("tab", { name: "Details" }).focus();
-    await page.keyboard.press("ArrowRight");
+    await page.getByRole("tab", { name: "Instructions" }).click();
+    await page.keyboard.press("ArrowLeft");
     await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     await expect(page.getByRole("tabpanel")).toContainText("No files yet");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
     await page.keyboard.press("End");
     await expect(page.getByRole("tab", { name: "Computer" })).toBeFocused();
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Library" })).toBeFocused();
   });
 
   // The reader is mid-transcript, above the follow threshold, with the text at

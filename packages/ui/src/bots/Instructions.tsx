@@ -57,6 +57,18 @@ export const instructionsAbout = (
     ? `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md), as the gateway has them. The gateway decides when it loads these files and how much of them it includes. Memory is separate, under Memory.`
     : `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md). ${agent} decides when it reads these files and how much of them it uses. Memory is separate, under Memory.`;
 
+/**
+ * Where the files are, in words: the machine by its name; without one, the bot's computer on the
+ * engine and the gateway on a gateway. `where` goes mid-sentence, `Where` starts one, and `theirs`
+ * is the button that takes the file as it is there.
+ */
+export function placeOf(engine: boolean, on: string | undefined) {
+  if (on !== undefined) return { where: on, Where: atStart(on), theirs: `Use ${on}'s` };
+  return engine
+    ? { where: "the bot's computer", Where: "The bot's computer", theirs: "Use the computer's" }
+    : { where: "the gateway", Where: "The gateway", theirs: "Use the gateway's" };
+}
+
 /** A file's draft: the text typed, and the read it was typed over. */
 type Draft = { text: string; base: InstructionRead };
 /** At most this many bots' drafts are kept: one per bot the state lists (`MAX_BOTS`). */
@@ -237,6 +249,7 @@ export function useInstructionsEditor({
   const missing = state.bots.find((bot) => bot.id === botId)?.missingFolder;
   // On the engine, the machine the bot lives on and the agent it runs on, named where the gateway was.
   const on = engineMachine(connection);
+  const place = placeOf(connection.engine === true, on);
   const provider = state.accounts.bindings.find((each) => each.botId === botId)?.provider;
   const agent =
     on === undefined ? undefined : ((provider && ENGINE_AGENT_NAMES[provider]) ?? "Its agent");
@@ -351,7 +364,7 @@ export function useInstructionsEditor({
         ...current,
         [file]: { kind: "changed", now: result.file, again },
       }));
-      announce(`${FILE_TITLE[file]}: changed on ${on ?? "the gateway"}`);
+      announce(`${FILE_TITLE[file]}: changed on ${place.where}`);
       return false;
     }
     setOutcomes((current) => ({ ...current, [file]: { kind: "unknown", error: result.error } }));
@@ -428,6 +441,7 @@ export function useInstructionsEditor({
   return {
     announce,
     on,
+    place,
     agent,
     online,
     canEdit,
@@ -477,7 +491,7 @@ export function BotInstructions({
   useEffect(() => title.current?.focus(), []);
   const editor = useInstructionsEditor({ botId, connection, info, visible, announce });
   const {
-    on,
+    place,
     agent,
     online,
     canEdit,
@@ -594,14 +608,14 @@ export function BotInstructions({
         {outcome?.kind === "changed" && (
           <>
             <p className="b-hint">
-              {FILE_TITLE[read.name]}: changed on {on ?? "the gateway"}
+              {FILE_TITLE[read.name]}: changed on {place.where}
             </p>
             <Note tone="warn" testId={`instructions-changed-${read.name}`}>
               <b>
-                {FILE_TITLE[read.name]} changed on {on ?? "the gateway"}{" "}
+                {FILE_TITLE[read.name]} changed on {place.where}{" "}
                 {outcome.again ? "again." : "while you were editing."}
               </b>{" "}
-              Your text is kept here. {on === undefined ? "The gateway" : atStart(on)} now has:
+              Your text is kept here. {place.Where} now has:
               <pre className="instructions-text">{outcome.now.missing ? "" : outcome.now.text}</pre>
               <span className="b-actions">
                 <button
@@ -629,7 +643,7 @@ export function BotInstructions({
                     setOutcomes((current) => ({ ...current, [read.name]: undefined }));
                   }}
                 >
-                  {on === undefined ? "Use the gateway's" : `Use ${on}'s`}
+                  {place.theirs}
                 </button>
               </span>
             </Note>
@@ -661,9 +675,7 @@ export function BotInstructions({
         {needsAdmin ? ` Changing ${name}'s instructions needs admin access.` : ""}
       </InfoCard>
       {granted && <GrantedBar />}
-      {!online && (
-        <p className="b-hint">Connect to {on ?? "the gateway"} to read the instructions.</p>
-      )}
+      {!online && <p className="b-hint">Connect to {place.where} to read the instructions.</p>}
       {missing && (
         <p role="alert">
           {missing.title} {missing.reason}

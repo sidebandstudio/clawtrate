@@ -70,9 +70,9 @@
   - button "About changing Juniper's name"
   - paragraph: research
   - tablist "Work":
-    - tab "Details"
     - tab "Library"
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer, in use" [selected]: Computer
   - tabpanel "Computer, in use":
     - region "Screen":

@@ -1950,7 +1950,7 @@ button.thread-link:hover {
 
 .work-close {
   position: absolute;
-  top: 12px;
+  top: 14px;
   right: 12px;
   z-index: 1;
 }
@@ -1958,7 +1958,7 @@ button.thread-link:hover {
 /* The bot's settings, beside Close. */
 .work-gear {
   position: absolute;
-  top: 12px;
+  top: 14px;
   right: 52px;
   z-index: 1;
 }
@@ -1968,16 +1968,32 @@ button.thread-link:hover {
   color: var(--text);
 }
 
-/* new: who this is. Compact, so the pane reaches its content quickly. */
+/* new: who this is, in one row: the picture, then the name over its label, left of the gear and
+   Close. Compact, so the pane reaches its content quickly. */
 .work-hero {
+  display: grid;
   flex: none;
-  padding: 20px var(--space-5) 12px;
-  text-align: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 63px;
+  padding: 12px 96px 8px var(--space-5);
+  box-sizing: border-box;
+  text-align: left;
+}
+
+/* The picture spans the name's and the label's lines; everything else stands in the second column. */
+.work-hero > :first-child {
+  grid-row: 1 / span 3;
+}
+
+.work-hero > :not(:first-child) {
+  grid-column: 2;
 }
 
 .work-hero .avatar {
-  width: var(--avatar-hero);
-  height: var(--avatar-hero);
+  width: 36px;
+  height: 36px;
 }
 
 /* new: on admin the picture is a button that opens Edit picture (bots.md section 8). */
@@ -1995,14 +2011,15 @@ button.thread-link:hover {
 }
 
 .work-hero h2 {
-  margin: 8px 0 0;
+  margin: 0;
   font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: 1.25;
+  font-weight: var(--weight-strong);
+  line-height: 1.28;
+  overflow-wrap: anywhere;
 }
 
 .work-hero p {
-  margin: 1px 0 0;
+  margin: 0;
   font-size: var(--text-sm);
   color: var(--text-faint);
 }
@@ -2013,9 +2030,8 @@ button.thread-link:hover {
 .work-name-row {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 4px;
-  margin-top: 8px;
 }
 
 .work-name-row h2 {
@@ -2024,7 +2040,8 @@ button.thread-link:hover {
 
 .work-name,
 .work-label {
-  max-width: 100%;
+  max-width: calc(100% + 6px);
+  margin-left: -6px;
   padding: 1px 6px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -2041,44 +2058,45 @@ button.thread-link:hover {
 }
 
 .work-label {
-  margin: 1px 0 0;
+  justify-self: start;
+  margin: 0 0 0 -6px;
   font-size: var(--text-sm);
   color: var(--text-faint);
 }
 
 .work-name-field,
 .work-label-field {
-  margin: 6px auto 0;
+  margin: 2px 0 0;
   max-width: 320px;
 }
 
 .work-name-field .in-place-input {
   font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  text-align: center;
+  font-weight: var(--weight-strong);
+  text-align: left;
 }
 
 .work-label-field .in-place-input {
   height: 28px;
   font-size: var(--text-sm);
-  text-align: center;
+  text-align: left;
 }
 
 .work-hero .info-tip-card {
-  margin: 6px auto 6px;
+  margin: 6px 0;
   max-width: 320px;
   text-align: left;
 }
 
-/* The hero's own text rule is for its label line: a field's lines keep their own colour, centred
-   under the centred field. */
+/* The hero's own text rule is for its label line: a field's lines keep their own colour, under
+   the field. */
 .work-hero .in-place-error {
   color: var(--danger);
-  text-align: center;
+  text-align: left;
 }
 
 .work-hero .in-place-note {
-  text-align: center;
+  text-align: left;
 }
 
 /* new: tabs are plain words on one hairline; the chosen one is underlined in the text's colour. */

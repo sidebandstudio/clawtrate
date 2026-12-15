@@ -118,7 +118,7 @@ export async function handOver(page: Page, paths: readonly string[]): Promise<vo
 }
 
 /**
- * The task's files that aren't pictures, as the engine lists what its bot handed over: read by a
+ * The task's files as the engine lists what its bot handed over: read by a
  * viewer of the host's own, which holds the task open to look at it, as Search's preview does.
  */
 export function handedList(url: string, key: string): Promise<HandedFileList> {

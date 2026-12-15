@@ -91,9 +91,9 @@
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library"
     - tab "Instructions" [selected]
+    - tab "Details"
   - tabpanel "Instructions":
     - alert: Otto's folder is missing. Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.
   - status

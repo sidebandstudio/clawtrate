@@ -86,9 +86,9 @@
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library"
     - tab "Instructions"
+    - tab "Details"
   - region "Bot settings":
     - button "Back to settings"
     - heading "Otto's memory" [level=3]

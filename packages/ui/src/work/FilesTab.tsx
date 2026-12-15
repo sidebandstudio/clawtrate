@@ -66,6 +66,7 @@ import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
 import { LibrarySearch } from "./LibrarySearch.tsx";
+import { TaskFileThumb, wantsThumb } from "./Thumb.tsx";
 
 export type Level =
   | { kind: "task" }
@@ -428,6 +429,24 @@ export function FilesTab({
   // The Library's search, kind and order: kept while the task's Library is open, a file opened
   // from it and closed again included.
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>(NO_FILTER);
+  // Whether the files sent before today are shown, kept as the search is.
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  // A picture the task changed or read shows as itself, read as the reader reads it.
+  const thumbFor = useCallback(
+    (file: TaskFile) =>
+      file.missing || !wantsThumb(file.name, file.size)
+        ? undefined
+        : (icon: ReactNode) => (
+            <TaskFileThumb
+              bridge={bridge}
+              taskKey={taskKey}
+              path={file.path}
+              version={file.updatedAt}
+              fallback={icon}
+            />
+          ),
+    [bridge, taskKey],
+  );
 
   return (
     <div className="files" ref={rootRef} onKeyDown={onKey} data-testid="files">
@@ -439,6 +458,9 @@ export function FilesTab({
           online={online}
           filter={libraryFilter}
           onFilter={setLibraryFilter}
+          earlierOpen={earlierOpen}
+          onEarlier={setEarlierOpen}
+          thumbFor={thumbFor}
           transcript={transcript}
           now={now}
           sent={sent}
@@ -651,6 +673,9 @@ function TaskLevel({
   online,
   filter,
   onFilter,
+  earlierOpen,
+  onEarlier,
+  thumbFor,
   transcript,
   now,
   sent,
@@ -665,6 +690,10 @@ function TaskLevel({
   online: boolean;
   filter: LibraryFilter;
   onFilter: (next: LibraryFilter) => void;
+  /** Whether the files sent before today show under Today. */
+  earlierOpen: boolean;
+  onEarlier: (open: boolean) => void;
+  thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
   transcript: Transcript | undefined;
   now: number;
   sent: SentList;
@@ -710,7 +739,16 @@ function TaskLevel({
   const narrowed = narrowing(filter);
   // The first group: what the bot handed over in this task (F-635).
   const sentGroup = (
-    <SentInChat list={sent} rows={sentRows} now={now} hostReads={hostReads} onOpen={onOpenSent} />
+    <SentInChat
+      list={sent}
+      rows={sentRows}
+      now={now}
+      hostReads={hostReads}
+      onOpen={onOpenSent}
+      grouped={!narrowed && filter.sort === "newest"}
+      earlierOpen={earlierOpen}
+      onEarlier={onEarlier}
+    />
   );
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
@@ -820,12 +858,13 @@ function TaskLevel({
           {sentGroup}
           {changed.length > 0 && (
             <FileGroup
-              title="Changed"
+              title="Changed in this task"
               files={changed}
               marks={marks}
               bot={bot}
               now={now}
               onOpen={onOpen}
+              thumbFor={thumbFor}
             />
           )}
           {read.length > 0 && (
@@ -836,6 +875,7 @@ function TaskLevel({
               bot={bot}
               now={now}
               onOpen={onOpen}
+              thumbFor={thumbFor}
             />
           )}
           {list && (list.incomplete || list.omitted > 0) && (
@@ -860,6 +900,7 @@ function FileGroup({
   bot,
   now,
   onOpen,
+  thumbFor,
 }: {
   title: string;
   files: TaskFile[];
@@ -867,6 +908,7 @@ function FileGroup({
   bot: string;
   now: number;
   onOpen: (file: TaskFile) => void;
+  thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
 }) {
   return (
     <>
@@ -885,6 +927,7 @@ function FileGroup({
             bot={bot}
             now={now}
             onOpen={() => onOpen(file)}
+            thumb={thumbFor(file)}
           />
         ))}
       </ul>

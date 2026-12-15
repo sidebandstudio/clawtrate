@@ -84,9 +84,9 @@
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library" [selected]
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer"
   - tabpanel "Library":
     - button "Back to the workspace"

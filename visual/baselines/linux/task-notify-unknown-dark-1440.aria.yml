@@ -118,9 +118,9 @@
   - heading "Otto" [level=2]
   - paragraph: home server operations
   - tablist "Work":
-    - tab "Details" [selected]
     - tab "Library"
     - tab "Instructions"
+    - tab "Details" [selected]
     - tab "Computer"
   - tabpanel "Details":
     - paragraph: Disk almost full on the media box
