@@ -3,7 +3,8 @@
 // autolinks), and reduced to the few blocks and inlines the iOS bubble draws.
 // Raw HTML is shown as text and never interpreted. A link opens in the system
 // browser, and only when it is an http or https address that parses with no
-// user name or password; any other is its text. A link opens at once. One whose visible text is not its own
+// user name or password; any other is its text, but for a link to a file the bot handed, which
+// opens that file (`file-links.ts`). A link opens at once. One whose visible text is not its own
 // address shows the address's host beside it, in ASCII, and one to this iPhone
 // or the person's own network says so beside it too. Pure, so the unit tests
 // cover it.
@@ -19,6 +20,7 @@ import type { Nodes, PhrasingContent, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { FILE_LINK } from "./file-links.ts";
 import { REDACTED } from "./host/secrets.ts";
 
 export type Inline =
@@ -28,6 +30,8 @@ export type Inline =
   | { t: "del"; children: Inline[] }
   | { t: "code"; text: string }
   | { t: "thread"; link: ThreadLink; title: string }
+  /** A link to a file the bot handed (`file-links.ts`): it never leaves the app. */
+  | { t: "file"; url: string; children: Inline[] }
   | {
       t: "link";
       url: string;
@@ -244,6 +248,7 @@ function withoutDirectionControls(nodes: Inline[]): Inline[] {
       case "em":
       case "del":
       case "link":
+      case "file":
         return { ...node, children: withoutDirectionControls(node.children) };
       default:
         return node;
@@ -264,7 +269,8 @@ function linksApart(nodes: Inline[]): Inline[] {
   const walk = (list: Inline[]): Inline[] =>
     list.flatMap((node): Inline[] => {
       switch (node.t) {
-        case "link": {
+        case "link":
+        case "file": {
           const out: Inline[] = afterLink ? [{ t: "text", text: LINK_JOINER }, node] : [node];
           afterLink = true;
           return out;
@@ -307,6 +313,14 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
       case "link": {
         const thread = threadInline(node, source);
         if (thread) return [thread];
+        if (node.url.startsWith(FILE_LINK))
+          return [
+            {
+              t: "file",
+              url: node.url,
+              children: withoutDirectionControls(inlines(node.children, source)),
+            },
+          ];
         const url = openableUrl(node.url);
         if (!url) return inlines(node.children, source);
         const children = withoutDirectionControls(inlines(node.children, source));

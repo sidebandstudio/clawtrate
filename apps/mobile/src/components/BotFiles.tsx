@@ -1,5 +1,6 @@
 import type { ChatFile } from "@clawtrate/core";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -10,6 +11,7 @@ import {
 import { AccessibilityInfo, Image, Pressable, View } from "react-native";
 import type { Attachment } from "../task-files.ts";
 import { readBotFile, saveBotFile } from "../bot-files.ts";
+import { FileLinksContext, fileReference } from "../file-links.ts";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
 import { BOT_FILE_WORDS as W, botFileView, type BotFilePhase } from "../presentation/bot-files.ts";
@@ -146,6 +148,18 @@ function BotFile({
         if (!row.gone()) setPreviewReading(false);
       });
   };
+
+  // A link in the bot's reply to this file opens it here, by this same path (`file-links.ts`).
+  const links = useContext(FileLinksContext);
+  const open = useRef(preview);
+  useLayoutEffect(() => {
+    open.current = preview;
+  });
+  const gatewayId = drawnOn.gatewayId;
+  useEffect(() => {
+    if (!links || !engine || fill || !canRead || artifactId === null || gatewayId === null) return;
+    return links.offer(fileReference(gatewayId, taskKey, artifactId), () => open.current());
+  }, [links, engine, fill, canRead, artifactId, gatewayId, taskKey]);
 
   const save = () => {
     if (view.busy || activePreview.current) return;
