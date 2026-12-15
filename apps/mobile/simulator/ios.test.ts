@@ -1168,6 +1168,12 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-screen" }, 20_000),
         waitFor(row("5-hour", 42), 60_000),
         see(row("weekly", 18)),
+        // OpenCode and Kiro are on the engine's computer: one line says they report none.
+        scrollTo(
+          { id: "usage-limits-never", text: "OpenCode and Kiro don't report their limits\\." },
+          "DOWN",
+        ),
+        notSee({ text: "No limits reported for .*(OpenCode|Kiro).*" }),
         still,
       ]);
       // No window is named by the agent's own id, as a heading or in its sentence.
@@ -6645,7 +6651,15 @@ describe("the iOS app", () => {
         scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
       ]);
       await shoot("engine-providers", "dark");
+      // OpenCode signs in only in its own terminal: its command shows under it, with Copy.
+      await steps("engine-providers-sign-in", [
+        scrollTo({ id: "provider-sign-in-copy-opencode:opencode" }, "DOWN"),
+        see({ text: "To sign in, run this in a terminal on .*\\." }),
+        see({ id: "provider-sign-in-opencode:opencode" }),
+      ]);
+      await shoot("engine-providers-sign-in", "dark");
       await steps("engine-providers-rename", [
+        scrollTo({ id: `provider-rename-codex:${frame}` }, "UP"),
         tap({ id: `provider-rename-codex:${frame}` }),
         waitFor({ id: "provider-rename-field" }, 20_000),
         typeInto("provider-rename-field", "Glasshouse"),
