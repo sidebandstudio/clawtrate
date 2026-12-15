@@ -22,9 +22,9 @@ export const childEnded = (exit: ProgramExit): boolean =>
 
 /**
  * The longest line read from the program, in characters; past it, the program is ended. A line is
- * one frame, and the largest in Codex's saved sessions is one tool's result with fourteen
- * screenshots in it, 30.5 MB. This is more than eight times that, and half the longest string Node
- * can hold, so joining a line never fails.
+ * one frame, and a frame carries whole pictures: one tool's result with a dozen screenshots in it
+ * runs to about 30 MB. This is more than eight times that, and half the longest string Node can
+ * hold, so joining a line never fails.
  */
 export const MAX_LINE_CHARS = 256 * 1024 * 1024;
 
