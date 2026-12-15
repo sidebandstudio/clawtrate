@@ -68,6 +68,7 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings" [pressed]
   - button "Close work panel"
   - button "Change Johnny's picture"
   - heading "Johnny" [level=2]:
@@ -75,10 +76,10 @@
   - button "Add a label to Johnny": Add a label
   - tablist "Work":
     - tab "Details"
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions"
     - tab "Computer"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
+  - region "Bot settings":
     - heading "About" [level=3]
     - button "Instructions How it works, 4 lines · Personality, 1 line"
     - heading "More" [level=3]

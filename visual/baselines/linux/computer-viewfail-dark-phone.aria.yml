@@ -45,15 +45,16 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Juniper" [level=2]
   - button "About changing Juniper's name"
   - paragraph: research
   - tablist "Work":
     - tab "Details"
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions"
     - tab "Computer" [selected]
-    - tab "Settings"
   - tabpanel "Computer":
     - region "Juniper is waiting for you":
       - strong: Juniper is waiting for you

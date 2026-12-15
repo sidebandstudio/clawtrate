@@ -117,6 +117,7 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -124,11 +125,13 @@
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
-    - tab "Files" [selected]
-    - tab "Settings"
-  - tabpanel "Files":
+    - tab "Library" [selected]
+    - tab "Instructions"
+  - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
+    - searchbox "Search library"
+    - button "Filter and sort"
     - heading "Changed" [level=3]
     - list "Changed":
       - listitem:

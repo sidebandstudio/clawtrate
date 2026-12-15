@@ -78,16 +78,17 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
-    - tab "Files" [selected]
+    - tab "Library" [selected]
+    - tab "Instructions"
     - tab "Computer"
-    - tab "Settings"
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Back to data"
     - heading "disk-by-folder.csv" [level=3]
     - button "Find in this file"

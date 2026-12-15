@@ -59,15 +59,16 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details" [selected]
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions"
     - tab "Computer"
-    - tab "Settings"
   - tabpanel "Details":
     - paragraph: Rotate the logs on every machine in the rack before the disks fill up again
     - heading "Model About this task's model" [level=3]:

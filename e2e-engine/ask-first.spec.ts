@@ -15,7 +15,7 @@ async function askFirst(page: Page, name: string) {
   await expect(page.getByTestId("transcript")).toBeVisible();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Settings" }).click();
+  await pane.getByRole("button", { name: "Bot settings" }).click();
   return pane.getByTestId("bot-settings").getByRole("switch", { name: "Ask before changes" });
 }
 

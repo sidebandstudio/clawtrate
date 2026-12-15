@@ -7,7 +7,7 @@
    16px fade only at an edge that is clipped, and the chosen tab kept in view. */
 .work-panel .tabs {
   flex-wrap: nowrap;
-  justify-content: safe center;
+  justify-content: flex-start;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -23,11 +23,12 @@
 
 .work-panel .tabs[data-fit="narrow"] .tab,
 .work-panel .tabs[data-fit="scroll"] .tab {
-  padding: 0 10px;
+  padding: 0 7px;
 }
 
-.work-panel .tabs[data-fit="scroll"] {
-  justify-content: flex-start;
+.work-panel .tabs[data-fit="narrow"] .tab[aria-selected="true"]::after,
+.work-panel .tabs[data-fit="scroll"] .tab[aria-selected="true"]::after {
+  inset-inline: 7px;
 }
 
 .work-panel .tabs[data-clip="start"] {
@@ -1878,5 +1879,179 @@
   /* The file's title stays in the pill, cut at its end, where the chat's pill drops the task. */
   .reading-pill .title-pill-task {
     display: block;
+  }
+}
+
+/* The Library's search: one rounded field with the filter-and-sort button inside it, and the
+   menu below its right edge. */
+.library-search {
+  position: relative;
+  margin: 4px 0 6px;
+}
+
+.library-finder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 5px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  color: var(--text-muted);
+}
+
+.library-finder:has(input:focus-visible) {
+  border-color: var(--accent-line);
+}
+
+.library-finder > .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.library-finder input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text);
+  outline: none;
+  appearance: none;
+}
+
+.library-finder input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.library-finder input::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+.library-filter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-xs);
+  color: inherit;
+  cursor: pointer;
+  justify-content: center;
+}
+
+.library-filter:hover,
+.library-filter[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.library-filter[data-on] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.library-filter .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.library-menu {
+  position: absolute;
+  top: calc(100% - 2px);
+  right: 0;
+  z-index: 5;
+  width: 192px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  transform-origin: top right;
+  animation: library-menu-in 140ms var(--ease-out);
+}
+
+.library-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-menu button:hover,
+.library-menu button:focus-visible {
+  background: var(--bg-hover);
+}
+
+.library-menu button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.library-menu hr {
+  height: 1px;
+  margin: 5px;
+  border: 0;
+  background: var(--border);
+}
+
+.library-count {
+  margin: 6px 4px 0;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+@keyframes library-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@media (pointer: coarse) {
+  .library-finder {
+    height: 46px;
+  }
+
+  .library-finder input {
+    font-size: 16px;
+  }
+
+  .library-filter,
+  .library-finder .icon-button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .library-menu button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-menu {
+    animation: none;
   }
 }
