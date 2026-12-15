@@ -36,7 +36,7 @@
   margin: 0;
 }
 
-.bring-sheet p.fr-line {
+.bring-sheet :is(p, span).fr-line {
   margin-top: 2px;
   font-size: var(--text-sm);
   line-height: 1.4;
@@ -77,6 +77,23 @@ p.fr-line.bring-folder-note {
   font-size: var(--text-xs, 12px);
   text-align: right;
   color: var(--text-faint);
+}
+
+/* A bot's row on Choose is its checkbox's label: a press anywhere on it toggles the box. */
+.bring-toggle {
+  cursor: pointer;
+}
+
+.bring-toggle .fr-name,
+.bring-toggle .fr-line {
+  display: block;
+}
+
+/* A name in a span (a label's or a button's) reads as the sheet's names in paragraphs do. */
+.bring-sheet span.fr-name {
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 
 .bring-tick {
@@ -121,13 +138,20 @@ p.fr-line.bring-folder-note {
   }
 }
 
+/* The arrow is drawn as the app's other selects draw theirs, inside the field's right padding. */
 .bring-pick {
   flex: none;
-  max-width: 40%;
-  padding: 6px 9px;
+  max-width: 45%;
+  padding: 6px 26px 6px 9px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--bg-inset);
+  appearance: none;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--text-muted) 50%) calc(100% - 15px) 50% / 5px 5px
+      no-repeat,
+    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%) calc(100% - 10px) 50% / 5px 5px
+      no-repeat,
+    var(--bg-inset);
   color: var(--text);
   font: inherit;
   font-size: var(--text-sm);
@@ -184,25 +208,6 @@ p.fr-line.bring-folder-note {
   margin: 0;
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
-}
-
-.bring-unfold {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 12px 4px 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.bring-unfold svg {
-  width: 12px;
-  height: 12px;
 }
 
 .bring-foot {
