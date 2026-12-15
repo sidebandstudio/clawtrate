@@ -5,7 +5,7 @@
 // No build registers itself for Clawtrate links, and a link the app is given
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
-import type { Rectangle } from "electron";
+import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,7 @@ type Listener = (...args: unknown[]) => unknown;
 type FakeFrame = { url: string; detached: boolean };
 type FakeContents = {
   mainFrame: FakeFrame;
+  send(channel: string, ...data: unknown[]): void;
   emit(name: string, ...args: unknown[]): void;
 };
 type FakeWindow = {
@@ -40,6 +41,7 @@ const recorded = vi.hoisted(() => ({
   events: new Map<string, Listener[]>(),
   handlers: new Map<string, Listener>(),
   windows: [] as FakeWindow[],
+  menu: [] as MenuItemConstructorOptions[],
   ready: Promise.resolve(),
   /** Each read and write of the host runtime, its client and its policy. */
   runtimeUse: [] as string[],
@@ -86,6 +88,7 @@ vi.mock("electron", () => {
         return this;
       },
       setWindowOpenHandler() {},
+      setIgnoreMenuShortcuts: (ignore: boolean) => calls.push(`ignore shortcuts ${ignore}`),
       emit(name: string, ...args: unknown[]) {
         for (const listener of this.heard.get(name) ?? []) listener(...args);
       },
@@ -189,8 +192,12 @@ vi.mock("electron", () => {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
-    // The menu bar item, while bots live on this Mac.
-    Menu: { buildFromTemplate: () => ({}) },
+    Menu: {
+      buildFromTemplate: (items: MenuItemConstructorOptions[]) => items,
+      setApplicationMenu(items: MenuItemConstructorOptions[]) {
+        recorded.menu = items;
+      },
+    },
     Tray: class {
       setTitle() {}
       setContextMenu() {}
@@ -270,6 +277,7 @@ beforeEach(() => {
   recorded.events.clear();
   recorded.handlers.clear();
   recorded.windows.length = 0;
+  recorded.menu = [];
   recorded.ready = Promise.resolve();
   recorded.runtimeUse.length = 0;
   recorded.chromiumSwitches.length = 0;
@@ -407,6 +415,28 @@ async function startWith(
   }
   return recorded.windows[0]!;
 }
+
+it("F-735: the installed menu sends one shortcut per click and leaves typed commands to the page", async () => {
+  const { webContents } = await startWith("darwin", []);
+  const send = vi.spyOn(webContents, "send");
+  const items = recorded.menu.flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []));
+  for (const label of ["Settings…", "New Task"]) {
+    const item = items.find((entry) => entry.label === label)!;
+    (item.click as () => void)();
+  }
+  expect(send.mock.calls).toEqual([
+    ["clawtrate:shortcut", { key: ",", code: "Comma", metaKey: true, ctrlKey: false }],
+    ["clawtrate:shortcut", { key: "t", code: "KeyT", metaKey: true, ctrlKey: false }],
+  ]);
+  recorded.calls.length = 0;
+  for (const key of [",", "t", "c"])
+    webContents.emit("before-input-event", {}, { key, meta: true });
+  expect(recorded.calls).toEqual([
+    "ignore shortcuts true",
+    "ignore shortcuts true",
+    "ignore shortcuts false",
+  ]);
+});
 
 describe("Clawtrate links at startup", () => {
   it("F-248: no build registers itself for them", async () => {

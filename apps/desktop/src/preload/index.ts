@@ -1,5 +1,5 @@
 // Exposes a narrow, typed IPC surface to the renderer. No Node or Electron
-// objects cross the bridge, only plain data, nine functions and the platform name.
+// objects cross the bridge.
 
 import type {
   DesktopUpdates,
@@ -18,6 +18,7 @@ import type {
   SaveResult,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
   desktopUpdates: DesktopUpdates;
@@ -49,6 +50,7 @@ export type DesktopHostApi = {
   gatewayWelcomeSeen(): Promise<void>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
+  onMenuShortcut(listener: (shortcut: MenuShortcut) => void): () => void;
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
@@ -207,6 +209,11 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
+  onMenuShortcut(listener) {
+    const handler = (_event: IpcRendererEvent, shortcut: MenuShortcut) => listener(shortcut);
+    ipcRenderer.on("clawtrate:shortcut", handler);
+    return () => ipcRenderer.removeListener("clawtrate:shortcut", handler);
+  },
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
     const subscribed = (link: ChatLinkDelivery) => listener(link);
