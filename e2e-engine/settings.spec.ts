@@ -178,7 +178,7 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
   }
 });
 
-test("the theme chosen in the rail's menu opens from the keyboard and is kept on this device across a reload", async ({
+test("light or dark chosen in Settings › Appearance is kept on this device across a reload, and the rail's menu holds none", async ({
   page,
 }) => {
   // The web host opens dark on a light system when nothing has been chosen.
@@ -190,32 +190,37 @@ test("the theme chosen in the rail's menu opens from the keyboard and is kept on
   const trigger = page.locator(".rail-footer .gateway-pill");
   await expect(trigger).toBeVisible();
   expect(await scheme()).toBe("dark");
+  // The rail's menu opens from the keyboard, with no theme in it.
   const menu = page.getByRole("menu", { name: "Machine and settings" });
   for (const key of ["ArrowUp", "ArrowDown"]) {
     await trigger.focus();
     await page.keyboard.press(key);
-    // Focus starts on the checked theme, the menu's first checked item.
-    await expect(menu.getByRole("menuitemradio", { checked: true }).first()).toBeFocused();
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await expect(menu.getByRole("menuitemradio")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
   }
 
+  const mode = async (label: "Light" | "Dark") => {
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+    return settings.getByRole("radiogroup", { name: "Appearance" }).getByRole("radio", {
+      name: label,
+    });
+  };
   for (const [label, theme] of [
     ["Light", "light"],
     ["Dark", "dark"],
   ] as const) {
-    await trigger.click();
-    await menu.getByRole("menuitemradio", { name: new RegExp(`^${label}\\b`) }).click();
+    await (await mode(label)).click();
     await expect(html).toHaveAttribute("data-theme", theme);
     expect(await stored()).toBe(theme);
     await page.reload();
     await expect(trigger).toBeVisible();
     await expect(html).toHaveAttribute("data-theme", theme);
     expect(await scheme()).toBe(theme);
-    await trigger.click();
-    await expect(
-      menu.getByRole("menuitemradio", { name: new RegExp(`^${label}\\b`) }),
-    ).toHaveAttribute("aria-checked", "true");
+    await expect(await mode(label)).toBeChecked();
     await page.keyboard.press("Escape");
   }
 });

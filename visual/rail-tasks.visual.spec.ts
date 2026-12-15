@@ -78,8 +78,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
         };
         clawtrateFixture.holdRail("regenerateTaskName");
       });
-      await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-      await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+      await page.getByTestId("new-task-row").click();
       await expect(page.locator(".title-pill-task")).toHaveText("New task");
       // A phone shows the new task's chat: back to the list.
       await showList(page);
@@ -206,13 +205,15 @@ export const RAIL_TASK_SCENES: Scene[] = [
     prepare: showList,
   },
   {
-    name: "rail-plus-menu",
-    rows: "F-012 F-054",
+    // Every bot, filtered by name or role: the list takes the rail and the tasks step aside.
+    name: "rail-all-bots",
+    rows: "F-012",
     query: `scene=rail-write&${OTTO}`,
     prepare: async (page) => {
       await showList(page);
-      await page.getByRole("button", { name: "New", exact: true }).click();
-      await expect(page.getByRole("menu", { name: "New" })).toBeVisible();
+      await page.getByRole("button", { name: /^Show all \d+ bots$/ }).click();
+      await page.getByRole("searchbox", { name: "Filter bots" }).fill("mar");
+      await expect(page.locator(".rail-roster").getByTestId("bot")).toHaveCount(1);
     },
   },
 ];

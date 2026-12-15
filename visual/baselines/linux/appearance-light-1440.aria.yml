@@ -2,6 +2,7 @@
 - status
 - navigation "Bots":
   - button "Search"
+  - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
