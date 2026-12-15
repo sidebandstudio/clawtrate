@@ -18,6 +18,21 @@
 - separator "Sidebar width"
 - region "General":
   - heading "General" [level=3]
+  - heading "Appearance" [level=4]
+  - text: Theme
+  - radiogroup "Theme":
+    - radio "Match the system"
+    - text: Match the system
+    - radio "Light" [checked]
+    - text: Light
+    - radio "Dark The default"
+    - text: Dark The default
+  - text: Your messages
+  - radiogroup "Your messages":
+    - radio "Accent" [checked]
+    - text: Accent
+    - radio "Neutral"
+    - text: Neutral
   - heading "Conversation" [level=4]
   - text: Show thinking
   - button "About Show thinking"

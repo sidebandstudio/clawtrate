@@ -79,7 +79,6 @@ export function App({
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
-  // The theme applies on every screen; the gateway menu in the shell changes it.
   const [theme, setTheme] = useTheme();
   const [bubbles, setBubbles] = useBubbles();
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
@@ -212,6 +211,10 @@ export function App({
   const settings = settingsOpen && (
     <Settings
       key={settingsOpened}
+      theme={theme}
+      onTheme={setTheme}
+      bubbles={bubbles}
+      onBubbles={setBubbles}
       connection={state.connection}
       info={info}
       accounts={state.accounts}
