@@ -5,12 +5,12 @@
   - heading "Appearance" [level=4]
   - text: Theme
   - radiogroup "Theme":
-    - radio "Match the system"
-    - text: Match the system
-    - radio "Light" [checked]
-    - text: Light
     - radio "Dark"
     - text: Dark
+    - radio "Light" [checked]
+    - text: Light
+    - radio "Match the system"
+    - text: Match the system
   - text: Your messages
   - radiogroup "Your messages":
     - radio "Accent" [checked]

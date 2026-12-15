@@ -43,9 +43,9 @@
     - text: Running
     - separator
     - text: Theme
-    - menuitemradio "Match the system"
-    - menuitemradio "Light"
     - menuitemradio "Dark" [checked]: Dark The default
+    - menuitemradio "Light"
+    - menuitemradio "Match the system"
     - separator
     - text: Your messages
     - menuitemradio "Accent" [checked]

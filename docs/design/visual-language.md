@@ -384,7 +384,7 @@ The row is a menu button. It opens the **gateway menu**, which replaces the shel
 | ---------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Head       | The gateway's name; under it the state, the address and, when known, the gateway's version                                  |
 | Rename     | "Rename gateway…", or "Name this gateway…" with no name: a dialog that names it on this device ([titlebar.md](titlebar.md)) |
-| Theme      | Three radio items: "Match the system", "Light", "Dark". Dark carries the note "The default". The current one has a check.   |
+| Theme      | Three radio items: "Dark", "Light", "Match the system". Dark carries the note "The default". The current one has a check.   |
 | Disconnect | One item in `--danger`. It disconnects and returns to the connection screen.                                                |
 
 - Surface: `.menu`, 256 px, `--bg-raised` with `--shadow-pop`, radius 14, items 34 px (44 on touch). It opens upward from the row, in the one-pane layout too.
