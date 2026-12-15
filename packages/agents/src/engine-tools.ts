@@ -77,7 +77,9 @@ export const FREE_TASKS_A_TURN = 1;
  * how many of its calls the running turn has made, let through or asked, this one included.
  */
 export const runsWithNoCard = (tool: string, count = 0): boolean =>
-  OWN_TOOLS.has(tool) && (tool !== "start_task" || count <= FREE_TASKS_A_TURN);
+  // The engine asks in the task before the first computer action, even for a bot that never asks.
+  tool === "computer" ||
+  (OWN_TOOLS.has(tool) && (tool !== "start_task" || count <= FREE_TASKS_A_TURN));
 
 /** 1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st. */
 export function ordinal(n: number): string {

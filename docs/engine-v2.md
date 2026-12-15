@@ -149,6 +149,10 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.
 
+The Mac computer tool is off in released builds. With it on, the engine asks for access in the task before it sends input or takes a picture. Only the running turn can use the display. Stop, a lost connection during input or the end of that turn closes the driver. The app checks the active login, display and macOS permissions before dispatch. The agent gets the picture in the tool reply. The engine keeps it out of the task record.
+
+The packaged app starts the driver directly so the person grants access to Clawtrate. The engine sends a fixed set of actions over its existing private port. Only the app knows the driver's socket, in a temporary folder accessible to the current user. Other programs running as that user share the same trust boundary. A standalone engine without the app reports that the person needs to open Clawtrate.
+
 - `apps/desktop/src/engine/process.ts` is the main process's side. Each start makes a new owner's secret and hands it, with the home and, after the first start, the port the engine listened on, over the process's port alone: never in arguments, the environment or a file. An engine that ends unasked is started again after a wait that doubles from `RETRY_FIRST_MS` to `RETRY_MAX_MS`. On quit it asks the engine to stop, and ends the process only past `STOP_WAIT_MS`.
 - `apps/desktop/src/engine/utility.ts` is the process's side. It calls `startEngine` and answers `ready` with the port and the engine's id, or `PORT_TAKEN`.
 - `apps/desktop/src/engine/mode.ts` decides the home and the agents. A person's own launch keeps the home in the app's data folder and gets the real agents. Any other launch must have a data folder of its own and gets the scripted agent, unless `CLAWTRATE_REAL_AGENTS` names one real kind. Only a person's own launch imports, installs, signs in or uses the tunnel.

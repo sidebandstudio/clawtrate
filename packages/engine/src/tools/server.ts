@@ -15,6 +15,8 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
 import { sentence } from "../bots/record.ts";
 import type { DirectRequest } from "../bots/work.ts";
+import type { ComputerHost } from "../computer.ts";
+import { computerTool } from "./computer.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
@@ -53,6 +55,8 @@ export const TOOLS: readonly Tool[] = [
 ];
 
 export interface ToolEndpointOptions {
+  /** Absent while off. A standalone Mac engine without its app gets null. */
+  computerHost?: ComputerHost | null;
   record: EngineRecord;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
@@ -96,6 +100,8 @@ const BEARER = /^Bearer ([A-Za-z0-9_-]{16,256})$/;
 
 export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const { record, botsRoot, clock = { now: Date.now } } = options;
+  const computer =
+    options.computerHost === undefined ? undefined : computerTool(options.computerHost);
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
   /** By the hex of the token's hash: the token itself is never kept. */
@@ -126,6 +132,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   // task, a purged bot, a cancelled message and a dropped file go.
   const unsubscribe = record.subscribe((event) => {
     if (SWEPT_AFTER.has(event.kind)) sweepFiles();
+    if (event.kind === "task.deleted") computer?.end(event.taskId);
+    if (event.kind === "turn.stopping" || event.kind === "turn.ended")
+      computer?.end(event.taskId, event.payload.turnId);
     if (event.kind !== "turn.ended" && event.kind !== "task.deleted") return;
     for (const waiter of [...waiters.values()]) {
       const ended =
@@ -265,6 +274,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const server = new McpServer({ name: "clawtrate", version: ENGINE_VERSION });
     const context = contextFor(grant, call.signal);
     for (const tool of TOOLS) register(server, tool, context);
+    if (computer) register(server, computer.tool, context);
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,
@@ -322,6 +332,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     close() {
       closed = true;
       unsubscribe();
+      computer?.close();
       for (const grant of [...grants.values()]) end(grant);
       for (const waiter of [...waiters.values()]) waiter.resolve(undefined);
     },
