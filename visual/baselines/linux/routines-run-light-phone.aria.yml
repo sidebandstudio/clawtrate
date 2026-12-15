@@ -7,6 +7,7 @@
   - paragraph: Summarise the notes I added yesterday, and list anything I need to answer today.
   - paragraph: Used read
   - paragraph: "Three notes from yesterday. The draft for Sam is ready to send. Two emails need an answer today: the venue's question about numbers and the printer's quote."
-  - text: A run can't be answered; to change what it does, edit the routine. Done
+  - strong: Done
+  - button "Open chat"
   - status
 - status

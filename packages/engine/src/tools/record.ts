@@ -368,6 +368,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const file = { id: newId(), name: String(name), type: String(type), size };
     const payload = {
       messageId: newId(),
+      turnId: state.runningTurn(task.id)?.id ?? null,
       text: typeof caption === "string" ? caption : "",
       ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
       file,
@@ -424,17 +425,26 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     );
   },
   "file.sent"(db, event) {
-    const { messageId, text, ordinal, file, hash } = event.payload as {
+    const { messageId, turnId, text, ordinal, file, hash } = event.payload as {
       messageId: string;
+      turnId?: string | null;
       text: string;
       ordinal: number;
       file: { id: string; name: string; type: string; size: number };
       hash: string;
     };
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, file_json, created_at, ordinal)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?)`,
-    ).run(messageId, event.taskId, text, JSON.stringify(file), event.occurredAt, ordinal);
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?)`,
+    ).run(
+      messageId,
+      event.taskId,
+      text,
+      turnId ?? null,
+      JSON.stringify(file),
+      event.occurredAt,
+      ordinal,
+    );
     db.prepare(
       `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
