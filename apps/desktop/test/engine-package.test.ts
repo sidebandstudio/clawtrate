@@ -602,6 +602,32 @@ describe("the Node.js download", () => {
 });
 
 describe("an unsigned package", () => {
+  it("packs the private copy it checked even if another build replaces the checkout's engine", async () => {
+    const w = world();
+    const options = parseOptions(
+      ["--version", VERSION, "--unsigned", "--targets", "darwin-arm64"],
+      w.root,
+    );
+    const { runner } = w.deps;
+    let checked = "";
+    w.deps.runner = (command, args, opts) => {
+      const result = runner(command, args, opts);
+      if (command === process.execPath && args[1] === "--version") {
+        checked = args[0]!;
+        writeFileSync(join(w.root, ENGINE_BUILT), "// another build");
+      }
+      return result;
+    };
+    await packageEngine(options, w.deps);
+    const top = `clawtrate-engine-${VERSION}-darwin-arm64`;
+    const entries = readTarGz(readFileSync(join(options.out, `${top}.tar.gz`)));
+    expect(entries.find((entry) => entry.path === `${top}/lib/engine.mjs`)!.data.toString()).toBe(
+      `// engine {"version":"${VERSION}"}\n`,
+    );
+    expect(basename(dirname(checked))).toMatch(/^\.engine-package-/);
+    expect(existsSync(checked)).toBe(false);
+  });
+
   it("is byte-identical across two builds, with each entry's name and mode", async () => {
     const first = world({ platform: "linux" });
     const second = world({ platform: "linux" });
