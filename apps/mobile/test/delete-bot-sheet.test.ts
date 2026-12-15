@@ -34,7 +34,10 @@ vi.mock("react-native", async () => ({
   Switch: "Switch",
   useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+  useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
+}));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({ send, redact: secrets.redact, engine: true }),
@@ -202,4 +205,30 @@ it("F-050: a delete the engine refused keeps the sheet, says why, and asks for t
   expect(textOf(byId("bot-delete-note"))).toBe("Couldn't delete Pip: Pip is busy.");
   expect(byId("bot-delete-type").props.value).toBe("");
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("F-050: a delete the engine answered ends on a short sheet, as tall as what it says, whose Close closes it", async () => {
+  await open(engineRead());
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
+  const modals = () => view!.root.findAll((node) => node.type === ("Modal" as never));
+  const [confirm, result] = modals();
+  // The confirmation's sheet goes first: iOS presents one sheet at a time.
+  expect(confirm!.props).toMatchObject({ presentationStyle: "pageSheet", visible: false });
+  expect(result!.props).toMatchObject({ transparent: true, visible: false });
+  await act(async () => confirm!.props.onDismiss());
+  expect(modals()[1]!.props.visible).toBe(true);
+
+  const card = byId("bot-delete-result");
+  expect(textOf(byId("bot-delete-title"))).toBe("Pip was deleted");
+  // Sized to its content at the foot of the screen, not stretched over it.
+  expect(card.props.style).not.toHaveProperty("flex");
+  expect(card.props.style).not.toHaveProperty("height");
+  expect(card.parent!.props.style).toMatchObject({ justifyContent: "flex-end" });
+  const close = button("bot-delete-cancel");
+  expect(textOf(close)).toBe("Close");
+  expect(card.findAll((node) => node === close)).toHaveLength(1);
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => close.props.onPress({ nativeEvent: {} }));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
