@@ -702,7 +702,8 @@ for (const skip of [true, false]) {
     await openRoutines(other);
     await expect(row(other, made.name)).toContainText("Waiting for you");
     if (!skip) await row(other, made.name).locator(".r-row-main").click();
-    await view(other).getByRole("button", { name: "Open chat" }).click();
+    const source = skip ? row(other, made.name) : view(other).getByTestId("run-list");
+    await source.getByRole("button", { name: "Open chat" }).click();
     await other.getByTestId("question-card").getByRole("radio", { name: "North bed" }).click();
     await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("done");
     await expect(rows.last()).toContainText("Done");

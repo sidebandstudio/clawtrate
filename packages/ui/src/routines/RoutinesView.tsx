@@ -117,6 +117,8 @@ function useNow(): number {
 function lastWords(routine: Routine, now: number): { text: string; failed: boolean } {
   if (routine.lastRunAt === null) return { text: "No runs yet", failed: false };
   const day = when(routine.lastRunAt, now, zoneOf(routine)).replace(/ \d+:\d+\s[AP]M$/u, "");
+  if (routine.waitingSessionKey && routine.lastStatus === "ok")
+    return { text: `Last ${day}`, failed: false };
   const outcome =
     routine.lastStatus === "error"
       ? "failed"
@@ -180,18 +182,35 @@ function rowLabel(routine: Routine, bot: string, now: number): string {
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
   const made = madeWords(routine, bot);
   const by = made === null ? "" : `, made by ${bot}`;
-  if (!routine.enabled) return `${routine.name}, ${bot}, paused, ${schedule}${by}`;
+  const name = `${routine.name}, ${bot}${routine.waitingSessionKey ? ", waiting for you" : ""}`;
+  if (!routine.enabled) return `${name}, paused, ${schedule}${by}`;
   const next =
     routine.nextRunAt === null ? "" : `, next run ${when(routine.nextRunAt, now, zoneOf(routine))}`;
-  return `${routine.name}, ${bot}, ${schedule}${next}, ${lastWords(routine, now).text.toLowerCase()}${by}`;
+  return `${name}, ${schedule}${next}, ${lastWords(routine, now).text.toLowerCase()}${by}`;
 }
 
 function Mark({ routine }: { routine: Routine }) {
+  if (routine.waitingSessionKey)
+    return <span className="glyph" data-state="waiting" aria-hidden="true" />;
   if (routine.runningAt !== null)
     return <span className="glyph" data-state="working" aria-hidden="true" />;
   if (routine.enabled && routine.lastStatus === "error")
     return <span className="glyph" data-state="failed" aria-hidden="true" />;
   return null;
+}
+
+function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean }) {
+  return (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-variant={waiting ? "primary" : undefined}
+      onClick={onClick}
+    >
+      Open chat
+    </button>
+  );
 }
 
 function List({
@@ -200,6 +219,7 @@ function List({
   bot,
   now,
   onOpen,
+  onOpenTask,
   admin,
   actions,
   onMenu,
@@ -211,6 +231,7 @@ function List({
   bot: string | null;
   now: number;
   onOpen: (id: string) => void;
+  onOpenTask: (botId: string, key: string) => void;
   admin: boolean;
   actions: RoutineActions;
   onMenu: (routine: Routine, at: { x: number; y: number }) => void;
@@ -260,11 +281,10 @@ function List({
           </div>
           <ul className="r-rows" aria-label={each.name}>
             {rows.map((routine) => (
-              <li key={routine.id}>
+              <li key={routine.id} data-testid="routine-row">
                 <div
                   className="r-row"
                   data-paused={!routine.enabled || undefined}
-                  data-testid="routine-row"
                   data-routine={routine.id}
                 >
                   <button
@@ -297,6 +317,15 @@ function List({
                   </button>
                   {admin && <RoutineSwitch routine={routine} actions={actions} />}
                 </div>
+                {routine.waitingSessionKey && (
+                  <div className="r-row-note r-run-status" role="status">
+                    <strong>Waiting for you</strong>
+                    <OpenChat
+                      waiting
+                      onClick={() => onOpenTask(routine.botId, routine.waitingSessionKey!)}
+                    />
+                  </div>
+                )}
                 {actions.notes[routine.id] && (
                   <p className="r-row-note" role="alert" data-testid="row-note">
                     {actions.notes[routine.id]}
@@ -355,7 +384,7 @@ function useRuns(
   const readKey =
     id === null
       ? null
-      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}`;
+      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitingSessionKey ?? ""}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
@@ -466,6 +495,7 @@ function Page({
   older,
   now,
   onRun,
+  onOpenTask,
   on,
   oneTask,
 }: {
@@ -475,6 +505,7 @@ function Page({
   older: OlderRuns;
   now: number;
   onRun: (run: RoutineRun) => void;
+  onOpenTask: (botId: string, key: string) => void;
   /** The machine the routine runs on. */
   on: string;
   /** Where a routine that runs in one task runs (`OneTask`). */
@@ -605,13 +636,18 @@ function Page({
               </li>
             )}
             {runs.value.runs.map((run) => {
-              const outcome = runOutcome(run, true);
+              const outcome = run.waiting
+                ? { text: "Waiting for you", mark: "waiting" }
+                : runOutcome(run, true);
               const at = when(run.runAt, now, viewer);
               return (
-                <li key={runKey(run.jobId, run.runId, run.runAt)}>
+                <li
+                  key={runKey(run.jobId, run.runId, run.runAt)}
+                  className={run.waiting ? "r-row" : undefined}
+                >
                   <button
                     type="button"
-                    className="r-run"
+                    className={run.waiting ? "r-row-main" : "r-run"}
                     data-testid="run-row"
                     data-run-at={run.runAt}
                     aria-label={`${at}${run.manual ? ", started by hand" : ""}, ${outcome.text}`}
@@ -629,13 +665,18 @@ function Page({
                       </span>
                       <span
                         className="r-run-how"
-                        data-tone={outcome.mark === "failed" ? "danger" : undefined}
+                        data-tone={
+                          run.waiting ? "warn" : outcome.mark === "failed" ? "danger" : undefined
+                        }
                       >
                         {outcome.text}
                       </span>
                     </span>
                     <ChevronIcon className="icon r-chevron" />
                   </button>
+                  {run.waiting && run.sessionKey && (
+                    <OpenChat waiting onClick={() => onOpenTask(routine.botId, run.sessionKey!)} />
+                  )}
                 </li>
               );
             })}
@@ -722,15 +763,7 @@ function RunView({
   );
   const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
   const chat = key !== null && (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      data-variant={waiting ? "primary" : undefined}
-      onClick={() => onOpenTask(routine.botId, key)}
-    >
-      Open chat
-    </button>
+    <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
   const outcome = runOutcome(run, true);
   const facts = [
@@ -1233,6 +1266,7 @@ export function RoutinesView({
                 onRetry={retryRuns}
                 older={older}
                 now={now}
+                onOpenTask={onOpenTask}
                 onRun={(each) => onNav({ ...nav, run: each })}
                 on={on}
                 oneTask={
@@ -1320,6 +1354,7 @@ export function RoutinesView({
                 bots={bots}
                 bot={nav.bot}
                 now={now}
+                onOpenTask={onOpenTask}
                 onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
                 admin={admin}
                 actions={actions}
