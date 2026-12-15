@@ -1,6 +1,6 @@
 import { test } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
-import { OPEN } from "./link-chips-helpers.ts";
+import { onEngine, OPEN } from "./link-chips-helpers.ts";
 
 const files = ["schedule.txt", "notes.md", "agenda.txt"].map((name) => ({
   name,
@@ -20,7 +20,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test(`F-073: before Send a reloaded draft says what wasn't kept (${count})`, async ({
         page,
       }) => {
-        await openFixture(page, `${OPEN}&engine=on`);
+        await openFixture(page, OPEN);
+        await onEngine(page);
         const field = page.getByTestId("composer-input");
         const input = page.locator('.composer input[type="file"]');
         const send = page.getByTestId("send");
@@ -30,10 +31,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await field.fill("Check the attached schedule");
         await expect(send).toBeEnabled();
         await page.reload();
+        await onEngine(page);
         await expect(field).toHaveValue("Check the attached schedule");
         await expect(page.locator(".composer .attachments")).toHaveCount(0);
         await expect(send).toBeEnabled();
         await expect(note).toBeVisible();
+        await expect(field).toHaveAccessibleDescription(message);
+        const saved = await page.evaluate(() =>
+          Object.entries(localStorage)
+            .filter(([key]) => key.startsWith("clawtrate.draft-files."))
+            .map(([, value]) => JSON.parse(value)),
+        );
+        expect(saved).toEqual([files.slice(0, count).map((file) => file.name)]);
         await settle(page);
         await expect(page).toHaveScreenshot(`draft-files-${count}-dark-${size.name}.png`);
 
@@ -42,7 +51,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         else await field.clear();
         await expect(note).toHaveCount(0);
         await page.reload();
-        await expect(field).toBeVisible();
+        await onEngine(page);
+        await expect(field).toHaveValue(count === 2 ? "Check the attached schedule" : "");
         await expect(note).toHaveCount(0);
       });
     }
