@@ -296,7 +296,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(palette.getByTestId("search-announcer")).not.toHaveText("");
       const rows = palette.getByTestId("search-group-messages").getByRole("option");
       await expect(rows.first()).toBeVisible();
-      // The line's last letter, the time's, is inside the line: nothing after the title is cut.
+      // The line's last letter, the time's, is inside every box up to the line: nothing after the
+      // title is cut.
       const cut = await rows.evaluateAll((each) =>
         each.flatMap((row) => {
           const line = row.querySelector(".s-first")!;
@@ -307,9 +308,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           const range = document.createRange();
           range.setStart(last!, last!.length - 1);
           range.setEnd(last!, last!.length);
-          return range.getBoundingClientRect().right > line.getBoundingClientRect().right + 0.5
-            ? [line.textContent]
-            : [];
+          const right = range.getBoundingClientRect().right;
+          for (let box = last!.parentElement!; ; box = box.parentElement!) {
+            if (right > box.getBoundingClientRect().right + 0.01) return [line.textContent];
+            if (box === line) return [];
+          }
         }),
       );
       expect(cut).toEqual([]);

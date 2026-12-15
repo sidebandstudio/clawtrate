@@ -212,7 +212,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Rule 7: the task's title is cut first, then the time, and the sender last. */
+/* Rule 7: the task's title is cut first; past the whole row, the time, then the sender. */
 .s-first:has(.s-meta) {
   display: flex;
 }
@@ -222,11 +222,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.s-title {
-  flex: 0 1000 auto;
-}
 .s-meta {
-  flex: 0 1 auto;
+  flex: none;
+  max-width: 100%;
   white-space: pre;
 }
 .s-time {
