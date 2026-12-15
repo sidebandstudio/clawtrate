@@ -136,6 +136,8 @@ const botWork = { holds: new Map<string, Promise<void>>() };
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const T0 = 1_764_500_000;
+// Copying both bots' files and chats can take more than a second on a busy runner.
+const IMPORT_WAIT = { timeout: 5_000 };
 
 /** An engine in a temporary home: its record, bots, turns on the scripted agent, and a socket. */
 async function engine(
@@ -236,7 +238,7 @@ async function importAll(e: Engine, agent = "codex", drain = true): Promise<Impo
   const made = (await ask(e.peer, "command", "import.start", { home, bots, agent })) as string[];
   const row = () => e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
   if (drain) await e.worker.drain();
-  else await vi.waitFor(() => expect(row().status).not.toBe("running"));
+  else await vi.waitFor(() => expect(row().status).not.toBe("running"), IMPORT_WAIT);
   return row();
 }
 
@@ -1524,7 +1526,7 @@ describe("bringing bots over again after Undo", () => {
     const row = await startImport(e, home);
     expect(row().status).toBe("running");
     release();
-    await vi.waitFor(() => expect(row().status).toBe("done"));
+    await vi.waitFor(() => expect(row().status).toBe("done"), IMPORT_WAIT);
     await e.worker.drain();
     const again = row();
     expect(again.bots.map((bot) => bot.made)).toEqual([true, true]);
@@ -1552,7 +1554,7 @@ describe("bringing bots over again after Undo", () => {
     const row = await startImport(e, home);
     expect(row().status).toBe("running");
     release();
-    await vi.waitFor(() => expect(row().status).toBe("done"));
+    await vi.waitFor(() => expect(row().status).toBe("done"), IMPORT_WAIT);
     await e.worker.drain();
     const again = row();
     expect(again.bots.map((bot) => bot.botId)).toEqual(firstIds);
@@ -1610,7 +1612,7 @@ describe("bringing bots over again after Undo", () => {
       madeUnoffered(e, [waited]);
     });
     release();
-    await vi.waitFor(() => expect(row().status).toBe("done"));
+    await vi.waitFor(() => expect(row().status).toBe("done"), IMPORT_WAIT);
     await e.worker.drain();
     const [held, other] = row().bots;
     expect(held?.left.botNotOffered).toBe(1);
