@@ -1,5 +1,5 @@
 - region "A helper of Otto wants to run a command. Needs approval.":
-  - heading "A helper of Otto wants to run a command" [level=3]
+  - heading "A helper of Otto wants to run a command" [level=2]
   - text: Needs approval
   - paragraph:
     - text: Run

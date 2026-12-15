@@ -41,8 +41,9 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:10 PM
-    - paragraph: Is last night's backup log there, and did it finish?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Is last night's backup log there, and did it finish?
+    - toolbar "Actions for your message":
       - button "More"
     - group: Read backup-2026-11-15.log 6 lines
     - group:
@@ -60,8 +61,9 @@
         - text: "03:25:03 backup: finished ok 03:25:03 backup: next run 2026-11-17 02:14"
         - term: Exit code
         - definition: "0"
-    - paragraph: Yes. The log is there, and the backup finished at 3:25 AM. The next run is tonight at 2:14.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: Yes. The log is there, and the backup finished at 3:25 AM. The next run is tonight at 2:14.
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 2 actions
     - status

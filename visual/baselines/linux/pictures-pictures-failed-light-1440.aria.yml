@@ -41,18 +41,21 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Draw the sun over a green hill for the newsletter.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Draw the sun over a green hill for the newsletter.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: I asked for the picture. It will arrive in this task when it is ready.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: I asked for the picture. It will arrive in this task when it is ready.
+    - toolbar "Actions for Otto's message":
       - button "More"
-    - paragraph: Here is the picture you asked for.
+    - group "Otto":
+      - paragraph: Here is the picture you asked for.
     - figure "Couldn't show the picture. The gateway refused this picture's download ticket. Try again":
       - alert:
         - text: Couldn't show the picture. The gateway refused this picture's download ticket.
         - button "Try again"
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 1 action
     - status

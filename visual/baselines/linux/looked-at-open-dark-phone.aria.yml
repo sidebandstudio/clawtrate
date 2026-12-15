@@ -7,10 +7,12 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Pull four frames from the clip and tell me where the cut is.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Pull four frames from the clip and tell me where the cut is.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: The cut is between the second and third frame.
+    - group "Otto":
+      - paragraph: The cut is between the second and third frame.
     - group:
       - text: Looked at 4 pictures
       - figure:
@@ -29,19 +31,21 @@
         - button "A picture the bot handed over":
           - img "A picture the bot handed over"
         - status
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
-    - paragraph: Make a title card for it.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Make a title card for it.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Here is the title card, in the clip's colours.
+    - group "Otto":
+      - paragraph: Here is the title card, in the clip's colours.
     - figure:
       - button "A picture the bot handed over":
         - img "A picture the bot handed over"
       - button "More"
       - status
     - group: Looked at 1 picture
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - status
   - region "Access":

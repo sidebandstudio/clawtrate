@@ -57,8 +57,9 @@
           - text: Otto
           - paragraph: This run has finished.
       - button "Open this message in Marlow's task": Open in Marlow
-    - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB.
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

@@ -41,16 +41,18 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:30 PM
-    - paragraph: Ask Marlow to look over the route.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Ask Marlow to look over the route.
+    - toolbar "Actions for your message":
       - button "More"
     - 'group "Started a task: Review the route"':
       - text: Started a task Marlow Review the route Failed
       - paragraph: Read over the Saturday route and say what you would change.
       - paragraph: The task was made, but its first message didn't run.
       - button "Open Review the route": Open task
-    - paragraph: I started a task for it under Marlow.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: I started a task for it under Marlow.
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 1 action
     - status
