@@ -146,16 +146,20 @@ export function deleteLines(
   const folder = removeFolder && canRemoveFolder(read);
   const shared = read.folder === "shared" ? sharedLine(read) : null;
   // The engine keeps no channel routes and no approvals saved for a command; a bot's folder is
-  // its own (packages/engine/src/bots/record.ts, "bot.purged").
+  // its own. Only the purge deletes its tasks and routines: `bot.remove` alone hides them and
+  // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
   if (on !== undefined) {
-    const goes = [
-      `${name}, with its settings and its place in your sidebar`,
-      "Its tasks",
-      "Its routines",
-    ];
+    const bot = `${name}, with its settings and its place in your sidebar`;
     return folder
-      ? { goes: [...goes, ENGINE_FOLDER_LINE], stays: [said] }
-      : { goes, stays: [shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE, said] };
+      ? { goes: [bot, "Its tasks", "Its routines", ENGINE_FOLDER_LINE], stays: [said] }
+      : {
+          goes: [bot],
+          stays: [
+            "Its tasks and routines, out of sight, with its routines paused",
+            shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE,
+            said,
+          ],
+        };
   }
   const goes = [
     `${name}, with its settings and its place in your sidebar`,

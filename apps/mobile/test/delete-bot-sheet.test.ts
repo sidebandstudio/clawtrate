@@ -130,15 +130,15 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
   expect(textOf(byId("bot-delete-title"))).toBe("Delete Pip?");
   expect(textOf(byId("bot-delete-lead"))).toBe("Deleting Pip can't be undone.");
   expect(textOf(byId("bot-delete-goes"))).toBe(
-    [
-      "This Mac removes",
-      "• Pip, with its settings and its place in your sidebar",
-      "• Its tasks",
-      "• Its routines",
-    ].join(""),
+    ["This Mac removes", "• Pip, with its settings and its place in your sidebar"].join(""),
   );
-  expect(textOf(byId("bot-delete-stays"))).toContain(
-    "• Its folder, with its job, instructions, memory, skills and files",
+  expect(textOf(byId("bot-delete-stays"))).toBe(
+    [
+      "Clawtrate asks this Mac to keep",
+      "• Its tasks and routines, out of sight, with its routines paused",
+      "• Its folder, with its job, instructions, memory, skills and files",
+      "• What Pip said in other bots' tasks",
+    ].join(""),
   );
   expect(folder().props).toMatchObject({
     value: false,
@@ -156,10 +156,15 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
   await type("pip");
   expect(button("bot-delete-confirm").props.disabled).toBe(true);
   await act(async () => folder().props.onValueChange(true));
-  expect(textOf(byId("bot-delete-goes"))).toContain(
-    "• Its folder, with its job, instructions, memory, skills and files",
+  expect(textOf(byId("bot-delete-goes"))).toBe(
+    [
+      "This Mac removes",
+      "• Pip, with its settings and its place in your sidebar",
+      "• Its tasks",
+      "• Its routines",
+      "• Its folder, with its job, instructions, memory, skills and files",
+    ].join(""),
   );
-  expect(textOf(byId("bot-delete-goes"))).not.toContain("null");
   expect(textOf(byId("bot-delete-stays"))).not.toContain("Its folder");
   await type("Pip");
   await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));

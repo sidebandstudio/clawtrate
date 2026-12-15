@@ -109,20 +109,20 @@ describe("Delete bot…: what goes and what stays", () => {
     });
   });
 
-  it("F-276: on the engine, the lists name only what the engine keeps for a bot: no channel routes, saved approvals or sign-ins, and one folder", () => {
+  it("F-276: on the engine, the lists name only what the engine keeps for a bot: no channel routes, saved approvals or sign-ins, one folder, and its tasks and routines kept with the folder", () => {
     const engine = read({ workspace: null });
     const folder = "Its folder, with its job, instructions, memory, skills and files";
-    const goes = [
-      "Pip, with its settings and its place in your sidebar",
-      "Its tasks",
-      "Its routines",
-    ];
+    const pip = "Pip, with its settings and its place in your sidebar";
     const said = "What Pip said in other bots' tasks";
     expect(deleteLines("Pip", engine, true, "this Mac")).toEqual({
-      goes: [...goes, folder],
+      goes: [pip, "Its tasks", "Its routines", folder],
       stays: [said],
     });
-    expect(deleteLines("Pip", engine, false, "this Mac")).toEqual({ goes, stays: [folder, said] });
+    // With its folder kept, the engine only hides the bot: its tasks and routines stay in its record.
+    expect(deleteLines("Pip", engine, false, "this Mac")).toEqual({
+      goes: [pip],
+      stays: ["Its tasks and routines, out of sight, with its routines paused", folder, said],
+    });
     expect(folderLabel("this Mac")).toBe("Also remove this bot's folder");
     // The gateway's words stay its own.
     expect(folderLabel()).toBe("Also remove this bot's workspace folder");

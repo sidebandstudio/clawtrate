@@ -47,12 +47,11 @@
   - heading "This Mac removes" [level=3]
   - list:
     - listitem: Pip, with its settings and its place in your sidebar
-    - listitem: Its tasks
-    - listitem: Its routines
   - checkbox "Also remove this bot's folder"
   - text: Also remove this bot's folder
   - heading "Clawtrate asks this Mac to keep" [level=3]
   - list:
+    - listitem: Its tasks and routines, out of sight, with its routines paused
     - listitem: Its folder, with its job, instructions, memory, skills and files
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
