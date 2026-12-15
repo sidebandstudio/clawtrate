@@ -113,6 +113,51 @@ const DONE: ImportResult = {
   ],
 };
 
+/** DONE as an engine gives it that lists each thing that stayed behind. */
+const LISTED: ImportResult = {
+  ...DONE,
+  bots: DONE.bots.map((bot, at) => ({
+    ...bot,
+    items: [
+      [
+        { code: "skillSecretFiles", where: "workspace/skills/brew/.env" },
+        { code: "skillSecretFiles", where: "workspace/skills/brew/id_ed25519" },
+        { code: "skillSecretFiles", where: "workspace/skills/mail/credentials.json" },
+        { code: "skillSecretFiles", where: "workspace/skills/mail/token.json" },
+        { code: "messagePictures", where: "Morning plans", count: 12 },
+        { code: "messagePictures", where: "Garden notes", count: 18 },
+        { code: "messagesNotReadYet", where: "Weekly review", count: 4 },
+      ],
+      [
+        { code: "skillSecretFiles", where: "workspace-juniper/skills/calendar/.env" },
+        { code: "skillSecretFiles", where: "workspace-juniper/skills/calendar/auth.json" },
+        { code: "messagePictures", where: "Trip ideas", count: 8 },
+        { code: "eventsOverLimit", where: "Reading list", count: 120 },
+      ],
+      [
+        { code: "linkedFiles", where: "workspace-marlow/notes/shared.md" },
+        { code: "linkedFiles", where: "workspace-marlow/drafts/outline.md" },
+        { code: "linkedFiles", where: "workspace-marlow/MEMORY.md" },
+        { code: "skillsIncomplete", where: "workspace-marlow/skills/sketch" },
+      ],
+      [
+        { code: "workspacesNotFound", where: "/Volumes/Archive/pip" },
+        { code: "workspacesNotFound", where: "/Volumes/Archive/pip-old" },
+      ],
+    ][at],
+  })),
+};
+
+/** A computer's own name: its stop's sentence, under 64 characters, is four lines beside Try again. */
+const NAMED = "Otto's Mac mini";
+
+/** Whether a source's button sits under its sentence, not beside it. */
+async function buttonUnder(row: Locator) {
+  const line = (await row.locator(".fr-line").boundingBox())!;
+  const button = (await row.getByRole("button").boundingBox())!;
+  return button.y >= line.y + line.height - 1;
+}
+
 /**
  * The engine's answers to the screens' import calls, by type; changed again as the test goes;
  * `{ each: [...] }` answers one item a call.
@@ -240,6 +285,8 @@ async function firstRun(
     gateway?: boolean;
     /** The engine's answer to the homes' read, in place of the homes above. */
     homes?: unknown;
+    /** This computer's name, where the bots are found. */
+    computer?: string;
   } = {},
 ) {
   await openFixture(page, FIRST, theme);
@@ -260,7 +307,7 @@ async function firstRun(
     importUndo: undefined,
   });
   await page.evaluate(
-    ({ agents, folder, gateway }) => {
+    ({ agents, folder, gateway, computer }) => {
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: Fixture & {
           chooseFolder?: () => Promise<string | null>;
@@ -275,13 +322,18 @@ async function firstRun(
         connection: {
           ...state.connection,
           engine: true,
-          computer: "this Mac",
+          computer,
           scopes: ["read", "operate", "manage", "owner"],
         },
         engineAgents: agents,
       }));
     },
-    { agents: AGENTS, folder: options.folder ?? false, gateway: options.gateway ?? false },
+    {
+      agents: AGENTS,
+      folder: options.folder ?? false,
+      gateway: options.gateway ?? false,
+      computer: options.computer ?? "this Mac",
+    },
   );
   const shown = page.getByTestId("first-run");
   await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
@@ -450,6 +502,8 @@ for (const theme of ["dark", "light"] as const) {
           "Couldn't read OpenClaw on this Mac. Press Try again.",
         );
         await expect(openclaw.getByRole("button")).toHaveText("Try again");
+        // Three lines beside it at phone width: Try again stays beside.
+        expect(await buttonUnder(openclaw)).toBe(false);
         await expect(hermes.getByRole("button")).toHaveText("Bring over");
         await picture(page, name("in-the-way"));
       });
@@ -685,6 +739,31 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
         await expect(opened.getByTestId("bring-left")).toHaveCount(7);
         await picture(page, name("left"));
+      });
+
+      test("7: every item that stayed behind, under its group, from Show every item", async ({
+        page,
+      }) => {
+        const opened = await landed(page, theme, LISTED);
+        await opened.getByRole("button", { name: "174 things stayed behind" }).click();
+        await opened.getByRole("button", { name: "Show every item" }).click();
+        await expect(opened.getByRole("heading", { name: "Every item" })).toBeVisible();
+        await expect(opened.getByRole("heading", { level: 3 })).toHaveText([
+          "Sign-ins and keys",
+          "Pictures and files inside messages",
+          "Links to files kept elsewhere",
+          "Messages not read this time",
+          "Skills not finished copying",
+          "The oldest messages of very long chats",
+          "Files not found",
+        ]);
+        await expect(opened.getByTestId("bring-item")).toHaveCount(17);
+        await expect(
+          opened.getByTestId("bring-item").filter({ hasText: "Reading list" }),
+        ).toHaveText("Reading list120");
+        await picture(page, name("every-item"));
+        await opened.getByRole("button", { name: "Back" }).click();
+        await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
       });
 
       test("6: bots on an agent this version can't run, a row of their own", async ({ page }) => {
@@ -1056,10 +1135,26 @@ for (const theme of ["dark", "light"] as const) {
 
       test("8: a source whose folder can't be opened", async ({ page }) => {
         const opened = await sheet(page, theme, { readable: false, why: "folder" });
-        await expect(opened.getByTestId("bring-source").first()).toContainText(
+        const row = opened.getByTestId("bring-source").first();
+        await expect(row).toContainText(
           "Your user can't open OpenClaw's folder on this Mac. Fix its owner or permissions, then press Try again.",
         );
+        // Past two lines beside it, Try again goes under the sentence on a phone.
+        expect(await buttonUnder(row)).toBe(size.name === "phone");
         await picture(page, name("in-the-way-folder"));
+      });
+
+      test("8: a computer's own name puts Try again under its four-line sentence on a phone", async ({
+        page,
+      }) => {
+        const opened = await sheet(page, theme, { readable: false, computer: NAMED });
+        const row = opened.getByTestId("bring-source").first();
+        const stop = `Couldn't read OpenClaw on ${NAMED}. Press Try again.`;
+        await expect(row).toContainText(stop);
+        // Short of 64 characters, yet past three lines beside the button at phone width.
+        expect(stop.length).toBeLessThan(64);
+        expect(await buttonUnder(row)).toBe(size.name === "phone");
+        await picture(page, name("in-the-way-long-name"));
       });
 
       test("8: a source whose settings can't be read", async ({ page }) => {

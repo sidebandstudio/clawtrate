@@ -51,7 +51,8 @@ p.fr-line.bring-folder-note {
   margin-top: 6px;
 }
 
-/* At phone width, a stop's sentence past two lines puts its button under it, left-aligned. */
+/* At phone width, a stop's sentence past three lines beside its button puts the button under it,
+   left-aligned (`data-long-stop`, measured in SourceRow). */
 @media (max-width: 520px) {
   .bring-row[data-long-stop] {
     flex-wrap: wrap;
