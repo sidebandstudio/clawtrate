@@ -63,5 +63,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: Marlow hasn't answered yet. Its reply comes back here when it does."
 - status
