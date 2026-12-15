@@ -79,6 +79,7 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -86,9 +87,9 @@
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions"
     - tab "Computer" [selected]
-    - tab "Settings"
   - tabpanel "Computer":
     - button "Open this Mac, Paused":
       - img "Mac desktop"

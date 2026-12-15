@@ -65,7 +65,7 @@
     - button "Request access"
   - status
 - complementary "Work":
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Otto, reviews-draft.pdf": Otto ·reviews-draft.pdf
     - button "Page 1 of 2": 1 / 2
     - button "Find in this file"

@@ -82,14 +82,15 @@
   - status: Reconnecting
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions"
     - tab "Computer" [selected]
-    - tab "Settings"
   - tabpanel "Computer":
     - paragraph: Reconnecting… This Mac shows here once Clawtrate is back.
   - status

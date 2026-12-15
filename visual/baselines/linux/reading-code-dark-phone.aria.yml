@@ -72,7 +72,7 @@
     - status
   - status
 - dialog "Work":
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Otto, disk_sizes.py": Otto ·disk_sizes.py
     - button "Find in this file"
     - button "Save disk_sizes.py"
