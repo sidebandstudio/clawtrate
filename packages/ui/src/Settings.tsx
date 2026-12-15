@@ -43,7 +43,6 @@ import {
 import { machineName } from "./format.ts";
 import {
   BUBBLE_CHOICES,
-  DEFAULT_THEME,
   THEME_CHOICES,
   useShowCommands,
   useShowThinking,
@@ -264,10 +263,7 @@ function AppearanceRow<T extends string>({
               checked={choice === value}
               onChange={() => onChange(choice)}
             />
-            <span>
-              {name}
-              {choice === DEFAULT_THEME && <small>The default</small>}
-            </span>
+            {name}
           </label>
         ))}
       </fieldset>

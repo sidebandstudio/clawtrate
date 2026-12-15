@@ -24,8 +24,8 @@
     - text: Match the system
     - radio "Light" [checked]
     - text: Light
-    - radio "Dark The default"
-    - text: Dark The default
+    - radio "Dark"
+    - text: Dark
   - text: Your messages
   - radiogroup "Your messages":
     - radio "Accent" [checked]
