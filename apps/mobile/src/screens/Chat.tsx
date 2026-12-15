@@ -117,6 +117,7 @@ import {
   HeldMessage,
   OutboxQuote,
   ReplyBar,
+  QuestionQuote,
   ReplyQuote,
   SentText,
   useMessageActions,
@@ -200,12 +201,7 @@ import {
   wantsEarlier,
 } from "../transcript.ts";
 import { runUnfolds, withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
-import {
-  OUTBOX_WORDS,
-  withOutgoing,
-  type OutgoingRow,
-  type ShownRow,
-} from "../presentation/outbox.ts";
+import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
 import { answerTarget, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
@@ -248,6 +244,7 @@ function redactRow(
     return {
       ...row,
       text: redact(row.text),
+      ...(row.question === undefined ? {} : { question: redact(row.question) }),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
     };
   if (row.kind === "files")
@@ -554,23 +551,17 @@ function RowView({
             {ringed}
           </HeldMessage>
         );
-      const quote = row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />;
-      const caption = row.steered && (
-        <Txt
-          testID="turn-steer"
-          size={S["text-sm"]}
-          color="text-faint"
-          style={{ textAlign: "right", paddingHorizontal: 14 }}
-        >
-          {OUTBOX_WORDS.steer}
-        </Txt>
-      );
+      const quote =
+        row.question !== undefined ? (
+          <QuestionQuote question={row.question} onToggle={toggled} />
+        ) : (
+          row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
+        );
       if (row.files.length === 0)
         return (
           <>
             {quote}
             {bubble}
-            {caption}
           </>
         );
       const sent = (
@@ -603,7 +594,6 @@ function RowView({
               {ringed}
             </HeldMessage>
           )}
-          {caption}
         </View>
       );
     }
@@ -622,14 +612,9 @@ function RowView({
       return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
     case "bot": {
       const { messageId, text } = row;
-      const bubble = {
-        alignSelf: "flex-start",
-        maxWidth: "86%",
-        backgroundColor: c["bg-bubble"],
-        borderRadius: S["radius-lg"],
-        paddingVertical: 9,
-        paddingHorizontal: 14,
-      } as const;
+      // Every message of the bot's is drawn one way, short or long: its words across the chat, with
+      // no bubble.
+      const bubble = { paddingHorizontal: 14 } as const;
       const parts = draftParts({ role: "assistant", text, cut: row.cut }, redact);
       if (parts)
         return (

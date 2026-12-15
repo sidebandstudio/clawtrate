@@ -382,6 +382,24 @@ const settle = (check: () => boolean) => act(() => until(check));
 const option = (drawn: Drawn, letter: string) => one(drawn, `question-option-${letter}`);
 /** The answer rows of the folded card: letter and words. */
 const answers = (drawn: Drawn) => all(drawn, "question-answer").map((row) => textOf(row));
+/**
+ * On the engine, the person's messages in order: each answer as the question quoted above it and
+ * its words, any other as its words.
+ */
+function mine(drawn: Drawn): string[] {
+  const said: string[] = [];
+  let quote: string | null = null;
+  for (const node of drawn.renderer.root.findAll(
+    (each) => isHost(each) && ["question-quote", "turn-user"].includes(each.props.testID),
+  )) {
+    if (node.props.testID === "question-quote") quote = node.props.accessibilityLabel as string;
+    else {
+      said.push(quote === null ? textOf(node) : `${quote} | ${textOf(node)}`);
+      quote = null;
+    }
+  }
+  return said;
+}
 /** The text colour a Txt drew with. */
 const colourOf = (node: ReactTestInstance) =>
   ([node.props.style].flat(3) as Array<{ color?: string } | undefined>).find((s) => s?.color)
@@ -566,6 +584,9 @@ describe("a task's files on iPhone, on a gateway", () => {
 // question is one question with options of one line each, answered by one choice or by words.
 
 const PLAN = "Plan Saturday";
+const ROUTE_ASKED = "Which route should I plan for Saturday?";
+/** How the answer to the route reads on the engine: the question above, then the answer. */
+const answered = (answer: string) => `Answer to: ${ROUTE_ASKED} | ${answer}`;
 const ROUTES = ["Lake loop", "Ridge trail", "Town walk"];
 const ASKING: ScriptStep[] = [
   {
@@ -665,7 +686,7 @@ describe("a bot's question in a task's chat, on the engine (F-112)", () => {
 });
 
 describe("answering on the engine (F-113, F-303, F-302)", () => {
-  it("F-113: a tap shows the choice at once and answers once; the card folds to one dimmed row with the letter, the answer and a check, read as one sentence", async () => {
+  it("F-113: a tap shows the choice at once and answers once; the card leaves, and the answer is your message under the question's muted line, which opens to the whole question", async () => {
     const asking = await askedOnEngine();
     const { chat, transcript } = asking;
     const drawn = await asking.draw();
@@ -682,24 +703,28 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
       { turnId: expect.any(String), requestId: "route", answer: { optionId: "route-0" } },
     ]);
     await act(() => chat.held.release());
-    await settle(() => transcript().questions[0]!.status === "answered");
+    await settle(() => mine(drawn).length === 2);
+    expect(transcript().questions[0]!.status).toBe("answered");
     expect(all(drawn, "question-card")).toHaveLength(0);
-    const folded = one(drawn, "question-folded");
-    expect(within(folded, "question-folded-title").map(textOf)).toEqual([
-      "Which route should I plan for Saturday?",
-    ]);
-    expect(answers(drawn)).toEqual(["ALake loop"]);
-    // Dimmed: the title and the answer in the muted colour; the check in the accent.
-    const words = folded.findAll((node) => drawnAs(node, "Text"));
-    expect(new Set(words.map(colourOf))).toEqual(new Set([LIGHT["text-muted"]]));
-    expect(folded.findAll((node) => drawnAs(node, "Path"))[0]?.props.stroke).toBe(LIGHT.accent);
-    expect(folded.props).toMatchObject({
-      accessible: true,
-      accessibilityLabel: "Which route should I plan for Saturday? Answered A, Lake loop.",
+    expect(all(drawn, "question-folded")).toHaveLength(0);
+    expect(mine(drawn)).toEqual([PLAN, answered("Lake loop")]);
+    // One muted line, in your messages' column, that unfolds in place.
+    const line = () => one(drawn, "question-quote").findAll((node) => drawnAs(node, "Text"))[0]!;
+    expect(textOf(line())).toBe(ROUTE_ASKED);
+    expect(colourOf(line())).toBe(LIGHT["text-muted"]);
+    expect(line().props.numberOfLines).toBe(1);
+    expect(one(drawn, "question-quote").props).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityState: { expanded: false },
     });
+    await press(one(drawn, "question-quote"));
+    expect(line().props.numberOfLines).toBe(0);
+    expect(one(drawn, "question-quote").props.accessibilityState).toEqual({ expanded: true });
+    await press(one(drawn, "question-quote"));
+    expect(line().props.numberOfLines).toBe(1);
   });
 
-  it("F-113: once the turn ends, the folded card stands after your message and before the bot's reply, so the question shows once", async () => {
+  it("F-113: once the turn ends, your answer stands under its question, after your message and before the bot's reply", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
     await press(option(drawn, "B"));
@@ -709,15 +734,16 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
       .findAll(
         (node) =>
           isHost(node) &&
-          ["turn-user", "turn-bot", "question-folded", "question-card"].includes(node.props.testID),
+          ["turn-user", "turn-bot", "question-folded", "question-card", "question-quote"].includes(
+            node.props.testID,
+          ),
       )
       .map((node) => node.props.testID as string);
-    // The answer is the person's own message too, where it was given, before the reply.
-    expect(order).toEqual(["turn-user", "question-folded", "turn-user", "turn-bot"]);
-    expect(answers(drawn)).toEqual(["BRidge trail"]);
+    expect(order).toEqual(["turn-user", "question-quote", "turn-user", "turn-bot"]);
+    expect(mine(drawn)).toEqual([PLAN, answered("Ridge trail")]);
   });
 
-  it("F-303: the composer sends a typed answer and shows it in the folded card", async () => {
+  it("F-303: the composer sends a typed answer, which shows as your message under the question", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
     expect(all(drawn, "send")).toHaveLength(0);
@@ -727,15 +753,15 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(asking.sent()).toEqual([]);
     expect(one(drawn, "send").props.accessibilityLabel).toBe("Send answer");
     await press(one(drawn, "send"));
-    await settle(() => asking.transcript().questions[0]!.status === "answered");
+    await settle(() => mine(drawn).length === 2);
     expect(asking.sent()).toEqual([
       { turnId: expect.any(String), requestId: "route", answer: { text: "Coast weekend" } },
     ]);
-    // A typed answer has no letter.
-    expect(answers(drawn)).toEqual(["Coast weekend"]);
+    expect(all(drawn, "question-card")).toHaveLength(0);
+    expect(mine(drawn)).toEqual([PLAN, answered("Coast weekend")]);
   });
 
-  it("F-302: Dismiss tells the bot there is no answer and folds the card to Dismissed", async () => {
+  it("F-302: Dismiss tells the bot there is no answer, and the card leaves nothing in its place", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
     await press(buttons(drawn, "Dismiss Otto's question")[0]!);
@@ -743,14 +769,14 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(asking.chat.sent("request.skip")).toEqual([
       { turnId: expect.any(String), requestId: "route" },
     ]);
-    expect(answers(drawn)).toEqual([]);
-    expect(all(drawn, "question-note").map(textOf)).toEqual(["Dismissed"]);
-    expect(one(drawn, "question-folded").props.accessibilityLabel).toBe(
-      "Which route should I plan for Saturday? Dismissed.",
-    );
+    // The turn goes on to its reply, and still nothing stands for the question.
+    await settle(() => all(drawn, "turn-bot").length === 1);
+    expect(all(drawn, "question-folded")).toHaveLength(0);
+    expect(all(drawn, "question-quote")).toHaveLength(0);
+    expect(mine(drawn)).toEqual([PLAN]);
   });
 
-  it("a question answered on another device folds here too", async () => {
+  it("a question answered on another device is answered here too: your message under the question", async () => {
     const asking = await askedOnEngine();
     const other = await another(asking.chat);
     const drawn = await asking.draw();
@@ -764,8 +790,8 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
       questionId: card.id,
       answers: { [card.questions[0]!.id]: [{ option: 2 }] },
     } as never);
-    await settle(() => asking.transcript().questions[0]!.status === "answered");
-    expect(answers(drawn)).toEqual(["CTown walk"]);
+    await settle(() => mine(drawn).length === 2);
+    expect(mine(drawn)).toEqual([PLAN, answered("Town walk")]);
     expect(asking.sent()).toEqual([]);
   });
 });
@@ -797,8 +823,8 @@ describe("when answering fails, on the engine (F-113)", () => {
     ).toEqual([{ answer: [{ option: 1 }] }, { answer: [{ option: 1 }] }]);
     expect(asking.sent()).toHaveLength(1);
     await act(() => asking.chat.held.release());
-    await settle(() => asking.transcript().questions[0]!.status === "answered");
-    expect(answers(drawn)).toEqual(["BRidge trail"]);
+    await settle(() => mine(drawn).length === 2);
+    expect(mine(drawn)).toEqual([PLAN, answered("Ridge trail")]);
   });
 
   it("a dismissal that failed is what Try again sends again", async () => {
@@ -856,8 +882,8 @@ describe("when answering fails, on the engine (F-113)", () => {
     ]);
     expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toHaveLength(1);
     await act(() => asking.chat.held.release());
-    await settle(() => asking.transcript().questions[0]!.status === "answered");
-    expect(answers(drawn)).toEqual(["ALake loop"]);
+    await settle(() => mine(drawn).length === 2);
+    expect(mine(drawn)).toEqual([PLAN, answered("Lake loop")]);
   });
 });
 
