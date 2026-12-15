@@ -123,12 +123,14 @@ export function InstructionsRow({
       <dl className="facts">
         <div>
           <button type="button" className="b-open" data-bs="instructions" onClick={onOpen}>
-            <span>Instructions</span>
-            {value && (
-              <span className="b-open-value">
-                <span>{value}</span>
-              </span>
-            )}
+            <span className="b-open-body">
+              <span>Instructions</span>
+              {value && (
+                <span className="b-open-value">
+                  <span>{value}</span>
+                </span>
+              )}
+            </span>
             <ChevronIcon />
           </button>
         </div>

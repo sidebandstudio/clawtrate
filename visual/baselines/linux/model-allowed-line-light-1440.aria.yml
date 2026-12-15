@@ -128,13 +128,15 @@
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - button "Runs on, openai · Work. Open.": Runs on openai · Work
-    - 'button "Model: gpt-5.5"': Model gpt-5.5
+    - 'button "Model: gpt-5.5"': gpt-5.5
     - 'button "Effort: Medium"': Effort Medium
-    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
     - status:
       - text: Added OpenAI's gpt-5.5 to the models this gateway allows. ·
       - 'button "Undo: take OpenAI''s gpt-5.5 out of the list again"': Undo
+    - heading "Permissions" [level=3]
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
+    - heading "More" [level=3]
     - button "Memory"
     - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
     - heading "Manage" [level=3]
