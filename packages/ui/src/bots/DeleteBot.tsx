@@ -42,6 +42,7 @@ import {
   resultView,
 } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
+import { forgetInstructions } from "./Instructions.tsx";
 import { Note, Wait } from "./parts.tsx";
 
 type Phase =
@@ -267,6 +268,9 @@ export function DeleteBot({
             if (line) setSaid(line);
             return;
           }
+          // Gone from the gateway's settings: its unsaved instructions go with it.
+          if (outcome.kind === "answered" || outcome.kind === "unfinished")
+            forgetInstructions(facts.stamp.gatewayId, bot.id);
           setPhase({ at: "result", read: facts, outcome });
           const view = resultView(name, outcome, on);
           if (view) setSaid(view.title);

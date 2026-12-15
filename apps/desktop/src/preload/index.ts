@@ -27,7 +27,7 @@ export type DesktopHostApi = {
   /** Resolves with the command's answer (see `BridgeResultFor`). */
   send(command: BridgeCommand): Promise<unknown>;
   onState(listener: (state: ClawtrateState) => void): () => void;
-  /** The number of unread tasks, for the dock or taskbar badge. */
+  /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
   /** Hand a file's bytes to the main process for a later message. */
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;

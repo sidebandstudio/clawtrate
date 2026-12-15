@@ -10,25 +10,36 @@ function engine(tasks: Record<string, TaskStatus[]>, otherComputer?: boolean): E
   const tasksByBot = Object.fromEntries(
     Object.entries(tasks).map(([botId, statuses]) => [
       botId,
-      statuses.map((status, index) => ({ key: `${botId}:${index}`, botId, status }) as Task),
+      statuses.map((status, index) => {
+        const key = `${botId}:${index}`;
+        return {
+          key,
+          sessionId: key,
+          botId,
+          status,
+          waitingFor: status === "waiting" ? "question" : undefined,
+        } as Task;
+      }),
     ]),
   );
   const connection = {
     status: "connected",
+    gatewayId: "here",
     ...(otherComputer === undefined
       ? {}
       : {
           otherComputer: { name: "devbox", host: "devbox:1", current: otherComputer, here: "x" },
         }),
   };
-  return { connection, tasksByBot } as unknown as Engine;
+  const bots = Object.keys(tasks).map((id) => ({ id, name: id }));
+  return { connection, bots, tasksByBot } as unknown as Engine;
 }
 
 const words = (state: Engine) => menuBarOf("darwin", state);
 
 describe("bots on this Mac keep working with the window closed", () => {
-  it("stays in the menu bar when the last window closes, with the design's words", () => {
-    const none = engine({ a: ["idle", "done"], b: ["waiting"] });
+  it("F-737: stays in the menu bar when the last window closes, with the design's words", () => {
+    const none = engine({ a: ["idle", "done"], b: ["idle"] });
     expect(staysOnLastClose("darwin", none)).toBe(true);
     expect(words(none)).toEqual({
       count: "",
@@ -52,6 +63,31 @@ describe("bots on this Mac keep working with the window closed", () => {
       "Open Clawtrate",
       "Quit and stop bots on this Mac",
     ]);
+  });
+
+  it("F-737: names one waiting bot once, ahead of the working count", () => {
+    const bar = words(engine({ Otto: ["idle", "waiting", "waiting"], Pip: ["running"] }));
+    expect(bar?.count).toBe("1");
+    expect(bar?.lines[0]).toMatchObject({ kind: "action", label: "Otto needs you" });
+    expect(bar?.lines[1]).toEqual({ kind: "state", label: "1 bot working on this Mac" });
+  });
+
+  it("F-737: counts two waiting bots and offers the first task that needs an answer", () => {
+    const bar = words(
+      engine({ Ada: ["done"], Otto: ["idle", "waiting", "waiting"], Pip: ["waiting"] }),
+    );
+    expect(bar?.lines[0]).toEqual({
+      kind: "action",
+      label: "2 bots need you",
+      action: {
+        gatewayId: "here",
+        botId: "Otto",
+        taskKey: "Otto:1",
+        sessionId: "Otto:1",
+        card: "question",
+      },
+    });
+    expect(bar?.lines[1]).toEqual({ kind: "state", label: "No bots working right now" });
   });
 
   it("counts a bot while one of its tasks has a turn running", () => {

@@ -492,10 +492,10 @@ test("names its window Clawtrate, as Windows sees it", async () => {
   await expect.poll(() => mainWindowTitle(APP_PID), { timeout: 20_000 }).toBe("Clawtrate");
 });
 
-test("shows unread tasks as an overlay on its taskbar button, and clears it at zero", async () => {
+test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {
   test.skip(!WINDOWS, "the macOS dock badge is not read from outside yet");
   // The page reports the count through the bridge, as the renderer does for
-  // unread tasks; the main process sets the overlay icon, whose description
+  // waiting or unread tasks; the main process sets the overlay icon, whose description
   // Windows gives as the taskbar button's help text. The button is the one
   // with the app's own id, the bundle id its installer gives its shortcuts,
   // from the first launch on: not the executable's path.
@@ -522,7 +522,7 @@ test("shows unread tasks as an overlay on its taskbar button, and clears it at z
       .toBe(expected);
   };
   try {
-    await phase("set", 3, "3 unread");
+    await phase("set", 3, "3 tasks need attention");
     await phase("clear", 0, "");
   } catch (error) {
     // A report CI keeps, in this test's output folder; the test fails with its own error.

@@ -70,7 +70,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { unreadCount } from "./unread.ts";
+import { badgeCount } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
@@ -83,6 +83,7 @@ import { useMachineChange } from "./machine-change.ts";
 import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
+import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
@@ -316,7 +317,8 @@ export function Shell({
     conversationFailedRef.current = failed;
     setConversationFailed(failed);
   }, []);
-  const conversationVisible = routines === null && !conversationFailed;
+  const windowShown = useWindowShown() || info.kind === "web";
+  const conversationVisible = windowShown && routines === null && !conversationFailed;
   const selection = useSelection(state, interactive, conversationVisible);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
@@ -782,16 +784,21 @@ export function Shell({
 
   const [commandsShown] = useShowCommands();
 
-  // The dock or taskbar badge counts unread tasks, other than the one on screen.
+  // The engine doesn't mark replies unread while we follow the task. Keep its row as it
+  // was when the window hid, until the window returns or another task takes its place.
+  const hiddenTask = windowShown ? null : task;
+  const [atHide, setAtHide] = useState(hiddenTask);
+  if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
-  const unread = unreadCount(
+  const badge = badgeCount(
     listedTasksOf(state, selection.kept),
     selection.unreadSeen,
     conversationVisible ? (task?.key ?? null) : null,
+    atHide,
   );
   useEffect(() => {
-    onUnreadCount?.(unread);
-  }, [unread, onUnreadCount]);
+    onUnreadCount?.(badge);
+  }, [badge, onUnreadCount]);
   useEffect(() => () => onUnreadCount?.(0), [onUnreadCount]);
 
   // Keep exactly the selected task's transcript open on the host. A refused open
@@ -1146,6 +1153,7 @@ export function Shell({
         keepFocus.current = true;
         setPanel(false);
       }
+      if (settingsShown) onCloseSettings?.();
       if (opening.card) arriveAtCard(opening.taskKey);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
