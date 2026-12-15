@@ -187,6 +187,12 @@ export function createViewerChannel(
       latest = { state, hello: latest?.hello ?? null };
       if (!timer) flush();
     },
+    /** As `sendState`, without waiting out the retry: written now if the socket took the last. */
+    sendStateNow(state: ClawtrateState) {
+      latest = { state, hello: latest?.hello ?? null };
+      if (timer) clearTimeout(timer);
+      flush();
+    },
     stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
@@ -774,10 +780,10 @@ export function startWebHost(options: WebHostOptions) {
           throw new Error(NO_SETUP_CODES_HERE);
         const applied = session.apply(command);
         // A send's message is in the state once its handler has begun, a microtask on: it goes
-        // now, before the engine takes the send up. An engine in this process holds the snapshot
-        // timer while it works, past a second on a busy machine (#2994).
+        // now, before the engine takes the send up. An engine in this process holds the snapshot's
+        // timers while it works, past a second on a busy machine (#2994).
         if (command.type === "sendMessage")
-          queueMicrotask(() => channel.sendState(runtime.client.state));
+          queueMicrotask(() => channel.sendStateNow(runtime.client.state));
         applied.then(
           (value) => {
             // Opening a task the host already follows changes no state, so no snapshot would
