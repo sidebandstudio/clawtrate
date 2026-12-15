@@ -49,12 +49,7 @@ import {
   writeRailUnfolded,
   writeRailWidth,
 } from "./rail-width.ts";
-import {
-  readPreference,
-  writePreference,
-  type BubbleChoice,
-  type ThemeChoice,
-} from "./preferences.ts";
+import { readPreference, writePreference } from "./preferences.ts";
 import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
 import {
@@ -178,10 +173,6 @@ function onSavedMachine({ machine, computer }: ClawtrateState["connection"]): bo
 export function Shell({
   state,
   info,
-  theme,
-  onTheme,
-  bubbles,
-  onBubbles,
   onUnreadCount,
   railTop,
   onOpenSettings,
@@ -194,10 +185,6 @@ export function Shell({
 }: {
   state: ClawtrateState;
   info: HostInfo;
-  theme: ThemeChoice;
-  onTheme: (choice: ThemeChoice) => void;
-  bubbles: BubbleChoice;
-  onBubbles: (choice: BubbleChoice) => void;
   onUnreadCount?: ((count: number) => void) | undefined;
   /** The brand and the update button the one-pane layout shows at the top of the rail. */
   railTop?: ReactNode;
@@ -1832,10 +1819,8 @@ export function Shell({
           onePane={onePane}
           onOpen={openDetail}
           onShowList={showList}
-          theme={theme}
-          onTheme={onTheme}
-          bubbles={bubbles}
-          onBubbles={onBubbles}
+          onFold={() => foldKeys.current.fold()}
+          foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}

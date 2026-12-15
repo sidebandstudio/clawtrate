@@ -150,6 +150,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.
   ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
   ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
+  lookedAt: agent.lookedAt,
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */

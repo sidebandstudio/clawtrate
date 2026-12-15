@@ -165,12 +165,16 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
       return color;
     }),
   );
-  await page
-    .getByRole("button", { name: /Open the gateway menu\.$/ })
-    .last()
-    .click();
-  await expect(page.getByRole("menu", { name: "Gateway" })).toContainText("Your messages");
-  await page.getByRole("menuitemradio", { name: "Neutral" }).click();
+  // The choice is in Settings, Appearance.
+  const choose = async (name: "Accent" | "Neutral") => {
+    await page.keyboard.press("ControlOrMeta+,");
+    await page.getByRole("button", { name: "Appearance", exact: true }).click();
+    await page
+      .getByRole("radiogroup", { name: "Your messages" })
+      .getByRole("radio", { name })
+      .click();
+  };
+  await choose("Neutral");
   // Neutral is the inverse fill: black with white text in the light theme.
   expect(await fill()).toBe("rgb(17, 18, 19)");
   expect(await style(bubble, "color")).toBe("rgb(255, 255, 255)");
@@ -179,11 +183,7 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
   expect(
     await style(page.locator('.msg[data-role="user"] .bubble').last(), "background-color"),
   ).toBe("rgb(17, 18, 19)");
-  await page
-    .getByRole("button", { name: /Open the gateway menu\.$/ })
-    .last()
-    .click();
-  await page.getByRole("menuitemradio", { name: "Accent" }).click();
+  await choose("Accent");
   await expect(page.locator("html")).not.toHaveAttribute("data-bubbles");
 });
 

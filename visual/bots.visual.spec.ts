@@ -39,7 +39,7 @@ const tokenBackground = (page: Page, token: string) =>
 
 /** The bots in the list below the pins, in the order shown. */
 const listOrder = (page: Page) =>
-  page.locator(".bot-list > .bot-group > .bot .bot-name").allTextContents();
+  page.locator(".rail-roster > .bot-group > .bot .bot-name").allTextContents();
 
 async function menuItem(page: Page, name: string, item: string) {
   await bot(page, name).click({ button: "right" });
@@ -156,7 +156,7 @@ test("F-015: the primary bot's avatar carries a small round badge with a star at
  * Every state the row shows is a mark on the picture or the dot, never words.
  */
 async function rowIsPictureAndName(page: Page, picture: number, height: number) {
-  const rows = page.locator(".bot-list > .bot-group > .bot");
+  const rows = page.locator(".rail-roster > .bot-group > .bot");
   const count = await rows.count();
   expect(count).toBeGreaterThan(0);
   for (let i = 0; i < count; i += 1) {
@@ -177,12 +177,12 @@ async function rowIsPictureAndName(page: Page, picture: number, height: number) 
   }
 }
 
-test("F-017: a bot's row is its picture, 48 px, and its name, 64 px tall, with no preview and no time", async ({
+test("F-017: a bot's row is its picture, 36 px, and its name, 46 px tall, with no preview and no time", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
-  await expect(page.locator(".bot-list > .bot-group > .bot")).toHaveCount(5);
-  await rowIsPictureAndName(page, 48, 64);
+  await expect(page.locator(".rail-roster > .bot-group > .bot")).toHaveCount(5);
+  await rowIsPictureAndName(page, 36, 46);
   // A long name gives way with an ellipsis rather than wrapping.
   const long = bot(page, "Quartermaster").locator(".bot-name");
   expect(await style(long, "white-space")).toBe("nowrap");
@@ -195,7 +195,7 @@ test("F-017 F-021 F-022 F-426: with no words on the row, each state is still sho
 }) => {
   await openFixture(page, "scene=task-states&bot=pip", "light");
   await settle(page);
-  await rowIsPictureAndName(page, 48, 64);
+  await rowIsPictureAndName(page, 36, 46);
   const marks: Record<string, [string, string | null]> = {
     // Bot: the picture's state, and the badge on it.
     Juniper: ["waiting", "waiting"],
@@ -244,41 +244,37 @@ test.describe("at phone width", () => {
     ),
   );
 
-  test("F-017: a bot's row is its picture, 52 px, and its name, 68 px tall, with no preview and no time", async ({
+  test("F-017: a bot's row is its picture, 36 px, and its name, 52 px tall, with no preview and no time", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await showList(page);
-    await expect(page.locator(".bot-list > .bot-group > .bot")).toHaveCount(5);
-    await rowIsPictureAndName(page, 52, 68);
+    await expect(page.locator(".rail-roster > .bot-group > .bot")).toHaveCount(5);
+    await rowIsPictureAndName(page, 36, 52);
   });
 });
 
-test("F-019: a bot's label is a small grey pill beside its name", async ({ page }) => {
+test("F-019: a bot's label is quiet grey words at its row's right end", async ({ page }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   const pip = bot(page, "Pip");
   const label = pip.locator(".bot-label");
   await expect(label).toHaveText("planning");
   await expect(pip).toHaveAccessibleName(/, planning$/);
   const name = await rect(page, pip.locator(".bot-name"));
-  const pill = await rect(page, label);
-  expect(pill.x).toBeGreaterThanOrEqual(name.x + name.width);
-  expect(pill.x - (name.x + name.width)).toBeLessThanOrEqual(8);
-  expect(Math.abs(pill.y + pill.height / 2 - (name.y + name.height / 2))).toBeLessThanOrEqual(1);
-  expect(await style(label, "border-radius")).toBe("999px");
-  expect(await style(label, "font-size")).toBe("12px");
-  // Grey: the neutral code fill, with muted text, in both themes.
+  const words = await rect(page, label);
+  const row = await rect(page, pip);
+  expect(words.x).toBeGreaterThanOrEqual(name.x + name.width);
+  // At the right, before the unread dot, inside the row's padding.
+  const end = await rect(page, pip.locator(".bot-line"));
+  expect(end.x + end.width - (words.x + words.width)).toBeLessThanOrEqual(20);
+  expect(row.x + row.width - (end.x + end.width)).toBeLessThanOrEqual(12);
+  expect(Math.abs(words.y + words.height / 2 - (name.y + name.height / 2))).toBeLessThanOrEqual(1);
+  expect(await style(label, "font-size")).toBe("13px");
+  // No fill: faint text, in both themes.
   for (const theme of ["light", "dark"] as const) {
     await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
-    const fill = await style(label, "background-color");
-    expect(fill).toBe(await tokenBackground(page, "--bg-code"));
-    const [r, g, b, a] = fill.match(/[\d.]+/g)!.map(Number);
-    expect(
-      Math.max(r!, g!, b!) - Math.min(r!, g!, b!),
-      `${theme} fill ${fill} is grey`,
-    ).toBeLessThanOrEqual(2);
-    expect(a).toBeGreaterThan(0);
-    expect(await style(label, "color")).toBe(await tokenColor(page, "--text-muted"));
+    expect(await style(label, "background-color")).toBe("rgba(0, 0, 0, 0)");
+    expect(await style(label, "color")).toBe(await tokenColor(page, "--text-faint"));
   }
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
   // A bot without a label has no pill.

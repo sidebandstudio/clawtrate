@@ -2,7 +2,6 @@
 - navigation "Bots":
   - text: Clawtrate
   - button "Search"
-  - button "New"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]

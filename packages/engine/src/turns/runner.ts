@@ -491,6 +491,8 @@ interface Running {
   readonly inputs: Set<string>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
+  /** The model it asked its agent for, once known: a refusal of it names it. */
+  model?: string | undefined;
   /** When it began, by the runner's clock: its time limit counts from then. */
   startedAt?: number;
   /** Its stop at the engine's time limit has been asked for. */
@@ -668,9 +670,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     // A refused model's own words, beside the engine's line, so a wrong reading of them shows.
     const detail = failure?.kind === "model_refused" ? failureText(failure.message) : null;
-    // The model choice an authentication is asked for, one line.
+    // The model choice an authentication is asked for, or the one refused, one line.
     const choice =
-      failure?.kind === "auth_required" ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS) : null;
+      failure?.kind === "auth_required"
+        ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS)
+        : failure?.kind === "model_refused"
+          ? failureText(turn.model, MODEL_TEXT_MAX_CHARS)
+          : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1233,6 +1239,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
     });
     const { choice, fastUnavailable } = choiceFor(task, bot, models);
+    turn.model = choice.model;
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later.
     const begun = mustCommit(turn.taskId, `${turn.id}:${++turn.count}`, "turn.begin", {

@@ -1,5 +1,7 @@
 # A bot's row opens its main conversation
 
+> **Changed since.** The sidebar now lists the bots on top and the open bot's tasks in a block of their own below them; no bot unfolds in place. A bot's row opens the bot where it was left (the task it had open, else its main conversation), and its main conversation is listed among its tasks as Main.
+
 Clicking a bot in the sidebar opens its main conversation at once. "Main" stops being a row in the bot's list; the bot's other tasks stay listed under it. The main conversation is where a person asks the bot to start, check and manage its tasks (issue #791). This is a design for sign-off: it builds nothing. Its prototype is [`prototype/bot-main.html`](prototype/bot-main.html); section 12 lists its states and `tools/checks/bot-main.mjs` checks them.
 
 **Established** marks what the repository or OpenClaw's own source and documentation show today. **Proposed** marks this design's choice. **Not established** marks what could not be shown here (section 14). OpenClaw facts are from the published packages `openclaw@2026.10.6` and `openclaw@2026.11.10`; `<1006>/…` and `<1110>/…` are paths inside each package.

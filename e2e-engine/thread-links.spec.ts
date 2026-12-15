@@ -90,7 +90,7 @@ test("a sent message's chips say what became of their threads once its task open
   await seedArchive(URL, archived);
   await seedDelete(URL, deleted);
   // Away and back: the messages as the engine serves them now.
-  await openBot(page, "Thyme");
+  await tasksOf(page, "Thyme").getByTestId("main-task").click();
   await tasksOf(page, "Thyme").getByTestId("task").filter({ hasText: "Plan" }).click();
   const pond = sentChips(page).filter({ hasText: "Pond notes" });
   await expect(pond).toHaveAttribute("data-state", "archived");
