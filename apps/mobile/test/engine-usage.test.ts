@@ -41,7 +41,12 @@ describe("F-235 on the engine: the Usage screen's read", () => {
         status: "ready",
         value: {
           status: "ok",
-          providers: [{ provider: "codex" }, { provider: "claude" }, { provider: "opencode" }],
+          providers: [
+            { provider: "codex" },
+            { provider: "claude" },
+            { provider: "opencode" },
+            { provider: "kiro" },
+          ],
         },
       },
       report: { status: "unavailable" },

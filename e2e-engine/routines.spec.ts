@@ -67,6 +67,10 @@ async function openRoutines(page: Page): Promise<void> {
 
 async function openPage(page: Page, name: string): Promise<void> {
   await row(page, name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
 }
 

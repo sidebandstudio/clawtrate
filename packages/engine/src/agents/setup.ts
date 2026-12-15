@@ -609,6 +609,12 @@ const AWAY_ELSEWHERE = { refused: "A sign-in from another computer is agent.sign
 /** Who started a call: a device session, or null for the owner. */
 const starterOf = (caller: Caller | undefined): string | null => caller?.deviceId ?? null;
 
+/**
+ * The kinds whose adapter can hold a bot to ask first, but whose asking hasn't been checked on the
+ * real program yet: a bot on one is offered no asks-first setting until it is.
+ */
+const ASK_FIRST_UNCHECKED: readonly string[] = ["copilot"];
+
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
   const platform = setUp?.platform ?? process.platform;
@@ -776,6 +782,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
+        // A stand-in with no capabilities says nothing of its own asks.
+        canAskFirst:
+          agents.get(agent)?.capabilities?.().ownPermissions !== true &&
+          !ASK_FIRST_UNCHECKED.includes(agent),
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
         canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn: canSignInHere && canSignIn && known,

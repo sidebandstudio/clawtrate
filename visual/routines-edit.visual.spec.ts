@@ -42,6 +42,10 @@ async function fill(page: Page) {
 async function routinePage(page: Page, phone: boolean, name = "Morning digest") {
   await routines(page, phone);
   await row(page, name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
   await expect(view(page).getByTestId("run-row").first()).toBeVisible();
 }
@@ -86,6 +90,10 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await routines(page, phone);
       await row(page, "Send the draft to Sam").locator(".r-row-main").click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
       await expect(view(page).getByTestId("no-runs")).toBeVisible();
     },
   },

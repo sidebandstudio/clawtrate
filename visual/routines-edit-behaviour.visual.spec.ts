@@ -28,6 +28,10 @@ async function open(page: Page, query = ADMIN) {
 async function openPage(page: Page, name: string, query = ADMIN) {
   await open(page, query);
   await row(page, name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
 }
 
@@ -183,6 +187,10 @@ test.describe("1440", () => {
     await expect(row(page, "Morning digest").locator(".glyph")).toHaveCount(0);
     await expect(row(page, "Nightly backup check").locator(".glyph")).toBeVisible();
     await row(page, "Morning digest").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     const runs = view(page).getByTestId("run-row");
     await expect(runs.first()).toBeVisible();
     await expect(runs.first().locator(".r-row-mark")).toHaveCSS("display", "none");
@@ -239,6 +247,10 @@ test.describe("1440", () => {
     await expect(once).toContainText("9:00 AM");
     await expect(once).toContainText("Marlow · Once, Nov 18, 2026");
     await once.locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(view(page).getByTestId("routine-next")).toHaveText("Wed Nov 18, 9:00 AM");
     await expect(view(page).getByTestId("no-runs")).toContainText("The first is due Wed 9:00 AM.");
     await expect(view(page)).not.toContainText("UTC");
@@ -393,6 +405,10 @@ test.describe("1440", () => {
       const gatewayId = await connectionValue(page, "gatewayId");
       if (edit) {
         await row(page, "Morning digest").locator(".r-row-main").click();
+        await page
+          .getByTestId("routine-editor")
+          .getByRole("button", { name: "Runs and details" })
+          .click();
         await view(page).getByRole("button", { name: "Edit", exact: true }).click();
         await editor(page).getByLabel("Name").fill("Morning digest, short");
       } else await fillNew(page, "In doubt");
@@ -795,6 +811,10 @@ test.describe("1440", () => {
     );
     await expect(page.getByTestId("b-announcer")).toHaveText("Paused Morning digest");
     await row(page, "Morning digest").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(view(page).getByTestId("routine-state")).toHaveText(
       "Paused. It won't run until resumed.",
     );
@@ -898,6 +918,10 @@ test.describe("1440", () => {
     await setConnection(page, { gatewayId: "another-gateway" });
     await expect(view(page).getByTestId("new-routine")).toBeVisible();
     await row(page, "Morning digest").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
     // The first engine's reply comes back now.
     await page.evaluate(() => (window as unknown as { releaseDelete(): void }).releaseDelete());
@@ -1024,6 +1048,45 @@ test.describe("1440", () => {
     expect(await sentTypes(page, ROUTINE_WRITES)).toEqual([]);
   });
 
+  test("F-761: a routine's row opens its editor by press, Enter or Space; focus comes back to the row; Runs and details opens its page", async ({
+    page,
+  }) => {
+    await open(page);
+    const main = row(page, "Morning digest").locator(".r-row-main");
+    await main.click();
+    await expect(editor(page).getByRole("heading", { name: "Edit routine" })).toBeVisible();
+    await expect(editor(page).getByLabel("Name")).toHaveValue("Morning digest");
+    await page.keyboard.press("Escape");
+    await expect(editor(page)).toHaveCount(0);
+    await expect(main).toBeFocused();
+    for (const key of ["Enter", " "]) {
+      await main.focus();
+      await page.keyboard.press(key);
+      await expect(editor(page).getByRole("heading", { name: "Edit routine" })).toBeVisible();
+      await editor(page).getByRole("button", { name: "Cancel" }).click();
+      await expect(main).toBeFocused();
+    }
+    // The menu is still there from the row.
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveCount(4);
+    await page.keyboard.press("Escape");
+    // With a change, Runs and details asks first; Discard goes on to the routine's page.
+    await main.click();
+    await editor(page).getByLabel("Name").fill("Morning digest, short");
+    await editor(page).getByRole("button", { name: "Runs and details" }).click();
+    await expect(editor(page).getByRole("heading", { name: "Discard changes?" })).toBeVisible();
+    await editor(page).getByRole("button", { name: "Discard" }).click();
+    await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
+    await expect(view(page).getByTestId("run-row").first()).toBeVisible();
+    await expect(view(page).getByTestId("routine-actions")).toBeVisible();
+    expect(await sentTypes(page, ROUTINE_WRITES)).toEqual([]);
+    // A day's entry in Calendar opens the editor too.
+    await view(page).getByRole("button", { name: "Back to routines" }).click();
+    await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+    await page.getByRole("button", { name: /^Morning digest, Marlow, Tue Nov 17 8:00 AM/ }).click();
+    await expect(editor(page).getByLabel("Name")).toHaveValue("Morning digest");
+  });
+
   test("F-196: the zone change waits for the gateway to confirm who it is before it can save", async ({
     page,
   }) => {
@@ -1057,6 +1120,10 @@ test.describe("1440", () => {
     // Certificate renewal keeps its own zone: its schedule is one the form doesn't write.
     await expect(line).toContainText("Routines' time zone: Mixed: Berlin, New York");
     await row(page, "Nightly backup check").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(view(page).getByTestId("routine-facts")).toContainText("Berlin");
   });
 
@@ -1090,6 +1157,10 @@ test.describe("1440", () => {
     // the delete case above proves.
     await setConnection(page, { gatewayId });
     await row(page, "Morning digest").locator(".r-row-main").click();
+    await page
+      .getByTestId("routine-editor")
+      .getByRole("button", { name: "Runs and details" })
+      .click();
     await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
     await page.evaluate(() => (window as unknown as { releaseCreate(): void }).releaseCreate());
     await page.waitForTimeout(300);

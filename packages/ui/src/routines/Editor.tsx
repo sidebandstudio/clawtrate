@@ -121,12 +121,18 @@ export function Editor({
   target,
   onClose,
   onSaved,
+  onDetails,
 }: {
   state: ClawtrateState;
   info: HostInfo;
   target: EditorTarget;
   onClose: () => void;
   onSaved: (routine: Routine, created: boolean) => void;
+  /**
+   * For a routine that is already made: leave for its page, where its runs, anything waiting for
+   * the person, the task it runs in, and Pause, Run now and Delete are.
+   */
+  onDetails?: () => void;
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
@@ -830,15 +836,17 @@ export function Editor({
 
   // What was typed is never dropped by a stray Escape or click outside: a changed draft asks first.
   const [opening] = useState(draft);
-  const [asking, setAsking] = useState(false);
+  // Where the editor goes once the person discards: closed, or the routine's page.
+  const [asking, setAsking] = useState<(() => void) | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(opening);
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
-  const close = () => {
+  const leave = (then: () => void) => {
     if (saving) return;
-    if (asking) setAsking(false);
-    else if (dirty && admin && !deleted) setAsking(true);
-    else onClose();
+    if (asking) setAsking(null);
+    else if (dirty && admin && !deleted) setAsking(() => then);
+    else then();
   };
+  const close = () => leave(onClose);
   const title = mode.mode === "new" ? "New routine" : "Edit routine";
   if (asking)
     return (
@@ -858,11 +866,11 @@ export function Editor({
                 type="button"
                 className="button"
                 data-b-focus=""
-                onClick={() => setAsking(false)}
+                onClick={() => setAsking(null)}
               >
                 Keep editing
               </button>
-              <button type="button" className="button" data-variant="danger" onClick={onClose}>
+              <button type="button" className="button" data-variant="danger" onClick={asking}>
                 Discard
               </button>
             </div>
@@ -973,8 +981,22 @@ export function Editor({
           )}
         </div>
         <footer className="b-foot r-editor-foot">
-          {mode.mode === "new" && (
+          {mode.mode === "new" ? (
             <span className="r-foot-hint">Creating it doesn&apos;t run it.</span>
+          ) : (
+            onDetails &&
+            !deleted && (
+              <button
+                type="button"
+                className="button r-details"
+                data-size="sm"
+                data-variant="quiet"
+                onClick={() => leave(onDetails)}
+              >
+                Runs and details
+                <ChevronIcon />
+              </button>
+            )
           )}
           {admin && (
             <div className="b-actions">

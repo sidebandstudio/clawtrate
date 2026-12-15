@@ -1,7 +1,10 @@
-// An engine of its own for OpenCode's checks, started in this process with the agents a released
-// build offers. Its three agents are scripted:
-// Claude Code and Codex are installed and signed in; OpenCode is as the check sets it (not on the
-// computer, there and signed out, or there and signed in), with two models, one its own default.
+// An engine of its own for the checks of an agent that runs through ACP (OpenCode, Kiro or GitHub
+// Copilot), started in this process with the agents a released build offers; for GitHub Copilot,
+// which no released build offers yet, with every known agent, through the development switch,
+// turned off again when it closes. Its agents are scripted: Claude Code and Codex are installed and
+// signed in; the agent under check is as the check sets it (not on the computer, there and signed
+// out, or there and signed in), with two models, one its own default; the other ACP agents are not
+// on the computer.
 // Its programs are files on the engine's PATH that nothing runs, and nothing is installed or
 // signed in here. The app's host serves the built renderer on it, as the desktop app on this
 // computer.
@@ -20,10 +23,17 @@ import {
   type AgentModel,
 } from "../packages/agents/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
-import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { AGENTS, offerUnreleased } from "../packages/engine/src/wire/frames.ts";
 
-/** What every scripted turn says. */
-export const REPLY = "Hello from OpenCode.";
+const NAMES: Record<AcpKind, string> = {
+  opencode: "OpenCode",
+  kiro: "Kiro",
+  copilot: "GitHub Copilot",
+};
+/** What every scripted turn of the agent under check says. */
+export const replyOf = (agent: AcpKind) => `Hello from ${NAMES[agent]}.`;
+/** OpenCode's. */
+export const REPLY = replyOf("opencode");
 /** The computer the engine says it runs on. */
 export const COMPUTER = "studio";
 const SECRET = "owner-secret-e2e-opencode-made-up-3c9e";
@@ -37,12 +47,32 @@ const model = (id: string, isDefault = false): AgentModel => ({
 });
 /** OpenCode's models, its own default second. */
 export const MODELS = [model("bravo/small"), model("bravo/large", true)];
+/** Kiro's, its own current one second. */
+export const KIRO_MODELS = [model("claude-sonnet"), model("auto", true)];
+/** GitHub Copilot's, its own current one second. */
+export const COPILOT_MODELS = [model("gpt-5-mini"), model("auto", true)];
 
-/** How OpenCode is on the engine's computer. */
+/** The agents through ACP this engine can check. */
+export type AcpKind = "opencode" | "kiro" | "copilot";
+/** Each one's program on the engine's PATH. */
+const PROGRAMS: Record<AcpKind, string> = {
+  opencode: "opencode",
+  kiro: "kiro-cli",
+  copilot: "copilot",
+};
+/** Each one's models. */
+const MODELS_OF: Record<AcpKind, AgentModel[]> = {
+  opencode: MODELS,
+  kiro: KIRO_MODELS,
+  copilot: COPILOT_MODELS,
+};
+/** How the agent under check is on the engine's computer. */
 export type OpenCodeState = "not-found" | "signed-out" | "ready";
 
-export async function startOpenCodeEngine(state: OpenCodeState) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "opencode-engine-")));
+export const startOpenCodeEngine = (state: OpenCodeState) => startAcpEngine("opencode", state);
+
+export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `${agent}-engine-`)));
   const path = join(dir, "path");
   mkdirSync(path);
   const opencode = { state };
@@ -50,11 +80,12 @@ export async function startOpenCodeEngine(state: OpenCodeState) {
     writeFileSync(join(path, program), "#!/bin/sh\nexit 3\n");
     chmodSync(join(path, program), 0o755);
   };
-  for (const program of ["claude", "codex", "opencode"]) place(program);
+  const program = PROGRAMS[agent];
+  for (const each of ["claude", "codex", program]) place(each);
   const looks = (kind: string): AgentLook => {
-    if (kind !== "opencode") return { found: true, signedIn: true };
-    if (opencode.state === "not-found") return { found: false };
-    return { found: true, signedIn: opencode.state === "ready", models: MODELS };
+    if (kind === "claude" || kind === "codex") return { found: true, signedIn: true };
+    if (kind !== agent || opencode.state === "not-found") return { found: false };
+    return { found: true, signedIn: opencode.state === "ready", models: MODELS_OF[agent] };
   };
   /** Each session opened: its agent, model and mode. */
   const opened: { agent: string; model?: string; permissionMode?: string }[] = [];
@@ -70,7 +101,11 @@ export async function startOpenCodeEngine(state: OpenCodeState) {
                 permissionModes: ["ask", "full-access"],
                 modelPerSession: true,
               }
-            : {},
+            : kind === "kiro"
+              ? { canResumeAfterRestart: true, permissionModes: [], ownPermissions: true }
+              : kind === "copilot"
+                ? { canResumeAfterRestart: true, permissionModes: ["ask", "full-access"] }
+                : {},
       }).capabilities(),
     look: async () => looks(kind),
     async openSession(input) {
@@ -80,7 +115,7 @@ export async function startOpenCodeEngine(state: OpenCodeState) {
         ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
       });
       const turns = Array.from({ length: 10 }, () => [
-        { type: "say" as const, pieces: ["Hello ", "from ", "OpenCode."] },
+        { type: "say" as const, pieces: ["Hello ", "from ", `${NAMES[agent]}.`] },
       ]);
       return new ScriptedAgent({ turns }).openSession(input);
     },
@@ -91,6 +126,11 @@ export async function startOpenCodeEngine(state: OpenCodeState) {
     for (const each of stops) await each().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   };
+  // Not released yet: offered in this process only while its engine runs.
+  if (agent === "copilot") {
+    offerUnreleased(true);
+    stops.push(async () => offerUnreleased(false));
+  }
   try {
     const engine = await startEngine({
       home: join(dir, "engine"),
@@ -111,10 +151,10 @@ export async function startOpenCodeEngine(state: OpenCodeState) {
     return {
       opencode,
       opened,
-      /** OpenCode installed or signed in since: the next look finds it so. */
+      /** The agent installed or signed in since: the next look finds it so. */
       set(next: OpenCodeState) {
         opencode.state = next;
-        if (next !== "not-found") place("opencode");
+        if (next !== "not-found") place(program);
       },
       /** The desktop app on this engine, as its owner. */
       async open(page: Page) {

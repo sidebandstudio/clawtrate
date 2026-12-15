@@ -174,6 +174,38 @@ describe("bringing bots over through the client", () => {
     expect(found.hits).toEqual([]);
   });
 
+  it("F-751: one Undo removes both bots of a run across two agents", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [found] = await me.apply({ type: "importHomes" });
+    const home = found!.id;
+    const preview = await me.apply({ type: "importPreview", home });
+    const bots = preview.bots.map((bot) => bot.source);
+    const { importId } = await me.apply({
+      type: "importStart",
+      home,
+      bots,
+      agent: { [bots[0]!]: "codex", [bots[1]!]: "claude" },
+    });
+    if (importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    const result = await me.apply({ type: "importResult", importId });
+    expect(result.bots.map((bot) => bot.source)).toEqual(bots);
+    expect(me.client.state.accounts.bindings.map((binding) => binding.provider)).toEqual([
+      "codex",
+      "claude",
+    ]);
+    expect(await me.apply({ type: "importUndo", importId, sources: bots })).toEqual({
+      removed: 2,
+      notRemoved: 0,
+      unsure: 0,
+    });
+    await until(me.client, (state) => state.bots.length === 0);
+  });
+
   it("undoes only the bots that run made", async () => {
     const { me, importId, result } = await broughtOver();
     const [pebble, scout] = result.bots.map((bot) => bot.botId!);

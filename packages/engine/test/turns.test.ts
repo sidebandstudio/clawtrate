@@ -6,7 +6,6 @@ import {
   createTurnRunner,
   Live,
   MAX_LANES,
-  RESTARTED_LINE,
   STREAM_WRITE_MS,
   type BotSetup,
   type EngineRecord,
@@ -458,7 +457,7 @@ describe("turns", () => {
     ]);
   });
 
-  it("after a restart, stops the turn with a line, keeps its question open and resumes the conversation", async () => {
+  it("after a restart, stops the turn with no line of its own, keeps its question open and resumes the conversation", async () => {
     const path = recordPath();
     const capabilities = { canResumeAfterRestart: true };
     const before = engine(
@@ -489,7 +488,7 @@ describe("turns", () => {
     expect(shown.turns).toMatchObject([
       { id: turnId, status: "stopped", failureKind: "engine-restarted" },
     ]);
-    expect(shown.messages.at(-1)).toMatchObject({ role: "system", text: RESTARTED_LINE });
+    expect(shown.messages.every((message) => message.role !== "system")).toBe(true);
     expect(shown.items).toMatchObject([{ status: "interrupted" }]);
     expect(shown.requests).toMatchObject([{ id: "q1", status: "open" }]);
     expect(shown.task).toMatchObject({ status: "waiting", agentSessionId: "conversation-1" });
@@ -722,7 +721,7 @@ describe("turns", () => {
     let shown = await answerThenRestart("approval");
     expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped"]);
     expect(shown.requests).toMatchObject([{ status: "closed", answer: { optionId: "yes" } }]);
-    expect(shown.messages.map((message) => message.role)).toEqual(["person", "system"]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person"]);
 
     // The person answered the question, so their answer is sent, though the turn is gone.
     shown = await answerThenRestart("question");

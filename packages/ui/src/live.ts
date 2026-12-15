@@ -45,6 +45,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import type { HandoffStop } from "@clawtrate/core";
+import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { machineName } from "./format.ts";
 
 /** The state avatar's states (section 4). */
@@ -1019,8 +1020,24 @@ export type TurnErrorEnding = Exclude<
   { kind: "stopped" | "stop-unknown" | "finished-before-stop" }
 >;
 
-/** The summary a failed turn shows on both clients. The gateway's words are in Details. */
-function failedTurnReason(run: Run, reason: string): string {
+/** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
+function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
+  const engine = connection?.engine === true;
+  // On the engine its record's kind says first; the program's words only where it says no more.
+  if (engine) {
+    switch (run.error?.kind) {
+      case "process-ended":
+        return "The agent program stopped before the turn finished.";
+      case "usage-limit":
+        return RUNS_ON_WORDS.turnUsageLimit;
+      case "not-found":
+        return `The agent program isn't on ${machineName(connection)}.`;
+      case "not-signed-in":
+        return `The agent program isn't signed in on ${machineName(connection)}.`;
+      case "auth-required":
+        return "This model needs a sign-in with its provider.";
+    }
+  }
   const known = run.error?.reason ?? reasonFromWords(reason);
   if (known) return ATTEMPT_FAILURE_WORDS[known];
   if (reason.startsWith("No answer was returned.")) return "No answer was returned.";
@@ -1028,6 +1045,8 @@ function failedTurnReason(run: Run, reason: string): string {
     return "The model provider is overloaded.";
   if (/^(?:The connection dropped\b|Connection error\b)/i.test(reason))
     return "The connection to the model's provider dropped.";
+  // A refusal is the gateway's own classification: the engine records none.
+  if (engine) return run.error?.message ? "The reason is under Details." : "No reason was given.";
   return "The model's provider refused the request.";
 }
 
@@ -1096,7 +1115,7 @@ export function turnErrorOf(
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"
-          ? failedTurnReason(run, ending.reason)
+          ? failedTurnReason(run, ending.reason, connection)
           : null;
   const details =
     cause?.words ?? (ending.kind === "failed" && run.error?.message ? run.error.message : null);

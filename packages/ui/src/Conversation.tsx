@@ -1588,7 +1588,13 @@ export function buildLive(
     status = statusLineFor(active, transcript, options);
     const running = status.callId;
     // The gateway reports a wait this tier is not sent: say so, and how to see it.
-    if (active.state === "waiting" && !options.interactive) {
+    if (
+      active.state === "waiting" &&
+      options.connected &&
+      !options.interactive &&
+      !options.may.canApprove &&
+      !options.may.canAnswer
+    ) {
       statusRows.push(
         <div className="turn-note" data-testid="read-only-wait" key={`wait-${active.id}`}>
           <span className="glyph" data-state="blocked" aria-hidden="true" />
@@ -2388,6 +2394,13 @@ export function Conversation({
       )}
       {task.isMain === true && <NewBotLines bot={bot} />}
       {saved && <SavedWait connection={connection} />}
+      {!online &&
+        connection.engine &&
+        (reconnecting !== null || needs?.line?.kind === "approval") && (
+          <div className="saved-wait" role="status">
+            <span className="other-wrap">{OTHER_WORDS.away}</span>
+          </div>
+        )}
       {hasComposer &&
         connection.engine === true &&
         draftScope !== null &&

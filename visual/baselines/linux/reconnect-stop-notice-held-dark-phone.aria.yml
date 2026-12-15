@@ -79,6 +79,7 @@
       - paragraph: Can you check the backup log from last night too?
     - 'group "Otto, blocked: Reconnecting. Last seen reading files."': Reconnecting. Last seen reading files · 1 action
     - status
+  - status: Can't reach this bot's machine right now.
   - group "Notifications":
     - alert:
       - text: Couldn't stop Otto. That turn does not exist.

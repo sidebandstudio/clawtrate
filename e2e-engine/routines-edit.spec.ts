@@ -39,6 +39,10 @@ async function openRoutines(page: Page): Promise<void> {
 async function openPage(page: Page, name: string): Promise<void> {
   await openRoutines(page);
   await row(page, name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
 }
 
@@ -554,6 +558,10 @@ test("F-189: an editor opened from one bot's read checks a routine the whole lis
   await expect(row(page, name)).toHaveCount(0);
   await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Ninebark" });
   await row(page, name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   const held = bridge.holdCommand("readRoutine", true);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await expect(editor(page).getByLabel("Name")).toHaveValue(name);
@@ -632,6 +640,10 @@ test("F-350: the switch pauses and resumes it on the engine, and the list says P
   await expect(row(page, made.name)).toContainText("Larkspur · Every hour");
   expect(await readBack(made.id)).toMatchObject({ enabled: false, nextRunAt: null });
   await row(page, made.name).locator(".r-row-main").click();
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await expect(view(page).getByTestId("routine-state")).toHaveText(
     "Paused. It won't run until resumed.",
   );
@@ -703,7 +715,13 @@ for (const skip of [true, false]) {
     const other = await context.newPage();
     await openRoutines(other);
     await expect(row(other, made.name)).toContainText("Waiting for you");
-    if (!skip) await row(other, made.name).locator(".r-row-main").click();
+    if (!skip) {
+      await row(other, made.name).locator(".r-row-main").click();
+      await other
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
+    }
     const source = skip ? row(other, made.name) : view(other).getByTestId("run-list");
     await source.getByRole("button", { name: "Open chat" }).click();
     await other.getByTestId("question-card").getByRole("radio", { name: "North bed" }).click();
@@ -714,7 +732,7 @@ for (const skip of [true, false]) {
   });
 }
 
-test("a routine made from a template, its schedule changed, run now and found in History", async ({
+test("F-759 F-760: a routine made from a template, its schedule changed, run now and found in History", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Lupin");

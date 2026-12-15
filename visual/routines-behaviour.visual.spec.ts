@@ -95,7 +95,7 @@ const dayHeads = (page: Page) =>
 test.describe("1440", () => {
   test.use(contextFor(size("1440"), "light"));
 
-  test("F-191: lists every bot's routines with schedule, zone, next and last run, and Paused", async ({
+  test("F-191 F-758: lists every bot's routines with schedule, zone, next and last run, and Paused", async ({
     page,
   }) => {
     await open(page);
