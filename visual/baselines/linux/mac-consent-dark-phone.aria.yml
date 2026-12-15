@@ -10,9 +10,9 @@
     - group "You":
       - paragraph: Write a note in TextEdit.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - region "Otto wants to use this Mac":
       - heading "Otto wants to use this Mac" [level=2]
       - button "Allow for this task"

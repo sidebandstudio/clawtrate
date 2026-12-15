@@ -50,21 +50,21 @@
     - group "Otto":
       - paragraph: The build server's data disk has 18 GB left of 300 GB. The backup needs about 25 GB, so it stops partway.
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group "You":
       - paragraph: Clear the old build caches first, then run the backup again.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Cleared 41 GB of old build caches. The backup ran again and finished.
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - status
   - button "Attach files"
   - textbox "Message Otto"

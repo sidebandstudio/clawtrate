@@ -1060,6 +1060,7 @@ const connection = object<ConnectionState>()({
   target: NUMBER,
   paired: FLAG,
   engine: FLAG,
+  bundledEngine: FLAG,
   computer: NAME,
   otherComputer: object<OtherComputer>()({
     name: NAME,

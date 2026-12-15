@@ -11,11 +11,11 @@
     - group "You":
       - paragraph: Anything closed?
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Nothing is closed. Every trail I read is open.
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.

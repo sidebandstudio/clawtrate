@@ -10,16 +10,16 @@
     - group "You":
       - paragraph: Pull four frames from the clip and tell me where the cut is.
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: The cut is between the second and third frame.
     - group: Looked at 4 pictures
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - group "You":
       - paragraph: Make a title card for it.
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Here is the title card, in the clip's colours.
     - figure:
@@ -29,7 +29,7 @@
       - status
     - group: Looked at 1 picture
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.

@@ -560,3 +560,50 @@ for (const [zoom, points] of [
       await expect(page).toHaveScreenshot(`titlebar/mac-one-pane-${zoom * 100}-list-dark.png`);
     });
   });
+
+for (const size of [DESKTOP, PHONE])
+  test.describe(`${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+
+    for (const updates of ["offered", "nothing-newer", "failcheck"])
+      test(`F-748: the engine is behind when the app reports ${updates}`, async ({ page }) => {
+        await openFixture(
+          page,
+          `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=${updates}`,
+          "dark",
+        );
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              engine: true,
+              computer: "Devbox",
+              scopes: ["read", "operate", "manage"],
+              serverVersion: "0.0.9",
+            },
+          }));
+        });
+        await showList(page);
+        const button = updateButton(page);
+        await button.click();
+        const surface = updates === "failcheck" ? page.locator(".updates-section") : panel(page);
+        await expect(surface).toBeVisible();
+        await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
+        await expect(surface).toContainText("Run clawtrate-engine update on Devbox.");
+        if (updates === "nothing-newer") {
+          await expect(button).toHaveAccessibleName("Engine update");
+          await expect(surface.getByRole("button")).toHaveCount(0);
+        }
+        if (updates === "offered")
+          await expect(surface.getByRole("button")).toHaveText(["Download"]);
+        await settle(page);
+        await expect(surface).toHaveScreenshot(`titlebar/engine-${updates}-${size.name}-dark.png`);
+        if (updates === "failcheck") await escapeSettings(page);
+        else await page.keyboard.press("Escape");
+        await expect(button).toBeFocused();
+      });
+  });
