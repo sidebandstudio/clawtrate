@@ -869,6 +869,66 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it(
+    'on the engine: F-732: on iPhone, a message found in a task with a long title keeps "You to" its bot and the time whole',
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Hyssop"]));
+      const [hyssop] = await engineBots(url, credential, ["Hyssop"]);
+      await engineTask(
+        url,
+        credential,
+        hyssop!,
+        "Yes, clear the transcode cache.",
+        "Disk almost full in the potting shed",
+      );
+      if (await shoot()) {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        onTestFinished(() => {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        });
+      }
+      launch({ fresh: true, engine: true });
+      const row = {
+        id: "search-option-message:.*",
+        text: "Message in Disk almost full in the potting shed, from you to Hyssop, .*",
+      };
+      await steps("search-long-title-sender", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${hyssop}` }, 60_000),
+        tap({ id: "search-button", text: "Search" }),
+        waitFor({ id: "search-field" }, 20_000),
+        still,
+        {
+          runFlow: {
+            when: { visible: { text: "Continue" } },
+            commands: [tap({ text: "Continue" })],
+          },
+        },
+        { inputText: "transcode" },
+        waitFor(row, 30_000),
+        still,
+      ]);
+      const boxes = await layout();
+      const found = [...boxes].filter(
+        ([id, [box]]) =>
+          id.startsWith("search-option-message:") && box!.text.includes("from you to Hyssop"),
+      );
+      expect(found).toHaveLength(1);
+      const [rowId, [rowBox]] = found[0]!;
+      const sender = boxes.get(rowId.replace("search-option-", "search-sender-"))?.[0];
+      // The title gives way: the sender and the time are drawn whole, inside the row.
+      expect(sender?.text).toMatch(/· You to Hyssop · \S/);
+      expect(sender!.x1).toBeGreaterThan(rowBox!.x1);
+      expect(sender!.x2).toBeLessThanOrEqual(rowBox!.x2);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      await shoot(`search-long-title-sender-${form}`, "dark");
+    },
+  );
+
   /**
    * A proxy to the check's engine, which the check cuts and restores, and the app launched on the
    * engine through it: `launch` reads the engine's address from the check's environment.
