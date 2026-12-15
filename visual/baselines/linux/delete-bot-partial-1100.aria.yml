@@ -48,9 +48,9 @@
     - button "Juniper. Rename": Juniper
   - button "Change Juniper's label, research": research
   - tablist "Work":
-    - tab "Details"
     - tab "Library"
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer"
   - region "Bot settings":
     - heading "About" [level=3]
