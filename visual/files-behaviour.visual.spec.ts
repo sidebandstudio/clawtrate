@@ -408,7 +408,7 @@ test.describe("the Files tab", () => {
     await expect(page.getByRole("button", { name: /^Save/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Back to this task's files" }).click();
     await openRow(page, "receipts.pdf");
-    await expect(page.getByTestId("reader-cannot")).toContainText("application/pdf");
+    await expect(page.getByTestId("reader-cannot")).toContainText("TypePDF");
     await expect(page.getByTestId("reader-cannot")).toContainText(
       "receipts.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or saved here.",
     );

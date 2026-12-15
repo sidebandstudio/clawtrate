@@ -136,6 +136,8 @@ for (const size of [WIDE, PHONE])
         const composer = (await page.locator(".reading-composer").boundingBox())!;
         expect(body.x).toBe(composer.x);
         expect(body.width).toBe(composer.width);
+        // Its views start the column with it.
+        expect((await reader.locator(".reader-views").boundingBox())!.x).toBe(body.x);
       }
       await rest(page);
       await expect(page).toHaveScreenshot(`work-pane-whole-markdown-dark-${size.name}.png`);

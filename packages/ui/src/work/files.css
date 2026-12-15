@@ -1691,8 +1691,7 @@
     :not([data-body])
   )
   > :not(.reading-bar) {
-  max-width: 720px;
-  margin-inline: auto;
+  margin-inline: max(0px, (100% - 720px) / 2);
 }
 
 /* One bar, the chat's 56 px band: the title pill in the middle of the display, the tools right. */

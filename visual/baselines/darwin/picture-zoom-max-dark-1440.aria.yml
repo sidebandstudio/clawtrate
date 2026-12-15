@@ -96,7 +96,7 @@
     - button "Back to this task's files"
     - heading "cache-report.png" [level=3]
     - button "About cache-report.png"
-    - button "Download cache-report.png"
+    - button "Save cache-report.png"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
