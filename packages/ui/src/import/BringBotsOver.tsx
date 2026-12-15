@@ -410,40 +410,44 @@ function Choose({
           return (
             <li
               key={bot.source}
-              className="fr-row bring-row"
+              className="bring-row"
               data-off={on ? undefined : ""}
               data-testid="bring-bot"
             >
-              <input
-                type="checkbox"
-                className="bring-tick"
-                checked={on}
-                aria-label={bot.name}
-                onChange={() => toggle(bot.source)}
-              />
-              <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
-              <div className="fr-grow">
-                <p className="fr-name">{bot.name}</p>
-                <p className="fr-line">{chooseLine(bot, anyBefore)}</p>
-              </div>
-              {on && agent !== null && ready.length > 1 ? (
-                <select
-                  className="bring-pick"
-                  aria-label={`${W.runsOn}, ${bot.name}`}
-                  value={agent}
-                  onChange={(event) =>
-                    setAgents({ ...agents, [bot.source]: event.target.value as EngineAgentKind })
-                  }
-                >
-                  {ready.map((each) => (
-                    <option key={each} value={each}>
-                      {AGENT_FACTS[each].name}
-                    </option>
-                  ))}
-                </select>
-              ) : on && agent !== null ? (
-                <span className="bring-word">{AGENT_FACTS[agent].name}</span>
-              ) : null}
+              {/* The row is the checkbox's label, so a press anywhere on it toggles; the checkbox
+                  keeps its own name, and a press on the select inside it only opens the select. */}
+              <label className="fr-row bring-toggle">
+                <input
+                  type="checkbox"
+                  className="bring-tick"
+                  checked={on}
+                  aria-label={bot.name}
+                  onChange={() => toggle(bot.source)}
+                />
+                <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
+                <span className="fr-grow">
+                  <span className="fr-name">{bot.name}</span>
+                  <span className="fr-line">{chooseLine(bot, anyBefore)}</span>
+                </span>
+                {on && agent !== null && ready.length > 1 ? (
+                  <select
+                    className="bring-pick"
+                    aria-label={`${W.runsOn}, ${bot.name}`}
+                    value={agent}
+                    onChange={(event) =>
+                      setAgents({ ...agents, [bot.source]: event.target.value as EngineAgentKind })
+                    }
+                  >
+                    {ready.map((each) => (
+                      <option key={each} value={each}>
+                        {AGENT_FACTS[each].name}
+                      </option>
+                    ))}
+                  </select>
+                ) : on && agent !== null ? (
+                  <span className="bring-word">{AGENT_FACTS[agent].name}</span>
+                ) : null}
+              </label>
             </li>
           );
         })}
@@ -623,7 +627,9 @@ function shown(run: BringRun, bots: readonly Bot[]) {
   const left: Record<string, number> = {};
   for (const bot of counted)
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
-  const items = counted.flatMap((bot) => bot.items ?? []);
+  const items = counted.flatMap((bot) =>
+    (bot.items ?? []).map((item) => ({ ...item, source: bot.source })),
+  );
   return { ids, unsure, rows, counted, left, items };
 }
 
@@ -660,6 +666,20 @@ function StartUnsure({ run, bots, where }: { run: BringRun; bots: readonly Bot[]
   );
 }
 
+/** A row at a card's foot that opens a page: the whole row is its button, ending in a chevron. */
+function OpenRow({ words, onOpen }: { words: string; onOpen: () => void }) {
+  return (
+    <li className="bring-row">
+      <button type="button" className="fr-row wbl-open" onClick={onOpen}>
+        <span className="fr-grow">
+          <span className="fr-name">{words}</span>
+        </span>
+        <ChevronIcon className="wbl-chev" />
+      </button>
+    </li>
+  );
+}
+
 /** Panel 5: the bots that are here, Open each; what stayed behind; Undo while the sheet is open. */
 function Landed({
   run,
@@ -687,7 +707,8 @@ function Landed({
     (run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0);
   return (
     <>
-      {here.length > 0 && (
+      {ids.size === 0 && <p className="bring-lede">{W.noneCame(total)}</p>}
+      {(here.length > 0 || total > 0) && (
         <ul className="fr-card">
           {here.map((bot) => {
             const botId = ids.get(bot.source)!;
@@ -719,6 +740,7 @@ function Landed({
               </li>
             );
           })}
+          {total > 0 && <OpenRow words={W.stayedBehind(total)} onOpen={onLeft} />}
         </ul>
       )}
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
@@ -733,12 +755,6 @@ function Landed({
             {W.undoStopped(run.undone.removed, run.undone.total)}
           </p>
         )
-      )}
-      {total > 0 && (
-        <button type="button" className="bring-unfold" onClick={onLeft}>
-          {W.stayedBehind(total)}
-          <ChevronIcon />
-        </button>
       )}
       <div className="bring-foot">
         {canUndo && (
@@ -789,25 +805,22 @@ function Left({
             )}
           </li>
         ))}
+        {/* An older engine lists no item and gives only the groups. Any list opens, even one whose
+            items are all kept changes: the panel then says how many aren't listed. */}
+        {items.length > 0 && <OpenRow words={W.showEveryItem} onOpen={onEvery} />}
       </ul>
-      {/* An older engine lists no item and gives only the groups. Any list opens, even one whose
-          items are all kept changes: the panel then says how many aren't listed. */}
-      {items.length > 0 && (
-        <button type="button" className="bring-unfold" onClick={onEvery}>
-          {W.showEveryItem}
-          <ChevronIcon />
-        </button>
-      )}
     </>
   );
 }
 
 /**
  * Panel 7: every item that stayed behind, under its group's title: where it was, a path or a name,
- * and how many it stands for when more than one. What the engine counted past its list is said.
+ * its bot's name when more than one bot came, and how many it stands for when more than one. What
+ * the engine counted past its list is said.
  */
 function Items({ run, bots }: { run: BringRun; bots: readonly Bot[] }) {
-  const { left, items } = shown(run, bots);
+  const { left, items, counted } = shown(run, bots);
+  const several = counted.length > 1;
   const { groups, total } = leftGroups(left, run.product);
   const listed = items
     .filter((item) => groups.some((group) => group.has(item.code)))
@@ -823,7 +836,14 @@ function Items({ run, bots }: { run: BringRun; bots: readonly Bot[] }) {
             <ul className="fr-card">
               {mine.map((item, at) => (
                 <li key={at} className="fr-row bring-row bring-item" data-testid="bring-item">
-                  <p className="fr-grow bring-where">{item.where}</p>
+                  <div className="fr-grow">
+                    <p className="bring-where">{item.where}</p>
+                    {several && (
+                      <p className="fr-line">
+                        {run.bots.find((bot) => bot.source === item.source)?.name}
+                      </p>
+                    )}
+                  </div>
                   {(item.count ?? 1) > 1 && <span className="bring-num">{item.count}</span>}
                 </li>
               ))}

@@ -19,8 +19,9 @@
     - listitem:
       - paragraph: Pip
       - paragraph: 2 routines, paused · 1 skill
+    - listitem:
+      - button "174 things stayed behind"
   - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
-  - button "174 things stayed behind"
   - button "Undo" [disabled]
   - button "Done"
 - status

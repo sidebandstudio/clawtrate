@@ -44,53 +44,70 @@
   - list:
     - listitem:
       - paragraph: workspace/skills/brew/.env
+      - paragraph: Otto
     - listitem:
       - paragraph: workspace/skills/brew/id_ed25519
+      - paragraph: Otto
     - listitem:
       - paragraph: workspace/skills/mail/credentials.json
+      - paragraph: Otto
     - listitem:
       - paragraph: workspace/skills/mail/token.json
+      - paragraph: Otto
     - listitem:
       - paragraph: workspace-juniper/skills/calendar/.env
+      - paragraph: Juniper
     - listitem:
       - paragraph: workspace-juniper/skills/calendar/auth.json
+      - paragraph: Juniper
   - heading "Pictures and files inside messages" [level=3]
   - list:
     - listitem:
       - paragraph: Morning plans
+      - paragraph: Otto
       - text: "12"
     - listitem:
       - paragraph: Garden notes
+      - paragraph: Otto
       - text: "18"
     - listitem:
       - paragraph: Trip ideas
+      - paragraph: Juniper
       - text: "8"
   - heading "Links to files kept elsewhere" [level=3]
   - list:
     - listitem:
       - paragraph: workspace-marlow/notes/shared.md
+      - paragraph: Marlow
     - listitem:
       - paragraph: workspace-marlow/drafts/outline.md
+      - paragraph: Marlow
     - listitem:
       - paragraph: workspace-marlow/MEMORY.md
+      - paragraph: Marlow
   - heading "Messages not read this time" [level=3]
   - list:
     - listitem:
       - paragraph: Weekly review
+      - paragraph: Otto
       - text: "4"
   - heading "Skills not finished copying" [level=3]
   - list:
     - listitem:
       - paragraph: workspace-marlow/skills/sketch
+      - paragraph: Marlow
   - heading "The oldest messages of very long chats" [level=3]
   - list:
     - listitem:
       - paragraph: Reading list
+      - paragraph: Juniper
       - text: "120"
   - heading "Files not found" [level=3]
   - list:
     - listitem:
       - paragraph: /Volumes/Archive/pip
+      - paragraph: Pip
     - listitem:
       - paragraph: /Volumes/Archive/pip-old
+      - paragraph: Pip
 - status

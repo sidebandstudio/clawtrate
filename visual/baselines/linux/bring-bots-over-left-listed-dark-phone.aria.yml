@@ -57,5 +57,6 @@
       - paragraph: Files not found
       - paragraph: Clawtrate couldn't find or read the workspace folder.
       - text: "2"
-  - button "Show every item"
+    - listitem:
+      - button "Show every item"
 - status
