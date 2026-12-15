@@ -114,8 +114,9 @@ export const finalLine = (name: string, removeFolder: boolean, on?: string): str
     : `${name} and its tasks won't come back.`;
 
 /**
- * On the engine, beside what doesn't come back: what happens to the bot's work when it is deleted
- * (F-050). Said ahead of time only: the dialog counts no work and says nothing of what runs now.
+ * On the engine, under what doesn't come back and in plain text, not red: what happens to the
+ * bot's work when it is deleted (F-050). Said ahead of time only: the dialog counts no work and
+ * says nothing of what runs now.
  */
 export const STOPS_WORK =
   "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.";
@@ -156,7 +157,7 @@ export function deleteLines(
       : {
           goes: [bot],
           stays: [
-            "Its tasks and routines, out of sight, with its routines paused",
+            "Its tasks and routines, on disk only; the app can't bring them back",
             shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE,
             said,
           ],
