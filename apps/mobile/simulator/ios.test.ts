@@ -8950,17 +8950,26 @@ describe("the iOS app", () => {
       // Only a paired phone keeps drafts across launches.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
       launch({ fresh: true, engine: "joined" });
+      await steps("engine-questions-paste", [
+        waitFor({ id: "welcome" }, 120_000),
+        scrollTo({ id: "paste-setup-code" }, "DOWN"),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      // A code lasts five minutes, and the engine refuses an expired one as it does a used one:
+      // made before the welcome on a slow Duo, it ran out before Connect (#2852).
       const link = await engineLink(url, credential);
       await withSetupCode("engine-questions-join", link, () =>
         steps("engine-questions-join", [
-          waitFor({ id: "welcome" }, 120_000),
-          scrollTo({ id: "paste-setup-code" }, "DOWN"),
-          tap({ id: "paste-setup-code" }),
           typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
           { pressKey: "Enter" },
           waitFor({ id: "setup-code-review" }),
           scrollTo({ id: "connect-setup-code" }, "DOWN"),
           tap({ id: "connect-setup-code" }),
+          // A refused code goes back to the paste page, which says why.
+          waitGone({ id: "setup-code-connecting" }),
+          notSee({ id: "setup-code-problem" }),
+          waitFor({ id: "home" }, 120_000),
         ]),
       );
       await steps("engine-questions-open", open);
