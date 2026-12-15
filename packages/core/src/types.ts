@@ -819,10 +819,15 @@ export type ImportResult = {
     botId: string | null;
     came: ImportCounts;
     left: ImportCounts;
+    /** What stayed behind, item by item, as the engine lists it; absent from an older engine. */
+    items?: ImportLeftItem[];
     paused: number;
     added?: number;
   }[];
 };
+
+/** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
+export type ImportLeftItem = { code: string; where: string; count?: number };
 
 /** How `installAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
