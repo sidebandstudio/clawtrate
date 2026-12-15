@@ -14,7 +14,7 @@ import { UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
 import { OpenWork } from "../settle.ts";
-import type { ProgramExit } from "../transport.ts";
+import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
 import { openConversation } from "./conversation.ts";
 import { codexLimits, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
@@ -274,7 +274,7 @@ export class CodexSession implements AgentSession {
   #onExit(exit: ProgramExit) {
     if (this.#state.status === "closed") return;
     if (this.#turn) {
-      const message = exit.status === "success" ? undefined : "Codex stopped unexpectedly";
+      const message = exit.status === "success" ? undefined : programEndedWords("Codex", exit);
       const failure: TurnFailure = { kind: "process_ended", ...(message ? { message } : {}) };
       this.#end(this.#turn, { failure });
     }

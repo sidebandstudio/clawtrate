@@ -832,6 +832,20 @@ describe("a turn that cannot finish", () => {
       "not ready",
     );
   });
+
+  it("fails in plain words when the program was ended for too long a line", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await acp.next("session/prompt");
+    acp.exit({ status: "error", error: { code: null, signal: "SIGTERM" }, lineTooLong: true });
+    expect(await heard.ended("t1")).toMatchObject({
+      outcome: "failed",
+      failure: {
+        kind: "process_ended",
+        message: "OpenCode sent more than the engine will read in one line, and was stopped",
+      },
+    });
+  });
 });
 
 describe("what OpenCode is not offered", () => {

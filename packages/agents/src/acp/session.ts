@@ -28,7 +28,7 @@ import { forConversation, turnText } from "../context.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
 import { OpenWork } from "../settle.ts";
-import type { ProgramExit } from "../transport.ts";
+import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
 import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
 import type { AcpAgent } from "./launch.ts";
@@ -898,7 +898,7 @@ export class AcpSession implements AgentSession {
     const turn = this.#turn;
     if (turn) {
       const message =
-        exit.status === "success" ? undefined : `${this.#agent.name} stopped unexpectedly`;
+        exit.status === "success" ? undefined : programEndedWords(this.#agent.name, exit);
       // A turn the person stopped before its prompt went out ends as stopped, as asked.
       this.#end(
         turn,
