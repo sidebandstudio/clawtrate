@@ -79,6 +79,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`missing-folder-instructions-dark-${size.name}.png`);
+      await page.getByRole("tab", { name: "Instructions" }).click();
+      const tab = page.getByRole("tabpanel", { name: "Instructions" });
+      await expect(tab).toContainText(`${missingFolder.title} ${missingFolder.reason}`);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`missing-folder-work-dark-${size.name}.png`);
     });
   });
 }
