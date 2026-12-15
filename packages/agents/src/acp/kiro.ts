@@ -1,15 +1,20 @@
 // Kiro through ACP: `kiro-cli acp`, on its V3 engine, as Kiro's own documentation describes it
-// (kiro.dev/docs/cli/acp, kiro.dev/docs/cli/v3/acp-migration, kiro.dev/docs/reference/cli-commands).
-// Nothing here was run against a real Kiro: each reading below that its documentation does not
-// settle is the conservative one, and is marked UNVERIFIED.
+// (kiro.dev/docs/cli/acp, kiro.dev/docs/cli/v3/acp-migration, kiro.dev/docs/reference/cli-commands)
+// and as a real run of Kiro 3.8 on a signed-in account showed it. The one reading no run could
+// settle is marked UNVERIFIED.
 //
 // - Started as `kiro-cli acp --agent-engine=v3`, so a setting of the person's can't put it on its
 //   older engine, whose methods differ.
-// - Its models are a setting of the session it opens (`configId` "model"), set with
-//   `session/set_config_option`; it has no model list of its own a look could read.
+// - Its models are a setting of the session it opens (`configId` "model", category "model"), set
+//   with `session/set_config_option`; it has no model list of its own a look could read. A session
+//   can open before that list has loaded, and the setting then follows in an update.
+// - It reads the `AGENTS.md` of the folder it works in itself.
 // - It asks only for permission, with `session/request_permission`; it has no question tool.
-// - Signed out, every request after `initialize` is refused with the protocol's auth-required
-//   error; `kiro-cli whoami` prints "Logged in with …" when signed in.
+// - It keeps every conversation, an empty one too, in its own list, and deletes one with
+//   `session/delete`; its command line's `--list-sessions` and `--delete-session` don't see them.
+// - `kiro-cli whoami` prints "Logged in with …" first when signed in. UNVERIFIED: signed out,
+//   every request after `initialize` is refused with the protocol's auth-required error, as its
+//   documentation says; no run signed out.
 // - Nothing it offers holds "asks first" in a way the folder it works in can't undo, so it is
 //   given no permission mode and asks as its own settings say.
 
@@ -24,9 +29,6 @@ const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
  * `kiro-cli whoami`, read: signed in when its first line says it is logged in. Nothing else of
  * the output, which names the account, is read or kept. Undefined for anything else: signed out
  * it fails, which says nothing more than any other failure.
- *
- * UNVERIFIED: the first line is as its documentation's examples show it ("Logged in with Builder
- * ID", "Logged in with IAM Identity Center (…)"), never seen from a real run.
  */
 export function kiroSignedIn(stdout: string): boolean | undefined {
   const first = stdout
@@ -62,13 +64,15 @@ export const KIRO: AcpAgent = {
   args: ["acp", "--agent-engine=v3"],
   // It advertises `session/load`; a session still uses only what the program says when it starts.
   canResumeAfterRestart: true,
-  // UNVERIFIED: that its handshake's `agentInfo.version` is the program's own (3.x for the engine
-  // asked for). A program reporting another major is not run.
-  majors: [3],
-  // UNVERIFIED: whether its settings carry a `category`; its documentation names only the id.
+  // Its handshake carries no `agentInfo`, so it gives no version to check: any Kiro that takes
+  // `--agent-engine=v3` runs.
+  // Its model setting gives the category; the id its documentation names is read as well.
   settingIds: { model: "model" },
-  // Its persistent choices ("Always allow", "Always deny") want a consent of their own sent back,
-  // which its documentation shows only in part: only the one-time choices are offered.
+  // A session opened before its model list has loaded gets the model setting a moment later.
+  modelSettingWaitMs: 8_000,
+  // It offers "Allow", "Always allow", "Deny" and "Always deny". An always choice would be kept
+  // in the person's own Kiro settings, past the bot and past Clawtrate: only the one-time ones
+  // are offered.
   permissionKinds: ["allow_once", "reject_once"],
   signInList: { args: ["whoami"], read: kiroSignedIn },
   sessionModels: kiroModels,

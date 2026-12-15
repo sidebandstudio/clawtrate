@@ -1292,6 +1292,32 @@ test("F-115 F-650: a Word draft the reply links is handed as a file at once; its
   expect(readFileSync(await download.path())).toEqual(Buffer.from(first));
 });
 
+test("F-115: a changed file gets an Updated card and both cards keep their own bytes", async ({
+  page,
+}) => {
+  const { botId } = await botWithTask(page, "Spoonbill", "Two drafts");
+  const versions = [annotatedDocx(), siteNotesDocx()];
+  const cards = transcript(page).getByTestId("bot-file");
+  for (const [index, bytes] of versions.entries()) {
+    own.write(botId, { "out/report.docx": bytes });
+    await send(page, "Show the trail report");
+    await expect(cards).toHaveCount(index + 1);
+  }
+  await expect(cards.first()).not.toContainText("Updated");
+  await expect(cards.last()).toContainText("Updated");
+  await openTask(page, "Spoonbill", "Two drafts");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).not.toContainText("Updated");
+  await expect(cards.last()).toContainText("Updated");
+  for (const [index, bytes] of versions.entries()) {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      cards.nth(index).getByRole("button", { name: "Save report.docx" }).click(),
+    ]);
+    expect(readFileSync(await download.path())).toEqual(Buffer.from(bytes));
+  }
+});
+
 test("#1370: a line quoted with Ask about this reaches the bot's turn as a quoted block above the words", async ({
   page,
 }) => {

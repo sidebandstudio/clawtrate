@@ -1091,6 +1091,12 @@ function TranscriptView({
               <WholeReadsProvider reads={wholeReads}>
                 <MessageProvider env={messageEnv}>
                   <ThreadView
+                    draftKey={JSON.stringify([
+                      draftScopeOf(connection),
+                      task.botId,
+                      task.key,
+                      thread.messageId,
+                    ])}
                     messageId={thread.messageId}
                     onClose={() => {
                       const from = thread.from;

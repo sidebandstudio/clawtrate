@@ -132,6 +132,8 @@ export class AcpSession implements AgentSession {
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #settings: SessionSettings = {};
+  /** Told once a model setting is heard, while a conversation that opened without one waits. */
+  #modelHeard: (() => void) | null = null;
   /** The bot's instructions, still to go with this process's first prompt. */
   #instructions: string | undefined;
   #turn: Turn | null = null;
@@ -212,6 +214,8 @@ export class AcpSession implements AgentSession {
       const { setup, gone } = await this.#startConversation();
       this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
       this.#settled(setup, updatesBefore);
+      await this.#lateModel();
+      if (this.#isClosed()) throw new Error("the session was closed");
       const model = this.#settings.model?.current;
       this.#emit({
         type: "session",
@@ -325,6 +329,8 @@ export class AcpSession implements AgentSession {
       // Only what the new process says counts: its answer, else its updates while it opened,
       // else nothing; never what the old one reported.
       this.#settled(setup, updatesBefore);
+      await this.#lateModel();
+      if (this.#isClosed()) throw new Error("the session was closed");
       const model = this.#settings.model?.current;
       this.#emit({
         type: "session",
@@ -368,6 +374,21 @@ export class AcpSession implements AgentSession {
     const carries = isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
     if (carries) this.#settings = readSettings(setup, this.#agent.settingIds);
     else if (this.#configUpdates === updatesBefore) this.#settings = {};
+  }
+
+  /**
+   * For an agent whose model setting can come after its conversation opens
+   * (`modelSettingWaitMs`): waits that long at most for a `config_option_update` that gives one,
+   * once the conversation opened without it.
+   */
+  async #lateModel(): Promise<void> {
+    const wait = this.#agent.modelSettingWaitMs;
+    if (wait === undefined || this.#settings.model !== undefined) return;
+    await Promise.race([
+      new Promise<void>((resolve) => (this.#modelHeard = resolve)),
+      this.#clock.sleep(wait),
+    ]);
+    this.#modelHeard = null;
   }
 
   /** A retired process's session event: what is known now, and nothing of the old process. */
@@ -556,6 +577,17 @@ export class AcpSession implements AgentSession {
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
     this.#emit(event);
     if (reply) this.#rpc.respond(reply.id, reply.result);
+  }
+
+  /**
+   * Deletes the conversation from the agent's own list, where the agent offers that
+   * (`sessionCapabilities.delete`); does nothing otherwise. For a conversation opened only to
+   * read what it offers, before it is closed.
+   */
+  async remove(): Promise<void> {
+    const id = this.#sessionId;
+    if (id === null || this.#capabilities.sessionCapabilities?.delete == null) return;
+    await this.#rpc.request("session/delete", { sessionId: id });
   }
 
   async close(): Promise<void> {
@@ -861,6 +893,7 @@ export class AcpSession implements AgentSession {
     if (update.sessionUpdate === "config_option_update") {
       this.#configUpdates += 1;
       this.#take(readSettings(update, this.#agent.settingIds));
+      if (this.#settings.model !== undefined) this.#modelHeard?.();
     }
     const turn = this.#turn;
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the

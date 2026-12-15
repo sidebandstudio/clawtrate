@@ -211,7 +211,10 @@ function BotFile({
           accessibilityState={canRead ? { busy: previewReading } : undefined}
           disabled={!canRead || view.busy || previewReading}
           onPress={() => preview()}
-          accessibilityLabel={[[file.name, size].filter(Boolean).join(", "), note]
+          accessibilityLabel={[
+            [file.name, file.updates && "Updated", size].filter(Boolean).join(", "),
+            note,
+          ]
             .filter(Boolean)
             .join(". ")}
           style={({ pressed }) => ({
@@ -243,6 +246,11 @@ function BotFile({
               <Txt size={S["text-sm"]}>{file.name}</Txt>
               {size !== "" && (
                 <Txt size={S["text-sm"]} color="text-muted">
+                  {file.updates && (
+                    <Txt size={S["text-sm"]} color="text-faint">
+                      Updated ·{" "}
+                    </Txt>
+                  )}
                   {size}
                 </Txt>
               )}
