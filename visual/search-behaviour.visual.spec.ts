@@ -401,9 +401,9 @@ test("F-033: a message opens in its conversation, scrolled into view and ringed,
   page,
 }) => {
   await search(page, "clear the transcode", `scene=main&bot=pip&task=agent:pip:week&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toHaveAccessibleName(
-    /^Message in Disk almost full on the media box, from you to Pip, Nov 16: Yes, clear the transcode cache\.$/,
+    /^Message in Disk almost full on the media box, from you to Otto, Nov 16: Yes, clear the transcode cache\.$/,
   );
   await user.click();
   await expect(palette(page)).toHaveCount(0);
@@ -426,7 +426,7 @@ test("F-033: a message whose conversation is replaced while its history loads st
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&bot=pip&task=agent:pip:week&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await unload(page, key);
   await user.click();
@@ -458,7 +458,7 @@ test("F-033: a message whose history comes as the connection's access changes do
   page,
 }) => {
   await search(page, "clear the transcode", `scene=main&bot=pip&task=agent:pip:week&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await unload(page, "agent:otto:disk-space");
   await user.click();
@@ -489,7 +489,7 @@ test("F-033: a message whose history comes as the connection's access changes do
 test("F-033: Try again opens a result whose first open was refused", async ({ page }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", "scene=main&bot=pip&task=agent:pip:week&search=on");
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await unload(page, key);
   await page.evaluate((key) => {
@@ -526,7 +526,7 @@ test("F-033: a result only previewed and left is never the window's open task", 
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", "scene=main&bot=pip&task=agent:pip:week&search=on");
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await unload(page, key);
   await user.click();
@@ -545,7 +545,7 @@ test("F-033: Try again on a history that failed opens the message once the histo
   page,
 }) => {
   await search(page, "clear the transcode", `scene=main&bot=pip&task=agent:pip:week&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, "agent:otto:disk-space");
   await user.click();
@@ -594,7 +594,7 @@ test("F-033: Try again in a view the host no longer counts opens the message onc
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&${OTTO_DISK}&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, key);
   await user.click();
@@ -634,7 +634,7 @@ test("F-033: a refusal of Try again that comes after search closed opens nothing
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&${OTTO_DISK}&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, key);
   await user.click();
@@ -657,7 +657,7 @@ test("F-033: Try again on the selected task's failed history leaves that task op
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&${OTTO_DISK}&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, key);
   await user.click();
@@ -714,7 +714,7 @@ test("F-033: a retry of the selected task's history doesn't reopen it once the s
 }) => {
   const key = "agent:otto:disk-space";
   await search(page, "clear the transcode", `scene=main&${OTTO_DISK}&search=on`);
-  const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+  const user = options(page, "messages").filter({ hasText: "· You to Otto" });
   await expect(user).toBeVisible();
   await fail(page, key);
   await user.click();
@@ -855,7 +855,7 @@ test.describe("at drawer width", () => {
     await page.keyboard.press("ControlOrMeta+K");
     await expect(field(page)).toBeFocused();
     await page.keyboard.type("clear the transcode");
-    const user = options(page, "messages").filter({ hasText: "· You to Pip" });
+    const user = options(page, "messages").filter({ hasText: "· You to Otto" });
     await user.click();
     await expect(palette(page)).toHaveCount(0);
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
