@@ -334,6 +334,81 @@ export function MenuRowTag({ row, bot }: { row: MenuRow; bot: string }) {
 /** Whether `text` is a stop the person typed that must never wait on a menu read. */
 const isTypedStop = (text: string) => isStopNow(text) || /^\/stop$/i.test(text.trim());
 
+export const SHORT_WINDOW = "(max-height: 540px)";
+
+function NoticeShelf({ notesHost, children }: { notesHost: HTMLElement; children: ReactNode }) {
+  const stack = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [more, setMore] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+
+  useLayoutEffect(() => {
+    const root = stack.current;
+    if (!root) return;
+    root.prepend(notesHost);
+    const short = window.matchMedia(SHORT_WINDOW);
+    // A restored draft or a late job read can redraw an old reminder after a new notice.
+    // Keep the other rows in arrival order across groups.
+    const live = new Set<Element>();
+    let newest: Element | undefined;
+    const count = () => {
+      const rows = [...root.querySelectorAll(".c-composer-note, .saved-wait, .shelf-row")];
+      for (const row of live) if (!root.contains(row)) live.delete(row);
+      for (const row of rows) if (!row.matches("[data-standing], .old-drafts")) live.add(row);
+      newest?.removeAttribute("data-newest");
+      newest = [...live].at(-1) ?? rows.at(-1);
+      newest?.setAttribute("data-newest", "");
+      const others = short.matches ? Math.max(0, rows.length - 1) : 0;
+      setMore(others);
+      if (!others) setExpanded(false);
+    };
+    const observer = new MutationObserver(count);
+    count();
+    observer.observe(root, { childList: true, subtree: true });
+    short.addEventListener("change", count);
+    return () => {
+      short.removeEventListener("change", count);
+      observer.disconnect();
+      newest?.removeAttribute("data-newest");
+      notesHost.remove();
+    };
+  }, [notesHost]);
+
+  useEffect(() => {
+    const shelf = stack.current?.parentElement;
+    if (!shelf || !expanded) return;
+    const close = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setExpanded(false);
+      toggle.current?.focus();
+    };
+    shelf.addEventListener("keydown", close);
+    return () => shelf.removeEventListener("keydown", close);
+  }, [expanded]);
+
+  return (
+    <div className="notice-shelf" data-folded={more > 0 ? !expanded : undefined}>
+      <div className="notice-stack" ref={stack}>
+        {children}
+      </div>
+      {more > 0 && (
+        <button
+          type="button"
+          ref={toggle}
+          className="unfold"
+          aria-label={`${more} more ${more === 1 ? "notice" : "notices"}`}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          +{more}
+          <ChevronIcon className="unfold-chevron" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Composer({
   bot,
   gateway,
@@ -341,6 +416,7 @@ export function Composer({
   taskKey,
   transcript,
   connected,
+  notesHost,
   notices,
   needsYou,
   onReview,
@@ -362,6 +438,7 @@ export function Composer({
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
+  notesHost: HTMLElement;
   notices: Notice[];
   needsYou: NeedsYou;
   onReview: () => void;
@@ -1749,14 +1826,16 @@ export function Composer({
   return (
     <footer className="composer" data-testid="composer">
       <div className="composer-inner">
-        <div className="composer-shelf" aria-label="Waiting to send">
-          {rows}
-          {missingFiles.length > 0 && (
-            <div className="shelf-row" data-wrap="" role="status" id={missingId}>
-              <span className="shelf-text">{missingFileNote(missingFiles)}</span>
-            </div>
-          )}
-        </div>
+        <NoticeShelf notesHost={notesHost}>
+          <div className="composer-shelf" aria-label="Waiting to send">
+            {rows}
+            {missingFiles.length > 0 && (
+              <div className="shelf-row" data-standing="" data-wrap="" role="status" id={missingId}>
+                <span className="shelf-text">{missingFileNote(missingFiles)}</span>
+              </div>
+            )}
+          </div>
+        </NoticeShelf>
         <div
           className="composer-box"
           data-drop={threadOver ? "thread" : undefined}

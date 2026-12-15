@@ -651,6 +651,59 @@ div.status-line:hover {
 }
 
 /* The shelf above the pill. */
+.conversation .notice-shelf:not([data-folded]) :is(.c-composer-notes, .saved-wait) {
+  width: auto;
+  margin-inline: calc(-1 * var(--composer-gutter));
+}
+
+.notice-shelf[data-folded] .c-composer-notes {
+  padding-inline: 0;
+}
+
+.notice-shelf[data-folded] {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.notice-shelf[data-folded] .notice-stack {
+  min-width: 0;
+  flex: 1;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.notice-shelf[data-folded] .composer-shelf {
+  margin-bottom: 0;
+}
+
+.notice-shelf[data-folded] > .unfold {
+  flex: none;
+  min-height: 40px;
+}
+
+.notice-shelf[data-folded="true"] {
+  :is(.c-composer-notes, .composer-shelf, .shelf-notices):not(:has([data-newest])),
+  :is(.c-composer-note, .saved-wait, .shelf-row):not([data-newest]),
+  .shelf-clear {
+    display: none;
+  }
+
+  .c-composer-note {
+    flex-wrap: nowrap;
+  }
+
+  .c-composer-note p,
+  .saved-wait .other-wrap,
+  .shelf-row .shelf-text {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .composer-shelf {
   display: flex;
   flex-direction: column;
