@@ -29,17 +29,25 @@ export function staysOnLastClose(platform: string, engine: Engine): boolean {
   );
 }
 
-/** How many bots are working: a bot counts while one of its tasks has a turn running. */
-export function workingBots(engine: NonNullable<Engine>): number {
-  return Object.values(engine.tasksByBot).filter((tasks) =>
-    tasks.some((task) => task.status === "running"),
-  ).length;
+/** Count a bot once even when several tasks are running. */
+function workingBotIds(engine: NonNullable<Engine>): string[] {
+  return Object.keys(engine.tasksByBot).filter((id) =>
+    engine.tasksByBot[id]!.some((task) => task.status === "running"),
+  );
+}
+
+export function quitQuestion(engine: NonNullable<Engine>): string | null {
+  const working = workingBotIds(engine);
+  if (!working.length) return null;
+  if (working.length > 1) return `${working.length} bots are still working. Quit and stop them?`;
+  const bot = engine.bots.find((bot) => bot.id === working[0]);
+  return `${noticeName(bot?.name ?? "") ?? "A bot"} is still working. Quit and stop it?`;
 }
 
 /** The menu bar item while bots live on this Mac; null otherwise. */
 export function menuBarOf(platform: string, engine: Engine): MenuBar | null {
   if (!engine || !staysOnLastClose(platform, engine)) return null;
-  const working = workingBots(engine);
+  const working = workingBotIds(engine).length;
   const waiting = engine.bots.flatMap((bot) => {
     const task = engine.tasksByBot[bot.id]?.find((task) => task.status === "waiting");
     return task ? [{ bot, task }] : [];

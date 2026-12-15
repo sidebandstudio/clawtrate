@@ -57,7 +57,7 @@ const recorded = vi.hoisted(() => ({
   /** How many times the app asked to quit. */
   quits: 0,
   ask: vi.fn<() => number>(),
-  tasks: {} as Record<string, Task[]> ,
+  tasks: {} as Record<string, Task[]>,
 }));
 
 vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
@@ -250,7 +250,9 @@ vi.mock("../src/host/runtime.ts", async () => {
           client: watched("client", {
             state: {
               ...initialState,
-              bots: Object.keys(recorded.tasks).map((id) => ({ id, name: id === "a" ? "Otto" : "Pip" }) as Bot),
+              bots: Object.keys(recorded.tasks).map(
+                (id) => ({ id, name: id === "a" ? "Otto" : "Pip" }) as Bot,
+              ),
               tasksByBot: recorded.tasks,
             },
             store: { subscribe: () => () => {} },
@@ -739,12 +741,14 @@ describe("quitting with bots on this Mac", () => {
     recorded.tasks = { a: [open] };
     const window = await startWith("darwin", []);
     expect(quit()).toBe(true);
-    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      message: "Otto is still working. Quit and stop it?",
-      buttons: ["Keep working", "Quit and stop", "Cancel"],
-      defaultId: 0,
-      cancelId: 2,
-    }));
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+        buttons: ["Keep working", "Quit and stop", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+      }),
+    );
     expect(window.closed).toBe(true);
     expect(recorded.quits).toBe(0);
     emit("activate");
@@ -757,9 +761,11 @@ describe("quitting with bots on this Mac", () => {
     recorded.ask.mockReturnValue(2);
     const window = await startWith("darwin", []);
     expect(quit()).toBe(true);
-    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      message: "Otto is still working. Quit and stop it?",
-    }));
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+      }),
+    );
     expect(window.closed).toBe(false);
     emit("second-instance", {}, [MAC_APP], "/");
     expect(recorded.calls).toContain("focus");
@@ -773,9 +779,11 @@ describe("quitting with bots on this Mac", () => {
     expect(quit()).toBe(true);
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
     expect(quit()).toBe(false);
-    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      message: "2 bots are still working. Quit and stop them?",
-    }));
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "2 bots are still working. Quit and stop them?",
+      }),
+    );
     expect(recorded.runtimeUse).toContain("engine.stop");
   });
 
