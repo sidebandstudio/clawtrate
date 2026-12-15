@@ -75,7 +75,14 @@ import {
   NODE_IDENTIFIER,
   signFeed,
 } from "../packaging/engine-sign.ts";
-import { gzipFixed, readAr, readTarGz, writeTar, type ReadEntry } from "../packaging/engine-tar.ts";
+import {
+  gzipFixed,
+  readAr,
+  readTar,
+  readTarGz,
+  writeTar,
+  type ReadEntry,
+} from "../packaging/engine-tar.ts";
 import { engineDefines, enginePackage } from "../packaging/update-defines.ts";
 import {
   engineFiles,
@@ -215,6 +222,13 @@ function ar(members: Array<[string, Uint8Array]>): Buffer {
   return Buffer.concat(parts);
 }
 
+function checksum(block: Buffer): void {
+  block.fill(0x20, 148, 156);
+  let sum = 0;
+  for (const byte of block) sum += byte;
+  block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+}
+
 /** A tarball as dpkg-deb lays one out, with `./` paths: files, then symbolic links. */
 function debTar(files: Record<string, Uint8Array | string>, links: Record<string, string>): Buffer {
   const time = 1_647_686_192;
@@ -232,10 +246,7 @@ function debTar(files: Record<string, Uint8Array | string>, links: Record<string
     );
     block.write("2", 156);
     block.write(to, 157);
-    block.fill(0x20, 148, 156);
-    let sum = 0;
-    for (const byte of block) sum += byte;
-    block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+    checksum(block);
     return block;
   });
   return Buffer.concat([plain.subarray(0, plain.length - 1024), ...linked, Buffer.alloc(1024)]);
@@ -1134,6 +1145,15 @@ describe("libatomic for Linux", () => {
     expect(
       libatomicFiles("linux-arm64", DEBS.get(arm.library.url)!, DEBS.get(arm.license.url)!).library,
     ).toEqual(libatomic("linux-arm64"));
+  });
+
+  it.each(["K", "x", "g"])("refuses a long link target in a %s tar header", (type) => {
+    const target = "a".repeat(101);
+    const data = type === "K" ? `${target}\0` : `12 uid=1000\n115 linkpath=${target}\n`;
+    const tar = debTar({ header: data }, { link: target.slice(0, 100) });
+    tar.write(type, 156);
+    checksum(tar.subarray(0, 512));
+    expect(() => readTar(tar)).toThrow("The tarball has an extended link target.");
   });
 
   it("refuses a link that leaves the package, other kinds of entry, and what is no package", () => {
