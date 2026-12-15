@@ -327,9 +327,7 @@ test.describe("a picture's menu", () => {
     expect((await host(page)).saved).toEqual([
       { name: "calendar.png", data: await drawnBytes(page, MINE) },
     ]);
-    await expect(
-      page.getByRole("status").filter({ hasText: "Saved calendar.png" }),
-    ).toHaveCount(1);
+    await expect(page.getByRole("status").filter({ hasText: "Saved calendar.png" })).toHaveCount(1);
     await open(page, "pictures");
     await drawn(page, BOTS);
     await picture(page, BOTS).click();

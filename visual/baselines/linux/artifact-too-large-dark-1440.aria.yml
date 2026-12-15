@@ -108,7 +108,6 @@
     - button "Back to this task's files"
     - heading "trail-photos.zip" [level=3]
     - button "About trail-photos.zip"
-    - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - term: Name

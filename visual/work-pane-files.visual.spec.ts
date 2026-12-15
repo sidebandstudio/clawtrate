@@ -21,9 +21,10 @@ async function rest(page: Page) {
   await settle(page);
 }
 
-/** A folder of Otto's workspace, from the task's Files. */
-async function inFolder(page: Page, query: string, folder: string) {
+/** A folder of Otto's workspace, from the task's Files; `engine`: on the engine. */
+async function inFolder(page: Page, query: string, folder: string, engine = false) {
   await openFixture(page, query, "dark");
+  if (engine) await onEngine(page);
   await listed(page);
   await folderRow(page, "Otto's workspace").click();
   await folderRow(page, folder).click();
@@ -63,12 +64,12 @@ for (const size of [WIDE, PHONE])
     test("F-731: a file in the bot's folder that no view draws shows its type in words, and Save keeps its bytes", async ({
       page,
     }) => {
-      await inFolder(page, `${FILES}&files=save`, "out");
-      await onEngine(page);
+      await inFolder(page, `${FILES}&files=save`, "out", true);
       await folderRow(page, "archive.bin").click();
       const reader = page.getByTestId("file-reader");
       const cannot = reader.getByTestId("reader-cannot");
       await expect(cannot).toContainText("TypeBIN file");
+      await expect(cannot).toContainText("Folderout");
       await expect(cannot).not.toContainText("application/octet-stream");
       await expect(cannot).toContainText("There's no preview for this kind of file.");
       await rest(page);

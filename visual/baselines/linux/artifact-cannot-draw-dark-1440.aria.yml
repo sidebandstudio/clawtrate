@@ -109,7 +109,6 @@
     - heading "voice-note.wav" [level=3]
     - button "About voice-note.wav"
     - button "Save voice-note.wav"
-    - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"

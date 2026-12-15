@@ -265,9 +265,7 @@ test.describe("artifact pane behaviour", () => {
     await reader(page).getByRole("button", { name: "About disk_sizes.py" }).click();
     await expect(reader(page).locator(".info-tip-card")).toContainText(/Type\s*Code/);
     await expect(reader(page).locator(".info-tip-card")).toContainText(/Sent\s*By Otto, /);
-    await expect(
-      reader(page).getByRole("button", { name: "Save disk_sizes.py" }),
-    ).toBeVisible();
+    await expect(reader(page).getByRole("button", { name: "Save disk_sizes.py" })).toBeVisible();
     await expect(
       reader(page).getByRole("button", { name: "Copy the text of disk_sizes.py" }),
     ).toBeVisible();
