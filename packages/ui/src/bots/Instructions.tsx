@@ -2,9 +2,10 @@
 // and SOUL.md (its personality), read from the gateway and edited apart from its memory. Save
 // writes each changed file on its own, held to the hash it was read with, and each file says what
 // its own read-back showed. A file changed elsewhere is shown, never overwritten unless the person
-// chooses "Save mine over it". What the person typed stays, by gateway and bot, while Clawtrate is
-// open, until it is saved or they choose to drop it: leaving the page asks nothing. A personality
-// preview reads the draft. Only its source field can change it.
+// chooses "Save mine over it". What the person typed stays, by gateway and bot, on this device the
+// way a message draft does (a closed window and a reload included), until it is saved, they choose
+// to drop it, or the bot is deleted: leaving the page asks nothing. A personality preview reads
+// the draft. Only its source field can change it.
 
 import {
   instructionContent,
@@ -60,23 +61,71 @@ export const instructionsAbout = (
 type Draft = { text: string; base: InstructionRead };
 /** At most this many bots' drafts are kept: one per bot the state lists (`MAX_BOTS`). */
 export const MAX_KEPT_DRAFTS = 32;
+type Drafts = Partial<Record<InstructionFile, Draft>>;
 /**
- * What the person typed, by gateway and bot, while Clawtrate is open (`MAX_KEPT_DRAFTS` bots, the
- * latest kept). Nothing writes it to the gateway but Save.
+ * What the person typed, by gateway and bot (`MAX_KEPT_DRAFTS` bots, the latest kept), in memory
+ * and, where the browser allows it, in its storage beside the message drafts. Nothing writes it to
+ * the gateway but Save.
  */
-const kept = new Map<string, Partial<Record<InstructionFile, Draft>>>();
+const kept = new Map<string, Drafts>();
+const STORED = "clawtrate.instructions-draft.";
 const draftKey = (gatewayId: string | null, botId: string) => `${gatewayId ?? ""}\n${botId}`;
+/** A file's stored draft, only in the shape this page wrote it. */
+const storedDraft = (name: InstructionFile, value: unknown): value is Draft => {
+  const draft = value as Partial<Draft> | null;
+  return (
+    typeof draft?.text === "string" &&
+    draft.base?.name === name &&
+    typeof draft.base.text === "string"
+  );
+};
+function keptOf(key: string): Drafts | undefined {
+  if (kept.has(key)) return kept.get(key);
+  try {
+    const raw = localStorage.getItem(STORED + key);
+    if (raw === null) return undefined;
+    const stored = JSON.parse(raw) as Record<string, unknown>;
+    const drafts: Drafts = {};
+    for (const name of ["AGENTS.md", "SOUL.md"] as const)
+      if (storedDraft(name, stored[name])) drafts[name] = stored[name];
+    if (Object.keys(drafts).length === 0) return undefined;
+    kept.set(key, drafts);
+    return drafts;
+  } catch {
+    return undefined;
+  }
+}
+function store(key: string, drafts: Drafts | null): void {
+  try {
+    if (drafts) localStorage.setItem(STORED + key, JSON.stringify(drafts));
+    else localStorage.removeItem(STORED + key);
+  } catch {
+    // Storage may be unavailable; the draft still lives for this page.
+  }
+}
 function keep(key: string, name: InstructionFile, draft: Draft | null): void {
-  const drafts = { ...kept.get(key) };
+  const drafts = { ...keptOf(key) };
   if (draft && draft.text !== draft.base.text) drafts[name] = draft;
   else delete drafts[name];
   kept.delete(key);
-  if (Object.keys(drafts).length > 0) kept.set(key, drafts);
-  if (kept.size > MAX_KEPT_DRAFTS) kept.delete(kept.keys().next().value!);
+  const any = Object.keys(drafts).length > 0;
+  if (any) kept.set(key, drafts);
+  store(key, any ? drafts : null);
+  if (kept.size > MAX_KEPT_DRAFTS) {
+    const oldest = kept.keys().next().value!;
+    kept.delete(oldest);
+    store(oldest, null);
+  }
+}
+/** Drops what was typed for a deleted bot, so no later bot of its id opens on it. */
+export function forgetInstructions(gatewayId: string | null, botId: string): void {
+  const key = draftKey(gatewayId, botId);
+  kept.delete(key);
+  store(key, null);
 }
 /** Whether this bot has text typed and not saved. */
 export const hasUnsaved = (gatewayId: string | null, botId: string) =>
-  kept.has(draftKey(gatewayId, botId));
+  keptOf(draftKey(gatewayId, botId)) !== undefined;
 
 /** The settings tab's row: what the files hold, and "Not saved" while a draft waits. */
 export function InstructionsRow({
@@ -198,9 +247,7 @@ export function BotInstructions({
   const [reads, setReads] = useState<InstructionRead[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const [drafts, setDrafts] = useState<Partial<Record<InstructionFile, Draft>>>(
-    () => kept.get(key) ?? {},
-  );
+  const [drafts, setDrafts] = useState<Drafts>(() => keptOf(key) ?? {});
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
   // An answer counts only while this page stands.
@@ -251,7 +298,7 @@ export function BotInstructions({
     if (opened !== null && (sameShown(opened, listed) || unsaved)) return;
     setOpened(listed);
     if (opened?.gatewayId !== listed.gatewayId)
-      setDrafts(kept.get(draftKey(listed.gatewayId, botId)) ?? {});
+      setDrafts(keptOf(draftKey(listed.gatewayId, botId)) ?? {});
   }, [opened, listed, botId, saving, unsaved]);
 
   /** Save one file over `base`, and say what its read-back showed. */
