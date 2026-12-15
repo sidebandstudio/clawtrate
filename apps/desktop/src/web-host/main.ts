@@ -2,6 +2,7 @@
 // pnpm preview:web --gateway [--dev-gateway] [--no-access-token] [--instance <name>]
 //                  [--port 5310] [--host 0.0.0.0] [--data-dir <dir>] [--read-only]
 //                  [--setup-look --setup-sandbox <file>]
+//                  (--host is 127.0.0.1 by default with --no-access-token)
 // pnpm preview:web --private [--rotate-access-secret] [--public-origin https://host[:port]]
 //                  [--port 5310] [--host 127.0.0.1] [--data-dir <dir>] [--read-only]
 //
@@ -217,7 +218,8 @@ async function main(): Promise<void> {
     const query = accessToken ? `?token=${accessToken}` : "";
     console.log("\nClawtrate web preview");
     console.log(`  Local    http://localhost:${bound}/${query}`);
-    const network = networkUrls(bound, query);
+    // A host bound to one address is not reachable at this computer's other addresses.
+    const network = ["0.0.0.0", "::"].includes(listen.host) ? networkUrls(bound, query) : [];
     for (const url of network) console.log(`  Network  ${url}`);
     if (network.length > 0)
       console.log(
@@ -226,7 +228,7 @@ async function main(): Promise<void> {
     console.log(
       accessToken
         ? `\nThe access token is shown once. Anyone with this link can read ${engine ? "this engine's tasks" : "the connected gateway's sessions"}.`
-        : "\nAccess token disabled: this host only connects to the development gateway.",
+        : `\nNo access token is asked for: anyone who reaches ${listen.host}:${bound} can use this host. It only connects to the development gateway.`,
     );
     if (values["read-only"])
       console.log("Read-only: this host never sends and never asks for more access.");
