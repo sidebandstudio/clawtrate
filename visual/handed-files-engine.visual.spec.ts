@@ -113,8 +113,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${OPEN}&files=many`);
       await shownPicture(page);
       await page.getByRole("button", { name: "Show work panel" }).click();
-      await page.getByRole("tab", { name: "Files" }).click();
-      const filter = page.getByRole("searchbox", { name: "Filter this task's files by name" });
+      await page.getByRole("tab", { name: "Library" }).click();
+      const filter = page.getByRole("searchbox", { name: "Search library" });
       const names = page.getByTestId("sent-in-chat").locator(".file-name");
       await expect(filter).toBeVisible();
       await expect(names).toHaveText(["disk-chart.png"]);
@@ -122,7 +122,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-handed-list-dark-${size.name}.png`);
       await filter.fill("disk-chart");
       await expect(names).toHaveText(["disk-chart.png"]);
-      await expect(page.locator(".files-filter [role=status]")).toHaveText(/^1 of \d+ files$/);
+      await expect(page.locator(".library-count")).toHaveText(/^1 of \d+ files$/);
       await rest(page);
       await expect(page).toHaveScreenshot(`engine-handed-filter-dark-${size.name}.png`);
     });

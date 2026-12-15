@@ -89,6 +89,7 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -96,12 +97,13 @@
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
-    - tab "Files" [selected]
-    - tab "Settings"
-  - tabpanel "Files":
+    - tab "Library" [selected]
+    - tab "Instructions"
+  - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Filter this task's files by name"
+    - searchbox "Search library"
+    - button "Filter and sort"
     - heading "Sent in chat" [level=3]
     - list "Sent in chat":
       - listitem:
@@ -200,7 +202,7 @@
         - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
       - listitem:
         - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
-    - paragraph: 7 more of this task's files didn't fit here. The filter searches only the files listed above.
+    - paragraph: 7 more of this task's files didn't fit here. Search covers only the files listed above.
     - heading "Workspace" [level=3]
     - list:
       - listitem:
