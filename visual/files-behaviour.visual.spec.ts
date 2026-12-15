@@ -41,8 +41,25 @@ test.describe("the pane's tab bar", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=details`, "light");
     const heights = async () => tabs(page).evaluateAll((all) => all.map((tab) => tab.clientHeight));
     const before = await heights();
-    // A text size at which narrower padding is enough.
-    await page.addStyleTag({ content: ".work-panel .tab { font-size: 17px; }" });
+    // A text size at which narrower padding is enough: the first, a quarter pixel at a time, at
+    // which the tabs no longer fit at their own padding. Which size that is depends on how the
+    // words are drawn (macOS and Linux differ by a fraction), so it is found, not written down.
+    const drawn = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+    const own = await tabs(page)
+      .first()
+      .evaluate((tab) => parseFloat(getComputedStyle(tab).fontSize));
+    await expect(bar(page)).toHaveAttribute("data-fit", "normal");
+    for (let size = own + 0.25; size < 24; size += 0.25) {
+      await page.addStyleTag({ content: `.work-panel .tab { font-size: ${size}px; }` });
+      await drawn();
+      if ((await bar(page).getAttribute("data-fit")) !== "normal") break;
+    }
     await expect(bar(page)).toHaveAttribute("data-fit", "narrow");
     expect(
       await tabs(page)
