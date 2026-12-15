@@ -110,6 +110,7 @@ function sheet(options: {
   where?: string;
   choose?: boolean;
   left?: boolean;
+  every?: boolean;
   run?: BringRun;
   removed?: string;
   folder?: boolean;
@@ -130,7 +131,9 @@ function sheet(options: {
         ? { at: "choose", home: HOME }
         : options.left
           ? { at: "left" }
-          : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
+          : options.every
+            ? { at: "items" }
+            : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
       onAgain: () => {},
       ...(options.folder ? { onChooseFolder: async () => null } : {}),
       ...(options.typed ? { onTypeFolder: async () => null } : {}),
@@ -268,6 +271,26 @@ describe("what came over", () => {
     const none = text(sheet({ run: run(0, 3) }));
     expect(none).toContain("\n112 chats · 3 routines · 5 skills\n");
     expect(none).not.toContain("are paused so nothing runs twice");
+  });
+
+  it("lists every item that stayed behind under its group, from Show every item", () => {
+    const listed = run(3, 3);
+    listed.results[0]!.bots[0]!.items = [
+      { code: "skillSecretFiles", where: "workspace/skills/brew/.env" },
+      { code: "messagePictures", where: "Morning plans", count: 38 },
+      { code: "mystery", where: "agents/main/sessions/old.jsonl" },
+      { code: "filesKept", where: "workspace/MEMORY.md" },
+    ];
+    // An engine that lists no item gives only the groups.
+    expect(text(sheet({ run: run(3, 3), left: true }))).not.toContain("Show every item");
+    expect(text(sheet({ run: listed, left: true }))).toContain("\nShow every item\n");
+    const every = text(sheet({ run: listed, every: true }));
+    expect(every).toContain(
+      "\nEvery item\nSign-ins and keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
+    );
+    // 45 counted, 40 of them listed; a person's own change kept here is neither.
+    expect(every).toContain("\n5 more aren't listed.\n");
+    expect(every).not.toContain("MEMORY.md");
   });
 
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {
@@ -521,6 +544,7 @@ describe("the desk's round 2", () => {
       title: "Couldn't be read",
       line: "They stay as they are in Hermes.",
       count: 8,
+      has: expect.any(Function),
     });
   });
 
@@ -1002,17 +1026,17 @@ describe("the desk's round 3", () => {
     expect(text(firstRun({ found: found([]) }))).not.toContain("No bots found");
   });
 
-  it("a source in the way is a grey sentence and its button; a long one puts the button under it on a phone", () => {
+  it("a source in the way is a grey sentence and its button", () => {
     const home = (why?: "folder" | "settings"): Found => ({
       status: "ready",
       homes: [
         { id: HOME, product: "openclaw", name: ".openclaw", bots: null, ...(why ? { why } : {}) },
       ],
     });
+    // Whether the button goes under a long one on a phone is measured in the page (visual tests).
     for (const why of [undefined, "folder", "settings"] as const) {
-      const row = sheet({ found: home(why) }).split('data-testid="bring-source"')[0]!;
       expect(sheet({ found: home(why) })).not.toContain("bring-warn");
-      expect(row.includes("data-long-stop")).toBe(why !== undefined);
+      expect(text(sheet({ found: home(why) }))).toContain("\nTry again\n");
     }
   });
 
@@ -1213,6 +1237,7 @@ describe("bots on an agent this version can't run", () => {
         title: "A bot that uses an unsupported agent",
         line: "This version of Clawtrate can't run its agent. Nothing changed for this bot.",
         count: 1,
+        has: expect.any(Function),
       },
     ]);
     expect(total).toBe(1);

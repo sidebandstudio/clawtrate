@@ -161,6 +161,30 @@ p.fr-line.bring-folder-note {
   color: var(--text-muted);
 }
 
+/* Every item: each group's title over its card, and one line a place, a long path broken anywhere. */
+.bring-items + .bring-items {
+  margin-top: 14px;
+}
+
+.bring-group {
+  margin: 0;
+  padding: 0 4px 6px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.bring-sheet .bring-item {
+  min-height: 0;
+  padding: 9px 0;
+}
+
+.bring-sheet p.bring-where {
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
 .bring-unfold {
   display: inline-flex;
   align-items: center;
