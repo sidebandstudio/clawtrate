@@ -545,6 +545,40 @@ describe("turns", () => {
     expect(record.view((state) => state.given(shown.messages[1]!.id))).toBe(true);
   });
 
+  it("F-113: reopens a question whose answer is cancelled before its turn begins", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [{ type: "ask", id: "q1", kind: "question", prompt: "Which one?", options: YES_NO }],
+        [{ type: "say", pieces: ["Thanks"] }],
+      ],
+    });
+    const { record, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+    command(record, "turn.stop", { turnId });
+    await worker.drain();
+    const given = answer(record, turnId, "q1");
+    const sent = given.events.find((event) => event.kind === "message.sent");
+    command(record, "queued.cancel", { messageId: sent?.payload.messageId });
+    await worker.drain();
+    let shown = record.snapshot(taskId);
+    // The agent never had the answer: the question is open again, as it was before it.
+    expect(shown.requests).toMatchObject([{ id: "q1", status: "open", answer: null }]);
+    expect(shown.requests[0]).not.toHaveProperty("answeredAt");
+    expect(shown.messages.filter((message) => message.answers !== undefined)).toEqual([]);
+
+    answer(record, turnId, "q1", "no");
+    await worker.drain();
+    shown = record.snapshot(taskId);
+    expect(shown.requests).toMatchObject([{ status: "answered", answer: { optionId: "no" } }]);
+    expect(shown.messages.slice(-2)).toMatchObject([
+      { role: "person", text: 'Answer to "Which one?": No', answers: { turnId, requestId: "q1" } },
+      { role: "bot", text: "Thanks" },
+    ]);
+  });
+
   it("keeps no message for a skipped question or an approval's answer", async () => {
     const asks = (kind: "approval" | "question") =>
       new ScriptedAgent({

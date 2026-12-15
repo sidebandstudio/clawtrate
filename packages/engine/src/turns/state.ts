@@ -456,6 +456,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // The folder it began in goes with it.
     db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    // An answer the agent never had: its question is open again, as before it was answered.
+    db.prepare(
+      `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL
+       WHERE status = 'answered' AND (turn_id, id) =
+         (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
+          FROM messages WHERE id = ?)`,
+    ).run(messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
     db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);
