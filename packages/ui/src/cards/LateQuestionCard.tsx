@@ -146,8 +146,8 @@ export function LateQuestionCard({
             {writable && (
               <label className="own-answer">
                 <span className="visually-hidden">{QUESTION_WORDS.ownAnswer}</span>
-                <input
-                  type="text"
+                <textarea
+                  rows={1}
                   placeholder={QUESTION_WORDS.ownAnswer}
                   value={own[number] ?? ""}
                   readOnly={sending}
