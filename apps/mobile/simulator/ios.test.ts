@@ -6222,7 +6222,8 @@ describe("the iOS app", () => {
           tap({ id: "search-button", text: "Search" }),
           waitFor({ id: "search-field" }, 20_000),
           { inputText: "Roses" },
-          waitFor({ id: "search-status", text: `.*${lit("No results for “Roses”.")}.*` }, 30_000),
+          // The words are in the status row's text, not on the row itself.
+          waitFor({ text: lit("No results for “Roses”.") }, 30_000),
         ]);
         // The other bot keeps its folder: its job is read from its own file there.
         expect((await engineBotNamed(url, credential, "Otto")).job).toBe(
