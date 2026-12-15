@@ -285,7 +285,7 @@ function Sources({
 
 /**
  * A source's row: its bots and Bring over, or the stop that holds it and Try again. A stop's
- * sentence that runs past three lines beside its button gets `data-long-stop`, which puts the button
+ * sentence that runs past two lines beside its button gets `data-long-stop`, which puts the button
  * under it at phone width (bring.css). It is measured beside the button each time, so moving the
  * button under never changes the answer; while the home is read again the row stays as it was.
  */
@@ -311,7 +311,7 @@ function SourceRow({
       li.removeAttribute("data-long-stop");
       const sentence = line.current!;
       const lines = sentence.offsetHeight / parseFloat(getComputedStyle(sentence).lineHeight);
-      li.toggleAttribute("data-long-stop", lines > 3.5);
+      li.toggleAttribute("data-long-stop", lines > 2.5);
     };
     measure();
     // The card's width is the row's, beside or under: only a change of it is measured again.

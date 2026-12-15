@@ -148,7 +148,7 @@ const LISTED: ImportResult = {
   })),
 };
 
-/** A computer's own name: its stop's sentence, under 64 characters, is four lines beside Try again. */
+/** A computer's own name: its stop's sentence, under 64 characters, runs past two lines beside Try again. */
 const NAMED = "Otto's Mac mini";
 
 /** Whether a source's button sits under its sentence, not beside it. */
@@ -502,8 +502,8 @@ for (const theme of ["dark", "light"] as const) {
           "Couldn't read OpenClaw on this Mac. Press Try again.",
         );
         await expect(openclaw.getByRole("button")).toHaveText("Try again");
-        // Three lines beside it at phone width: Try again stays beside.
-        expect(await buttonUnder(openclaw)).toBe(false);
+        // Past two lines beside it at phone width: Try again goes under; at 1440 it stays beside.
+        expect(await buttonUnder(openclaw)).toBe(size.name === "phone");
         await expect(hermes.getByRole("button")).toHaveText("Bring over");
         await picture(page, name("in-the-way"));
       });
@@ -1146,14 +1146,14 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("in-the-way-folder"));
       });
 
-      test("8: a computer's own name puts Try again under its four-line sentence on a phone", async ({
+      test("8: a computer's own name puts Try again under its sentence on a phone", async ({
         page,
       }) => {
         const opened = await sheet(page, theme, { readable: false, computer: NAMED });
         const row = opened.getByTestId("bring-source").first();
         const stop = `Couldn't read OpenClaw on ${NAMED}. Press Try again.`;
         await expect(row).toContainText(stop);
-        // Short of 64 characters, yet past three lines beside the button at phone width.
+        // Short of 64 characters, yet past two lines beside the button at phone width.
         expect(stop.length).toBeLessThan(64);
         expect(await buttonUnder(row)).toBe(size.name === "phone");
         await picture(page, name("in-the-way-long-name"));
