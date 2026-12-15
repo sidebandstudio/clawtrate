@@ -188,7 +188,7 @@ test("#1370: a page in the bot's folder is drawn in a frame that allows nothing:
   expect(elsewhere).toEqual([]);
 });
 
-test("a PDF, an Office file and a recording in the bot's folder say they can't be shown here: the engine's reader takes text and pictures", async ({
+test("a PDF, an Office file and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Mallow");
@@ -200,17 +200,20 @@ test("a PDF, an Office file and a recording in the bot's folder say they can't b
   await openBotFolder(page, URL, "Mallow");
   const reader = files(page).getByTestId("file-reader");
   for (const [name, type] of [
-    ["report.pdf", "application/pdf"],
-    ["plan.docx", "application/octet-stream"],
-    ["song.mp3", "application/octet-stream"],
+    ["report.pdf", "PDF"],
+    ["plan.docx", "Word document"],
+    ["song.mp3", "Recording"],
   ] as const) {
     await row(page, name).click();
     await expect(reader.getByRole("heading", { name })).toBeVisible();
-    await expect(reader).toContainText(
-      `${name} isn't text or a picture, so it can't be shown here.`,
-    );
-    // The type is the engine's, from the file's own bytes.
-    await expect(reader.getByRole("definition").filter({ hasText: type })).toHaveCount(1);
+    await expect(reader).toContainText("There's no preview for this kind of file.");
+    await expect(
+      reader.getByTestId("reader-cannot").getByRole("button", { name: "Save" }),
+    ).toBeVisible();
+    await expect(
+      reader.getByRole("definition").filter({ hasText: new RegExp(`^${type}$`) }),
+    ).toHaveCount(1);
+    await expect(reader).not.toContainText("application/");
     await back(page).click();
   }
 });
