@@ -9,8 +9,11 @@ import {
   type ImportHome,
   type ImportResult,
 } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { CHOSEN_LINK, CHOSEN_MISSING, CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
+import { BringNotice } from "../src/import/BringBotsOver.tsx";
 import {
   addedChats,
   botStates,
@@ -1116,6 +1119,55 @@ describe("where a bringing over is shown, and what it says it did", () => {
     expect(run.hold.startUnsure).toBe(true);
     run.hold.dismissStartUnsure();
     expect(run.hold.startUnsure).toBe(false);
+  });
+
+  it("keeps a start it can't confirm said beside the next run's notice, each closed on its own", async () => {
+    let starts = 0;
+    const run = bridged((step) => {
+      if (step.type === "importStart")
+        return Promise.resolve(
+          ++starts === 1 ? { importId: null, unconfirmed: true } : { importId: "import-2" },
+        );
+      if (step.type === "importResult")
+        return Promise.resolve({
+          id: "import-2",
+          status: "failed",
+          bots: [
+            { source: BOT.source, botId: "pebble", came: {}, left: {}, paused: 0 },
+            { source: SCOUT.source, botId: null, came: {}, left: {}, paused: 0 },
+          ],
+        });
+      return undefined;
+    });
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    // Drawn as the shell draws it, the sheet closed.
+    const shown = () =>
+      [
+        ...renderToStaticMarkup(
+          createElement(BringNotice, {
+            run: run.hold.run,
+            onShow: () => {},
+            onRetry: () => {},
+            onClose: () => {},
+            startUnsureOn: run.hold.startUnsure ? "homelab" : null,
+          }),
+        ).matchAll(/<p>([^<]*)<\/p>/g),
+      ].map((line) => line[1]!.replaceAll("&#x27;", "'"));
+    const partway = "Bringing bots over stopped partway. 1 of 2 are here.";
+    const unsure =
+      "We couldn't confirm whether the import started on homelab. It may still be running.";
+    // The newer run's notice first, the earlier one's still there.
+    expect(shown()).toEqual([partway, unsure]);
+    run.hold.clear();
+    expect(shown()).toEqual([unsure]);
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    expect(shown()).toEqual([partway, unsure]);
+    run.hold.dismissStartUnsure();
+    expect(shown()).toEqual([partway]);
   });
 
   it("goes on with a start whose answer came though the shell never confirmed it", async () => {
