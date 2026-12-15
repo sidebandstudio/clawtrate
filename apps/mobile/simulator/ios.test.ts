@@ -2043,6 +2043,7 @@ describe("the iOS app", () => {
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Yarrow"]));
       // Yarrow writes the PDF in its own folder and links it by its path; the engine hands it over.
       const [yarrow] = await engineBots(engine.url, engine.credential, ["Yarrow"], ENGINE_LINKER);
       const key = await engineTask(engine.url, engine.credential, yarrow!, "Link check");
@@ -2051,7 +2052,7 @@ describe("the iOS app", () => {
       launch({ fresh: true, engine: true });
       await steps("reply-file-link", [
         waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-${yarrow}` }, 60_000),
+        homeRow({ id: `bot-${yarrow}` }),
         ...openBotTasks(yarrow!),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
