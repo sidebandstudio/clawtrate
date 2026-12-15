@@ -812,6 +812,8 @@ export interface ShellBot {
    * never down, and never a count an earlier bot of the same id had.
    */
   pictureRev: number;
+  /** How many archived tasks this bot has; present only when at least one. */
+  archivedTasks?: number;
 }
 
 /**
