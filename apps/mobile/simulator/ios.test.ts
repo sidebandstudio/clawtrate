@@ -9418,7 +9418,7 @@ describe("the iOS app", () => {
       launch({ fresh: true, engine: true });
       await steps("make-bot-elsewhere", [
         waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-${otto}` }, 60_000),
+        homeRow({ id: `bot-${otto}` }),
         ...openBotTasks(otto!),
         waitFor({ id: `task-${key}` }, 60_000),
         tap({ id: `task-${key}` }),
