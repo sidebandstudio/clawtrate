@@ -293,6 +293,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+K");
       const palette = page.getByTestId("search-palette");
       await page.keyboard.type("disk");
+      await expect(palette.getByTestId("search-announcer")).not.toHaveText("");
       const rows = palette.getByTestId("search-group-messages").getByRole("option");
       await expect(rows.first()).toBeVisible();
       // The line's last letter, the time's, is inside the line: nothing after the title is cut.
