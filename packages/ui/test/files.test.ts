@@ -139,7 +139,7 @@ describe("content put together from its chunks", () => {
     }
   }, 60_000);
 
-  it("F-731: a failed transfer of a file without a preview can be retried", async () => {
+  it("F-733: a failed transfer of a file without a preview can be retried", async () => {
     const bridge = {
       invoke: async () => {
         throw new Error("The transfer ended.");

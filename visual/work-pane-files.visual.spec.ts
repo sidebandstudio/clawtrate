@@ -1,4 +1,4 @@
-// The Work pane's files with no dead end (F-731): a file in the bot's folder that no view draws
+// The Work pane's files with no dead end (F-733): a file in the bot's folder that no view draws
 // shows its type in words and saves with Save; the Computer tab of a bot that can use this Mac says
 // why it is empty while the connection is away; the whole window reads text in a column under its title, and is not offered for
 // a file with nothing to show; a folder past 12 items has a filter. Dark, at 1440 and phone width.
@@ -61,7 +61,7 @@ for (const size of [WIDE, PHONE])
   test.describe(`the Work pane's files, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-731: a file in the bot's folder that no view draws shows its type in words, and Save keeps its bytes", async ({
+    test("F-733: a file in the bot's folder that no view draws shows its type in words, and Save keeps its bytes", async ({
       page,
     }) => {
       await inFolder(page, `${FILES}&files=save`, "out", true);
@@ -85,7 +85,7 @@ for (const size of [WIDE, PHONE])
       await expect(reader.getByRole("button", { name: "Save archive.bin" })).toBeVisible();
     });
 
-    test("F-731: the Computer tab says it is reconnecting while the connection is away", async ({
+    test("F-733: the Computer tab says it is reconnecting while the connection is away", async ({
       page,
     }) => {
       await macTab(page);
@@ -95,7 +95,7 @@ for (const size of [WIDE, PHONE])
       await expect(page).toHaveScreenshot(`work-pane-mac-reconnecting-dark-${size.name}.png`);
     });
 
-    test("F-731: a folder past 12 items has a filter by name, with how many match", async ({
+    test("F-733: a folder past 12 items has a filter by name, with how many match", async ({
       page,
     }) => {
       await inFolder(page, `${FILES}&files=loaded`, "logs");
@@ -114,7 +114,7 @@ for (const size of [WIDE, PHONE])
       await expect(filter).toHaveValue("");
     });
 
-    test("F-731: a file with nothing to show is not offered the whole window", async ({ page }) => {
+    test("F-733: a file with nothing to show is not offered the whole window", async ({ page }) => {
       await handed(page, "voice-note.wav");
       const reader = page.getByTestId("artifact-reader");
       await expect(reader.getByTestId("artifact-cannot")).toBeVisible();
@@ -122,7 +122,7 @@ for (const size of [WIDE, PHONE])
       await expect(reader.getByTestId("artifact-wide")).toHaveCount(0);
     });
 
-    test("F-731: a Markdown file reads in a column centred under its title, as wide as the composer", async ({
+    test("F-733: a Markdown file reads in a column centred under its title, as wide as the composer", async ({
       page,
     }) => {
       await handed(page, "disk-report.md");

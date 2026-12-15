@@ -9,6 +9,8 @@ import type { ArtifactRequest } from "./ArtifactReader.tsx";
 /** What "Open file" asks the pane to show. */
 export type FileRequest = {
   path: string;
+  /** "workspace": a file of the bot's folder, found by search, not one of the task's. */
+  source: "task" | "workspace";
   /** The step it came from: a write opens on its change, a read on the source. */
   stepId: string | null;
   view: "changes" | "source" | null;

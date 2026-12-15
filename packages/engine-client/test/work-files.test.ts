@@ -160,7 +160,7 @@ describe("the bot's own folder, on the engine", () => {
     expect(text(read)).toBe("File 200.\n");
   });
 
-  it("F-731: a file no view draws comes with its whole bytes, for Save", async () => {
+  it("F-733: a file no view draws comes with its whole bytes, for Save", async () => {
     const { me, botId, write } = await botWith([]);
     write("out/archive.bin", "PK\u0000\u0001archive");
     const read = await me.apply({

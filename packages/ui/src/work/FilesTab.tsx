@@ -269,8 +269,12 @@ export function FilesTab({
       { kind: "task" },
       {
         kind: "file",
-        source: "task",
+        source: request.source,
         path: request.path,
+        // Search finds files only on the engine, which names them by their path in the folder.
+        ...(request.source === "workspace"
+          ? { name: request.path.split("/").pop()!, folder: folderOf(request.path) }
+          : {}),
         size: null,
         view: request.view,
         stepId: request.stepId,
