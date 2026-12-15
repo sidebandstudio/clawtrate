@@ -133,10 +133,10 @@ for (const size of [WIDE, PHONE]) {
         .getByRole("button", { name: /^Otto\b/ })
         .click();
       await showList(page);
-      await page
-        .getByTestId("bot-list")
-        .getByRole("button", { name: /^Marlow\b/ })
-        .click();
+      const marlow = page.getByTestId("bot-list").getByRole("button", { name: /^Marlow\b/ });
+      await marlow.click();
+      // One pane: the first press shows Marlow's tasks, the second opens it.
+      if (size === PHONE) await marlow.click();
       await offeredOnce(page);
 
       // A reconnect while it is offered.

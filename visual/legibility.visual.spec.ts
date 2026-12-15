@@ -162,10 +162,11 @@ const SCENES: Scene[] = [
     name: "fourteen tasks shown",
     query: `scene=main&${OTTO_DISK}`,
     prepare: async (page) => {
-      if (!(await page.getByRole("button", { name: "Show all 14" }).isVisible())) {
+      // Fourteen tasks and Main.
+      if (!(await page.getByRole("button", { name: "Show all 15" }).isVisible())) {
         await page.getByRole("button", { name: "Back to bots" }).click();
       }
-      await page.getByRole("button", { name: "Show all 14" }).click();
+      await page.getByRole("button", { name: "Show all 15" }).click();
     },
   },
   { name: "work docked", query: `scene=main&${OTTO_DISK}&panel=open` },

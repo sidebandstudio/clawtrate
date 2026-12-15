@@ -445,6 +445,11 @@ export async function openMain(page: Page, e: StopEngine, bot: string) {
     .getByTestId("bot-list")
     .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
     .click();
+  // The bot opens where it was left; Main in its tasks is its main conversation.
+  await page
+    .getByRole("list", { name: `${bot}'s tasks` })
+    .getByTestId("main-task")
+    .click();
   await expect(composer(page)).toBeVisible();
 }
 

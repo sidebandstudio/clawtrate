@@ -918,7 +918,8 @@ if (hostedMac)
         await page.getByRole("button", { name: "Hide work panel" }).click();
       const row = page.getByTestId("bot").first();
       const rowBox = (await row.boundingBox())!;
-      await page.mouse.click(rowBox.x + rowBox.width - 8, rowBox.y + rowBox.height / 2, {
+      // A right-click on the row, left of its hover menu control, which holds the row's right end.
+      await page.mouse.click(rowBox.x + rowBox.width - 40, rowBox.y + rowBox.height / 2, {
         button: "right",
       });
       const menu = page.getByRole("menu");

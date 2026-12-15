@@ -189,7 +189,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Settings on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("F-228: Appearance and the machine menu share light or dark and Your messages", async ({
+    test("F-228: Appearance holds light or dark and Your messages, and the machine menu neither", async ({
       page,
     }) => {
       const settings = await openSettings(page, "Appearance");
@@ -202,11 +202,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await escapeSettings(page);
       if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
       await page.getByRole("button", { name: "This Mac, running." }).click();
-      await expect(page.getByRole("menuitemradio", { name: "Light" })).toBeChecked();
-      await page.getByRole("menuitemradio", { name: "Neutral" }).click();
+      await expect(
+        page.getByRole("menu").getByRole("menuitem", { name: "Settings" }),
+      ).toBeVisible();
+      await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+      await page.keyboard.press("Escape");
       await page.keyboard.press("ControlOrMeta+,");
       await settings.getByRole("button", { name: "Appearance", exact: true }).click();
-      await expect(settings.getByRole("radio", { name: "Neutral" })).toBeChecked();
+      await expect(
+        page.getByRole("radiogroup", { name: "Appearance" }).getByRole("radio", { name: "Light" }),
+      ).toBeChecked();
     });
 
     // Machines itself (This Mac where the bots live, Add a machine, the phone) is drawn by

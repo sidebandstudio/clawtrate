@@ -38,8 +38,12 @@ async function newBot(page: Page, bot: string, url = URL): Promise<void> {
 /** A new bot's page, on a new task of its own from the rail's New menu. */
 async function newTask(page: Page, bot: string, url = URL): Promise<void> {
   await newBot(page, bot, url);
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: `New task for ${bot}` }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
+    "title",
+    new RegExp(`^New task for ${bot} `),
+  );
+  await page.getByTestId("new-task-row").click();
   await expect(tasksOf(page, bot).locator('[data-testid="task"][aria-current="true"]')).toHaveCount(
     1,
   );
