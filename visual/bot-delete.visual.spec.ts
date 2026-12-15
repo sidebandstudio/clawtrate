@@ -175,7 +175,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       );
       // Kept on disk, and gone for the app: the keep list agrees with the red line.
       await expect(dialog.getByTestId("delete-stays")).toContainText(
-        "Its tasks and routines, on disk only; the app can't bring them back",
+        "Its tasks and routines stay on this computer's disk; the app can't bring them back",
       );
       await settle(page);
       await expect(page).toHaveScreenshot(`delete-bot-engine-dark-${size.name}.png`);

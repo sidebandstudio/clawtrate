@@ -86,7 +86,7 @@
   - text: Also remove this bot's folder
   - heading "Clawtrate asks this Mac to keep" [level=3]
   - list:
-    - listitem: Its tasks and routines, on disk only; the app can't bring them back
+    - listitem: Its tasks and routines stay on this computer's disk; the app can't bring them back
     - listitem: Its folder, with its job, instructions, memory, skills and files
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
