@@ -550,7 +550,13 @@ function RunEndingCard({
   ) {
     const where = connection.computer ?? "this computer";
     const name = AGENT_FACTS[agent].name;
-    const ready = engineAgents?.find((each) => each.agent === agent)?.state === "ready";
+    // Ready only by a look that ended after the turn did: an earlier one said ready before it failed.
+    const look = engineAgents?.find((each) => each.agent === agent);
+    const ready =
+      look?.state === "ready" &&
+      typeof look.lookedAt === "number" &&
+      run.endedAt !== null &&
+      look.lookedAt > run.endedAt;
     return (
       <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
         <p className="fr-name">{ready ? FR.readyOn(name, where) : FR.cantAnswer(bot.name)}</p>

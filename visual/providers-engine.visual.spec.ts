@@ -831,44 +831,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           const { clawtrateFixture } = window as unknown as {
             clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
           };
-          const row = (agent: "claude" | "codex", state: "ready" | "not-found") => ({
-            agent,
-            state,
-            canInstall: true,
-            canSignIn: true,
-            installCommand: null,
-            installing: false,
-            installUnfinished: false,
-            signingIn: false,
-            lastSignIn: null,
-          });
-          clawtrateFixture.setState((state) => ({
-            ...state,
-            connection: {
-              ...state.connection,
-              engine: true,
-              computer: "this Mac",
-              scopes: ["read", "operate", "manage", "owner"],
-            },
-            engineAgents: [row("claude", claude), row("codex", "ready")],
-            accounts: {
-              ...state.accounts,
-              bindings: state.accounts.bindings.map((each) =>
-                each.botId === "otto" ? { ...each, provider: "claude" } : each,
+          clawtrateFixture.setState((state) => {
+            // Looked at a second after the turn ended: what the look says is newer than the turn.
+            const ended = Object.values(state.transcripts)
+              .flatMap((each) => each.runs)
+              .find((run) => run.error)!.endedAt!;
+            const row = (agent: "claude" | "codex", state: "ready" | "not-found") => ({
+              agent,
+              state,
+              canInstall: true,
+              canSignIn: true,
+              installCommand: null,
+              installing: false,
+              installUnfinished: false,
+              signingIn: false,
+              lastSignIn: null,
+              lookedAt: ended + 1_000,
+            });
+            return {
+              ...state,
+              connection: {
+                ...state.connection,
+                engine: true,
+                computer: "this Mac",
+                scopes: ["read", "operate", "manage", "owner"],
+              },
+              engineAgents: [row("claude", claude), row("codex", "ready")],
+              accounts: {
+                ...state.accounts,
+                bindings: state.accounts.bindings.map((each) =>
+                  each.botId === "otto" ? { ...each, provider: "claude" } : each,
+                ),
+              },
+              transcripts: Object.fromEntries(
+                Object.entries(state.transcripts).map(([key, transcript]) => [
+                  key,
+                  {
+                    ...transcript,
+                    runs: transcript.runs.map((run) =>
+                      run.error ? { ...run, error: { message: "", kind: "not-found" } } : run,
+                    ),
+                  },
+                ]),
               ),
-            },
-            transcripts: Object.fromEntries(
-              Object.entries(state.transcripts).map(([key, transcript]) => [
-                key,
-                {
-                  ...transcript,
-                  runs: transcript.runs.map((run) =>
-                    run.error ? { ...run, error: { message: "", kind: "not-found" } } : run,
-                  ),
-                },
-              ]),
-            ),
-          }));
+            };
+          });
         }, claude);
       await agents("not-found");
       const card = page.getByTestId("agent-missing");
