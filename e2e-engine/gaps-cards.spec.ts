@@ -465,12 +465,12 @@ test("F-628: a bot makes a bot with the person in its main conversation: two que
 test("F-726: a bot asked for a new bot in another of its tasks makes none, and the failed card opens its main chat", async ({
   page,
 }) => {
-  await seedBot(own.url, "Siskin");
-  await openMain(page, "Siskin");
+  await seedBot(own.url, "Chiffchaff");
+  await openMain(page, "Chiffchaff");
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Siskin" }).click();
+  await page.getByRole("menuitem", { name: "New task for Chiffchaff" }).click();
   const current = page
-    .getByRole("list", { name: "Siskin's tasks" })
+    .getByRole("list", { name: "Chiffchaff's tasks" })
     .locator('[data-testid="task"][aria-current="true"]');
   await expect(current).toHaveCount(1);
   await send(page, "Please make a new bot from this task");
@@ -484,9 +484,9 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
   await expect(card).toHaveAttribute("data-status", "failed");
   await card.locator(":scope > summary").click();
   const offer = card.getByTestId("make-bot-main-chat");
-  await expect(offer).toContainText("Siskin makes new bots only from its main chat.");
-  await offer.getByRole("button", { name: "Open chat with Siskin" }).click();
-  await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Siskin\b/);
+  await expect(offer).toContainText("Chiffchaff makes new bots only from its main chat.");
+  await offer.getByRole("button", { name: "Open chat with Chiffchaff" }).click();
+  await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Chiffchaff\b/);
   await expect(current).toHaveCount(0);
   // Its main chat offers nothing of the kind.
   await expect(page.getByTestId("make-bot-main-chat")).toHaveCount(0);

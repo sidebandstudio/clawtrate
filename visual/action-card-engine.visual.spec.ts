@@ -145,9 +145,8 @@ async function turnIs(page: Page, held: TaskRecord) {
 }
 
 const REFUSED =
-  "You can make a bot only from your main chat. Tell the person that, and how to get there: " +
-  "choose your name in the sidebar, above your tasks, or your row on Home on the iPhone, then " +
-  "ask you there.";
+  "Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, " +
+  "above its tasks, or Otto's row on Home on the iPhone, then ask there.";
 
 /** Otto's turn with one refused `make_bot` call, failed with the reason the adapter kept, if any. */
 function refused(detail: string | null): TaskRecord {

@@ -33,11 +33,10 @@ const HOLD: ScriptStep[] = [
   { type: "say", pieces: ["Done"] },
 ];
 
-/** Said to the bot, for it to tell the person where its main chat is, in the app's words. */
+/** Ada's refusal outside its main chat, which its failed card shows the person too. */
 const NOT_MAIN =
-  "You can make a bot only from your main chat. Tell the person that, and how to get there: " +
-  "choose your name in the sidebar, above your tasks, or your row on Home on the iPhone, then " +
-  "ask you there.";
+  "Ada makes new bots only from its main chat. To get there, choose Ada in the sidebar, " +
+  "above its tasks, or Ada's row on Home on the iPhone, then ask there.";
 const NOT_ASKED =
   "You can make a bot only in a turn the person's own new message started. Tell them: " +
   '"Ask me again in a new message."';
