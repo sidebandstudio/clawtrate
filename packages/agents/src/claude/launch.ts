@@ -55,7 +55,15 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
+import type {
+  AskOnceAnswer,
+  AskOnceInput,
+  NameTaskInput,
+  OpenSessionInput,
+  PermissionMode,
+  TurnFailure,
+} from "../adapter.ts";
+import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
@@ -310,6 +318,30 @@ export function claudeNameCall(
   executable: string,
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
 ): ProgramCall {
+  return claudePrintCall(input, executable, options, CLAUDE_NAME_MODEL, namePrompt(input.text));
+}
+
+/**
+ * One print-mode call of `executable` that answers a question, as `claudeNameCall` asks for a
+ * name, on the model the person chose: no tools (`--tools ""` takes every built-in one, files,
+ * commands and the web), no tool server, no hooks, no slash commands, nothing saved.
+ */
+export function claudeAskCall(
+  input: AskOnceInput,
+  executable: string,
+  options: { readonly managedToolServers: boolean; readonly saveless: boolean },
+): ProgramCall {
+  const stdin = askPrompt(input.prompt, input.schema);
+  return claudePrintCall(input, executable, options, input.model, stdin);
+}
+
+function claudePrintCall(
+  input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+  executable: string,
+  options: { readonly managedToolServers: boolean; readonly saveless: boolean },
+  model: string,
+  stdin: string,
+): ProgramCall {
   return {
     command: executable,
     args: [
@@ -317,7 +349,7 @@ export function claudeNameCall(
       "--output-format",
       "json",
       "--model",
-      CLAUDE_NAME_MODEL,
+      model,
       "--tools",
       "",
       "--settings",
@@ -330,7 +362,7 @@ export function claudeNameCall(
     ],
     cwd: input.cwd,
     env: claudeEnv(input.env, input.home),
-    stdin: namePrompt(input.text),
+    stdin,
   };
 }
 
@@ -347,4 +379,35 @@ export function claudeNameOf(stdout: string): string | undefined {
   if (typeof result !== "object" || result === null) return undefined;
   const { type, is_error: failed, result: text } = result as Record<string, unknown>;
   return type === "result" && failed !== true && typeof text === "string" ? text : undefined;
+}
+
+/**
+ * A question's end in a print-mode call's JSON: its answer, or the failure its result reports, told
+ * by the API's status as a turn's is (429 a usage limit, 401 a sign-in, 404 the model); undefined
+ * when it printed no result.
+ */
+export function claudeAskOf(stdout: string): AskOnceAnswer | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  const result: unknown = Array.isArray(parsed) ? parsed.at(-1) : parsed;
+  if (typeof result !== "object" || result === null) return undefined;
+  const fields = result as Record<string, unknown>;
+  if (fields.type !== "result") return undefined;
+  if (fields.is_error !== true && typeof fields.result === "string")
+    return { answer: fields.result };
+  const status = fields.api_error_status;
+  const kind: "usage_limit" | "not_signed_in" | "model_refused" | "other" =
+    status === 429
+      ? "usage_limit"
+      : status === 401
+        ? "not_signed_in"
+        : status === 404
+          ? "model_refused"
+          : "other";
+  const failure: TurnFailure = { kind };
+  return { failure };
 }

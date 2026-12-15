@@ -8,6 +8,8 @@ import type {
   AgentEvent,
   AgentLimits,
   AgentSession,
+  AskOnceAnswer,
+  AskOnceInput,
   ChangedFile,
   NameTaskInput,
   NoticeEvent,
@@ -100,6 +102,8 @@ export interface ScriptedAgentOptions {
   readonly ran?: Pick<SessionEvent, "model" | "effort" | "tier">;
   /** How it names a task; without one it has no `nameTask`. */
   readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
+  /** How it answers one question; without one it has no `askOnce`. */
+  readonly askOnce?: (input: AskOnceInput) => Promise<AskOnceAnswer>;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -123,11 +127,13 @@ export class ScriptedAgent implements AgentAdapter {
    */
   readonly prompts: string[] = [];
   readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
+  readonly askOnce?: (input: AskOnceInput) => Promise<AskOnceAnswer>;
   readonly #options: ScriptedAgentOptions;
 
   constructor(options: ScriptedAgentOptions) {
     this.#options = options;
     if (options.nameTask !== undefined) this.nameTask = options.nameTask;
+    if (options.askOnce !== undefined) this.askOnce = options.askOnce;
   }
 
   capabilities(): AgentCapabilities {

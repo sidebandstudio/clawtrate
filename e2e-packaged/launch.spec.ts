@@ -603,6 +603,15 @@ test("runs its renderer in the operating system's sandbox", () => {
   expect(kernelSaysSandboxed(APP_PID), "sandbox_check for the main process").toBe(0);
 });
 
+test("F-143: the Mac app includes both executables for computer use", () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  for (const name of ["ClawtrateConsole", "cua-driver"]) {
+    const file = lstatSync(join(APP, "Contents", "Helpers", name));
+    expect(file.isFile(), name).toBe(true);
+    expect(file.mode & 0o100, name).toBeTruthy();
+  }
+});
+
 test("keeps the fuses it was packaged with", async () => {
   // Read from the binary as it was built or installed: Node's own entry points
   // off, and only its archive loaded, checked against its hash.

@@ -31,16 +31,21 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { EngineRecord } from "../src/index.ts";
+import { offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** The latest release when this was written, and an older one, by tag and full commit. */
-const RELEASES = JSON.parse(
+/**
+ * The latest release when this was written, an older one, and the first the engine still accepts,
+ * by tag and full commit. `kindsOnly`: checked only for the agent kinds it is sent.
+ */
+const PINNED = JSON.parse(
   readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
-) as { tag: string; commit: string }[];
+) as { tag: string; commit: string; kindsOnly?: true }[];
+const RELEASES = PINNED.filter((each) => each.kindsOnly !== true);
 
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
@@ -134,7 +139,7 @@ async function app(dir: string, port: number, taskId: string) {
       await new Promise((done) => setTimeout(done, 25));
     }
   };
-  return { ask, look };
+  return { ask, look, errors: () => errors };
 }
 
 /** A record with Ada on Codex's own subscription, and each command as its maker commits it. */
@@ -188,7 +193,7 @@ function engine(path = recordPath()) {
     record = testRecord(path, { newId: randomUUID });
     return record;
   };
-  return { record: () => record, ok, turns, stopOnLimit, failed, retry, written, reopen };
+  return { record: () => record, ok, turns, stopOnLimit, failed, retry, written, reopen, path };
 }
 
 const once = (ids: string[], id: string) => ids.filter((each) => each === id).length;
@@ -294,6 +299,74 @@ describe.each(RELEASES)(
       expect(await frames()).toBe(commands);
       expect(e.written()).toBe(written);
       expect(once(ended.history, f.messageId)).toBe(1);
+    });
+  },
+);
+
+/** What the app holds of the bots, as the driver's `state` line says it. */
+interface Held {
+  bots: string[];
+  accounts: string[];
+  tasks: Record<string, string[]>;
+  agents: string[];
+  thrown: string[];
+}
+
+// No app released before the engine named the kinds it reads knows any but Codex and Claude Code:
+// on an engine offering every kind it knows, with a bot of each, such an app is sent nothing of the
+// others and goes on with its own bots: it lists them, opens one and sends in it, and throws nothing.
+describe.each(PINNED)(
+  "the app released as $tag, on an engine offering every agent it knows",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("lists, opens and sends on its own bots, and is sent nothing of a kind it can't read", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const dir = release(tag, commit);
+      const e = engine();
+      const db = new DatabaseSync(e.path);
+      for (const [id, agent] of [
+        ["otto", "opencode"],
+        ["kira", "kiro"],
+        ["cody", "copilot"],
+      ] as const)
+        db.prepare(
+          `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+           VALUES (?, ?, 'null', ?, 'full', 0, 'ready', ?)`,
+        ).run(id, id, agent, agent);
+      db.close();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      for (const botId of ["otto", "kira", "cody"]) e.ok("task.create", { botId });
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+
+      // Once it holds the shell: its own bot listed, or something thrown.
+      let state: Held | undefined;
+      for (let tries = 0; tries < 200; tries++) {
+        state = ((await older.ask("state")) as { state: Held }).state;
+        if (state.bots.length > 0 || state.thrown.length > 0) break;
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      state = state!;
+      expect(state.thrown).toEqual([]);
+      expect(state.bots).toContain("ada");
+      for (const left of ["otto", "kira", "cody"]) expect(state.bots).not.toContain(left);
+      expect(state.accounts).toEqual(["codex:codex", "claude:claude"]);
+      for (const left of ["otto", "kira", "cody"]) expect(state.tasks).not.toHaveProperty(left);
+      expect(state.tasks.ada).toContain(own);
+      expect(state.agents.every((agent) => agent === "codex" || agent === "claude")).toBe(true);
+
+      // It opens its own bot's task and sends in it, as ever.
+      await older.look(() => true);
+      const answered = (await older.ask("send Hello there")) as { sent?: { messageId: string } };
+      expect(answered.sent?.messageId).toEqual(expect.any(String));
+      const messages = e
+        .record()
+        .snapshot(own)
+        .messages.map((message) => message.text);
+      expect(messages).toContain("Hello there");
+      expect(((await older.ask("state")) as { state: Held }).state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );
