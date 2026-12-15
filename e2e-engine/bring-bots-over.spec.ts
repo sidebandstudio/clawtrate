@@ -2,7 +2,7 @@
 // run, open by itself, says what it found, the sheet brings both bots over, and both are in the rail, the first one's
 // main chat ending in the line where it was brought over. The host is the web host on an engine of
 // its own in this process, which looks only in that home; its scripted agents look signed in.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -42,8 +42,15 @@ async function missingSecondImport(page: Page) {
   });
 }
 
-/** Brings the made-up home's two bots over, with the window's bridge as `bridge` makes it. */
-async function bringsBoth(page: Page, bridge?: (page: Page) => Promise<void>) {
+/**
+ * Brings the made-up home's two bots over, with the window's bridge as `bridge` makes it; `landed`
+ * looks at the sheet once both are here, and leaves it where it found it.
+ */
+async function bringsBoth(
+  page: Page,
+  bridge?: (page: Page) => Promise<void>,
+  landed?: (sheet: Locator) => Promise<void>,
+) {
   const made = makeHome();
   const dir = mkdtempSync(join(tmpdir(), "bring-"));
   const stops: (() => Promise<unknown>)[] = [];
@@ -89,6 +96,7 @@ async function bringsBoth(page: Page, bridge?: (page: Page) => Promise<void>) {
       timeout: 30_000,
     });
     await expect(sheet.getByTestId("bring-here")).toHaveText([/^Pebble.*Open$/, /^Scout.*Open$/]);
+    await landed?.(sheet);
     await sheet.getByTestId("bring-here").first().getByRole("button", { name: "Open" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(page.getByTestId("first-run")).toHaveCount(0);
@@ -109,6 +117,33 @@ async function bringsBoth(page: Page, bridge?: (page: Page) => Promise<void>) {
 
 test("brings a home's two bots over, and the main chat ends in its line", async ({ page }) => {
   await bringsBoth(page);
+});
+
+test("F-727: shows every item that stayed behind, where it was, under why", async ({ page }) => {
+  await bringsBoth(page, undefined, async (sheet) => {
+    await sheet.getByRole("button", { name: /things stayed behind$/ }).click();
+    await expect(sheet.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
+    await sheet.getByRole("button", { name: "Show every item" }).click();
+    await expect(sheet.getByRole("heading", { name: "Every item" })).toBeVisible();
+    // The made-up home's links out of Pebble's workspace, by their paths in the home.
+    const links = sheet
+      .getByTestId("bring-items")
+      .filter({ has: page.getByRole("heading", { name: "Links to files kept elsewhere" }) });
+    await expect(links.getByTestId("bring-item")).toHaveText(
+      [join("workspace", "memory", "linked.md"), join("workspace", "secret.md")],
+      { useInnerText: true },
+    );
+    // A chat's pictures by the chat's title.
+    await expect(
+      sheet
+        .getByTestId("bring-items")
+        .filter({ has: page.getByRole("heading", { name: "Pictures and files inside messages" }) })
+        .getByTestId("bring-item"),
+    ).toHaveText(["Morning plans"]);
+    await sheet.getByRole("button", { name: "Back" }).click();
+    await sheet.getByRole("button", { name: "Back" }).click();
+    await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+  });
 });
 
 test("ends the bringing over when the window never sees the second bot's import running", async ({

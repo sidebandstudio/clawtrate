@@ -7,6 +7,7 @@ import {
   MAX_IMPORT_BOTS,
   sameStamp,
   type ImportBotPreview,
+  type ImportLeftItem,
   type ImportProduct,
   type ReadStamp,
 } from "@clawtrate/core";
@@ -92,6 +93,7 @@ interface Result {
     added?: Record<string, unknown>;
     came: Counts;
     left: Counts;
+    items?: ImportLeftItem[];
   }[];
 }
 interface Listed {
@@ -199,15 +201,18 @@ export const IMPORT_COMMANDS = {
   },
   async importResult({ importId }, { client }) {
     const result = (await client.read("import.result", { importId })) as Result;
-    // Routines are read only once the run has ended: a running one is asked about often.
+    // Routines are read only once the run has ended, and only when one came over: a running run
+    // is asked about often.
     const paused =
-      result.status === "running" ? new Map<string, number>() : await pausedByBot(client);
+      result.status === "running" || !result.bots.some((bot) => (bot.came.schedules ?? 0) > 0)
+        ? undefined
+        : await pausedByBot(client);
     return {
       id: result.id,
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left, added }) => {
+      bots: result.bots.map(({ source, botId: given, came, left, items, added }) => {
         const botId = notReady(left) ? null : given;
         const chats = Object.keys(added ?? {}).length;
         return {
@@ -215,7 +220,11 @@ export const IMPORT_COMMANDS = {
           botId,
           came,
           left,
-          paused: botId === null ? 0 : (paused.get(botId) ?? 0),
+          ...(items === undefined ? {} : { items }),
+          // Not read, it is left out rather than said as none.
+          ...(paused === undefined
+            ? {}
+            : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
           ...(chats > 0 ? { added: chats } : {}),
         };
       }),

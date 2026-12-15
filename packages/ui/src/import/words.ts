@@ -64,6 +64,10 @@ export const BRING_WORDS = {
   pausedNote: (product: ImportProduct) =>
     `Routines are paused so nothing runs twice. Turn them on here once they're off in ${PRODUCT_NAMES[product]}.`,
   whatStayed: "What stayed behind",
+  showEveryItem: "Show every item",
+  everyItem: "Every item",
+  /** Past what the engine lists in one run: counted, not listed. */
+  notListed: (n: number) => (n === 1 ? "1 more isn't listed." : `${n} more aren't listed.`),
   alreadyHere: "Already here",
   nothingNew: "nothing new",
   newChats: (n: number) => many(n, "new chat"),
@@ -288,7 +292,7 @@ const unreadGroup = (product: ImportProduct) => ({
 /** Codes that are a person's own changes here, kept: never counted as left behind. */
 const KEPT = new Set(["filesKept", "schedulesRemoved"]);
 
-/** The groups with a count, in order, zeros left out; then the total. */
+/** The groups with a count, in order, zeros left out, each with the codes it holds; then the total. */
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
   const newer = newerGroup(product);
   // As drawn, the newer version's group goes after pictures and files inside messages.
@@ -298,19 +302,19 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
   const named = new Set([...drawn.flatMap((group) => group.codes), ...routines, unsupported]);
   const sum = (codes: (code: string) => boolean) =>
     Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
+  const holds = (has: (code: string) => boolean) => ({ has, count: sum(has) });
+  const notOffered = holds((code) => code === unsupported);
+  const kinds = holds((code) => routines.includes(code));
   const groups = [
     ...drawn.map((group) => ({
       title: group.title,
       line: group.line,
-      count: sum((code) => group.codes.includes(code)),
+      ...holds((code) => group.codes.includes(code)),
       ...("update" in group ? { update: true as const } : {}),
     })),
-    unsupportedGroup(sum((code) => code === unsupported)),
-    routinesGroup(
-      product,
-      sum((code) => routines.includes(code)),
-    ),
-    { ...unreadGroup(product), count: sum((code) => !named.has(code) && !KEPT.has(code)) },
+    { ...unsupportedGroup(notOffered.count), ...notOffered },
+    { ...routinesGroup(product, kinds.count), ...kinds },
+    { ...unreadGroup(product), ...holds((code) => !named.has(code) && !KEPT.has(code)) },
   ].filter((group) => group.count > 0);
   return { groups, total: groups.reduce((total, group) => total + group.count, 0) };
 }
