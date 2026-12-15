@@ -20,6 +20,7 @@
 - region "Claude Code · Max":
   - button "Back to Providers"
   - heading "Claude Code · Max" [level=3]
+  - text: Used up until 7:20 PM
   - term: Plan
   - definition: Max
   - term: New bots start here
