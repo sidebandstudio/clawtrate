@@ -2194,8 +2194,15 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
-  // The engine hasn't got it yet: Edit and Cancel would name a message it has never seen.
+  // Until the engine's row arrives, Edit and Cancel would name a local id it has never seen.
   const going = message.onItsWay === true;
+  const label = going
+    ? message.unanswered
+      ? "Send unconfirmed"
+      : "Sending"
+    : held
+      ? "Held until you answer"
+      : "Queued";
   const edit = (
     <button
       type="button"
@@ -2224,8 +2231,7 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
-        <b>{going ? "Sending" : held ? "Held until you answer" : "Queued"}</b>{" "}
-        <span>{message.text}</span>
+        <b>{label}</b> <span>{message.text}</span>
       </span>
       {!going && (engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (

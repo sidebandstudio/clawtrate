@@ -120,26 +120,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page);
       const row = page.getByTestId("shelf-row");
       await expect(row.getByRole("button", { name: "Edit" })).toHaveCount(1);
-      // The scene's held message as the engine-client draws it before the engine has it.
-      await page.evaluate((key) => {
-        const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-        fixture.setState((state) => {
-          const transcript = state.transcripts[key]!;
-          const outbox = transcript.outbox.map((message) =>
-            message.status === "held"
-              ? { ...message, id: "sending:1", onItsWay: true as const }
-              : message,
-          );
-          return {
-            ...state,
-            transcripts: { ...state.transcripts, [key]: { ...transcript, outbox } },
-          };
-        });
-      }, KEY);
-      await expect(row).toHaveCount(1);
-      await expect(row).toContainText("Sending");
-      await expect(row.getByRole("button")).toHaveCount(0);
-      await picture(page, `send-held-question-dark-${size.name}.png`);
+      for (const unanswered of [false, true]) {
+        await page.evaluate(
+          ({ key, unanswered }) => {
+            const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+            fixture.setState((state) => {
+              const transcript = state.transcripts[key]!;
+              const outbox = transcript.outbox.map((message) =>
+                message.status === "held"
+                  ? {
+                      ...message,
+                      id: "sending:1",
+                      onItsWay: true as const,
+                      ...(unanswered && { unanswered: true as const }),
+                    }
+                  : message,
+              );
+              return {
+                ...state,
+                transcripts: { ...state.transcripts, [key]: { ...transcript, outbox } },
+              };
+            });
+          },
+          { key: KEY, unanswered },
+        );
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText(unanswered ? "Send unconfirmed" : "Sending");
+        await expect(row.getByRole("button")).toHaveCount(0);
+        const name = unanswered ? "send-unconfirmed-question" : "send-held-question";
+        await picture(page, `${name}-dark-${size.name}.png`);
+      }
     });
   });
 }
