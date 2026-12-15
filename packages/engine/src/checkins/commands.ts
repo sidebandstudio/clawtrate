@@ -168,7 +168,11 @@ function run(
     reason = unrunnable;
   } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
     status = "skipped-busy";
-    reason = "Its last run has not finished.";
+    const waiting =
+      lastTurn.status === "running" &&
+      !lastTurn.stopRequested &&
+      state.openRequests(lastTurn.taskId).some((request) => request.turnId === lastTurn.id);
+    reason = waiting ? "the last run is waiting for you." : "Its last run has not finished.";
   } else if (!ready(state, checkIn.botId)) {
     status = "failed";
     reason = `${state.bot(checkIn.botId)?.name ?? "The bot"} wasn't ready to run it.`;
