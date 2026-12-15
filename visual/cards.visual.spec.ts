@@ -133,7 +133,19 @@ const SHOTS: Shot[] = [
   { name: "messaged-recipient-waiting", scene: "messaged-recipient-waiting", rows: MESSAGED },
   { name: "messaged-no-reply", scene: "messaged-no-reply", rows: MESSAGED },
   { name: "messaged-no-reply-timeout", scene: "messaged-no-reply-timeout", rows: MESSAGED },
-  { name: "messaged-replied", scene: "messaged-replied", rows: MESSAGED },
+  {
+    name: "messaged-replied",
+    scene: "messaged-replied",
+    rows: MESSAGED,
+    prepare: async (page, card) => {
+      await open(page, card);
+      for (const label of ["Open in Marlow", "Show full exchange"]) {
+        const button = card.getByText(label, { exact: true });
+        await expect(button).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(button).toHaveCSS("border-radius", "999px");
+      }
+    },
+  },
   {
     name: "messaged-full-exchange",
     scene: "messaged-replied",
