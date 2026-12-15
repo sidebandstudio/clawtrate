@@ -315,6 +315,8 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * once its target is in view, so a passing check takes no longer.
  */
 const TRANSCRIPT_SCROLL_MS = 180_000;
+/** A message whose words include these, as Maestro reads the bubble. */
+const said = (words: string) => `(?s).*${lit(words)}.*`;
 
 /** Maestro can see an element behind the floating header. Bring it down before pressing it. */
 const scrollToChat = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000): Step[] => [
@@ -8834,17 +8836,23 @@ describe("the iOS app", () => {
         await shootPostures("engine-question-pending");
       }
 
-      // A tap answers it: the card folds to the letter and the answer, and the turn goes on.
-      const route = `${lit(ENGINE_ROUTE)} Answered A, Lake loop\\.`;
+      // A tap answers it: the card leaves, the answer is your message under the question's one
+      // muted line, and the turn goes on. Pressed, the line shows the whole question.
+      const route = { id: "question-quote", text: lit(`Answer to: ${ENGINE_ROUTE}`) };
       await steps("engine-questions-answer", [
         ...scrollToChat({ id: "question-option-A" }, "UP"),
         tap({ id: "question-option-A" }),
-        waitFor({ id: "question-folded", text: route }, 60_000),
+        waitFor(route, 60_000),
+        waitFor({ id: "turn-user", text: said("Lake loop") }, 60_000),
         notSee({ id: "question-card" }),
+        notSee({ id: "question-folded" }),
         waitGone({ id: "running" }, 180_000),
-        scrollTo({ id: "question-folded", text: route }, "UP"),
+        scrollTo(route, "UP"),
       ]);
       await shoot("engine-question-answered");
+      await steps("engine-questions-quote-open", [tap(route), still]);
+      await shoot("engine-question-quote-open");
+      await steps("engine-questions-quote-close", [tap(route), still]);
 
       const bar = { id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_TRIP_NAME}`) };
       const draft = { id: "composer-field", text: "Coast weekend" };
@@ -8911,14 +8919,13 @@ describe("the iOS app", () => {
       await shootPostures("engine-question-restored");
       await steps("engine-questions-typed-send", [
         tap({ id: "send" }),
-        waitFor(
-          { id: "question-folded", text: `${lit(ENGINE_TRIP_NAME)} Answered Coast weekend\\.` },
-          60_000,
-        ),
+        waitFor({ id: "question-quote", text: lit(`Answer to: ${ENGINE_TRIP_NAME}`) }, 60_000),
+        waitFor({ id: "turn-user", text: said("Coast weekend") }, 60_000),
+        notSee({ id: "question-folded" }),
         waitGone({ id: "running" }, 180_000),
       ]);
 
-      // Dismissed: no answer is sent, the card folds to Dismissed, and the turn goes on.
+      // Dismissed: no answer is sent, the card leaves nothing in its place, and the turn goes on.
       await steps("engine-questions-dismiss", [
         ...ask("Plan it once more"),
         // Centering the card's × can scroll it behind the answer bar's × on the cover.
@@ -8926,8 +8933,9 @@ describe("the iOS app", () => {
         waitGone({ id: "jump-to-latest" }, 20_000),
         still,
         tap({ id: "question-dismiss" }),
-        waitFor({ id: "question-folded", text: `${lit(ENGINE_ROUTE)} Dismissed\\.` }, 60_000),
+        waitGone({ id: "question-card" }, 60_000),
         waitGone({ id: "running" }, 180_000),
+        notSee({ id: "question-folded" }),
       ]);
       await shoot("engine-question-dismissed");
 
@@ -9135,7 +9143,7 @@ describe("the iOS app", () => {
       await steps("engine-activity-question-answered", [
         ...scrollToChat({ id: "question-option-A" }, "DOWN"),
         tap({ id: "question-option-A" }),
-        waitFor({ id: "question-folded" }, 60_000),
+        waitFor({ id: "question-quote", text: lit(`Answer to: ${ENGINE_BED}`) }, 60_000),
         waitGone({ id: "running" }, 120_000),
       ]);
     },
@@ -9556,16 +9564,15 @@ describe("the iOS app", () => {
       ]);
       await shootPostures("engine-late-question-open");
 
-      // The answer goes as a message of its own, which the bot's next turn answers.
-      const folded = {
-        id: "question-folded",
-        text: `${lit(ENGINE_ROUTE)} Answered A, Lake loop\\.`,
-      };
+      // The answer goes as a message of its own, under the question, which the bot's next turn
+      // answers.
+      const answered = { id: "question-quote", text: lit(`Answer to: ${ENGINE_ROUTE}`) };
       await steps("engine-late-question-answer", [
         toEnd,
         ...scrollToChat(option, "UP", TRANSCRIPT_SCROLL_MS),
         tap(option),
-        waitFor(folded, 120_000),
+        waitFor(answered, 120_000),
+        waitFor({ id: "turn-user", text: said("Lake loop") }, 120_000),
         notSee(card),
         toEnd,
         waitFor({ text: lit(engineLateReply("Lake loop")) }, 120_000),
@@ -9574,8 +9581,8 @@ describe("the iOS app", () => {
         "Plan Saturday",
         `Answer to "${ENGINE_ROUTE}": Lake loop`,
       ]);
-      await steps("engine-late-question-folded-in-view", [
-        ...scrollToChat(folded, "UP", TRANSCRIPT_SCROLL_MS),
+      await steps("engine-late-question-answer-in-view", [
+        ...scrollToChat(answered, "UP", TRANSCRIPT_SCROLL_MS),
       ]);
       await shoot("engine-late-question-answered");
       await steps("engine-late-question-answered-task", [
