@@ -746,6 +746,8 @@ for (const theme of ["dark", "light"] as const) {
       }) => {
         const opened = await landed(page, theme, LISTED);
         await opened.getByRole("button", { name: "174 things stayed behind" }).click();
+        await expect(opened.getByTestId("bring-left")).toHaveCount(7);
+        await picture(page, name("left-listed"));
         await opened.getByRole("button", { name: "Show every item" }).click();
         await expect(opened.getByRole("heading", { name: "Every item" })).toBeVisible();
         await expect(opened.getByRole("heading", { level: 3 })).toHaveText([
