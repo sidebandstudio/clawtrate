@@ -131,7 +131,7 @@ type Attached = {
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
 const drafts = new Map<string, string>();
-function readDraft(key: string): string {
+export function readDraft(key: string): string {
   if (drafts.has(key)) return drafts.get(key)!;
   try {
     return localStorage.getItem(`clawtrate.draft.${key}`) ?? "";
@@ -139,7 +139,7 @@ function readDraft(key: string): string {
     return "";
   }
 }
-function writeDraft(key: string, text: string): void {
+export function writeDraft(key: string, text: string): void {
   drafts.set(key, text);
   try {
     if (text) localStorage.setItem(`clawtrate.draft.${key}`, text);
