@@ -382,11 +382,12 @@ function RunEndingCard({
   const behind =
     connection?.engine === true &&
     (connection.status !== "connected" || !transcriptInSync(connection, transcript));
-  if (ending.kind === "stopped" && run.restarted && run.anchorItemId) {
+  if (ending.kind === "stopped" && run.restarted) {
+    // A run with no message of its own here (one a history window began inside) has nothing to send.
     const messageId = run.anchorItemId;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = () => {
-      if (behind) return;
+      if (behind || !messageId) return;
       setRetryError(null);
       setRetrying(true);
       void bridge
@@ -401,16 +402,21 @@ function RunEndingCard({
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <div>
           <p>
-            <b>{bot.name} stopped when Clawtrate restarted.</b>{" "}
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              disabled={retrying || behind}
-              onClick={sendAgain}
-            >
-              Try again
-            </button>
+            <b>{bot.name} stopped when Clawtrate restarted.</b>
+            {messageId && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  disabled={retrying || behind}
+                  onClick={sendAgain}
+                >
+                  Try again
+                </button>
+              </>
+            )}
           </p>
           {handoffs.length > 0 && <HandoffList lines={handoffs} />}
           {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}

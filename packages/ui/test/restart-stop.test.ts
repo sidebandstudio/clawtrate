@@ -132,6 +132,14 @@ describe("a run the engine stopped when it restarted", () => {
     renderer.unmount();
   });
 
+  it("F-755: one with no message of its own here says the same line, with nothing to send again", () => {
+    const { renderer } = mount({ ...stopped(true), anchorItemId: null });
+    const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
+    expect(words(note)).toBe("Otto stopped when Clawtrate restarted.");
+    expect(renderer.root.findAllByType("button")).toHaveLength(0);
+    renderer.unmount();
+  });
+
   it("F-755: a run stopped any other way keeps its own note, with no Try again", () => {
     const { renderer } = mount(stopped(false));
     const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
