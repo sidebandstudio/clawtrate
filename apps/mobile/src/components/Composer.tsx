@@ -391,6 +391,11 @@ export function Composer({
     !!reply || attach.view.rows.length > 0 || attach.line !== null || taskKeys.length > 0;
   const hasContent =
     text.trim() !== "" || attach.count > 0 || visibleChip !== null || taskKeys.length > 0;
+  // A new task's draft emptied by the person lets go of the task its refused first message made.
+  useEffect(() => {
+    if (!taskKey && bot && !hasContent && !sending.current)
+      madeFor.delete(`${connection.gatewayId}|${bot.id}`);
+  }, [taskKey, bot, hasContent, connection.gatewayId]);
   // Files go only into a named gateway's draft: one named later doesn't take them along. A new
   // task takes them only on the engine, which makes the task and then sends them into it.
   const attaches =
@@ -746,6 +751,10 @@ export function Composer({
     );
     const pressedOn = opened;
     const madeAt = `${connection.gatewayId}|${bot.id}`;
+    const saved = madeFor.get(madeAt);
+    // A task deleted since is not sent into: Send makes another.
+    if (saved && !client.store.get().tasksByBot[bot.id]?.some((each) => each.key === saved))
+      madeFor.delete(madeAt);
     const makeThenSend = !taskKey && (attach.count > 0 || madeFor.has(madeAt));
     // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
     const taken = attached.get(where);
@@ -815,6 +824,10 @@ export function Composer({
         });
         const key = madeFor.get(madeAt)!;
         madeFor.delete(madeAt);
+        // The bot New task starts with next, once its first message went, on the engine it went to.
+        const now = client.store.get().connection;
+        if (now.engine && now.gatewayId && now.gatewayId === connection.gatewayId)
+          drafts.started(now.gatewayId, bot.id);
         held.release();
         onCreated?.(key);
       } else {

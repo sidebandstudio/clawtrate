@@ -950,7 +950,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     // Closed and opened again: the same Composer is gone, and the task it made is not.
     await drawn.update({});
     await drawn.update({ newTask: true });
-    await type(drawn, "Here is the disk report");
+    expect(one(drawn, "composer-field").props.value).toBe("Here is the disk report");
     await press(one(drawn, "send"));
     const sent = () =>
       drawn.commands.filter(
@@ -961,6 +961,75 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(drawn.commands.filter((each) => each.type === "createTask")).toHaveLength(0);
     expect(drawn.commands.filter((each) => each.type === "newTask")).toHaveLength(1);
     expect(new Set(sent().map((each) => each.key)).size).toBe(1);
+  });
+
+  it("F-708 F-284: a first message that went on Send again makes its bot the one New task starts with, whatever was started meanwhile", async () => {
+    let refusals = 1;
+    const { drawn, client } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0 ? new Error("Not now.") : null,
+      },
+    );
+    const engineId = client.store.get().connection.gatewayId!;
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
+    expect(drawn.drafts.lastBot(engineId)).toBe(null);
+    // Another bot's task is started meanwhile.
+    drawn.drafts.started(engineId, "pip");
+    await press(one(drawn, "send"));
+    await settle(() => drawn.drafts.lastBot(engineId) === BOT.id);
+    expect(drawn.commands.filter((each) => each.type === "sendMessage")).toHaveLength(2);
+  });
+
+  it("F-708 F-284: Send makes a new task once the refused message's draft is emptied, or its task is deleted", async () => {
+    let refusals = 2;
+    const { drawn, chat, client } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0 ? new Error("Not now.") : null,
+      },
+    );
+    const made = () =>
+      drawn.commands.flatMap((each) => (each.type === "newTask" ? [each] : [])).length;
+    const sent = () =>
+      drawn.commands.filter(
+        (each): each is Extract<BridgeCommand, { type: "sendMessage" }> =>
+          each.type === "sendMessage",
+      );
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
+    // Emptied: the words and the file taken away.
+    await type(drawn, "");
+    await press(one(drawn, "attached-remove"));
+    await type(drawn, "Something else");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "notes.txt", "text/plain", NOTES)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Something else");
+    expect(made()).toBe(2);
+    // Deleted: the next Send goes into a new task, not the one gone.
+    const gone = sent().at(-1)!.key;
+    await act(() =>
+      chat.session.apply({
+        type: "deleteTask",
+        key: gone,
+        stamp: {
+          gatewayId: client.store.get().connection.gatewayId,
+          target: client.store.get().connection.target,
+        },
+      }),
+    );
+    await settle(() => !client.store.get().tasksByBot[BOT.id]?.some((each) => each.key === gone));
+    await press(one(drawn, "send"));
+    await settle(() => sent().length === 3 && one(drawn, "composer-field").props.value === "");
+    expect(made()).toBe(3);
+    expect(sent().at(-1)!.key).not.toBe(gone);
   });
 
   it("F-708 F-284: a new task's first message with no answer opens its task and leaves its files out of New task", async () => {

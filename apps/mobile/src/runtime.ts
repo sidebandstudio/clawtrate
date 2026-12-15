@@ -270,7 +270,7 @@ function createRuntime(
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
     const engineId = engine?.state.connection.gatewayId;
     const result = await holds.apply(command);
-    if ((command.type === "createTask" || command.type === "newTask") && engineId && !ended)
+    if (command.type === "createTask" && engineId && !ended)
       drafts.started(engineId, command.botId);
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
