@@ -35,9 +35,9 @@ const HOLD: ScriptStep[] = [
 
 /** Said to the bot, for it to tell the person where its main chat is, in the app's words. */
 const NOT_MAIN =
-  "This is not your main conversation, and a bot is made only from there. Tell the person in " +
-  'your own words: "I can make a new bot only from my main chat. Choose my name in the sidebar, ' +
-  'above my tasks, or my row on Home on the iPhone, and ask me there."';
+  "You can make a bot only from your main chat. Tell the person that, and how to get there: " +
+  "choose your name in the sidebar, above your tasks, or your row on Home on the iPhone, then " +
+  "ask you there.";
 const NOT_ASKED =
   "You can make a bot only in a turn the person's own new message started. Tell them: " +
   '"Ask me again in a new message."';

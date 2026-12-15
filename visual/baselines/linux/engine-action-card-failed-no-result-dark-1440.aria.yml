@@ -57,6 +57,8 @@
         - tab "Readable" [selected]
         - tab "Raw"
       - tabpanel "Readable":
+        - paragraph: Otto makes new bots only from its main chat.
+        - button "Open chat with Otto"
         - paragraph: No result was recorded for this action.
     - paragraph: Your instructions say to keep the disks under 80% full.
     - toolbar "Message actions":

@@ -237,6 +237,8 @@ import {
   ENGINE_INSTRUCTIONS,
   ENGINE_LOOKED,
   ENGINE_LOOKER,
+  ENGINE_MAIN_ONLY,
+  ENGINE_MAKER,
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
   ENGINE_WORKER,
@@ -9174,6 +9176,57 @@ describe("the iOS app", () => {
         tap({ id: "question-option-A" }),
         waitFor({ id: "question-folded" }, 60_000),
         waitGone({ id: "running" }, 120_000),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-726: on iPhone, a bot asked for a new bot in another of its tasks makes none, and the failed card opens its main chat",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_MAKER);
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      const key = await engineTask(
+        url,
+        credential,
+        otto!,
+        "Make me a bot for the flights",
+        "Flights",
+      );
+      const reply = { text: lit(ENGINE_MAIN_ONLY) };
+      const line = { id: "run-line" };
+      const open = { id: "open-main-chat", text: lit("Open chat with Otto") };
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("make-bot-elsewhere", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${otto}` }, 60_000),
+        ...openBotTasks(otto!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor(reply, 120_000),
+        scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+        tap(line),
+        waitFor({ id: "action-line" }),
+        tap({ id: "action-line" }),
+        waitFor({ id: "make-bot-main-chat" }),
+        see({ text: lit("Otto makes new bots only from its main chat.") }),
+        scrollTo(open, "DOWN"),
+      ]);
+      await shoot("make-bot-main-chat", "dark");
+      await steps("make-bot-main-chat-open", [
+        tap(open),
+        // Its main chat, where nothing has been said yet.
+        waitFor(lit("Ask Otto anything, or to put work in a task."), 60_000),
+        notSee({ id: "make-bot-main-chat" }),
+        notSee(reply),
       ]);
     },
   );

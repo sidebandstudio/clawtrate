@@ -5,7 +5,8 @@
 // and its list opens under it. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
 // of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
-// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts).
+// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
+// make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
@@ -143,7 +144,10 @@ async function turnIs(page: Page, held: TaskRecord) {
   );
 }
 
-const REFUSED = "You can make a bot only from your main conversation.";
+const REFUSED =
+  "You can make a bot only from your main chat. Tell the person that, and how to get there: " +
+  "choose your name in the sidebar, above your tasks, or your row on Home on the iPhone, then " +
+  "ask you there.";
 
 /** Otto's turn with one refused `make_bot` call, failed with the reason the adapter kept, if any. */
 function refused(detail: string | null): TaskRecord {
@@ -324,6 +328,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           `engine-action-card-failed-${name}-dark-${size.name}.png`,
         );
       }
+    });
+
+    test("F-726: a make_bot call refused outside Otto's main chat offers to open it, and opens it", async ({
+      page,
+    }) => {
+      await onTurn(page, refused(REFUSED), "hide");
+      await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
+      const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-bot"]');
+      await card.locator(":scope > summary").click();
+      const offer = card.getByTestId("make-bot-main-chat");
+      await expect(offer).toContainText("Otto makes new bots only from its main chat.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-action-card-main-chat-dark-${size.name}.png`);
+      const current = page.locator('[data-testid="task"][aria-current="true"]');
+      await expect(current).toHaveCount(1);
+      await offer.getByRole("button", { name: "Open chat with Otto" }).click();
+      await expect(current).toHaveCount(0);
+      await expect(page.getByTestId("make-bot-main-chat")).toHaveCount(0);
     });
 
     test("its Raw names the command's arguments, as Readable does", async ({ page }) => {
