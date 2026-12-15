@@ -91,7 +91,7 @@ const answered = (requestId: string, answer: object, messageId: string, words: s
   }),
 ];
 
-type Scene = "asking" | "answered" | "path" | "queued" | "stopped";
+type Scene = "asking" | "answered" | "path" | "messaged" | "queued" | "stopped";
 
 /** Otto's long turn as the engine client folds it: up to the second question, or past it. */
 function folded(scene: Scene): Transcript {
@@ -113,6 +113,20 @@ function folded(scene: Scene): Transcript {
     person("m1", ASKED, { startsTurn: "u1" }),
     event("turn.began", { turnId: "u1", canSteer: true }),
     said("b1", SAID.start),
+    // Otto asks Pip before the person steers and answers: its card stays above both.
+    ...(scene === "messaged"
+      ? ["running", "completed"].map((status) =>
+          event("item.changed", {
+            turnId: "u1",
+            itemId: "i1",
+            kind: "tool_call",
+            status,
+            title: "clawtrate: message_bot",
+            startedTaskId: "p2",
+            messagedBotId: "pip",
+          }),
+        )
+      : []),
     steer("s1", STEERS.logs),
     asked("q1", FIRST, [
       { id: "cache", label: ANSWERS.first },
@@ -138,7 +152,10 @@ function folded(scene: Scene): Transcript {
       event("turn.ended", { turnId: "u1", status: "stopped" }),
     );
   }
-  const bots = [{ id: "otto", name: "Otto" }];
+  const bots = [
+    { id: "otto", name: "Otto" },
+    { id: "pip", name: "Pip" },
+  ];
   return transcriptOf(TASK, applyEvents(empty, events), NOW.getTime(), undefined, bots, {});
 }
 
@@ -162,14 +179,18 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 /** The bubbles, the questions' lines and the open question's card, in the order drawn. */
 const rows = (page: Page) =>
   transcript(page)
-    .locator('.bubble, [data-testid="question-quote"], [data-testid="question-card"]')
+    .locator(
+      '.bubble, [data-testid="question-quote"], [data-testid="question-card"], [data-testid="messaged-card"]',
+    )
     .evaluateAll((nodes) =>
       nodes.map((node) =>
         node.matches('[data-testid="question-card"]')
           ? `[card] ${node.querySelector(".request-title")!.textContent!.trim()}`
           : node.matches('[data-testid="question-quote"]')
             ? `[quote] ${node.textContent!.trim()}`
-            : node.textContent!.trim(),
+            : node.matches('[data-testid="messaged-card"]')
+              ? "[messaged]"
+              : node.textContent!.trim(),
       ),
     );
 
@@ -266,6 +287,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await quote.click();
       await expect(quote).toHaveAttribute("aria-expanded", "false");
       expect(await height()).toBe(one);
+    });
+
+    test("F-119: while the turn works, a Messaged card stays where its call was made, above the answer given after it", async ({
+      page,
+    }) => {
+      await onScene(page, "messaged", "dark");
+      await expect
+        .poll(() => rows(page))
+        .toEqual([ASKED, SAID.start, "[messaged]", ...IN_ORDER.slice(2), `[card] ${SECOND}`]);
+      await shoot(page, `engine-questions-messaged-dark-${size.name}.png`);
     });
 
     test("F-113: an opened question with a long path wraps inside its column", async ({ page }) => {
