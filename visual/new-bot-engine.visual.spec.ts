@@ -189,7 +189,7 @@ async function noneReady(page: Page) {
   );
 }
 
-const NONE_READY = "Neither Claude Code nor Codex is ready on this Mac yet.";
+const NONE_READY = "No agent is ready on this Mac yet.";
 const SET_UP_AGENTS = "Set up an agent";
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {

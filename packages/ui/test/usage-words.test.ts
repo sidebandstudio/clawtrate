@@ -355,8 +355,8 @@ describe("a provider's limit, in the app's words", () => {
 });
 
 describe("an agent that never reports its limits", () => {
-  it("has one line naming them, and is OpenCode alone", () => {
-    expect(NO_LIMITS).toEqual(["opencode"]);
+  it("has one line naming them, and is OpenCode and Kiro", () => {
+    expect(NO_LIMITS).toEqual(["opencode", "kiro"]);
     expect(noLimitsLine(["opencode"])).toBe("OpenCode doesn't report its limits.");
     expect(noLimitsLine(["opencode", "kiro"])).toBe("OpenCode and Kiro don't report their limits.");
     expect(noLimitsLine(["opencode", "kiro", "newer"])).toBe(
@@ -374,5 +374,12 @@ describe("an agent that never reports its limits", () => {
     expect(quietAgents(providers, [])).toEqual([]);
     // Codex reports its limits: never named, whatever its row says.
     expect(quietAgents(providers, [{ agent: "codex", state: "ready" }])).toEqual([]);
+    // Kiro installed beside OpenCode: both named, in Usage's order.
+    const both = [...providers, { provider: "kiro" }];
+    const ready = [
+      { agent: "opencode", state: "ready" },
+      { agent: "kiro", state: "ready" },
+    ] as never;
+    expect(quietAgents(both, ready)).toEqual(["opencode", "kiro"]);
   });
 });

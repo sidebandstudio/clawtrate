@@ -304,7 +304,7 @@ describe("New bot on the engine", () => {
 
   it("says why no subscription can be chosen", () => {
     expect(createLine(draw({ engine: true }, [CLAUDE, WORK]))).toBe(
-      "Neither Claude Code nor Codex is ready on this Mac yet.",
+      "No agent is ready on this Mac yet.",
     );
   });
 
@@ -477,7 +477,7 @@ describe("first-bot setup on the engine", () => {
       ["Your Claude plan, Through Claude Code on this Mac, Not on this Mac", true],
     ]);
     expect(create(html)).toContain("disabled");
-    expect(createLine(html)).toBe("Neither Claude Code nor Codex is ready on this Mac yet.");
+    expect(createLine(html)).toBe("No agent is ready on this Mac yet.");
     // A keyboard reaches the first row, to read its state.
     expect(tabStops(html)).toBe(1);
     expect(html).not.toContain("No account is ready");

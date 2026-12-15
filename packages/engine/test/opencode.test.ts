@@ -123,12 +123,12 @@ const settled = (frame: Frame) => {
 
 describe("released", () => {
   it("is offered by every build, with no check's switch, and the switch leaves it on", () => {
-    expect([...AGENTS]).toEqual(["codex", "claude", "opencode"]);
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro"]);
     expect(isOffered("opencode")).toBe(true);
     offerUnreleased(true);
     expect([...AGENTS]).toEqual([...KNOWN_AGENTS]);
     offerUnreleased(false);
-    expect([...AGENTS]).toEqual(["codex", "claude", "opencode"]);
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro"]);
     expect(isOffered("opencode")).toBe(true);
     expect(offeredBy({})("opencode")).toBe(true);
   });
@@ -137,7 +137,7 @@ describe("released", () => {
     const { adapter } = openCode({ found: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);
     const shell = await shellWith(peer, settled);
-    expect(shell.offered).toEqual(["codex", "claude", "opencode"]);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro"]);
     expect(rowOf(shell)).toMatchObject({ agent: "opencode", state: "unknown" });
     expect(
       (shell.subscriptions as ShellSubscription[]).some((each) => each.agent === "opencode"),
@@ -204,7 +204,7 @@ describe("OpenCode, offered", () => {
     const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);
     const shell = await shellWith(peer, settled);
-    expect(shell.offered).toEqual(["codex", "claude", "opencode"]);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro"]);
     const row = rowOf(shell)!;
     expect(row.modelsListed).toBe(true);
     expect(row.models.map(({ id, isDefault }) => ({ id, isDefault }))).toEqual([

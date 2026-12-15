@@ -1,8 +1,8 @@
-// Kiro on an engine that offers it: the check-only switch turns it on here, as no released build
-// does yet. Its row has its own install line and sign-in command, never another program's; the
-// engine never runs that install or starts that sign-in; it runs on one subscription; and a bot
-// on it starts on Kiro's own model, is given no permission mode and isn't told it asks first, as
-// Kiro asks as its own settings say. No program is started: the adapter here is a stand-in with
+// Kiro on an engine that offers it, as every released build does. Its row has its own install
+// line and sign-in command, never another program's, and tells the app it can't hold asks first;
+// the engine never runs that install or starts that sign-in; it runs on one subscription; and a
+// bot on it starts on Kiro's own model, is given no permission mode and isn't told it asks first,
+// as Kiro asks as its own settings say. No program is started: the adapter here is a stand-in with
 // the Kiro adapter's own capabilities, and the look's answer is the test's.
 import { join } from "node:path";
 import {
@@ -15,7 +15,7 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { KIRO_LINES } from "../src/agents/installers.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
@@ -24,8 +24,6 @@ import {
   AGENTS,
   CHOICE_NEEDED_LINE,
   isOffered,
-  NOT_OFFERED_LINE,
-  offerUnreleased,
   signInNeededLine,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
@@ -124,50 +122,25 @@ const settled = (frame: Frame) => {
   return row !== undefined && row.state !== "looking";
 };
 
-describe("Kiro, not offered", () => {
-  it("is known to this engine and offered by no released build", () => {
-    expect([...AGENTS]).toEqual(["codex", "claude", "opencode"]);
-    expect(isOffered("kiro")).toBe(false);
-    offerUnreleased(true);
+describe("Kiro, released", () => {
+  it("is offered by a released build, with no switch turned on", () => {
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro"]);
     expect(isOffered("kiro")).toBe(true);
-    offerUnreleased(false);
-    expect(isOffered("kiro")).toBe(false);
   });
 
-  it("an engine with Kiro's adapter lists no row, subscription, install or sign-in for it, makes no bot on it and runs nothing", async () => {
-    const { adapter, opened } = kiro({ found: true, signedIn: true, models: MODELS }, []);
-    const { peer, setUp, fetched } = await engineWith(adapter);
-    const shell = await until(peer, (frame) => frame.t === "shell");
-    expect(shell.offered).toEqual(["codex", "claude", "opencode"]);
-    expect(rowOf(shell)).toBeUndefined();
-    expect((shell.subscriptions as ShellSubscription[]).some((each) => each.agent === "kiro")).toBe(
-      false,
+  it("an engine with Kiro's adapter lists its row and its subscription, and tells the app it can't hold asks first", async () => {
+    const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer } = await engineWith(adapter);
+    const shell = await shellWith(peer, settled);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(rowOf(shell)).toMatchObject({ state: "ready", canAskFirst: false });
+    expect(shell.subscriptions as ShellSubscription[]).toContainEqual(
+      expect.objectContaining({ id: "kiro", agent: "kiro", isDefault: true }),
     );
-    const made = await send(peer, "command", "bot.create", {
-      name: "Kira",
-      job: "Helps.",
-      agent: "kiro",
-    });
-    expect(made).toMatchObject({ ok: false, reason: NOT_OFFERED_LINE });
-    const added = await send(peer, "command", "subscription.add", {
-      agent: "kiro",
-      name: "Work",
-    });
-    expect(added).toMatchObject({ ok: false, reason: NOT_OFFERED_LINE });
-    for (const kind of ["agent.install", "agent.sign-in", "agent.sign-in.away"]) {
-      const asked = await send(peer, "call", kind, { agent: "kiro" });
-      expect(asked, kind).not.toMatchObject({ ok: true, value: { result: "started" } });
-    }
-    expect(setUp.started).toEqual([]);
-    expect(fetched).toEqual([]);
-    expect(opened).toEqual([]);
   });
 });
 
 describe("Kiro, offered", () => {
-  beforeEach(() => offerUnreleased(true));
-  afterEach(() => offerUnreleased(false));
-
   it("not on this computer: its own install line to copy, which the engine never runs", async () => {
     const { adapter } = kiro({ found: false }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
