@@ -247,7 +247,7 @@ describe("joining an engine, on screen", () => {
     );
     expect(link.props).toMatchObject({ accessibilityRole: "link", children: "clawtrate.dev" });
     opened.length = 0;
-    await act(async () => link.props.onPress());
+    await act(async () => link.props.onPress({ nativeEvent: {} }));
     expect(opened).toEqual(["https://clawtrate.dev/download/mac/"]);
     // A person adding another machine already has Clawtrate on a computer.
     const another = await draw(createElement(Welcome, { onCode: () => {}, onBack: () => {} }), {
