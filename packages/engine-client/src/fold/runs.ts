@@ -250,6 +250,9 @@ export function runOf(
     ...(turn.handoffs?.length
       ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }
       : {}),
+    ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
+      ? { restarted: true as const }
+      : {}),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

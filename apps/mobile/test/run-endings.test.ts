@@ -305,6 +305,10 @@ describe("#55: how a run ended, in the chat's rows", () => {
     expect(noteOf(ended("stopped", { ...here, stopRequestedAt: null }))).toBe(
       "Stopped after 12s, with no local Stop confirmed. Completed actions are not undone.",
     );
+    // F-755: on the engine, one the engine stopped as it restarted, once, in plain words.
+    expect(noteOf(ended("stopped", { ...here, stopRequestedAt: null, restarted: true }))).toBe(
+      "Otto stopped when Clawtrate restarted.",
+    );
     expect(noteOf(ended("completed", { finishedBeforeStop: true }))).toBe(
       "Finished before Stop took effect. The turn completed normally.",
     );

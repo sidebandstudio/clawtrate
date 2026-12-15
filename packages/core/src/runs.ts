@@ -700,6 +700,8 @@ export type Run = {
    * otherwise.
    */
   gaveBack?: true;
+  /** On the engine, the engine stopped the run because it restarted while the run was working. */
+  restarted?: true;
   /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run

@@ -125,7 +125,7 @@ export type ChatRow =
    * or a line when it started none (F-125). A routine's (`routine`) is the same row, as "Routine".
    */
   | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
-  /** A system line, such as the engine's own "Stopped because the engine restarted". */
+  /** A system line, such as the engine's own "Otto scheduled the routine …". */
   | { kind: "event"; id: string; text: string }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
