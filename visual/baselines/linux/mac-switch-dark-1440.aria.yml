@@ -118,6 +118,7 @@
   - tablist "Work":
     - tab "Details"
     - tab "Files"
+    - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - heading "About" [level=3]
