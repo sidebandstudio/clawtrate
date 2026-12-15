@@ -19,7 +19,15 @@ import {
 } from "../presentation/connect-words.ts";
 import { MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AppState, Image, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import {
+  AppState,
+  Image,
+  Linking,
+  ScrollView,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import MARK from "../../assets/logo-mark.png";
 import { Creature } from "../components/Creature.tsx";
@@ -431,6 +439,27 @@ export function Welcome({
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
         {C.hint}
       </Txt>
+      {!onBack && (
+        <Txt
+          testID="get-mac"
+          size={S["text-sm"]}
+          color="text-muted"
+          style={{ textAlign: "center" }}
+        >
+          {C.getMac}
+          <Txt
+            size={S["text-sm"]}
+            color="accent"
+            accessibilityRole="link"
+            style={{ textDecorationLine: "underline" }}
+            onPress={() => void Linking.openURL(C.macDownload).catch(() => {})}
+            testID="get-mac-link"
+          >
+            {C.macSite}
+          </Txt>
+          .
+        </Txt>
+      )}
       {onSample && (
         <View style={{ gap: S["space-1"] }}>
           <Button label="Try sample bots" large onPress={onSample} testID="try-sample-bots" />
