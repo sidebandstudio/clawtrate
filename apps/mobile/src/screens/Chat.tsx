@@ -112,6 +112,7 @@ import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
+import { createFileLinks, FileLinksContext } from "../file-links.ts";
 import {
   HeldMessage,
   OutboxQuote,
@@ -1117,6 +1118,7 @@ export function Chat({
     }
     return null;
   };
+  const [fileLinks] = useState(createFileLinks);
   // "Open in <bot>", made once: a card kept from draw to draw calls the chat's handler as now.
   const openTask = useRef(onOpenTask);
   useLayoutEffect(() => {
@@ -2039,7 +2041,7 @@ export function Chat({
       <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} compact={compact} />
     </View>
   );
-  const conversation = (
+  const frame = (
     <ScreenFrame
       rail={vertical}
       pane={sidebar && !sidebar.hidden ? "detail" : undefined}
@@ -2410,6 +2412,9 @@ export function Chat({
       {actions.sheet}
       {actions.renderThread(shownRows)}
     </ScreenFrame>
+  );
+  const conversation = (
+    <FileLinksContext.Provider value={fileLinks}>{frame}</FileLinksContext.Provider>
   );
 
   return (
