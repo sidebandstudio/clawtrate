@@ -13,6 +13,7 @@ import type {
 } from "@clawtrate/core";
 import { plainPreview } from "@clawtrate/core";
 import {
+  missingFolderWords,
   offeredBy,
   type Shell,
   type ShellAgent,
@@ -36,6 +37,9 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
+    ...(bot.missingFolder !== undefined && {
+      missingFolder: missingFolderWords(bot.name, bot.missingFolder),
+    }),
     emoji: null,
     avatarUrl,
     // The line under its name, as a gateway's bot gives it.

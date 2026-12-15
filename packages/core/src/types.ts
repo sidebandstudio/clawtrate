@@ -313,6 +313,7 @@ export type SendLimits = {
 };
 
 export type Bot = {
+  missingFolder?: { title: string; reason: string };
   id: string;
   name: string;
   emoji: string | null;

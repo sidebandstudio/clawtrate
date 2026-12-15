@@ -1943,6 +1943,7 @@ export function Shell({
                       onOpenPanel={() => setPanel(true)}
                       onBack={backToList}
                       onReload={reload}
+                      onDeleteBot={setDeleting}
                       strip={
                         strip && (
                           <StatusStrip

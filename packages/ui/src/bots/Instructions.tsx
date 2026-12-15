@@ -221,6 +221,7 @@ export function BotInstructions({
   const title = useRef<HTMLHeadingElement>(null);
   const state = useClawtrateState();
   const online = connection.status === "connected";
+  const missing = state.bots.find((bot) => bot.id === botId)?.missingFolder;
   // On the engine, the machine the bot lives on and the agent it runs on, named where the gateway was.
   const on = engineMachine(connection);
   const provider = state.accounts.bindings.find((each) => each.botId === botId)?.provider;
@@ -261,7 +262,7 @@ export function BotInstructions({
   useEffect(() => title.current?.focus(), []);
 
   useEffect(() => {
-    if (!online || !visible || !stamp) return;
+    if (!online || !visible || !stamp || missing) return;
     let active = true;
     bridge
       .invoke({ type: "readBotInstructions", botId, stamp })
@@ -274,7 +275,7 @@ export function BotInstructions({
     return () => {
       active = false;
     };
-  }, [bridge, botId, stamp, online, visible, revision]);
+  }, [bridge, botId, stamp, online, visible, revision, missing]);
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
@@ -559,8 +560,13 @@ export function BotInstructions({
       {!online && (
         <p className="b-hint">Connect to {on ?? "the gateway"} to read the instructions.</p>
       )}
-      {online && !reads && !readError && <p role="status">Loading instructions…</p>}
-      {readError && !reads && (
+      {missing && (
+        <p role="alert">
+          {missing.title} {missing.reason}
+        </p>
+      )}
+      {!missing && online && !reads && !readError && <p role="status">Loading instructions…</p>}
+      {!missing && readError && !reads && (
         <p role="alert">
           Couldn't read the instructions. {readError}{" "}
           <button type="button" className="button" onClick={() => setRevision((n) => n + 1)}>
@@ -568,8 +574,8 @@ export function BotInstructions({
           </button>
         </p>
       )}
-      {reads && (personalityFirst ? [...reads].reverse() : reads).map(field)}
-      {reads && canEdit && (
+      {!missing && reads && (personalityFirst ? [...reads].reverse() : reads).map(field)}
+      {!missing && reads && canEdit && (
         <div className="b-actions">
           {changed.length > 0 && (
             <button

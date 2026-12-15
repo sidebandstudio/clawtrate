@@ -32,6 +32,7 @@ import { CloseIcon, WarnIcon } from "./icons.tsx";
 import {
   botOfSession,
   endingOf,
+  folderExplains,
   replyCutOff,
   steersMayRun,
   handoffLines,
@@ -445,6 +446,7 @@ function RunEndingCard({
       </div>
     );
   }
+  if (folderExplains(bot.missingFolder, run.error?.message)) return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,

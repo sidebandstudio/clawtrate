@@ -101,6 +101,7 @@ import { takeCardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
   currentRun,
+  folderExplains,
   heldByEngine,
   earlierPlace,
   historyEnding,
@@ -1659,6 +1660,64 @@ function needsYouOf(
   return null;
 }
 
+function MissingFolder({
+  botId,
+  words,
+  onRemove,
+}: {
+  botId: string;
+  words: NonNullable<Bot["missingFolder"]>;
+  onRemove: (() => void) | null;
+}) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const online = connection.status === "connected";
+  const check = async () => {
+    setChecking(true);
+    setError(null);
+    try {
+      await bridge.invoke({ type: "readBotInstructions", botId, stamp: gatewayStamp(connection) });
+    } catch (error) {
+      const line = error instanceof Error ? error.message : String(error);
+      if (!folderExplains(words, line)) setError(line);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="card fr-notice" role="alert" data-testid="missing-folder">
+      <p className="fr-name">{words.title}</p>
+      <p className="fr-line">{words.reason}</p>
+      {error && <p className="fr-line">{error}</p>}
+      <div className="fr-acts">
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-variant="primary"
+          disabled={!online || checking}
+          onClick={() => void check()}
+        >
+          {checking ? "Checking…" : "Check again"}
+        </button>
+        {onRemove && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={!online || checking}
+            onClick={onRemove}
+          >
+            Remove bot…
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function Conversation({
   task,
   bot,
@@ -1671,6 +1730,7 @@ export function Conversation({
   onOpenPanel,
   onBack,
   onReload,
+  onDeleteBot,
   toggleRef,
   strip,
   refreshNote,
@@ -1719,6 +1779,7 @@ export function Conversation({
   onBack: () => void;
   /** Reload the open task's transcript. */
   onReload: () => void;
+  onDeleteBot?: (bot: Bot) => void;
   toggleRef?: RefObject<HTMLButtonElement | null>;
   /** The status strip, rendered first so it is centred on the conversation. */
   strip: ReactNode;
@@ -2266,6 +2327,9 @@ export function Conversation({
         </button>
       </EmptyState>
     );
+  } else if (itemCount === 0 && !hasLive && bot.missingFolder) {
+    transcriptState = "normal";
+    body = null;
   } else if (itemCount === 0 && !hasLive && setupAsk?.state === "unasked") {
     body = (
       <EmptyState
@@ -2353,6 +2417,15 @@ export function Conversation({
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           {body}
+          {bot.missingFolder && (
+            <MissingFolder
+              botId={bot.id}
+              words={bot.missingFolder}
+              onRemove={
+                onDeleteBot && connection.canAdmin && !info.readOnly ? () => onDeleteBot(bot) : null
+              }
+            />
+          )}
         </ReplyFiles>
       </TaskTranscript>
     );

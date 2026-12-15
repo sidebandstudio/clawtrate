@@ -58,6 +58,11 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
 
 export { questionPending };
 
+/** A refusal the bot's one missing-folder card already explains. */
+export function folderExplains(words: Bot["missingFolder"], message: string | null | undefined) {
+  return words !== undefined && message === `${words.title} ${words.reason}`;
+}
+
 /**
  * The status line while the gateway retries the model request by itself (F-082). Only a rate
  * limit is called one; any other reason the gateway names is not put into words it did not

@@ -53,6 +53,7 @@ import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons
 import {
   composerFor,
   couldNotStart,
+  folderExplains,
   sendName,
   shelfMessages,
   unconfirmedNewTask,
@@ -719,7 +720,8 @@ export function Composer({
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
-  const canSend = hasContent && !refused && !uploading && !attaching && holding === null;
+  const canSend =
+    !bot.missingFolder && hasContent && !refused && !uploading && !attaching && holding === null;
   const refusalReason =
     holding ??
     (refused
@@ -974,6 +976,9 @@ export function Composer({
         putBack();
         send.settle(false);
         const reason = error instanceof Error ? error.message : String(error);
+        // A file read may have found the folder gone while this send was on its way.
+        const now = bridge.getState().bots.find((each) => each.id === bot.id);
+        if (folderExplains(now?.missingFolder, reason)) return;
         // A link the engine refused says why on its own chip, as a refused file does.
         const linkKey = refusedTaskId(error);
         if (linkKey !== null && linkKeys.includes(linkKey))
