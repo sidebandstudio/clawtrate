@@ -145,6 +145,8 @@ export function useNamesFirst(rail: RefObject<HTMLElement | null>): void {
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(nav);
+    // A change of text size can leave the rail itself the same width.
+    for (const line of nav.querySelectorAll(".bot-line")) observer.observe(line);
     return () => observer.disconnect();
   });
 }

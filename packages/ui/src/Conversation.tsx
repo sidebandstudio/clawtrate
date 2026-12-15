@@ -94,6 +94,7 @@ import {
   type AttachFiles,
   type NeedsYou,
   type Notice,
+  SHORT_WINDOW,
 } from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
@@ -692,13 +693,29 @@ function TranscriptView({
     followTop.current = top;
     scroller.current?.style.setProperty("--follow-floor", `${top ?? 0}px`);
   }, []);
+  const holdingQuestion = useRef(false);
   const toEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
     element.style.setProperty("--follow-floor", "0px");
-    element.scrollTop = element.scrollHeight;
+    let top = element.scrollHeight;
+    // In a short window the end of a question can push its title behind the floating header.
+    const question =
+      live.needsYou && window.matchMedia(SHORT_WINDOW).matches
+        ? element.querySelector('.request[data-kind="question"][data-pending]')
+        : null;
+    holdingQuestion.current = question !== null;
+    if (question) {
+      const band = Number.parseFloat(getComputedStyle(question).scrollMarginTop);
+      top =
+        element.scrollTop +
+        question.getBoundingClientRect().top -
+        element.getBoundingClientRect().top -
+        band;
+    }
+    element.scrollTop = top;
     pinAt(element.scrollTop);
-  }, [pinAt]);
+  }, [pinAt, live.needsYou]);
 
   // What the reader has just opened stays in view (section 18): following the
   // end never pushes the line of a card, a fold or a row they opened above the
@@ -867,7 +884,7 @@ function TranscriptView({
     const kept =
       following.current && followTop.current !== null && element.scrollTop >= followTop.current - 1;
     const near = kept || distance < NEAR_BOTTOM_PX;
-    if (kept && distance > 1) toEnd();
+    if (kept && distance > 1 && !holdingQuestion.current) toEnd();
     else pinAt(near ? element.scrollTop : null);
     following.current = near;
     setAtEnd(near);
@@ -2285,6 +2302,20 @@ export function Conversation({
     );
   }
 
+  const hasComposer = !firstRun && (interactive || saved || reconnecting !== null);
+  const notes = task && !firstRun && bot && (
+    <>
+      <UsageNotes bot={bot} canSet={!info.readOnly} />
+      <NameLine bot={bot} onAnnounce={onAnnounce} />
+      {/* Not in the conversation first setup has just opened: there it would come before hello. */}
+      {task.isMain === true && !firstConversation && (
+        <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
+      )}
+      {task.isMain === true && <NewBotLines bot={bot} />}
+      {saved && <SavedWait connection={connection} />}
+    </>
+  );
+
   return (
     <section
       ref={sectionRef}
@@ -2377,34 +2408,32 @@ export function Conversation({
       >
         {body}
       </SentLinkActionsContext.Provider>
-      {task && !firstRun && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
-      {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
-      {/* Not in the conversation first setup has just opened: there it would come before hello. */}
-      {task?.isMain === true && !firstRun && !firstConversation && bot && (
-        <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
-      )}
-      {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
-      {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
-      {task && !firstRun && bot && (interactive || saved || reconnecting !== null) && (
+      {!hasComposer && notes}
+      {task && bot && hasComposer && (
         <>
-          {connection.engine === true &&
-            draftScope !== null &&
-            connection.otherComputer?.current !== true &&
-            connection.machine?.kept?.current !== true && (
-              <OldDrafts
-                key={`${draftScope}:${task.key}`}
-                scope={draftScope}
-                taskKey={task.key}
-                addDraft={addDraft}
-                onAnnounce={onAnnounce}
-              />
-            )}
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
               key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
+              notes={
+                <>
+                  {notes}
+                  {connection.engine === true &&
+                    draftScope !== null &&
+                    connection.otherComputer?.current !== true &&
+                    connection.machine?.kept?.current !== true && (
+                      <OldDrafts
+                        key={`${draftScope}:${task.key}`}
+                        scope={draftScope}
+                        taskKey={task.key}
+                        addDraft={addDraft}
+                        onAnnounce={onAnnounce}
+                      />
+                    )}
+                </>
+              }
               gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}

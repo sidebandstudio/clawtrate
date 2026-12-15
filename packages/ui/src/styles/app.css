@@ -1492,7 +1492,8 @@ button.thread-link:hover {
 .composer {
   position: relative;
   flex: none;
-  padding: 0 var(--space-5) var(--space-4);
+  --composer-gutter: var(--space-5);
+  padding: 0 var(--composer-gutter) var(--space-4);
 }
 
 .composer-inner {
@@ -2589,7 +2590,8 @@ button.thread-link:hover {
   }
 
   .composer {
-    padding: 0 var(--space-3) var(--space-3);
+    --composer-gutter: var(--space-3);
+    padding-bottom: var(--space-3);
   }
 
   .bubble {
