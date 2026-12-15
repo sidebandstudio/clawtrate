@@ -214,6 +214,9 @@ describe("GitHub Copilot, offered", () => {
     const shell = await shellWith(peer, settled);
     expect(shell.offered).toContain("copilot");
     const row = rowOf(shell)!;
+    // Its adapter can hold ask first, but the offer waits until it is checked on the real program.
+    expect(CAPABILITIES.permissionModes).toEqual(["ask", "full-access"]);
+    expect(row.canAskFirst).toBe(false);
     expect(row.models.map(({ id, isDefault }) => ({ id, isDefault }))).toEqual([
       { id: "claude-haiku-4.5", isDefault: false },
       { id: "gpt-5-mini", isDefault: true },
