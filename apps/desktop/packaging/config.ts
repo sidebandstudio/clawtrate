@@ -10,6 +10,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
+import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
+import { stageComputer } from "./computer.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
 import { packageOutput } from "./output.ts";
 import { macSigningRequested, notarizeWith, type Env } from "./signing.ts";
@@ -69,6 +71,8 @@ export function afterPack(env: Env) {
   return async (context: AfterPackContext): Promise<void> => {
     const platform = context.electronPlatformName;
     await context.packager.addElectronFuses(context, fuses(platform));
+    if (platform === "darwin" && COMPUTER_USE)
+      stageComputer(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
     if (platform === "darwin" && macSigningRequested(env)) {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       mkdirSync(helpers, { recursive: true });

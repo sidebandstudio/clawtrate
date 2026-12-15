@@ -1311,6 +1311,7 @@ describe("migration 11", () => {
       model_subscription: null,
       works_on: null,
       subscription_chosen: 1,
+      can_use_mac: 0,
     };
     expect(rows).toEqual(
       before.map((row) => ({

@@ -1558,6 +1558,11 @@ function needsYouOf(
 ): NeedsYou {
   if (!transcript) return null;
   const oldest = oldestPending(transcript, may);
+  if (
+    oldest?.kind === "approval" &&
+    transcript.approvals.find((card) => card.id === oldest.id)?.action?.computer
+  )
+    return null;
   if (oldest?.kind === "approval")
     return { kind: "approval", text: `${bot.name} needs your approval to run a command` };
   if (oldest?.kind === "question")

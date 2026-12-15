@@ -162,6 +162,7 @@ export type {
   ShellImport,
 } from "./import/record.ts";
 export * from "./tools/index.ts";
+export * from "./computer.ts";
 export * from "./checkins/index.ts";
 export {
   DEFAULT_SUBSCRIPTION_NAME,

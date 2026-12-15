@@ -46,6 +46,7 @@ import {
   TOOLS,
   TOOLS_RULES,
   TURN_STOPPED,
+  type ComputerHost,
   type EngineRecord,
   type StoredEvent,
   type ToolEndpoint,
@@ -91,6 +92,7 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
 async function engine(
   options: {
     listening?: boolean;
+    computerHost?: ComputerHost | null;
     allowedHosts?: string[];
     /** Each session waits on this before it opens. */
     open?: () => Promise<void>;
@@ -143,7 +145,13 @@ async function engine(
     },
   };
   const home = tempDir("engine-home-");
-  const endpoint = createToolEndpoint({ record, botsRoot: root, home, clock });
+  const endpoint = createToolEndpoint({
+    record,
+    botsRoot: root,
+    home,
+    clock,
+    ...(options.computerHost !== undefined && { computerHost: options.computerHost }),
+  });
   onTestFinished(() => endpoint.close());
   // Each answered request, so a test can wait until the endpoint has seen a call end.
   const closed: Promise<void>[] = [];
@@ -177,6 +185,7 @@ async function engine(
     tools,
     clock,
     readers: endpoint.readers(),
+    ...(endpoint.computer && { callers: endpoint.computer }),
     ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
   });
   if (options.listening === false) await server.close();
@@ -290,6 +299,182 @@ const raw = (port: number, headers: string) =>
   );
 
 describe("tools for agents", () => {
+  it("F-141 keeps computer use out of an ordinary launch", async () => {
+    const e = await engine();
+    const { token } = await e.working();
+    const { mcp } = await e.client(token);
+    expect((await mcp.listTools()).tools.some((tool) => tool.name === "computer")).toBe(false);
+  });
+
+  it("F-141 a standalone Mac asks for the app without opening a card or a driver", async () => {
+    const e = await engine({ computerHost: null });
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    expect(await call("computer", { action: "screenshot" })).toEqual({
+      error: true,
+      text: "Open Clawtrate on this Mac to let Ada use it.",
+    });
+    expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
+  });
+
+  it.each(["locked", "display"] as const)(
+    "F-141 stops on %s without a card or a retry",
+    async (status) => {
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status }));
+      const e = await engine({ computerHost: { perform, close: vi.fn() } });
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      const result = await call("computer", { action: "screenshot" });
+      expect(result).toEqual({
+        error: true,
+        text: status === "locked" ? "This Mac is locked." : "This Mac has no available display.",
+      });
+      expect((await call("computer", { action: "key", keys: "enter" })).error).toBe(true);
+      expect(perform).toHaveBeenCalledTimes(1);
+      expect(perform.mock.calls[0]?.[0]).toEqual({ action: "check" });
+    },
+  );
+
+  it("F-143 one task's approval lets a bot see and use the desktop, until stopped", async () => {
+    const png = PNG.toString("base64");
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+      if (action === "check") return { status: "ready" };
+      if (action === "screenshot") return { status: "picture", width: 1440, height: 900, png };
+      return { status: "sent" };
+    });
+    const close = vi.fn();
+    const e = await engine({ computerHost: { perform, close } });
+    const { token, taskId } = await e.working();
+    const { call, mcp } = await e.client(token);
+    expect((await call("computer", { action: "click", x: 1 })).error).toBe(true);
+    expect((await call("computer", { action: "shell" })).error).toBe(true);
+    expect(perform).not.toHaveBeenCalled();
+    const asked = until(
+      e.record,
+      (event) => event.kind === "request.changed" && event.taskId === taskId,
+    );
+    const picture = mcp.callTool({ name: "computer", arguments: { action: "screenshot" } });
+    const { payload } = await asked;
+    expect(payload).toMatchObject({ kind: "approval", prompt: "Ada wants to use this Mac" });
+    expect(perform.mock.calls.map(([action]) => action)).toEqual([{ action: "check" }]);
+    expect((await call("computer", { action: "type", text: "early" })).error).toBe(true);
+    e.commit("request.answer", {
+      turnId: payload.turnId,
+      requestId: payload.requestId,
+      answer: { optionId: "allow_once" },
+    });
+    expect((await picture).content).toContainEqual({
+      type: "image",
+      mimeType: "image/png",
+      data: png,
+    });
+    expect(e.record.view((state) => state.canUseMac("ada", taskId))).toBe(true);
+    expect(e.record.view((state) => state.bot("ada")?.canUseMac)).toBe(false);
+    expect(e.record.view((state) => state.canUseMac("bo", taskId))).toBe(false);
+    expect((await call("computer", { action: "key", keys: "Command+Space" })).error).toBe(false);
+    expect(perform.mock.calls.at(-1)?.[0]).toEqual({
+      action: "key",
+      key: "space",
+      modifiers: ["cmd"],
+    });
+    expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain(png);
+    const other = await e.client((await e.working("bo")).token);
+    expect((await other.call("computer", { action: "type", text: "other bot" })).error).toBe(true);
+    expect(perform).toHaveBeenCalledTimes(3);
+    e.commit("turn.stop", { turnId: payload.turnId });
+    expect(close).toHaveBeenCalled();
+    const next = until(e.record, (event) => event.kind === "request.changed");
+    const attempt = other.call("computer", { action: "type", text: "other bot" });
+    const request = (await next).payload;
+    e.commit("request.skip", { turnId: request.turnId, requestId: request.requestId });
+    expect((await attempt).error).toBe(true);
+    expect(perform).toHaveBeenCalledTimes(4);
+  });
+
+  it("F-721 Always allow carries to the next task and switching off stops the bot", async () => {
+    const close = vi.fn();
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => ({
+      status: action === "check" ? "ready" : "confirmed",
+    }));
+    const e = await engine({ computerHost: { perform, close } });
+    const peer = await owner(e.server.port);
+    const first = await e.working();
+    const { call } = await e.client(first.token);
+    const asks = until(e.record, (event) => event.kind === "request.changed");
+    const pending = call("computer", { action: "key", keys: "cmd+space" });
+    const { payload } = await asks;
+    expect(payload.action).toEqual({ kind: "access", computer: "consent" });
+    expect(payload.options).toEqual([
+      { id: "allow_once", label: "Allow for this task" },
+      { id: "always_allow", label: "Always allow" },
+    ]);
+    peer.send({
+      t: "command",
+      id: "grant",
+      kind: "request.answer",
+      payload: {
+        turnId: payload.turnId,
+        requestId: payload.requestId,
+        answer: { optionId: "always_allow" },
+      },
+    });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect((await pending).error).toBe(false);
+    expect(e.record.shell(0, true).bots.find((b) => b.id === "ada")?.canUseMac).toBe(true);
+    expect(e.record.shell().bots[0]).not.toHaveProperty("canUseMac");
+    e.commit("turn.stop", { turnId: payload.turnId });
+    const next = await e.working();
+    const another = await e.client(next.token);
+    expect((await another.call("computer", { action: "type", text: "Hello" })).error).toBe(false);
+    close.mockClear();
+    peer.send({ t: "call", id: "off", kind: "computer.set", payload: { botId: "ada", on: false } });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect(close).toHaveBeenCalled();
+    expect(e.record.view((s) => s.canUseMac("ada", first.taskId))).toBe(false);
+    expect(e.record.view((s) => s.canUseMac("ada", next.taskId))).toBe(false);
+    expect((await another.call("computer", { action: "type", text: "No" })).error).toBe(true);
+    expect(perform).toHaveBeenCalledTimes(3);
+  });
+
+  it("F-721 only a live card opens the pane and both Mac grants resume one waiting input", async () => {
+    let status: "accessibility" | "recording" | "ready" = "accessibility";
+    const sent: string[] = [];
+    const perform = vi.fn<ComputerHost["perform"]>(async (action) => {
+      if (action.action === "settings") status = "recording";
+      if (status === "ready" && action.action === "type") {
+        sent.push(action.text);
+        return { status: "confirmed" };
+      }
+      return { status };
+    });
+    const e = await engine({ computerHost: { perform, close: vi.fn() } });
+    const peer = await owner(e.server.port);
+    const { token, taskId } = await e.working();
+    const { call } = await e.client(token);
+    e.commit("computer.permission", { botId: "ada", on: true });
+    expect((await call("computer", { action: "settings" })).error).toBe(true);
+    const asks = () =>
+      until(e.record, (ev) => ev.kind === "request.changed" && ev.payload.status === "open");
+    const asked = asks();
+    const pending = call("computer", { action: "type", text: "Hello" });
+    const {
+      payload: { turnId, requestId, action },
+    } = await asked;
+    expect(action).toMatchObject({ computer: "accessibility" });
+    const next = asks();
+    peer.send({ t: "call", id: "open", kind: "computer.settings", payload: { turnId, requestId } });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect((await next).payload.action).toMatchObject({ computer: "recording" });
+    expect(e.record.view((s) => s.openRequests(taskId))).toHaveLength(1);
+    expect(sent).toEqual([]);
+    peer.send({ t: "call", id: "late", kind: "computer.settings", payload: { turnId, requestId } });
+    expect(await peer.next()).toMatchObject({ ok: false });
+    status = "ready";
+    expect((await pending).error).toBe(false);
+    expect(sent).toEqual(["Hello"]);
+    expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
+  });
+
   it("answers only a live session's token, never a page, and keeps the token out of the record", async () => {
     const logged = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
       vi.spyOn(console, method),

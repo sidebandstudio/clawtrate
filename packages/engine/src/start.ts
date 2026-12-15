@@ -26,6 +26,7 @@ import {
 } from "./import/work.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
+import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
@@ -83,6 +84,8 @@ export interface StartEngineOptions {
   clock?: TurnClock;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
+  /** The app's private channel to this Mac. */
+  computerHost?: ComputerHost;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
    * the bot's folder is deleted.
@@ -311,7 +314,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
-    tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
+    tools = createToolEndpoint({
+      record,
+      botsRoot,
+      home: folder,
+      files,
+      clock,
+      ...(options.computerHost
+        ? { computerHost: options.computerHost }
+        : COMPUTER_USE && options.control?.platform === "darwin"
+          ? { computerHost: null }
+          : {}),
+    });
     const held = record;
     uploads = createUploads({
       record,
@@ -387,6 +401,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...botCallers({ record, botsRoot }),
+        ...tools.computer,
         ...uploads.callers,
         ...namer.callers,
         ...programs.callers,

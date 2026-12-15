@@ -231,6 +231,48 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     },
   };
 
+  if (card.action?.computer) {
+    if (card.status !== "pending") {
+      if (card.action.computer !== "consent") return null;
+      return (
+        <p
+          className="request-ended"
+          id={domId}
+          role="status"
+          tabIndex={-1}
+          ref={(node) => {
+            resolvedLine.current = node;
+          }}
+        >
+          {card.status !== "allowed"
+            ? "Mac access closed"
+            : card.decision === "allow-always"
+              ? "Mac access allowed"
+              : "Mac access allowed for this task"}
+        </p>
+      );
+    }
+    return (
+      <section
+        className="card request"
+        data-kind="approval"
+        data-state="pending"
+        id={domId}
+        ref={section}
+        data-testid="approval-card"
+        aria-labelledby={`${domId}-title`}
+        {...track}
+      >
+        <header className="request-head">
+          <h3 className="request-title" id={`${domId}-title`}>
+            {card.plugin?.title}
+          </h3>
+        </header>
+        {env.connection.scopes.includes("owner") && <ComputerActions card={card} />}
+      </section>
+    );
+  }
+
   if (card.status !== "pending") {
     const outcome = resolvedView(card, env.bots, env.bot, run, on);
     const when = card.resolvedAt ?? card.expiresAt;
@@ -281,6 +323,62 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       track={track}
       raw={raw}
     />
+  );
+}
+
+function ComputerActions({ card }: { card: Approval }) {
+  const env = useCardEnv();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const disabled = busy || !env.connected;
+  const send = async (decision: ApprovalDecision) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await env.invoke({
+        type: "resolveApproval",
+        key: env.taskKey,
+        approvalId: card.id,
+        decision,
+        expiresInDays: null,
+        shownDigest: null,
+      });
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const consent = card.action?.computer === "consent";
+  return (
+    <>
+      <div className="request-actions">
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          disabled={disabled}
+          onClick={() => void send("allow-once")}
+        >
+          {consent ? "Allow for this task" : "Open System Settings"}
+        </button>
+        {consent && (
+          <button
+            type="button"
+            className="button"
+            disabled={disabled}
+            onClick={() => void send("allow-always")}
+          >
+            Always allow
+          </button>
+        )}
+      </div>
+      {failed && (
+        <p className="request-ended" role="alert">
+          This request couldn't go through.
+        </p>
+      )}
+    </>
   );
 }
 

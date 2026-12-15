@@ -75,6 +75,7 @@ export type ApprovalResolver = {
 
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
+  computer?: "consent" | "accessibility" | "recording";
   kind: "command" | "file_change" | "tool" | "access";
   command?: string;
   paths?: string[];

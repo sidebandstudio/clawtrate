@@ -358,7 +358,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * the computer's addresses there. Any other device is told only whether it is on.
    */
   const shellFrame = (full: boolean): ServerFrame => {
-    const shell = record.shell(clock.now());
+    const shell = record.shell(clock.now(), tools?.computer !== undefined);
     return {
       t: "shell",
       ...shell,
@@ -429,6 +429,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
+      if (kind === "request.answer") {
+        const { turnId, requestId } = payload;
+        if (typeof turnId === "string" && typeof requestId === "string") {
+          const permission = record.view(
+            (state) => state.request(turnId, requestId)?.action?.computer,
+          );
+          if (permission && (permission !== "consent" || !scopes.includes("owner")))
+            return { t: "result", id, ok: false, reason: "not allowed" };
+        }
+      }
       const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
@@ -470,6 +480,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     const [needs, table] =
       frame.t === "read" ? [readScope(kind), readTable] : [callScope(kind), callers];
+    // A session without the scope must get the same refusal with or without the feature.
+    if (needs !== undefined && !scopes.includes(needs))
+      return { t: "answer", id, ok: false, reason: "not allowed" };
     const answer =
       frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
         ? (given: Payload) => deviceCallTable[kind]!(given, caller)
@@ -479,7 +492,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
-    if (!scopes.includes(needs)) return { t: "answer", id, ok: false, reason: "not allowed" };
     const failed = (error: unknown): ServerFrame => {
       lastError = error;
       return { t: "answer", id, ok: false, reason: "failed" };

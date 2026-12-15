@@ -43,6 +43,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     model: bot.model,
     isDefault: false,
     permissions: bot.permissions,
+    ...(bot.canUseMac !== undefined && { canUseMac: bot.canUseMac }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
