@@ -1,7 +1,7 @@
 // New bot (bots.md sections 3 and 4): the picture, the name and what it is for, then the
 // Account step, then Create. What was entered is kept until the app quits, through a request for
-// access; Create clears it. First-bot setup names the bot and chooses its account in one step,
-// with the starter bots beside it.
+// access; Create clears it. First-bot setup names the bot, takes what it is for if the person gives
+// it, and chooses its account in one step, with the starter bots beside it.
 
 import type { AccountsState, Bot, ConnectionState, CreatedBot, HostInfo } from "@clawtrate/core";
 import {
@@ -66,7 +66,7 @@ import {
 
 type Draft = {
   name: string;
-  /** What the person says the bot is for (New bot alone): required, kept as their text. */
+  /** What the person says the bot is for, kept as their text: required in New bot, optional first. */
   job: string;
   /** Null until the person changes the picture: the new bot then gets the Clawling its id gives. */
   picture: PictureDraft | null;
@@ -102,6 +102,7 @@ type FirstDraft = {
   url: string | null;
   gatewayId: string | null;
   name: string;
+  job?: string;
   account: string | null;
   /** The starter bots ticked: made once the first bot is whole. */
   starters?: readonly StarterBotId[];
@@ -142,7 +143,11 @@ export function NewBot({
   const bridge = useBridge();
   const [draft, setDraftState] = useState<Draft>(() =>
     first
-      ? { ...freshDraft(), name: firstDraftFor(connection)?.name ?? FIRST_BOT_NAME }
+      ? {
+          ...freshDraft(),
+          name: firstDraftFor(connection)?.name ?? FIRST_BOT_NAME,
+          job: firstDraftFor(connection)?.job ?? "",
+        }
       : { ...freshDraft(), ...recall<Kept>(KEPT)?.draft },
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
@@ -195,6 +200,8 @@ export function NewBot({
     () => (first ? firstDraftFor(connection)?.starters : null) ?? [],
   );
   const [madeFirst, setMadeFirst] = useState<{ botId: string; name: string } | null>(null);
+  // The first bot's ask to set up, held while its starters are made: sent once it opens.
+  const madeSetup = useRef<SetupAsk | undefined>(undefined);
   const [starterRows, setStarterRows] = useState<Partial<Record<StarterBotId, StarterRow>>>({});
   const [startersBusy, setStartersBusy] = useState(false);
   const startersRef = useRef<HTMLDivElement>(null);
@@ -231,24 +238,29 @@ export function NewBot({
   );
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
   const [now] = useState(() => Date.now());
-  const keepFirstDraft = (name: string, account: string | null, starters = ticked) => {
+  const keepFirstDraft = (
+    { name, job }: Pick<Draft, "name" | "job">,
+    account: string | null,
+    starters = ticked,
+  ) => {
     remember(FIRST_KEPT, {
       target,
       url: gateway,
       gatewayId: openedOn,
       name,
+      ...(job ? { job } : {}),
       account,
       ...(starters.length > 0 ? { starters } : {}),
     });
   };
   const chooseFirstAccount = (account: string) => {
     setSignedIn(account);
-    keepFirstDraft(draft.name, account);
+    keepFirstDraft(draft, account);
   };
   const setDraft = (change: (draft: Draft) => Draft) =>
     setDraftState((was) => {
       const next = change(was);
-      if (first) keepFirstDraft(next.name, signedIn);
+      if (first) keepFirstDraft(next, signedIn);
       else remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
       return next;
     });
@@ -479,7 +491,7 @@ export function NewBot({
         provider,
         model: sent.model,
         effort: sent.effort,
-        ...(first ? {} : { job: cleanJob(sent.job) }),
+        ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
         // The host refuses it unless this is still the connection, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
@@ -489,15 +501,12 @@ export function NewBot({
       if (!stands()) return null;
       remember(first ? FIRST_KEPT : KEPT, null);
       announce(`Created ${name}`);
-      if (first) {
-        if (opens) onCreated(botId);
-      }
       // The first message goes on the connection this dialog was read on, or not at all. The job
-      // is the bot's own instructions already: the ask doesn't repeat it.
-      else {
-        const ask = setupFor(botId, sent.job, { gatewayId: openedOn, target });
-        onCreated(botId, undefined, ask ? { ...ask, text: MADE_SETUP_ASK } : ask);
-      }
+      // is the bot's own instructions already: the ask doesn't repeat it. A first bot made
+      // without a job has none.
+      const ask = setupFor(botId, sent.job, { gatewayId: openedOn, target });
+      madeSetup.current = ask && { ...ask, text: MADE_SETUP_ASK };
+      if (opens) onCreated(botId, undefined, madeSetup.current);
       return made;
     } catch (error) {
       if (stands()) {
@@ -568,7 +577,7 @@ export function NewBot({
     rows$.current = settleCutShort(ticked, rows$.current);
     setStarterRows(rows$.current);
     if (!stands()) return;
-    if (allAdded) onCreated(botId);
+    if (allAdded) onCreated(botId, undefined, madeSetup.current);
     else announce("Some starter bots weren’t added");
   };
   const retryStarter = async (id: StarterBotId) => {
@@ -638,6 +647,29 @@ export function NewBot({
       <CloseIcon />
     </button>
   );
+  // New bot's job field. First setup offers the same one, which may be left empty there.
+  const jobField = (optional: boolean) => (
+    <textarea
+      ref={jobRef}
+      className="input b-job"
+      id="b-job"
+      rows={2}
+      maxLength={MAX_BOT_JOB_CHARS}
+      placeholder={JOB_EXAMPLE}
+      value={draft.job}
+      disabled={preparing}
+      aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
+      aria-describedby={jobMissing && !jobGiven(draft.job) ? "b-job-error" : undefined}
+      onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          if (optional) void create();
+          else toAccount();
+        }
+      }}
+    />
+  );
   const back = (label: string, to: () => void) => (
     <button type="button" className="icon-button b-back" aria-label={label} onClick={to}>
       <BackIcon />
@@ -692,7 +724,7 @@ export function NewBot({
         data-size="lg"
         disabled={startersBusy || !canSubmitHere}
         onClick={() => {
-          if (stands()) onCreated(madeFirst.botId);
+          if (stands()) onCreated(madeFirst.botId, undefined, madeSetup.current);
         }}
         data-testid="create"
       >
@@ -729,6 +761,10 @@ export function NewBot({
                 onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
               />
             </label>
+            <label className="b-field">
+              {JOB_PROMPT}
+              {jobField(true)}
+            </label>
             <AccountChoices
               label="Account"
               list={accounts.accounts}
@@ -749,7 +785,7 @@ export function NewBot({
                 onTick={(id, on) => {
                   const next = withStarter(ticked, id, on);
                   setTicked(next);
-                  keepFirstDraft(draft.name, signedIn, next);
+                  keepFirstDraft(draft, signedIn, next);
                 }}
                 onRetry={() => {}}
                 groupRef={startersRef}
@@ -852,24 +888,7 @@ export function NewBot({
         <label className="b-label b-job-label" htmlFor="b-job">
           {JOB_PROMPT}
         </label>
-        <textarea
-          ref={jobRef}
-          className="input b-job"
-          id="b-job"
-          rows={2}
-          maxLength={MAX_BOT_JOB_CHARS}
-          placeholder={JOB_EXAMPLE}
-          value={draft.job}
-          aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
-          aria-describedby={jobMissing && !jobGiven(draft.job) ? "b-job-error" : undefined}
-          onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              toAccount();
-            }
-          }}
-        />
+        {jobField(false)}
         {jobMissing && !jobGiven(draft.job) && (
           <p className="b-field-error" id="b-job-error" role="alert">
             {NEEDS_A_JOB}

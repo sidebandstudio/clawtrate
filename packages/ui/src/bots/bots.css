@@ -291,24 +291,13 @@ button.b-job-text {
   color: var(--text-faint);
 }
 
-/* The offer under a first job (#1743): its own line, Ask and a quiet Not now at its end. */
-.b-job-fact dd.b-job-offer-row {
-  flex-basis: 100%;
-  overflow: visible;
-}
-
+/* The offer in the line above the composer (#1743): Ask and a quiet Not now. */
 .b-job-offer {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
   justify-content: flex-end;
-}
-
-.b-job-offer-note {
-  flex-basis: 100%;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
 }
 
 /* new: what the bot is for, in a sentence or two, under its name. */
