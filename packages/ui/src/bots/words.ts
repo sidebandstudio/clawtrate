@@ -186,6 +186,7 @@ export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   claude: "Claude Code",
   opencode: "OpenCode",
   kiro: "Kiro",
+  copilot: "GitHub Copilot",
 };
 
 /**

@@ -677,6 +677,8 @@ function TranscriptView({
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
+  // A screen or more from the end, the way back shows even with nothing new (#3006).
+  const [farFromEnd, setFarFromEnd] = useState(false);
 
   // Whether the view follows the end, and where it last put the end. A scroll
   // the reader did not make (the content grew under a followed end) keeps
@@ -707,7 +709,7 @@ function TranscriptView({
         : null;
     holdingQuestion.current = question !== null;
     if (question) {
-      const band = Number.parseFloat(getComputedStyle(question).scrollMarginTop);
+      const band = Number.parseFloat(getComputedStyle(element).scrollPaddingTop);
       top =
         element.scrollTop +
         question.getBoundingClientRect().top -
@@ -889,6 +891,7 @@ function TranscriptView({
     else pinAt(near ? element.scrollTop : null);
     following.current = near;
     setAtEnd(near);
+    setFarFromEnd(!near && distance >= element.clientHeight);
     if (near) setSeenActivity(activity);
   }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
   useEffect(() => {
@@ -1138,7 +1141,7 @@ function TranscriptView({
                 <ArrowDownIcon />
               </button>
             ) : (
-              newActivity && (
+              (newActivity || farFromEnd) && (
                 <button
                   type="button"
                   className="jump-latest"
