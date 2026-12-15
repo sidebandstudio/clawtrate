@@ -545,12 +545,18 @@ test.describe("message actions", () => {
     const at = await units.evaluateAll((all) =>
       all.findIndex((each) => each.textContent?.includes("Nothing alarming that I can see")),
     );
-    // From the transcript, Down goes to the first message in view.
+    // From the transcript, Down goes to the first message in view, its top clear of the header.
     await page.getByTestId("transcript").focus();
     await page.keyboard.press("ArrowDown");
     expect(
       await page.evaluate(() => document.activeElement?.matches(".msg-unit .msg") === true),
     ).toBe(true);
+    const header = await page
+      .locator(".conversation-header")
+      .evaluate((el) => el.getBoundingClientRect().bottom);
+    expect(
+      await page.evaluate(() => document.activeElement!.getBoundingClientRect().top),
+    ).toBeGreaterThanOrEqual(header);
     await group(at).focus();
     await page.keyboard.press("ArrowDown");
     await expect(group(at + 1)).toBeFocused();

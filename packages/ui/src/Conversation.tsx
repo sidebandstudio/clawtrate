@@ -352,11 +352,14 @@ function moveBetweenMessages(event: ReactKeyboardEvent<HTMLDivElement>) {
   const messages = [...region.querySelectorAll(".msg-unit")].flatMap(
     (unit) => unit.querySelector<HTMLElement>(".msg") ?? [],
   );
+  const view = region.getBoundingClientRect();
+  // The protected band at the top keeps the header and the strip clear, as Find's match does.
+  const top =
+    view.top + Number.parseFloat(getComputedStyle(region.firstElementChild ?? region).paddingTop);
   let next: HTMLElement | undefined;
   if (at === region) {
-    const view = region.getBoundingClientRect();
     next = down
-      ? messages.find((each) => each.getBoundingClientRect().bottom > view.top)
+      ? messages.find((each) => each.getBoundingClientRect().bottom > top)
       : messages.findLast((each) => each.getBoundingClientRect().top < view.bottom);
   } else {
     const index = messages.indexOf(at);
@@ -365,7 +368,11 @@ function moveBetweenMessages(event: ReactKeyboardEvent<HTMLDivElement>) {
   }
   if (!next) return;
   event.preventDefault();
-  next.focus();
+  next.focus({ preventScroll: true });
+  const box = next.getBoundingClientRect();
+  if (box.top < top) region.scrollTop += box.top - top;
+  else if (box.bottom > view.bottom)
+    region.scrollTop += Math.min(box.bottom - view.bottom, box.top - top);
 }
 
 /** Under the task's name: how much of the model's context the task uses, once the gateway reports it. */
