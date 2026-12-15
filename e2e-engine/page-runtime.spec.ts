@@ -351,13 +351,10 @@ test("F-065 a page that loses its view after it has started says so too", async 
   await expect(page.locator("body")).toHaveAttribute("data-error", /too complex/);
 });
 
-test("F-065 a captured pointer keeps its element until it lifts, and an inline handler is reported", async ({
-  page,
-}) => {
+test("F-065 a captured pointer keeps its element until it lifts", async ({ page }) => {
   const app = await mount(page, {
     html: `<div id="knob" style="width:60px;height:60px;background:#888"></div>
     <div id="far" style="width:300px;height:60px">Elsewhere</div><output>moves 0</output>
-    <button onclick="document.querySelector('output').textContent='inline'">Inline</button>
     <button id="mark">Mark</button>
     <script>
       const knob = document.getElementById("knob"), out = document.querySelector("output");
@@ -376,9 +373,341 @@ test("F-065 a captured pointer keeps its element until it lifts, and an inline h
   await expect(app.locator("output")).toHaveText("moves 4");
   await page.mouse.up();
   await page.mouse.move(far.x + 100, far.y + 30, { steps: 3 });
-  await app.getByRole("button", { name: "Inline" }).click();
   // Events arrive in order, so this press comes after every move above.
   await app.getByRole("button", { name: "Mark" }).click();
   await expect(app.locator("output")).toHaveText("marked at 4");
+});
+
+test("F-065 each finger keeps its own capture, and losing one says so", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<div id="a" style="height:40px">A</div><div id="b" style="height:40px">B</div>
+    <div id="far" style="height:40px">Far</div><p></p>
+    <script>
+      const log = [], p = document.querySelector("p");
+      const note = (line) => { log.push(line); p.textContent = log.join(", "); };
+      for (const id of ["a", "b"]) {
+        const el = document.getElementById(id);
+        el.addEventListener("pointerdown", (e) => el.setPointerCapture(e.pointerId));
+        el.addEventListener("gotpointercapture", (e) => note(id + " got " + e.pointerId));
+        el.addEventListener("lostpointercapture", (e) => note(id + " lost " + e.pointerId));
+        el.addEventListener("pointermove", (e) => note(id + " move " + e.pointerId + " " + el.hasPointerCapture(e.pointerId)));
+      }
+    </script>`,
+  });
+  const touch = (id: string, type: string, pointerId: number) =>
+    app.locator(id).dispatchEvent(type, { pointerId, pointerType: "touch", bubbles: true });
+  await expect(app.locator("#a")).toBeVisible();
+  await touch("#a", "pointerdown", 2);
+  await touch("#b", "pointerdown", 3);
+  await expect(app.locator("p")).toHaveText("a got 2, b got 3");
+  // The first finger lifts over another element. The second still belongs to b.
+  await touch("#far", "pointerup", 2);
+  await touch("#far", "pointermove", 3);
+  await touch("#far", "pointermove", 2);
+  await expect(app.locator("p")).toHaveText("a got 2, b got 3, a lost 2, b move 3 true");
+});
+
+test("F-065 inline handlers in the page's HTML run, with the names a browser gives them", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<!doctype html><html><body onload="note('loaded')">
+    <button onclick="add(1)">Add</button>
+    <button onclick="remove(this.textContent)">Undo</button>
+    <button id="stop" onclick="return false">Stop</button>
+    <input aria-label="Name" oninput="note('typed ' + value)">
+    <output></output>
+    <script>
+      let count = 0;
+      const out = document.querySelector("output");
+      function note(text) { out.textContent = text; }
+      function add(n) { count += n; note("count " + count); }
+      function remove(label) { note("removed by " + label); }
+      document.addEventListener("click", (e) => { if (e.target.id === "stop") note("stopped " + e.defaultPrevented); });
+      // A copy of a handler from the source works too. One in markup a script writes cannot.
+      const again = document.querySelector("button").cloneNode(true);
+      again.textContent = "Add again";
+      document.body.append(again);
+      document.body.insertAdjacentHTML("beforeend", "<button onclick=\\"note('late')\\">Late</button>");
+    </script></body></html>`,
+  });
+  await expect(app.locator("output")).toHaveText("loaded");
+  await app.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(app.locator("output")).toHaveText("count 1");
+  await app.getByRole("button", { name: "Add again" }).click();
+  await expect(app.locator("output")).toHaveText("count 2");
+  // The page's own remove(), not the element's.
+  await app.getByRole("button", { name: "Undo" }).click();
+  await expect(app.locator("output")).toHaveText("removed by Undo");
+  await expect(app.getByRole("button", { name: "Undo" })).toBeVisible();
+  await app.getByRole("button", { name: "Stop" }).click();
+  await expect(app.locator("output")).toHaveText("stopped true");
+  await app.getByRole("textbox").fill("Ada");
+  await expect(app.locator("output")).toHaveText("typed Ada");
+  await app.getByRole("button", { name: "Late" }).click();
+  await expect(app.locator("output")).toHaveText("typed Ada");
   await expect(page.locator("body")).toHaveAttribute("data-log", /inline handler/);
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+});
+
+// A 2 by 2 picture, every pixel 204, 68, 0.
+const png =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGM448IARAwQCgAg/gRB6hetNwAAAABJRU5ErkJggg==";
+test("F-065 a page can start with observers, animations, images and focus", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<button id="go">Go</button>
+    <div id="box" style="width:240px;padding:10px">Box</div>
+    <canvas width="4" height="4"></canvas>
+    <p id="seen"></p><p id="size"></p><p id="moved"></p><p id="image"></p><p id="focus"></p>
+    <div id="far" style="margin-top:2400px;height:40px">Far</div>
+    <script>
+      const text = (id, value) => { document.getElementById(id).textContent = value; };
+      const seen = [];
+      new IntersectionObserver((entries) => {
+        for (const e of entries) seen.push(e.target.id + " " + e.isIntersecting);
+        text("seen", seen.join(", "));
+      }, { threshold: [0] }).observe(document.getElementById("far"));
+      const box = document.getElementById("box");
+      new ResizeObserver(([entry]) => {
+        text("size", entry.contentRect.width + " in " + entry.borderBoxSize[0].inlineSize);
+      }).observe(box);
+      const motion = box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+      motion.finished.then((done) => text("moved", done.playState));
+      const context = document.querySelector("canvas").getContext("2d");
+      const image = new Image();
+      image.onload = () => {
+        context.drawImage(image, 0, 0, 4, 4);
+        text("image", image.complete + " " + image.naturalWidth);
+      };
+      image.src = "${png}";
+      document.getElementById("go").focus();
+      text("focus", document.activeElement.id);
+      document.getElementById("go").addEventListener("click", () => { box.style.width = "300px"; });
+    </script>`,
+  });
+  await expect(app.locator("#focus")).toHaveText("go");
+  await expect(app.locator("#go")).toBeFocused();
+  await expect(app.locator("#seen")).toHaveText("far false");
+  // The frame sizes boxes by their border, so 240 wide holds 220 of content.
+  await expect(app.locator("#size")).toHaveText("220 in 240");
+  await expect(app.locator("#moved")).toHaveText("finished");
+  await expect(app.locator("#image")).toHaveText("true 2");
+  await expect
+    .poll(() =>
+      app.locator("canvas").evaluate((el) => {
+        const copy = document.createElement("canvas").getContext("2d")!;
+        copy.drawImage(el as HTMLCanvasElement, 0, 0);
+        return [...copy.getImageData(1, 1, 1, 1).data];
+      }),
+    )
+    .toEqual([204, 68, 0, 255]);
+  // Scrolling the conversation brings the far element into view.
+  await page.evaluate(() => scrollTo(0, 2000));
+  await expect(app.locator("#seen")).toHaveText("far false, far true");
+  await app.getByRole("button", { name: "Go" }).click();
+  await expect(app.locator("#size")).toHaveText("280 in 300");
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+});
+
+test("F-065 with reduced motion a page's animation ends at once", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const app = await mount(page, {
+    html: `<div>Card</div><p></p><script>
+      const started = performance.now();
+      document.querySelector("div").animate({ transform: ["scale(0.9)", "none"] }, 10000)
+        .finished.then(() => { document.querySelector("p").textContent = performance.now() - started < 2000 ? "ended" : "slow"; });
+    </script>`,
+  });
+  await expect(app.locator("p")).toHaveText("ended");
+});
+
+test("F-065 mouseenter, mouseleave, wheel and scroll reach the page", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<div id="zone" style="width:200px;height:60px;background:#888">Zone</div>
+    <div id="list" style="height:80px;overflow:auto"><div style="height:400px">Long</div></div>
+    <button>Back to top</button><p id="log"></p>
+    <script>
+      const log = [], zone = document.getElementById("zone"), list = document.getElementById("list");
+      const note = (line) => { log.push(line); document.getElementById("log").textContent = log.join(", "); };
+      zone.addEventListener("mouseenter", () => note("enter"));
+      zone.addEventListener("mouseleave", () => note("leave"));
+      document.addEventListener("mouseenter", () => note("document"));
+      zone.addEventListener("wheel", (e) => note("wheel " + Math.sign(e.deltaY) + " " + (e instanceof WheelEvent)));
+      list.addEventListener("scroll", () => note("scroll " + list.scrollTop));
+      document.querySelector("button").addEventListener("click", () => { list.scrollTop = 0; });
+    </script>`,
+  });
+  const zone = (await app.locator("#zone").boundingBox())!;
+  await page.mouse.move(zone.x + 20, zone.y + 20);
+  await expect(app.locator("#log")).toHaveText("enter");
+  await page.mouse.wheel(0, 40);
+  await expect(app.locator("#log")).toHaveText("enter, wheel 1 true");
+  await page.mouse.move(zone.x + 20, zone.y + 200);
+  await expect(app.locator("#log")).toHaveText(/^enter, wheel 1 true, leave/);
+  await app.locator("#list").evaluate((el) => (el.scrollTop = 100));
+  await expect(app.locator("#log")).toHaveText(/scroll 100$/);
+  await app.getByRole("button").click();
+  await expect.poll(() => app.locator("#list").evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(app.locator("#log")).toHaveText(/scroll 0$/);
+  await expect(app.locator("#log")).not.toHaveText(/document/);
+});
+
+test("F-065 a multiple select gives the page every chosen value", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<select multiple aria-label="Colours"><option>Red</option><option>Green</option><option>Blue</option></select>
+    <output></output><script>
+      const select = document.querySelector("select"), out = document.querySelector("output");
+      select.addEventListener("change", () => {
+        out.textContent = Array.from(select.selectedOptions, (o) => o.value).join(" and ") + " at " + select.selectedIndex;
+      });
+    </script>`,
+  });
+  await app.locator("select").selectOption(["Red", "Blue"]);
+  await expect(app.locator("output")).toHaveText("Red and Blue at 0");
+  // The page redraws, and the person's choice stays.
+  await expect(app.locator("select")).toHaveValues(["Red", "Blue"]);
+
+  const react = await mount(page, {
+    jsx: `export default function App(){
+      const [chosen, choose] = React.useState(["s"]);
+      return <main><select multiple aria-label="Sizes" value={chosen}
+        onChange={(e) => choose(Array.from(e.target.selectedOptions, (o) => o.value))}>
+        <option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option>
+      </select><output>{chosen.join(" ")}</output></main>
+    }`,
+  });
+  await expect(react.locator("select")).toHaveValues(["s"]);
+  await react.locator("select").selectOption(["m", "l"]);
+  await expect(react.locator("output")).toHaveText("m l");
+  await expect(react.locator("select")).toHaveValues(["m", "l"]);
+});
+
+test("F-065 a select's choice follows a browser's rules", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<select id="two"><option selected>First</option><option selected>Last</option></select>
+    <select id="none"><option>Only</option></select><output></output>
+    <script>
+      const two = document.getElementById("two"), none = document.getElementById("none");
+      const before = none.value + " at " + none.selectedIndex;
+      none.value = "missing";
+      document.querySelector("output").textContent =
+        two.value + " at " + two.selectedIndex + "; " + before + "; [" + none.value + "] at " + none.selectedIndex;
+    </script>`,
+  });
+  await expect(app.locator("output")).toHaveText("Last at 1; Only at 0; [] at -1");
+  await expect(app.locator("#two")).toHaveValue("Last");
+});
+
+test("F-065 elementFromPoint finds the element on top that takes the pointer", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<div style="position:relative;height:100px">
+      <div id="top" style="position:absolute;inset:0;z-index:2">Top</div>
+      <div id="under" style="position:absolute;inset:0;z-index:1">Under</div>
+      <div id="glass" style="position:absolute;inset:0;z-index:5;pointer-events:none">Glass</div>
+    </div><button>Probe</button><output></output>
+    <script>
+      document.querySelector("button").addEventListener("click", () => {
+        const at = document.getElementById("top").getBoundingClientRect();
+        document.querySelector("output").textContent = document.elementFromPoint(at.left + 5, at.top + 5).id;
+      });
+    </script>`,
+  });
+  await app.getByRole("button").click();
+  await expect(app.locator("output")).toHaveText("top");
+
+  // Moved by a CSS transition alone, with no draw after it.
+  const moved = await mount(page, {
+    html: `<style>.moved{transform:translateX(300px)}</style>
+    <div id="track" style="height:40px"><div id="slide" style="width:100px;height:40px;transition:transform .3s">Slide</div></div>
+    <button id="move">Move</button><button id="probe">Probe</button><output></output>
+    <script>
+      document.getElementById("move").addEventListener("click", () => document.getElementById("slide").classList.add("moved"));
+      document.getElementById("probe").addEventListener("click", () => {
+        const at = document.getElementById("track").getBoundingClientRect();
+        document.querySelector("output").textContent = document.elementFromPoint(at.left + 350, at.top + 10).id;
+      });
+    </script>`,
+  });
+  await moved.getByRole("button", { name: "Move" }).click();
+  await page.waitForTimeout(800);
+  await moved.getByRole("button", { name: "Probe" }).click();
+  await expect(moved.locator("output")).toHaveText("slide");
+});
+
+test("F-065 a failure with no words, or after a held-back start, still says the page stopped", async ({
+  page,
+}) => {
+  const react = await mount(page, {
+    jsx: `export default function App(){
+      const [broken, breakIt] = React.useState(false);
+      if (broken) throw "";
+      return <button onClick={() => breakIt(true)}>Break</button>
+    }`,
+  });
+  await page.waitForTimeout(400);
+  await react.getByRole("button").click();
+  await expect(page.locator("body")).toHaveAttribute("data-error", /^The page stopped\./);
+
+  await mount(page, { html: `<p>Deck</p><script>Promise.reject("");</script>` });
+  await expect(page.locator("body")).toHaveAttribute("data-error", "The page stopped.");
+
+  const late = await mount(page, {
+    html: `<p>Loading</p><script>
+      setTimeout(() => { document.querySelector("p").textContent = "Half"; throw new Error("late start broke"); }, 600);
+    </script>`,
+  });
+  await expect(late.locator("p")).toHaveText("Loading");
+  await expect(page.locator("body")).toHaveAttribute("data-error", /late start broke/);
+});
+
+test("F-065 a preview with no check waits for a held-back start to fail", async () => {
+  const { frame, worker, preview } = await pageRuntime();
+  const source = await compilePage(
+    {
+      html: `<p>Loading</p><script>setTimeout(() => { throw new Error("late start broke"); }, 600);</script>`,
+    },
+    { botId: "example", botsRoot: "" },
+  );
+  const result = await previewInChrome(
+    preview,
+    { frame, worker, page: source, width: 728, offset: 0, dark: true, check: "" },
+    new AbortController().signal,
+  ).catch((error: Error) => {
+    if (/Preview needs Chrome/.test(error.message)) return null;
+    throw error;
+  });
+  test.skip(
+    !result || ("text" in result && /Preview needs Chrome/.test(result.text)),
+    "No Chrome.",
+  );
+  expect(JSON.stringify(result)).toMatch(/late start broke/);
+});
+
+test("F-065 React's error keeps the components it passed through", async ({ page }) => {
+  await mount(page, {
+    jsx: `function Card(){ throw new Error("card broke"); }
+    export default function App(){ return <main><Card /></main>; }`,
+  });
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-error",
+    /^card broke\n\s+in Card\n\s+in App/,
+  );
+});
+
+test("F-065 a saved React page opened in a browser without reportError reports its own error", async ({
+  page,
+}) => {
+  const source = await compilePage(
+    { jsx: `export default function App(){ throw new Error("saved page broke"); }` },
+    { botId: "example", botsRoot: "" },
+  );
+  await page.route("http://saved.example/", (route) =>
+    route.fulfill({ contentType: "text/html", body: source }),
+  );
+  await page.addInitScript(() => {
+    delete (window as { reportError?: unknown }).reportError;
+  });
+  const reported = page.waitForEvent("pageerror");
+  await page.goto("http://saved.example/");
+  expect((await reported).message).toMatch(/saved page broke/);
 });
