@@ -304,9 +304,17 @@ export function focusPending(ref: CardRef): void {
   const element = document.getElementById(cardDomId(ref));
   if (!element) return;
   element.scrollIntoView({ block: "start" });
-  const first = element.querySelector<HTMLElement>(
-    ref.kind === "question" ? '.option[tabindex="0"], textarea' : "summary, button:enabled",
-  );
+  // An approval's first decision, Allow, once the whole request shows; while it is cut, the
+  // request, so nobody allows what they haven't seen.
+  const decision =
+    ref.kind === "approval" && !element.matches("[data-cut]")
+      ? element.querySelector<HTMLElement>('.request-actions[data-row="main"] > button')
+      : null;
+  const first =
+    decision ??
+    element.querySelector<HTMLElement>(
+      ref.kind === "question" ? '.option[tabindex="0"], textarea' : "summary, button:enabled",
+    );
   (first ?? element).focus({ preventScroll: true });
 }
 

@@ -687,7 +687,7 @@ export function NewBot({
         if (requestAgentsPage(null, "new-bot")) onClose();
       }}
     >
-      Set up Claude Code or Codex
+      Set up an agent
     </button>
   );
 
@@ -978,7 +978,7 @@ export function NewBot({
               <LockIcon />
             </span>
             <h4>No subscriptions yet</h4>
-            <p>{`To run ${name}, set up Claude Code or Codex on ${computer}.`}</p>
+            <p>{`To run ${name}, set up an agent on ${computer}.`}</p>
             {canSetUp && (
               <div style={{ marginTop: 12 }}>
                 <button

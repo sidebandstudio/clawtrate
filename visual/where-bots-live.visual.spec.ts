@@ -763,9 +763,11 @@ test.describe("Where your bots live: the steps keep the list's place and size, d
       const steps = page.getByTestId("machine-run");
       await expect(steps.getByText("Step 2 of 4")).toBeVisible();
       const stepped = await where(steps);
-      // Nothing moved: the page fills the window, with no sheet's margin above it.
+      // Nothing moved, and no sheet's margin above it: the page starts at its own padding, or a
+      // little lower where it is short enough to be centred.
       expect(stepped).toEqual(listed);
-      expect(listed.welcome).toBe(32);
+      expect(listed.welcome).toBeGreaterThanOrEqual(32);
+      expect(listed.welcome).toBeLessThan(64);
     });
   });
 

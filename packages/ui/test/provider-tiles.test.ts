@@ -432,6 +432,8 @@ describe("Connect an account: one tile per provider", () => {
     for (const entry of KNOWN_PROVIDERS)
       for (const id of entry.providers)
         expect(providerName(id), id).toBe(entry.key === "claude" ? "Anthropic" : entry.name);
+    // The engine's agent, as the iPhone names a subscription by its provider.
+    expect(providerName("opencode")).toBe("OpenCode");
   });
 });
 

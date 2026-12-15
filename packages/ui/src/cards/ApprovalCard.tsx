@@ -595,6 +595,7 @@ function PendingApproval({
       data-kind="approval"
       data-state="pending"
       data-pending="true"
+      data-cut={(card.decisionCut && !(whole && fullOpen)) || undefined}
       id={domId}
       tabIndex={-1}
       role="region"

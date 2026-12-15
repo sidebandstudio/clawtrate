@@ -203,6 +203,33 @@ describe("the Routines page on the engine", () => {
     expect(label).toMatch(/started$/);
   });
 
+  it("F-190: the routine list points to the chat waiting for you", () => {
+    const waiting = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now(),
+      lastStatus: "ok" as const,
+      lastTurn: "running" as const,
+      waitingSessionKey: "garden",
+    };
+    const list = view(stateOf([waiting]));
+    expect(list).toContain("Waiting for you");
+    expect(list).toContain("Open chat");
+    expect(list).not.toContain("last today, running");
+  });
+
+  it("F-190: Runs shows the waiting chat and keeps each skip's recorded reason", () => {
+    answer([
+      run({ runId: "a", status: "skipped", error: "the last run is waiting for you." }),
+      run({ runId: "b", status: "skipped", error: "Its last run has not finished." }),
+      run({ turn: "running", waiting: true, sessionKey: "garden" }),
+    ]);
+    const runs = view(stateOf(LISTED), { routine: "r1" });
+    expect(runs).toContain("Waiting for you");
+    expect(runs).toContain("Open chat");
+    expect(runs).toContain("Skipped: the last run is waiting for you.");
+    expect(runs).toContain("Skipped: Its last run has not finished.");
+  });
+
   it("shows a skipped or failed run's own reason under its outcome", () => {
     const reason = "Its last run has not finished.";
     const skipped = view(stateOf(LISTED), {

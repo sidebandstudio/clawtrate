@@ -662,8 +662,14 @@ export type KnownAgent = (typeof KNOWN_AGENTS)[number];
 /** An agent a bot can run on: one this engine knows. Whether it is offered is `isOffered`'s. */
 export type BotAgent = KnownAgent;
 
+/**
+ * The agent kinds an app reads when it names none as it connects (`connection.understands` with
+ * `agents`): every app released before it. Such an app is sent nothing of any other kind.
+ */
+export const KINDS_READ_UNNAMED: readonly KnownAgent[] = ["codex", "claude"];
+
 /** The agents a released build offers. Adding a kind here offers it everywhere. */
-const RELEASED: readonly BotAgent[] = ["codex", "claude"];
+const RELEASED: readonly BotAgent[] = ["codex", "claude", "opencode"];
 
 /** The agents offered now, in `KNOWN_AGENTS`' order; changed only by `offerUnreleased`. */
 const offered: BotAgent[] = [...RELEASED];
@@ -1025,6 +1031,25 @@ export type AgentState =
  * the program said its code ran out) or `failed` (it ended any other way before signing in).
  */
 export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
+
+/**
+ * `agent.ask`'s answer: one question's reply from a subscription's agent, outside any bot or task.
+ * Text, or, when a shape was asked for, the JSON value that fits it. Data for the app alone, never
+ * an instruction to it. Asked only by an app that calls it: nothing of it goes to any other.
+ */
+export interface AgentAskAnswer {
+  answer: unknown;
+}
+
+/** `agent.ask.stop`'s answer: this connection's question was stopped, or there was none. */
+export interface AgentAskStop {
+  result: "stopped" | "none";
+}
+
+/** `agent.ask.subscriptions`'s answer: the subscriptions whose agent can answer a question. */
+export interface AgentAskSubscriptions {
+  subscriptions: string[];
+}
 
 /**
  * A model an agent's program offers, as the program named it: text to show, never instructions.

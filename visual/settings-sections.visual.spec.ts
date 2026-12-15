@@ -256,20 +256,14 @@ test.describe("settings sections, how they move and where they open", () => {
     const settings = await open(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const body = settings.locator(".b-section-body");
-    await expect(body.locator("h4.b-group")).toHaveText([
-      "Appearance",
-      "Conversation",
-      "Notifications",
-    ]);
+    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Notifications"]);
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
     const cards = body.locator(".settings-card");
-    await expect(cards).toHaveCount(3);
+    await expect(cards).toHaveCount(2);
     const controls = body.locator("button, input");
     const inCards = cards.locator("button, input");
     await expect(controls).toHaveCount(await inCards.count());
-    const [appearance, conversation, notifications] = [cards.nth(0), cards.nth(1), cards.nth(2)];
-    await expect(appearance.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
-    await expect(appearance.getByRole("radiogroup", { name: "Your messages" })).toBeVisible();
+    const [conversation, notifications] = [cards.nth(0), cards.nth(1)];
     await expect(conversation.getByRole("switch")).toHaveCount(2);
     await expect(conversation.getByRole("spinbutton", { name: "Turn time limit" })).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();

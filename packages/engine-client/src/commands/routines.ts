@@ -70,7 +70,11 @@ interface CheckIn {
   importedFrom?: "openclaw" | "hermes";
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
-type Turn = { state: "running" | "done" | "failed" | "stopped"; failureMessage?: string } | null;
+type Turn = {
+  state: "running" | "done" | "failed" | "stopped";
+  failureMessage?: string;
+  waiting?: true;
+} | null;
 interface CheckInRun {
   id: string;
   checkInId: string;
@@ -114,7 +118,7 @@ const lastOf = (status: string | null): Routine["lastStatus"] =>
 const turnOf = (turn: Turn) =>
   turn === null || turn.state === "failed" ? {} : { state: turn.state };
 
-/** A check-in as a routine, with the turn its last run started (`lastTurnOf`). */
+/** A check-in as a routine, with the turn its last run started. */
 export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
   const failed = last !== null && last.state === "failed";
@@ -170,6 +174,7 @@ function runOf(run: CheckInRun): RoutineRun {
     sessionKey: run.taskId,
     manual: false,
     ...(state === undefined ? {} : { turn: state }),
+    ...(run.turn?.waiting ? { waiting: true } : {}),
   };
 }
 
@@ -221,17 +226,24 @@ const runsPage = (client: EngineClient, id: string, after: Cursor | null, limit:
     ...(after === null ? {} : { after }),
   }) as Promise<Page<"runs", CheckInRun>>;
 
-/** The turn a check-in's last run started, when that run sent its message. */
-async function lastTurnOf(client: EngineClient, checkIn: CheckIn): Promise<Turn> {
-  if (checkIn.lastStatus !== "sent") return null;
-  const { runs } = await runsPage(client, checkIn.id, null, 1);
-  return runs[0]?.turn ?? null;
-}
-
-/** One routine whole, with how its last run's turn went; null once it is gone. */
+/** A skipped slot can hide the run still waiting for an answer, even beyond the first page. */
 async function wholeOne(client: EngineClient, id: string): Promise<Routine | null> {
   const checkIn = await readOne(client, id);
-  return checkIn === null ? null : routineOf(checkIn, await lastTurnOf(client, checkIn));
+  if (checkIn === null) return null;
+  if (checkIn.lastStatus !== "sent" && checkIn.lastStatus !== "skipped-busy")
+    return routineOf(checkIn);
+  const { runs } = (await client.read("checkin.runs", {
+    checkInId: id,
+    sentOnly: true,
+    limit: 1,
+  })) as Page<"runs", CheckInRun>;
+  const last = runs[0];
+  const routine = routineOf(
+    checkIn,
+    checkIn.lastStatus === "sent" || last?.turn?.state === "running" ? last?.turn : null,
+  );
+  if (last?.turn?.waiting && last.taskId !== null) routine.waitingSessionKey = last.taskId;
+  return routine;
 }
 
 const listedOn = (client: EngineClient) => client.state.connection.hello;

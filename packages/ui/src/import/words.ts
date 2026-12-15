@@ -50,7 +50,7 @@ export const BRING_WORDS = {
       : "Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.",
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
-    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Sign-ins and keys are never opened: bots here use the Claude Code or Codex signed in on ${where}.`,
+    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Sign-ins and keys are never opened: bots here use the agent signed in on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -225,7 +225,7 @@ export const LEFT_GROUPS: readonly {
 }[] = [
   {
     title: "Sign-ins and keys",
-    line: "Never opened. Your bots use the Codex or Claude Code signed in here.",
+    line: "Never opened. Your bots use the agent signed in here.",
     codes: ["skillSecretFiles"],
   },
   {

@@ -1613,7 +1613,7 @@ describe("bringing bots over again after Undo", () => {
   function madeUnoffered(e: Engine, ids: string[]): void {
     const db = new DatabaseSync(join(e.home, "record.sqlite"));
     try {
-      for (const id of ids) db.prepare("UPDATE bots SET agent = 'opencode' WHERE id = ?").run(id);
+      for (const id of ids) db.prepare("UPDATE bots SET agent = 'kiro' WHERE id = ?").run(id);
     } finally {
       db.close();
     }

@@ -255,7 +255,7 @@ describe("New bot on the engine", () => {
     expect(html).toContain(">Runs on</h2>");
     expect(html).toContain("Choose the subscription Ada runs on.");
     expect(html).toContain(">No subscriptions yet</h4>");
-    expect(html).toContain("To run Ada, set up Claude Code or Codex on this Mac.");
+    expect(html).toContain("To run Ada, set up an agent on this Mac.");
     expect(html).not.toContain("Connect an account");
   });
 
@@ -454,7 +454,7 @@ describe("first-bot setup on the engine", () => {
   it("never shows an empty body: looking for the agents, no manage, or reconnecting", () => {
     const said = (more: Parameters<typeof draw>[2]) =>
       wait(draw({ engine: true, first: true }, undefined, more));
-    expect(said({ accounts: { status: "loading" } })).toBe("Looking for Claude Code and Codex…");
+    expect(said({ accounts: { status: "loading" } })).toBe("Looking for your agents…");
     expect(said({ connection: { canAdmin: false, computer: "studio" } })).toBe(
       "This Mac can't make bots on studio. To change that, add it again there with a new setup code.",
     );

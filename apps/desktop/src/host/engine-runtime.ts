@@ -134,6 +134,12 @@ export async function startEngineRuntime(
       // The engine on its new port is the same one: what the windows hold stays while it comes back.
       engineId: next.engineId,
     });
+    // A fresh dial resets the connection. Mark this client before its welcome reaches the window.
+    if (engine || attached?.bundledEngine)
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, bundledEngine: true },
+      }));
     try {
       await welcomedBy(client, next.engineId);
       attachedOnce = true;

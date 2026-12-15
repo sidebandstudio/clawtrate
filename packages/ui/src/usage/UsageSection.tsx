@@ -28,6 +28,7 @@ import {
   asOf,
   NO_LIMITS,
   noLimitsLine,
+  quietAgents,
   botBars,
   figureAge,
   botsLeftOut,
@@ -165,11 +166,14 @@ function Limits() {
         </p>
       </>
     );
-  // An agent that never reports its limits has a row of its own that says so, with no bar.
+  // The agents that never report their limits: one line names those installed on the engine's
+  // computer, with no bar; one not there is not mentioned.
   const never = state.connection.engine
-    ? limits.providers.filter((each) => NO_LIMITS.includes(each.provider))
+    ? quietAgents(limits.providers, state.engineAgents ?? [])
     : [];
-  const others = limits.providers.filter((each) => !never.includes(each));
+  const others = limits.providers.filter(
+    (each) => !state.connection.engine || !NO_LIMITS.includes(each.provider),
+  );
   const reporting = others.filter((each) => each.windows.length > 0);
   // With nothing reported, one line says so; a provider that failed to say keeps its row.
   const silent = others.filter(
@@ -186,8 +190,8 @@ function Limits() {
         {
           <div className="facts settings-card c-limits">
             {/* Nothing reported: one card row, the state and when it was read (rule 12). */}
-            {/* Unless the only rows are agents that never report. */}
-            {reporting.length === 0 && (others.length > 0 || never.length === 0) && (
+            {/* Not above the line for the agents that never report: that line alone says it. */}
+            {reporting.length === 0 && never.length === 0 && (
               <div
                 className="c-limit"
                 role="status"
@@ -223,14 +227,13 @@ function Limits() {
                 </span>
               </div>
             ))}
-            {never.map((each) => (
-              <div className="c-limit c-limit-line" key={each.provider} data-testid="limit-never">
-                <span className="c-limit-which settings-card-title">
-                  <Named agent={agentOf(each.provider)}>{each.displayName}</Named>
+            {never.length > 0 && (
+              <div className="c-limit" role="status" data-testid="limit-never">
+                <span className="c-limit-which settings-card-title c-limit-none">
+                  {noLimitsLine(never)}
                 </span>
-                <span className="c-limit-note">{noLimitsLine(each.provider)}</span>
               </div>
-            ))}
+            )}
           </div>
         }
       </div>

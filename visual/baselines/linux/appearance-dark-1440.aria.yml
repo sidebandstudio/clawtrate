@@ -1,0 +1,80 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Accounts"
+    - button "Usage"
+    - button "Gateway"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Appearance":
+  - heading "Appearance" [level=3]
+  - radiogroup "Appearance":
+    - radio "System"
+    - radio "Light"
+    - radio "Dark" [checked]
+  - heading "Themes" [level=4]
+  - list "Themes":
+    - listitem:
+      - button "Clawtrate" [pressed]
+      - button "Clawtrate, light"
+      - button "Clawtrate, dark" [pressed]
+    - listitem:
+      - button "Iris"
+      - button "Iris, light"
+      - button "Iris, dark"
+    - listitem:
+      - button "Ocean"
+      - button "Ocean, light"
+      - button "Ocean, dark"
+    - listitem:
+      - button "Grove"
+      - button "Grove, light"
+      - button "Grove, dark"
+    - listitem:
+      - button "Ember"
+      - button "Ember, light"
+      - button "Ember, dark"
+    - listitem:
+      - button "Blossom"
+      - button "Blossom, light"
+      - button "Blossom, dark"
+    - listitem:
+      - button "Moonrise"
+      - button "Moonrise, light"
+      - button "Moonrise, dark"
+    - listitem:
+      - button "Lagoon"
+      - button "Lagoon, light"
+      - button "Lagoon, dark"
+    - listitem:
+      - button "Solstice"
+      - button "Solstice, light"
+      - button "Solstice, dark"
+    - listitem:
+      - button "Graphite"
+      - button "Graphite, light"
+      - button "Graphite, dark"
+    - listitem:
+      - button "Orchid"
+      - button "Orchid, light"
+      - button "Orchid, dark"
+    - listitem:
+      - button "Afterglow"
+      - button "Afterglow, light"
+      - button "Afterglow, dark"
+  - text: Your messages
+  - radiogroup "Your messages":
+    - radio "Accent" [checked]
+    - radio "Neutral"
+  - status
+- status

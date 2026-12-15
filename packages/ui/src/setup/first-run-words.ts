@@ -58,7 +58,7 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
 
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots run on Claude Code or Codex, on a plan you already pay for.",
+  lead: "Your bots run on an agent you already have, on your own plan.",
   part: "What your bots run on",
   setUpBoth: "Set up both",
   looking: (where: string) => `Looking on ${where}…`,

@@ -44,7 +44,7 @@
     - group "You":
       - paragraph: That table is confusing. Can you make it an image or something?
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Here it is as a picture.
     - figure:
@@ -53,7 +53,7 @@
       - button "More"
       - status
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.

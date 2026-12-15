@@ -1,5 +1,5 @@
-// An engine of its own for OpenCode's checks, started in this process with every known agent
-// offered: the check-only switch, which no released build turns on. Its three agents are scripted:
+// An engine of its own for OpenCode's checks, started in this process with the agents a released
+// build offers. Its three agents are scripted:
 // Claude Code and Codex are installed and signed in; OpenCode is as the check sets it (not on the
 // computer, there and signed out, or there and signed in), with two models, one its own default.
 // Its programs are files on the engine's PATH that nothing runs, and nothing is installed or
@@ -20,7 +20,7 @@ import {
   type AgentModel,
 } from "../packages/agents/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
-import { KNOWN_AGENTS, offerUnreleased } from "../packages/engine/src/wire/frames.ts";
+import { AGENTS } from "../packages/engine/src/wire/frames.ts";
 
 /** What every scripted turn says. */
 export const REPLY = "Hello from OpenCode.";
@@ -86,18 +86,16 @@ export async function startOpenCodeEngine(state: OpenCodeState) {
     },
   });
 
-  offerUnreleased(true);
   const stops: (() => Promise<unknown>)[] = [];
   const close = async () => {
     for (const each of stops) await each().catch(() => {});
-    offerUnreleased(false);
     rmSync(dir, { recursive: true, force: true });
   };
   try {
     const engine = await startEngine({
       home: join(dir, "engine"),
       ownerSecret: SECRET,
-      agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapterFor(kind)])),
+      agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
       env: { PATH: path },
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {

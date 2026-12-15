@@ -690,25 +690,24 @@ for (const skip of [true, false]) {
     const now = view(page).getByRole("button", { name: "Run now" });
     const rows = view(page).getByTestId("run-row");
     await now.click();
-    await expect(rows.last()).toContainText("Running");
+    await expect(rows.last()).toContainText("Waiting for you");
     if (skip) {
       await now.click();
-      await expect(rows.first()).toContainText("Skipped: Its last run has not finished.");
-      await expect(rows.last()).toContainText("Running");
+      await expect(rows.first()).toContainText("Skipped: the last run is waiting for you.");
+      await expect(rows.last()).toContainText("Waiting for you");
     }
     const reads = bridge.runReads();
     // Answer elsewhere so the history stays open throughout the turn.
     const other = await context.newPage();
-    await other.goto(url());
-    await other.getByTestId("bot-list").getByTestId("bot").filter({ hasText: bot }).click();
-    await other
-      .getByRole("list", { name: `${bot}'s tasks` })
-      .getByTestId("task")
-      .filter({ hasText: made.name })
-      .click();
+    await openRoutines(other);
+    await expect(row(other, made.name)).toContainText("Waiting for you");
+    if (!skip) await row(other, made.name).locator(".r-row-main").click();
+    const source = skip ? row(other, made.name) : view(other).getByTestId("run-list");
+    await source.getByRole("button", { name: "Open chat" }).click();
     await other.getByTestId("question-card").getByRole("radio", { name: "North bed" }).click();
     await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("done");
     await expect(rows.last()).toContainText("Done");
+    await expect(view(page).getByRole("button", { name: "Open chat" })).toHaveCount(0);
     expect(bridge.runReads()).toBe(reads + 1);
   });
 }

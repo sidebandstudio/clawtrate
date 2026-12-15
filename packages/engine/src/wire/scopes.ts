@@ -111,6 +111,11 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "computer.control": "owner",
   "bot.file.write": "manage",
   "task.name.again": "operate",
+  // One question asked of a subscription's agent outside any bot or task, its stop, and which
+  // subscriptions can answer one: what lets a person send a message.
+  "agent.ask": "operate",
+  "agent.ask.stop": "operate",
+  "agent.ask.subscriptions": "operate",
   // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.
   "file.put.begin": "operate",
   "file.put.piece": "operate",

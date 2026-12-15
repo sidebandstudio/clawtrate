@@ -10,6 +10,7 @@
     - button "Usage"
     - button "Machines"
     - button "General"
+    - button "Appearance"
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
   - status

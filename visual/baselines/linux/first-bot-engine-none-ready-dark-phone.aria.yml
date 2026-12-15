@@ -29,6 +29,6 @@
   - contentinfo:
     - button "Create bot" [disabled]
     - status: Neither Claude Code nor Codex is ready on this Mac yet.
-    - button "Set up Claude Code or Codex"
+    - button "Set up an agent"
   - status
 - status

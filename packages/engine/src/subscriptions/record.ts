@@ -70,6 +70,8 @@ export interface Subscription {
 export interface SubscriptionState {
   limits: string | null;
   outAt: number | null;
+  /** When the usage limit it was marked with resets, when the agent said; null otherwise. */
+  outUntil: number | null;
   /** The models its program last listed, as JSON; null when it listed none. */
   models: string | null;
   /** When the models were last read. */
@@ -194,6 +196,7 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
       return {
         limits: row.limits_json === null ? null : String(row.limits_json),
         outAt: row.out_at === null ? null : Number(row.out_at),
+        outUntil: row.out_until == null ? null : Number(row.out_until),
         models: row.models_json == null ? null : String(row.models_json),
         modelsAt: row.models_at == null ? null : Number(row.models_at),
         modelsSeen: row.models_seen_json == null ? null : String(row.models_seen_json),
