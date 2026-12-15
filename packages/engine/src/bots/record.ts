@@ -942,6 +942,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
       } else if (row.status === "ready" && !present.has(row.id)) {
+        // Whatever its agent, even one this build doesn't offer: the folder really is gone.
         patch = { status: "failed", failure: "missing" };
       }
       if (Object.keys(patch).length > 0 || row.pending > 0) {
