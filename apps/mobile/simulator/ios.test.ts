@@ -343,6 +343,9 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  */
 const SETTINGS_SCROLL_MS = 120_000;
 
+/** The welcome's line for someone with only the phone, as VoiceOver reads it, its link inside. */
+const getMacLine = `${SETUP_CODE_WORDS.getMac}${SETUP_CODE_WORDS.macSite}.`;
+
 const openSettings = [tap({ id: "settings-button" }), waitFor({ id: "settings" }, 20_000)];
 
 /** The system's dialog for notifications. */
@@ -530,6 +533,7 @@ describe("the iOS app", () => {
           see({ id: "scan-setup-code", text: lit(SETUP_CODE_WORDS.scan) }),
           see({ id: "paste-setup-code", text: lit(SETUP_CODE_WORDS.paste) }),
           see(lit(SETUP_CODE_WORDS.hint)),
+          see({ id: "get-mac", text: lit(getMacLine) }),
           see({ id: "try-sample-bots", text: "Try sample bots" }),
           see({ id: "connect-foot", text: lit(`${PRODUCT_NAME} ${version}`) }),
           // Nothing saved to reconnect to.
@@ -2696,6 +2700,7 @@ describe("the iOS app", () => {
         if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
         await open("welcome", [
           waitFor(welcome, 120_000),
+          see({ id: "get-mac", text: lit(getMacLine) }),
           see(footer),
           see({ id: "try-sample-bots" }),
         ]);
@@ -3765,6 +3770,35 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-on");
+    },
+  );
+
+  // Only a build made with notifications' briefs offers the switch (config/with-briefs.mjs): the
+  // iOS workflow makes one for a run started by hand for this check.
+  it.skipIf(process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS !== "1")(
+    "on the engine: F-724: on iPhone, Settings offers Show what bots say under Notifications, off until turned on",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const push = await standInSender();
+      reinstall();
+      launch({ fresh: true, engine: true, push });
+      await steps("notifications-words-off", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "notifications" }),
+        waitFor(ASKING, 30_000),
+        tap({ text: "Allow" }),
+        waitGone(ASKING, 10_000),
+        waitFor(lit("Notifications, On"), 20_000),
+        scrollTo({ id: "notifications-words" }, "DOWN", SETTINGS_SCROLL_MS),
+        see(lit("Shows the first words of a bot's reply. Only this phone can read them.")),
+        still,
+      ]);
+      await shoot("notifications-words-off");
+      await steps("notifications-words-on", [tap({ id: "notifications-words" }), still]);
+      await shoot("notifications-words-on");
     },
   );
 
@@ -6258,6 +6292,11 @@ describe("the iOS app", () => {
           "hideKeyboard",
           scrollTo({ id: "bot-delete-confirm", text: "Delete Pip", enabled: true }, "DOWN"),
           tap({ id: "bot-delete-confirm" }),
+          waitFor({ id: "bot-delete-title", text: lit("Pip is deleted, with its folder") }, 60_000),
+        ]);
+        await shoot(`2889-delete-result-${form}`, "dark");
+        await steps("engine-delete-bot-home", [
+          tap({ id: "bot-delete-cancel", text: "Close" }),
           waitFor({ id: "home" }, 60_000),
           waitGone({ id: `bot-${pip}` }, 30_000),
           notSee({ id: `recent-preview-${roses}` }),
@@ -8911,17 +8950,26 @@ describe("the iOS app", () => {
       // Only a paired phone keeps drafts across launches.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
       launch({ fresh: true, engine: "joined" });
+      await steps("engine-questions-paste", [
+        waitFor({ id: "welcome" }, 120_000),
+        scrollTo({ id: "paste-setup-code" }, "DOWN"),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      // A code lasts five minutes, and the engine refuses an expired one as it does a used one:
+      // made before the welcome on a slow Duo, it ran out before Connect (#2852).
       const link = await engineLink(url, credential);
       await withSetupCode("engine-questions-join", link, () =>
         steps("engine-questions-join", [
-          waitFor({ id: "welcome" }, 120_000),
-          scrollTo({ id: "paste-setup-code" }, "DOWN"),
-          tap({ id: "paste-setup-code" }),
           typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
           { pressKey: "Enter" },
           waitFor({ id: "setup-code-review" }),
           scrollTo({ id: "connect-setup-code" }, "DOWN"),
           tap({ id: "connect-setup-code" }),
+          // A refused code goes back to the paste page, which says why.
+          waitGone({ id: "setup-code-connecting" }),
+          notSee({ id: "setup-code-problem" }),
+          waitFor({ id: "home" }, 120_000),
         ]),
       );
       await steps("engine-questions-open", open);

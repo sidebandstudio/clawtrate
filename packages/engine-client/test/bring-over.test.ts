@@ -115,6 +115,29 @@ describe("bringing bots over through the client", () => {
     ]);
   });
 
+  it("gives each thing that stayed behind, item by item, as the engine lists it", async () => {
+    const { result } = await broughtOver();
+    const pebble = result.bots[0]!;
+    expect(pebble.items).toContainEqual({
+      code: "linkedFiles",
+      where: join("workspace", "secret.md"),
+    });
+    const listed: Record<string, number> = {};
+    for (const item of pebble.items ?? [])
+      listed[item.code] = (listed[item.code] ?? 0) + (item.count ?? 1);
+    expect(listed).toEqual(pebble.left);
+  });
+
+  it("reads no routines for a run that brought none over", async () => {
+    const { me, second } = await addedLater();
+    expect(second.bots[0]!.came.schedules).toBeUndefined();
+    const read = vi.spyOn(me.client, "read");
+    await me.apply({ type: "importResult", importId: second.importId });
+    expect(read.mock.calls.map(([kind]) => kind)).toEqual(["import.result"]);
+    // Pebble's routines from the first run are still paused: not read, so not said as none.
+    expect(second.bots[0]).not.toHaveProperty("paused");
+  });
+
   it("says which routines came over paused by their reason, and draws the main chat's line", async () => {
     const { me, result } = await broughtOver();
     // Pebble's routines came over, each paused because it came over (`pausedReason`).

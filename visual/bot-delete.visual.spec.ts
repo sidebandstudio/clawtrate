@@ -63,7 +63,7 @@ for (const size of SIZES) {
       await expect(dialog.getByTestId("delete-type")).toBeFocused();
       await expect(dialog.getByRole("button", { name: "Delete Pip" })).toBeDisabled();
       await expect(dialog.getByTestId("delete-final")).toHaveText(
-        "This can't be undone. Pip and its tasks won't come back.",
+        "Pip and its tasks won't come back.",
       );
       await settle(page);
       await expect(page).toHaveScreenshot(`delete-bot-confirm-${size.name}.png`);

@@ -51,7 +51,8 @@ p.fr-line.bring-folder-note {
   margin-top: 6px;
 }
 
-/* At phone width, a stop's sentence past two lines puts its button under it, left-aligned. */
+/* At phone width, a stop's sentence past two lines beside its button puts the button under it,
+   left-aligned (`data-long-stop`, measured in SourceRow). */
 @media (max-width: 520px) {
   .bring-row[data-long-stop] {
     flex-wrap: wrap;
@@ -159,6 +160,30 @@ p.fr-line.bring-folder-note {
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
+}
+
+/* Every item: each group's title over its card, and one line a place, a long path broken anywhere. */
+.bring-items + .bring-items {
+  margin-top: 14px;
+}
+
+.bring-group {
+  margin: 0;
+  padding: 0 4px 6px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.bring-sheet .bring-item {
+  min-height: 0;
+  padding: 9px 0;
+}
+
+.bring-sheet p.bring-where {
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .bring-unfold {

@@ -30,6 +30,7 @@
     },
     "plugins": [
       "./config/with-switcher-privacy.mjs",
+      "./config/with-briefs.mjs",
       "expo-secure-store",
       "expo-notifications",
       [

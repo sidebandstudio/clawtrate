@@ -73,6 +73,10 @@ interface Stand {
   print?: string;
   /** The exit code of the service's last run that ended, as the system gives it with its state. */
   ended?: number;
+  /** How many `launchctl print`s after a `bootout` still find the job, as launchd stops it. */
+  stopping: number;
+  /** Those still to come, until one says the job is gone; undefined when no `bootout` is pending. */
+  leaving?: number | undefined;
 }
 
 function stand(platform: "darwin" | "linux", home?: string): Stand {
@@ -92,6 +96,7 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
     enableDeadlines: [],
     answer: undefined,
     stopFails: false,
+    stopping: 0,
     options: (argv, change = {}) => ({
       argv,
       platform,
@@ -111,6 +116,13 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
         const run = (code: number, stdout = ""): Promise<ServiceRun> =>
           Promise.resolve({ code, stdout, stderr: code === 0 ? "" : "it failed\n" });
         if (command[1] === "print") {
+          if (s.leaving !== undefined) {
+            if (s.leaving === 0) {
+              s.leaving = undefined;
+              return run(113, "");
+            }
+            s.leaving -= 1;
+          }
           if (s.print !== undefined) return run(0, s.print);
           if (s.state === "unloaded") return run(113, "");
           if (s.state === "unknown") return run(1);
@@ -162,6 +174,7 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
           return Promise.resolve(s.bootstrap);
         }
         if (s.stopFails && (command[1] === "bootout" || command[3] === "--now")) return run(1);
+        if (command[1] === "bootout") s.leaving = s.stopping;
         return run(0);
       },
       ask: () =>
@@ -570,6 +583,7 @@ describe("service install", () => {
         "stopped",
         [
           ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+          MAC_STATE,
           ["launchctl", "bootstrap", "gui/501"],
         ],
         "was loaded but not running; it is started again.",
@@ -624,6 +638,7 @@ describe("service install", () => {
     expect(mac.commands).toEqual([
       ["launchctl", "print", `gui/501/${SERVICE_LABEL}`],
       ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+      MAC_STATE,
       ["launchctl", "bootstrap", "gui/501", mac.file],
       MAC_STATE,
     ]);
@@ -636,6 +651,59 @@ describe("service install", () => {
     await runService(linux.options(["install", "--home", other]));
     expect(readFileSync(linux.file, "utf8")).toBe(unit(other));
     expect(linux.commands).toEqual([...LINUX_START, LINUX_STATE, ...LINGER_TRIED]);
+  });
+
+  it("loads the launch agent again only once launchd says the one taken out is gone", async () => {
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home]));
+    s.commands.length = 0;
+    s.state = "running";
+    s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+    // launchd still has the job for two looks after `bootout` returns.
+    s.stopping = 2;
+    await runService(
+      s.options(["install", "--home", s.home], { node: "/made/up/moved/node", stopWaitMs: 5_000 }),
+    );
+    expect(s.commands).toEqual([
+      MAC_STATE,
+      ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+      MAC_STATE,
+      MAC_STATE,
+      // Exit 113: not found. Only then is it loaded again.
+      MAC_STATE,
+      ["launchctl", "bootstrap", "gui/501", s.file],
+      MAC_STATE,
+    ]);
+    expect(s.printed()).toContain(`The service in ${s.file} is rewritten.`);
+  });
+
+  it("gives up waiting for launchd to stop the launch agent at its limit, and loads nothing", async () => {
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home]));
+    s.commands.length = 0;
+    s.state = "running";
+    s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+    s.stopping = Number.POSITIVE_INFINITY;
+    const started = Date.now();
+    await expect(
+      runService(
+        s.options(["install", "--home", s.home], {
+          node: "/made/up/moved/node",
+          stopWaitMs: 2_000,
+        }),
+      ),
+    ).rejects.toThrow(
+      `The service is in ${s.file}, but it was still stopping 2 seconds after launchctl bootout gui/501/${SERVICE_LABEL}.`,
+    );
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_000);
+    expect(s.commands.slice(0, 3)).toEqual([
+      MAC_STATE,
+      ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+      MAC_STATE,
+    ]);
+    // Looked again within the limit, and never loaded it.
+    expect(s.commands.slice(2).every((command) => command[1] === "print")).toBe(true);
+    expect(s.commands.length).toBeGreaterThan(3);
   });
 
   it("keeps the home the unit names when no --home is given, and says when another moves it", async () => {
@@ -881,6 +949,7 @@ describe("a packaged engine's service", () => {
         platform === "darwin"
           ? [
               ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+              MAC_STATE,
               ["launchctl", "bootstrap", "gui/501", s.file],
             ]
           : LINUX_START;
@@ -977,6 +1046,7 @@ describe("a service whose port is taken", () => {
         platform === "darwin"
           ? [
               ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+              MAC_STATE,
               ["launchctl", "bootstrap", "gui/501", s.file],
             ]
           : LINUX_START;
@@ -1188,7 +1258,7 @@ describe("service uninstall", () => {
       expect(treeHash(s.home)).toBe(home);
       expect(s.commands).toEqual(
         platform === "darwin"
-          ? [["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`]]
+          ? [["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`], MAC_STATE]
           : [
               ["systemctl", "--user", "disable", "--now", SYSTEMD_UNIT],
               ["systemctl", "--user", "daemon-reload"],
@@ -1200,6 +1270,31 @@ describe("service uninstall", () => {
         "",
       ]);
     }
+  });
+
+  it("removes the launch agent only once launchd says it is gone, up to its limit", async () => {
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home]));
+    s.commands.length = 0;
+    s.state = "running";
+    s.stopping = 1;
+    await runService(s.options(["uninstall"], { stopWaitMs: 5_000 }));
+    expect(s.commands).toEqual([
+      ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+      MAC_STATE,
+      MAC_STATE,
+    ]);
+    expect(existsSync(s.file)).toBe(false);
+
+    // Still there at the limit: the unit stays, as after any stop that did not happen.
+    const slow = stand("darwin");
+    await runService(slow.options(["install", "--home", slow.home]));
+    slow.state = "running";
+    slow.stopping = Number.POSITIVE_INFINITY;
+    await expect(runService(slow.options(["uninstall"], { stopWaitMs: 0 }))).rejects.toThrow(
+      `The service could not be stopped, so ${slow.file} is left as it is: it was still stopping 0 seconds after launchctl bootout gui/501/${SERVICE_LABEL}.`,
+    );
+    expect(existsSync(slow.file)).toBe(true);
   });
 
   it("says so when nothing is installed", async () => {
