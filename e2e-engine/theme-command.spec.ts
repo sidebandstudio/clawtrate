@@ -165,9 +165,11 @@ test("on a Copilot bot, /theme shows no refusal and saves the theme", async ({ p
 test("Stop, the time limit and a refused answer each keep the words in the box", async ({
   page,
 }) => {
-  await page.clock.install();
   engine = await startThemeEngine();
   await chat(page, "codex");
+  // The clock is the page's own only once the chat is open: opening it under a held clock can
+  // leave the app waiting on a timer that never fires. The question's limit is set after this.
+  await page.clock.install();
   const words = "/theme midnight blue";
 
   const stopped = await type(page, words, 1);
