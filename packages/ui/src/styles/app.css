@@ -4424,6 +4424,71 @@ button.settings-card-open:hover {
 
 /* Its edge: 8 px to grab, a 2 px line while hovered, dragged or focused. It sits over the
    seam, above the title bar's drag region. */
+/* The rail folding to its pictures and back (F-626): its edge slides, the pictures travel on
+   copies drawn over it, and what the rail held before fades as the edge passes. */
+.shell[data-folding] {
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--bg-pane);
+}
+
+.shell[data-folding] > .main-pane {
+  overflow: visible;
+}
+
+.shell[data-folding] > .rail-edge {
+  z-index: 10;
+}
+
+.rail[data-folding] {
+  z-index: 7;
+}
+
+/* Folding, the narrow rail is drawn from the old edge: the rail's colour fills in behind it. */
+.rail[data-folding="in"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: calc(100% - 1px);
+  bottom: 0;
+  width: 100vw;
+  background: var(--bg-rail);
+}
+
+.rail[data-folding="out"] {
+  overflow: hidden;
+}
+
+:is(.rail[data-folding], .rail-fold-mask) .rail-roster [data-bot] .presence {
+  opacity: 0;
+}
+
+.rail-fold-stage {
+  --presence-surface: var(--bg-rail);
+  position: absolute;
+  z-index: 9;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rail-fold-mask {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+}
+
+.rail-fold-mask > .rail {
+  height: 100%;
+}
+
+.rail-fold-picture {
+  margin: 0;
+  transform-origin: 0 0;
+}
+
 .rail-edge {
   position: absolute;
   z-index: 3;
