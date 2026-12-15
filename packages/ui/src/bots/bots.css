@@ -53,6 +53,11 @@
   width: min(380px, calc(100vw - 32px));
 }
 
+.b-dialog[data-kind="copy"],
+.b-dialog[data-kind="picture"] {
+  max-height: calc(100dvh - 48px);
+}
+
 .b-sheet {
   display: flex;
   flex: 1;
@@ -317,8 +322,8 @@ button.b-job-text {
 /* new: the body and colour pickers. One radio group each; the chosen item has
    a neutral fill and a ring, never the accent. */
 .b-shapes {
-  display: grid;
-  grid-template-columns: repeat(4, 56px);
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 6px 14px;
 }
@@ -1917,20 +1922,22 @@ button.b-open > .icon {
 .b-copy-checks > li {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: 0 4px;
 }
 
 .b-copy-checks > li > .b-copy-check {
   flex: 1;
   min-width: 0;
+  margin-top: 0;
 }
 
-.b-copy-checks > li + li .b-copy-check {
+.b-copy-checks > li + li {
   margin-top: 12px;
 }
 
-.b-copy-checks > li > .info-card {
+.b-copy-checks > li > .info-tip-card,
+.b-copy-checks > li > .b-export-text {
   flex-basis: 100%;
 }
 
@@ -1973,10 +1980,6 @@ button.b-open > .icon {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.b-starters .b-copy-checks > li:first-child > .b-starter {
-  margin-top: 0;
 }
 
 .b-starter input {
@@ -2338,8 +2341,9 @@ button.b-open > .icon {
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
 
-  /* A confirmation stays a card, as tall as its content, at the foot of the screen.
-     A modal dialog is pinned top and bottom, so its height must be fit-content. */
+  /* A modal dialog is pinned top and bottom, so its height must be fit-content. */
+  .b-dialog[data-kind="copy"],
+  .b-dialog[data-kind="picture"],
   .b-dialog[data-kind="confirm"] {
     width: calc(100vw - 24px);
     height: fit-content;
@@ -2471,10 +2475,6 @@ button.b-open > .icon {
 
 [data-input="touch"] .b-name {
   height: 56px;
-}
-
-[data-input="touch"] .b-shapes {
-  grid-template-columns: repeat(4, 60px);
 }
 
 [data-input="touch"] .b-shape {

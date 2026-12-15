@@ -81,12 +81,12 @@ describe("F-049 what the file will hold", () => {
   it("F-049 never in a file: tools, memory, tasks, routines, approvals, routes, other files", () => {
     expect(NEVER_LINES).toEqual([
       "Tool permissions and skills",
-      "Memory and About you (MEMORY.md, notes, USER.md)",
-      "Tasks and their transcripts",
+      "Memory, notes and what the bot knows about you",
+      "Tasks and their messages",
       "Routines",
       "Approvals and rules",
-      "Channel routes",
-      "Other files in the workspace folder",
+      "Which messages go to the bot",
+      "Other files in the bot's folder",
     ]);
   });
 
