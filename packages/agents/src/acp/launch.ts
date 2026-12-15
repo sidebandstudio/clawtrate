@@ -1,7 +1,7 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
-import type { OpenSessionInput, ProgramLaunch } from "../adapter.ts";
+import type { AgentModel, OpenSessionInput, ProgramLaunch } from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { QuestionForm } from "./asks.ts";
@@ -48,6 +48,15 @@ export interface AcpAgent {
   readonly majors?: readonly number[];
   /** The agent's own form of a question, read into questions; undefined for any other form. */
   readonly questionForm?: (request: unknown) => QuestionForm | undefined;
+  /**
+   * How a look lists the models the program can run: the arguments of one short run of it, and
+   * what its standard output says, read; undefined when it says nothing usable. Not given: a look
+   * only finds the program.
+   */
+  readonly modelList?: {
+    readonly args: readonly string[];
+    readonly read: (stdout: string) => readonly AgentModel[] | undefined;
+  };
 }
 
 /** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */

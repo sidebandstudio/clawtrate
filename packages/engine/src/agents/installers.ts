@@ -46,6 +46,21 @@ const INSTALLERS: Readonly<
   },
 };
 
+/**
+ * Who starts each known kind's sign-in: the engine, as a plain child with no terminal, or the
+ * person, in a terminal of their own. OpenCode's sign-in asks its questions in the terminal it
+ * runs in, which a program the engine starts never has, so the person runs it and then asks the
+ * engine to look again.
+ */
+const SIGNED_IN_BY: Readonly<Record<KnownAgent, "engine" | "person">> = {
+  claude: "engine",
+  codex: "engine",
+  opencode: "person",
+};
+
+/** Who starts `agent`'s sign-in: the engine, or the person, who then asks it to look again. */
+export const signedInBy = (agent: KnownAgent): "engine" | "person" => SIGNED_IN_BY[agent];
+
 /** Each known kind's own sign-in, as a person runs it on the engine's computer. */
 const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
   claude: "claude auth login",

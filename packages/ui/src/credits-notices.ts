@@ -283,6 +283,13 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
   },
   {
+    name: "OpenCode logo, from Simple Icons (OpenCode)",
+    category: "logos",
+    license: "CC0 1.0",
+    sourceUrl: "https://simpleicons.org",
+    text: "Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.",
+  },
+  {
     name: "OpenClaw logo (OpenClaw)",
     category: "logos",
     license: "MIT",

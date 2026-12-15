@@ -58,6 +58,8 @@ export {
   type CodexAccount,
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
+export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
+export { OPENCODE } from "./acp/opencode.ts";
 export {
   CLAUDE_PLANS,
   KEYCHAIN_LIST_MAX_CHARS,

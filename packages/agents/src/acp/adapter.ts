@@ -1,11 +1,14 @@
-// An agent that speaks ACP, driven through its own program. Not in the engine's list of agents:
-// it is reached only by constructing it.
+// An agent that speaks ACP, driven through its own program. The engine has one for OpenCode and
+// starts it only for a bot on an agent it offers.
 
-import type {
-  AgentAdapter,
-  AgentCapabilities,
-  AgentSession,
-  OpenSessionInput,
+import {
+  COULD_NOT_LOOK,
+  type AgentAdapter,
+  type AgentCapabilities,
+  type AgentLook,
+  type AgentSession,
+  type LookInput,
+  type OpenSessionInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { Secrets } from "../codex/scrub.ts";
@@ -13,6 +16,7 @@ import { spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.
 import { ProgramNotFoundError } from "../find.ts";
 import type { ProgramLaunch } from "../adapter.ts";
 import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
+import { runProgram, spawnProgram, type StartProgram } from "../name.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { AcpSession, shownId } from "./session.ts";
 
@@ -28,11 +32,15 @@ export interface AcpAdapterOptions {
   readonly clock?: Clock;
   /** The system the program runs on; tests give their own. */
   readonly host?: LaunchHost;
+  /** Starts a look's run of the program; tests give a stand-in. */
+  readonly startProgram?: StartProgram;
 }
 
 export class AcpAdapter implements AgentAdapter {
   readonly kind: string;
   readonly #options: AcpAdapterOptions;
+  /** The last start of the program under way: a session opening, or a look's run. */
+  #starting: Promise<void> = Promise.resolve();
 
   constructor(options: AcpAdapterOptions) {
     this.kind = options.agent.kind;
@@ -49,6 +57,9 @@ export class AcpAdapter implements AgentAdapter {
       canResumeAfterRestart: this.#options.agent.canResumeAfterRestart,
       permissionModes: [],
       hasSpeedOption: false,
+      ownPermissions: true,
+      // A held agent's process keeps the model it was started on.
+      ...(this.#options.agent.bind === undefined ? {} : { modelPerSession: true }),
     };
   }
 
@@ -80,6 +91,17 @@ export class AcpAdapter implements AgentAdapter {
         `${agent.name} is not installed: there is no \`${agent.program}\` on the PATH`,
       );
     const launch = acpLaunch(agent, program, { ...input, env }, host);
+    return this.#oneAtATime(() => this.#open(launch, input, host, heldTo));
+  }
+
+  /** The session's program started and its conversation opened, while no other is starting. */
+  async #open(
+    launch: ProgramLaunch,
+    input: OpenSessionInput,
+    host: LaunchHost,
+    heldTo: string | null | undefined,
+  ): Promise<AgentSession> {
+    const { agent } = this.#options;
     let process: CodexProcess;
     try {
       process = (this.#options.start ?? spawnStdio)(launch);
@@ -100,6 +122,57 @@ export class AcpAdapter implements AgentAdapter {
     const session = new AcpSession(agent, process, input, this.#options.clock, restart, heldTo);
     await session.open(this.#options.version);
     return session;
+  }
+
+  /**
+   * Whether the program a session would start is there, and the models it lists, from one short
+   * run of it (`modelList`). Nothing it gives says whether it is signed in, so the look never
+   * does: a list of models is no sign-in. A program that is there and could not list them, or a
+   * look stopped first, could not be looked at. Nothing it printed besides its list is read.
+   */
+  async look(input: LookInput): Promise<AgentLook> {
+    const { agent } = this.#options;
+    const host = this.#options.host ?? THIS_HOST;
+    const program = await findAcpProgram(agent, input.env, this.#options.programPath, host).catch(
+      () => undefined,
+    );
+    if (program === undefined) return { found: false };
+    if (input.signal.aborted) return COULD_NOT_LOOK;
+    const listing = agent.modelList;
+    if (listing === undefined) return { found: true };
+    // A folder of its own is only ever given through the agent's own variable.
+    if (input.home !== undefined && agent.homeVariable === undefined) return COULD_NOT_LOOK;
+    const run = async (): Promise<AgentLook> => {
+      try {
+        const launch = acpLaunch({ ...agent, args: listing.args }, program, input, host);
+        const start = this.#options.startProgram ?? spawnProgram;
+        const result = await runProgram(start, { ...launch, stdin: "" }, agent.name, input.signal);
+        if (result.code !== 0) return COULD_NOT_LOOK;
+        const models = listing.read(result.stdout);
+        return models === undefined ? COULD_NOT_LOOK : { found: true, models };
+      } catch {
+        return COULD_NOT_LOOK;
+      }
+    };
+    // Its turn may come after the look is stopped: then it starts nothing.
+    const stopped = new Promise<AgentLook>((resolve) =>
+      input.signal.addEventListener("abort", () => resolve(COULD_NOT_LOOK), { once: true }),
+    );
+    return Promise.race([this.#oneAtATime(run), stopped]);
+  }
+
+  /**
+   * Runs `work` once every start before it has settled. A program that keeps its conversations
+   * in one database can find it locked while another copy of it starts, and end: a look's run and
+   * each session's start take turns. A session's program runs on once it is open.
+   */
+  #oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.#starting.then(work);
+    this.#starting = turn.then(
+      () => {},
+      () => {},
+    );
+    return turn;
   }
 
   /** Refuses to start a held agent whose setup of its own could undo the binding: by its path alone. */
