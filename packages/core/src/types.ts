@@ -744,6 +744,11 @@ export type EngineAgent = {
   canSignIn: boolean;
   /** The one line an install runs, as text to show. */
   installCommand: string | null;
+  /**
+   * The command a person runs to sign in, as text to show, only where the engine starts no
+   * sign-in for it: the person runs it in a terminal of their own.
+   */
+  signInCommand?: string;
   installing: boolean;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;

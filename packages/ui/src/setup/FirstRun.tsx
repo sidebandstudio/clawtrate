@@ -22,7 +22,7 @@ import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { AGENT_FACTS, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
+import { AGENT_FACTS, BY_HAND, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
 import { Welcome } from "./Welcome.tsx";
@@ -473,7 +473,7 @@ function AwaySignIn({
 }
 
 /** The rows' order, as the page draws them. */
-const ORDER: readonly EngineAgentKind[] = ["claude", "codex"];
+const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode"];
 
 /** A Set up the page pressed, as `Done` keeps it. */
 type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
@@ -556,7 +556,15 @@ export function FirstRun({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const agents = [...given].sort((a, b) => ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent));
+  // The first run lists an agent set up by hand only once it is on the computer.
+  const agents = [...given]
+    .filter(
+      (each) =>
+        !first ||
+        !BY_HAND.includes(each.agent) ||
+        (each.state !== "not-found" && each.state !== "looking"),
+    )
+    .sort((a, b) => ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent));
   const [open, setOpen] = useState<EngineAgentKind | null>(opened);
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
@@ -725,8 +733,13 @@ export function FirstRun({
     </>
   );
 
-  const plan = (agent: EngineAgentKind) =>
-    accounts.find((each) => each.id === `${agent}:${agent}`)?.title ?? AGENT_FACTS[agent].plan;
+  /** The plan a ready row names; never the agent's own name again. */
+  const plan = (agent: EngineAgentKind) => {
+    const title = accounts.find((each) => each.id === `${agent}:${agent}`)?.title;
+    return title === undefined || title === AGENT_FACTS[agent].name
+      ? AGENT_FACTS[agent].plan
+      : title;
+  };
 
   const openSteps = (row: EngineAgent): ReactNode => {
     const { agent } = row;
@@ -910,8 +923,63 @@ export function FirstRun({
     );
   };
 
+  /**
+   * An agent set up by hand: not on the computer, or signed out, its row says what to run and
+   * shows that command, with Check again; there and usable, it is ready.
+   */
+  const byHandRow = (row: EngineAgent) => {
+    const { agent, state } = row;
+    const facts = AGENT_FACTS[agent];
+    const command =
+      state === "not-found"
+        ? row.installCommand
+        : state === "not-signed-in"
+          ? row.signInCommand
+          : null;
+    let line: ReactNode;
+    let end: ReactNode = null;
+    if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
+    else if (state === "not-found") line = W.notYet(computer);
+    else if (state === "not-signed-in") line = W.signInByHand;
+    else if (state === "unchecked") line = W.unchecked(facts.name);
+    else {
+      // Ready, or there with nothing said of its sign-in: usable.
+      line = plan(agent);
+      end = (
+        <span className="fr-state fr-ready" role="status">
+          <i className="fr-dot" data-tone="ok" />
+          {state === "ready" ? W.ready : W.installed}
+        </span>
+      );
+    }
+    if (end === null && state !== "looking")
+      end = (
+        <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
+          {W.checkAgain}
+        </Button>
+      );
+    return (
+      <li key={agent} className="fr-agent" data-agent={agent} data-state={state}>
+        <div className="fr-row">
+          <AgentLogo logo={ENGINE_AGENT_LOGOS[agent]} className="fr-mark" />
+          <div className="fr-grow">
+            <p className="fr-name">{facts.name}</p>
+            <p className="fr-line">{line}</p>
+          </div>
+          {end}
+        </div>
+        {command && (
+          <div className="fr-by-hand">
+            <Code line={command} />
+          </div>
+        )}
+      </li>
+    );
+  };
+
   const rowOf = (row: EngineAgent) => {
     const { agent, state } = row;
+    if (BY_HAND.includes(agent)) return byHandRow(row);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.

@@ -126,6 +126,22 @@
   text-align: right;
 }
 
+/* An agent that never reports its limits: its name, and one grey line under it, never a bar. */
+.facts.c-limits > .c-limit.c-limit-line {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "which"
+    "note";
+  align-items: start;
+}
+
+.c-limit-note {
+  grid-area: note;
+  margin-top: 2px;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
 .c-limit[data-tone="warn"] .c-meter-bar > span {
   background: var(--warn);
 }

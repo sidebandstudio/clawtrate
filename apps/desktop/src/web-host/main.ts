@@ -1,4 +1,4 @@
-// pnpm preview:web [--instance <name>] [--port 5310] [--host 0.0.0.0]
+// pnpm preview:web [--instance <name>] [--port 5310] [--host 0.0.0.0] [--offer-unreleased]
 // pnpm preview:web --gateway [--dev-gateway] [--no-access-token] [--instance <name>]
 //                  [--port 5310] [--host 0.0.0.0] [--data-dir <dir>] [--read-only]
 //                  [--setup-look --setup-sandbox <file>]
@@ -49,6 +49,7 @@ import { listenChoice, loadAccessSecret, type PrivateAccess } from "./access.ts"
 import { setupLookChoice } from "./setup-look.ts";
 import { hostMode } from "./mode.ts";
 import { scriptedAgents } from "../engine/scripted-agents.ts";
+import { offerUnreleased } from "@clawtrate/engine/wire";
 import { webStartup } from "../setup/startup.ts";
 import { SetupController } from "../setup/controller.ts";
 import { ProgramRunner } from "../setup/programs.ts";
@@ -79,6 +80,8 @@ const { values } = parseArgs({
     "rotate-access-secret": { type: "boolean", default: false },
     "public-origin": { type: "string" },
     engine: { type: "boolean", default: false },
+    // The engine here offers every agent it knows, a released build's or not: development only.
+    "offer-unreleased": { type: "boolean", default: false },
     gateway: { type: "boolean", default: false },
   },
   allowPositionals: false,
@@ -139,7 +142,7 @@ async function main(): Promise<void> {
         version: VERSION,
         engine: {
           home: join(devRunDir(REPO_ROOT, instance), "engine"),
-          agents: scriptedAgents(),
+          agents: (values["offer-unreleased"] && offerUnreleased(true), scriptedAgents()),
           env: {},
         },
       })

@@ -20,6 +20,9 @@ import {
 import {
   ENGINE_PROTOCOL,
   isDeviceName,
+  isOffered,
+  offeredBy,
+  type BotAgent,
   type BotPurged,
   type ClientFrame,
   type DevicePaired,
@@ -205,6 +208,11 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /**
+   * Whether the engine offers the agent `value` names, as its latest shell says: only an agent it
+   * offers is listed, made a bot or set up here. Before its first shell, the released ones.
+   */
+  offers(value: unknown): value is BotAgent;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -261,6 +269,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const records = new Map<string, TaskRecord>();
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
+  let offered: (value: unknown) => value is BotAgent = isOffered;
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
   const shellListeners = new Set<() => void>();
@@ -481,6 +490,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "shell": {
         bots = frame.bots;
         subscriptions = frame.subscriptions;
+        offered = offeredBy(frame);
         shellSequence = frame.sequence;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
@@ -505,6 +515,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 clock.now(),
               ),
               frame.subscriptions,
+              offered,
             ),
           );
         if (shellRead) {
@@ -1019,6 +1030,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
+    offers: (value): value is BotAgent => offered(value),
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);
