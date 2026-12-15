@@ -2325,24 +2325,14 @@ describe("the iOS app", () => {
         ...scrollToChat(asked, "UP", TRANSCRIPT_SCROLL_MS),
         ...scrollToChat(run, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap(run),
-        // Maestro counts a row behind the composer in view, and at the largest size the card can
-        // stop there: from the chat's end it comes in from above, to the middle.
-        { tapOn: { id: "jump-to-latest", optional: true } },
-        waitGone({ id: "jump-to-latest" }, 20_000),
-        // At the largest size that tap can land on the composer as the pill goes, and the swipes
-        // then fall on the keyboard: a drag in the transcript puts it away first.
-        dismissKeyboard,
-        still,
-        // Any card of Bunting's message to Tern, whatever state it says: the steps after it say
-        // which, so a card in another state fails on its words, not on a scroll that found none.
-        {
-          scrollUntilVisible: {
-            element: { id: "messaged-toggle", text: "Messaged Tern\\..*" },
-            direction: "UP",
-            timeout: TRANSCRIPT_SCROLL_MS,
-            centerElement: true,
-          },
-        },
+        // The card is under the run's line: down to it, then to the middle, as Maestro counts a
+        // row behind the composer in view. Any card of Bunting's message to Tern, whatever state it
+        // says: the steps after it say which, so a card in another state fails on its words.
+        ...scrollToChat(
+          { id: "messaged-toggle", text: "Messaged Tern\\..*" },
+          "DOWN",
+          TRANSCRIPT_SCROLL_MS,
+        ),
         still,
       ];
       const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
