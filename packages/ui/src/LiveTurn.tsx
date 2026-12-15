@@ -377,6 +377,49 @@ function RunEndingCard({
   };
   const ending = endingOf(run, transcript);
   if (!ending) return null;
+  // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
+  // on it: a press then would be kept and go later, without a press.
+  const behind =
+    connection?.engine === true &&
+    (connection.status !== "connected" || !transcriptInSync(connection, transcript));
+  if (ending.kind === "stopped" && run.restarted && run.anchorItemId) {
+    const messageId = run.anchorItemId;
+    const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
+    const sendAgain = () => {
+      if (behind) return;
+      setRetryError(null);
+      setRetrying(true);
+      void bridge
+        .invoke({ type: "sendAgain", key: taskKey, messageId })
+        .catch((error: unknown) =>
+          setRetryError(error instanceof Error ? error.message : String(error)),
+        )
+        .finally(() => setRetrying(false));
+    };
+    return (
+      <div className="turn-note" data-testid="stop-note" data-run={run.id}>
+        <span className="glyph" data-state="stopped" aria-hidden="true" />
+        <div>
+          <p>
+            <b>{bot.name} stopped when Clawtrate restarted.</b>
+          </p>
+          {handoffs.length > 0 && <HandoffList lines={handoffs} />}
+          {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
+          <div className="turn-note-actions">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={retrying || behind}
+              onClick={sendAgain}
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (ending.kind === "stopped") {
     // On the engine, from the record: each run by its task, a bot with no name "another bot".
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : null;
@@ -515,11 +558,6 @@ function RunEndingCard({
   const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
-  // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
-  // on it: a press then would be kept and go later, without a press.
-  const behind =
-    connection?.engine === true &&
-    (connection.status !== "connected" || !transcriptInSync(connection, transcript));
   const tryAgain = () => {
     if (!resend || behind) return;
     setRetryError(null);

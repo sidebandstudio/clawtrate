@@ -143,7 +143,6 @@ export function noticeLineText(line: NoticeLine): string {
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
-export const RESTARTED_LINE = "Stopped because the engine restarted";
 
 type Answer = { optionId: string } | { text: string };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
@@ -1297,10 +1296,12 @@ const RUNNER: Record<string, Decider> = {
     return afterTurnEnded(state, request, answer, newId);
   },
 
-  /** At start: what the last process left running is stopped, with a line in its task. */
-  "turns.recover"(state, _command, newId) {
+  /**
+   * At start: what the last process left running is stopped, as the engine restarting stopped it.
+   * The turn's `engine-restarted` is the whole record of it: no line is written in its task.
+   */
+  "turns.recover"(state) {
     const events: NewEvent[] = [];
-    const ordinals = new Map<string, number>();
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
       events.push({
@@ -1315,10 +1316,6 @@ const RUNNER: Record<string, Decider> = {
         },
       });
       events.push(...settledHandoff(state, turn, "stopped"));
-      const ordinal = ordinals.get(taskId) ?? nextOrdinal(state, taskId);
-      ordinals.set(taskId, ordinal + 1);
-      const line = { role: "system", text: RESTARTED_LINE, status: "whole", ordinal };
-      events.push({ kind: "message.sent", taskId, payload: { messageId: newId(), ...line } });
     }
     return { events, effects: [] };
   },

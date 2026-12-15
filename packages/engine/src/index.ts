@@ -49,6 +49,7 @@ export {
   TURN_LIMIT_MAX_MINUTES,
   TURN_LIMIT_MIN_MINUTES,
   CLOSED_TO_MAX_BOTS,
+  RESTARTED_LINE,
   type BotClosedTo,
   type EngineSettings,
   type StopReason,
@@ -112,7 +113,7 @@ export {
   type TurnRunner,
   type TurnRunnerOptions,
 } from "./turns/runner.ts";
-export { DECLINE, RESTARTED_LINE } from "./turns/commands.ts";
+export { DECLINE } from "./turns/commands.ts";
 export { TASK_FILES_PAGE } from "./turns/changes.ts";
 export { Live, type LiveListener, type LivePiece } from "./turns/live.ts";
 export * from "./bots/index.ts";

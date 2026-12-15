@@ -445,6 +445,10 @@ div.status-line:hover {
   padding-left: 18px;
 }
 
+.turn-note-actions {
+  margin-top: 8px;
+}
+
 .turn-note b {
   font-weight: var(--weight-medium);
   color: var(--text);
