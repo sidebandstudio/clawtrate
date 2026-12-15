@@ -14,6 +14,7 @@ import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
+import { enginePackageText } from "./fixtures/engine-stand-in.ts";
 
 type Listener = (...args: unknown[]) => unknown;
 /** A frame as the main process sees it: the page it shows, and whether it left the window. */
@@ -296,6 +297,19 @@ async function startUp(os: NodeJS.Platform, packaged: boolean): Promise<string[]
   await vi.waitFor(() => expect(recorded.calls).toContain("window"));
   return [...recorded.calls];
 }
+
+it("passes the build's engine package to Machines at startup", async () => {
+  const pkg = enginePackageText("0.2.0");
+  vi.stubGlobal("__CLAWTRATE_ENGINE_PACKAGE__", pkg);
+  const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+  try {
+    await startUp("darwin", true);
+    expect(machines.mock.calls[0]?.[0].pkg).toEqual(JSON.parse(pkg));
+  } finally {
+    machines.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("the AppUserModelID at startup", () => {
   it("is the bundle id in a packaged Windows app, set before any window is created", async () => {
