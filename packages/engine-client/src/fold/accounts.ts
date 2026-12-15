@@ -26,6 +26,7 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
   claude: "Claude Code",
   opencode: "OpenCode",
+  kiro: "Kiro",
 };
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
@@ -44,6 +45,7 @@ const PLAN_TITLES: Readonly<Record<BotAgent, (max: boolean) => string>> = {
   codex: () => "Your ChatGPT plan",
   // Its program names no plan: the subscription is the agent's.
   opencode: () => "OpenCode",
+  kiro: () => "Kiro",
 };
 
 /**

@@ -654,7 +654,7 @@ export interface AgentRequest {
  * can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists, makes or runs
  * it.
  */
-export const KNOWN_AGENTS = ["codex", "claude", "opencode"] as const;
+export const KNOWN_AGENTS = ["codex", "claude", "opencode", "kiro"] as const;
 /** An agent kind this engine knows, offered or not. */
 export type KnownAgent = (typeof KNOWN_AGENTS)[number];
 /** An agent a bot can run on: one this engine knows. Whether it is offered is `isOffered`'s. */
@@ -719,6 +719,7 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
   codex: false,
   claude: false,
   opencode: true,
+  kiro: true,
 };
 
 /**
@@ -733,6 +734,7 @@ export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
   claude: "claude auth login",
   codex: "codex login",
   opencode: "opencode auth login",
+  kiro: "kiro-cli login",
 };
 
 /** Why a message to a bot whose agent needs a chosen model, and has none, is not sent. */
@@ -742,6 +744,7 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
   claude: "Claude Code",
   opencode: "OpenCode",
+  kiro: "Kiro",
 };
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;

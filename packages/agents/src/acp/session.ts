@@ -366,7 +366,7 @@ export class AcpSession implements AgentSession {
    */
   #settled(setup: SessionSetup | undefined, updatesBefore: number) {
     const carries = isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
-    if (carries) this.#settings = readSettings(setup);
+    if (carries) this.#settings = readSettings(setup, this.#agent.settingIds);
     else if (this.#configUpdates === updatesBefore) this.#settings = {};
   }
 
@@ -782,7 +782,7 @@ export class AcpSession implements AgentSession {
       isRecord(answer) &&
       Array.isArray(answer.configOptions)
     )
-      this.#take(readSettings(answer));
+      this.#take(readSettings(answer, this.#agent.settingIds));
     const current = this.#settings[name]?.current;
     if (current !== value) {
       this.#forgetAll();
@@ -860,7 +860,7 @@ export class AcpSession implements AgentSession {
     if (!isRecord(update)) return;
     if (update.sessionUpdate === "config_option_update") {
       this.#configUpdates += 1;
-      this.#take(readSettings(update));
+      this.#take(readSettings(update, this.#agent.settingIds));
     }
     const turn = this.#turn;
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the
@@ -871,7 +871,8 @@ export class AcpSession implements AgentSession {
 
   #onRequest(id: RpcId, method: string, params: unknown) {
     let ask: AcpAsk;
-    if (method === "session/request_permission") ask = permissionAsk(params, this.#agent.name);
+    if (method === "session/request_permission")
+      ask = permissionAsk(params, this.#agent.name, this.#agent.permissionKinds);
     else if (method === "elicitation/create")
       ask = elicitationAsk(params, this.#agent.name, this.#agent.questionForm);
     else return this.#rpc.respondError(id, ACP_ERRORS.methodNotFound, `${method} is not supported`);
@@ -934,6 +935,9 @@ export class AcpSession implements AgentSession {
         error.version === undefined ? undefined : this.#secrets.text(error.version),
       );
     const message = error instanceof Error ? error.message : String(error);
+    // A sign-in the agent says it needs keeps the protocol's code, which alone says so.
+    if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
+      return new AcpRpcError(error.code, this.#secrets.text(message));
     return new Error(this.#secrets.text(message));
   }
 

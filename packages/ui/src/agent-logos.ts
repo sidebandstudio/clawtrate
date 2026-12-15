@@ -1,14 +1,15 @@
 // The programs' own logos, as data: no React, so the desktop and the phone draw the same shapes.
 // Each is its maker's mark, taken from Rune Icons (Runeicons/runeicons, `public/brand-logos/`),
-// for OpenClaw from OpenClaw's own repository (`ui/public/favicon.svg`, at rest), and for OpenCode
-// from Simple Icons (`icons/opencode.svg`), as Providers draws it. Only the shapes
-// are kept: paths and circles with their fill and stroke, and the viewBox. Where each came from,
-// and its licence, is in `tools/credits/manual.json`.
+// for OpenClaw from OpenClaw's own repository (`ui/public/favicon.svg`, at rest), for OpenCode
+// from Simple Icons (`icons/opencode.svg`), as Providers draws it, and for Kiro from Lobe Icons
+// (`@lobehub/icons-static-svg`, `icons/kiro.svg`). Only the shapes are kept: paths and circles
+// with their fill and stroke, and the viewBox. Where each came from, and its licence, is in
+// `tools/credits/manual.json`.
 
 import type { EngineAgentKind } from "@clawtrate/core";
 
 export type AgentLogoKey =
-  "claude-code" | "codex" | "opencode" | "openclaw" | "hermes" | "tailscale" | "anthropic";
+  "claude-code" | "codex" | "opencode" | "kiro" | "openclaw" | "hermes" | "tailscale" | "anthropic";
 
 /** How a shape is painted: the SVG attributes of the same names, and nothing else. */
 export type LogoPaint = {
@@ -45,6 +46,7 @@ export const ENGINE_AGENT_LOGOS: Readonly<Record<EngineAgentKind, AgentLogoKey>>
   claude: "claude-code",
   codex: "codex",
   opencode: "opencode",
+  kiro: "kiro",
 };
 
 /** The logo of the engine's agent a record names (a bot's agent, an account's provider); else null. */
@@ -86,6 +88,18 @@ export const AGENT_LOGOS: Readonly<Record<AgentLogoKey, AgentLogo>> = {
     viewBox: "0 0 24 24",
     oneColour: true,
     shapes: [{ type: "path", d: "M22 24H2V0h20zM17 4.8H7v14.4h10z", fill: "currentColor" }],
+  },
+  kiro: {
+    viewBox: "0 0 24 24",
+    oneColour: true,
+    shapes: [
+      {
+        type: "path",
+        d: "M4.594 6.677C6.67-2.226 18.746-2.211 21.16 6.632c.353 1.297 1.725 7.582-1.673 13.747-1.545 2.797-5.841 5.49-6.99 1.883C8.6 25.477 3.315 24.1 5.789 18.609l-.318.143c-3.57 1.305-3.863-1.208-3.173-2.513.45-.84.727-1.335.937-1.897.353-.975.458-1.568.593-2.498.27-1.837.277-3.607.765-5.167zm8.37.01a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.214-.705 1.214-1.89 0-.622-.127-1.125-.367-1.455a1.014 1.014 0 00-.855-.435zm4.08 0a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.215-.705 1.215-1.89 0-.622-.128-1.125-.368-1.455a1.014 1.014 0 00-.855-.435z",
+        fill: "currentColor",
+        fillRule: "evenodd",
+      },
+    ],
   },
   openclaw: {
     viewBox: "0 0 120 120",

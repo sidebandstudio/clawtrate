@@ -18,7 +18,7 @@ export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export { OWN_SETTINGS_REFUSAL, OWN_SETTINGS_RULE } from "./settings-files.ts";
 export { engineToolPrompt, OWN_TOOLS, STARTED_TASK_ADDRESS } from "./engine-tools.ts";
-export { ProgramNotFoundError, programOnPath } from "./find.ts";
+export { ProgramNotFoundError, programOnPath, SignInNeededError } from "./find.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
@@ -60,6 +60,7 @@ export {
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { OPENCODE } from "./acp/opencode.ts";
+export { KIRO } from "./acp/kiro.ts";
 export {
   CLAUDE_PLANS,
   KEYCHAIN_LIST_MAX_CHARS,

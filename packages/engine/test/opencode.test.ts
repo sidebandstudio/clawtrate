@@ -209,7 +209,7 @@ describe("OpenCode, offered", () => {
     const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);
     const shell = await shellWith(peer, settled);
-    expect(shell.offered).toEqual(["codex", "claude", "opencode"]);
+    expect(shell.offered).toEqual([...KNOWN_AGENTS]);
     const row = rowOf(shell)!;
     expect(row.modelsListed).toBe(true);
     expect(row.models.map(({ id, isDefault }) => ({ id, isDefault }))).toEqual([

@@ -725,7 +725,7 @@ export type AnsweredQuestion = {
  * the engine offers are listed, offered or run; a record that names another shows its bot as
  * unavailable.
  */
-export type EngineAgentKind = "claude" | "codex" | "opencode";
+export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro";
 
 /** Every agent kind the engine knows, offered or not yet: the same kinds. */
 export type KnownEngineAgentKind = EngineAgentKind;

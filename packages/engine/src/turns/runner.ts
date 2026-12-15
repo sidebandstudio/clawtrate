@@ -5,6 +5,7 @@ import { sep } from "node:path";
 import {
   cleanText,
   ProgramNotFoundError,
+  SignInNeededError,
   type AgentCommand,
   type AgentAdapter,
   type AgentEvent,
@@ -383,16 +384,21 @@ class LineError extends Error {}
 /** A turn that did not start because its subscription's folder moved or changed. */
 class HomeChangedError extends LineError {}
 
+/** A turn that did not start because its agent needs a sign-in the person runs: what to run. */
+class SignInLineError extends LineError {}
+
 /**
  * A turn that could not run: its agent's program is not on this computer, its subscription's folder
- * changed, or the error's words.
+ * changed, it needs a sign-in, or the error's words.
  */
 const failureOf = (error: unknown): Failure =>
   error instanceof ProgramNotFoundError
     ? { kind: "not_found", message: error.message }
     : error instanceof HomeChangedError
       ? { kind: "home_changed" }
-      : { kind: "other", message: reason(error) };
+      : error instanceof SignInLineError
+        ? { kind: "auth_required" }
+        : { kind: "other", message: reason(error) };
 
 /**
  * Whether a task's saved conversation goes on in the folder its subscription is confirmed on now
@@ -1062,7 +1068,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     linkFor(turn, task.botId);
-    const start = situation?.start(task, messages, bot);
+    // An agent that asks as its own settings say is given no mode, and its start text names none.
+    const ownPermissions = adapter.capabilities().ownPermissions === true;
+    const { permissions: _permissions, ...unmoded } = bot;
+    const start = situation?.start(task, messages, ownPermissions ? unmoded : bot);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session.
     const granted = tools?.grant(task.botId, task.id);
@@ -1082,7 +1091,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.home === undefined ? {} : { home: bot.home }),
       ...(resume ? { resumeSessionId: resume } : {}),
       ...choice,
-      ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
+      ...(bot.permissions === undefined || ownPermissions
+        ? {}
+        : { permissionMode: bot.permissions }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(granted?.card === undefined ? {} : { engineToolCard: granted.card }),
@@ -1139,7 +1150,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
-    await opened;
+    await opened.catch((error: unknown) => {
+      // Refused for want of a sign-in the person runs: the line says what to run.
+      const line =
+        error instanceof SignInNeededError
+          ? signInLine(bot.agent, { kind: "auth_required" })
+          : undefined;
+      throw line === undefined ? error : new SignInLineError(line);
+    });
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
     if (replaced && !gone()) {

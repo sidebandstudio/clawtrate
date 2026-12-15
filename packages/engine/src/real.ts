@@ -5,6 +5,7 @@ import {
   AcpAdapter,
   ClaudeAdapter,
   CodexAdapter,
+  KIRO,
   OPENCODE,
   type AgentAdapter,
 } from "@clawtrate/agents";
@@ -24,6 +25,7 @@ export const realAgents = (): Map<string, AgentAdapter> =>
     ["codex", new CodexAdapter({ version: ENGINE_VERSION })],
     ["claude", new ClaudeAdapter()],
     ["opencode", new AcpAdapter({ agent: OPENCODE, version: ENGINE_VERSION })],
+    ["kiro", new AcpAdapter({ agent: KIRO, version: ENGINE_VERSION })],
   ]);
 
 /**

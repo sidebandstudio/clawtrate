@@ -16,6 +16,11 @@ export interface AgentCapabilities {
    * the session opened anew, carrying on its conversation. Not given: a turn can change it.
    */
   readonly modelPerSession?: boolean;
+  /**
+   * The agent asks as its own settings say: a session takes no permission mode, and one given a
+   * mode is refused. Not given: `permissionModes` says which it takes.
+   */
+  readonly ownPermissions?: boolean;
 }
 
 export interface ToolServer {
