@@ -99,7 +99,7 @@ export interface ScriptedAgentOptions {
   /** What it says, with that id, it started the session on. */
   readonly ran?: Pick<SessionEvent, "model" | "effort" | "tier">;
   /** How it names a task; without one it has no `nameTask`. */
-  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -122,7 +122,7 @@ export class ScriptedAgent implements AgentAdapter {
    * session's conversation is new.
    */
   readonly prompts: string[] = [];
-  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
   readonly #options: ScriptedAgentOptions;
 
   constructor(options: ScriptedAgentOptions) {

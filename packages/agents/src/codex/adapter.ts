@@ -169,7 +169,7 @@ export class CodexAdapter implements AgentAdapter {
    * Its last message on stdout is the name. The person's tool servers are listed first, so the
    * call can turn each off; when they cannot be listed, it runs without that list.
    */
-  async nameTask(input: NameTaskInput): Promise<string> {
+  async nameTask(input: NameTaskInput): Promise<string | undefined> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
     const { codexPath } = this.#options;

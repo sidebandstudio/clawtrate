@@ -456,6 +456,12 @@ for (const theme of ["dark", "light"] as const) {
 
       test("3: every bot ticked, its counts, what it runs on, and one press", async ({ page }) => {
         const opened = await choose(page, theme);
+        // At phone width the press on Bring over leaves the pointer where the "i" is drawn next, and
+        // its card, opened by that hover, stays a moment after the pointer leaves.
+        await page.mouse.move(0, 0);
+        await expect(
+          opened.getByRole("button", { name: "About Bring your bots over" }),
+        ).toHaveAttribute("aria-expanded", "false");
         await expect(opened.getByRole("checkbox")).toHaveCount(4);
         for (const box of await opened.getByRole("checkbox").all()) await expect(box).toBeChecked();
         await expect(opened.getByTestId("bring-bot").nth(3)).toContainText("2 routines · 1 skill");

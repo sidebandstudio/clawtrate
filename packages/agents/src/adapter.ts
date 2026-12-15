@@ -88,10 +88,11 @@ export interface AgentAdapter {
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
    * One short call of the agent's own program, with no tools, nothing saved and no tool server,
-   * that resolves with a name for a task on one line. Rejects when it gives none in time or its
-   * signal aborts; the error never carries the environment or what the program printed.
+   * that resolves with a name for a task on one line, or undefined when the program says the
+   * conversation has nothing to name yet. Rejects when it gives neither in time or its signal
+   * aborts; the error never carries the environment or what the program printed.
    */
-  nameTask?(input: NameTaskInput): Promise<string>;
+  nameTask?(input: NameTaskInput): Promise<string | undefined>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
    * on `home` when one is given. Never rejects: a check that fails or is stopped could not look

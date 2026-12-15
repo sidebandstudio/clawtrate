@@ -5172,7 +5172,7 @@ describe("the iOS app", () => {
   it(
     "on the engine: F-673: a bot's whole draft can be copied, discarded and brought back on iPhone",
     { tags: ["engine"] },
-    async () => {
+    async ({ annotate }) => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
@@ -5236,15 +5236,19 @@ describe("the iOS app", () => {
         { role: "person", draft: false, reactions: [] },
         { role: "bot", draft: true, reactions: [DRAFT_DISCARD_EMOJI] },
       ]);
-      await steps("engine-draft-restore", [
-        tap(folded),
-        waitFor({ id: "draft-card" }),
+      // On CI a tap here once left the folded line closed (#2237): tap again only while the card
+      // hasn't opened, since a tap on the opened card's heading folds it again.
+      const openFolded = tapUntilShown(folded, { id: "draft-card" }, "Open the discarded draft");
+      const restoring = await steps("engine-draft-restore", [
+        ...openFolded,
         see({ text: "Draft, Reply on X, Discarded" }),
         scrollTo({ id: "draft-bring-back" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "draft-bring-back" }),
         waitFor(discard),
         notSee(folded),
       ]);
+      const opened = tapsTaken(openFolded, restoring, "the discarded draft", "opened");
+      await annotate(opened.message, opened.type);
       await until(
         "the reaction gone from the engine",
         async () => (await emoji()).length === 0 || null,

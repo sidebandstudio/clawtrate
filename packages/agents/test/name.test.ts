@@ -339,6 +339,15 @@ describe.each(Object.entries(ADAPTERS))("a task's name from %s", (_kind, { adapt
     await expect(adapter(start).nameTask(input)).resolves.toBe(name);
   });
 
+  it.each(["NOTHING_YET", "Nothing yet."])(
+    "resolves with no name when it answers %j, and asks for that answer",
+    async (said) => {
+      const { start, named } = standIn({ code: 0, stdout: answer(said) });
+      await expect(adapter(start).nameTask(input)).resolves.toBeUndefined();
+      expect(named()[0]?.stdin).toContain("answer NOTHING_YET alone");
+    },
+  );
+
   it.each<[string, (said: (text: string) => string) => Outcome]>([
     ["an empty answer", () => ({ code: 0, stdout: "" })],
     ["only punctuation", (said) => ({ code: 0, stdout: said('"..."') })],

@@ -174,7 +174,7 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   /** Asks the `claude` a session would start, found the same way. */
-  async nameTask(input: NameTaskInput): Promise<string> {
+  async nameTask(input: NameTaskInput): Promise<string | undefined> {
     const program = "Claude Code";
     const start = this.#options.startProgram ?? spawnProgram;
     return withDeadline(program, input, async (signal) => {
