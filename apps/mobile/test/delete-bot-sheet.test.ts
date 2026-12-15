@@ -145,9 +145,8 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
     disabled: false,
     accessibilityLabel: "Also remove this bot's folder",
   });
-  expect(textOf(byId("bot-delete-final"))).toBe(
-    "This can't be undone. Pip and its tasks won't come back.",
-  );
+  // Said once, in the lead.
+  expect(textOf(byId("bot-delete-final"))).toBe("Pip and its tasks won't come back.");
   expect(textOf(byId("bot-delete-stops"))).toBe(
     "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.",
   );

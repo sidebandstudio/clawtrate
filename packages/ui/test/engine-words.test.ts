@@ -149,9 +149,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(removesHeading()).toBe("The gateway removes");
     expect(keepsHeading("this Mac")).toBe("Clawtrate asks this Mac to keep");
     // Nothing goes to a Trash on the engine: the line says only what doesn't come back.
-    expect(finalLine("Otto", true, "this Mac")).toBe(
-      "This can't be undone. Otto and its tasks won't come back.",
-    );
+    expect(finalLine("Otto", true, "this Mac")).toBe("Otto and its tasks won't come back.");
     expect(finalLine("Otto", true)).toMatch(/folders the gateway removes/);
     const gone = { kind: "changed", reason: "gone", read: {} } as unknown as BotDeleteOutcome;
     expect(changedLine("Otto", gone, "this Mac")).toBe(

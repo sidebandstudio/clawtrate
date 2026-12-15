@@ -94,7 +94,7 @@
   - list:
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
-    - paragraph: This can't be undone. Pip and its tasks won't come back; folders the gateway removes go to the Trash on its machine.
+    - paragraph: Pip and its tasks won't come back; folders the gateway removes go to the Trash on its machine.
     - text: "To confirm, type the bot's name: Pip"
     - 'textbox "To confirm, type the bot''s name: Pip"'
     - button "Cancel"
