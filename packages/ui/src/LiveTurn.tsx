@@ -678,11 +678,7 @@ function RunEndingCard({
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
   // A refused model: the bot's model menu, as a model the gateway couldn't run offers it.
-  const ways = run.retryGatewayChanged
-    ? []
-    : refused
-      ? (["model"] as const)
-      : (notRun?.ways ?? []);
+  const ways = run.retryGatewayChanged ? [] : refused ? (["model"] as const) : (notRun?.ways ?? []);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const helpable =

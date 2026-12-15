@@ -821,6 +821,72 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card).toBeVisible();
     });
 
+    test("F-480: a turn its agent couldn't run says once the agent is ready, and Try again sends it again", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      const agents = (claude: "ready" | "not-found") =>
+        page.evaluate((claude) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          const row = (agent: "claude" | "codex", state: "ready" | "not-found") => ({
+            agent,
+            state,
+            canInstall: true,
+            canSignIn: true,
+            installCommand: null,
+            installing: false,
+            installUnfinished: false,
+            signingIn: false,
+            lastSignIn: null,
+          });
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              engine: true,
+              computer: "this Mac",
+              scopes: ["read", "operate", "manage", "owner"],
+            },
+            engineAgents: [row("claude", claude), row("codex", "ready")],
+            accounts: {
+              ...state.accounts,
+              bindings: state.accounts.bindings.map((each) =>
+                each.botId === "otto" ? { ...each, provider: "claude" } : each,
+              ),
+            },
+            transcripts: Object.fromEntries(
+              Object.entries(state.transcripts).map(([key, transcript]) => [
+                key,
+                {
+                  ...transcript,
+                  runs: transcript.runs.map((run) =>
+                    run.error ? { ...run, error: { message: "", kind: "not-found" } } : run,
+                  ),
+                },
+              ]),
+            ),
+          }));
+        }, claude);
+      await agents("not-found");
+      const card = page.getByTestId("agent-missing");
+      await expect(card).toContainText("Claude Code isn't on this Mac.");
+      await expect(card.getByRole("button")).toHaveText(["Set up"]);
+      // Set up, then Ready: the card says so, and offers the run's own Try again.
+      await agents("ready");
+      await expect(card.locator(".fr-name")).toHaveText("Claude Code is ready on this Mac.");
+      await expect(card).not.toContainText("isn't on");
+      await expect(card.getByRole("button")).toHaveText(["Try again"]);
+      await picture(page, `engine-first-run-from-a-chat-ready-dark-${size.name}.png`);
+      await keepEveryCommand(page);
+      await card.getByRole("button", { name: "Try again" }).click();
+      const sent = await commands(page);
+      expect(sent).toHaveLength(1);
+      expect(["retryNotRun", "sendAgain"]).toContain(sent[0]!.type);
+    });
+
     test("used up, before the move: which and until when, and Move to in one write", async ({
       page,
     }) => {

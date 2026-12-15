@@ -491,7 +491,7 @@ interface Running {
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
   /** The model it asked its agent for, once known: a refusal of it names it. */
-  model?: string;
+  model?: string | undefined;
   /** When it began, by the runner's clock: its time limit counts from then. */
   startedAt?: number;
   /** Its stop at the engine's time limit has been asked for. */
