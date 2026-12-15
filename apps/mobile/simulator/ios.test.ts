@@ -7351,6 +7351,8 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${thyme}` }, 20_000),
         tap({ id: "bot-name", text: "Thyme" }),
         waitFor({ id: "bot-profile" }, 20_000),
+        // Under the bot's tasks (#2809), and below the screen at the largest text size.
+        scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
         waitFor({ id: "profile-model-value", text: "Garden Large" }, 30_000),
       ];
       const toFast: Step[] = [scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS), still];
@@ -8036,6 +8038,7 @@ describe("the iOS app", () => {
         await steps("profile-tidy-job", [
           ...openProfile(pip!, "Pip"),
           waitFor({ id: "bot-job-value", text: lit("Pip looks after the garden.") }, 30_000),
+          scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
           waitFor({ id: "profile-model-value", text: "Garden Large" }, 30_000),
           still,
         ]);
