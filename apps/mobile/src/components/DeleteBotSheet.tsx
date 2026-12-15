@@ -298,7 +298,9 @@ export function DeleteBotSheet({
                     <Txt testID="bot-delete-final" weight="strong" color="danger">
                       {finalLine(name, ticked, on)}
                     </Txt>
-                    <Txt testID="bot-delete-stops">{STOPS_WORK}</Txt>
+                    <Txt testID="bot-delete-stops" color="text-muted">
+                      {STOPS_WORK}
+                    </Txt>
                     <Txt weight="medium" accessibilityElementsHidden>
                       {confirmLabel(read.confirm)}
                     </Txt>

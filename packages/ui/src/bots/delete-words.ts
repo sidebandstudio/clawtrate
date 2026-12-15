@@ -114,7 +114,7 @@ export const finalLine = (name: string, removeFolder: boolean, on?: string): str
     : `${name} and its tasks won't come back.`;
 
 /**
- * On the engine, under what doesn't come back and in plain text, not red: what happens to the
+ * On the engine, under what doesn't come back and in the dialog's grey, not red: what happens to the
  * bot's work when it is deleted (F-050). Said ahead of time only: the dialog counts no work and
  * says nothing of what runs now.
  */

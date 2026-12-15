@@ -153,10 +153,10 @@ it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words
   expect(textOf(byId("bot-delete-stops"))).toBe(
     "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.",
   );
-  // Only what doesn't come back is red; what happens to the work is plain text.
+  // Only what doesn't come back is red; what happens to the work is in the sheet's grey.
   const { c } = themeFor("dark");
   expect(byId("bot-delete-final").props.style[0].color).toBe(c.danger);
-  expect(byId("bot-delete-stops").props.style[0].color).toBe(c.text);
+  expect(byId("bot-delete-stops").props.style[0].color).toBe(c["text-muted"]);
 
   // The name typed exactly, or Delete does nothing.
   await type("pip");

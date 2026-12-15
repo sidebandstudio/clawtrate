@@ -2618,10 +2618,8 @@ button.b-open > .icon {
 .b-delete-label {
   white-space: pre-wrap;
 }
-.b-delete-confirm > p {
-  margin: 0;
-}
 .b-delete-final {
+  margin: 0;
   font-weight: 600;
   color: var(--danger);
 }

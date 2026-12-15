@@ -527,7 +527,7 @@ export function DeleteBot({
               {finalLine(name, ticked, on)}
             </p>
             {stopsShown && (
-              <p id="b-delete-stops" data-testid="delete-stops">
+              <p className="b-delete-lead" id="b-delete-stops" data-testid="delete-stops">
                 {STOPS_WORK}
               </p>
             )}

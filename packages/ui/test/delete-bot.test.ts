@@ -122,11 +122,7 @@ describe("Delete bot…: what goes and what stays", () => {
     // record, where the app can't bring them back.
     expect(deleteLines("Pip", engine, false, "this Mac")).toEqual({
       goes: [pip],
-      stays: [
-        "Its tasks and routines, on disk only; the app can't bring them back",
-        folder,
-        said,
-      ],
+      stays: ["Its tasks and routines, on disk only; the app can't bring them back", folder, said],
     });
     expect(folderLabel("this Mac")).toBe("Also remove this bot's folder");
     // The gateway's words stay its own.
