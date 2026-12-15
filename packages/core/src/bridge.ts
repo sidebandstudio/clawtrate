@@ -222,6 +222,11 @@ import {
   type CopyRowStatus,
 } from "./bot-copy.ts";
 
+export type MacView = {
+  working: boolean;
+  control: boolean;
+} & ({ status: "frame"; jpeg: string } | { status: "locked" | "display" | "recording" | "failed" });
+
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
   /** Connect to the local development gateway. The host supplies its token. */
@@ -1024,6 +1029,8 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
+  | { type: "viewMac"; key: string; full: boolean; stamp: HelloStamp }
+  | { type: "controlMac"; take: boolean; stamp: HelloStamp }
   /**
    * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
    * about one of its open tasks and answers the pane's id in
@@ -1455,6 +1462,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
+  viewMac: MacView;
+  controlMac: boolean;
   computerShow: { viewer: string };
   computerLeave: void;
   computerTabs: void;
@@ -3706,6 +3715,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
+    case "viewMac":
+      if (typeof command.full !== "boolean") throw new Error("invalid view");
+      return {
+        type: "viewMac",
+        key: sessionKey(command.key),
+        full: command.full,
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "controlMac":
+      if (typeof command.take !== "boolean") throw new Error("invalid control");
+      return { type: "controlMac", take: command.take, stamp: phoneStampOf(command.stamp) };
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
@@ -4538,6 +4558,8 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotFastMode":
         return client.setBotFastMode(command.botId, command.on, command.stamp);
+      case "viewMac":
+      case "controlMac":
       case "setBotComputer":
       case "setBotPermissions":
         // Only the engine keeps these permissions.

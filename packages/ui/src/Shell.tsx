@@ -1958,8 +1958,13 @@ export function Shell({
                   task={task}
                   transcript={transcript}
                   machine={lastVerified}
-                  // The engine has no Computer tab: a pane kept on it opens on Details.
-                  tab={state.connection.engine && workTab === "computer" ? "details" : workTab}
+                  tab={
+                    state.connection.engine &&
+                    workTab === "computer" &&
+                    (bot?.canUseMac === undefined || !state.connection.scopes.includes("owner"))
+                      ? "details"
+                      : workTab
+                  }
                   onTab={setWorkTab}
                   online={state.connection.status === "connected"}
                   connectedAt={state.connection.connectedAt}
