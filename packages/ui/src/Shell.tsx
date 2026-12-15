@@ -13,7 +13,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { canWrite } from "./access.ts";
-import { OpenTaskContext } from "./cards/index.ts";
+import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
   useCallback,
@@ -1263,6 +1263,21 @@ export function Shell({
         openRoutines({ ...ROUTINES_HOME, bot: kept ? null : target.botId, routine: target.id });
         return;
       }
+      if (target.kind === "file") {
+        closePalette(false);
+        if (target.botId !== bot?.id) selection.selectBot(target.botId);
+        setFileRequest((previous) => ({
+          path: target.path,
+          source: "workspace",
+          stepId: null,
+          view: null,
+          nonce: (previous?.nonce ?? 0) + 1,
+        }));
+        setArtifactRequest(null);
+        setWorkTab("files");
+        setPanel(true);
+        return;
+      }
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
@@ -1287,6 +1302,8 @@ export function Shell({
       drawerOpen,
       setPanel,
       state.routines,
+      bot?.id,
+      setWorkTab,
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
@@ -1472,8 +1489,10 @@ export function Shell({
           if (fromDrawer) focusOpener();
           return;
         }
-        card.scrollIntoView({ block: "center" });
-        (card.querySelector<HTMLElement>("button, input") ?? card).focus({ preventScroll: true });
+        focusPending({
+          kind: "question",
+          id: questionId ?? card.id.slice("card-question-".length),
+        });
       };
       if (drawerOpen) {
         keepFocus.current = true;
@@ -1527,6 +1546,7 @@ export function Shell({
       openFile: (path, from) => {
         setFileRequest((previous) => ({
           path,
+          source: "task",
           stepId: from.stepId,
           view: from.change ? "changes" : "source",
           nonce: (previous?.nonce ?? 0) + 1,

@@ -159,22 +159,34 @@ const linkRefusalOf = (error: unknown) => ({
 });
 
 function readDraftTasks(key: string): string[] {
-  if (draftTasks.has(key)) return draftTasks.get(key)!;
+  return draftTasks.get(key) ?? readDraftList(`clawtrate.draft-tasks.${key}`);
+}
+function writeDraftTasks(key: string, keys: string[]): void {
+  draftTasks.set(key, keys);
+  writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
+}
+
+function readDraftList(key: string): string[] {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(`clawtrate.draft-tasks.${key}`) ?? "[]");
+    const kept: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [];
   } catch {
     return [];
   }
 }
-function writeDraftTasks(key: string, keys: string[]): void {
-  draftTasks.set(key, keys);
+function writeDraftList(key: string, values: string[]): void {
   try {
-    if (keys.length > 0) localStorage.setItem(`clawtrate.draft-tasks.${key}`, JSON.stringify(keys));
-    else localStorage.removeItem(`clawtrate.draft-tasks.${key}`);
+    if (values.length > 0) localStorage.setItem(key, JSON.stringify(values));
+    else localStorage.removeItem(key);
   } catch {
-    // Storage may be unavailable; the keys still live for this page.
+    // Storage may be unavailable; the draft still lives for this page.
   }
+}
+
+function missingFileNote(names: string[]): string {
+  if (names.length === 1) return `${names[0]} wasn't kept. Add it again, or send without it.`;
+  const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
+  return `${what} weren't kept. Add them again, or send without them.`;
 }
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
@@ -339,6 +351,7 @@ export function Composer({
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
   const holdingId = useId();
+  const missingId = useId();
   // A draft belongs to one task on one gateway.
   const draftKey = `${gateway ?? ""}|${taskKey}`;
   const [text, setTextState] = useState(() => readDraft(draftKey));
@@ -462,6 +475,17 @@ export function Composer({
       }),
     [draftKey],
   );
+  // Only names survive a reload. Returning to a task in this window can still recover the files.
+  const namesKey = `clawtrate.draft-files.${draftKey}`;
+  const hasDraft = text.length > 0 || taskKeys.length > 0;
+  const [missingFiles, setMissingFiles] = useState(() =>
+    files.length || !hasDraft ? [] : readDraftList(namesKey),
+  );
+  if (missingFiles.length && (files.length || !hasDraft)) setMissingFiles([]);
+  useEffect(() => {
+    const names = files.length ? files.map((file) => file.name) : missingFiles;
+    writeDraftList(namesKey, hasDraft ? names : []);
+  }, [namesKey, hasDraft, files, missingFiles]);
   useImperativeHandle(
     addDraft,
     () => (words, keys) => {
@@ -766,6 +790,7 @@ export function Composer({
           return back;
         });
         setFiles((current) => [...taken, ...current]);
+        if (missingFiles.length) setMissingFiles(missingFiles);
         setTokens((current) => [...chips, ...current]);
         setTaskKeys((current) => [
           ...sentKeys,
@@ -868,6 +893,7 @@ export function Composer({
       refused,
       text,
       files,
+      missingFiles,
       tokens,
       linked,
       engine,
@@ -1700,6 +1726,11 @@ export function Composer({
       <div className="composer-inner">
         <div className="composer-shelf" aria-label="Waiting to send">
           {rows}
+          {missingFiles.length > 0 && (
+            <div className="shelf-row" data-wrap="" role="status" id={missingId}>
+              <span className="shelf-text">{missingFileNote(missingFiles)}</span>
+            </div>
+          )}
         </div>
         <div
           className="composer-box"
@@ -1928,7 +1959,9 @@ export function Composer({
               value={text}
               placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
               aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
-              aria-describedby={holding === null ? undefined : holdingId}
+              aria-describedby={
+                holding !== null ? holdingId : missingFiles.length ? missingId : undefined
+              }
               data-testid="composer-input"
               onChange={(event) => {
                 setText(event.target.value);
