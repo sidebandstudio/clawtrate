@@ -57,7 +57,7 @@ export function ShortcutList({ onClose }: { onClose: () => void }) {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onClose();
       }}
     >
-      <p className="shortcuts-title">Keyboard shortcuts</p>
+      <h2 className="shortcuts-title">Keyboard shortcuts</h2>
       <dl>
         {SHORTCUTS.map(([keys, does]) => (
           <div key={keys}>

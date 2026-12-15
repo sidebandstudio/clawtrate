@@ -43,6 +43,7 @@ import {
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { Sender } from "./Messages.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { transcriptInSync } from "./live-flags.ts";
@@ -134,6 +135,7 @@ export function OutgoingBubble({
         text={message.text}
         bubble={(words) => (
           <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
+            <Sender role="user" />
             <div className="bubble">{words}</div>
           </div>
         )}
@@ -168,6 +170,7 @@ export function RunReply({ run }: { run: Run }) {
   const gatewayCut = run.cut?.includes("text") ?? false;
   const bubble = (text: string) => (
     <div className="msg" data-role="assistant">
+      <Sender role="assistant" />
       <div className="bubble" data-live="true">
         <Markdown text={text} reply />
       </div>

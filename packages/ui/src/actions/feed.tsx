@@ -64,7 +64,7 @@ import {
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
-import { MessageUnit } from "../Messages.tsx";
+import { MessageUnit, Sender } from "../Messages.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
@@ -1053,6 +1053,7 @@ function Bubble({
 }) {
   return (
     <div className="msg" data-role="assistant">
+      <Sender role="assistant" />
       <div
         className="bubble"
         title={title}

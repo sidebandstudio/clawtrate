@@ -130,6 +130,7 @@ import {
   MessageUnit,
   QuestionQuote,
   ReplyQuote,
+  Sender,
   ThreadView,
   userCut,
 } from "./Messages.tsx";
@@ -222,6 +223,7 @@ function Turn({
                     cut={cut}
                     bubble={(words) => (
                       <div className="msg" data-role={role}>
+                        <Sender role="user" />
                         <div className="bubble" title={time}>
                           {words}
                         </div>
