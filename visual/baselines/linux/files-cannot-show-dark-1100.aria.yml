@@ -125,7 +125,7 @@
     - term: Modified
     - definition: Sat, Nov 14 5:40 PM
     - term: Type
-    - definition: application/pdf
+    - definition: PDF
     - term: Folder
     - definition: notes
     - paragraph: receipts.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or saved here.

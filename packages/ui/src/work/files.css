@@ -1690,7 +1690,7 @@
     [data-body="none"],
     :not([data-body])
   )
-  > :not(.reading-bar) {
+  > :not(.reading-bar, .reading-composer) {
   margin-inline: max(0px, (100% - 720px) / 2);
 }
 

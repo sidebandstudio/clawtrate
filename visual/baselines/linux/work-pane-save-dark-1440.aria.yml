@@ -114,7 +114,7 @@
     - button "Back to out"
     - heading "archive.bin" [level=3]
     - button "Save archive.bin"
-    - paragraph: 10 B · Today 5:38 PM
+    - paragraph: out · 10 B · Today 5:38 PM
     - term: Name
     - definition: archive.bin
     - term: Size
@@ -124,7 +124,7 @@
     - term: Type
     - definition: BIN file
     - term: Folder
-    - definition: The task's folder
+    - definition: out
     - paragraph: There's no preview for this kind of file.
     - paragraph:
       - button "Save"

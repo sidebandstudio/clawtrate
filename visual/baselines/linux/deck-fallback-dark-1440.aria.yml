@@ -112,7 +112,6 @@
     - heading "old-slides.pptx" [level=3]
     - button "About old-slides.pptx"
     - button "Save old-slides.pptx"
-    - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"

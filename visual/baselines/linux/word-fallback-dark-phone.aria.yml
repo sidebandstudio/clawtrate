@@ -72,7 +72,6 @@
     - heading "old-minutes.docx" [level=3]
     - button "About old-minutes.docx"
     - button "Save old-minutes.docx"
-    - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"

@@ -103,7 +103,6 @@
     - heading "old-rota.xlsx" [level=3]
     - button "About old-rota.xlsx"
     - button "Save old-rota.xlsx"
-    - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"

@@ -108,7 +108,6 @@
     - button "Back to this task's files"
     - heading "cleanup.log" [level=3]
     - button "About cleanup.log"
-    - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
