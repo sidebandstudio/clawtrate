@@ -180,15 +180,17 @@ vi.mock("../src/screens/BotProfile.tsx", () => ({
     onFiles,
     onRoutines,
     onUsage,
+    onDelete,
   }: ComponentProps<typeof BotProfile>) =>
     createElement(
       SwipeBack,
       { page: "profile", left, preview, onBack: visible ? onBack : undefined, children: null },
-      createElement("BotProfile", { onBack, onFiles, onRoutines, onUsage }),
+      createElement("BotProfile", { onBack, onFiles, onRoutines, onUsage, onDelete }),
     ),
   ProfileUsage: "ProfileUsage",
 }));
 vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
+vi.mock("../src/components/DeleteBotSheet.tsx", () => ({ DeleteBotSheet: "DeleteBotSheet" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
   Chat: ({
     task,
@@ -914,6 +916,23 @@ it("F-242: profile swipe returns to the header or the held bot's Home row", asyn
   expect(host(renderer.root, "BotProfile")).toHaveLength(1);
   await goBack(swipeHandlers(renderer.root)[0]!);
   expect(host(renderer.root, "BotTasks")).toHaveLength(1);
+});
+
+it("F-050: Delete bot…'s sheet outlives the profile when the engine drops the bot, until it is closed", async () => {
+  const renderer = await engineHome();
+  const { root } = renderer;
+  await press(host(root, "Home")[0]!, "onProfile");
+  await act(async () => host(root, "BotProfile")[0]!.props.onDelete("Spruce"));
+  const sheet = () => host(root, "DeleteBotSheet");
+  expect(sheet()[0]!.props).toMatchObject({ bot, name: "Spruce" });
+  // `bot.remove` answered and the engine lists the bot no more; the folder's purge is still out.
+  client.store.set({ ...client.store.get(), bots: [] });
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(host(root, "BotProfile")).toHaveLength(0);
+  expect(host(root, "Home")).toHaveLength(1);
+  expect(sheet()[0]!.props).toMatchObject({ bot, name: "Spruce" });
+  await act(async () => sheet()[0]!.props.onClose());
+  expect(sheet()).toHaveLength(0);
 });
 
 describe("F-207: a tapped notification", () => {

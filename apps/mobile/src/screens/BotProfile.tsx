@@ -295,6 +295,8 @@ type Props = {
   onRoutines: () => void;
   onUsage: () => void;
   onFiles: () => void;
+  /** Opens Delete bot… for this bot, by the name the profile shows. */
+  onDelete: (name: string) => void;
   tasks?: ProfileTaskActions;
 };
 
@@ -313,6 +315,7 @@ export function BotProfile({
   onRoutines,
   onUsage,
   onFiles,
+  onDelete,
   tasks,
 }: Props) {
   const runtime = useRuntime();
@@ -813,6 +816,15 @@ export function BotProfile({
                     </Result>
                   </Section>
                 </>
+              )}
+              {engine && at !== null && connection.canAdmin && (
+                <Button
+                  testID="profile-delete"
+                  label="Delete bot…"
+                  labelColor="danger"
+                  onPress={() => onDelete(name)}
+                  style={{ minHeight: TOUCH.taskRow, alignSelf: "flex-start" }}
+                />
               )}
             </ScrollView>
           </ScreenFrame>

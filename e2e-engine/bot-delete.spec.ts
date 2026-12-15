@@ -80,7 +80,7 @@ test("F-050 F-276: deleting with the folder kept takes the bot off the engine an
   expect(keptBot(botId)?.name).toBe("Fig");
   expect(sent).not.toContain("deleteBot");
   expect(sent).not.toContain("finishBotDelete");
-  const box = dialog.getByRole("checkbox", { name: "Also remove this bot's workspace folder" });
+  const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
   await expect(box).not.toBeChecked();
   const remove = dialog.getByRole("button", { name: "Delete Fig" });
   // Typed exactly, or nothing is offered.
@@ -103,7 +103,7 @@ test("F-276: deleting with the folder ticked removes the bot's folder too", asyn
   const botId = await seedBot(URL, "Gorse");
   await openBot(page, "Gorse");
   const dialog = await openDelete(page, "Gorse");
-  await dialog.getByRole("checkbox", { name: "Also remove this bot's workspace folder" }).check();
+  await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
   await dialog.getByTestId("delete-type").fill("Gorse");
   await dialog.getByRole("button", { name: "Delete Gorse" }).click();
   await expect(

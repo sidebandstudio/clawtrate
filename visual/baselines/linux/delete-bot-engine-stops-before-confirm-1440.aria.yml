@@ -80,15 +80,12 @@
   - heading "This Mac removes" [level=3]
   - list:
     - listitem: Pip, with its settings and its place in your sidebar
-    - listitem: Its tasks
-    - listitem: Its routines and channel routes
-    - listitem: Approvals saved for its commands
-  - checkbox "Also remove this bot's workspace folder"
-  - text: Also remove this bot's workspace folder
+  - checkbox "Also remove this bot's folder"
+  - text: Also remove this bot's folder
   - heading "Clawtrate asks this Mac to keep" [level=3]
   - list:
-    - listitem: Its workspace folder, with its files and memory
-    - listitem: Its own folder and its tasks' transcripts
+    - listitem: Its tasks and routines, out of sight, with its routines paused
+    - listitem: Its folder, with its job, instructions, memory, skills and files
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
     - paragraph: This can't be undone. Pip and its tasks won't come back.

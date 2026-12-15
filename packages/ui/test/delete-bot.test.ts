@@ -16,6 +16,7 @@ import {
   deleteLines,
   deleteOffer,
   finalLine,
+  folderLabel,
   folderOption,
   newestOnly,
   LEFT_LINE,
@@ -106,6 +107,26 @@ describe("Delete bot…: what goes and what stays", () => {
       enabled: true,
       line: "Folders go to the Trash on the gateway's machine. The gateway removes a folder only if no other bot uses it.",
     });
+  });
+
+  it("F-276: on the engine, the lists name only what the engine keeps for a bot: no channel routes, saved approvals or sign-ins, one folder, and its tasks and routines kept with the folder", () => {
+    const engine = read({ workspace: null });
+    const folder = "Its folder, with its job, instructions, memory, skills and files";
+    const pip = "Pip, with its settings and its place in your sidebar";
+    const said = "What Pip said in other bots' tasks";
+    expect(deleteLines("Pip", engine, true, "this Mac")).toEqual({
+      goes: [pip, "Its tasks", "Its routines", folder],
+      stays: [said],
+    });
+    // With its folder kept, the engine only hides the bot: its tasks and routines stay in its record.
+    expect(deleteLines("Pip", engine, false, "this Mac")).toEqual({
+      goes: [pip],
+      stays: ["Its tasks and routines, out of sight, with its routines paused", folder, said],
+    });
+    expect(folderLabel("this Mac")).toBe("Also remove this bot's folder");
+    // The gateway's words stay its own.
+    expect(folderLabel()).toBe("Also remove this bot's workspace folder");
+    expect(deleteLines("Pip", read(), false).goes).toContain("Its routines and channel routes");
   });
 
   it("F-276: a bot the gateway keeps no creation record for has no folder box, and says why", () => {
