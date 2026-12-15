@@ -125,12 +125,16 @@ test("F-727: shows every item that stayed behind, where it was, under why", asyn
     await expect(sheet.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
     await sheet.getByRole("button", { name: "Show every item" }).click();
     await expect(sheet.getByRole("heading", { name: "Every item" })).toBeVisible();
-    // The made-up home's links out of Pebble's workspace, by their paths in the home.
+    // The made-up home's links out of Pebble's workspace, by their paths in the home, each with
+    // its bot's name, as two bots came over.
     const links = sheet
       .getByTestId("bring-items")
       .filter({ has: page.getByRole("heading", { name: "Links to files kept elsewhere" }) });
     await expect(links.getByTestId("bring-item")).toHaveText(
-      [join("workspace", "memory", "linked.md"), join("workspace", "secret.md")],
+      [
+        `${join("workspace", "memory", "linked.md")}\nPebble`,
+        `${join("workspace", "secret.md")}\nPebble`,
+      ],
       { useInnerText: true },
     );
     // A chat's pictures by the chat's title.
@@ -139,7 +143,7 @@ test("F-727: shows every item that stayed behind, where it was, under why", asyn
         .getByTestId("bring-items")
         .filter({ has: page.getByRole("heading", { name: "Pictures and files inside messages" }) })
         .getByTestId("bring-item"),
-    ).toHaveText(["Morning plans"]);
+    ).toHaveText(["Morning plans\nPebble"], { useInnerText: true });
     await sheet.getByRole("button", { name: "Back" }).click();
     await sheet.getByRole("button", { name: "Back" }).click();
     await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
