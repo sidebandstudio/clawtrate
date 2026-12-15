@@ -5,6 +5,7 @@
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, openFixture, settle, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 /** The gateway's id for the fixture's question: run `run_7f3a91c2`, call `call_ask` (`askUserQuestionId`). */
 const QUESTION_ID = "ask_26e18573cf5e61d9e5d65618d22de594";
@@ -933,6 +934,65 @@ test.describe("question cards", () => {
     await card.getByRole("button", { name: "Send answers" }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     expect(await settledFocused()).toBe(true);
+  });
+
+  test("F-729: a typed answer and a chosen option not yet sent stay while another bot is open; the next question starts empty", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-three", "light");
+    const card = questionCard(page);
+    const field = card.locator(".question").nth(0).getByPlaceholder("Type your own answer");
+    const attic = card
+      .locator(".question")
+      .nth(1)
+      .getByRole("checkbox", { name: /attic-nas/ });
+    await field.fill("Two weeks");
+    await attic.click();
+
+    const bots = page.getByTestId("bot-list");
+    await bots.getByRole("button", { name: /^Pip\b/ }).click();
+    await expect(card).toHaveCount(0);
+    await bots.getByRole("button", { name: /^Otto\b/ }).click();
+    await page
+      .getByTestId("task-list")
+      .getByRole("button", { name: /transcode/i })
+      .first()
+      .click();
+
+    await expect(field).toHaveValue("Two weeks");
+    await expect(attic).toHaveAttribute("aria-checked", "true");
+    await expect(card.getByText("2 of 3 answered")).toBeVisible();
+    await card.locator(".question").nth(2).getByRole("radio").first().click();
+    await card.getByRole("button", { name: "Send answers" }).click();
+    await expect(card).toHaveAttribute("data-state", "answered");
+
+    // The bot asks the same questions again, as a new question.
+    await page.evaluate((key) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const transcript = state.transcripts[key]!;
+        const asked = transcript.questions[0]!;
+        const again = {
+          ...asked,
+          id: "ask_again",
+          status: "pending" as const,
+          answers: null,
+          sent: null,
+        };
+        const questions = [...transcript.questions, again];
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [key]: { ...transcript, questions } },
+        };
+      });
+    }, "agent:otto:transcode-cache");
+    const next = page.locator('[data-testid="question-card"][data-state="pending"]');
+    await expect(next.getByPlaceholder("Type your own answer").first()).toHaveValue("");
+    await expect(next.getByRole("checkbox", { name: /attic-nas/ })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await expect(next.getByText("0 of 3 answered")).toBeVisible();
   });
 
   test("F-303: ⌘↵ in a single question's typed field sends the answer once", async ({ page }) => {

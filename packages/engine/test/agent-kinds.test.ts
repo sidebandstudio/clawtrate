@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -764,7 +765,14 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
     const starts = () =>
       Number(db.prepare("SELECT count(*) AS n FROM effects WHERE kind = 'turn.start'").get()?.n);
     const startsBefore = starts();
-    const requeue = commit(r, "message.requeue", { messageId: "m1" });
+    // The runner's own id for this requeue.
+    const requeueCommand = {
+      id: "m1:requeue",
+      kind: "message.requeue",
+      payload: { messageId: "m1" },
+      at: 5000,
+    };
+    const requeue = r.commit(requeueCommand);
     expect(refusal(requeue)).toBeNull();
     expect(starts()).toBe(startsBefore);
     expect(requeue.events.at(-1)).toMatchObject({
@@ -775,9 +783,10 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
     expect(refusal(sendNow)).toBe(NOT_OFFERED_LINE);
     expect(r.snapshot(taskId).turns.map((turn) => turn.status)).toEqual(["queued", "failed"]);
     // Replayed, by its own id or by another command: no second turn, and still nothing starts.
-    const id = "requeue-once";
-    r.commit({ id, kind: "message.requeue", payload: { messageId: "m1" }, at: 5000 });
-    r.commit({ id, kind: "message.requeue", payload: { messageId: "m1" }, at: 5000 });
+    const replayed = r.commit(requeueCommand);
+    expect(replayed.committed).toBe(false);
+    expect(replayed.receipt).toEqual(requeue.receipt);
+    expect(replayed.events).toEqual(requeue.events);
     commit(r, "message.requeue", { messageId: "m1" });
     expect(r.snapshot(taskId).turns.map((turn) => turn.status)).toEqual(["queued", "failed"]);
     expect(starts()).toBe(startsBefore);
@@ -1086,6 +1095,13 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     checkBots({ record: r, botsRoot: root, at: 5000 });
     expect([folder(), row()]).toEqual(before);
     expect(r.shell().bots.find((each) => each.id === "oc")).toMatchObject({ status: "ready" });
+  });
+
+  it("is shown as missing at a restart when its folder is gone, as a bot of any kind is", () => {
+    const { record: r, root, row } = newer();
+    rmSync(join(root, "oc"), { recursive: true });
+    checkBots({ record: r, botsRoot: root, at: 5000 });
+    expect(row()).toMatchObject({ status: "failed", failure: "missing" });
   });
 
   it("gets no new routine; one of its routines is paused or removed, never changed or turned on", () => {

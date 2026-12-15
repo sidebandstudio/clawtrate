@@ -634,7 +634,7 @@ test.describe("the status line", () => {
     const phrase = page.getByTestId("status-phrase");
     await expect(phrase).toHaveText("Waiting for you");
     await expect(page.locator(".status-line .presence")).toHaveAttribute("data-state", "waiting");
-    await expect(page.getByTestId("needs-you")).toContainText("Otto needs your approval");
+    await expect(page.getByTestId("needs-you")).toContainText("Otto wants to run a command");
     await setRun(page, {
       state: "running",
       pendingCards: [],
