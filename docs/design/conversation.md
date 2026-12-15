@@ -677,7 +677,7 @@ When the gateway reviews a command before anyone is asked, the card carries the 
 
 **Open**, only that card opens. Others keep updating, new ones keep arriving, and nothing above it moves. (F-293) Every card of the 26 rows except the two Messaged cards and the question card has two views, switched by a tab list at the top (Readable, Raw), under the "Thought" line when there is one (7.5). The two Messaged cards and request cards have Raw as a button (section 9).
 
-- **Readable.** The inputs as label and value rows, then the result, as the table in 8.1 says for each kind. A running action shows its output as the gateway streams it, with the streaming caret, under "Output so far". (F-432) An action with nothing to add says so in one line ("The gateway sent no result for this action.") and is never an empty box.
+- **Readable.** The inputs as label and value rows, then the result, as the table in 8.1 says for each kind. A running action shows its output as the gateway streams it, with the streaming caret, under "Output so far". (F-432) An action with nothing to add says so in one line ("No result was recorded for this action.") and is never an empty box.
 - **Raw.** What the gateway sent, as section 9 defines it. (F-093, F-094)
 
 **Long output** shows eight lines in full and stops there, with "Show all 96 lines" under it. Nothing is drawn half-faded: the eighth line is as readable as the first. Shown in full, the block scrolls inside itself up to 280 px (60% of the height on a phone) and the button reads "Show fewer". The count is the number of lines there really are. Copy always copies all of it.

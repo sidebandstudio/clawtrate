@@ -4,7 +4,8 @@
 // command's arguments as Readable does. With commands hidden, the run line stays after the reply
 // and its list opens under it. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
-// of it (packages/engine-client/src/commands/extras.ts).
+// of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
+// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
@@ -140,6 +141,22 @@ async function turnIs(page: Page, held: TaskRecord) {
     },
     { task: TASK, folded },
   );
+}
+
+const REFUSED = "You can make a bot only from your main conversation.";
+
+/** Otto's turn with one refused `make_bot` call, failed with the reason the adapter kept, if any. */
+function refused(detail: string | null): TaskRecord {
+  const held = record(true);
+  const item: WorkItem = {
+    ...held.items[0]!,
+    id: "make-bot",
+    kind: "tool_call",
+    status: "failed",
+    title: "clawtrate: make_bot",
+    detail,
+  };
+  return { ...held, items: [item] };
 }
 
 const transcript = (page: Page) => page.getByTestId("transcript");
@@ -285,6 +302,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-hidden-dark-${size.name}.png`);
+    });
+
+    test("a Codex bot's failed tool call says why it failed, or that nothing was recorded", async ({
+      page,
+    }) => {
+      for (const [error, name] of [
+        [REFUSED, "reason"],
+        [null, "no-result"],
+      ] as const) {
+        await onTurn(page, refused(error));
+        const card = transcript(page).locator("details.card.action");
+        await card.locator(":scope > summary").click();
+        await expect(card).toContainText("Failed");
+        await expect(card.getByRole("tabpanel")).toContainText(
+          error ?? "No result was recorded for this action.",
+        );
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(
+          `engine-action-card-failed-${name}-dark-${size.name}.png`,
+        );
+      }
     });
 
     test("its Raw names the command's arguments, as Readable does", async ({ page }) => {
