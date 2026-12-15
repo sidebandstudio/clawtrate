@@ -252,7 +252,10 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await settings.getByRole("button", { name: /^OpenAI · work, / }).click();
   await expect(settings.getByRole("button", { name: "Disconnect…" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Edit label" })).toHaveCount(0);
-  // Escape closes Settings, and ⌘, opens it again on the section last shown.
+  // Escape goes back to the accounts, a second closes Settings, and ⌘, opens it again on the
+  // section last shown.
+  await page.keyboard.press("Escape");
+  await expect(settings.getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
