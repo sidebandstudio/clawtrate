@@ -348,12 +348,12 @@ export function checkHome(subscription: Subscription, report: (payload: Payload)
 }
 
 /**
- * The folder a home names, as the system resolves it, its identity as read on `platform` and what
- * the system says of it; or why it cannot be one.
+ * The folder a home names, as the system resolves it, its identity (`own`, as `identityOf` takes
+ * it) and what the system says of it; or why it cannot be one.
  */
 function resolvedFolder(
   home: string,
-  platform?: NodeJS.Platform,
+  own?: boolean,
 ): { folder: string; identity: string; found: BigIntStats } {
   let real: string;
   let found: BigIntStats;
@@ -366,7 +366,7 @@ function resolvedFolder(
     throw new Refusal(missing ? "That folder does not exist." : "That folder cannot be opened.");
   }
   if (!found.isDirectory()) throw new Refusal("That is not a folder.");
-  return { folder: real, identity: identityOf(found, platform), found };
+  return { folder: real, identity: identityOf(found, own), found };
 }
 
 /** The engine's own home as the system names it; as given when it cannot be resolved. */
@@ -412,8 +412,11 @@ function mergeLimits(stored: StoredLimits | null, reported: Payload): StoredLimi
 export interface SubscriptionOptions {
   /** The engine's own home: no subscription's home may be it or inside it. */
   engineHome?: string;
-  /** The system whose birth times a folder's identity is read with; this one's by default. */
-  platform?: NodeJS.Platform;
+  /**
+   * Whether a birth time equal to the change time is the folder's own (`birthTimesOwn`); read from
+   * this system by default.
+   */
+  birthTimesOwn?: boolean;
 }
 
 /**
@@ -436,7 +439,7 @@ function checkAgent(agent: unknown): asserts agent is BotAgent {
  * folder. Every check is on that resolved folder, which is what is stored.
  */
 export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<string, Decider> {
-  const { engineHome, platform } = options;
+  const { engineHome, birthTimesOwn } = options;
   return {
     "subscription.add": (state, command, newId) =>
       decide(() => {
@@ -456,7 +459,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           } catch {
             throw new Refusal("Its folder couldn't be made.");
           }
-          const { folder, identity, found } = resolvedFolder(made, platform);
+          const { folder, identity, found } = resolvedFolder(made, birthTimesOwn);
           if (folder !== made) throw new Refusal("Its folder couldn't be made.");
           const subscription = {
             id,
@@ -476,7 +479,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (typeof home !== "string" || !isAbsolute(home) || CONTROL.test(home)) {
           throw new Refusal("The home is the full path of a folder.");
         }
-        const { folder, identity } = resolvedFolder(home, platform);
+        const { folder, identity } = resolvedFolder(home, birthTimesOwn);
         if (engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
           throw new Refusal("The home cannot be in the app's own folder.");
         }
@@ -516,7 +519,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       decide(() => {
         const found = ownSubscription(state, command);
         const home = found.home!;
-        const { folder, identity: read, found: now } = resolvedFolder(home, platform);
+        const { folder, identity: read, found: now } = resolvedFolder(home, birthTimesOwn);
         if (folder !== home) throw new Refusal("That path leads to another folder now.");
         // Its own folder is in the engine's home, at the one path the engine gives it.
         const own = found.homeMade && engineHome !== undefined;
