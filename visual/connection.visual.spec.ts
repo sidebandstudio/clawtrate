@@ -419,3 +419,20 @@ test("F-227: Cmd/Ctrl+, opens Settings in the window, which has a Gateway sectio
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(dialog.first()).toBeVisible();
 });
+
+test("F-227: Settings opened from a field in the Work drawer gives focus back to that field on Escape", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files&files=many`, "light");
+  const drawer = page.getByTestId("work-panel");
+  await expect(drawer).toHaveAttribute("role", "dialog");
+  const filter = drawer.getByRole("searchbox", { name: "Filter this task's files by name" });
+  await filter.focus();
+  await page.keyboard.press("ControlOrMeta+,");
+  const dialog = settingsPage(page);
+  await expect(dialog.first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(filter).toBeFocused();
+});
