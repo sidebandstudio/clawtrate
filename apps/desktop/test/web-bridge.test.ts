@@ -467,6 +467,20 @@ describe("slow viewers (one snapshot per viewer beyond what its socket accepted)
     channel.stop();
   });
 
+  it("writes a send's snapshot at once when the socket took the last, without waiting out the retry", () => {
+    const viewer = fakeSocket();
+    const channel = createViewerChannel(viewer.socket, createSnapshotGate());
+    channel.sendState(state("first"));
+    channel.sendStateNow(state("held"));
+    expect(markers(viewer.sent)).toEqual(["first"]);
+    viewer.socket.bufferedAmount = 0;
+    channel.sendState(state("waits"));
+    expect(markers(viewer.sent)).toEqual(["first"]);
+    channel.sendStateNow(state("sent"));
+    expect(markers(viewer.sent)).toEqual(["first", "sent"]);
+    channel.stop();
+  });
+
   it(`lets MAX_SNAPSHOTS_IN_FLIGHT (${MAX_SNAPSHOTS_IN_FLIGHT}) viewers hold an unaccepted snapshot, and makes one more wait`, async () => {
     const gate = createSnapshotGate();
     const viewers = Array.from({ length: MAX_SNAPSHOTS_IN_FLIGHT + 1 }, () => fakeSocket());
