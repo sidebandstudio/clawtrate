@@ -6,6 +6,7 @@
 
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
+import { modelsOf } from "./bots/words.ts";
 import { UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
@@ -447,6 +448,11 @@ function RunEndingCard({
   }
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
+  // On the engine, what the bot runs on now.
+  const binding =
+    connection?.engine === true
+      ? accounts.bindings.find((each) => each.botId === bot.id)
+      : undefined;
   // On the engine, a turn its subscription's moved or changed folder stopped, as the record says:
   // the engine's own line, which opens the subscription the turn was to run on under Providers.
   const homeChanged =
@@ -455,10 +461,23 @@ function RunEndingCard({
       : undefined;
   // A message the gateway couldn't run: why, and the ways forward (#663).
   const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
-  // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
+  // A turn the engine's agent wouldn't run on its model, effort or speed: the model it asked for by
+  // the name its agent gives it, else the engine's words, and its program's own under Details.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
+  const refusedModel =
+    refused && run.error?.choice !== undefined
+      ? (modelsOf(accounts, binding?.provider ?? "").find((m) => m.id === run.error?.choice)
+          ?.name ?? run.error.choice)
+      : null;
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
-    ? { ...error, reason: run.error?.message ?? error.reason, details: null }
+    ? {
+        ...error,
+        reason:
+          refusedModel !== null
+            ? `The agent wouldn't run ${refusedModel} for this turn.`
+            : (run.error?.message ?? error.reason),
+        details: run.error?.detail ?? null,
+      }
     : error;
   // On the engine, a usage-limited turn the used-up card doesn't take (its reset reached or passed,
   // or its subscription gone or moved): the reason the record types, never a reading of the
@@ -522,10 +541,6 @@ function RunEndingCard({
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
   // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
   // with Try again.
-  const binding =
-    connection?.engine === true
-      ? accounts.bindings.find((each) => each.botId === bot.id)
-      : undefined;
   const agent = binding?.provider;
   const missing = run.error?.kind === "not-found";
   if (
@@ -662,7 +677,12 @@ function RunEndingCard({
   // A stop at the turn limit stops the other bots' runs it started too, as Stop does (F-296).
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
-  const ways = run.retryGatewayChanged ? [] : (notRun?.ways ?? []);
+  // A refused model: the bot's model menu, as a model the gateway couldn't run offers it.
+  const ways = run.retryGatewayChanged
+    ? []
+    : refused
+      ? (["model"] as const)
+      : (notRun?.ways ?? []);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const helpable =
@@ -675,7 +695,9 @@ function RunEndingCard({
       quiet={false}
     />
   );
-  const tryFirst = !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
+  // A refused model leads with Change model: the same one sent again is refused again.
+  const tryFirst =
+    !refused && !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
   const wayButton = (way: (typeof ways)[number]) => (
     <button
       key={way}

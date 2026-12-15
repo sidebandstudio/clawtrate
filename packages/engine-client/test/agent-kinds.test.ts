@@ -207,6 +207,23 @@ describe("a turn the agent refused for one model choice", () => {
     });
   });
 
+  it("names a refused model on the run, with its program's own words", () => {
+    expect(
+      ended({
+        failureKind: "model-refused",
+        failureMessage: "The agent would not run this model or effort.",
+        failureChoice: "bravo/large",
+        failureDetail: "model 'bravo/large' is not available",
+      }),
+    ).toEqual({
+      message: "The agent would not run this model or effort.",
+      kind: "model-refused",
+      choice: "bravo/large",
+      detail: "model 'bravo/large' is not available",
+      subscription: "codex",
+    });
+  });
+
   it("keeps an untyped refusal's words, for that turn and subscription, with no choice", () => {
     expect(
       ended({

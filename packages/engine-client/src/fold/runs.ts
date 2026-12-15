@@ -231,11 +231,17 @@ export function runOf(
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
               : {}),
-            // The choice an authentication was asked for, on that failure alone.
-            ...(turn.failureKind === "auth-required" &&
+            // The choice an authentication was asked for, or the model refused, on those alone.
+            ...((turn.failureKind === "auth-required" || turn.failureKind === "model-refused") &&
             typeof turn.failureChoice === "string" &&
             turn.failureChoice !== ""
               ? { choice: turn.failureChoice }
+              : {}),
+            // A refused model's own words from its program, beside the engine's line.
+            ...(turn.failureKind === "model-refused" &&
+            typeof turn.failureDetail === "string" &&
+            turn.failureDetail !== ""
+              ? { detail: turn.failureDetail }
               : {}),
             // The subscription it ran on, as the record kept it: never the bot's current one.
             ...(typeof turn.subscriptionId === "string" && turn.subscriptionId !== ""

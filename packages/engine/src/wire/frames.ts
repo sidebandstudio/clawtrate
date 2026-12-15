@@ -498,7 +498,8 @@ export interface Turn {
   failureDetail?: string;
   /**
    * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
-   * (an agent's own model id, which may name its provider). Not there for any other failure.
+   * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
+   * asked for, when it named one. Not there for any other failure.
    */
   failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */

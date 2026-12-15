@@ -486,9 +486,12 @@ export type RunError = {
   subscription?: string;
   /**
    * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
-   * It is about that choice alone; no subscription is signed out by it.
+   * It is about that choice alone; no subscription is signed out by it. For a `model-refused` run:
+   * the model the run asked its agent for, by the agent's id for it.
    */
   choice?: string;
+  /** On the engine, for a `model-refused` run: its program's own words, when it gave any. */
+  detail?: string;
 };
 
 /** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */
