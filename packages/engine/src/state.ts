@@ -126,7 +126,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
 });
 
 /** Reads the state rows; it has no way to write them. */
-export function stateView(db: DatabaseSync): StateView {
+export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
   return {
     task(id) {
       const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
@@ -239,7 +239,7 @@ export function stateView(db: DatabaseSync): StateView {
     },
     ...turnView(db),
     ...retryView(db),
-    ...botView(db),
+    ...botView(db, botsRoot),
     ...makeView(db),
     ...importView(db),
     ...toolView(db),

@@ -4,6 +4,7 @@
 // catches the file up, writing the bot as the row has it when it runs; a failed write never changes
 // the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
 // written, and a change to `bot.json` is counted in `pending` until it is written.
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
@@ -49,6 +50,7 @@ import {
   BOT_CONTENT_TOO_LARGE,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
+  missingFolderWords,
   CHOICE_REQUIRED,
   isKnown,
   isOffered,
@@ -90,6 +92,7 @@ export interface BotRow {
   status: BotStatus;
   /** Null once a piece of work succeeds. */
   failure: BotFailure | null;
+  missingFolder?: string;
   /** The bot's entry in `.removed` while it is removed; null when it had no folder to move. */
   removedEntry: string | null;
   /** Changes to `bot.json` asked for whose file work has not settled yet. */
@@ -128,7 +131,15 @@ export interface BotView {
 
 type Row = Record<string, unknown>;
 
-const toBot = (row: Row): BotRow => ({
+export function missingFolderLine(bot: BotRow | undefined): string | undefined {
+  if (bot?.missingFolder === undefined) return undefined;
+  const { title, reason } = missingFolderWords(bot.name, bot.missingFolder);
+  return `${title} ${reason}`;
+}
+
+const toBot = (row: Row, botsRoot?: string): BotRow => ({
+  ...(row.failure === "missing" &&
+    botsRoot !== undefined && { missingFolder: join(botsRoot, String(row.id)) }),
   id: String(row.id),
   name: String(row.name),
   label: row.label == null ? null : String(row.label),
@@ -163,8 +174,11 @@ const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscrip
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
 /** Every bot, oldest first. */
-export function listBotRows(db: DatabaseSync): BotRow[] {
-  return db.prepare(`SELECT ${BOT_COLUMNS} FROM bots ORDER BY created_at, id`).all().map(toBot);
+export function listBotRows(db: DatabaseSync, botsRoot?: string): BotRow[] {
+  return db
+    .prepare(`SELECT ${BOT_COLUMNS} FROM bots ORDER BY created_at, id`)
+    .all()
+    .map((row) => toBot(row, botsRoot));
 }
 
 export const toShellBot = (row: BotRow): ShellBot => {
@@ -187,6 +201,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     createdAt,
     status,
     failure,
+    ...(row.missingFolder !== undefined && { missingFolder: row.missingFolder }),
     nameBy,
     previousName,
     renameId,
@@ -195,13 +210,13 @@ export const toShellBot = (row: BotRow): ShellBot => {
   };
 };
 
-export function botView(db: DatabaseSync): BotView {
+export function botView(db: DatabaseSync, botsRoot?: string): BotView {
   return {
     bot(id) {
       const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(id);
-      return row === undefined ? undefined : toBot(row);
+      return row === undefined ? undefined : toBot(row, botsRoot);
     },
-    bots: () => listBotRows(db),
+    bots: () => listBotRows(db, botsRoot),
     botWorkWaiting: (id) =>
       db.prepare(`SELECT ${botWorkWaitingSql("?")} AS waiting`).get(id)?.waiting === 1,
     botTurnRunning(id) {
@@ -927,6 +942,19 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         payload: { botId: id, entry: removedEntry },
       }));
     }),
+
+  "bot.folder"(state, { payload }) {
+    const botId = String(payload.botId);
+    const row = state.bot(botId);
+    if (row === undefined || state.botWorkWaiting(botId)) return NOTHING;
+    if (payload.missing && row.status === "ready") {
+      return settled({ botId, status: "failed", failure: "missing" });
+    }
+    if (!payload.missing && row.failure === "missing") {
+      return settled({ botId, status: "ready", failure: null });
+    }
+    return NOTHING;
+  },
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle": (state, command, newId) => catchUp(state, command, settle(state, command, newId)),

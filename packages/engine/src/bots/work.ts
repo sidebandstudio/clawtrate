@@ -49,7 +49,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
-import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
+import { heldBot, missingFolderLine, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
@@ -218,6 +218,15 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   });
 }
 
+function folderChanged(record: EngineRecord, botId: string, missing: boolean): void {
+  record.commit({
+    id: `bot-folder:${randomUUID()}`,
+    kind: "bot.folder",
+    payload: { botId, missing },
+    at: Date.now(),
+  });
+}
+
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
 export type BotSettings = Pick<
   BotSetup,
@@ -279,7 +288,9 @@ export function createBotResolver(options: {
       instructions = turnText(botsRoot, botId, {
         agentsMd: !READS_OWN_INSTRUCTIONS.includes(settings.agent),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof BotError && error.code === "not-found")
+        folderChanged(record, botId, true);
       return undefined;
     }
     return {
@@ -387,7 +398,7 @@ export function folderFile(
 /** Why `bot.skill` refuses a skill whose file is not in the bot's own folder, or a command. */
 const AGENTS_OWN_SKILL = "that skill is the agent's own; its text stays with the agent";
 
-/** The reads of a ready bot's own files. A read writes nothing. */
+/** A read never writes in a bot's folder. A file read can change the record of whether it is there. */
 export function botReaders(options: {
   record: EngineRecord;
   botsRoot: string;
@@ -427,9 +438,28 @@ export function botReaders(options: {
   });
   return {
     "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
-    "bot.file": aboutReadyBot(record, (botId, payload) =>
-      readBotFile(botsRoot, botId, payloadText(payload, "name")),
-    ),
+    "bot.file"(payload: Payload) {
+      const { botId } = payload;
+      if (typeof botId !== "string") return { refused: BAD_READ };
+      const row = record.view((state) => state.bot(botId));
+      if (row?.status !== "ready" && row?.failure !== "missing") return { refused: NO_SUCH_BOT };
+      try {
+        // A folder put back under the same name must still belong to this bot.
+        if (row.failure === "missing" && readBot(botsRoot, botId).createdAt !== row.createdAt) {
+          return { refused: missingFolderLine(row) ?? NO_SUCH_BOT };
+        }
+        const value = readBotFile(botsRoot, botId, payloadText(payload, "name"));
+        if (row.failure === "missing") folderChanged(record, botId, false);
+        return { value };
+      } catch (error) {
+        if (error instanceof BotError && error.code === "not-found") {
+          if (row.status === "ready") folderChanged(record, botId, true);
+          const line = record.view((state) => missingFolderLine(state.bot(botId)));
+          return { refused: line ?? NO_SUCH_BOT };
+        }
+        return refusalOf(error);
+      }
+    },
     "bot.commands": commands,
     // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
     "bot.skill": aboutReadyBot(record, (botId, payload) => {

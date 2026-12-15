@@ -36,6 +36,7 @@ import type {
 } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
+import { missingFolderLine } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
   AGENT_NAMES,
@@ -1189,7 +1190,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const before = record.view((state) => settingsOf(state, task.id, botId));
       bot = await resolveBot(botId);
       if (bot === undefined) {
-        return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
+        const missing = record.view((state) => missingFolderLine(state.bot(botId)));
+        return finish(turn, "failed", { kind: "other" }, missing ?? "This bot no longer exists.");
       }
       const resolved = bot;
       const fresh = record.view((state) => ({
