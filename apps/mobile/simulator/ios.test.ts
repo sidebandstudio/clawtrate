@@ -2312,7 +2312,8 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(sent.key)}` }, 60_000),
         tap({ id: `task-${lit(sent.key)}` }),
         waitFor({ id: "transcript" }, 60_000),
-        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        // The chat opens on its latest: Tern's reply and the turn after it are below the run.
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line", text: ".*actions?.*" }),
         // Maestro counts a row behind the composer in view, and at the largest size the card can
         // stop there: from the chat's end it comes in from above, to the middle.
