@@ -1125,9 +1125,7 @@ export function SearchPalette({
                 }
               : {}),
             open: () =>
-              where
-                ? onOpen({ kind: "file", botId: bot.botId, path })
-                : setFileNote(rowKey),
+              where ? onOpen({ kind: "file", botId: bot.botId, path }) : setFileNote(rowKey),
           });
         }
       }
