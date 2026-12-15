@@ -784,7 +784,10 @@ async function linker(input: OpenSessionInput): Promise<AgentSession> {
   const start = session.startTurn.bind(session);
   session.startTurn = (turn) => {
     mkdirSync(dirname(join(input.cwd, ATTACH_PDF_PATH)), { recursive: true });
-    writeFileSync(join(input.cwd, ATTACH_PDF_PATH), FILED[ATTACH_PDF_PATH]!);
+    const draft = FILED[ATTACH_PDF_PATH]!;
+    // Equal-length words keep the PDF's cross-reference offsets intact.
+    const pdf = turns.length === 0 ? draft : draft.replace("Lake loop review", "Lake loop update");
+    writeFileSync(join(input.cwd, ATTACH_PDF_PATH), pdf);
     turns.push([{ type: "say", pieces: [`Here is [${ENGINE_LINKED}](${ATTACH_PDF_PATH}).`] }]);
     return start(turn);
   };

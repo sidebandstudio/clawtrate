@@ -1,5 +1,6 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
@@ -358,19 +359,36 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
 
   /** A file the endpoint has stored, handed over in the task as a bot's message. */
   "file.send"(state, command, newId) {
-    const { taskId, name, type, size, hash, caption } = command.payload;
+    const { taskId, name, type, size, hash, caption, path, linked } = command.payload;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (task === undefined) return { refused: "That task does not exist." };
     if (typeof size !== "number" || typeof hash !== "string") return { refused: "Bad file." };
     if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) {
       return { refused: "This task has no room for more files." };
     }
-    const file = { id: newId(), name: String(name), type: String(type), size };
+    const messages = state.messages(task.id);
+    // A task can hold two files with the same name. Keep the full path out of the hand-off.
+    const pathHash =
+      typeof path === "string"
+        ? createHash("sha256").update(task.id).update("\0").update(path).digest("hex")
+        : undefined;
+    const previous =
+      linked === true && pathHash !== undefined
+        ? messages.findLast((message) => message.file?.pathHash === pathHash)?.file
+        : undefined;
+    const file = {
+      id: newId(),
+      name: String(name),
+      type: String(type),
+      size,
+      ...(pathHash && { pathHash }),
+      ...(previous && { updates: previous.id }),
+    };
     const payload = {
       messageId: newId(),
       turnId: state.runningTurn(task.id)?.id ?? null,
       text: typeof caption === "string" ? caption : "",
-      ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+      ordinal: (messages.at(-1)?.ordinal ?? 0) + 1,
       file,
       hash,
     };

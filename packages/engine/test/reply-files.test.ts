@@ -67,6 +67,7 @@ async function engine(reply: (folder: string) => string) {
     const sent = commit("file.send", {
       taskId,
       name: "essay.pdf",
+      path: "drafts/essay.pdf",
       type: "application/pdf",
       size: PDF.byteLength,
       hash,
@@ -116,6 +117,23 @@ describe("files a bot's reply links in its own folder", () => {
         `[Elsewhere](<${outside}>) · [Gone](drafts/missing.pdf) · [Site](https://example.com/a.pdf)`,
     );
     expect(messages[2]?.status).toBe("whole");
+  });
+
+  it("marks a changed file as an update of the same path and leaves the original intact", async () => {
+    const e = await engine((folder) => {
+      writeFileSync(join(folder, "drafts", "essay.pdf"), "%PDF-1.7 revised");
+      writeFileSync(join(folder, "essay.pdf"), "%PDF-1.7 unrelated");
+      return "[Revision](drafts/essay.pdf) · [Another](essay.pdf)";
+    });
+    const original = e.handPdf();
+    const { messages } = await e.run();
+    const files = messages.flatMap((message) => message.file ?? []);
+    expect(files).toHaveLength(3);
+    expect(files[0]).toMatchObject({ id: original, size: PDF.byteLength });
+    expect(files[0]).not.toHaveProperty("updates");
+    expect(files[1]).toMatchObject({ updates: original });
+    expect(files[2]).not.toHaveProperty("updates");
+    expect(messages[2]?.text).toContain(link(e.record.engineId, e.taskId, files[1]?.id));
   });
 
   it("hands nothing past the hand-off's limit, through a link, or outside the folder", async () => {

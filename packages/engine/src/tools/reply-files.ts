@@ -113,6 +113,8 @@ export function createReplyFiles(options: {
           const name = path.split("/").at(-1)!;
           const result = commit("file.send", {
             taskId,
+            path,
+            linked: true,
             name,
             type: typeOf(bytes, name),
             size: bytes.byteLength,

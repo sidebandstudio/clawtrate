@@ -2121,6 +2121,11 @@ describe("the iOS app", () => {
       ]);
       await shoot("reply-file-link-open");
       await steps("reply-file-link-closed", [tap(close), waitFor(link, 30_000)]);
+      await engineSend(engine.url, engine.credential, key, "Update the review");
+      await steps("reply-file-updated", [
+        waitFor({ id: "bot-file-info", text: "reviews-draft\\.pdf, Updated, .*" }, 60_000),
+      ]);
+      await shoot("reply-file-updated");
     },
   );
 
