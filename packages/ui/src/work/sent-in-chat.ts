@@ -6,13 +6,12 @@
 // what the conversation doesn't hold yet, older than all of it, with no time.
 
 import {
-  cleanFileName,
   MAX_HANDED_FILES,
   type ChatFile,
   type HandedFileList,
   type Transcript,
 } from "@clawtrate/core";
-import { opens, type Handed } from "./reader-steps.ts";
+import { opens, pictureFile, type Handed } from "./reader-steps.ts";
 
 /** One row of the group: the file as its row opens it, and whether it can be opened. */
 export type SentRow = Handed & { opens: boolean };
@@ -41,7 +40,7 @@ export function sentList(
     for (const file of item.files ?? []) held.push(row(file, item.timestamp));
     for (const picture of item.pictures ?? []) {
       if (picture.lookedAt) continue;
-      held.push(row({ ...picture, name: cleanFileName(picture.alt) }, item.timestamp));
+      held.push(row(pictureFile(picture), picture.sentAt ?? item.timestamp));
     }
   }
   const older: SentRow[] = [];
