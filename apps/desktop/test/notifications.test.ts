@@ -18,7 +18,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { menuBarOf } from "../src/main/menu-bar.ts";
+import { menuBarOf, menuBarTemplate } from "../src/main/menu-bar.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   followEngine,
@@ -250,10 +250,9 @@ it("F-737: choosing the menu bar line brings up the waiting task with system not
   const app = await host({ system: NO_SYSTEM_NOTIFICATIONS });
   const waiting = state([asking("agent:pip:a")]);
   app.engineNow(waiting);
-  const line = menuBarOf("darwin", waiting)?.lines[0];
-  if (line?.kind !== "action" || typeof line.action === "string")
-    throw new Error("No waiting task");
-  app.notifications.choose(line.action);
+  const bar = menuBarOf("darwin", waiting)!;
+  const menu = menuBarTemplate(bar, { open() {}, quit() {}, choose: app.notifications.choose });
+  menu[0]!.click!();
   expect(app.chosen()).toBe(1);
   expect(app.notifications.take()).toEqual({
     gatewayId: GATEWAY,

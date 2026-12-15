@@ -70,7 +70,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { unreadCount } from "./unread.ts";
+import { badgeCount } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
@@ -83,6 +83,7 @@ import { useMachineChange } from "./machine-change.ts";
 import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
+import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
@@ -316,7 +317,8 @@ export function Shell({
     conversationFailedRef.current = failed;
     setConversationFailed(failed);
   }, []);
-  const conversationVisible = routines === null && !conversationFailed;
+  const windowShown = useWindowShown() || info.kind === "web";
+  const conversationVisible = windowShown && routines === null && !conversationFailed;
   const selection = useSelection(state, interactive, conversationVisible);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
@@ -782,16 +784,15 @@ export function Shell({
 
   const [commandsShown] = useShowCommands();
 
-  // The dock or taskbar badge counts unread tasks, other than the one on screen.
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
-  const unread = unreadCount(
+  const badge = badgeCount(
     listedTasksOf(state, selection.kept),
     selection.unreadSeen,
     conversationVisible ? (task?.key ?? null) : null,
   );
   useEffect(() => {
-    onUnreadCount?.(unread);
-  }, [unread, onUnreadCount]);
+    onUnreadCount?.(badge);
+  }, [badge, onUnreadCount]);
   useEffect(() => () => onUnreadCount?.(0), [onUnreadCount]);
 
   // Keep exactly the selected task's transcript open on the host. A refused open
@@ -850,14 +851,15 @@ export function Shell({
   );
   const shown = useRef<string | null>(null);
   useEffect(() => {
-    if (!taskKey) return;
+    // The engine leaves new replies unread only when no window follows the task.
+    if (!taskKey || !windowShown) return;
     shown.current = taskKey;
     void open(taskKey);
     return () => {
       shown.current = null;
       void send({ type: "closeSession", key: taskKey });
     };
-  }, [taskKey, send, open]);
+  }, [taskKey, send, open, windowShown]);
   // The web bridge opens this view's tasks again after it reconnects to the host. One the host
   // refuses then is no longer held here, and the task shown says why, as for a refused open,
   // unless an open of it the Shell asked for since is still to answer.
@@ -1146,6 +1148,7 @@ export function Shell({
         keepFocus.current = true;
         setPanel(false);
       }
+      if (settingsShown) onCloseSettings?.();
       if (opening.card) arriveAtCard(opening.taskKey);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();

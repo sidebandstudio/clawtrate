@@ -28,15 +28,18 @@ export function markSeen(seen: SeenMap, task: Task): SeenMap {
   return seen[task.key] === at ? seen : { ...seen, [task.key]: at };
 }
 
-/** Unread tasks across every bot, other than the one on screen: the dock badge's count. */
-export function unreadCount(
+/** A task may be both waiting and unread, but gets only one place on the badge. */
+export function badgeCount(
   tasksByBot: Record<string, Task[]>,
   seen: SeenMap,
   onScreenKey: string | null,
 ): number {
   let count = 0;
   for (const tasks of Object.values(tasksByBot)) {
-    for (const task of tasks) if (task.key !== onScreenKey && isUnread(task, seen)) count += 1;
+    for (const task of tasks) {
+      if (task.key !== onScreenKey && (task.status === "waiting" || isUnread(task, seen)))
+        count += 1;
+    }
   }
   return count;
 }

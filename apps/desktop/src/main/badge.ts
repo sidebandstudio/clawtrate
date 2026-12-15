@@ -1,7 +1,5 @@
-// The dock or taskbar badge for unread activity. The renderer counts unread
-// tasks and sends the number; the main process shows it. macOS and Linux show
-// the count on the app's icon; Windows has no count, so it shows an overlay dot
-// on the taskbar button, with the count in its description.
+// macOS and Linux show the count on the icon. Windows shows a taskbar dot with
+// the count in its description. A waiting task may already have been read.
 
 export type BadgeHost = {
   platform: string;
@@ -15,9 +13,12 @@ export function parseBadgeCount(raw: unknown): number | null {
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 && raw <= 9999 ? raw : null;
 }
 
-export function applyUnreadBadge(host: BadgeHost, count: number): void {
+export function applyTaskBadge(host: BadgeHost, count: number): void {
   if (host.platform === "win32") {
-    host.setOverlay(count > 0 ? "dot" : null, count > 0 ? `${count} unread` : "");
+    host.setOverlay(
+      count > 0 ? "dot" : null,
+      count > 0 ? `${count} ${count === 1 ? "task needs" : "tasks need"} attention` : "",
+    );
   } else {
     host.setBadgeCount(count);
   }

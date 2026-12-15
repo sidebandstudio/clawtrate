@@ -452,7 +452,7 @@ test("F-022: leaving a task whose opening read the gateway refused keeps its dot
 test("F-023: the open task counts while the window is minimized and leaves the badge on restore", async ({
   page,
 }) => {
-  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await openFixture(page, "scene=rail-waiting&engine=on&bot=pip&task=agent:pip:birthday", "light");
   const badge = () =>
     page.evaluate(
       () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.badge,
@@ -467,24 +467,10 @@ test("F-023: the open task counts while the window is minimized and leaves the b
   await visibility("hidden");
   await expect
     .poll(() => sent(page, "closeSession"))
-    .toContainEqual({ type: "closeSession", key: "agent:otto:disk-space" });
-  await page.evaluate(() => {
-    const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    bridge.setState((state) => {
-      const tasksByBot = bridge.getState().tasksByBot;
-      return {
-        ...state,
-        tasksByBot: {
-          ...tasksByBot,
-          otto: tasksByBot.otto!.map((task) =>
-            task.key === "agent:otto:disk-space"
-              ? { ...task, status: "waiting", waitingFor: "question", unread: true }
-              : task,
-          ),
-        },
-      };
+    .toContainEqual({
+      type: "closeSession",
+      key: "agent:pip:birthday",
     });
-  });
   await expect.poll(badge).toBe(before + 1);
   await visibility("visible");
   await expect.poll(badge).toBe(before);

@@ -54,7 +54,7 @@ import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
-import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
@@ -68,7 +68,7 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
-import { menuBarOf, staysOnLastClose, type MenuBar } from "./menu-bar.ts";
+import { menuBarOf, menuBarTemplate, staysOnLastClose, type MenuBar } from "./menu-bar.ts";
 import { MENU_BAR_IMAGE } from "./menu-bar-image.ts";
 import {
   answerOtherComputerCommand,
@@ -770,7 +770,7 @@ async function main(): Promise<void> {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     return pictures.open(raw);
   });
-  // Unread activity on the dock (macOS, Linux) or the taskbar button (Windows).
+  // Waiting or unread tasks on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
     width: 16,
     height: 16,
@@ -778,7 +778,7 @@ async function main(): Promise<void> {
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
-    applyUnreadBadge(
+    applyTaskBadge(
       {
         platform: process.platform,
         setBadgeCount: (value) => app.setBadgeCount(value),
@@ -891,13 +891,7 @@ function showMenuBar(bar: MenuBar | null, choose: (target: NoticeTarget) => void
   tray.setTitle(bar.count, { fontType: "monospacedDigit" });
   tray.setContextMenu(
     Menu.buildFromTemplate(
-      bar.lines.map((line) => {
-        if (line.kind === "separator") return { type: "separator" };
-        if (line.kind === "state") return { label: line.label, enabled: false };
-        const { label, action } = line;
-        if (action === "quit") return { label, click: () => app.quit() };
-        return { label, click: action === "open" ? openWindow : () => choose(action) };
-      }),
+      menuBarTemplate(bar, { open: openWindow, quit: () => app.quit(), choose }),
     ),
   );
 }

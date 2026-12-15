@@ -78,3 +78,18 @@ export function menuBarOf(platform: string, engine: Engine): MenuBar | null {
   );
   return { count: working > 0 ? String(working) : "", lines };
 }
+
+export function menuBarTemplate(
+  bar: MenuBar,
+  actions: { open(): void; quit(): void; choose(target: NoticeTarget): void },
+) {
+  return bar.lines.map((line) => {
+    if (line.kind === "separator") return { type: "separator" as const };
+    if (line.kind === "state") return { label: line.label, enabled: false };
+    const { label, action } = line;
+    return {
+      label,
+      click: typeof action === "string" ? actions[action] : () => actions.choose(action),
+    };
+  });
+}

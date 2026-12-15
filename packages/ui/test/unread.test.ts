@@ -1,6 +1,6 @@
 import type { Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { isUnread, markSeen, unreadCount } from "../src/unread.ts";
+import { badgeCount, isUnread, markSeen } from "../src/unread.ts";
 
 const task = (updatedAt: number, unread = true): Task => ({
   key: "agent:otto:backup-check",
@@ -38,8 +38,8 @@ describe("unread dots (C7)", () => {
 it("F-023: a waiting task counts once, even when also unread, unless it is on screen", () => {
   const waiting: Task = { ...task(100, false), status: "waiting", waitingFor: "approval" };
   const tasks = { otto: [waiting, { ...task(200), key: "agent:otto:disk-space" }] };
-  expect(unreadCount(tasks, {}, null)).toBe(2);
+  expect(badgeCount(tasks, {}, null)).toBe(2);
   waiting.unread = true;
-  expect(unreadCount(tasks, {}, null)).toBe(2);
-  expect(unreadCount(tasks, {}, waiting.key)).toBe(1);
+  expect(badgeCount(tasks, {}, null)).toBe(2);
+  expect(badgeCount(tasks, {}, waiting.key)).toBe(1);
 });
