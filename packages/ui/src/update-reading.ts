@@ -225,13 +225,12 @@ export function engineBehind(
   snapshot: DesktopUpdateSnapshot | null,
   info: HostInfo,
 ) {
-  const { computer, serverVersion: version, scopes } = connection;
-  // The app uses the owner secret only for the engine it starts itself.
+  const { computer, serverVersion: version } = connection;
   if (
     !connection.engine ||
     connection.status !== "connected" ||
     connection.saved ||
-    scopes.includes("owner") ||
+    connection.bundledEngine ||
     !computer ||
     !version ||
     !snapshot

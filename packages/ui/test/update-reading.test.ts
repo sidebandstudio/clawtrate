@@ -344,7 +344,7 @@ const paired: ConnectionState = {
   scopes: ["read", "operate", "manage"],
 };
 
-it("F-748: only an older release of a connected, paired engine needs an update", () => {
+it("F-748: only an older release of a connected engine needs an update", () => {
   const app = { ...base, runningVersion: "0.2.10" };
   const host = { kind: "desktop", version: "0.2.10", devGateway: null } as const;
   expect(engineBehind(paired, app, host)).toEqual({
@@ -379,20 +379,27 @@ it("F-748: only an older release of a connected, paired engine needs an update",
   expect(engineBehind(gateway, app, host)).toBeNull();
 });
 
-it("F-748: the engine row is for a paired machine, never the app's own engine", () => {
-  const row = (scopes: string[]) => {
-    const engine = engineBehind({ ...paired, scopes }, base, {
+it("F-748: an owner sees the command for a service on this Mac, but not the bundled engine", () => {
+  const owner = { ...paired, computer: "this Mac", scopes: [...paired.scopes, "owner"] };
+  const row = (connection: ConnectionState) => {
+    const engine = engineBehind(connection, base, {
       kind: "desktop",
       version: "1.0.0",
       devGateway: null,
     });
-    return renderToStaticMarkup(createElement(EngineUpdate, { engine: engine ?? undefined }));
+    return renderToStaticMarkup(
+      createElement(EngineUpdate, { engine: engine ?? undefined }),
+    ).replace(/<[^>]*>/g, "");
   };
-  expect(row(paired.scopes)).toContain("on Devbox.");
-  expect(row([...paired.scopes, "owner"])).toBe("");
+  expect(row(paired)).toContain("Run clawtrate-engine update on Devbox.");
+  expect(row(owner)).toContain("Run clawtrate-engine update on this Mac.");
+  expect(row({ ...owner, bundledEngine: true })).toBe("");
+  expect(row({ ...paired, bundledEngine: true })).toBe("");
 });
 
 it("F-748: the web host supplies its version when there is no desktop updater", async () => {
   const host = { kind: "web", version: "1.0.0", devGateway: null } as const;
-  expect(engineBehind(paired, await noDesktopUpdates.get(), host)?.app).toBe("1.0.0");
+  const snapshot = await noDesktopUpdates.get();
+  expect(engineBehind(paired, snapshot, host)?.app).toBe("1.0.0");
+  expect(engineBehind({ ...paired, bundledEngine: true }, snapshot, host)).toBeNull();
 });
