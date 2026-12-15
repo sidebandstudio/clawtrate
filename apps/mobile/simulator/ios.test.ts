@@ -6119,7 +6119,12 @@ describe("the iOS app", () => {
         launch({ engine: true });
         await steps("engine-sent-files-ax5", [
           ...card(),
-          scrollTo({ id: "sent-picture", text: "Your picture: .*\\.png" }, "DOWN"),
+          // The chat opens on its latest, the reply under the message: the picture is above it.
+          ...scrollToChat(
+            { id: "sent-picture", text: "Your picture: .*\\.png" },
+            "UP",
+            LARGEST_TEXT_SCROLL_MS,
+          ),
         ]);
         await shoot("engine-sent-files-ax5", "dark");
       } finally {
