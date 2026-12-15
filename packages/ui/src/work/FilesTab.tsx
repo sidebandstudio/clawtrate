@@ -1055,7 +1055,8 @@ function FolderLevel({
               </button>
             </div>
           )}
-          {folder.entries.length > FILTER_FROM && (
+          {/* Kept while it filters, so a folder that shrank can still be shown whole again. */}
+          {(folder.entries.length > FILTER_FROM || filter !== "") && (
             <div className="files-filter">
               <input
                 className="input"

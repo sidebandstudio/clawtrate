@@ -143,3 +143,97 @@ for (const size of [WIDE, PHONE])
       await expect(page).toHaveScreenshot(`work-pane-whole-markdown-dark-${size.name}.png`);
     });
   });
+
+/** The fixture, with the host's answers to wrap. */
+type Invoking = Fixture & { invoke(command: { type: string }): Promise<unknown> };
+
+test.describe("the Work pane's files as they change", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-733: a filter that matches nothing stays while the folder shrinks to 12 items, and clears", async ({
+    page,
+  }) => {
+    await inFolder(page, `${FILES}&files=loaded`, "logs");
+    const filter = filesPanel(page).getByRole("searchbox", { name: "Filter this folder by name" });
+    await filter.fill("nothing-like-this");
+    await expect(filesPanel(page).locator(".file-list .file-row")).toHaveText([/Show 50 more/]);
+    // The folder is down to 12 files when it is next read.
+    await page.evaluate(() => {
+      const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Invoking };
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        const answer = (await invoke(command)) as { entries?: unknown[]; totalEntries?: number };
+        if (command.type !== "listWorkspace" || !answer.entries) return answer;
+        const entries = answer.entries.slice(0, 12);
+        return { ...answer, entries, totalEntries: 12, nextOffset: 12 };
+      };
+    });
+    await filesPanel(page).getByRole("button", { name: "Refresh the file list" }).click();
+    await expect(filesPanel(page).getByRole("status")).toHaveText("0 of 12 items");
+    await filter.press("Escape");
+    await expect(filesPanel(page).locator(".file-list .file-row")).toHaveCount(12);
+    await expect(filter).toHaveCount(0);
+  });
+
+  test("F-733: Save gives the bytes of the file as the task's list last saw it, once it changed", async ({
+    page,
+  }) => {
+    await openFixture(page, `${FILES}&files=loaded`, "dark");
+    // receipts.pdf as the engine answers it, with its bytes; `newer` once a tool changed it.
+    await page.evaluate(() => {
+      const host = window as unknown as { clawtrateFixture: Invoking; newer?: boolean };
+      const fixture = host.clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      const LATER = 60_000;
+      fixture.invoke = async (command) => {
+        const answer = (await invoke(command)) as Record<string, unknown>;
+        if (command.type === "listTaskFiles" && host.newer)
+          return {
+            ...answer,
+            files: (answer.files as Array<{ path: string; updatedAt: number }>).map((file) =>
+              file.path === "notes/receipts.pdf"
+                ? { ...file, updatedAt: file.updatedAt + LATER }
+                : file,
+            ),
+          };
+        if (command.type !== "readTaskFile" || answer.status !== "cannot-show") return answer;
+        const facts = answer.facts as { path: string; updatedAt: number };
+        if (facts.path !== "notes/receipts.pdf") return answer;
+        const [size, data] = host.newer ? [4, "AgICAg=="] : [3, "AQEB"];
+        return {
+          ...answer,
+          facts: { ...facts, size, updatedAt: facts.updatedAt + (host.newer ? LATER : 0) },
+          file: { bytes: size, transfer: { id: null, chunks: 1, data } },
+        };
+      };
+    });
+    await listed(page);
+    await filesPanel(page).locator(".file-row", { hasText: "receipts.pdf" }).first().click();
+    const reader = page.getByTestId("file-reader");
+    await expect(reader.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+    await expect(reader.locator(".reader-meta")).toContainText("3 B");
+    // A tool changed it, and the engine's list moved.
+    await page.evaluate(() => {
+      const host = window as unknown as { clawtrateFixture: Invoking; newer?: boolean };
+      host.newer = true;
+      host.clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map((task) =>
+            task.key === "agent:otto:disk-space"
+              ? { ...task, filesRev: (task.filesRev ?? 0) + 1 }
+              : task,
+          ),
+        },
+      }));
+    });
+    // Read again for its newer time in the list.
+    await expect(reader.locator(".reader-meta")).toContainText("4 B");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      reader.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect([...readFileSync((await download.path())!)]).toEqual([2, 2, 2, 2]);
+  });
+});

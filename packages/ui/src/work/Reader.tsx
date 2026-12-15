@@ -251,7 +251,9 @@ export function Reader({
         : "";
   // A newer modified time in the list (a command changed it): read it again.
   const listedAt = listed?.updatedAt ?? null;
-  const loadedFor = shown?.facts.updatedAt ?? null;
+  // A file nothing here draws still has its bytes, when the reader sent them: read again too.
+  const held = (outcome as Unshown | null)?.data ? (outcome as Unshown) : null;
+  const loadedFor = shown?.facts.updatedAt ?? held?.facts.updatedAt ?? null;
   useEffect(() => {
     if (listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
       queueMicrotask(() =>
@@ -321,8 +323,7 @@ export function Reader({
       announce("Couldn't copy. The text is selected.");
     }
   };
-  // A file nothing here draws still has its bytes, when the reader sent them.
-  const bytes = shown?.data ?? (outcome as Unshown | null)?.data ?? null;
+  const bytes = shown?.data ?? held?.data ?? null;
   const save = async () => {
     if (!bytes) return;
     const result = await downloadBytes(bridge, name, bytes);
