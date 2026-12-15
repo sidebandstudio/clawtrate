@@ -2257,10 +2257,9 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
-/* A card of one row that carries the card's name has no label above it (rule 14): it keeps the
-   room a label would have made between it and what comes before. */
+.facts + .b-job-fact,
 .facts.b-solo {
-  margin-top: 18px;
+  margin-top: 8px;
 }
 
 .b-tab > .b-tabgroup:first-child {
@@ -3043,6 +3042,10 @@ button.b-open > .icon {
   display: grid;
   gap: 6px;
   margin-top: 14px;
+}
+
+.instructions-file + .b-actions {
+  margin-top: var(--space-4);
 }
 
 .instructions-file > label.b-group {
