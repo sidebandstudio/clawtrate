@@ -92,6 +92,7 @@ import {
   refusalWords,
   sendWait,
   waitWords,
+  yieldingFieldHeight,
   type SendWait,
 } from "../presentation/composer.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
@@ -225,6 +226,7 @@ export function Composer({
   outside,
   replyPreview,
   fieldLines,
+  fieldShortfall,
   notice: kept = null,
   onNotice,
   onSent,
@@ -280,6 +282,8 @@ export function Composer({
   replyPreview?: ReactNode;
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
+  /** How much room the chat above needs back from the field, or below zero has to spare. */
+  fieldShortfall?: number | undefined;
   /**
    * The notice as the screen keeps it (`onNotice`): it outlives the composer while the connection
    * is down, when a lost answer ends.
@@ -292,6 +296,7 @@ export function Composer({
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const [fieldHeight, setFieldHeight] = useState(0);
   // Where its draft is (`Drafts.place`).
   const { key: draftKey } = drafts.place(connection, draft);
   // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
@@ -1297,12 +1302,18 @@ export function Composer({
           keyboardAppearance={scheme}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
+          onLayout={({ nativeEvent }) => setFieldHeight(nativeEvent.layout.height)}
           style={{
             flex: 1,
             minHeight: TOUCH.roundButton,
-            maxHeight:
+            // A long draft gives way before Jump to latest leaves the chat above.
+            maxHeight: yieldingFieldHeight(
               fieldMaxHeight(fontScale, height, fieldLines) +
-              (fieldLines === undefined ? 0 : 2 * FIELD_VERTICAL_PADDING),
+                (fieldLines === undefined ? 0 : 2 * FIELD_VERTICAL_PADDING),
+              fieldMaxHeight(fontScale, height, 1) + 2 * FIELD_VERTICAL_PADDING,
+              fieldHeight,
+              fieldShortfall,
+            ),
             paddingTop: FIELD_VERTICAL_PADDING,
             paddingBottom: FIELD_VERTICAL_PADDING,
             fontFamily: FONTS.regular,
