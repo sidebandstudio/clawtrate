@@ -387,7 +387,8 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   await transcript
     .getByRole("button", { name: /^reviews-draft\.pdf, .*Open in the Work pane\.$/ })
     .click();
-  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  const work = page.getByTestId("work-panel");
+  const reader = work.getByTestId("artifact-reader");
   await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
   await expect(reader.locator(".pdf-page")).toHaveCount(2);
   await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
@@ -408,6 +409,9 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
     });
   expect(ink).toBeGreaterThan(50);
   await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
+  // In a narrow window Work is a modal drawer that blocks the sidebar's New Task shortcut.
+  await work.getByRole("button", { name: "Close work panel" }).click();
+  await expect(work).toBeHidden();
 });
 
 test("F-735: Settings and New Task do the same thing once by menu or keyboard", async () => {
