@@ -73,7 +73,7 @@
         - button "Morning digest, Marlow, Weekdays at 8:00 AM, New York, next run tomorrow 8:00 AM, last today, done": Morning digest Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, done
         - switch "Morning digest runs on schedule" [checked]
       - listitem:
-        - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026 at 2:00 PM, UTC, next run Wed 2:00 PM, no runs yet": Send the draft to Sam Once, Nov 18, 2026 at 2:00 PM, UTC · Next Wed 2:00 PM · No runs yet
+        - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026 at 9:00 AM, New York, next run Wed 9:00 AM, no runs yet": Send the draft to Sam Once, Nov 18, 2026 at 9:00 AM, New York · Next Wed 9:00 AM · No runs yet
         - switch "Send the draft to Sam runs on schedule" [checked]
   - region "Otto":
     - heading "Otto" [level=2]
@@ -117,10 +117,11 @@
         - text: Collect the articles I saved this week and list the three worth reading first.
       - text: When
       - paragraph: Set by the cron expression under More.
+      - button "Use schedule picker"
       - text: Time zone
       - combobox "Time zone":
         - option "Auto-detect (New York)" [selected]
-      - paragraph: Writes this device's zone, America/New_York. It does not follow the device later.
+      - paragraph: This routine stays on New York time if you travel.
       - paragraph: "Runs as this Mac reads \"0 8 15 * *\", New York time. Next: Tue Dec 15, 8:00 AM, then Fri Jan 15, Mon Feb 15."
       - group:
         - text: More Cron expression

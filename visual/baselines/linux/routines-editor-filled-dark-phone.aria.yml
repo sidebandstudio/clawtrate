@@ -28,7 +28,7 @@
         - button "Morning digest, Marlow, Weekdays at 8:00 AM, New York, next run tomorrow 8:00 AM, last today, done": Morning digest Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, done
         - switch "Morning digest runs on schedule" [checked]
       - listitem:
-        - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026 at 2:00 PM, UTC, next run Wed 2:00 PM, no runs yet": Send the draft to Sam Once, Nov 18, 2026 at 2:00 PM, UTC · Next Wed 2:00 PM · No runs yet
+        - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026 at 9:00 AM, New York, next run Wed 9:00 AM, no runs yet": Send the draft to Sam Once, Nov 18, 2026 at 9:00 AM, New York · Next Wed 9:00 AM · No runs yet
         - switch "Send the draft to Sam runs on schedule" [checked]
   - region "Otto":
     - heading "Otto" [level=2]
@@ -95,7 +95,7 @@
       - text: Time zone
       - combobox "Time zone":
         - option "Auto-detect (New York)" [selected]
-      - paragraph: Writes this device's zone, America/New_York. It does not follow the device later.
+      - paragraph: This routine stays on New York time if you travel.
       - paragraph: "Runs on Mondays and Fridays at 8:00 AM, New York time. Next: Fri Nov 20, 8:00 AM, then Mon Nov 23, Fri Nov 27."
       - group: More
     - paragraph: It runs first at its next time; creating it doesn't run it.
