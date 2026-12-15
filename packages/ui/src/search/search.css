@@ -212,6 +212,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Rule 7: the task's title is cut first; past the whole row, the time, then the sender. */
+.s-first:has(.s-meta) {
+  display: flex;
+}
+.s-title,
+.s-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.s-meta {
+  flex: none;
+  max-width: 100%;
+  white-space: pre;
+}
 .s-time {
   color: var(--text-faint);
   font-size: var(--text-xs);
