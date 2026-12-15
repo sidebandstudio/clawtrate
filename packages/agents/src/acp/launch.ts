@@ -130,6 +130,24 @@ export interface AcpAgent {
    * are left out, never answered. Not given: every option it gives.
    */
   readonly permissionKinds?: readonly string[];
+  /**
+   * How the program is started for one question (`askOnce`) so it has no tools at all: no files,
+   * commands, network, tool servers, plugins or hooks, whatever the person's own settings say. Set
+   * only where its own settings are shown to hold it so; "asks first" is never a stand-in. Not
+   * given: the agent can't be asked a question. Whatever it says, the question's session offers no
+   * tool server or client capability, and ends at the first tool call or request the agent makes.
+   */
+  readonly ask?: {
+    /** The arguments after `args`. */
+    readonly args: readonly string[];
+    /** The variables over the question's environment. */
+    readonly env: Readonly<Record<string, string>>;
+    /**
+     * For a program held to a model by its environment: the variables that hold every call of
+     * this process to `model` with no tools; undefined when it can't be held so.
+     */
+    readonly bind?: (model: string) => Readonly<Record<string, string>> | undefined;
+  };
 }
 
 /** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
