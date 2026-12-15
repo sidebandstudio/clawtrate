@@ -647,6 +647,7 @@ export function Rail({
   paletteKeys = "⌘K",
   updating = null,
   settingsSlot = null,
+  onCloseSettings,
 }: {
   id?: string;
   /**
@@ -727,6 +728,7 @@ export function Rail({
    * list, step aside.
    */
   settingsSlot?: ((element: HTMLDivElement | null) => void) | null;
+  onCloseSettings?: () => void;
 }) {
   const send = useCommand();
   const bridge = useBridge();
@@ -1338,10 +1340,12 @@ export function Rail({
   const openSearch = useCallback(() => {
     // The rail of pictures has no room for a search field: search opens there instead.
     if (pictures && onOpenPalette) return onOpenPalette();
+    // The bots it searches are under Settings' list: Settings closes so they show.
+    if (settings) onCloseSettings?.();
     focusAfter.current = "search";
     setQuery((current) => current ?? "");
     onShowList();
-  }, [onShowList, pictures, onOpenPalette]);
+  }, [onShowList, pictures, onOpenPalette, settings, onCloseSettings]);
 
   const closeSearch = (refocus: boolean) => {
     if (refocus) focusAfter.current = "search-button";
