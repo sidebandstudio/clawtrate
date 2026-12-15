@@ -11,6 +11,8 @@ import { useSelection } from "../src/selection.ts";
 import type { Peer } from "../../engine-client/test/engine.ts";
 
 export type Instance = {
+  /** The element's tag name, or its component. */
+  type: unknown;
   props: Record<string, unknown> & { children?: unknown };
   findAll(predicate: (node: Instance) => boolean): Instance[];
   findAllByProps(props: Record<string, unknown>): Instance[];
