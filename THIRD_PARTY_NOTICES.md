@@ -61,9 +61,10 @@ SOFTWARE.
 
 Source: https://github.com/trycua/cua, 0.37.0. Licence: MIT.
 
-| File in this repository              | Ported from                                           |
-| ------------------------------------ | ----------------------------------------------------- |
-| `apps/desktop/packaging/computer.ts` | `cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz` |
+| File in this repository                | Ported from                                                                                     |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `apps/desktop/packaging/computer.ts`   | `cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz`                                           |
+| `apps/desktop/packaging/mac/preview.m` | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)` |
 
 ```text
 MIT License

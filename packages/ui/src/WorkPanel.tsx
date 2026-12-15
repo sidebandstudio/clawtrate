@@ -24,6 +24,7 @@ import { engineMachine, stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
+import { MacComputer } from "./work/MacComputer.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { FilesTab } from "./work/FilesTab.tsx";
@@ -280,8 +281,8 @@ export function WorkPanel({
   );
   // The Computer tab's mark: a browser call is running in the task (F-139).
   const active = browserUse(transcript).active;
-  // The engine has no Computer tab: it shows the gateway's computer.
   const engine = connection.engine === true;
+  const mac = engine && bot?.canUseMac !== undefined && connection.scopes.includes("owner");
 
   return (
     <aside
@@ -358,7 +359,7 @@ export function WorkPanel({
           </div>
         )}
         <TabBar
-          tabs={WORK_TABS.filter((each) => !(engine && each.id === "computer")).map((each) =>
+          tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map((each) =>
             each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
           )}
           selected={tab}
@@ -445,7 +446,7 @@ export function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        {!engine && (
+        {(!engine || mac) && (
           <div
             role="tabpanel"
             id="work-tabpanel-computer"
@@ -453,7 +454,22 @@ export function WorkPanel({
             tabIndex={0}
             hidden={tab !== "computer"}
           >
-            {task && bot ? (
+            {mac ? (
+              tab === "computer" &&
+              task &&
+              online &&
+              connection.gatewayId && (
+                <MacComputer
+                  key={`${connection.gatewayId}:${connection.hello}:${task.key}`}
+                  taskKey={task.key}
+                  stamp={{
+                    gatewayId: connection.gatewayId,
+                    target: connection.target,
+                    hello: connection.hello,
+                  }}
+                />
+              )
+            ) : task && bot ? (
               <ComputerTab
                 key={task.key}
                 bridge={bridge}

@@ -107,6 +107,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.understands": "read",
   "computer.set": "owner",
   "computer.settings": "owner",
+  "computer.view": "owner",
+  "computer.control": "owner",
   "bot.file.write": "manage",
   "task.name.again": "operate",
   // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.

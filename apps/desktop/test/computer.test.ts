@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import type { ComputerHost } from "@clawtrate/engine";
 import { computerOnPort, serveComputer } from "../src/engine/computer.ts";
+import { screenPreview } from "../src/main/computer/preview.ts";
 import { macComputer } from "../src/main/computer/mac.ts";
 import { startDriver, type Driver } from "../src/main/computer/driver.ts";
 
@@ -107,6 +108,21 @@ describe("Mac computer", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it("F-140 the owner's preview stays separate from the screenshot being sent to a bot", async () => {
+    const bot = Promise.withResolvers<Awaited<ReturnType<ComputerHost["perform"]>>>();
+    const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({
+      status: "frame",
+      jpeg: "view",
+    }));
+    const { engine, end } = channel({ perform: () => bot.promise, preview, close: vi.fn() });
+    const shot = engine.perform({ action: "screenshot" }, new AbortController().signal);
+    expect(await engine.preview!(true)).toEqual({ status: "frame", jpeg: "view" });
+    expect(preview).toHaveBeenCalledWith(true);
+    bot.resolve({ status: "picture", width: 800, height: 600, png: "agent" });
+    expect(await shot).toMatchObject({ png: "agent" });
+    end();
+  });
+
   it("F-141 discards a picture if the Mac locks during capture", async () => {
     let locked = false;
     const close = vi.fn();
@@ -159,6 +175,34 @@ describe("Mac computer", () => {
     end();
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "F-140 the preview drops old pictures on resize, lock, or close",
+  async () => {
+    const binary = join(tempDir("mac-view-"), "preview");
+    writeFileSync(
+      binary,
+      `#!${process.execPath}
+let first=true;
+process.stdin.on("data",()=>{
+  console.log(first?"/9j/"+process.argv[2]:"locked");
+  first=false;
+});`,
+      { mode: 0o755 },
+    );
+    const view = screenPreview(binary);
+    try {
+      expect(await view.read(false)).toEqual({ status: "frame", jpeg: "/9j/mini" });
+      expect(await view.read(true)).toEqual({ status: "frame", jpeg: "/9j/full" });
+      expect(await view.read(true)).toEqual({ status: "locked" });
+      const late = view.read(true);
+      view.close();
+      expect(await late).toEqual({ status: "failed" });
+    } finally {
+      view.close();
+    }
+  },
+);
 
 // Exercise both child lifetimes without ever launching a program that can see the real desktop.
 it.skipIf(process.platform === "win32")(
