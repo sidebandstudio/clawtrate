@@ -83,6 +83,7 @@ describe("the task list on the engine", () => {
     expect(row(me, botId, key)).toBeDefined();
     expect(await me.apply({ ...archive, stop: true })).toEqual({ stoppedRun: false });
     expect(row(me, botId, key)).toBeUndefined();
+    expect(me.client.state.bots.find((each) => each.id === botId)?.archivedTasks).toBe(1);
 
     const { tasks, more } = await me.apply({ type: "listArchived", botId });
     expect(more).toBe(false);
@@ -100,6 +101,7 @@ describe("the task list on the engine", () => {
 
     await me.apply({ type: "restoreTask", key, stamp: stamp(me.client) });
     expect(row(me, botId, key)?.title).toBe("Beds");
+    expect(me.client.state.bots.find((each) => each.id === botId)?.archivedTasks).toBeUndefined();
     expect((await me.apply({ type: "listArchived", botId })).tasks).toEqual([]);
   });
 
