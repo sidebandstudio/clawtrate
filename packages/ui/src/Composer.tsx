@@ -343,7 +343,8 @@ function NoticeShelf({ children }: { children: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
 
   useLayoutEffect(() => {
-    const root = stack.current!;
+    const root = stack.current;
+    if (!root) return;
     const short = window.matchMedia(SHORT_WINDOW);
     // The job, usage and setup lines decide independently whether to render, sometimes after a read.
     const count = () => {

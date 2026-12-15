@@ -128,8 +128,8 @@ describe("text contrast (C6)", () => {
     }
   });
 
-  it("keeps the smallest text size at 12px", () => {
-    expect(block(":root {")["text-xs"]).toBe("12px");
+  it("F-745: the smallest text scales from 12px at the default root size", () => {
+    expect(block(":root {")["text-xs"]).toBe("0.75rem");
   });
 });
 
