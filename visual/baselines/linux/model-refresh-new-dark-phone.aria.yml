@@ -88,7 +88,7 @@
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default" [expanded]': Model Codex's default
+    - 'button "Model: Codex''s default" [expanded]': Codex's default
     - menu "Model":
       - menuitemradio "Codex's default" [checked]
       - menuitemradio "gpt-6.2-sol"
@@ -96,8 +96,10 @@
       - menuitem "Refresh": Refresh Look for new models
       - text: "New: gpt-6.2-sol and gpt-6.2-astra."
       - menuitem "Use another model…": Use another model… Type its id
+    - heading "Permissions" [level=3]
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
+    - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]
     - button "Duplicate…"

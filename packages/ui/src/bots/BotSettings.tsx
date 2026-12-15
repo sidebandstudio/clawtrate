@@ -343,6 +343,7 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         {instructionsRow}
+        <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
@@ -459,6 +460,7 @@ export function BotSettings({
                 list={mainModels}
                 effort={effortFor(row, binding.effort)}
                 disabled={!admin}
+                modelLabelShown={false}
                 onModel={(next, row) => {
                   const levels = row?.levels ?? [];
                   const was = binding.effort;
@@ -501,6 +503,9 @@ export function BotSettings({
             }}
           />
         )}
+        {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
+        <ModelAllowedLine botId={bot.id} botName={name} />
+        <h3 className="b-tabgroup">Permissions</h3>
         <BotAskFirst
           name={name}
           permissions={bot.permissions}
@@ -530,8 +535,7 @@ export function BotSettings({
             }}
           />
         )}
-        {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
-        <ModelAllowedLine botId={bot.id} botName={name} />
+        <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
