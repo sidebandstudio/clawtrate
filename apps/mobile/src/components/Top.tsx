@@ -224,7 +224,10 @@ function TitlePill({
       onPress={() => onPress()}
       style={({ pressed }) => [
         style,
-        { backgroundColor: c[pressed ? "bg-selected" : "button-fill"] },
+        {
+          backgroundColor: c[pressed ? "bg-selected" : "button-fill"],
+          ...(scheme === "light" && { borderColor: c["button-line"] }),
+        },
       ]}
     >
       {title}

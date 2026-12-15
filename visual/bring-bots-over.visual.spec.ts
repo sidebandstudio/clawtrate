@@ -24,6 +24,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   settle,
   SIZES,
   type Theme,
@@ -455,6 +456,12 @@ for (const theme of ["dark", "light"] as const) {
 
       test("3: every bot ticked, its counts, what it runs on, and one press", async ({ page }) => {
         const opened = await choose(page, theme);
+        // At phone width the press on Bring over leaves the pointer where the "i" is drawn next, and
+        // its card, opened by that hover, stays a moment after the pointer leaves.
+        await page.mouse.move(0, 0);
+        await expect(
+          opened.getByRole("button", { name: "About Bring your bots over" }),
+        ).toHaveAttribute("aria-expanded", "false");
         await expect(opened.getByRole("checkbox")).toHaveCount(4);
         for (const box of await opened.getByRole("checkbox").all()) await expect(box).toBeChecked();
         await expect(opened.getByTestId("bring-bot").nth(3)).toContainText("2 routines · 1 skill");
@@ -1329,7 +1336,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
   /** Settings › Machines › homelab › Bring your bots over: the sheet, each time a look again. */
   async function openFromSettings(page: Page) {
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings
       .getByRole("button", { name: /^Machines/ })
       .first()
@@ -1387,8 +1394,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
     await holdHomes(page);
-    if (await page.getByRole("dialog", { name: "Settings" }).isVisible())
-      await page.keyboard.press("Escape");
+    if (await settingsPage(page).first().isVisible()) await page.keyboard.press("Escape");
     await openFromSettings(page);
     await expect(sheet.getByTestId("bring-looking")).toHaveText("Looking on homelab…");
     await dropHomes(page);

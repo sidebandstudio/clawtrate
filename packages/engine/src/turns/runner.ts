@@ -49,8 +49,9 @@ import {
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
+import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
-import { taskHandoff } from "./handoff.ts";
+import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -199,6 +200,11 @@ export interface TurnRunnerOptions {
   tools?: ToolGrants;
   /** Hands the agent the files a person's message carries; without it, a turn gets none. */
   files?: TaskFiles;
+  /**
+   * Hands the files a bot's whole reply links in its own folder (`tools/reply-files.ts`); without
+   * it, a reply is kept as written.
+   */
+  replyFiles?: ReplyFiles;
   /**
    * Keeps a bot's own skills where its agent's program finds them: `link` before a session of the
    * bot opens and after each of its turns. It answers what it left as it was, which the turn's task
@@ -411,6 +417,10 @@ interface Held {
   history?: string | undefined;
   /** It was opened with the conversation so far to hand over. */
   readonly carries: boolean;
+  /** Its conversation has not been handed the conversation so far: it is new, or was owed it. */
+  owes: boolean;
+  /** It goes on with a conversation that began new and was never handed it: it is given as a note. */
+  readonly resumedOwing: boolean;
   sessionId: string | null;
   closeIdle?: (() => void) | undefined;
   /** What the session was last told of what can change; nothing yet when it resumed a conversation. */
@@ -501,10 +511,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     situation,
     tools,
     files,
+    replyFiles,
     skills,
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
+  /**
+   * Tasks whose agent conversation began new and closed before an ordinary turn was handed the
+   * conversation so far (its first turns ran a command, or never reached the program): the session
+   * that goes on with it hands it over.
+   */
+  const owed = new Set<string>();
   /** The zone a handoff's times are told in, the situation's: checked once. */
   const timeZone = usableTimeZone(
     clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -598,6 +615,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
+    if (held.owes && held.history !== undefined && !deleted(taskId)) owed.add(taskId);
     held.closeIdle?.();
     held.revoke?.();
     const ended = held.session.close().catch(() => {});
@@ -766,9 +784,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const last = turn.written.get(messageId);
       if (last !== undefined && clock.now() - last < STREAM_WRITE_MS) return;
     }
+    // A whole reply's links to files in the bot's folder point at those files, handed in the task
+    // after it: its place is kept first, with its words as written.
+    const text =
+      event.streaming || replyFiles === undefined
+        ? event.text
+        : replyFiles.hand(
+            turn.taskId,
+            event.text,
+            (kind, payload) => report(turn, kind, payload),
+            () => {
+              if (!turn.written.has(messageId))
+                report(turn, "turn.message", { messageId, text: event.text, whole: false });
+            },
+          );
     turn.written.set(messageId, clock.now());
     if (!event.streaming) turn.whole.add(messageId);
-    report(turn, "turn.message", { messageId, text: event.text, whole: !event.streaming });
+    report(turn, "turn.message", { messageId, text, whole: !event.streaming });
   };
 
   const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
@@ -779,7 +811,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     // Claude Code says it with no id, the new conversation's id following.
-    if (event.conversationGone === true) held.gone = true;
+    if (event.conversationGone === true) {
+      held.gone = true;
+      held.owes = true;
+    }
     const id = event.agentSessionId;
     if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
@@ -922,10 +957,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "request": {
-        const { id: requestId, kind, prompt, options: choices, status } = event;
+        const { id: requestId, kind, prompt, options: choices, status, action } = event;
         if (status === "open") turn.asking.add(requestId);
         else turn.asking.delete(requestId);
-        report(turn, "turn.request", { requestId, kind, prompt, options: [...choices], status });
+        report(turn, "turn.request", {
+          requestId,
+          kind,
+          prompt,
+          options: [...choices],
+          status,
+          ...(action === undefined ? {} : { action }),
+        });
         return;
       }
       case "turn_ended":
@@ -1019,6 +1061,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         const sessionId = moved ? null : saved.id;
         const botId = task.botId;
+        const owing = resume !== null && owed.has(task.id);
         const kept: Held = {
           session,
           home: openedIn,
@@ -1033,6 +1076,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           gone: false,
           history,
           carries: history !== undefined,
+          owes: resume === null || owing,
+          resumedOwing: owing,
           sessionId,
           choice,
           unnamed: randomUUID(),
@@ -1191,25 +1236,62 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         : undefined;
       // Written before the program is given the input, so a message it may have is never deleted.
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
-      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", { turnId: turn.id, told });
+      // Replies that came back after a wait ended, with no turn of their own: an ordinary turn
+      // gives them, and they count as given from then on.
+      const late = command
+        ? []
+        : record.view((state) => state.lateReplies(task.id, message.ordinal));
+      const replies = late.map((each) => each.id);
+      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", {
+        turnId: turn.id,
+        told,
+        ...(replies.length === 0 ? {} : { replies }),
+      });
       const links = turnLinks(message.links);
+      // A command's turn gives the program its words first, so the next ordinary turn hands it
+      // over. A conversation that goes on is given it only as a note: its agent gives it no history.
+      const history = command ? undefined : held.history;
+      const owing = history !== undefined && held.resumedOwing;
+      // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
+      // the note: never that bot's conversation.
+      const brief = briefHandoff(record, {
+        taskId: task.id,
+        message,
+        timeZone,
+        readTask: held.revoke !== undefined,
+      });
+      const lateHandoff =
+        late.length === 0 ? undefined : lateRepliesHandoff(record, { replies: late, timeZone });
+      const context = [
+        owing ? history : undefined,
+        brief?.handoff,
+        lateHandoff,
+        note?.context,
+      ].filter((part) => part);
       await held.session.startTurn({
         turnId: turn.id,
         text: ownCheckIn
           ? checkInText(checkIn?.name, body)
-          : message.fromBot
-            ? fromBotText(from?.name, body)
-            : body,
+          : brief !== undefined
+            ? brief.text
+            : message.fromBot
+              ? fromBotText(from?.name, body)
+              : body,
         files: given(turn, message),
         ...(links.length > 0 && { links }),
-        ...(note === undefined ? {} : { context: note.context }),
-        // A command's turn gives the program its words first, so the next turn hands it over.
-        ...(held.history !== undefined && !command && { history: held.history }),
+        ...(context.length === 0 ? {} : { context: context.join("\n\n") }),
+        ...(history !== undefined && !owing && { history }),
         ...(command && { command }),
         choice,
       });
       held.choice = choice;
-      if (!command) held.history = undefined;
+      // Handed over once the program has the turn: one its agent ended unanswered as it started
+      // (a model refused before the prompt was sent) leaves it for the next.
+      if (history !== undefined && !(turn.ended && !turn.answered)) {
+        held.history = undefined;
+        held.owes = false;
+        owed.delete(turn.taskId);
+      }
     } catch (error) {
       if (!(error instanceof EngineClosingError)) return failed(turn, error);
       finish(turn, "stopped");

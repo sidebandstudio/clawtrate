@@ -88,10 +88,11 @@ export interface AgentAdapter {
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
    * One short call of the agent's own program, with no tools, nothing saved and no tool server,
-   * that resolves with a name for a task on one line. Rejects when it gives none in time or its
-   * signal aborts; the error never carries the environment or what the program printed.
+   * that resolves with a name for a task on one line, or undefined when the program says the
+   * conversation has nothing to name yet. Rejects when it gives neither in time or its signal
+   * aborts; the error never carries the environment or what the program printed.
    */
-  nameTask?(input: NameTaskInput): Promise<string>;
+  nameTask?(input: NameTaskInput): Promise<string | undefined>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
    * on `home` when one is given. Never rejects: a check that fails or is stopped could not look
@@ -360,6 +361,19 @@ export interface RequestOption {
 /** `dismissed`: the turn ended before the request was answered. */
 export type RequestStatus = "open" | "answered" | "dismissed";
 
+/**
+ * What an approval asks to do, taken from the call itself: a command and its text, a change and
+ * its files, a tool and its name, or more access. None where the call shows no such thing.
+ */
+export interface RequestAction {
+  readonly kind: "command" | "file_change" | "tool" | "access";
+  readonly command?: string;
+  readonly paths?: readonly string[];
+  readonly tool?: string;
+  /** Why the program says it asks, in its own words: Codex gives one with a command or a change. */
+  readonly reason?: string;
+}
+
 export interface RequestEvent {
   readonly type: "request";
   readonly turnId: string;
@@ -368,6 +382,7 @@ export interface RequestEvent {
   readonly prompt: string;
   readonly options: readonly RequestOption[];
   readonly status: RequestStatus;
+  readonly action?: RequestAction;
 }
 
 /** One window of a limit, with only what the program gave. */

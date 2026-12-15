@@ -8,6 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { stopChild } from "../e2e/global-setup.ts";
 import { RESTARTED_LINE } from "../packages/engine/src/index.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { answeredAs } from "./answers.ts";
 import { seedBot } from "./seed.ts";
 import { openMain, openViewer, sendFrom, type Viewer } from "./viewer.ts";
 
@@ -208,9 +209,10 @@ test("F-323: work goes on after the page is closed, and reopening shows where it
 
   const again = await context.newPage();
   await openBot(again, "Dittany");
-  await expect(userRows(again)).toHaveText(["Ask me a question"]);
+  // The answer given elsewhere is the person's own message, under its question; no card is left.
+  await expect(userRows(again)).toHaveText(["Ask me a question", "North bed"]);
   await expect(said(again, WATERED)).toHaveCount(1);
-  await expect(again.getByTestId("question-card")).toHaveAttribute("data-state", "answered");
+  await answeredAs(again, "Which bed should I water?", "North bed");
   await expect(botRow(again, "Dittany")).not.toHaveAccessibleName(/working|waiting/);
 });
 

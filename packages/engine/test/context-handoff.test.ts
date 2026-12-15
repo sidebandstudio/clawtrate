@@ -8,6 +8,8 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCapabilities,
+  type AgentCommand,
+  type AgentEvent,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -27,16 +29,18 @@ const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 
 /**
  * A scripted agent whose every session plays `turns` from its first, with an id of its own, and
- * the text each turn's program got, in order.
+ * the text each turn's program got, in order. Its first `refuse` turns end as they start, failed,
+ * with no prompt sent, as an ACP agent's does when it refuses the turn's model.
  */
 function agent(
   name: string,
   turns: (readonly ScriptStep[])[],
-  options: { capabilities?: Partial<AgentCapabilities>; gone?: boolean } = {},
+  options: { capabilities?: Partial<AgentCapabilities>; gone?: boolean; refuse?: number } = {},
 ) {
   const prompts: string[] = [];
   const opened: OpenSessionInput[] = [];
   let sessions = 0;
+  let refuse = options.refuse ?? 0;
   const capabilities = options.capabilities ?? {};
   const adapter: AgentAdapter = {
     kind: "scripted",
@@ -50,9 +54,30 @@ function agent(
         ...(options.gone === undefined ? {} : { gone: options.gone }),
       });
       const session = await scripted.openSession(input);
+      const listeners = new Set<(event: AgentEvent) => void>();
       return {
-        subscribe: (listener) => session.subscribe(listener),
+        subscribe: (listener) => {
+          listeners.add(listener);
+          const off = session.subscribe(listener);
+          return () => {
+            listeners.delete(listener);
+            off();
+          };
+        },
         startTurn: async (turn) => {
+          if (refuse > 0) {
+            refuse -= 1;
+            const { turnId } = turn;
+            const failure = {
+              kind: "model_refused",
+              message: "That model is not offered.",
+            } as const;
+            for (const listener of listeners) {
+              listener({ type: "turn_started", turnId });
+              listener({ type: "turn_ended", turnId, outcome: "failed", failure });
+            }
+            return;
+          }
           await session.startTurn(turn);
           prompts.push(...scripted.prompts.splice(0));
         },
@@ -132,11 +157,27 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
+  /** Sends `text` in another of the bot's tasks and waits for its turn to end. */
+  const sendIn = async (other: string, text: string): Promise<void> => {
+    await command(peer, "message.send", { taskId: other, text });
+    for (;;) {
+      peer.send({ t: "follow", stream: "task", taskId: other });
+      const now = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === other);
+      peer.send({ t: "unfollow", stream: "task", taskId: other });
+      const turns = now.turns as Frame[];
+      if (
+        turns.length > 0 &&
+        turns.every((turn) => turn.status !== "queued" && turn.status !== "running")
+      )
+        return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
   const lines = async () =>
     ((await shown()).messages as Frame[])
       .filter((message) => message.role === "system")
       .map((message) => message.text);
-  return { peer, clock, botId, taskId, send, shown, lines };
+  return { peer, clock, botId, taskId, send, sendIn, shown, lines };
 }
 
 /** What a prompt hands over, between its marks, or undefined when it hands over nothing. */
@@ -149,6 +190,7 @@ const handedIn = (prompt: string | undefined): string | undefined => {
 };
 
 const RESUMES = { canResumeAfterRestart: true };
+const REVIEW: AgentCommand = { name: "review", kind: "command", description: "Review changes" };
 
 describe("a task's new agent conversation", () => {
   it("F-723: is handed the conversation so far when the bot moves to another agent, the person's newest message last", async () => {
@@ -275,6 +317,61 @@ describe("a task's new agent conversation", () => {
     );
     expect(handed.length).toBeLessThanOrEqual(24_000);
     expect(claude.prompts[0]?.endsWith("try again")).toBe(true);
+  });
+});
+
+describe("a handoff not yet given", () => {
+  it("F-723: is handed over by the conversation that goes on after a command's turn and an idle close", async () => {
+    const codex = agent("codex", [[say("Noted.")]], { capabilities: RESUMES });
+    const offers: ScriptStep = { type: "commands", commands: [REVIEW] };
+    const claude = agent("claude", [[offers, say("Done.")]], { capabilities: RESUMES });
+    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    await e.send("Remember the launch is on Friday");
+    await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+    // Another of the bot's tasks has its new agent list its commands.
+    const other = made(await command(e.peer, "task.create", { botId: e.botId, title: "Other" }));
+    await e.sendIn(other, "Hello");
+
+    // The task's new conversation starts on a command, which goes first and alone.
+    await e.send("/review main");
+    expect(claude.opened[1]).not.toHaveProperty("resumeSessionId");
+    expect(handedIn(claude.prompts[1])).toBeUndefined();
+    e.clock.advance(SESSION_IDLE_MS);
+    await e.send("When is the launch?");
+
+    // The conversation the command began goes on, and is handed what it was never given.
+    expect(claude.opened[2]?.resumeSessionId).toBe("claude-2");
+    const handed = handedIn(claude.prompts[2])!;
+    expect(handed).toContain("Remember the launch is on Friday");
+    expect(handed).toContain("Noted.");
+    expect(claude.prompts[2]?.endsWith("When is the launch?")).toBe(true);
+
+    // Given once: the next turn has none.
+    await e.send("Thanks");
+    expect(handedIn(claude.prompts[3])).toBeUndefined();
+  });
+
+  it("F-723: stays for the next turn when a turn ended before its prompt was sent", async () => {
+    const codex = agent("codex", [[say("Noted.")]], { capabilities: RESUMES });
+    const claude = agent("claude", [[say("Friday.")], [say("Yes.")]], {
+      capabilities: RESUMES,
+      refuse: 1,
+    });
+    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    await e.send("Remember the launch is on Friday");
+    await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+    const refused = await e.send("When is the launch?");
+    expect((refused.turns as Frame[]).at(-1)?.status).toBe("failed");
+    expect(claude.prompts).toEqual([]);
+
+    // The same session's next turn is handed it.
+    await e.send("When is the launch, again?");
+    expect(claude.opened).toHaveLength(1);
+    const handed = handedIn(claude.prompts[0])!;
+    expect(handed).toContain("Remember the launch is on Friday");
+    expect(claude.prompts[0]?.endsWith("When is the launch, again?")).toBe(true);
+    await e.send("Sure?");
+    expect(handedIn(claude.prompts[1])).toBeUndefined();
   });
 });
 

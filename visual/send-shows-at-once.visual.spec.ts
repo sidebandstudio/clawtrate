@@ -108,6 +108,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 }
 
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`A message sent while a question waits, on its way, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("F-468: is held with nothing to press until the engine's own message replaces it", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=run-question&${OTTO_DISK}&panel=closed`);
+      const row = page.getByTestId("shelf-row");
+      await expect(row.getByRole("button", { name: "Edit" })).toHaveCount(1);
+      // The scene's held message as the engine-client draws it before the engine has it.
+      await page.evaluate((key) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+        fixture.setState((state) => {
+          const transcript = state.transcripts[key]!;
+          const outbox = transcript.outbox.map((message) =>
+            message.status === "held"
+              ? { ...message, id: "sending:1", onItsWay: true as const }
+              : message,
+          );
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...transcript, outbox } },
+          };
+        });
+      }, KEY);
+      await expect(row).toHaveCount(1);
+      await expect(row).toContainText("Held until you answer");
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(page, `send-held-question-dark-${size.name}.png`);
+    });
+  });
+}
+
 /** The fields an unanswered send's error carries: whether it went, and whether its task was made. */
 type Marks = { unanswered?: true; taskMade?: true };
 

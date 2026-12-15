@@ -1,5 +1,5 @@
-// What a screen keeps until the app quits, outside React's state: New bot's
-// draft and the Settings section last shown (bots.md sections 3 and 7).
+// What a screen keeps until the app quits, outside React's state, such as New
+// bot's draft (bots.md section 3).
 
 const kept = new Map<string, unknown>();
 

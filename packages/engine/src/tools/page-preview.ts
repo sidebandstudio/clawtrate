@@ -124,7 +124,9 @@ async function capture(
     if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
     pending?.reject(Error("Preview ended."));
   };
-  const timer = setTimeout(stop, 14000);
+  // A browser's first start after boot reads it from a cold disk: 7 s on a CI runner, where later
+  // starts take 0.4 s. The start has its own deadline, and the page's 14 s begin once it answers.
+  let timer = setTimeout(stop, 30000);
   signal.addEventListener("abort", stop, { once: true });
   child.on("error", stop);
   child.on("exit", stop);
@@ -161,6 +163,8 @@ async function capture(
     const { targetId } = await call("Target.createTarget", {
       url: 'data:text/html,<!doctype html><html style="overflow:hidden"><body>',
     });
+    clearTimeout(timer);
+    timer = setTimeout(stop, 14000);
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
     const { width } = input;
     await call("Emulation.setDeviceMetricsOverride", {

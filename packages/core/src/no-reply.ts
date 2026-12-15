@@ -59,12 +59,20 @@ function keyedElsewhere(run: Run, item: TranscriptItem, scope: Scope): boolean {
 const startsTurn = (item: TranscriptItem) => item.role === "system" && !compactionItem(item);
 
 /**
+ * On the engine, the person's answer to a question of the run it stands in: the run took it as the
+ * answer, as it takes a steer. One that started a run of its own, after its question's turn ended,
+ * is that run's message.
+ */
+const answersInRun = (item: TranscriptItem, scope: Scope) =>
+  item.answers !== undefined && !scope.runs.some((other) => other.anchorItemId === item.id);
+
+/**
  * A run's place in history: the index of its message, the person's messages that went into it
  * after that one (its steers), and where its rows end (the next turn's first item, or the end).
  * A row of the person's is one of its steers when this client recorded it (`Run.steers`), sent it
- * into the run (its alias), or history places it inside the run (`steered`) and it is no other
- * run's own message. A row the record lost because it keeps only the newest steers is one too,
- * when a recorded steer follows it. Any other row of the person's, a row keyed to another run, or a
+ * into the run (its alias), it is an answer the run took (`answersInRun`), or history places it
+ * inside the run (`steered`) and it is no other run's own message. A row the record lost because
+ * it keeps only the newest steers is one too, when a recorded steer follows it. Any other row of the person's, a row keyed to another run, or a
  * system item that starts a turn ends the run's rows. Null when history does not hold its message.
  */
 function spanOf(
@@ -94,6 +102,7 @@ function spanOf(
     const ours =
       recorded(run, item) ||
       aliasedTo(run, item, scope) ||
+      answersInRun(item, scope) ||
       (!keyedElsewhere(run, item, scope) && (item.steered === true || (full && recordedLater(i))));
     if (!ours) return { start, steers, end: i, endsTurn: false };
     steers.push(item);

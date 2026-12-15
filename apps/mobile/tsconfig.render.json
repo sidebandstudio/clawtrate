@@ -15,6 +15,7 @@
     "test/screen-frame.test.ts",
     "test/sheet-header.test.ts",
     "test/name-value-row.test.ts",
+    "test/secondary-button.test.ts",
     "test/routines.test.ts",
     "test/routine-editor.test.ts",
     "test/delete-bot-sheet.test.ts",

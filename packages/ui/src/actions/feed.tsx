@@ -831,8 +831,12 @@ export function ActionScope({
       built.push({ id: item.id, entries, revision: run?.reasoningRevision ?? 0, placed });
     }
     const builtRuns: Array<{ id: string; entries: FeedEntry<FeedRef>[]; revision: number }> = [];
+    // On the engine, a run's card that no call names and that waits for no one goes where it
+    // arrived among the conversation's rows (`placeCards`), not at the end of the run's record.
+    const waiting = new Set(placement.trailing.map(refKey));
     for (const run of engineRuns) {
-      const rest = placement.byRun.get(run.id) ?? [];
+      const all = placement.byRun.get(run.id) ?? [];
+      const rest = onEngine ? all.filter((ref) => waiting.has(refKey(ref))) : all;
       builtRuns.push({
         id: run.id,
         entries: runEntries(run, cards, rest, tally),

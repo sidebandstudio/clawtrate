@@ -218,7 +218,10 @@ export const ENGINE_LOOKED = "I read my instructions.";
 /** The job of a bot whose agent reads its instructions, then asks `ENGINE_BED` and waits. */
 export const ENGINE_WORK_ASKER = "Reads up, then asks which bed comes first.";
 export const ENGINE_BED = "Which bed should I water first?";
-/** The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. */
+/**
+ * The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. It asks
+ * as Claude Code's adapter does: the command itself, and what it is.
+ */
 export const ENGINE_APPROVER = "Asks before it clears anything away.";
 export const ENGINE_TO_APPROVE = "rm -rf build";
 
@@ -263,11 +266,12 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
           type: "ask",
           id: "clear",
           kind: "approval",
-          prompt: `Run ${ENGINE_TO_APPROVE}?`,
+          prompt: ENGINE_TO_APPROVE,
           options: [
             { id: "accept", label: "Allow" },
             { id: "decline", label: "Deny" },
           ],
+          action: { kind: "command", command: ENGINE_TO_APPROVE },
         },
         say("Cleared."),
       ],

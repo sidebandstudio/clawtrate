@@ -48,7 +48,6 @@
     - button "ridge-loop.html, HTML, 1.2 KB. Open in the Work pane.": ridge-loop.html HTML · 1.2 KB
     - button "Save ridge-loop.html": Save
     - status
-    - text: Loading ridge-loop.html…
     - paragraph:
       - button "Open ridge-loop.html in the Work pane": Open in the pane
     - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B

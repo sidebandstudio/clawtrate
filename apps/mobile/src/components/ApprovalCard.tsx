@@ -1,4 +1,5 @@
 import {
+  approvalHeadline,
   decisionRefusal,
   type ApprovalCard as Approval,
   type Bot,
@@ -9,7 +10,7 @@ import { View } from "react-native";
 import { resolvedView, sendableDecisions } from "../../../../packages/ui/src/cards/model.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH } from "../theme/index.ts";
+import { FONTS, S, TOUCH } from "../theme/index.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -30,15 +31,28 @@ export function ApprovalCard({
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   const [busy, setBusy] = useState<"allow-once" | "deny" | null>(null);
-  const title = redact(card.plugin?.title ?? "");
+  const prompt = card.plugin?.title ?? "";
+  const headline = card.action ? approvalHeadline(card.action, prompt) : null;
+  const title = redact(headline?.words ?? prompt);
+  const call = headline && redact(headline.call);
+  const callText = call && (
+    <Txt testID="approval-call" size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
+      {call}
+    </Txt>
+  );
   if (card.status !== "pending") {
     const { tag } = resolvedView(card, [bot], bot, undefined);
     return (
-      <RequestFrame testID="approval-folded" folded label={`${tag}. ${title}`}>
+      <RequestFrame
+        testID="approval-folded"
+        folded
+        label={[`${tag}. ${title}`, call].filter(Boolean).join(". ")}
+      >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
         <Txt color="text-muted">{title}</Txt>
+        {callText}
       </RequestFrame>
     );
   }
@@ -81,6 +95,12 @@ export function ApprovalCard({
       <Txt testID="approval-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {title}
       </Txt>
+      {callText}
+      {card.action?.reason && (
+        <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
+          {redact(card.action.reason)}
+        </Txt>
+      )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
         {decisions.has("allow-once") && (
           <Button

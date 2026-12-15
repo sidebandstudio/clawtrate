@@ -19,7 +19,7 @@ import { manualClock, owner, serve } from "./socket.ts";
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
 const ENV = { PATH: "/usr/bin" };
 
-type NameTask = (input: NameTaskInput) => Promise<string>;
+type NameTask = (input: NameTaskInput) => Promise<string | undefined>;
 
 /**
  * A record with a turn runner, a namer and their worker; each turn says "Sure, on it." With
@@ -422,6 +422,65 @@ describe("the automatic name call", () => {
     await expect(pressed).resolves.toEqual({ value: { status: "failed", reason: "renamed" } });
     await worker.drain();
     expect(titleOf(record, taskId)).toEqual({ title: "Mine", source: "person" });
+  });
+});
+
+describe("a task that opens with nothing to name yet", () => {
+  /** An agent that names a task only once the person has asked about the login page. */
+  const namesLogin = () => {
+    const asked: NameTaskInput[] = [];
+    const nameTask: NameTask = async (input) => {
+      asked.push(input);
+      return input.text.includes("login") ? "Login failure" : undefined;
+    };
+    return { asked, nameTask };
+  };
+
+  it("F-725: keeps its first-message name, then takes a name from the request that follows", async () => {
+    const name = namesLogin();
+    const { record, worker, again } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "hi there");
+    await worker.drain();
+    expect(titleOf(record, taskId)).toEqual({ title: "hi there", source: "first-message" });
+    await expect(again(taskId)).resolves.toEqual({ value: { status: "failed", reason: "empty" } });
+
+    send(record, taskId, "why does the login page fail after a deploy?");
+    await worker.drain();
+    expect(name.asked).toHaveLength(3);
+    expect(name.asked[2]?.text).toContain("The person wrote:\nhi there");
+    expect(name.asked[2]?.text).toContain("The bot replied:\nSure, on it.");
+    expect(name.asked[2]?.text).toContain("The person wrote:\nwhy does the login page fail");
+    expect(titleOf(record, taskId)).toEqual({ title: "Login failure", source: "agent" });
+
+    send(record, taskId, "and the signup page?");
+    await worker.drain();
+    expect(name.asked).toHaveLength(3);
+  });
+
+  it("F-725: never replaces a name the person typed", async () => {
+    const name = namesLogin();
+    const { record, worker } = engine(name.nameTask);
+    const taskId = newTask(record);
+    send(record, taskId, "hi there");
+    await worker.drain();
+    command(record, "task.rename", { taskId, title: "Mine" });
+    send(record, taskId, "why does the login page fail after a deploy?");
+    await worker.drain();
+    expect(name.asked).toHaveLength(1);
+    expect(titleOf(record, taskId)).toEqual({ title: "Mine", source: "person" });
+  });
+
+  it("F-725: asks again only up to the person's third message", async () => {
+    const name = namesLogin();
+    const { record, worker } = engine(name.nameTask);
+    const taskId = newTask(record);
+    for (const text of ["hi", "how are you?", "nice day", "why does the login page fail?"]) {
+      send(record, taskId, text);
+      await worker.drain();
+    }
+    expect(name.asked).toHaveLength(3);
+    expect(titleOf(record, taskId)).toEqual({ title: "hi", source: "first-message" });
   });
 });
 

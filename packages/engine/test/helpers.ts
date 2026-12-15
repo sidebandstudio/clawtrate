@@ -5,13 +5,34 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /**
+ * Takes the questions answers answer back out, for a test that stands in for a record from before
+ * them. The newest link: each earlier one builds on it.
+ */
+export const BEFORE_ANSWERS = "ALTER TABLE messages DROP COLUMN answers_json;";
+
+/**
+ * Takes what an approval asks to do and when a request was answered back out, for a test that
+ * stands in for a record from before them.
+ */
+export const BEFORE_REQUEST_ACTIONS =
+  BEFORE_ANSWERS +
+  " ALTER TABLE requests DROP COLUMN action_json; ALTER TABLE requests DROP COLUMN answered_at;";
+
+/**
+ * Takes replies that come back to the task that started theirs back out, for a test that stands in
+ * for a record from before them.
+ */
+export const BEFORE_REPLY_BACK =
+  BEFORE_REQUEST_ACTIONS +
+  " ALTER TABLE handoffs DROP COLUMN reply_back; ALTER TABLE messages DROP COLUMN from_task;";
+
 /**
  * Takes the machines bots work on back out, for a test that stands in for a record from before
  * them. The check-in tables keep the run statuses they allow: nothing before wrote the new one.
- * The newest link: each earlier one builds on it.
  */
 export const BEFORE_MACHINES =
-  "DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
+  BEFORE_REPLY_BACK +
+  " DROP TABLE machines_ended; ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
 
 /**
  * Takes the folder a task's saved conversation was made in back out, for a test that stands in for

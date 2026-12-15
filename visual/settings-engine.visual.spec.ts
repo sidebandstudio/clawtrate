@@ -14,9 +14,10 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   SIZES,
-  THEMES,
   type Theme,
+  THEMES,
 } from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -153,8 +154,8 @@ async function inSettings(page: Page, theme: Theme, ...path: string[]) {
   await openFixture(page, ADMIN, theme);
   await onEngine(page);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings).toBeVisible();
+  const settings = settingsPage(page);
+  await expect(settings.first()).toBeVisible();
   for (const each of path)
     await settings
       .getByRole("button", { name: new RegExp(`^${each}`) })
@@ -332,7 +333,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     // Where the keyboard goes as Settings moves between its sections (#2720): each move puts it on
-    // the place it always has, and it never stops on Close on the way. Every element that takes
+    // the place it always has, and it never stops on Back to chats on the way. Every element that takes
     // focus is recorded.
     test("moving between sections from the keyboard, Back, and Escape: the keyboard goes where it always has, never by Close (#2720)", async ({
       page,
@@ -345,8 +346,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         : page.locator(".rail-top").getByRole("button", { name: "Search", exact: true });
       await opener.focus();
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await expect(settings.locator(".settings-close:visible")).toBeFocused();
+      const settings = settingsPage(page);
+      // It opens on Providers: wide, with the keyboard on its heading; at phone width, where the
+      // list stands alone, on Providers in the list.
+      await expect(
+        size.phone
+          ? settings.locator(".b-nav-item[aria-current]").first()
+          : settings.locator("#b-section-title"),
+      ).toBeFocused();
       const moves = () =>
         page.evaluate(() => {
           const w = window as unknown as { moves: string[] };

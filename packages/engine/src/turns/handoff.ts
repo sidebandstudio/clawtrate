@@ -233,3 +233,119 @@ export function taskHandoff(
     readTask: input.readTask,
   });
 }
+
+/** A task's title as a bot is told it: one line, cut, in straight quotes. */
+const quoted = (text: string): string => `"${named(text)}"`;
+
+/** Who sent a brief: "The bot <name>", or a bot since removed. */
+const botWho = (name: string | undefined): string =>
+  name === undefined ? "A bot since removed" : `The bot ${named(name)}`;
+
+/** The intro of a brief another bot sent with `message_bot`, which a task it started opens with. */
+export const briefIntro = (
+  bot: string | undefined,
+  title: string,
+  taskId: string,
+  read: boolean,
+): string =>
+  `${botWho(bot)} started this task for you from its task ${quoted(title)} (task_id ${taskId}). ` +
+  "This is its brief: the message it chose to send you. You are not given its conversation." +
+  (read
+    ? ` When the brief is not enough, ${readTask.name} with that task_id reads that task, and ` +
+      "no other of its tasks."
+    : "");
+
+/** The intro of a reply that came back to the task whose `message_bot` call started its task. */
+export const replyIntro = (
+  bot: string | undefined,
+  title: string,
+  taskId: string,
+  read: boolean,
+): string =>
+  `${botWho(bot)} answered the message you sent it from this task, in its task ` +
+  `${quoted(title)} (task_id ${taskId}). This is its reply.` +
+  (read ? ` ${readTask.name} with that task_id reads that task.` : "");
+
+/** What a turn whose message is a brief says after it: the brief itself is in the handoff. */
+export const briefTurnText = "Answer the brief above.";
+/** What a turn whose message is a reply that came back says after it. */
+export const replyTurnText = "The reply above answers what you asked. Carry on with this task.";
+
+/**
+ * A brief from another bot, as the turn whose message it is gives it: through `buildHandoff`, with
+ * its own intro and none of the sending bot's conversation. Either the message that opens a task
+ * that bot started (the task's `startedBy`), or its reply that came back to the task whose call
+ * started its own (the message's `fromTask`). Undefined for any other message. From the record.
+ */
+export function briefHandoff(
+  record: EngineRecord,
+  input: { taskId: string; message: Message; timeZone: string; readTask: boolean },
+): { handoff: string; text: string } | undefined {
+  const { message } = input;
+  const sender = message.fromBot;
+  // A check-in's run names its own bot: never a brief.
+  if (sender === null || message.checkInId !== null) return undefined;
+  const task = record.view((state) => state.task(input.taskId));
+  if (task?.botId === sender) return undefined;
+  const reply = message.fromTask !== undefined;
+  const fromTask = reply ? message.fromTask : task?.startedBy?.taskId;
+  if (fromTask === undefined || task === undefined) return undefined;
+  if (!reply && task.startedBy?.botId !== sender) return undefined;
+  const name = record.shell().bots.find((each) => each.id === sender)?.name;
+  const title = record.view((state) => state.task(fromTask))?.title ?? "";
+  const intro = (reply ? replyIntro : briefIntro)(name, title, fromTask, input.readTask);
+  const handoff = buildHandoff({
+    intro,
+    entries: [
+      {
+        id: message.id,
+        who: botWho(name),
+        text: message.text,
+        at: message.createdAt,
+        files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
+          (file) => file.name,
+        ),
+      },
+    ],
+    earlier: false,
+    files: [],
+    moreFiles: false,
+    timeZone: input.timeZone,
+    readTask: false,
+  });
+  if (handoff === undefined) return undefined;
+  return { handoff, text: reply ? replyTurnText : briefTurnText };
+}
+
+/** The intro of the replies that came back to a task after its call's wait for them ended. */
+export const LATE_REPLIES_INTRO =
+  "These replies came back to this task from other bots after your wait for them ended, from " +
+  "Clawtrate's record. They are not new requests: use them as you need with the message that " +
+  "follows.";
+
+/**
+ * The replies `replies` that came back late to a task, as its next turn gives them: through
+ * `buildHandoff`, each as the bot that wrote it, with the task it was written in. Undefined for
+ * none. From the record.
+ */
+export function lateRepliesHandoff(
+  record: EngineRecord,
+  input: { replies: readonly Message[]; timeZone: string },
+): string | undefined {
+  const { bots } = record.shell();
+  return buildHandoff({
+    intro: LATE_REPLIES_INTRO,
+    entries: input.replies.map((message) => ({
+      id: message.id,
+      who: `${botWho(bots.find((each) => each.id === message.fromBot)?.name)}, from task_id ${message.fromTask ?? ""}`,
+      text: message.text,
+      at: message.createdAt,
+      files: [],
+    })),
+    earlier: false,
+    files: [],
+    moreFiles: false,
+    timeZone: input.timeZone,
+    readTask: false,
+  });
+}

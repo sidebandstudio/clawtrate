@@ -45,7 +45,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { fileRequest, type RequestFile } from "./ReplyFiles.tsx";
 import { useBridge } from "./bridge.tsx";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
@@ -308,7 +307,6 @@ export function Composer({
   onClearNotices,
   onAnnounce,
   focusRef,
-  requestFile,
   addDraft,
   limits,
   holding = null,
@@ -329,7 +327,6 @@ export function Composer({
   onClearNotices: () => void;
   onAnnounce: (text: string) => void;
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
-  requestFile?: React.RefObject<RequestFile | null>;
   /** Adds words and linked tasks to the draft, after what it holds: nothing is sent. */
   addDraft?: React.RefObject<AddDraft | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
@@ -429,21 +426,6 @@ export function Composer({
   const [active, setActive] = useState(0);
   /** Where the caret goes once the field shows the text just set, if somewhere. */
   const caretAt = useRef<number | null>(null);
-  useImperativeHandle(
-    requestFile,
-    () => (name) => {
-      if (!connected || holding || !focusRef.current) return;
-      const request = fileRequest(name);
-      const next = text.endsWith(request) ? text : text + (text ? "\n\n" : "") + request;
-      if (next !== text) {
-        caretAt.current = next.length;
-        setText(next);
-        onAnnounce("File request added to your draft.");
-      }
-      focusRef.current.focus();
-    },
-    [connected, holding, text, focusRef, setText, onAnnounce],
-  );
   useLayoutEffect(() => {
     if (caretAt.current === null) return;
     focusRef.current?.setSelectionRange(caretAt.current, caretAt.current);
@@ -2204,6 +2186,8 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
+  // The engine hasn't got it yet: Edit and Cancel would name a message it has never seen.
+  const going = message.onItsWay === true;
   const edit = (
     <button
       type="button"
@@ -2234,7 +2218,7 @@ export function ShelfRow({
       <span className="shelf-text">
         <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
       </span>
-      {(engine ? !message.replyToId : held) && edit}
+      {!going && (engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (
         <button
           type="button"
@@ -2246,15 +2230,17 @@ export function ShelfRow({
           Send now
         </button>
       )}
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        {...writing}
-        onClick={() => send("cancelQueued")}
-      >
-        Cancel
-      </button>
+      {!going && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          {...writing}
+          onClick={() => send("cancelQueued")}
+        >
+          Cancel
+        </button>
+      )}
     </div>
   );
 }

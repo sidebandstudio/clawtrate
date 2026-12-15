@@ -170,8 +170,9 @@ textarea {
   padding: 0 18px;
   border: 0;
   border-radius: var(--radius-pill);
-  /* A button looks like a button at rest: a grey that shows on the page and on a card. */
-  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
+  /* A button looks like a button at rest: its fill or its line shows on the page and on a card. */
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
   text-decoration: none;
@@ -181,7 +182,7 @@ textarea {
 }
 
 .button:hover {
-  background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
+  background: var(--button-fill-hover);
 }
 
 /* Words that unfold more in place (standard, rule 8): muted words with a small chevron that
@@ -223,6 +224,7 @@ textarea {
 /* The primary action is neutral and high contrast, never the accent. */
 .button[data-variant="primary"] {
   background: var(--bg-inverse);
+  box-shadow: none;
   color: var(--text-inverse);
 }
 
@@ -232,6 +234,7 @@ textarea {
 
 .button[data-variant="quiet"] {
   background: transparent;
+  box-shadow: none;
   color: var(--text-muted);
 }
 
@@ -260,6 +263,7 @@ textarea {
 .button:disabled:hover,
 .button[aria-disabled="true"]:hover {
   background: color-mix(in srgb, var(--bg-bubble) 90%, var(--text));
+  box-shadow: none;
   color: var(--text-muted);
   cursor: default;
 }
@@ -3916,6 +3920,7 @@ button.settings-card-open:hover {
 /* A destructive confirmation: the danger colour on its soft fill, never opacity. */
 .button[data-variant="danger"] {
   background: var(--danger-soft);
+  box-shadow: none;
   color: var(--danger);
 }
 

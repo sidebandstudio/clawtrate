@@ -8,6 +8,7 @@ import {
   OTTO_DISK,
   picture,
   pictureOnly,
+  settingsPage,
   SIZES,
   THEMES,
 } from "./fixture.ts";
@@ -390,22 +391,23 @@ test.describe("1440 dark, the AI prompt", () => {
   });
 });
 
-test("F-227: Cmd/Ctrl+, opens Settings, which has a Gateway section; focus stays inside it, and Escape gives it back", async ({
+test("F-227: Cmd/Ctrl+, opens Settings in the window, which has a Gateway section; Escape goes back to the chats and gives focus back", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   const opener = page.locator(".transcript");
   await opener.focus();
   await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Close settings" })).toBeFocused();
+  const dialog = settingsPage(page);
+  await expect(dialog.first()).toBeVisible();
+  // It opens on Accounts, with focus on its heading.
+  await expect(dialog.getByRole("heading", { level: 3 })).toHaveText("Accounts");
+  await expect(dialog.getByRole("heading", { level: 3 })).toBeFocused();
   await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   await expect(dialog.getByRole("heading", { level: 3 })).toHaveText("Gateway");
-  // Behind it, nothing can take focus; Tab stays inside, and Escape gives focus back.
-  await expect(page.locator(".shell")).toHaveAttribute("inert", "");
-  for (let i = 0; i < 6; i += 1) await page.keyboard.press("Tab");
-  expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  // A page in the window, not a dialog over it: the rest of the shell stays usable, and Escape
+  // goes back to the chats with focus where it was.
+  await expect(page.locator(".shell")).not.toHaveAttribute("inert", "");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
@@ -415,5 +417,5 @@ test("F-227: Cmd/Ctrl+, opens Settings, which has a Gateway section; focus stays
     .last()
     .click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(dialog).toBeVisible();
+  await expect(dialog.first()).toBeVisible();
 });

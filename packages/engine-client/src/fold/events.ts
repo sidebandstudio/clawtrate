@@ -7,6 +7,7 @@ import {
   type HandoffStop,
   type Message,
   type Payload,
+  type RequestAction,
   type StoredEvent,
   type TaskChange,
   type TaskLink,
@@ -98,6 +99,15 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
 /** Where a message came into its turn among the calls (`Message.callsBefore`), when the engine says. */
 const callsBeforeOf = (value: unknown) => (typeof value === "number" ? { callsBefore: value } : {});
 
+/** The question a person's answer answers, by its turn and its id, as the engine sent it. */
+function answersOf(value: unknown): Pick<Message, "answers"> {
+  if (typeof value !== "object" || value === null) return {};
+  const { turnId, requestId } = value as Record<string, unknown>;
+  return typeof turnId === "string" && typeof requestId === "string"
+    ? { answers: { turnId, requestId } }
+    : {};
+}
+
 /** A turn for the message; a message that could not steer the turn it was sent to has its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
   const messages = change(
@@ -167,6 +177,7 @@ export const PROJECT: Record<string, Projector> = {
       status: typeof payload.status === "string" ? payload.status : "sent",
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
       fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
+      ...(typeof payload.fromTask === "string" ? { fromTask: payload.fromTask } : {}),
       file: null,
       files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
       links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],
@@ -184,6 +195,7 @@ export const PROJECT: Record<string, Projector> = {
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
       ...callsBeforeOf(payload.callsBefore),
+      ...answersOf(payload.answers),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -540,6 +552,7 @@ export const PROJECT: Record<string, Projector> = {
         status: "open",
         answer: null,
         createdAt: event.occurredAt,
+        ...(payload.action === undefined ? {} : { action: payload.action as RequestAction }),
       };
       next = { ...record, requests: [...record.requests, request] };
     }
@@ -557,6 +570,7 @@ export const PROJECT: Record<string, Projector> = {
       ...request,
       status: "answered",
       answer: event.payload.answer,
+      answeredAt: event.occurredAt,
     })),
   "request.closed": (record, event) =>
     editRequest(record, event.payload, (request) =>
