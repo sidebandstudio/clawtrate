@@ -279,20 +279,24 @@ async function expectMoving(
     throw new Error(stillWords(look, workingAvatar(await layout(), bot) !== undefined));
 }
 
-/** The visible part of each bubble in a chat, in screen points. */
+/**
+ * The visible part of your bubble and of the bot's message in a chat, in screen points. The bot's
+ * message has no bubble: its words go across the chat (#2874), and one line of them is shorter
+ * than a bubble.
+ */
 function chatBubbles(at: Awaited<ReturnType<typeof layout>>) {
   const view = at.get("transcript")![0]!;
-  const shown = (id: string) => {
-    const box = at.get(id)!.find((b) => Math.min(b.y2, view.y2) - Math.max(b.y1, view.y1) > 30)!;
-    return { ...box, y1: Math.max(box.y1, view.y1), y2: Math.min(box.y2, view.y2) };
+  const shown = (id: string, tall: number) => {
+    const box = at.get(id)?.find((b) => Math.min(b.y2, view.y2) - Math.max(b.y1, view.y1) > tall);
+    expect(box, `${id} in view`).toBeDefined();
+    return { ...box!, y1: Math.max(box!.y1, view.y1), y2: Math.min(box!.y2, view.y2) };
   };
-  const user = shown("turn-user");
-  const bot = shown("turn-bot");
+  const user = shown("turn-user", 30);
+  const bot = shown("turn-bot", 12);
   const width = view.x2;
   expect(user.x2).toBeGreaterThan(width - 24);
   expect(user.x1).toBeGreaterThan(width * 0.2);
   expect(bot.x1).toBeLessThan(24);
-  expect(bot.x2).toBeLessThan(width * 0.9);
   return { view, width, user, bot };
 }
 
@@ -4793,18 +4797,17 @@ describe("the iOS app", () => {
 
       async function checkChat(choice: "accent" | "neutral", shot: string) {
         await steps(shot, openChat);
-        const { width, user, bot } = chatBubbles(await layout());
+        const { width, user } = chatBubbles(await layout());
         try {
           for (const [scheme, c] of [
             ["light", LIGHT],
             ["dark", DARK],
           ] as const) {
             simctlOnce(["ui", env.device, "appearance", scheme]);
+            // Beside your bubble is the chat's background, which shows the scheme has drawn.
             const pixel = await until(`chat to draw in ${scheme}`, async () => {
               const read = screen(width);
-              return near(read(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(c["bg-bubble"]))
-                ? read
-                : null;
+              return near(read(user.x1 - 8, (user.y1 + user.y2) / 2), rgb(c.bg)) ? read : null;
             });
             const fill = rgb(c[choice === "accent" ? "bubble-user" : "bg-inverse"]);
             const ink = rgb(c[choice === "accent" ? "bubble-user-text" : "text-inverse"]);
@@ -5545,7 +5548,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
+    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
     // Ten minutes between its two messages, on a runner four times slower than here.
     { tags: ["engine"], timeout: 60 * 60_000 },
     async ({ annotate }) => {
@@ -5654,14 +5657,15 @@ describe("the iOS app", () => {
         notSee(".*\\*\\*.*"),
       ]);
       await shoot("engine-transcript");
-      // Your bubble on the right in your colour, the bot's on the left in the raised fill.
+      // Your bubble on the right in your colour; the bot's words on the left with no fill behind
+      // them (#2874).
       const at = await layout();
       const { width, user, bot } = chatBubbles(at);
       const pixel = screen(width);
       expect(near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), rgb(LIGHT["bubble-user"]))).toBe(
         true,
       );
-      expect(near(pixel(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(LIGHT["bg-bubble"]))).toBe(true);
+      expect(near(pixel(bot.x1 + 2, (bot.y1 + bot.y2) / 2), rgb(LIGHT.bg))).toBe(true);
 
       // The status strip stays above the scroll view with the task's title below it.
       await proxy.cut();
