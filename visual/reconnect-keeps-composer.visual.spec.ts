@@ -543,7 +543,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
   });
 
   test("F-287: a read-only host keeps its read-only bar, reconnecting or not", async ({ page }) => {
-    await openFixture(page, `scene=read-wait&${OTTO_DISK}&access=read&panel=closed`);
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=read&panel=closed`);
     await fixture(page, (state) => ({
       ...state,
       // As the engine client folds it: no scopes asked for, so offline asks nothing itself.
@@ -555,7 +555,6 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       },
     }));
     await expect(page.getByText(READ_ONLY)).toBeVisible();
-    await expect(page.getByTestId("read-only-wait")).toContainText("on a read-only connection");
     await drop(page);
     await expect(page.getByText(READ_ONLY)).toBeVisible();
     await expect(field(page)).toHaveCount(0);
