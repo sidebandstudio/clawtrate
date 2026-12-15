@@ -7233,7 +7233,7 @@ describe("the iOS app", () => {
             see({ id: "task-model-choice", text: "Garden Large" }),
             see({ id: "task-model-choice", text: "Garden Small" }),
             notSee({ text: ".*garden-.*" }),
-            scrollTo({ id: "task-model-inherit" }, "DOWN"),
+            scrollTo({ id: "task-model-inherit" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
             see({ id: "task-model-inherit", text: lit("Use Ada's own") }),
           ]);
           await shoot(`engine-profile-picker-${tag}`, "dark");
