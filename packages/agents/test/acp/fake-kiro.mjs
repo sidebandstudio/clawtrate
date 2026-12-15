@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // A made-up stand-in for Kiro's program, for the tests that run a real child process. It is
-// shaped from Kiro's own documentation of `kiro-cli acp` on its V3 engine and of `kiro-cli whoami`
-// (kiro.dev/docs/cli/acp, kiro.dev/docs/cli/v3/acp-migration, kiro.dev/docs/reference/cli-commands),
-// never from a real run: no model and no account is behind it.
+// shaped as a real run of `kiro-cli acp` on its V3 engine and of `kiro-cli whoami` showed them,
+// and, signed out, as Kiro's own documentation describes it (kiro.dev/docs/cli/acp): no model and
+// no account is behind it.
 //
 // - `whoami` prints "Logged in with Builder ID" and an address; signed out it fails.
 // - `acp --agent-engine=v3` speaks ACP; any other start fails at once.
 // - Signed out (FAKE_KIRO_SIGNED_OUT=1), `initialize` lists one way to sign in and every request
 //   after it is refused with the protocol's auth-required code.
-// - Its model is a setting with the id "model" and no category, set with
-//   `session/set_config_option`.
+// - Its handshake names no version.
+// - Its model is a setting with the id and category "model", set with
+//   `session/set_config_option`. A new session's answer leaves it out, and an update gives it a
+//   few milliseconds later, as when its model list has not loaded yet.
+// - `session/delete` deletes a conversation.
 // - A prompt that says "shell" asks for permission first with its four options, then says what it
 //   did; any other prompt is answered with the model it ran on.
 import { createInterface } from "node:readline";
@@ -42,6 +45,7 @@ const configOptions = () => [
   {
     id: "model",
     name: "Model",
+    category: "model",
     type: "select",
     currentValue: model,
     options: [
@@ -73,10 +77,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         protocolVersion: 1,
         agentCapabilities: {
           loadSession: true,
-          promptCapabilities: { image: true },
-          mcpCapabilities: { http: true },
+          promptCapabilities: { image: true, embeddedContext: true },
+          mcpCapabilities: { http: true, sse: true },
+          sessionCapabilities: { list: {}, close: {}, delete: {} },
         },
-        agentInfo: { name: "kiro-cli", version: "3.8.2" },
         authMethods: signedOut
           ? [
               {
@@ -95,7 +99,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (method === "session/new") {
-    send({ id, result: { sessionId: `kiro in ${process.cwd()}`, configOptions: configOptions() } });
+    const sessionId = `kiro in ${process.cwd()}`;
+    send({ id, result: { sessionId, configOptions: [] } });
+    // A few milliseconds later, as Kiro's own update came.
+    setTimeout(
+      () =>
+        send({
+          method: "session/update",
+          params: {
+            sessionId,
+            update: { sessionUpdate: "config_option_update", configOptions: configOptions() },
+          },
+        }),
+      5,
+    );
+  } else if (method === "session/delete") {
+    send({ id, result: {} });
   } else if (method === "session/load") {
     send({ id, result: { configOptions: configOptions() } });
   } else if (method === "session/set_config_option") {

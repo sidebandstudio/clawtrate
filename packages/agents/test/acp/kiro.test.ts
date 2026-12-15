@@ -1,5 +1,5 @@
 // Kiro on the ACP adapter, against stand-ins only: a scripted agent, and a made-up program
-// (`fake-kiro.mjs`) shaped from Kiro's documentation of `kiro-cli acp` and `kiro-cli whoami`. No
+// (`fake-kiro.mjs`) shaped as a real run of `kiro-cli acp` and `kiro-cli whoami` showed them. No
 // real Kiro runs here, and nothing reads or writes a Kiro folder or sign-in.
 import { chmodSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -22,10 +22,11 @@ import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 const FAKE = fileURLToPath(new URL("./fake-kiro.mjs", import.meta.url));
 const PATH = process.env.PATH ?? "";
 
-/** Kiro's model setting as its V3 engine gives it: by its id, with no category. */
+/** Kiro's model setting as its V3 engine gives it. */
 const MODEL_SETTING = {
   id: "model",
   name: "Model",
+  category: "model",
   type: "select",
   currentValue: "auto",
   options: [
@@ -34,15 +35,16 @@ const MODEL_SETTING = {
   ],
 };
 
-/** What Kiro says it can do in its handshake, as its documentation shows it. */
+/** What Kiro says it can do in its handshake. */
 const KIRO_CAPABILITIES = {
   loadSession: true,
-  promptCapabilities: { image: true },
-  mcpCapabilities: { http: true },
+  promptCapabilities: { image: true, embeddedContext: true },
+  mcpCapabilities: { http: true, sse: true },
+  sessionCapabilities: { list: {}, close: {}, delete: {} },
 };
 
-/** A scripted Kiro: its handshake, its version and its model setting. */
-function scriptedKiro(version = "3.8.2"): ScriptedAcp {
+/** A scripted Kiro: its handshake, which names no version, and its model setting. */
+function scriptedKiro(): ScriptedAcp {
   let current = "auto";
   const options = () => [{ ...MODEL_SETTING, currentValue: current }];
   return new ScriptedAcp(KIRO_CAPABILITIES)
@@ -50,11 +52,11 @@ function scriptedKiro(version = "3.8.2"): ScriptedAcp {
       call.answer({
         protocolVersion: 1,
         agentCapabilities: KIRO_CAPABILITIES,
-        agentInfo: { name: "kiro-cli", version },
         authMethods: [],
       }),
     )
     .on("session/new", (call) => call.answer({ sessionId: SESSION, configOptions: options() }))
+    .on("session/delete", (call) => call.answer({}))
     .on("session/set_config_option", (call) => {
       if (call.params.configId === "model") current = String(call.params.value);
       call.answer({ configOptions: options() });
@@ -162,7 +164,7 @@ describe("a Kiro session", () => {
     expect(Object.keys(declared).sort()).toEqual(["fs", "terminal"]);
   });
 
-  it("reads its model setting by its id, and sets the model chosen before the prompt", async () => {
+  it("reads its model setting, and sets the model chosen before the prompt", async () => {
     const { session, heard, acp } = await open();
     expect(session.settings.model).toEqual({
       route: { configId: "model" },
@@ -188,19 +190,40 @@ describe("a Kiro session", () => {
     });
   });
 
-  it("a setting that names its category is still read by its category first", async () => {
-    const byCategory = { ...MODEL_SETTING, id: "chosen", category: "model", currentValue: "fast" };
+  it("a model setting with no category is read by Kiro's own id for it", async () => {
+    const { category: _, ...byId } = MODEL_SETTING;
     const acp = scriptedKiro().on("session/new", (call) =>
-      call.answer({
-        sessionId: SESSION,
-        configOptions: [{ ...MODEL_SETTING, currentValue: "auto" }, byCategory],
-      }),
+      call.answer({ sessionId: SESSION, configOptions: [byId] }),
     );
     const { session } = await open(acp);
-    expect(session.settings.model).toMatchObject({
-      route: { configId: "chosen" },
-      current: "fast",
+    expect(session.settings.model).toMatchObject({ route: { configId: "model" }, current: "auto" });
+  });
+
+  it("opened before its model list loaded, it waits for the model setting in an update", async () => {
+    const acp = scriptedKiro().on("session/new", (call) => {
+      call.answer({ sessionId: SESSION, configOptions: [] });
+      // A moment later, as Kiro does once its list has loaded.
+      setTimeout(
+        () => acp.update({ sessionUpdate: "config_option_update", configOptions: [MODEL_SETTING] }),
+        5,
+      );
     });
+    const { session } = await open(acp);
+    expect(session.settings.model).toMatchObject({ route: { configId: "model" }, current: "auto" });
+  });
+
+  it("waits no longer than its time for a model setting that never comes", async () => {
+    const clock = new ManualClock();
+    const acp = scriptedKiro().on("session/new", (call) =>
+      call.answer({ sessionId: SESSION, configOptions: [] }),
+    );
+    const adapter = new AcpAdapter({ agent: KIRO, version: "1", start: () => acp.process, clock });
+    const opening = adapter.openSession(BASE) as Promise<AcpSession>;
+    await flush();
+    clock.pass(KIRO.modelSettingWaitMs!);
+    const session = await opening;
+    expect(session.settings.model).toBeUndefined();
+    await session.close();
   });
 
   it("offers only Kiro's one-time choices for a permission, and sends the one chosen", async () => {
@@ -295,10 +318,10 @@ describe("a Kiro session", () => {
     });
   });
 
-  it("is not run on a Kiro that reports another major version", async () => {
-    await expect(open(scriptedKiro("2.40.0"))).rejects.toThrow(
-      "Kiro reports version 2.40.0; only Kiro 3.x is supported here, so nothing was sent to it",
-    );
+  it("runs although its handshake names no version", async () => {
+    const { acp } = await open();
+    expect(acp.sentOf("session/new")).toHaveLength(1);
+    expect(KIRO.majors).toBeUndefined();
   });
 });
 
@@ -336,7 +359,7 @@ const lookOf = (env: Record<string, string>, more: Partial<LookInput> = {}): Loo
 });
 
 describe("Kiro's stand-in program, run for real", () => {
-  it("a look: signed in by whoami, and its models from a session it opens and closes", async () => {
+  it("a look: signed in by whoami, and its models from a session it opens, deletes and closes", async () => {
     chmodSync(FAKE, 0o755);
     const adapter = new AcpAdapter({ agent: KIRO, version: "1", programPath: FAKE });
     const look = await adapter.look(lookOf({ PATH }));
@@ -370,6 +393,26 @@ describe("Kiro's stand-in program, run for real", () => {
       found: true,
       signedIn: false,
     });
+  });
+
+  it("a look deletes the empty session it opened from Kiro's own list", async () => {
+    const acp = scriptedKiro();
+    const adapter = new AcpAdapter({
+      agent: KIRO,
+      version: "1",
+      programPath: FAKE,
+      startProgram: () => ({
+        ended: Promise.resolve({ code: 0, stdout: "Logged in with Builder ID\n" }),
+        stop() {},
+      }),
+      start: () => acp.process,
+    });
+    chmodSync(FAKE, 0o755);
+    const look = await adapter.look(lookOf({ PATH }));
+    expect(look).toMatchObject({ found: true, signedIn: true });
+    expect(acp.sentOf("session/delete").map((frame) => frame.params)).toEqual([
+      { sessionId: SESSION },
+    ]);
   });
 
   it("a look whose whoami says nothing, and whose session won't open, could not look", async () => {
