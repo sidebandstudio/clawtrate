@@ -48,7 +48,11 @@ const STATES: Record<string, RunTurn["state"]> = {
 function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
-      `SELECT id, status, started_at, ended_at, failure_kind, failure_message FROM turns
+      `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
+         status = 'running' AND stop_requested = 0 AND EXISTS (
+           SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
+         ) AS waiting
+       FROM turns
        WHERE id IN (SELECT value FROM json_each(?))`,
     )
     .all(JSON.stringify(ids));
@@ -58,6 +62,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
       String(row.id),
       {
         state: STATES[String(row.status)] as RunTurn["state"],
+        ...(row.waiting === 1 ? { waiting: true } : {}),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
         ...(row.failure_message === null ? {} : { failureMessage: String(row.failure_message) }),
         startedAt: number(row.started_at),
@@ -122,10 +127,11 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const rows = db
       .prepare(
         `SELECT * FROM check_in_runs WHERE check_in_id = ?
+           AND (? = 0 OR status = 'sent')
            AND (? IS NULL OR fired_at < ? OR (fired_at = ? AND id < ?))
          ORDER BY fired_at DESC, id DESC LIMIT ?`,
       )
-      .all(checkInId, ...afterValues(after), pages.limit + 1);
+      .all(checkInId, payload.sentOnly === true ? 1 : 0, ...afterValues(after), pages.limit + 1);
     const page = rows.slice(0, pages.limit).map(toRun);
     const turns = turnsOf(
       db,

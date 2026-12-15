@@ -706,7 +706,9 @@ A person sees check-ins as routines: every line and refusal of the engine's abou
 
 A check-in's `madeBy` and `source` are the engine's to say, from how its command came in: a client's `checkin.create` is the person's, one the import commits under the engine's own ids is the import's and keeps its `source`, and one a bot schedules with its `schedule_check_in` tool is that bot's. A client's `checkin.create` that names `source`, and a `checkin.create` or `checkin.update` that names `madeBy`, is refused. A check-in the import made carries `importedFrom`, `"openclaw"` or `"hermes"`, in `checkins.list` and `checkin.get`, taken from the start of its `source`; the client's routine for it carries the same field (`Routine.importedFrom` in `packages/core/src/routines.ts`). Any other check-in has none.
 
-Each run that `checkin.runs` gives has `turn`: `{ state, failureKind?, failureMessage?, startedAt, endedAt }` for the turn it started, read from that turn's row when the page is served (one statement for the page), with `state` `running` (queued or running), `done`, `failed` or `stopped` and the failure as the turn keeps it; null when the run started no turn or the turn went with its task.
+Each run in `checkin.runs` has a `turn` with its current `state` (`running` for queued or running, `done`, `failed` or `stopped`), `startedAt`, `endedAt` and any `failureKind` and `failureMessage`. The turn is null if the run started none or its task is gone. A running turn waiting on its own question or approval also has `waiting: true`. With `sentOnly: true`, the read returns only runs that sent their message, so the list can find the waiting turn even after later skips.
+
+A run skipped while the previous turn is busy keeps `skipped-busy`. The engine records “the last run is waiting for you.” if that turn needs an answer at the time of the skip. Otherwise it records “Its last run has not finished.” Answering later leaves the recorded reason alone.
 
 ### Bringing bots over
 

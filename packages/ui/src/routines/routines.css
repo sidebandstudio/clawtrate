@@ -362,6 +362,7 @@
   color: var(--text);
 }
 
+.r-row [data-tone="warn"],
 .r-run-status[role="status"] {
   color: var(--warn);
 }
