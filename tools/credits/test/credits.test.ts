@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { LIBATOMIC_VERSION } from "../../../apps/desktop/packaging/engine-pins.ts";
 import {
   buildDesktopNotices,
   buildEngineNotices,
@@ -77,6 +78,15 @@ describe("official credits and third-party notices", () => {
     expect(desktop).toContain("linkedom ");
     expect(desktop).toContain("sucrase ");
     expect(generated["packages/engine/third-party-notices.txt"]).toContain("croner 10.0.1");
+  });
+
+  it("links libatomic to the Ubuntu source build the engine ships", () => {
+    const library = readManual(REPO_ROOT).runtimeNotes.find((note) =>
+      note.name.startsWith("libatomic,"),
+    );
+    expect(library?.sourceUrl).toBe(
+      `https://launchpad.net/ubuntu/+source/gcc-12/${LIBATOMIC_VERSION}`,
+    );
   });
 
   it("lists every existing ported-code and third-party-logo file in tools/credits/manual.json", () => {
