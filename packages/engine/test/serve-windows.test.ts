@@ -47,6 +47,9 @@ import {
 } from "../src/serve.ts";
 import { TUNNEL_RECORD, type TunnelStarter } from "../src/tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
+import { DEVICE_SCOPES } from "../src/devices/devices.ts";
+import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
+import { connect, type Frame, type Peer } from "./socket.ts";
 
 const RUN_SECRET = "serve-windows-run-secret-3b8e-41d0-9c62-7a5f";
 const HOST = "box.tailnet.example";
@@ -115,12 +118,16 @@ const lan: LanSetUp = {
   },
 };
 
-async function serveIn(personHome: string, argv: string[]) {
+async function serveIn(
+  personHome: string,
+  argv: string[],
+  codex = new ScriptedAgent({ turns: [] }),
+) {
   const out = output();
   const stop = new AbortController();
   const serving = await runServe({
     argv,
-    agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+    agents: new Map([["codex", codex]]),
     env: { ENGINE_TEST: "yes" },
     personHome,
     platform: "win32",
@@ -176,6 +183,24 @@ const refusedBy = (promise: Promise<unknown>): Promise<Refusal> =>
     },
     (error: unknown) => error as Refusal,
   );
+
+/** The first frame `peer` is sent that `match` takes, skipping the others. */
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let commands = 0;
+/** The id the engine gave what `kind` made, once it is answered. */
+async function made(peer: Peer, kind: string, payload: Frame): Promise<string> {
+  const id = `serve-windows-${++commands}`;
+  peer.send({ t: "command", id, kind, payload });
+  const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
+  expect(result).toMatchObject({ ok: true });
+  return (result.made as string[])[0]!;
+}
 
 /**
  * The words Windows PowerShell 5.1 reads in the command at the end of `line`, as a person who
@@ -294,6 +319,71 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
       if (!name.isFile()) continue;
       expect(readFileSync(join(name.parentPath, name.name)).includes(RUN_SECRET)).toBe(false);
     }
+  });
+
+  it("lets a paired device run a bot's turn, come back with its own token, and not after sharing off", async () => {
+    const { personHome, home } = homes();
+    const port = await freePort();
+    const reply = "Hello from the scripted agent.";
+    const codex = new ScriptedAgent({ turns: [[{ type: "say", pieces: [reply] }]] });
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(port)], codex);
+    const paired = await command(runPair, personHome, ["--home", home, "--host", HOST, "--json"]);
+    const { code } = JSON.parse(paired.text) as { code: string };
+
+    const phone = await connect(port, { host: HOST });
+    phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    const welcome = await phone.next();
+    expect(welcome).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
+    const { token } = (welcome as { device: { token: string } }).device;
+    phone.send({ t: "follow", stream: "shell" });
+    const botId = await made(phone, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+    await until(
+      phone,
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+    );
+    phone.send({ t: "unfollow", stream: "shell" });
+    const taskId = await made(phone, "task.create", { botId, title: "Plan" });
+    phone.send({ t: "follow", stream: "task", taskId });
+    await until(phone, (frame) => frame.t === "task.snapshot");
+    await made(phone, "message.send", { taskId, text: "Hello" });
+    const events = await until(
+      phone,
+      (frame) =>
+        frame.t === "task.events" &&
+        (frame.events as Frame[]).some((event) => event.kind === "turn.ended"),
+    );
+    expect((events.events as Frame[]).find((event) => event.kind === "turn.ended")).toMatchObject({
+      payload: { status: "finished" },
+    });
+    phone.socket.close();
+    await phone.closed;
+
+    // Back with the token it was given, it finds the reply in the task.
+    const again = await connect(port, { host: HOST });
+    again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await again.next()).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
+    again.send({ t: "follow", stream: "task", taskId });
+    expect(JSON.stringify(await until(again, (frame) => frame.t === "task.snapshot"))).toContain(
+      reply,
+    );
+    expect((await command(runStatus, personHome, ["--home", home])).text).toContain(
+      "Sharing is on, with 1 device.",
+    );
+
+    // Sharing off closes the address the code was made for, and the token opens nothing.
+    await command(runSharingOff, personHome, ["--home", home]);
+    await expect(connect(port, { host: HOST })).rejects.toThrow("Unexpected server response: 403");
+    const refused = await connect(port);
+    refused.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await refused.next()).toEqual({ t: "refused", reason: "credential" });
+
+    await serving.stop();
+    expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
+    // Neither the code nor the token was printed.
+    expect(serving.out.text).not.toContain(code);
+    expect(serving.out.text).not.toContain(token);
   });
 
   it("uses the full path it checked for a home given as a drive alone or from the current folder", async () => {
