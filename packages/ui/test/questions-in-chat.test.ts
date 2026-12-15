@@ -14,6 +14,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type { Task as EngineTask } from "../../engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -81,12 +82,15 @@ const asked = (requestId: string, prompt: string) =>
   });
 
 /** Ada's long turn: a question answered, a steer, and a second question still open. */
-function asking(more: () => StoredEvent[] = () => []): Transcript {
+function asking(
+  more: () => StoredEvent[] = () => [],
+  bots: { id: string; name: string }[] = [],
+): Transcript {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: KEY,
     sequence: 0,
-    task: null,
+    task: { id: KEY, botId: "ada", startedBy: null } as unknown as EngineTask,
     messages: [],
     turns: [],
     items: [],
@@ -106,7 +110,7 @@ function asking(more: () => StoredEvent[] = () => []): Transcript {
     steer("s2", "And a bench", 6),
     asked("q2", BENCH),
   ]);
-  return { ...transcriptOf(KEY, record, 5), loadedAt: 5 };
+  return { ...transcriptOf(KEY, record, 5, undefined, bots), loadedAt: 5 };
 }
 
 /** The real Conversation, on the engine, drawn to HTML with this transcript loaded. */
@@ -212,6 +216,35 @@ describe("a bot's questions in a long turn on the engine", () => {
       `data-testid="approval-card"`,
       "Only the back yard",
       `data-testid="question-card"`,
+    ]);
+    expect(at.every((place) => place >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  it("draws a Messaged card where its call ended, above an answer given after it", () => {
+    const html = render(
+      asking(
+        () =>
+          ["running", "completed"].map((status) =>
+            event("item.changed", {
+              turnId: "u1",
+              itemId: "i1",
+              kind: "tool_call",
+              status,
+              title: "clawtrate: message_bot",
+              startedTaskId: "p2",
+              messagedBotId: "pip",
+            }),
+          ),
+        [{ id: "pip", name: "Pip" }],
+      ),
+    );
+    const at = places(html, [
+      "I&#x27;ll look at the beds first.",
+      "Messaged",
+      "Only the back yard",
+      `data-testid="question-quote"`,
+      "<p>Roses</p>",
     ]);
     expect(at.every((place) => place >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
