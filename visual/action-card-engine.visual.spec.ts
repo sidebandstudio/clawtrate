@@ -4,11 +4,9 @@
 // command's arguments as Readable does. With commands hidden, the run line stays after the reply
 // and its list opens under it. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
-// of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call is the
-// Codex adapter's own reading of what Codex sent (packages/agents/src/codex/items.ts).
+// of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
+// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts).
 import { test, type Locator, type Page } from "@playwright/test";
-import { workItem } from "../packages/agents/src/codex/items.ts";
-import type { ThreadItem } from "../packages/agents/src/codex/protocol/v2/ThreadItem.ts";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
@@ -147,21 +145,17 @@ async function turnIs(page: Page, held: TaskRecord) {
 
 const REFUSED = "You can make a bot only from your main conversation.";
 
-/** Otto's turn with one refused `make_bot` call, as the Codex adapter reads Codex's item. */
-function refused(error: string | null): TaskRecord {
+/** Otto's turn with one refused `make_bot` call, failed with the reason the adapter kept, if any. */
+function refused(detail: string | null): TaskRecord {
   const held = record(true);
-  const call = {
-    type: "mcpToolCall",
+  const item: WorkItem = {
+    ...held.items[0]!,
     id: "make-bot",
-    server: "clawtrate",
-    tool: "make_bot",
+    kind: "tool_call",
     status: "failed",
-    arguments: { name: "Pip" },
-    result: null,
-    error: error === null ? null : { message: error },
-  } as unknown as ThreadItem;
-  const { kind, status, title, detail } = workItem(call, true)!;
-  const item = { ...held.items[0]!, id: "make-bot", kind, status, title, detail: detail ?? null };
+    title: "clawtrate: make_bot",
+    detail,
+  };
   return { ...held, items: [item] };
 }
 
