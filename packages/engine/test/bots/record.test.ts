@@ -1022,6 +1022,13 @@ describe("bots in the record", () => {
       refused: `Bot's folder is missing. Put it back at ${join(botsRoot, botId)}, or remove Bot.`,
     });
     expect(record.view((state) => state.bot(botId)?.status)).toBe("ready");
+
+    // The queued change finds the folder gone too, and its report records it.
+    await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+    expect(record.shell().bots.find((bot) => bot.id === botId)).toMatchObject({
+      status: "failed",
+      missingFolder: join(botsRoot, botId),
+    });
   });
 
   it("writes a bot's file by a call held to the hash read, never through the record", async () => {
