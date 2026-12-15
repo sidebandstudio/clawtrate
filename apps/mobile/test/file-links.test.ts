@@ -117,7 +117,7 @@ const words = () =>
     .join("");
 const textOf = (node: ReactTestInstance | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 
 it("F-115: a reply's file link is read as a link to a file, not a web link", () => {
   expect(parseMarkdown(link("the report", `${ENGINE}/${TASK}/file-1`))).toEqual([
