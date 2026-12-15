@@ -58,11 +58,16 @@ const reads = new WeakMap<object, { key: string; read: Promise<string[] | null> 
 function askableIds(bridge: ClawtrateBridge, key: string): Promise<string[] | null> {
   const held = reads.get(bridge);
   if (held?.key === key) return held.read;
-  const read = bridge.invoke({ type: "listAskableSubscriptions" }).then(
-    ({ subscriptions }) => [...subscriptions],
+  const read = bridge
+    .invoke({ type: "listAskableSubscriptions" })
+    .then((answer) => {
+      const listed: unknown = answer?.subscriptions;
+      return Array.isArray(listed) && listed.every((id) => typeof id === "string")
+        ? [...(listed as string[])]
+        : null;
+    })
     // A gateway, or an engine from before the call: the command is not the app's there.
-    () => null,
-  );
+    .catch(() => null);
   reads.set(bridge, { key, read });
   return read;
 }
