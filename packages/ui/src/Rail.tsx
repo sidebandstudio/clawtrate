@@ -80,6 +80,7 @@ import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { dropIndex, edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   botRowLabel,
+  canUnfold,
   summarize,
   taskState,
   TASK_CAP,
@@ -892,10 +893,14 @@ export function Rail({
   );
   const pinHasRoutines = (botId: string) =>
     arranged.pinned.some((bot) => bot.id === botId && runsUnder(bot).length > 0);
+  const botHasArchived = (botId: string) =>
+    Boolean(interactive && (bots.find((bot) => bot.id === botId)?.archivedTasks ?? 0) > 0);
+  const hasExtraRows = (botId: string, pinned = false) =>
+    botHasArchived(botId) || (pinned && pinHasRoutines(botId));
   const owner =
     matches || pictures
       ? undefined
-      : arranged.pinned.find((bot) => selection.isOpen(bot.id, pinHasRoutines(bot.id)));
+      : arranged.pinned.find((bot) => selection.isOpen(bot.id, hasExtraRows(bot.id, true)));
 
   useEffect(() => {
     if (!announcement) return;
@@ -1566,7 +1571,7 @@ export function Rail({
     const botId = row.dataset.bot ?? null;
     const isPin = row.classList.contains("pin");
     const isBot = isPin || row.classList.contains("bot");
-    const hasPinRoutines = isPin && botId !== null && pinHasRoutines(botId);
+    const extraRows = botId !== null && hasExtraRows(botId, isPin);
     if (
       event.altKey &&
       event.shiftKey &&
@@ -1594,11 +1599,11 @@ export function Rail({
       !pictures &&
       isBot &&
       botId &&
-      !selection.isOpen(botId, hasPinRoutines)
+      !selection.isOpen(botId, extraRows)
     ) {
       event.preventDefault();
-      if (isPin) selection.unfoldOnly(botId, pinnedIds, hasPinRoutines);
-      else selection.toggleFold(botId);
+      if (isPin) selection.unfoldOnly(botId, pinnedIds, extraRows);
+      else selection.toggleFold(botId, extraRows);
     } else if (event.key === "ArrowLeft" && !pictures) {
       event.preventDefault();
       if (!isBot) {
@@ -1610,8 +1615,8 @@ export function Rail({
         } else {
           row.closest(".bot-group")?.querySelector<HTMLElement>(":scope > .bot")?.focus();
         }
-      } else if (botId && selection.isOpen(botId, hasPinRoutines))
-        selection.toggleFold(botId, hasPinRoutines);
+      } else if (botId && selection.isOpen(botId, extraRows))
+        selection.toggleFold(botId, extraRows);
     } else if (
       isBot &&
       botId &&
@@ -1804,6 +1809,7 @@ export function Rail({
     };
     const unreadTasks = tasks.filter((each) => isUnread(each, selection.unreadSeen));
     const only = tasks.length === 1 ? tasks[0]! : null;
+    const extraRows = hasExtraRows(bot.id, pinned);
     return tidy([
       ...(interactive
         ? [
@@ -1816,16 +1822,16 @@ export function Rail({
             { kind: "rule" as const },
           ]
         : []),
-      ...(tasks.length > 1 && !hidden && !pictures
+      ...(canUnfold(tasks, extraRows) && !hidden && !pictures
         ? [
             {
               kind: "item" as const,
-              label: selection.isOpen(bot.id) ? "Hide tasks" : "Show tasks",
+              label: selection.isOpen(bot.id, extraRows) ? "Hide tasks" : "Show tasks",
               icon: <ChevronIcon />,
               onSelect: after(() =>
-                pinned && !selection.isOpen(bot.id)
-                  ? selection.unfoldOnly(bot.id, pinnedIds)
-                  : selection.toggleFold(bot.id),
+                pinned && !selection.isOpen(bot.id, extraRows)
+                  ? selection.unfoldOnly(bot.id, pinnedIds, extraRows)
+                  : selection.toggleFold(bot.id, extraRows),
               ),
             },
             { kind: "rule" as const },
@@ -2290,11 +2296,12 @@ export function Rail({
       summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
       running,
     );
-    const open = place !== "search" && !pictures && selection.isOpen(bot.id);
+    const hasArchived = botHasArchived(bot.id);
+    const open = place !== "search" && !pictures && selection.isOpen(bot.id, hasArchived);
     // The row says what all of the bot's conversations say; the rows under it list all but its
     // main conversation, which the row itself opens (docs/design/bot-opens-main.md).
     const listed = tasksUnderBot(tasks);
-    const several = listed.length > 0 && !pictures;
+    const several = (listed.length > 0 || hasArchived) && !pictures;
     const routineRuns = place !== "search" && !pictures && (open || !several) ? runsUnder(bot) : [];
     const showTasks =
       open || (place !== "search" && !pictures && interactive && archivedOpen.has(bot.id));
@@ -2372,7 +2379,7 @@ export function Rail({
             className="icon-button bot-toggle"
             tabIndex={-1}
             aria-label={`${open ? "Hide" : "Show"} ${bot.name}'s tasks`}
-            onClick={() => selection.toggleFold(bot.id)}
+            onClick={() => selection.toggleFold(bot.id, hasArchived)}
           >
             <ChevronIcon />
           </button>
@@ -2412,7 +2419,7 @@ export function Rail({
       summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
       runningRoutine(bot.id),
     );
-    const several = !pictures && (tasksUnderBot(tasks).length > 0 || pinHasRoutines(bot.id));
+    const several = !pictures && (tasksUnderBot(tasks).length > 0 || hasExtraRows(bot.id, true));
     return (
       <li
         key={bot.id}
