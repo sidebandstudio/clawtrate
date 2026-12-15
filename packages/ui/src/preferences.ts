@@ -21,7 +21,12 @@ export function writePreference(key: string, value: string | null): void {
   }
 }
 
-export type ThemeChoice = "system" | "light" | "dark";
+export const THEME_CHOICES = [
+  ["system", "Match the system"],
+  ["light", "Light"],
+  ["dark", "Dark"],
+] as const;
+export type ThemeChoice = (typeof THEME_CHOICES)[number][0];
 
 /** The theme for a viewer who has chosen none. */
 export const DEFAULT_THEME: ThemeChoice = "dark";
@@ -50,7 +55,11 @@ export function useTheme(): [ThemeChoice, (choice: ThemeChoice) => void] {
   return [choice, choose];
 }
 
-export type BubbleChoice = "accent" | "neutral";
+export const BUBBLE_CHOICES = [
+  ["accent", "Accent"],
+  ["neutral", "Neutral"],
+] as const;
+export type BubbleChoice = (typeof BUBBLE_CHOICES)[number][0];
 
 /**
  * Your messages' fill: the accent, or neutral (`--bg-inverse`). `?bubbles=`

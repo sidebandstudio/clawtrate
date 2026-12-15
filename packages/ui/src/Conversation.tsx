@@ -2308,8 +2308,13 @@ export function Conversation({
       <UsageNotes bot={bot} canSet={!info.readOnly} />
       <NameLine bot={bot} onAnnounce={onAnnounce} />
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
-      {task.isMain === true && !firstConversation && (
-        <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
+      {task.isMain === true && (
+        <JobLine
+          bot={bot}
+          connection={connection}
+          readOnly={info.readOnly}
+          firstConversation={firstConversation}
+        />
       )}
       {task.isMain === true && <NewBotLines bot={bot} />}
       {saved && <SavedWait connection={connection} />}

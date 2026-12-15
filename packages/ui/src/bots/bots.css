@@ -291,24 +291,13 @@ button.b-job-text {
   color: var(--text-faint);
 }
 
-/* The offer under a first job (#1743): its own line, Ask and a quiet Not now at its end. */
-.b-job-fact dd.b-job-offer-row {
-  flex-basis: 100%;
-  overflow: visible;
-}
-
+/* The offer in the line above the composer (#1743): Ask and a quiet Not now. */
 .b-job-offer {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
   justify-content: flex-end;
-}
-
-.b-job-offer-note {
-  flex-basis: 100%;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
 }
 
 /* new: what the bot is for, in a sentence or two, under its name. */
@@ -1226,6 +1215,36 @@ button.b-choice[data-state="unready"]:hover {
 
 .b-field .input {
   height: 44px;
+}
+
+/* First-bot setup fits whole in a 1440×900 window (#2913): its job field starts one line tall,
+   like Name, and grows as the person types, and its gaps are a step tighter. A phone scrolls. */
+@media (min-width: 688px) {
+  .b-sheet[data-first] .b-job {
+    height: auto;
+    min-height: 44px;
+    field-sizing: content;
+  }
+
+  /* Empty, it stays one line: its example, longer than the field, doesn't widen it to two. */
+  .b-sheet[data-first] .b-job:placeholder-shown {
+    field-sizing: fixed;
+  }
+
+  .b-sheet[data-first] .b-job::placeholder {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .b-sheet[data-first] .b-field,
+  .b-sheet[data-first] .b-group {
+    margin-top: var(--space-3);
+  }
+
+  .b-sheet[data-first] .b-copy-checks > li + li {
+    margin-top: var(--space-2);
+  }
 }
 
 /* Settings → Advanced: a switch kept on this device and its name on one line. */

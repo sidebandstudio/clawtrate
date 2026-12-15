@@ -3,20 +3,8 @@
 .updates-card > * + * {
   border-top: 1px solid var(--border);
 }
-.updates-section fieldset {
-  display: flex;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
 .updates-section label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
   margin-inline-start: 16px;
-  font-size: var(--text-md);
 }
 .updates-section input,
 .updates-section progress {

@@ -3630,6 +3630,39 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+.settings-card fieldset[role="radiogroup"] {
+  display: flex;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-card fieldset[role="radiogroup"] label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: var(--text-md);
+}
+
+.b-settings .settings-appearance > .b-row {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.settings-appearance fieldset {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+
+.settings-appearance input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 /* As an "i"'s card in a card is inset. */
 .settings-general .settings-card > .form-error {
   display: block;

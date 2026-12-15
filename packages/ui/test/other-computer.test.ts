@@ -33,6 +33,7 @@ import {
   WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
+import { appearance } from "./settings-fixtures.ts";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -91,6 +92,7 @@ function computerSection(
       createElement(BridgeProvider, {
         bridge: bridgeOf(state, kind),
         children: createElement(Settings, {
+          ...appearance,
           connection,
           info: { kind, version: "1.0.0" } as HostInfo,
           accounts: { ...initialAccountsState, status: "ready" },
