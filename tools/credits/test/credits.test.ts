@@ -122,7 +122,7 @@ describe("official credits and third-party notices", () => {
         expect.stringMatching(/^scheduler /),
       ]),
     );
-    expect([...bundled.difference(shipped)]).toEqual([]);
+    expect([...bundled].filter((label) => !shipped.has(label))).toEqual([]);
   }, 120_000);
 
   it("links libatomic to the Ubuntu source build the engine ships", () => {
