@@ -158,9 +158,77 @@ test.describe("1440", () => {
     await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Pip" });
     await expect(view(page).getByRole("button", { name: "New routine for Pip" })).toBeVisible();
     await open(page, "scene=main&routines=empty&access=admin");
+    await expect(view(page).locator('button[data-variant="primary"]')).toHaveCount(1);
     await expect(view(page).getByTestId("routines-empty").getByRole("button")).toHaveText(
       "New routine",
     );
+  });
+
+  test("F-191: select arrows sit inside the field", async ({ page }) => {
+    await open(page);
+    const bots = view(page).getByLabel("Bots", { exact: true });
+    await expect(bots).toHaveCSS("appearance", "none");
+    await expect(bots).not.toHaveCSS("background-image", "none");
+  });
+
+  test("F-191: routine and run rows leave space only for visible marks", async ({ page }) => {
+    await open(page);
+    await expect(row(page, "Morning digest").locator(".r-row-mark")).toHaveCSS("display", "none");
+    await row(page, "Morning digest").locator(".r-row-main").click();
+    const runs = view(page).getByTestId("run-row");
+    await expect(runs.first()).toBeVisible();
+    await expect(runs.first().locator(".r-row-mark")).toHaveCSS("display", "none");
+    await expect(runs.filter({ hasText: "Failed" }).first().locator(".glyph")).toBeVisible();
+  });
+
+  test("F-195: an unreadable cron explains how to fix it and lets you return to the picker", async ({
+    page,
+  }) => {
+    await open(page);
+    await fillNew(page);
+    await editor(page).getByRole("radio", { name: "Once" }).click();
+    await editor(page).getByText("More", { exact: true }).click();
+    await editor(page).getByLabel("Cron expression").fill("not a cron");
+    await save(page).click();
+    await expect(editor(page).getByLabel("Cron expression")).toHaveAccessibleDescription(
+      "This schedule can't be read. Try five parts, like 0 9 * * 1.",
+    );
+    expect(await sentTypes(page, ROUTINE_WRITES)).toEqual([]);
+    await editor(page).getByRole("button", { name: "Use schedule picker" }).click();
+    await expect(editor(page).getByRole("radio", { name: "Once" })).toBeFocused();
+    await expect(editor(page).getByTestId("preview")).toContainText("Runs once");
+    await expect(editor(page).getByLabel("Cron expression")).toHaveValue("");
+  });
+
+  test("F-196: the editor names the place and explains auto-detect in one sentence", async ({
+    page,
+  }) => {
+    await open(page);
+    await fillNew(page);
+    await expect(editor(page)).toContainText("This routine stays on New York time if you travel.");
+    const zone = editor(page).getByLabel("Time zone");
+    await zone.selectOption("Europe/Paris");
+    await expect(zone.locator("option:checked")).toHaveText("Paris");
+    await expect(zone).toHaveCSS("appearance", "none");
+  });
+
+  test("F-353: Once uses the device's time in the preview, list and saved routine", async ({
+    page,
+  }) => {
+    await open(page);
+    await fillNew(page);
+    await editor(page).getByRole("radio", { name: "Once" }).click();
+    await expect(editor(page).getByTestId("preview")).toHaveText(
+      "Runs once, Nov 17, 2026 at 8:00 AM, New York time.",
+    );
+    await editor(page).getByRole("button", { name: "Cancel" }).click();
+    const once = row(page, "Send the draft to Sam");
+    await expect(once).toContainText("Once, Nov 18, 2026 at 9:00 AM, New York · Next Wed 9:00 AM");
+    await once.locator(".r-row-main").click();
+    await expect(view(page).getByTestId("routine-next")).toHaveText("Wed Nov 18, 9:00 AM");
+    await expect(view(page).getByTestId("no-runs")).toContainText("The first is due Wed 9:00 AM.");
+    await expect(view(page)).not.toContainText("UTC");
+    expect((await view(page).innerText()).match(/New York/g)).toHaveLength(1);
   });
 
   test("F-189 F-354: a new routine is made in the form, and its page says it waits for its first time", async ({
@@ -202,7 +270,7 @@ test.describe("1440", () => {
     await editor(page).getByLabel("Cron expression").fill("*/5 * * * *");
     await expect(editor(page)).not.toContainText("at least 5 minutes apart");
     await editor(page).getByLabel("Cron expression").fill("99 * * * *");
-    await expect(editor(page)).toContainText("This Mac can't read this");
+    await expect(editor(page)).toContainText("This schedule can't be read.");
   });
 
   test("F-195: Save explains a one-shot time that passed while the editor was open", async ({
@@ -501,9 +569,9 @@ test.describe("1440", () => {
     await expect(editor(page)).toHaveCount(0);
     await expect(view(page).getByRole("heading", { name: "Weekly reading list" })).toBeVisible();
     expect(await created(page)).toMatchObject({ expr: "0 8 * * 1-5", tz: "Europe/London" });
-    await expect(view(page).getByTestId("routine-facts")).toContainText(
-      "Time zoneLondonEurope/London",
-    );
+    await expect(
+      view(page).getByTestId("routine-facts").getByText("London", { exact: true }),
+    ).toBeVisible();
     await view(page).getByRole("button", { name: "Edit", exact: true }).click();
     await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
   });
@@ -612,7 +680,7 @@ test.describe("1440", () => {
     // The viewer is in New York; Plan the week runs on Sundays at 5:00 PM, London time.
     await openPage(page, "Plan the week");
     const facts = view(page).getByTestId("routine-facts");
-    await expect(facts).toContainText("Time zoneLondonEurope/London");
+    await expect(facts.getByText("London", { exact: true })).toBeVisible();
     const next = await view(page).getByTestId("routine-next").textContent();
     await view(page).getByRole("button", { name: "Edit", exact: true }).click();
     await expect(editor(page).getByTestId("preview")).toContainText("London time");
@@ -644,7 +712,7 @@ test.describe("1440", () => {
       changed: ["name"],
       schedule: expect.objectContaining({ expr: "0 17 * * 0", tz: "Europe/London" }),
     });
-    await expect(facts).toContainText("Time zoneLondonEurope/London");
+    await expect(facts.getByText("London", { exact: true })).toBeVisible();
     await expect(view(page).getByTestId("routine-next")).toHaveText(next!);
   });
 

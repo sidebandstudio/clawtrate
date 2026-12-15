@@ -511,7 +511,7 @@ function Page({
   const tz = routineZone(routine.schedule);
   const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
-  const nextZone = nextRunZoneWords(routine, now, on);
+  const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   return (
     <>
       <p className="r-state" role="status" data-testid="routine-state">
@@ -531,6 +531,8 @@ function Page({
             <span className="glyph" data-state="failed" aria-hidden="true" />
             The last run failed.
           </>
+        ) : routine.schedule.kind === "at" ? (
+          "Runs once."
         ) : (
           `Runs ${schedule.written ? `on "${schedule.text}"` : schedule.text[0]!.toLowerCase() + schedule.text.slice(1)}.`
         )}
@@ -555,14 +557,10 @@ function Page({
               )}
             </dd>
           </div>
-          {/* An engine's cron runs in a zone, and its one-time run at an instant (UTC). */}
           {routine.schedule.kind !== "every" && routine.schedule.kind !== "other" && tz && (
             <div>
               <dt>Time zone</dt>
-              <dd>
-                {zoneCity(tz)}
-                <small>{tz}</small>
-              </dd>
+              <dd>{zoneCity(tz)}</dd>
             </div>
           )}
           <div>
@@ -1086,7 +1084,9 @@ export function RoutinesView({
           <button
             type="button"
             className={phone ? "icon-button" : "button"}
-            data-variant={phone ? undefined : "primary"}
+            data-variant={
+              phone || (mode === "list" && !nav.bot && count === 0) ? undefined : "primary"
+            }
             data-size={phone ? undefined : "sm"}
             aria-label={
               phone

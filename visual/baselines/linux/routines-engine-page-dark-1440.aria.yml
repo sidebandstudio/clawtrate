@@ -54,7 +54,7 @@
   - term: Schedule
   - definition: Weekdays at 8:00 AM
   - term: Time zone
-  - definition: New York America/New_York
+  - definition: New York
   - term: Next run
   - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
   - region "Runs":

@@ -1,0 +1,67 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Disk space watch, routine run": Disk space watch
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Nightly backup check, routine run, failed": Nightly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Show all 16"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+      - list "Marlow's tasks":
+        - listitem:
+          - button "Morning digest, routine run": Morning digest
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Routines":
+  - button "Back to routines"
+  - heading "Send the draft to Sam" [level=1]
+  - paragraph: Marlow
+  - button "Run now"
+  - button "Pause"
+  - button "Edit"
+  - button "More"
+  - status: Runs once.
+  - heading "Instruction" [level=3]
+  - paragraph: Send Sam the final draft of the newsletter intro.
+  - heading "When to run" [level=3]
+  - term: Schedule
+  - definition: Once, Nov 18, 2026 at 9:00 AM
+  - term: Time zone
+  - definition: New York
+  - term: Next run
+  - definition: Wed Nov 18, 9:00 AM
+  - region "Runs":
+    - heading "Runs" [level=3]
+    - paragraph: No runs yet. The first is due Wed 9:00 AM.
+  - status
+- status

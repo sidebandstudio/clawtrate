@@ -210,7 +210,7 @@ export function Editor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, on);
+  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt);
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
@@ -266,7 +266,7 @@ export function Editor({
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt, on);
+    const found = problems(draft, submittedAt);
     if (Object.keys(found).length > 0) {
       focusError(found);
       return;
@@ -602,7 +602,7 @@ export function Editor({
           <optgroup label={`${botName}'s routines`}>
             {zones.map((zone) => (
               <option key={zone} value={zone}>
-                {zoneCity(zone)} ({zone})
+                {zoneCity(zone)}
               </option>
             ))}
           </optgroup>
@@ -612,18 +612,16 @@ export function Editor({
             .filter((zone) => !zones.includes(zone))
             .map((zone) => (
               <option key={zone} value={zone}>
-                {zoneCity(zone)} ({zone})
+                {zoneCity(zone)}
               </option>
             ))}
           {draft.tz !== "auto" && !allZones.includes(draft.tz) && !zones.includes(draft.tz) && (
-            <option value={draft.tz}>{draft.tz}</option>
+            <option value={draft.tz}>{zoneCity(draft.tz)}</option>
           )}
         </optgroup>
       </select>
       {draft.tz === "auto" && (
-        <p className="r-hint">
-          Writes this device&apos;s zone, {viewerZone()}. It does not follow the device later.
-        </p>
+        <p className="r-hint">This routine stays on {zoneCity(viewerZone())} time if you travel.</p>
       )}
     </Field>
   );
@@ -661,7 +659,24 @@ export function Editor({
             When
           </span>
           {draft.cron.trim() ? (
-            <p className="r-hint">Set by the cron expression under More.</p>
+            <div className="r-inline">
+              <p className="r-hint">Set by the cron expression under More.</p>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => {
+                  set({ cron: "" });
+                  requestAnimationFrame(() =>
+                    bodyRef.current
+                      ?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
+                      ?.focus(),
+                  );
+                }}
+              >
+                Use schedule picker
+              </button>
+            </div>
           ) : (
             <>
               <ul
