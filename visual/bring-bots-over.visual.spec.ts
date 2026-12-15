@@ -144,7 +144,7 @@ const LISTED: ImportResult = {
         { code: "workspacesNotFound", where: "/Volumes/Archive/pip" },
         { code: "workspacesNotFound", where: "/Volumes/Archive/pip-old" },
       ],
-    ][at],
+    ][at]!,
   })),
 };
 
