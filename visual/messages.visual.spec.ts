@@ -517,8 +517,14 @@ test.describe("message actions", () => {
     const stops = async () => {
       await page.locator(".conversation-header .title-pill").focus();
       await expect(page.locator(".conversation-header .title-pill")).toBeFocused();
-      for (let count = 1; count <= 100; count++) {
+      let count = 0;
+      for (let pressed = 1; pressed <= 100; pressed++) {
         await page.keyboard.press("Tab");
+        // Jump to latest (F-752) shows once Tab has moved the view a screen back, in any chat.
+        const jumped = await page.evaluate(
+          () => document.activeElement?.matches('[data-testid="jump-latest"]') === true,
+        );
+        if (!jumped) count++;
         if (await field.evaluate((el) => el === document.activeElement)) return count;
       }
       return Infinity;
