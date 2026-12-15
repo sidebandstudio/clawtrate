@@ -72,6 +72,17 @@ export const shownId = (id: string): string =>
 
 const INSTRUCTIONS = mark("bot-instructions");
 
+/** A conversation id no program gives: loaded only to learn whether the program is signed in. */
+export const NO_CONVERSATION = "00000000-0000-4000-8000-000000000000";
+
+/**
+ * The command a turn's text would run in a program that reads its own commands from a prompt
+ * (`commandsInText`): the word after a "/" it starts with, space before it allowed, in lower case.
+ * A path, with a "/" of its own in that word, is not one.
+ */
+export const ownCommandIn = (words: string): string | undefined =>
+  /^\s*\/([^\s/]+)(?=\s|$)/u.exec(words)?.[1]?.toLowerCase();
+
 interface Turn {
   readonly id: string;
   readonly updates: TurnUpdates;
@@ -227,6 +238,28 @@ export class AcpSession implements AgentSession {
     } catch (error) {
       await this.close();
       throw this.#error(error);
+    }
+  }
+
+  /**
+   * Whether the program is signed in, as its answer to loading a conversation that can't exist
+   * says (`signInByLoad`): refused for want of a sign-in, it is not; not found, it is. Nothing is
+   * opened, sent or kept, and the process ends after. Undefined for any other answer.
+   */
+  async signedIn(version: string): Promise<boolean | undefined> {
+    this.#version = version;
+    try {
+      await this.#handshake();
+      if (this.#capabilities.loadSession !== true) return undefined;
+      const params = { sessionId: NO_CONVERSATION, cwd: this.#input.cwd, mcpServers: [] };
+      await this.#rpc.request<unknown>("session/load", params);
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof AcpRpcError)) return undefined;
+      if (error.code === ACP_ERRORS.authRequired) return false;
+      return error.code === ACP_ERRORS.resourceNotFound ? true : undefined;
+    } finally {
+      await this.close();
     }
   }
 
@@ -493,6 +526,15 @@ export class AcpSession implements AgentSession {
     const turn = newTurn(input.turnId);
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
+    // A command of the program's own could change what it does without asking: only one it names
+    // as harmless is sent.
+    const words = turnText(forConversation(input, this.#resumed), input.files);
+    const allowed = this.#agent.commandsInText;
+    const command = allowed === undefined ? undefined : ownCommandIn(words);
+    if (command !== undefined && !allowed!.includes(command)) {
+      const message = `${this.#agent.name} would run ${shownId(`/${command}`)} as one of its own commands, which a bot here doesn't run. Nothing was sent.`;
+      return this.#end(turn, { failure: { kind: "other", message } });
+    }
     const plan = this.#wanted(input);
     if ("refused" in plan) return this.#end(turn, { failure: plan.refused });
     // A set left unanswered retires the process before this turn ends; the next turn waits for
@@ -522,10 +564,7 @@ export class AcpSession implements AgentSession {
       this.#instructions = undefined;
     }
     // Every file is named by its path, for the agent to read with its own tools.
-    prompt.push({
-      type: "text",
-      text: turnText(forConversation(input, this.#resumed), input.files),
-    });
+    prompt.push({ type: "text", text: words });
     turn.dispatched = true;
     this.#rpc.request<unknown>("session/prompt", { sessionId: this.#sessionId, prompt }).then(
       (answer) => this.#end(turn, this.#ending(answer)),

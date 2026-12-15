@@ -72,9 +72,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const UNOFFERED = KNOWN_AGENTS.filter((kind) => !isOffered(kind));
 
 describe("the agents an engine knows and the ones it offers", () => {
-  it("offers Claude Code and Codex alone, and knows OpenCode and Kiro besides", () => {
+  it("offers Claude Code and Codex alone, and knows OpenCode, Kiro and GitHub Copilot besides", () => {
     expect([...AGENTS].sort()).toEqual(["claude", "codex"]);
-    expect(UNOFFERED).toEqual(["opencode", "kiro"]);
+    expect(UNOFFERED).toEqual(["opencode", "kiro", "copilot"]);
     for (const kind of UNOFFERED)
       expect(AGENTS.some((each) => each === (kind as string))).toBe(false);
   });
@@ -118,8 +118,14 @@ describe("the agents an engine knows and the ones it offers", () => {
     expect(installedBy("codex")).toBe("engine");
   });
 
-  it("says which kinds need a chosen model: OpenCode and Kiro, and neither offered one", () => {
-    expect(CHOICE_REQUIRED).toEqual({ codex: false, claude: false, opencode: true, kiro: true });
+  it("says which kinds need a chosen model: OpenCode, Kiro and GitHub Copilot, none offered one", () => {
+    expect(CHOICE_REQUIRED).toEqual({
+      codex: false,
+      claude: false,
+      opencode: true,
+      kiro: true,
+      copilot: true,
+    });
   });
 
   it("refuses a subscription, a bot or a change naming a kind it doesn't offer, saying so", async () => {

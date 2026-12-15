@@ -33,6 +33,12 @@ export const AGENT_FACTS: Readonly<
     plan: "Kiro",
     account: "Kiro sign-in",
   },
+  copilot: {
+    name: "GitHub Copilot",
+    maker: "GitHub",
+    plan: "Your Copilot plan",
+    account: "GitHub account",
+  },
 };
 
 /**
