@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { type Fixture, TASK } from "./link-chips-helpers.ts";
@@ -7,6 +7,24 @@ const missingFolder = {
   title: "Otto's folder is missing.",
   reason: "Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.",
 };
+
+const setMissing = (page: Page, missing: boolean) =>
+  page.evaluate(
+    (words) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => {
+          if (bot.id !== "otto") return bot;
+          const next = { ...bot };
+          if (words) next.missingFolder = words;
+          else delete next.missingFolder;
+          return next;
+        }),
+      }));
+    },
+    missing ? missingFolder : null,
+  );
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`A missing bot folder at ${size.name}`, () => {
@@ -66,13 +84,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("F-761: Instructions gives the same path and remedy", async ({ page }) => {
       await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=settings`);
       await onEngine(page);
-      await page.evaluate((missingFolder) => {
-        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-        clawtrateFixture.setState((state) => ({
-          ...state,
-          bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, missingFolder } : bot)),
-        }));
-      }, missingFolder);
+      await setMissing(page, true);
       await page.locator("[data-bs='instructions']").click();
       const instructions = page.getByTestId("instructions-page");
       await expect(instructions).toContainText(`${missingFolder.title} ${missingFolder.reason}`);
@@ -85,6 +97,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`missing-folder-work-dark-${size.name}.png`);
+    });
+
+    test("F-761: a Memory draft survives the folder going missing and coming back", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=details`);
+      await onEngine(page);
+      await page.getByRole("tab", { name: "Instructions" }).click();
+      const tab = page.getByRole("tabpanel", { name: "Instructions" });
+      await tab.getByRole("button", { name: /^Memory/ }).click();
+      const edit = tab.getByRole("button", { name: "Edit", exact: true }).first();
+      await edit.click();
+      const draft = tab.getByLabel("Memory text");
+      const save = tab.getByRole("button", { name: "Save memory" });
+      const text = "Keep the weekly notes together.";
+      await draft.fill(text);
+      await setMissing(page, true);
+      await expect(tab.getByRole("alert")).toHaveText(
+        `${missingFolder.title} ${missingFolder.reason}`,
+      );
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`missing-folder-memory-dark-${size.name}.png`);
+      await expect(draft).toHaveValue(text);
+      await expect(save).toBeDisabled();
+      await setMissing(page, false);
+      await expect(tab.getByRole("alert")).toHaveCount(0);
+      await expect(draft).toHaveValue(text);
+      await expect(save).toBeEnabled();
+      await tab.getByRole("button", { name: "Cancel" }).click();
+      await setMissing(page, true);
+      await expect(edit).toBeDisabled();
+      await expect(tab.getByRole("button", { name: "Delete" }).first()).toBeDisabled();
+      await expect(tab.getByRole("button", { name: /^Add/ }).first()).toBeDisabled();
     });
   });
 }

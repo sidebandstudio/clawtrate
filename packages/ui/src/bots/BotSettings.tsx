@@ -313,6 +313,7 @@ export function BotSettings({
         <BotMemory
           key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}`}
           botId={bot.id}
+          missingFolder={bot.missingFolder}
           visible={visible}
           name={name}
           connection={connection}
