@@ -169,6 +169,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-064:", // runs on an engine, with no gateway
   "on the engine: F-017:", // runs on an engine, with no gateway
   "on the engine: F-017 jobs:", // runs on an engine, with no gateway
+  "on the engine: F-050 F-276 F-464:", // runs on an engine, with no gateway
   "on the engine: on iPhone, the app switcher shows Home", // runs on an engine, with no gateway
   "on the engine: F-427:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway

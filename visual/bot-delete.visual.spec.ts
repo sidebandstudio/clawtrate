@@ -172,7 +172,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         `delete-bot-engine-stops-before-confirm-${size.name}.png`,
       );
       // The same with the folder box ticked; nothing about work in progress now, and no count.
-      const box = dialog.getByRole("checkbox", { name: "Also remove this bot's workspace folder" });
+      const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
       await box.check();
       await expect(stops).toHaveText(STOPS);
       await expect(dialog).not.toContainText(

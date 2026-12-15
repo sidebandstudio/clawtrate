@@ -127,14 +127,40 @@ export const removesHeading = (on?: string) =>
 export const keepsHeading = (on?: string) =>
   on === undefined ? KEEPS_HEADING : `Clawtrate asks ${on} to keep`;
 
+/** On the engine, the bot's one folder: what the engine's `BOT_OWN_FILES` and `BOT_OWN_FOLDERS` name. */
+const ENGINE_FOLDER_LINE = "Its folder, with its job, instructions, memory, skills and files";
+
+/** The folder box's label: on the engine, the one folder the list names. */
+export const folderLabel = (on?: string) =>
+  on === undefined ? FOLDER_OPTION : "Also remove this bot's folder";
+
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
   name: string,
   read: Pick<BotDeleteRead, "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted">,
   removeFolder: boolean,
+  /** On the engine, the machine the bot lives on. */
+  on?: string,
 ): { goes: string[]; stays: string[] } {
-  const shared = read.folder === "shared";
+  const said = `What ${name} said in other bots' tasks`;
   const folder = removeFolder && canRemoveFolder(read);
+  const shared = read.folder === "shared" ? sharedLine(read) : null;
+  // The engine keeps no channel routes and no approvals saved for a command; a bot's folder is
+  // its own. Only the purge deletes its tasks and routines: `bot.remove` alone hides them and
+  // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
+  if (on !== undefined) {
+    const bot = `${name}, with its settings and its place in your sidebar`;
+    return folder
+      ? { goes: [bot, "Its tasks", "Its routines", ENGINE_FOLDER_LINE], stays: [said] }
+      : {
+          goes: [bot],
+          stays: [
+            "Its tasks and routines, out of sight, with its routines paused",
+            shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE,
+            said,
+          ],
+        };
+  }
   const goes = [
     `${name}, with its settings and its place in your sidebar`,
     "Its tasks",
@@ -149,15 +175,14 @@ export function deleteLines(
       "Its own folder, which may hold its sign-ins, and its tasks' transcripts, if no other bot uses them",
     );
   else {
-    const line = sharedLine(read);
     stays.push(
-      shared && line
-        ? `Its workspace folder, with its files and memory. ${line}.`
+      shared
+        ? `Its workspace folder, with its files and memory. ${shared}.`
         : "Its workspace folder, with its files and memory",
       "Its own folder and its tasks' transcripts",
     );
   }
-  stays.push(`What ${name} said in other bots' tasks`);
+  stays.push(said);
   return { goes, stays };
 }
 
