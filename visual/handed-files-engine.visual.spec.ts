@@ -12,7 +12,6 @@ const REPORT = "artifact_managed_media_2f6c1d0a-7b3e-4c59-8e21-5a9d0b7c3e14";
 
 /** A bot's message at the end of the task, handing over a picture or a file, as the engine folds it. */
 async function handedOver(page: Page, kind: "picture" | "file") {
-  await openFixture(page, OPEN);
   await onEngine(page);
   await page.evaluate(
     ({ task, kind, report }) => {
@@ -103,13 +102,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.use(contextFor(size));
 
     test("a bot's message with a picture", async ({ page }) => {
+      await openFixture(page, OPEN);
       await shownPicture(page);
       await picture(page).scrollIntoViewIfNeeded();
       await rest(page);
       await expect(page).toHaveScreenshot(`engine-handed-picture-dark-${size.name}.png`);
     });
 
+    test("F-635: Sent in chat lists a picture once and finds it by name", async ({ page }) => {
+      await openFixture(page, `${OPEN}&files=many`);
+      await shownPicture(page);
+      await page.getByRole("button", { name: "Show work panel" }).click();
+      await page.getByRole("tab", { name: "Files" }).click();
+      const filter = page.getByRole("searchbox", { name: "Filter this task's files by name" });
+      const names = page.getByTestId("sent-in-chat").locator(".file-name");
+      await expect(filter).toBeVisible();
+      await expect(names).toHaveText(["disk-chart.png"]);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`engine-handed-list-dark-${size.name}.png`);
+      await filter.fill("disk-chart");
+      await expect(names).toHaveText(["disk-chart.png"]);
+      await expect(page.locator(".files-filter [role=status]")).toHaveText(/^1 of \d+ files$/);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`engine-handed-filter-dark-${size.name}.png`);
+    });
+
     test("a bot's message with a file", async ({ page }) => {
+      await openFixture(page, OPEN);
       await handedOver(page, "file");
       await expect(file(page)).toBeVisible();
       await file(page).scrollIntoViewIfNeeded();
@@ -118,6 +137,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("the picture opened", async ({ page }) => {
+      await openFixture(page, OPEN);
       await shownPicture(page);
       await picture(page).getByRole("img").click();
       const viewer = page.getByTestId("picture-viewer");
@@ -127,6 +147,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("the file opened", async ({ page }) => {
+      await openFixture(page, OPEN);
       await handedOver(page, "file");
       await file(page).locator(".bot-file-open").click();
       const reader = page.getByTestId("artifact-reader");
