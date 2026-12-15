@@ -22,6 +22,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -30,7 +31,7 @@ import { useBridge } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
-import { ShelfRow } from "./Composer.tsx";
+import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
@@ -935,6 +936,13 @@ export function reconcileReplyReceipts(
   return delivered;
 }
 
+// A refused send can put words back after the thread has closed and reopened.
+const threadListeners = new Set<() => void>();
+function onThreadDraft(listener: () => void) {
+  threadListeners.add(listener);
+  return () => threadListeners.delete(listener);
+}
+
 /**
  * A message and its replies, with a field to reply from. The gateway keeps no thread, so it is
  * assembled here from its own reply references and nothing else: the message, then each row
@@ -942,20 +950,25 @@ export function reconcileReplyReceipts(
  * its way shows as the main composer shows it: held, queued, not sent, failed or sent, with the
  * same recovery.
  */
-export function ThreadView({ messageId, onClose }: { messageId: string; onClose: () => void }) {
+export function ThreadView({
+  draftKey,
+  messageId,
+  onClose,
+}: {
+  draftKey: string;
+  messageId: string;
+  onClose: () => void;
+}) {
   const env = useMessages();
   const bridge = useBridge();
-  // Each thread keeps its own words and error, so a send refused after another thread was opened
-  // comes back to the thread it was typed in, not the one on screen.
-  const [drafts, setDrafts] = useState<Record<string, { text: string; error: string | null }>>({});
-  const { text, error } = drafts[messageId] ?? { text: "", error: null };
-  const setText = (next: string | ((current: string) => string), id = messageId) =>
-    setDrafts((all) => {
-      const now = all[id] ?? { text: "", error: null };
-      return { ...all, [id]: { ...now, text: typeof next === "string" ? next : next(now.text) } };
-    });
-  const setError = (next: string | null, id = messageId) =>
-    setDrafts((all) => ({ ...all, [id]: { text: all[id]?.text ?? "", error: next } }));
+  const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
+  const setText = (next: string | ((current: string) => string)) => {
+    writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
+    threadListeners.forEach((listener) => listener());
+  };
+  const [errors, setErrors] = useState<Record<string, string | null>>({});
+  const error = errors[draftKey];
+  const setError = (next: string | null) => setErrors((all) => ({ ...all, [draftKey]: next }));
   const field = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const writable = env?.canWrite;
