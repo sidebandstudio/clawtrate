@@ -25,6 +25,9 @@ const SAID = {
   backups: "The backups folder holds copies from last year.",
   moved: "Moved 9 GB of backups to the archive disk. The data disk now has 62 GB free.",
 };
+// One unbroken run of characters, wider than any column: opened, it wraps anywhere.
+const LONG =
+  "Should I move backups_2025_nightly_artifacts_linux_x86_64_release_candidates_from_the_old_build_server.tar.gz first?";
 const STEERS = { logs: "Leave this week's logs.", backups: "Also look at the backups folder." };
 const ANSWERS = { first: "Build cache", second: "Move them to the archive disk" };
 
@@ -88,7 +91,7 @@ const answered = (requestId: string, answer: object, messageId: string, words: s
   }),
 ];
 
-type Scene = "asking" | "answered" | "queued" | "stopped";
+type Scene = "asking" | "answered" | "path" | "queued" | "stopped";
 
 /** Otto's long turn as the engine client folds it: up to the second question, or past it. */
 function folded(scene: Scene): Transcript {
@@ -119,9 +122,9 @@ function folded(scene: Scene): Transcript {
     said("b2", SAID.clearing),
     steer("s2", STEERS.backups),
     said("b3", SAID.backups),
-    asked("q2", SECOND, []),
+    asked("q2", scene === "path" ? LONG : SECOND, []),
   ];
-  if (scene === "answered") {
+  if (scene === "answered" || scene === "path") {
     events.push(
       ...answered("q2", { text: ANSWERS.second }, "a2", ANSWERS.second),
       said("b4", SAID.moved),
@@ -263,6 +266,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await quote.click();
       await expect(quote).toHaveAttribute("aria-expanded", "false");
       expect(await height()).toBe(one);
+    });
+
+    test("F-113: an opened question with a long path wraps inside its column", async ({ page }) => {
+      await onScene(page, "path", "dark");
+      const quote = transcript(page).getByTestId("question-quote").last();
+      await expect(quote).toHaveAccessibleName(`Answer to: ${LONG}`);
+      await quote.click();
+      await expect(quote).toHaveAttribute("aria-expanded", "true");
+      const line = quote.locator("span");
+      expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const right = async (node: {
+        boundingBox(): Promise<{ x: number; width: number } | null>;
+      }) => {
+        const box = (await node.boundingBox())!;
+        return box.x + box.width;
+      };
+      expect(await right(line)).toBeLessThanOrEqual(await right(quote));
+      await shoot(page, `engine-questions-long-path-open-dark-${size.name}.png`);
     });
   });
 }
