@@ -26,6 +26,9 @@
   - textbox "Name":
     - /placeholder: Juniper
     - text: Juniper
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - radiogroup "Account":
     - heading "Subscriptions" [level=4]
     - list:

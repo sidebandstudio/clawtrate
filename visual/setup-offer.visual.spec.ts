@@ -108,6 +108,7 @@ for (const size of [WIDE, PHONE]) {
       await offeredOnce(page);
 
       // The pane closed and opened, by keyboard, then by mouse.
+      await openSettings(page);
       await page.keyboard.press("ControlOrMeta+\\");
       await expect(pane(page)).toBeHidden();
       await page.keyboard.press("ControlOrMeta+\\");
