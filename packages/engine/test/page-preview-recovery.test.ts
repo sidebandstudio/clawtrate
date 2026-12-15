@@ -16,6 +16,8 @@ import { compilePage } from "../src/tools/page.ts";
 type Fault = "exit" | "crash" | "context" | "throw";
 /** The id of the test's own question to the browser, out of the preview's way. */
 const PROCESSES = 1e6;
+/** A line of Chrome's standard error that says why it stopped. */
+const STOPPED = /FATAL|Check failed|Received signal/;
 const TWICE =
   "The temporary browser crashed twice while capturing the page. Nothing was published.";
 
@@ -28,6 +30,8 @@ interface Browser {
   heard: string[];
   /** The last lines Chrome wrote to its standard error. */
   said: string[];
+  /** Every line of it that says why Chrome stopped, which other lines can bury. */
+  why: string[];
 }
 const browsers = vi.hoisted(() => ({ faults: [] as (Fault | undefined)[], all: [] as Browser[] }));
 
@@ -50,18 +54,23 @@ vi.mock("node:child_process", async (importOriginal) => {
         exit: undefined,
         heard: [],
         said: [],
+        why: [],
       };
       browsers.all.push(browser);
       const begun = Date.now();
       const note = (line: string) => browser.heard.push(`${Date.now() - begun} ms ${line}`);
+      const said = (lines: string[]) => {
+        browser.said = [...browser.said, ...lines].slice(-20);
+        browser.why.push(...lines.filter((each) => STOPPED.test(each)));
+      };
       let line = "";
       (child.stdio[2] as Readable).on("data", (chunk) => {
         const lines = (line + String(chunk)).split("\n");
         line = lines.pop()!;
-        browser.said = [...browser.said, ...lines.filter(Boolean)].slice(-20);
+        said(lines.filter(Boolean));
       });
       (child.stdio[2] as Readable).on("end", () => {
-        if (line) browser.said = [...browser.said, line].slice(-20);
+        if (line) said([line]);
       });
       const kill = child.kill.bind(child);
       child.kill = (signal) => {
@@ -131,7 +140,14 @@ function printout() {
     .flatMap((browser, index) => [
       `Browser ${index + 1}:`,
       ...browser.heard,
-      ...(onItsOwn(browser) ? ["Its standard error, last lines:", ...browser.said] : []),
+      ...(onItsOwn(browser)
+        ? [
+            "Its standard error, every line that says why it stopped:",
+            ...browser.why,
+            "Its standard error, last lines:",
+            ...browser.said,
+          ]
+        : []),
     ])
     .join("\n");
 }
@@ -215,4 +231,35 @@ it.skipIf(process.platform === "win32")(
     expect(browsers.all).toHaveLength(started);
   },
   60_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "F-065 an engine running as root on Linux is told so, before any browser starts",
+  { timeout: 60_000 },
+  async ({ onTestFinished }) => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const uid = vi.spyOn(process, "getuid");
+    onTestFinished(() => {
+      Object.defineProperty(process, "platform", platform);
+      uid.mockRestore();
+    });
+    const as = async (system: string, user: number) => {
+      Object.defineProperty(process, "platform", { ...platform, value: system });
+      uid.mockReturnValue(user);
+      const { frame, worker, preview } = await pageRuntime();
+      const page = await compilePage({ html: "<p>Ready</p>" }, { botId: "example", botsRoot: "" });
+      const input = { frame, worker, page, width: 360, offset: 0, dark: true, check: "" };
+      return previewInChrome(preview, input, new AbortController().signal).then(
+        () => "",
+        (error: Error) => error.message,
+      );
+    };
+    const ROOT =
+      "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on. No page was sent.";
+    expect(await as("linux", 0)).toBe(ROOT);
+    expect(browsers.all).toHaveLength(0);
+    // Root is known only from the engine's own user id on Linux.
+    expect(await as("linux", 1000)).not.toBe(ROOT);
+    expect(await as("darwin", 0)).not.toBe(ROOT);
+  },
 );

@@ -45,6 +45,11 @@ export async function previewInChrome(
   input: PageInput,
   signal: AbortSignal,
 ): Promise<ToolResult> {
+  // On Linux, Chrome will not start as root with its sandbox on, and the sandbox stays on.
+  if (process.platform === "linux" && process.getuid?.() === 0)
+    return refuse(
+      "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on. No page was sent.",
+    );
   const path = browserPath();
   if (!path)
     return refuse(
