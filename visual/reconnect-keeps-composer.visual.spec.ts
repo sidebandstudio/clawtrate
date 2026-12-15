@@ -15,6 +15,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 
+const AWAY = "Can't reach this bot's machine right now.";
 const HOLD = "You can send when this chat finishes syncing.";
 const DRAFT = "Can you check the disk again tonight";
 const READ_ONLY = /Read-only/;
@@ -146,14 +147,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByText(READ_ONLY)).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Request access" })).toHaveCount(0);
       await expect(send(page)).toBeDisabled();
-      await expect(send(page)).toHaveAccessibleDescription(HOLD);
-      await expect(field(page)).toHaveAccessibleDescription(HOLD);
+      await expect(
+        page.getByTestId("composer").getByText(AWAY).filter({ visible: true }),
+      ).toBeVisible();
+      await expect(send(page)).toHaveAccessibleDescription(AWAY);
+      await expect(field(page)).toHaveAccessibleDescription(AWAY);
       await expect(field(page)).not.toHaveAttribute("placeholder", /reconnect/i);
       // Editing goes on while it reconnects.
       await field(page).press("End");
       await page.keyboard.type(", please");
       await expect(field(page)).toHaveValue(`${DRAFT}, please`);
       await picture(page, `reconnect-composer-dark-${size.name}.png`);
+    });
+
+    test("F-287: an approval waits for the machine without calling the chat read-only", async ({
+      page,
+    }) => {
+      await onEngine(page, "run-waiting");
+      const card = page.getByTestId("approval-card");
+      const allow = card.getByRole("button", { name: "Allow", exact: true });
+      const deny = card.getByRole("button", { name: "Deny" });
+      await expect(allow).toBeEnabled();
+      const from = (await commands(page)).length;
+      await drop(page);
+      await expect(page.locator(".status-strip")).toContainText("Connecting to this Mac…");
+      await expect(page.getByTestId("read-only-wait")).toHaveCount(0);
+      await expect(allow).toBeDisabled();
+      await expect(deny).toBeDisabled();
+      await expect(page.getByText(AWAY, { exact: true }).filter({ visible: true })).toHaveCount(1);
+      await picture(page, `reconnect-approval-dark-${size.name}.png`);
+      await card.press("ControlOrMeta+Enter");
+      await welcomeBack(page);
+      await caughtUp(page);
+      await expect(allow).toBeEnabled();
+      await expect(deny).toBeEnabled();
+      await expect(page.getByText(AWAY)).toHaveCount(0);
+      expect(await sentSince(page, from)).toEqual([]);
     });
 
     test("F-287: a stop notice's Try again is disabled while held, and writes nothing", async ({
@@ -219,6 +248,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(page.locator(".status-strip")).toContainText("catching up");
     await expect(send(page)).toBeDisabled();
     await expect(send(page)).toHaveAccessibleDescription(HOLD);
+    await expect(page.getByText(AWAY)).toHaveCount(0);
     await field(page).press("Enter");
     expect(await sentSince(page, from)).toEqual([]);
     // Caught up: Send as usual, the strip no longer catching up, and nothing sent by itself.
@@ -348,7 +378,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(page.locator(".composer .attachments")).toContainText("disk-notes.txt");
     await expect(page.getByText(READ_ONLY)).toHaveCount(0);
     await expect(send(page)).toBeDisabled();
-    await expect(send(page)).toHaveAccessibleDescription(HOLD);
+    await expect(send(page)).toHaveAccessibleDescription(AWAY);
   }
 
   /** Back and caught up: nothing went since `from`, and one press sends once. */
@@ -513,7 +543,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
   });
 
   test("F-287: a read-only host keeps its read-only bar, reconnecting or not", async ({ page }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=read&panel=closed`);
+    await openFixture(page, `scene=read-wait&${OTTO_DISK}&access=read&panel=closed`);
     await fixture(page, (state) => ({
       ...state,
       // As the engine client folds it: no scopes asked for, so offline asks nothing itself.
@@ -525,6 +555,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       },
     }));
     await expect(page.getByText(READ_ONLY)).toBeVisible();
+    await expect(page.getByTestId("read-only-wait")).toContainText("on a read-only connection");
     await drop(page);
     await expect(page.getByText(READ_ONLY)).toBeVisible();
     await expect(field(page)).toHaveCount(0);

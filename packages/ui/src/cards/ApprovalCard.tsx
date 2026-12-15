@@ -416,7 +416,8 @@ function PendingApproval({
   const sendable = sendableDecisions(card, whole !== null && fullOpen);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
-  const mayDecide = env.connection.canApprove;
+  const away = env.connection.engine === true && !env.connected;
+  const mayDecide = env.connection.canApprove && !away;
   const readOnly = env.connected && !mayDecide;
 
   const daysValue = days.trim() === "" ? null : Number(days);
@@ -495,6 +496,7 @@ function PendingApproval({
       className="button"
       data-size="sm"
       data-decision="deny"
+      disabled={away}
       aria-disabled={decisionRefusal(card, "deny") !== null || undefined}
       onClick={() => decide("deny")}
     >
@@ -536,7 +538,7 @@ function PendingApproval({
         type="button"
         className="button"
         data-variant="primary"
-        disabled={checking}
+        disabled={away || checking}
         onClick={checkAgain}
       >
         {checking ? "Checking…" : "Check again"}
@@ -547,12 +549,18 @@ function PendingApproval({
           type="button"
           className="button"
           data-variant="primary"
+          disabled={away}
           onClick={() => decide(chosen)}
         >
           Try again
         </button>
         {chosen === "allow-always" && sendable.has("allow-once") && (
-          <button type="button" className="button" onClick={() => decide("allow-once")}>
+          <button
+            type="button"
+            className="button"
+            disabled={away}
+            onClick={() => decide("allow-once")}
+          >
             Allow once instead
           </button>
         )}
@@ -565,6 +573,7 @@ function PendingApproval({
       className="button"
       data-variant="primary"
       data-decision="allow-once"
+      disabled={away}
       aria-disabled={sending || undefined}
       onClick={() => decide("allow-once")}
     >
@@ -577,6 +586,7 @@ function PendingApproval({
       type="button"
       className="button"
       aria-expanded={formOpen}
+      disabled={away}
       aria-disabled={sending || undefined}
       onClick={() => !sending && openForm()}
     >
@@ -671,7 +681,7 @@ function PendingApproval({
                   type="button"
                   className="unfold"
                   aria-expanded={false}
-                  disabled={reading === "loading"}
+                  disabled={away || reading === "loading"}
                   onClick={readWhole}
                 >
                   {reading === "loading" ? "Reading…" : "Read the whole request"}
@@ -745,7 +755,7 @@ function PendingApproval({
                     type="button"
                     className="button"
                     data-variant="primary"
-                    disabled={daysInvalid}
+                    disabled={away || daysInvalid}
                     aria-disabled={sending || undefined}
                     onClick={() => decide("allow-always")}
                   >
