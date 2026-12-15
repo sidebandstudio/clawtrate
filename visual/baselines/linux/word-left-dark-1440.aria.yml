@@ -106,7 +106,7 @@
     - heading "crew-rota.docx" [level=3]
     - button "About crew-rota.docx"
     - button "Find in this file"
-    - button "Download crew-rota.docx"
+    - button "Save crew-rota.docx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

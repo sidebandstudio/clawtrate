@@ -66,7 +66,7 @@
     - heading "lake-and-ridge-field-guide.pdf" [level=3]
     - button "About lake-and-ridge-field-guide.pdf"
     - button "Find in this file"
-    - button "Download lake-and-ridge-field-guide.pdf"
+    - button "Save lake-and-ridge-field-guide.pdf"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

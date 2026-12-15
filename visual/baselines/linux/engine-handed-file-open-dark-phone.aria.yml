@@ -93,7 +93,7 @@
     - heading "disk-report.md" [level=3]
     - button "About disk-report.md"
     - button "Find in this file"
-    - button "Download disk-report.md"
+    - button "Save disk-report.md"
     - button "Copy the text of disk-report.md"
     - button "Show in the whole window"
     - paragraph:

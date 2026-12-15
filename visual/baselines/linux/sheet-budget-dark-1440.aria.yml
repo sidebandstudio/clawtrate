@@ -102,7 +102,7 @@
     - button "Back to this task's files"
     - heading "trail-budget.xlsx" [level=3]
     - button "About trail-budget.xlsx"
-    - button "Download trail-budget.xlsx"
+    - button "Save trail-budget.xlsx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

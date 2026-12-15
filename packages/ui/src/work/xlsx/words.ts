@@ -30,6 +30,6 @@ export const XLSX_WORDS = {
   sheetsCut: (shown: number, total: number) =>
     `This preview shows the first ${shown} of ${total} sheets.`,
   empty: "This sheet is empty.",
-  unreadable: "This spreadsheet can't be shown here. Download saves it as it is.",
+  unreadable: "This spreadsheet can't be shown here. Save gives the file as it is.",
   sheets: "Sheets",
 };

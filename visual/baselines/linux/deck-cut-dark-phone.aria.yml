@@ -84,7 +84,7 @@
     - button "Previous file"
     - text: File 9 of 10
     - button "Next file"
-    - paragraph: This preview shows the first 200 of 210 slides; Download gives the whole file.
+    - paragraph: This preview shows the first 200 of 210 slides; Save gives the whole file.
     - list "gauge-readings.pptx, 210 slides":
       - listitem:
         - group "Slide 1 of 210":

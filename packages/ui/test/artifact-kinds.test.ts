@@ -127,7 +127,7 @@ describe("#1370: a table file is read as RFC 4180 reads it", () => {
     expect(table.totalRows).toBe(MAX_TABLE_ROWS + 100);
     expect(table.widest).toBe(MAX_TABLE_COLUMNS + 30);
     expect(ARTIFACT_WORDS.tableCut(table, null)).toBe(
-      "This preview shows the first 499 of 599 rows and 50 of 80 columns, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 of 599 rows and 50 of 80 columns, the most it shows; Save and Copy give the whole file.",
     );
     expect(ARTIFACT_WORDS.tableCut(tableOf("a,b\n1,2", ","), null)).toBeNull();
   });
@@ -157,8 +157,8 @@ describe("#1370: a table file in the pane", () => {
     expect(html).toMatch(/>Ridge, north<\/td><td [^>]*>4\.5<\/td>/);
     expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
     expect(html).toContain('aria-label="Copy the text of trail-log.csv"');
-    expect(html).toContain('aria-label="Download trail-log.csv"');
-    // Copy gives the whole text and Download the bytes, whatever is drawn.
+    expect(html).toContain('aria-label="Save trail-log.csv"');
+    // Copy gives the whole text and Save the bytes, whatever is drawn.
     expect(content(phase).text).toBe(text);
     const source = render(phase, csv, "source");
     expect(source).toContain('class="code-view"');
@@ -170,7 +170,7 @@ describe("#1370: a table file in the pane", () => {
     const text = Array.from({ length: MAX_TABLE_ROWS + 1 }, (_, at) => `row ${at},x`).join("\n");
     const html = render(contentPhase(csv, "text/csv", bytes(text)), csv);
     expect(words(html)).toContain(
-      "This preview shows the first 499 of 500 rows, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 of 500 rows, the most it shows; Save and Copy give the whole file.",
     );
     expect(html.match(/<tr>/g)).toHaveLength(MAX_TABLE_ROWS);
   });
@@ -180,7 +180,7 @@ describe("#1370: a table file in the pane", () => {
     const phase = content(contentPhase(csv, "text/csv", bytes(text)));
     expect(phase.preview?.cut).not.toBeNull();
     expect(words(render(phase, csv))).toContain(
-      "This preview shows the first 499 rows, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 rows, the most it shows; Save and Copy give the whole file.",
     );
     // Copy still gives the whole text.
     expect(phase.text).toBe(text);
@@ -336,11 +336,11 @@ describe("#1370 F-117: a recording and a video play in the pane", () => {
       expect(player).toContain('controls=""');
       expect(player).toContain('preload="auto"');
       expect(player).not.toMatch(/autoplay/i);
-      // Its own Download and speed are the pane's.
+      // Its own Save and speed are the pane's.
       expect(player).toMatch(/controlslist="nodownload noplaybackrate noremoteplayback"/i);
       if (tag === "video") expect(player).toMatch(/disablepictureinpicture=""/i);
       expect(html).toContain('aria-label="Playback speed, 1×"');
-      expect(html).toContain(`aria-label="Download ${f.name}"`);
+      expect(html).toContain(`aria-label="Save ${f.name}"`);
     }
   });
 

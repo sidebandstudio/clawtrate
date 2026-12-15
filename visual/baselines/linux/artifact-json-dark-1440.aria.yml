@@ -130,7 +130,7 @@
     - heading "plan.json" [level=3]
     - button "About plan.json"
     - button "Find in this file"
-    - button "Download plan.json"
+    - button "Save plan.json"
     - button "Copy the text of plan.json"
     - button "Show in the whole window"
     - paragraph:

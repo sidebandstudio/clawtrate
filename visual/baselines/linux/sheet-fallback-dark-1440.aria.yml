@@ -102,8 +102,7 @@
     - button "Back to this task's files"
     - heading "old-rota.xlsx" [level=3]
     - button "About old-rota.xlsx"
-    - button "Download old-rota.xlsx"
-    - button "Show in the whole window"
+    - button "Save old-rota.xlsx"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
@@ -117,8 +116,8 @@
     - definition: 36 B
     - term: Sent
     - definition: Today 5:22 PM
-    - paragraph: This spreadsheet can't be shown here. Download saves it as it is.
+    - paragraph: This spreadsheet can't be shown here. Save gives the file as it is.
     - paragraph:
-      - button "Download"
+      - button "Save"
   - status
 - status

@@ -119,7 +119,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await show(page, "gauge-readings.pptx", "pptx");
       await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-        "This preview shows the first 200 of 210 slides; Download gives the whole file.",
+        "This preview shows the first 200 of 210 slides; Save gives the whole file.",
       );
       await expect(page).toHaveScreenshot(`deck-cut-dark-${size.name}.png`);
     });
@@ -194,7 +194,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await show(page, "old-slides.pptx", "none");
       await expect(reader(page).getByTestId("artifact-cannot")).toContainText(
-        "This presentation can't be shown here. Download saves it as it is.",
+        "This presentation can't be shown here. Save gives the file as it is.",
       );
       await expect(page).toHaveScreenshot(`deck-fallback-dark-${size.name}.png`);
     });
