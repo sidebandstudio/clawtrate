@@ -187,6 +187,7 @@ import {
   ENGINE_ROUNDS,
   engineMessagedBot,
   ENGINE_PASSED,
+  ENGINE_PASS_ON,
   ENGINE_NAME_FROM,
   ENGINE_NEW_NAME,
   ENGINE_MADE,
@@ -2310,6 +2311,8 @@ describe("the iOS app", () => {
         id: "messaged-toggle",
         text: lit(`Message from Bunting: ${first} Completed.`),
       };
+      const asked = { id: "turn-user", text: `${lit(ENGINE_PASS_ON)} Tern` };
+      const run = { id: "run-line", text: ".*actions?.*", below: asked };
       const toCard: Step[] = [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${bunting}` }),
@@ -2317,9 +2320,11 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(sent.key)}` }, 60_000),
         tap({ id: `task-${lit(sent.key)}` }),
         waitFor({ id: "transcript" }, 60_000),
-        // The chat opens on its latest: Tern's reply and the turn after it are below the run.
-        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
-        tap({ id: "run-line", text: ".*actions?.*" }),
+        // The run of the message that asked Bunting to pass the watering on: Bunting's turn
+        // after Tern's reply has a run line of its own, nearer the chat's end where it opens.
+        ...scrollToChat(asked, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat(run, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap(run),
         // Maestro counts a row behind the composer in view, and at the largest size the card can
         // stop there: from the chat's end it comes in from above, to the middle.
         { tapOn: { id: "jump-to-latest", optional: true } },
