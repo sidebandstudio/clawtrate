@@ -793,7 +793,7 @@ A new adapter would provide:
 - no event that shows a value from `secrets` or the tool server's token;
 - its kind in `KNOWN_AGENTS` (`packages/engine/src/wire/frames.ts`) and its adapter in `realAgents()` (`real.ts`). `test/real.test.ts` checks that the two lists match.
 
-A kind is offered (`AGENTS`, `isOffered`) once it is in `RELEASED` in `frames.ts`. The shell names the agents an engine offers (`offered`), and a client lists only those it knows (`offeredBy`); from an engine before it, the released ones. Until then the engine lists, makes and runs nothing for it, and refuses it with `NOT_OFFERED_LINE`. OpenCode and Kiro are known and not released. A check turns every known kind on in its own process with `offerUnreleased(true)`, before an engine starts, and off again after; a released build never calls it.
+A kind is offered (`AGENTS`, `isOffered`) once it is in `RELEASED` in `frames.ts`. The shell names the agents an engine offers (`offered`), and a client lists only those it knows (`offeredBy`); from an engine before it, the released ones. Until then the engine lists, makes and runs nothing for it, and refuses it with `NOT_OFFERED_LINE`. OpenCode and Kiro are known and not released. A check turns every known kind on in its own process with `offerUnreleased(true)`, before an engine starts, and off again after; a released build never calls it. To try one in the app, a development run turns it on: `CLAWTRATE_OFFER_UNRELEASED=1 pnpm --filter @clawtrate/desktop dev`, the desktop app run by `electron-vite dev` (any build fixes `__CLAWTRATE_OFFER_UNRELEASED__` off), or `pnpm preview:web --offer-unreleased`, with scripted agents. `e2e-engine/opencode.spec.ts` drives OpenCode's places in the app on an engine of its own.
 
 ### The engine's marks
 

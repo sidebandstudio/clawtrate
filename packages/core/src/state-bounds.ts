@@ -2080,13 +2080,14 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   }),
   turnLimitMinutes: NUMBER,
   engineAgents: list(
-    2,
+    3,
     object<EngineAgent>()({
       agent: ENUM,
       state: ENUM,
       canInstall: FLAG,
       canSignIn: FLAG,
       installCommand: text(512),
+      signInCommand: text(512),
       installing: FLAG,
       installUnfinished: FLAG,
       signedOutBecause: ENUM,

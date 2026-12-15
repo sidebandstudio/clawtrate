@@ -19,7 +19,13 @@ import {
   type InstructionRead,
   type MemoryFile,
 } from "@clawtrate/core";
-import { AGENTS, BOT_NAME_CHANGED, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
+import {
+  BOT_NAME_CHANGED,
+  isKnown,
+  KNOWN_AGENTS,
+  type BotAgent,
+  type ShellBot,
+} from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
@@ -57,10 +63,10 @@ export function heldToHello(client: EngineClient, stamp: HelloStamp): void {
   if (client.state.connection.hello !== stamp.hello) throw new Error(CHANGED_WHILE_CHOOSING);
 }
 
+/** The agent kind `provider` names: one this app knows; the engine refuses one it doesn't offer. */
 export function agentOf(provider: string): BotAgent {
-  const agent = AGENTS.find((each) => each === provider);
-  if (agent === undefined) throw new Error(`Bots here run on ${AGENTS.join(" or ")}.`);
-  return agent;
+  if (!isKnown(provider)) throw new Error(`Bots here run on ${KNOWN_AGENTS.join(" or ")}.`);
+  return provider;
 }
 
 /** No model named: the agent's own default. */

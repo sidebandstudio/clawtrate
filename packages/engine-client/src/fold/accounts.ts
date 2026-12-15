@@ -11,7 +11,7 @@ import {
   type ReadStamp,
 } from "@clawtrate/core";
 import {
-  isOffered,
+  offeredBy,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type BotAgent,
   type Shell,
@@ -240,9 +240,10 @@ export function foldAccounts(
 ): ClawtrateState {
   const held = state.accounts;
   const computer = state.connection.computer ?? "this computer";
-  // Only the subscriptions of agents this app offers: one a newer engine has of another is never
+  // Only the subscriptions of agents the engine offers that this app knows: one of another is never
   // listed. A bot on it stays, its account missing, so it shows as unavailable and never runs here.
-  const offered = shell.subscriptions.filter((each) => isOffered(each.agent));
+  const offers = offeredBy(shell);
+  const offered = shell.subscriptions.filter((each) => offers(each.agent));
   const accounts = offered.map((subscription) => accountOf(subscription, shell, held, computer));
   const agents = [...new Set(offered.map((each) => each.agent))];
   const status = accounts.every((account) => account.status !== null) ? "ready" : "loading";
