@@ -102,7 +102,12 @@ import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { ChatHeader } from "../components/ChatHeader.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
-import { chatReadingTop, compactChatHeader } from "../presentation/chat-header-layout.ts";
+import {
+  chatReadingTop,
+  compactChatHeader,
+  JUMP_BOTTOM,
+  jumpShortfall,
+} from "../presentation/chat-header-layout.ts";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
@@ -803,10 +808,12 @@ function JumpToLatest({
   phrase,
   onPress,
   compact,
+  onHeight,
 }: {
   phrase: string | null;
   onPress: () => void;
   compact: boolean;
+  onHeight: (height: number) => void;
 }) {
   const { c, scheme } = useTheme();
   const large = stacked(useWindowDimensions().fontScale);
@@ -815,11 +822,12 @@ function JumpToLatest({
   return (
     <View
       pointerEvents="box-none"
+      onLayout={({ nativeEvent }) => onHeight(nativeEvent.layout.height)}
       style={{
         position: "absolute",
         left: gutter,
         right: gutter,
-        bottom: 10,
+        bottom: JUMP_BOTTOM,
         zIndex: 2,
         flexDirection: "row",
         justifyContent: "center",
@@ -973,6 +981,8 @@ export function Chat({
   const [atEnd, setAtEnd] = useState(startAtEnd);
   const [contentHeight, setContentHeight] = useState(0);
   const [viewHeight, setViewHeight] = useState(0);
+  // Jump to latest's height once it has shown: the transcript keeps that room above the composer.
+  const [jumpHeight, setJumpHeight] = useState(0);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [chatHeight, setChatHeight] = useState(0);
   const [noticeHeight, setNoticeHeight] = useState(0);
@@ -2327,6 +2337,7 @@ export function Chat({
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
             compact={tightChat}
+            onHeight={setJumpHeight}
           />
         )}
       </View>
@@ -2387,6 +2398,11 @@ export function Chat({
               )
             }
             fieldLines={tightChat ? 1 : undefined}
+            fieldShortfall={
+              hasMessages && jumpHeight > 0 && viewHeight > 0
+                ? jumpShortfall(viewHeight, readingTop, jumpHeight)
+                : undefined
+            }
             notice={composerNotice}
             onNotice={keepComposerNotice}
             onStarted={(replied) => replied && actions.clearReply(replied)}

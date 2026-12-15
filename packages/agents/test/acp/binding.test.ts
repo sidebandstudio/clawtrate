@@ -12,6 +12,8 @@ import {
   OPENCODE,
   OPENCODE_AGENTS,
   OPENCODE_BINDING_VARIABLE,
+  OPENCODE_NO_FOLDER_SETUP,
+  OPENCODE_PERMISSIONS,
   openCodeBinding,
   openCodeOverride,
 } from "../../src/acp/opencode.ts";
@@ -89,6 +91,37 @@ describe("the program", () => {
       expect.arrayContaining(["build", "plan", "title", "summary", "compaction"]),
     );
     expect(launched[0]!.env.PATH).toBe("/bin");
+    // Nothing in the folder it works in is read as its setup.
+    expect(launched[0]!.env[OPENCODE_NO_FOLDER_SETUP]).toBe("1");
+  });
+
+  it("asks as the bot's mode says, for itself and each of its agents, and takes no other mode", async () => {
+    const permissionOf = (launch: ProgramLaunch) => {
+      const binding = JSON.parse(launch.env[OPENCODE_BINDING_VARIABLE]!) as {
+        permission: unknown;
+        agent: Record<string, { permission: unknown }>;
+        mode: Record<string, { permission: unknown }>;
+      };
+      for (const each of [...Object.values(binding.agent), ...Object.values(binding.mode)])
+        expect(each.permission).toEqual(binding.permission);
+      return binding.permission as Record<string, string>;
+    };
+    const ask = permissionOf((await open({ permissionMode: "ask" })).launched[0]!);
+    expect(ask).toEqual(OPENCODE_PERMISSIONS.ask);
+    // Its rules are read in order and the last that matches decides: everything asks first,
+    // then reading is let through.
+    expect(Object.keys(ask)[0]).toBe("*");
+    expect(ask["*"]).toBe("ask");
+    for (const tool of ["bash", "edit", "write", "webfetch", "task"]) expect(ask[tool]).toBe("ask");
+    for (const tool of ["read", "glob", "grep", "list"]) expect(ask[tool]).toBe("allow");
+    const full = permissionOf((await open({ permissionMode: "full-access" })).launched[0]!);
+    expect(Object.values(full).every((action) => action === "allow")).toBe(true);
+    const refused = new ScriptedAcp();
+    await expect(open({ permissionMode: "auto-edit" }, refused)).rejects.toThrow(
+      'does not offer the permission mode "auto-edit"',
+    );
+    expect(refused.sent).toEqual([]);
+    expect(openCodeBinding("local/small", "read-only")).toBeUndefined();
   });
 
   it("is not held to anything with no model chosen", async () => {

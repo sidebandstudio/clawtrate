@@ -39,6 +39,7 @@ import {
   type Payload,
   type Shell,
 } from "../src/index.ts";
+import { identityOf as folderIdentity } from "../src/subscriptions/home.ts";
 import { BEFORE_MADE_HOME, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { connect, manualClock, owner, serve } from "./socket.ts";
@@ -67,8 +68,7 @@ const folder = (prefix: string): string => realpathSync.native(tempDir(prefix));
 /** The identity kept for a folder, as `subscription.add` keeps it, with `ino` in place of its own. */
 const identityAt = (path: string, ino?: bigint): string => {
   const found = statSync(path, { bigint: true });
-  const birth = found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs;
-  return `${ino ?? found.ino}:${birth}`;
+  return folderIdentity({ ...found, ino: ino ?? found.ino });
 };
 /** The same path with the case of its last part flipped. */
 const flipped = (path: string): string => {

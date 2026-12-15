@@ -129,7 +129,7 @@
     - button "Back to this task's files"
     - heading "trail-tone.wav" [level=3]
     - button "About trail-tone.wav"
-    - button "Download trail-tone.wav"
+    - button "Save trail-tone.wav"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

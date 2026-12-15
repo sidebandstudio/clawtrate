@@ -134,7 +134,7 @@
     - textbox "Go to slide": "3"
     - text: of 3
     - button "Find in this file"
-    - button "Download crew-talk.pptx"
+    - button "Save crew-talk.pptx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

@@ -517,15 +517,14 @@ export const ARTIFACT_WORDS = {
   loading: (name: string) => `Loading ${name}…`,
   failed: (name: string) => `Couldn't open ${name}.`,
   unsupported:
-    "The gateway lists this item, but not its content, so it can't be opened or downloaded here.",
-  notHandedOver:
-    "The gateway didn't hand this file over, so it can't be opened or downloaded here.",
+    "The gateway lists this item, but not its content, so it can't be opened or saved here.",
+  notHandedOver: "The gateway didn't hand this file over, so it can't be opened or saved here.",
   elsewhere: (host: string) =>
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
   noPreview: "There's no preview for this kind of file.",
   /** Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. */
   tooLarge: (name: string, size: number | null) =>
-    `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or downloaded here.`,
+    `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`,
   /** Behind a page's "i" in the pane: what is not done with it, and where its links are. */
   html: "Clawtrate draws this page without running its scripts, and its links don't open from here. Source shows their addresses.",
   /** A page whose styles spent the cleaning's work (`MAX_PAGE_CLEAN_WORK`): not drawn. */
@@ -536,7 +535,7 @@ export const ARTIFACT_WORDS = {
     `${name} is ${formatSize(size)}. Clawtrate draws pages up to ${formatSize(MAX_DRAWN_PAGE_BYTES)}; Source shows it as code.`,
   /** A text preview cut at its bound: one sentence naming it. */
   textCut: (cut: NonNullable<Preview["cut"]>) =>
-    `This preview shows the first ${count(cut.shown)} of ${count(cut.total)} ${cut.by === "lines" ? "lines" : "characters"}, the most it shows; Download and Copy give the whole file.`,
+    `This preview shows the first ${count(cut.shown)} of ${count(cut.total)} ${cut.by === "lines" ? "lines" : "characters"}, the most it shows; Save and Copy give the whole file.`,
   /** PDF pages whose text was longer than is laid over a page to select. */
   pdfTextCut: (pages: readonly number[]) =>
     pages.length === 1
@@ -549,7 +548,7 @@ export const ARTIFACT_WORDS = {
       : `This selection is too long to keep whole, so copying gives only what is on pages ${from} to ${to}.`,
   /** A PDF with more pages than the pane draws. */
   pagesCut: (total: number) =>
-    `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Download gives the whole file.`,
+    `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Save gives the whole file.`,
   /** Markdown nested deeper than the preview renders: shown as its source. */
   markdownNesting: `This file is shown as its source: it nests deeper than ${MAX_MARKDOWN_NESTING} levels, more than the preview draws.`,
   /** JSON nested deeper than it is laid out: shown as its source. */
@@ -573,7 +572,7 @@ export const ARTIFACT_WORDS = {
         ? `${count(MAX_TABLE_COLUMNS)} of ${count(table.widest)} columns`
         : null;
     if (rows === null && columns === null) return null;
-    return `This preview shows the first ${[rows, columns].filter(Boolean).join(" and ")}, the most it shows; ${copies ? "Download and Copy give" : "Download gives"} the whole file.`;
+    return `This preview shows the first ${[rows, columns].filter(Boolean).join(" and ")}, the most it shows; ${copies ? "Save and Copy give" : "Save gives"} the whole file.`;
   },
   /** Markdown the renderer couldn't draw: shown as its source, inside the reader. */
   markdownFailed: "This file is shown as its source: its preview couldn't be drawn.",

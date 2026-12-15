@@ -310,6 +310,7 @@ packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons
 | Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)                  | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 | Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
 | Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| OpenCode logo, from Simple Icons (https://simpleicons.org)                             | OpenCode                                                 | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
 | OpenClaw logo (https://github.com/openclaw/openclaw)                                   | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 
 ### Klaviyo wordmark
@@ -449,6 +450,12 @@ Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts)
 Source: https://github.com/Runeicons/runeicons (public/brand-logos/anthropic.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0).
 
 Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### OpenCode logo, from Simple Icons
+
+Source: https://simpleicons.org (simple-icons 16.38.1 (icons/opencode.svg), the same path Providers draws).
+
+Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.
 
 ### OpenClaw logo
 

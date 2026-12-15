@@ -1277,16 +1277,19 @@ test.describe("steering, queueing and holding", () => {
     await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveCount(0);
     // A row history places inside a run that began before it has none either.
-    await page.evaluate(() => {
+    const words = await page.evaluate(() => {
       const fixture = (
         window as unknown as {
           clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
         }
       ).clawtrateFixture;
+      let steered = "";
       fixture.setState((state) => {
         const key = "agent:otto:disk-space";
         const transcript = state.transcripts[key]!;
         const last = transcript.items.findLast((item) => item.role === "user")!;
+        const block = last.blocks.find((each) => each.kind === "text");
+        steered = block?.kind === "text" ? block.text : "";
         return {
           ...state,
           transcripts: {
@@ -1300,7 +1303,10 @@ test.describe("steering, queueing and holding", () => {
           },
         };
       });
+      return steered;
     });
+    expect(words).not.toBe("");
+    await expect(page.getByTestId("transcript-turn").filter({ hasText: words })).toHaveCount(1);
     await expect(page.getByTestId("transcript-turn").locator(".msg-caption")).toHaveCount(0);
   });
 

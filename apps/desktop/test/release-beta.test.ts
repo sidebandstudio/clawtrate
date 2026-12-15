@@ -2617,86 +2617,108 @@ describe("stopping a release while it builds", () => {
     }
   };
 
-  it("stops the build and what it started, restores the search list, then removes the signing folder, dist and the partial folder, on SIGTERM", async () => {
-    // A release script of its own, with stand-ins for every tool but the
-    // build: a process that never ends and has started a child of its own,
-    // as electron-builder waiting on notarytool does.
-    const place = places();
-    const script = join(place.root, "release.ts");
-    const secrets = join(place.root, "secrets.json");
-    const pids = join(place.root, "pids");
-    // The stand-in search list, kept in a file the script's `security` reads and replaces.
-    const list = join(place.root, "search-list");
-    writeFileSync(list, JSON.stringify(SEARCH_LIST));
-    writeFileSync(secrets, JSON.stringify(SECRETS));
-    const sleeper = [
-      "const { spawn } = require('node:child_process');",
-      "const fs = require('node:fs');",
-      // What a build leaves: its own output and the version's folder.
-      "fs.mkdirSync(process.argv[2], { recursive: true }); fs.mkdirSync(process.argv[3], { recursive: true });",
-      "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
-      "fs.writeFileSync(process.argv[1], process.pid + ' ' + child.pid);",
-      "setInterval(() => {}, 1000);",
-    ].join(" ");
-    writeFileSync(
-      script,
-      [
-        `import { readFileSync, writeFileSync } from "node:fs";`,
-        `import { prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
-        `import { standInEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
-        `const secrets = JSON.parse(readFileSync(${JSON.stringify(secrets)}, "utf8"));`,
-        `const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });`,
-        `const list = ${JSON.stringify(list)};`,
-        `const runner = (command, args) => {`,
-        `  if (command === "fleet") return ok(secrets[args[2]] + "\\n");`,
-        `  if (command === SECURITY && args[0] === "list-keychains" && args.length === 3) return ok(JSON.parse(readFileSync(list, "utf8")).map((path) => '"' + path + '"\\n').join(""));`,
-        `  if (command === SECURITY && args[0] === "list-keychains" && args[3] === "-s") { writeFileSync(list, JSON.stringify(args.slice(4))); return ok(); }`,
-        `  if (command === SECURITY && args[0] === "show-keychain-info") return ok("", "lock-on-sleep timeout=3600s");`,
-        `  if (command === SECURITY && args[0] === "find-identity") return ok('  1) ${IDENTITY} "Developer ID Application: Example (${TEAM})"\\n');`,
-        `  if (command === "git" && args[0] === "rev-parse") return ok("${COMMIT}\\n");`,
-        `  return ok();`,
-        `};`,
-        `const build = (_command, args, options) => startBuild(process.execPath, ["-e", ${JSON.stringify(sleeper)}, ${JSON.stringify(pids)}, options.env.CLAWTRATE_PACKAGE_OUTPUT, args[1]], options);`,
-        `await prepare(runner, new Date(${JSON.stringify(NOW.toISOString())}), ${JSON.stringify({ staging: place.staging, appDir: place.appDir, state: place.state })}, build, standInEngine(${JSON.stringify(TEAM)}));`,
-      ].join("\n"),
-    );
-    const release = spawn(process.execPath, [script], { stdio: "ignore" });
-    const exited = new Promise<number | null>((resolve) => release.once("exit", resolve));
-    let started: number[] = [];
-    try {
-      for (let waited = 0; !existsSync(pids); waited += 100) {
-        if (waited > 20_000) throw new Error("the build stand-in did not start");
-        await sleep(100);
-      }
-      started = readFileSync(pids, "utf8").split(" ").map(Number);
-      // The run's lock and its signing folder.
-      const held = readdirSync(place.state).sort();
-      expect(held).toHaveLength(2);
-      expect(held[1]).toBe(LOCKS_FOLDER);
-      expect(lockFiles(place.state)).toHaveLength(1);
-      const signing = join(place.state, held[0]!);
-      // While it builds, the release keychain is first on the list.
-      expect(JSON.parse(readFileSync(list, "utf8"))).toEqual([
-        join(signing, "release.keychain-db"),
-        ...SEARCH_LIST,
-      ]);
-      expect(JSON.parse(readFileSync(join(signing, "search-list.json"), "utf8"))).toEqual(
-        SEARCH_LIST,
+  it.each(["desktop build", "engine notarization"])(
+    "stops the %s and cleans up on SIGTERM",
+    async (stage) => {
+      const notarizing = stage === "engine notarization";
+      const place = places();
+      const script = join(place.root, "release.ts");
+      const secrets = join(place.root, "secrets.json");
+      const pids = join(place.root, "pids");
+      const stopped = join(place.root, "stopped");
+      // The stand-in search list, kept in a file the script's `security` reads and replaces.
+      const list = join(place.root, "search-list");
+      writeFileSync(list, JSON.stringify(SEARCH_LIST));
+      writeFileSync(secrets, JSON.stringify(SECRETS));
+      const sleeper = [
+        "const { spawn } = require('node:child_process');",
+        "const fs = require('node:fs');",
+        "for (const dir of process.argv.slice(3)) fs.mkdirSync(dir, { recursive: true });",
+        "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
+        "process.on('SIGTERM', () => { fs.writeFileSync(process.argv[2], 'SIGTERM'); process.exit(0); });",
+        "fs.writeFileSync(process.argv[1] + '.tmp', process.pid + ' ' + child.pid);",
+        "fs.renameSync(process.argv[1] + '.tmp', process.argv[1]);",
+        "setInterval(() => {}, 1000);",
+      ].join(" ");
+      writeFileSync(
+        script,
+        [
+          `import { readFileSync, writeFileSync } from "node:fs";`,
+          `import { prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
+          `import { notarizeNodes } from ${JSON.stringify(join(import.meta.dirname, "../packaging/engine-sign.ts"))};`,
+          `import { standInEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
+          `const secrets = JSON.parse(readFileSync(${JSON.stringify(secrets)}, "utf8"));`,
+          `const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });`,
+          `const list = ${JSON.stringify(list)};`,
+          `const runner = (command, args) => {`,
+          `  if (command === "fleet") return ok(secrets[args[2]] + "\\n");`,
+          `  if (command === SECURITY && args[0] === "list-keychains" && args.length === 3) return ok(JSON.parse(readFileSync(list, "utf8")).map((path) => '"' + path + '"\\n').join(""));`,
+          `  if (command === SECURITY && args[0] === "list-keychains" && args[3] === "-s") { writeFileSync(list, JSON.stringify(args.slice(4))); return ok(); }`,
+          `  if (command === SECURITY && args[0] === "show-keychain-info") return ok("", "lock-on-sleep timeout=3600s");`,
+          `  if (command === SECURITY && args[0] === "find-identity") return ok('  1) ${IDENTITY} "Developer ID Application: Example (${TEAM})"\\n');`,
+          `  if (command === "git" && args[0] === "rev-parse") return ok("${COMMIT}\\n");`,
+          `  return ok();`,
+          `};`,
+          `const build = (command, args, options) => {`,
+          `  const notary = args[0] === "notarytool" && args[1] === "submit" && args.includes("--wait");`,
+          `  if (notary !== ${notarizing}) throw new Error("wrong build stage");`,
+          `  const dirs = notary ? [] : [options.env.CLAWTRATE_PACKAGE_OUTPUT, args[1]];`,
+          `  return startBuild(process.execPath, ["-e", ${JSON.stringify(sleeper)}, ${JSON.stringify(pids)}, ${JSON.stringify(stopped)}, ...dirs], options);`,
+          `};`,
+          `const pack = async (runner, version, out, session) => {`,
+          `  const stopping = session.stopping;`,
+          `  const uninstall = stopping.install();`,
+          `  stopping.onStop(() => writeFileSync(${JSON.stringify(stopped + ".engine")}, stopping.signal));`,
+          `  try {`,
+          `    await notarizeNodes(runner, session.signing, session.folder, [{target: "darwin-arm64", file: import.meta.filename}], "${TEAM}", stopping, session.submit);`,
+          `  } finally { uninstall(); }`,
+          `};`,
+          `await prepare(runner, new Date(${JSON.stringify(NOW.toISOString())}), ${JSON.stringify({ staging: place.staging, appDir: place.appDir, state: place.state })}, build, ${notarizing ? "pack" : `standInEngine(${JSON.stringify(TEAM)})`});`,
+        ].join("\n"),
       );
-      release.kill("SIGTERM");
-      const code = await Promise.race([exited, sleep(20_000).then(() => "running")]);
-      expect(code, "the release script exits once interrupted").toBe(130);
-      for (const pid of started) expect(alive(pid), `pid ${pid}`).toBe(false);
-      expect(readdirSync(place.state).filter((name) => name !== LOCKS_FOLDER)).toEqual([]);
-      expect(JSON.parse(readFileSync(list, "utf8"))).toEqual(SEARCH_LIST);
-      expect(existsSync(join(place.appDir, "dist"))).toBe(false);
-      expect(existsSync(join(place.staging, VERSION))).toBe(false);
-    } finally {
-      release.kill("SIGKILL");
-      for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
-      rmSync(place.root, { recursive: true, force: true });
-    }
-  }, 60_000);
+      const release = spawn(process.execPath, [script], { stdio: "ignore" });
+      const exited = new Promise<number | null>((resolve) => release.once("exit", resolve));
+      let started: number[] = [];
+      try {
+        for (let waited = 0; !existsSync(pids); waited += 100) {
+          if (release.exitCode !== null || waited > 20_000)
+            throw new Error(`the ${stage} stand-in did not start`);
+          await sleep(100);
+        }
+        started = readFileSync(pids, "utf8").split(" ").map(Number);
+        // The run's lock and its signing folder.
+        const held = readdirSync(place.state).sort();
+        expect(held).toHaveLength(2);
+        expect(held[1]).toBe(LOCKS_FOLDER);
+        expect(lockFiles(place.state)).toHaveLength(1);
+        const signing = join(place.state, held[0]!);
+        // While it builds, the release keychain is first on the list.
+        expect(JSON.parse(readFileSync(list, "utf8"))).toEqual([
+          join(signing, "release.keychain-db"),
+          ...SEARCH_LIST,
+        ]);
+        expect(JSON.parse(readFileSync(join(signing, "search-list.json"), "utf8"))).toEqual(
+          SEARCH_LIST,
+        );
+        release.kill("SIGTERM");
+        const code = await Promise.race([exited, sleep(20_000).then(() => "running")]);
+        expect(code, "the release script exits once interrupted").toBe(130);
+        expect(readFileSync(stopped, "utf8")).toBe("SIGTERM");
+        if (notarizing) expect(readFileSync(stopped + ".engine", "utf8")).toBe("SIGTERM");
+        for (const pid of started) expect(alive(pid), `pid ${pid}`).toBe(false);
+        expect(lockFiles(place.state)).toEqual([]);
+        expect(readdirSync(place.state).filter((name) => name !== LOCKS_FOLDER)).toEqual([]);
+        expect(JSON.parse(readFileSync(list, "utf8"))).toEqual(SEARCH_LIST);
+        expect(existsSync(join(place.appDir, "dist"))).toBe(false);
+        expect(existsSync(join(place.staging, VERSION))).toBe(false);
+      } finally {
+        release.kill("SIGKILL");
+        for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
+        rmSync(place.root, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 });
 
 describe("the beta's release notes", () => {

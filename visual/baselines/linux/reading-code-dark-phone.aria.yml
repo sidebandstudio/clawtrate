@@ -70,7 +70,7 @@
   - tabpanel "Files":
     - button "Otto, disk_sizes.py": Otto ·disk_sizes.py
     - button "Find in this file"
-    - button "Download disk_sizes.py"
+    - button "Save disk_sizes.py"
     - button "Close"
     - button "Wrap lines"
     - text: "# Free space by folder, largest first. import shutil from pathlib import Path def sizes(root: Path) -> list[tuple[str, int]]: \"\"\"Each folder under root and its size in bytes.\"\"\" out = [] for folder in root.iterdir(): if folder.is_dir(): out.append((folder.name, sum(f.stat().st_size for f in folder.rglob(\"*\")))) return sorted(out, key=lambda pair: pair[1], reverse=True) print(shutil.disk_usage(\"/\").free // 1_000_000_000, \"GB free\")"

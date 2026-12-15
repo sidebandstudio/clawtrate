@@ -84,7 +84,7 @@
     - heading "cleanup-report.md" [level=3]
     - button "Outline" [expanded]
     - button "Find in this file"
-    - button "Download cleanup-report.md"
+    - button "Save cleanup-report.md"
     - button "Copy the text of cleanup-report.md"
     - paragraph: notes · 1.5 KB · Today 5:38 PM
     - paragraph: No source in this task

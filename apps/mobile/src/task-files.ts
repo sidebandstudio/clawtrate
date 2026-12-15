@@ -163,6 +163,12 @@ export async function readPreview(
       ? { type: "readTaskFile", key: taskKey!, path: file.path }
       : { type: "readWorkspaceFile", botId, key: taskKey, path: file.path, size: file.size },
   );
+  if (read.status === "cannot-show" && read.file) {
+    // The desktop can save these bytes. The phone only needs the file's facts.
+    const { id } = read.file.transfer;
+    if (id) void send({ type: "releaseFile", id }).catch(() => {});
+    return current() ? { status: read.status, facts: read.facts, limit: read.limit } : null;
+  }
   if (read.status !== "content") return current() ? read : null;
   const data = await collectPicture(send, read.transfer, read.bytes, () => !current());
   if (!current()) return null;

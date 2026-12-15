@@ -99,7 +99,7 @@
     - textbox "Go to page": "1"
     - text: of 3
     - button "Find in this file"
-    - button "Download map-notes.pdf"
+    - button "Save map-notes.pdf"
     - group "Zoom":
       - button "Zoom out" [disabled]
       - 'button "Zoom: fit width"': Fit

@@ -651,9 +651,9 @@ export function Shell({
   // Export <Bot> and Import a bot.
   const [exporting, setExporting] = useState<{ id: string; name: string } | null>(null);
   const [importing, setImporting] = useState(false);
-  // Every dialog the shell opens itself, a waiting device's sheet included: none opens over
-  // another, by a shortcut or by itself.
-  const shellDialogOpen =
+  // The first run and Bring your bots over wait out of sight while Settings is shown.
+  const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
+  const dialogShown =
     offerOpen ||
     shortcuts ||
     searchOpen ||
@@ -663,9 +663,11 @@ export function Shell({
     exporting !== null ||
     importing ||
     botComputer !== null ||
-    agentsPageOpen ||
-    bringOpen !== null ||
-    deviceSheetOpen;
+    deviceSheetOpen ||
+    (waitingDialogOpen && !settingsShown);
+  // Every dialog the shell opens itself, a waiting device's sheet included: none opens over
+  // another, by a shortcut or by itself.
+  const shellDialogOpen = dialogShown || waitingDialogOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
       void send({ type: "refreshAccounts" }).catch(() => {});
@@ -702,7 +704,8 @@ export function Shell({
   }, [firstRunOn, finishingFirstBot, firstTarget]);
   const mac = isMac();
   useEffect(() => {
-    if (inert || shellDialogOpen) return;
+    // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.
+    if (inert || dialogShown) return;
     const onKey = (event: KeyboardEvent) => {
       if (
         (mac ? event.metaKey : event.ctrlKey) &&
@@ -716,7 +719,7 @@ export function Shell({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [inert, shellDialogOpen, mac, openPalette]);
+  }, [inert, dialogShown, mac, openPalette]);
   useEffect(() => {
     // A dialog of the shell's keeps ⌘N, as it keeps ⌘K: nothing opens over it.
     if (!interactive || inert || shellDialogOpen) return;
@@ -1036,6 +1039,7 @@ export function Shell({
   // pane moves nothing except off what has just become inert.
   const drawerWasOpen = useRef(false);
   const panelWasOpen = useRef(panelOpen);
+  const settingsWasShown = useRef(settingsShown);
   const focusOpener = () => {
     const opener = openerRef.current;
     (canFocus(opener) ? opener : toggleRef.current)?.focus();
@@ -1044,9 +1048,16 @@ export function Shell({
     // Right after a resize the last measurement can lag a frame behind, so
     // focus is decided from the pane's width as it is now.
     const main = mainRef.current;
-    const drawerNow = panelOpen && (main ? main.clientWidth < DOCK_FROM : drawerOpen);
-    if (drawerNow) {
-      if (!panelRef.current?.contains(document.activeElement)) closeRef.current?.focus();
+    const drawerNow =
+      panelOpen && !settingsShown && (main ? main.clientWidth < DOCK_FROM : drawerOpen);
+    const inDrawer = () => panelRef.current?.contains(document.activeElement) === true;
+    if (drawerNow && settingsWasShown.current) {
+      // Settings gives focus back to what opened it a frame after it closes: Close only after that.
+      requestAnimationFrame(() => {
+        if (!inDrawer()) closeRef.current?.focus();
+      });
+    } else if (drawerNow) {
+      if (!inDrawer()) closeRef.current?.focus();
     } else if (!panelOpen && panelWasOpen.current && keepFocus.current) {
       keepFocus.current = false;
     } else if (!panelOpen && panelWasOpen.current) {
@@ -1057,7 +1068,8 @@ export function Shell({
     }
     drawerWasOpen.current = drawerNow;
     panelWasOpen.current = panelOpen;
-  }, [drawerOpen, panelOpen, mainWidth]);
+    settingsWasShown.current = settingsShown;
+  }, [drawerOpen, panelOpen, mainWidth, settingsShown]);
 
   // One pane at a time: moving between the list and a conversation hides the
   // control that was used, so focus goes to the destination. Into a
@@ -1148,7 +1160,7 @@ export function Shell({
   const showingBot = botOnScreen({
     botId: bot?.id ?? null,
     conversationVisible,
-    covered: inert,
+    covered: inert || settingsShown,
     listShown: onePane && view === "list",
   });
   useEffect(() => {
@@ -1176,9 +1188,27 @@ export function Shell({
   });
   useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
 
+  // A search result, a link or a shortcut that shows a chat or Routines closes Settings, also when
+  // it shows what was already under it. Focus that was in Settings goes to the chat, not the gear.
+  const closeSettingsNow = useRef(onCloseSettings);
+  useEffect(() => {
+    closeSettingsNow.current = onCloseSettings;
+  });
+  const leaveSettings = () => {
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      (
+        document.querySelector<HTMLElement>(".composer-input") ??
+        document.querySelector<HTMLElement>(".conversation h1")
+      )?.focus();
+    });
+    closeSettingsNow.current?.();
+  };
+
   // Entering Routines closes Work (automation.md section 1); leaving returns focus to what opened it.
   const routinesOpener = useRef<HTMLElement | null>(null);
   const openRoutines = (nav: RoutinesNav) => {
+    if (settingsShown) leaveSettings();
     if (!routines) {
       const active = document.activeElement as HTMLElement | null;
       routinesOpener.current = canFocus(active) ? active : null;
@@ -1286,6 +1316,7 @@ export function Shell({
       }
       if (target.kind === "file") {
         closePalette(false);
+        if (settingsShown) leaveSettings();
         if (target.botId !== bot?.id) selection.selectBot(target.botId);
         setFileRequest((previous) => ({
           path: target.path,
@@ -1299,6 +1330,7 @@ export function Shell({
         setPanel(true);
         return;
       }
+      if (settingsShown) leaveSettings();
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
@@ -1312,9 +1344,10 @@ export function Shell({
       openDetail();
       closePalette(target.kind !== "message" && !onePane);
     },
-    // openRoutines is redefined each render and reads only refs and setters.
+    // openRoutines and leaveSettings are redefined each render and read only refs and setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      settingsShown,
       closePalette,
       onOpenSettings,
       selection,
@@ -1746,27 +1779,13 @@ export function Shell({
   // shown: Settings closes. Only a change made while it is open counts.
   const shownChat = `${selection.bot?.id ?? ""}\u0000${taskKey ?? ""}\u0000${routines ? "routines" : ""}`;
   const chatAtSettings = useRef<string | null>(null);
-  const closeSettingsNow = useRef(onCloseSettings);
-  useEffect(() => {
-    closeSettingsNow.current = onCloseSettings;
-  });
   useEffect(() => {
     if (!settingsShown) {
       chatAtSettings.current = null;
       return;
     }
     if (chatAtSettings.current === null) chatAtSettings.current = shownChat;
-    else if (chatAtSettings.current !== shownChat) {
-      // Focus that was in Settings goes to the chat shown, not back to the gear.
-      requestAnimationFrame(() => {
-        if (document.activeElement && document.activeElement !== document.body) return;
-        (
-          document.querySelector<HTMLElement>(".composer-input") ??
-          document.querySelector<HTMLElement>(".conversation h1")
-        )?.focus();
-      });
-      closeSettingsNow.current?.();
-    }
+    else if (chatAtSettings.current !== shownChat) leaveSettings();
   }, [settingsShown, shownChat]);
 
   return (
@@ -1858,6 +1877,7 @@ export function Shell({
           sidebar={state.sidebar}
           newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
           settingsSlot={settingsShown ? setSettingsNav : null}
+          onCloseSettings={onCloseSettings}
         />
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}

@@ -241,8 +241,8 @@ function itemOf(
 
 /**
  * The answers to the bot's questions that no message of the record holds, as an engine from before
- * it kept them (schema 48) leaves them: each the person's own item, at the time the question was
- * asked, since that engine kept no time for the answer.
+ * it kept them (schema 48) leaves them: each the person's own item, at the time it was given, or
+ * the question's where that engine kept no time for the answer (before schema 47).
  */
 function unkeptAnswers(record: TaskRecord): TranscriptItem[] {
   const kept = new Set(
@@ -258,7 +258,7 @@ function unkeptAnswers(record: TaskRecord): TranscriptItem[] {
       {
         id: `answer:${id}`,
         role: "user",
-        timestamp: request.createdAt,
+        timestamp: request.answeredAt ?? request.createdAt,
         blocks: [{ kind: "text", text: words }],
         model: null,
         answers: { id, question: request.prompt },

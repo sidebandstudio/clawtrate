@@ -278,7 +278,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openRow(page, "usage.png");
       await Promise.all([
         page.waitForEvent("download"),
-        page.getByRole("button", { name: "Download usage.png" }).click(),
+        page.getByRole("button", { name: "Save usage.png" }).click(),
       ]);
       await expect(page.getByTestId("work-announcer")).toHaveText("Downloaded usage.png");
       await toMachineB(page);
@@ -527,7 +527,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await holdFrames(page);
       await Promise.all([
         page.waitForEvent("download"),
-        page.getByRole("button", { name: "Download usage.png" }).click(),
+        page.getByRole("button", { name: "Save usage.png" }).click(),
       ]);
       await settle(page);
       await toMachineB(page);

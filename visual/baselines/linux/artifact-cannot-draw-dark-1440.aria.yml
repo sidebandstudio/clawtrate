@@ -108,8 +108,7 @@
     - button "Back to this task's files"
     - heading "voice-note.wav" [level=3]
     - button "About voice-note.wav"
-    - button "Download voice-note.wav"
-    - button "Show in the whole window"
+    - button "Save voice-note.wav"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
@@ -125,6 +124,6 @@
     - definition: Today 5:20 PM
     - paragraph: There's no preview for this kind of file.
     - paragraph:
-      - button "Download"
+      - button "Save"
   - status
 - status

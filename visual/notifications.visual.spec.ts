@@ -121,6 +121,19 @@ test.describe("what the host is told and what a notification opens", () => {
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
   });
 
+  test("F-204: Settings shown over the chat leaves no bot on screen, so its notifications come", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&notify=on`);
+    await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await expect.poll(async () => (await stand(page))?.shownBot).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect(settingsPage(page)).toHaveCount(0);
+    await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
+  });
+
   test("F-207: choosing a notification opens that very task, only on the gateway it came from", async ({
     page,
   }) => {

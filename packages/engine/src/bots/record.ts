@@ -49,6 +49,7 @@ import {
   BOT_CONTENT_TOO_LARGE,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
+  CHOICE_REQUIRED,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -59,6 +60,7 @@ import {
 import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { shownList } from "../agents/models.ts";
 import { nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
@@ -462,6 +464,16 @@ function subscriptionFor(state: StateView, value: unknown, agent: BotAgent): str
   return found.id;
 }
 
+/**
+ * The model a bot on an agent that needs one chosen starts on, on `subscription`: the agent's own
+ * default as its program last named it, else the first it listed; null with no list kept.
+ */
+function startingModel(state: StateView, subscription: string): string | null {
+  const kept = state.subscriptionState(subscription);
+  const { models } = shownList(kept?.models, kept?.modelsAt);
+  return (models.find((each) => each.isDefault) ?? models[0])?.id ?? null;
+}
+
 /** The bytes text takes in a frame, as JSON writes it, without its quotes. */
 const onWire = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2;
 
@@ -654,7 +666,10 @@ export function createBot(
       ...withLabel(checkLabel(payload.label ?? null)),
       picture,
       agent,
-      model: checkSetting(payload.model ?? null, "model"),
+      // An agent that needs a model chosen starts on its own, never with none.
+      model:
+        checkSetting(payload.model ?? null, "model") ??
+        (CHOICE_REQUIRED[agent] ? startingModel(state, subscription) : null),
       effort: checkSetting(payload.effort ?? null, "effort"),
       fast: checkFast(payload.fast ?? false),
       permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
@@ -822,6 +837,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           : agent === row.agent
             ? undefined
             : agent;
+      // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
+      // on that one's own, as a new bot does, since a choice made elsewhere is no choice there.
+      if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
+        const starting = startingModel(state, subscription);
+        if (starting !== null) change.model = starting;
+      }
       if (Object.keys(change).length === 0 && !closing) {
         if (subscription === undefined) return { refused: "Nothing to change." };
         if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };

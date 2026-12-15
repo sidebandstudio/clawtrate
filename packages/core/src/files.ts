@@ -407,7 +407,13 @@ export type FileRead =
       hash: string;
       transfer: FileTransferStart;
     }
-  | { status: "cannot-show"; facts: FileFacts; limit: FileLimit }
+  | {
+      status: "cannot-show";
+      facts: FileFacts;
+      limit: FileLimit;
+      /** The whole file, where the reader sent it but nothing here draws it: for Save. */
+      file?: { bytes: number; transfer: FileTransferStart };
+    }
   | { status: "missing"; facts: FileFacts | null }
   | { status: "failed"; message: string };
 

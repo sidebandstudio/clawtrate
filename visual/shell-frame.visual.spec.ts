@@ -1,7 +1,7 @@
 // Parity rows for the shell's frame: the welcome screen, the title pill, the
 // rail's search and the keyboard shortcuts that move between bots.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -118,6 +118,20 @@ test.describe("bot search", () => {
     await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await expect(botRow(page, "Marlow")).toBeFocused();
     await expect(rows).toHaveCount(5);
+  });
+
+  test("F-267: Cmd/Ctrl+Shift+F while Settings is shown closes Settings, so the bots it finds show", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+F");
+    const field = page.getByRole("textbox", { name: "Search bots" });
+    await expect(field).toBeFocused();
+    await expect(settingsPage(page)).toHaveCount(0);
+    await field.fill("ott");
+    await expect(botRow(page, "Otto")).toBeVisible();
   });
 });
 

@@ -72,7 +72,7 @@
     - button "Previous file"
     - text: File 5 of 6
     - button "Next file"
-    - paragraph: This preview shows the first 100 of 120 pages, the most it shows; Download gives the whole file.
+    - paragraph: This preview shows the first 100 of 120 pages, the most it shows; Save gives the whole file.
     - list:
       - listitem "Page 1 of 120"
       - listitem "Page 2 of 120"

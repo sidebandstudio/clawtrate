@@ -39,13 +39,16 @@ import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
+  isKnown,
   ITEM_INPUT_MAX_BYTES,
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
 } from "../wire/frames.ts";
+import { signedInBy } from "../agents/installers.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
@@ -294,6 +297,16 @@ function choiceFor(
     },
     fastUnavailable: asked && !fast,
   };
+}
+
+/**
+ * The engine's line for a turn its agent refused for want of a sign-in, where the person signs in
+ * to that agent in a terminal of their own: what to run. None for any other.
+ */
+function signInLine(agent: string, failure: Failure | undefined): string | undefined {
+  if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
+    return undefined;
+  return signInNeededLine(agent);
 }
 
 /** A choice that drops a model or effort the session has in force needs a session opened anew. */
@@ -995,7 +1008,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "turn_ended":
-        return finish(turn, event.outcome, event.outcome === "failed" ? event.failure : undefined);
+        return finish(
+          turn,
+          event.outcome,
+          event.outcome === "failed" ? event.failure : undefined,
+          event.outcome === "failed" ? signInLine(held.agent, event.failure) : undefined,
+        );
     }
   };
 
@@ -1015,7 +1033,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
     const home = confirmedHome(bot);
     const kept = sessions.get(task.id);
-    if (kept?.key === key && kept.home === home && !drops(kept.choice, choice)) {
+    // An agent held to one model a session opens anew for another, carrying on the conversation.
+    const remodel =
+      adapter.capabilities().modelPerSession === true && kept?.choice.model !== choice.model;
+    if (kept?.key === key && kept.home === home && !drops(kept.choice, choice) && !remodel) {
       kept.closeIdle?.();
       kept.closeIdle = undefined;
       return kept;

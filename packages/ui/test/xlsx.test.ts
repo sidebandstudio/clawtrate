@@ -245,13 +245,13 @@ describe("a spreadsheet, bounded", () => {
       expect(sheetHead(sparse(10, spell)).lastRow, spell(10)).toBe(10);
       expect((await one(sparse(10, spell))).sheets[0]!.table, spell(10)).toEqual(doubled);
     }
-    // Past the rows the table view draws: how many the sheet has, and that Download has them.
+    // Past the rows the table view draws: how many the sheet has, and that Save has them.
     for (const spell of [(n: number) => `r="${n}"`, ...spellings]) {
       const table = (await one(sparse(701, spell))).sheets[0]!.table;
       expect(table.rows, spell(701)).toEqual([["1"]]);
       expect(table.totalRows, spell(701)).toBe(701);
       expect(ARTIFACT_WORDS.tableCut(table, null, false)).toBe(
-        "This preview shows the first 499 of 700 rows, the most it shows; Download gives the whole file.",
+        "This preview shows the first 499 of 700 rows, the most it shows; Save gives the whole file.",
       );
     }
     // A sheet past those rows is cut at the same row, its own numbers in single quotes.
@@ -454,7 +454,7 @@ describe("a spreadsheet in the reader", () => {
     );
     expect(broken).toMatchObject({ body: "none", why: XLSX_WORDS.unreadable });
     expect(XLSX_WORDS.unreadable).toBe(
-      "This spreadsheet can't be shown here. Download saves it as it is.",
+      "This spreadsheet can't be shown here. Save gives the file as it is.",
     );
   });
 

@@ -225,7 +225,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(row.getByRole("button", { name: "Save" })).toHaveCount(0);
     });
 
-    test("F-627: a bot with no job: its conversation says so, and its Settings row sets one and asks it", async ({
+    test("F-627: a bot with no job: its conversation says so, its Settings row sets one, and its conversation asks it", async ({
       page,
     }) => {
       await openFixture(
@@ -253,9 +253,9 @@ for (const size of [WIDE, PHONE]) {
       await field.fill(JOB);
       await field.press("Enter");
       await expect(row).toContainText(JOB);
-      // Saving sent nothing; the row offers to ask, and the line is gone.
-      const ask = row.getByRole("button", { name: "Ask Marlow to set up" });
-      await expect(ask).toBeVisible();
+      // Saving sent nothing, and the no-job line is gone. The offer to ask is the conversation's
+      // alone, never the row's (#2913).
+      await expect(row.getByRole("button", { name: "Ask Marlow to set up" })).toHaveCount(0);
       await expect(line).toHaveCount(0);
       const asks = () =>
         page.evaluate(
@@ -268,6 +268,11 @@ for (const size of [WIDE, PHONE]) {
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-ask-dark-${size.name}.png`);
 
+      await page.keyboard.press("ControlOrMeta+\\");
+      await expect(page.getByTestId("work-panel")).toBeHidden();
+      const ask = page
+        .getByTestId("setup-line")
+        .getByRole("button", { name: "Ask Marlow to set up" });
       await ask.click();
       await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
         `What you're for: ${JOB}`,
