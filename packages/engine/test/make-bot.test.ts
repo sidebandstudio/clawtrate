@@ -33,7 +33,10 @@ const HOLD: ScriptStep[] = [
   { type: "say", pieces: ["Done"] },
 ];
 
-const NOT_MAIN = "You can make a bot only from your main conversation.";
+/** Ada's refusal outside its main chat, which its failed card shows the person too. */
+const NOT_MAIN =
+  "Ada makes new bots only from its main chat. To get there, choose Ada in the sidebar, " +
+  "above its tasks, or Ada's row on Home on the iPhone, then ask there.";
 const NOT_ASKED =
   "You can make a bot only in a turn the person's own new message started. Tell them: " +
   '"Ask me again in a new message."';
