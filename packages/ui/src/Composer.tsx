@@ -191,6 +191,7 @@ function missingFileNote(names: string[]): string {
 }
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
+export type AttachFiles = (files: FileList) => void;
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
@@ -320,6 +321,7 @@ export function Composer({
   onAnnounce,
   focusRef,
   addDraft,
+  attachFiles,
   limits,
   holding = null,
 }: {
@@ -341,6 +343,8 @@ export function Composer({
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Adds words and linked tasks to the draft, after what it holds: nothing is sent. */
   addDraft?: React.RefObject<AddDraft | null>;
+  /** Attaches files through the same checks as "+" and paste: nothing is sent. */
+  attachFiles?: React.RefObject<AttachFiles | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -1367,6 +1371,7 @@ export function Composer({
     }));
     setFiles((current) => [...current, ...added]);
   }, []);
+  useImperativeHandle(attachFiles, () => addFiles, [addFiles]);
 
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
   // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
@@ -1453,11 +1458,8 @@ export function Composer({
       void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
         if (title) onAnnounce(`${title} added`);
       });
-      return;
     }
-    if (event.dataTransfer.files.length === 0) return;
-    event.preventDefault();
-    addFiles(event.dataTransfer.files);
+    // A file goes on to the conversation, which takes it anywhere over it (`attachFiles`).
   };
 
   /**
