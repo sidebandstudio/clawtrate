@@ -552,7 +552,7 @@ function RowView({
         );
       const quote =
         row.question !== undefined ? (
-          <QuestionQuote question={row.question} />
+          <QuestionQuote question={row.question} onToggle={toggled} />
         ) : (
           row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
         );

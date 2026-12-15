@@ -944,9 +944,20 @@ export function OutboxQuote({
  * Above the person's answer to a bot's question: the question, as one muted line in a reply's
  * place. Pressed, it shows the whole question; pressed again, one line.
  */
-export function QuestionQuote({ question }: { question: string }) {
+export function QuestionQuote({
+  question,
+  onToggle,
+}: {
+  question: string;
+  /** Told as it opens or closes, so the chat holds the reader's place (`toggled`). */
+  onToggle?: (open: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
-  return <QuoteLine words={question} open={open} onPress={() => setOpen((was) => !was)} />;
+  const toggle = () => {
+    setOpen(!open);
+    onToggle?.(!open);
+  };
+  return <QuoteLine words={question} open={open} onPress={toggle} />;
 }
 
 /** A reply's line, opening its thread; or, with `open`, a question's, unfolding in place. */

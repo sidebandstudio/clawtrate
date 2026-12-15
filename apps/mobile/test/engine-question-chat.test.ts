@@ -110,11 +110,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const focus = vi.fn();
+const scrollToEnd = vi.fn();
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? {
         scrollTo: () => {},
-        scrollToEnd: () => {},
+        scrollToEnd,
         measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, 700),
       }
     : element.type === "TextInput"
@@ -554,6 +555,37 @@ describe("a bot's question card in a chat on the engine", () => {
     // Every message of the bot's, short or long, is its words with no bubble.
     for (const bot of all(renderer, "turn-bot"))
       expect([bot.props.style].flat(3).some((style) => style?.backgroundColor)).toBe(false);
+  });
+
+  it("F-113: opening the question above an answer holds the reader's place: the end is no longer followed", async () => {
+    const { renderer } = await asked();
+    await press(one(renderer, "question-option-B"));
+    await settle(() => all(renderer, "question-quote").length === 1);
+    const transcript = one(renderer, "transcript");
+    const grows = (content: number) =>
+      act(async () => {
+        transcript.props.onContentSizeChange(390, content);
+        await sleep(5);
+      });
+    // At the end, following it: the chat keeps to the end as it grows.
+    await act(async () => {
+      transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      transcript.props.onContentSizeChange(390, 1000);
+      transcript.props.onScroll({
+        nativeEvent: {
+          contentOffset: { y: 300 },
+          contentSize: { height: 1000 },
+          layoutMeasurement: { height: 700 },
+        },
+      });
+    });
+    scrollToEnd.mockClear();
+    await grows(1100);
+    expect(scrollToEnd).toHaveBeenCalled();
+    scrollToEnd.mockClear();
+    await press(one(renderer, "question-quote"));
+    await grows(1200);
+    expect(scrollToEnd).not.toHaveBeenCalled();
   });
 
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
