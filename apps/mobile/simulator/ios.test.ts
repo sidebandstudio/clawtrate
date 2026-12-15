@@ -5626,6 +5626,8 @@ describe("the iOS app", () => {
           waitFor({ id: "setup-code-review" }),
           scrollTo({ id: "connect-setup-code" }, "DOWN"),
           tap({ id: "connect-setup-code" }),
+          // Joining takes its time: Home first, then the row on it.
+          waitFor({ id: "home" }, 120_000),
           homeRow({ id: `bot-${rue}` }),
         ]),
       );
@@ -8499,6 +8501,8 @@ describe("the iOS app", () => {
                 waitFor({ id: "setup-code-review" }),
                 scrollTo({ id: "connect-setup-code" }, "DOWN"),
                 tap({ id: "connect-setup-code" }),
+                // Joining takes its time: Home first, then the row on it.
+                waitFor({ id: "home" }, 120_000),
                 homeRow({ id: `bot-${ada}` }),
               ]),
             );
