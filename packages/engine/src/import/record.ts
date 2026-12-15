@@ -117,7 +117,15 @@ export interface ImportedBot {
   added?: Record<string, { ordinal: number; look: string }>;
   came: Counts;
   left: Counts;
+  /**
+   * What stayed behind, item by item: the code it is counted under in `left`, where it was (a path
+   * under the home, a path elsewhere, or a name) and how many it counts for when more than one.
+   * At most `LEFT_ITEMS_MAX` across a run; absent on a run recorded before this was kept.
+   */
+  items?: LeftItem[];
 }
+
+export type LeftItem = { code: string; where: string; count?: number };
 
 export interface ImportRow {
   id: string;

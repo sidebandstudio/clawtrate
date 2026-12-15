@@ -3,7 +3,7 @@
 // made on this device from the bytes the gateway sent, or one sentence saying
 // why there is none. The bytes are read through the host, from the gateway
 // that drew the file's row and the task it belongs to; an answer that comes
-// after the pane moved on is dropped. Download saves the bytes as they came,
+// after the pane moved on is dropped. Save keeps the bytes as they came,
 // and Copy copies the text as it came, whatever the body draws.
 
 import {
@@ -868,14 +868,14 @@ export function ArtifactView({
           type="button"
           className="icon-button"
           data-variant="quiet"
-          aria-label={`Download ${name}`}
-          title="Download"
+          aria-label={`Save ${name}`}
+          title="Save"
           onClick={onDownload}
         >
           <DownloadIcon />
         </button>
       ),
-      entries: [{ kind: "item", label: "Download", onSelect: onDownload }],
+      entries: [{ kind: "item", label: "Save", onSelect: onDownload }],
     });
   if (content?.text != null)
     headActions.push({
@@ -927,8 +927,8 @@ export function ArtifactView({
       type="button"
       className="icon-button"
       data-variant="quiet"
-      aria-label={`Download ${name}`}
-      title="Download"
+      aria-label={`Save ${name}`}
+      title="Save"
       onClick={onDownload}
     >
       <DownloadIcon />
@@ -970,18 +970,23 @@ export function ArtifactView({
             </h3>
             <InfoTip id={factsId} about={name} describes={false} />
             <HeadActions actions={headActions} width={headWidth} />
-            <button
-              type="button"
-              className="icon-button"
-              data-variant="quiet"
-              aria-label={wideName}
-              aria-pressed={wide}
-              title={wide ? `${wideName} (Esc)` : wideName}
-              onClick={() => onWide(!wide)}
-              data-testid="artifact-wide"
-            >
-              {wide ? <CollapseIcon /> : <ExpandIcon />}
-            </button>
+            {/* A file with nothing to show has only its facts: the whole window adds nothing. */}
+            {(phase.status === "loading" ||
+              phase.status === "failed" ||
+              (content && content.body !== "none")) && (
+              <button
+                type="button"
+                className="icon-button"
+                data-variant="quiet"
+                aria-label={wideName}
+                aria-pressed={wide}
+                title={wide ? `${wideName} (Esc)` : wideName}
+                onClick={() => onWide(!wide)}
+                data-testid="artifact-wide"
+              >
+                {wide ? <CollapseIcon /> : <ExpandIcon />}
+              </button>
+            )}
           </div>
           {/* Its facts, one press away: what it is, its size, who sent it and when. */}
           <InfoCard id={factsId} block>
@@ -1149,7 +1154,7 @@ function ArtifactState({
           <p className="reader-why">{phase.why ?? ARTIFACT_WORDS.noPreview}</p>
           <p className="reader-why">
             <button type="button" className="button" data-variant="default" onClick={onDownload}>
-              Download
+              Save
             </button>
           </p>
         </div>
@@ -1317,7 +1322,7 @@ export function ArtifactBodyView({
   const { body, data, mimeType } = phase;
   // JSON's preview is its layout; every other text shows the preview of the text as it came.
   const laidOut = body === "json" && view === "preview" && phase.layout !== null;
-  // Only the preview is drawn; the whole text stays for Copy and the bytes for Download.
+  // Only the preview is drawn; the whole text stays for Copy and the bytes for Save.
   const text = (laidOut ? phase.layout?.text : phase.preview?.text) ?? null;
   const cut = (laidOut ? phase.layout?.cut : phase.preview?.cut) ?? null;
   const language =

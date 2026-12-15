@@ -4,6 +4,7 @@
 // fixture is made the engine's (visual/bots-helpers.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateBridge, BridgeCommand } from "../packages/core/src/index.ts";
+import { JOB_EXAMPLE } from "../packages/ui/src/bots/setup-ask.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -35,13 +36,13 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const dialog = (page: Page) => page.getByTestId("new-bot");
 
-/** New bot, named and given its job, on its Account step with an account chosen. */
+/** New bot, named and given its job, on its Runs on step with an account chosen. */
 async function toAccount(page: Page) {
   await page.keyboard.press("ControlOrMeta+n");
   await dialog(page).getByRole("textbox", { name: "Name" }).fill("Wren");
   await dialog(page).getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog(page).getByRole("button", { name: "Next" }).click();
-  await expect(dialog(page).getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
+  await expect(dialog(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
   await dialog(page)
     .getByRole("radio", { name: /^Your ChatGPT plan/ })
     .click();
@@ -200,7 +201,31 @@ for (const size of [WIDE, PHONE]) {
       await expect(row).toContainText("Plans my week.");
     });
 
-    test("F-627: a bot with no job: its conversation says so, and its Settings row sets one and asks it", async ({
+    test("F-627: the job's field in Settings is New bot's: its example, its whole ring and a Save", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        "scene=main&access=admin&nojob=1&bot=marlow&task=agent:marlow:main&panel=open&tab=settings",
+        "dark",
+      );
+      await onEngine(page);
+      const row = page.getByTestId("bot-job");
+      await row.getByRole("button", { name: "What it's for: Not set yet. Change" }).click();
+      const field = page.getByRole("textbox", { name: "What Marlow is for" });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveAttribute("placeholder", JOB_EXAMPLE);
+      // Its ring isn't cut by the row.
+      await expect(row.locator("dd").first()).toHaveCSS("overflow", "visible");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-field-dark-${size.name}.png`);
+      await field.fill("Plans my week.");
+      await row.getByRole("button", { name: "Save" }).click();
+      await expect(row).toContainText("Plans my week.");
+      await expect(row.getByRole("button", { name: "Save" })).toHaveCount(0);
+    });
+
+    test("F-627: a bot with no job: its conversation says so, its Settings row sets one, and its conversation asks it", async ({
       page,
     }) => {
       await openFixture(
@@ -228,9 +253,9 @@ for (const size of [WIDE, PHONE]) {
       await field.fill(JOB);
       await field.press("Enter");
       await expect(row).toContainText(JOB);
-      // Saving sent nothing; the row offers to ask, and the line is gone.
-      const ask = row.getByRole("button", { name: "Ask Marlow to set up" });
-      await expect(ask).toBeVisible();
+      // Saving sent nothing, and the no-job line is gone. The offer to ask is the conversation's
+      // alone, never the row's (#2913).
+      await expect(row.getByRole("button", { name: "Ask Marlow to set up" })).toHaveCount(0);
       await expect(line).toHaveCount(0);
       const asks = () =>
         page.evaluate(
@@ -243,6 +268,11 @@ for (const size of [WIDE, PHONE]) {
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-ask-dark-${size.name}.png`);
 
+      await page.keyboard.press("ControlOrMeta+\\");
+      await expect(page.getByTestId("work-panel")).toBeHidden();
+      const ask = page
+        .getByTestId("setup-line")
+        .getByRole("button", { name: "Ask Marlow to set up" });
       await ask.click();
       await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
         `What you're for: ${JOB}`,

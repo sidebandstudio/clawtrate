@@ -26,7 +26,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
   CardEnvContext,
@@ -55,7 +55,7 @@ import {
   sentVerb,
 } from "./model.ts";
 import { Announcer } from "./parts.tsx";
-import { cardDomId, codingCalls, placeCards, type CardRef } from "./placement.ts";
+import { cardDomId, codingCalls, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
@@ -128,6 +128,9 @@ export function CardScope({
       transcript.questions,
     ],
   );
+  // On the engine, everything in the conversation is in time order: a card is never grouped under
+  // the message that started its run.
+  const inTime = useEngineMachine() !== undefined;
   const placement = useMemo(
     () =>
       placeCards(
@@ -141,8 +144,9 @@ export function CardScope({
         cards.selected,
         startedTasks,
         lateQuestions,
+        { inTime },
       ),
-    [transcript, cards.selected, startedTasks, lateQuestions],
+    [transcript, cards.selected, startedTasks, lateQuestions, inTime],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
@@ -296,13 +300,13 @@ export function CardScope({
   );
 }
 
-/** Focus the card itself: a question at its first option, an approval as a region. */
 export function focusPending(ref: CardRef): void {
   const element = document.getElementById(cardDomId(ref));
   if (!element) return;
-  element.scrollIntoView({ block: "nearest" });
-  const first =
-    ref.kind === "question" ? element.querySelector<HTMLElement>('.option[tabindex="0"]') : null;
+  element.scrollIntoView({ block: "start" });
+  const first = element.querySelector<HTMLElement>(
+    ref.kind === "question" ? '.option[tabindex="0"], textarea' : "summary, button:enabled",
+  );
   (first ?? element).focus({ preventScroll: true });
 }
 
@@ -323,7 +327,7 @@ export function useScopeCards(): Scope {
  */
 export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 
-export const refKey = (ref: CardRef) => `${ref.kind}:${ref.id}`;
+export { refKey };
 
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
   const { cards, startedTasks, lateQuestions, sessionId, listed } = useScope();

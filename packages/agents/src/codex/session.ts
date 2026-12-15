@@ -12,8 +12,9 @@ import type {
 } from "../adapter.ts";
 import { UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
+import { forConversation } from "../context.ts";
 import { OpenWork } from "../settle.ts";
-import type { ProgramExit } from "../transport.ts";
+import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
 import { openConversation } from "./conversation.ts";
 import { codexLimits, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
@@ -46,6 +47,8 @@ export class CodexSession implements AgentSession {
   readonly #endedTurns = new Set<string>();
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
+  /** The conversation went on from the one it was asked to resume, not a new one. */
+  #resumed = false;
   #turn: Turn | null = null;
   #limits: RateLimitSnapshot | null = null;
   /** The limits last reported, so an update that changes nothing reports nothing. */
@@ -81,6 +84,7 @@ export class CodexSession implements AgentSession {
       await handshake(this.#rpc, version);
       const { threadId, gone, ran } = await openConversation(this.#rpc, this.#input);
       this.#threadId = threadId;
+      this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
       const said = gone ? { conversationGone: true as const } : {};
       this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said, ...ran });
     } catch (error) {
@@ -116,7 +120,7 @@ export class CodexSession implements AgentSession {
     try {
       const response = await this.#rpc.request<TurnStartResponse>("turn/start", {
         threadId: this.#threadId,
-        input: turnInput(input),
+        input: turnInput(forConversation(input, this.#resumed)),
         cwd,
         ...permissionPolicy(permissionMode),
         approvalsReviewer: "user",
@@ -242,7 +246,8 @@ export class CodexSession implements AgentSession {
 
   #onRequest(rpcId: RpcId, method: string, params: unknown) {
     const own = this.#own;
-    const ask = describeAsk(method, params, own, this.#engine);
+    const changed = (itemId: string) => this.#turn?.changes.get(itemId);
+    const ask = describeAsk(method, params, own, this.#engine, undefined, changed);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
@@ -261,14 +266,15 @@ export class CodexSession implements AgentSession {
     if (call !== undefined && runsWithNoCard(call.tool, count)) {
       return this.#rpc.respond(rpcId, APPROVE_TOOL_CALL);
     }
-    const shown = count === undefined ? ask : describeAsk(method, params, own, this.#engine, count);
+    const shown =
+      count === undefined ? ask : describeAsk(method, params, own, this.#engine, count, changed);
     for (const event of this.#asks.add(rpcId, shown ?? ask, turn)) this.#emit(event);
   }
 
   #onExit(exit: ProgramExit) {
     if (this.#state.status === "closed") return;
     if (this.#turn) {
-      const message = exit.status === "success" ? undefined : "Codex stopped unexpectedly";
+      const message = exit.status === "success" ? undefined : programEndedWords("Codex", exit);
       const failure: TurnFailure = { kind: "process_ended", ...(message ? { message } : {}) };
       this.#end(this.#turn, { failure });
     }

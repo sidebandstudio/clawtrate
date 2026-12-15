@@ -82,14 +82,14 @@ This part adds no colour tokens. It uses the set in `visual-language.md`. The to
 
 ### Surfaces
 
-| Thing                                                                                   | Surface                                                                                                                                                                                                             |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The run line, "Thought" lines, event lines, notes, the status line                      | None. Text on the stage.                                                                                                                                                                                            |
-| Action cards (the Messaged cards among them), request cards, shelf rows, the access bar | `--bg-bubble`, radius 18, at most 640 px wide. Beside a docked Work pane the conversation is 600 px and they take the column's 560 px. Action cards in a row sit 2 px apart with 6 px touching corners (section 7). |
-| Code, what was sent, option lists, the full request, a raw panel, inside a card         | `--bg-pane`, radius 10 or 14                                                                                                                                                                                        |
-| Buttons on a card                                                                       | `--bg-selected`; the primary stays `--bg-inverse`                                                                                                                                                                   |
-| A pending approval                                                                      | The card, plus a 1.5 px `--warn-line` outline                                                                                                                                                                       |
-| A failed turn                                                                           | `--danger-soft`                                                                                                                                                                                                     |
+| Thing                                                                                 | Surface                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The run line, "Thought" lines, event lines, notes, the status line                    | None. Text on the stage.                                                                                                                                                                                            |
+| Action cards (the T3 Code card among them), request cards, shelf rows, the access bar | `--bg-bubble`, radius 18, at most 640 px wide. Beside a docked Work pane the conversation is 600 px and they take the column's 560 px. Action cards in a row sit 2 px apart with 6 px touching corners (section 7). |
+| Code, what was sent, option lists, the full request, a raw panel, inside a card       | `--bg-pane`, radius 10 or 14                                                                                                                                                                                        |
+| Buttons on a card                                                                     | `--bg-selected`; the primary stays `--bg-inverse`                                                                                                                                                                   |
+| A pending approval                                                                    | The card, plus a 1.5 px `--warn-line` outline                                                                                                                                                                       |
+| A failed turn                                                                         | `--danger-soft`                                                                                                                                                                                                     |
 
 Text is never faded with opacity. A message that has not been sent uses the neutral raised fill with `--text` (section 6), not a dimmed version of your bubble.
 
@@ -270,19 +270,20 @@ Phrases are in the user's language, have no bot name in front and no trailing el
 - Reply text streams into its bubble as the gateway emits it. A caret follows the last character: 2 px wide, the height of the text, `--accent-line`, breathing between 100% and 35% over 1.2 s (steady under reduced motion). The bubble has `aria-busy="true"` until the message is complete. Text is never revealed more slowly than it arrives. (F-095, F-433)
 - The gateway writes a message's row into history when the message ends, before the run ends. While the run is still drawn live, that row's text is the reply already on screen: it is drawn once, as the reply, where it was read. That row is known by where it stands, as the first text of the message after the call the reply came after, or after the person's message, never by its words. History gives up a row only then, so no words leave the screen. Where it can't be known so (after a reconnect, in a task opened while the run went on, with a steer in between, text after the call in the call's own message, a row the gateway cut), the reply is shown twice until the run ends, never left out. When the run ends, whether it completed, stopped or failed, the reply stays on screen until history is read again, a moment of up to 150 ms, unless history already holds a row where the reply's comes in (decisions.md, "Text beside a tool call").
 - Progress arrives in ordinary bubbles (F-088). When a run finishes successfully, two or more short consecutive updates before the answer can share a disclosure. Files, cards, questions, reactions and threads stay visible. Find opens a matching disclosure. Show commands or Show thinking keeps the full sequence.
-- Short replies keep their bubble. Longer answers, headings, lists, tables and code use the full text column (F-065). A bot can introduce a visual in words and follow it with an `html preview` or `svg preview` fence. An ordinary HTML or SVG example opens on Source. A complete block can switch to Preview or open larger. [The page rules](work-pane.md#drawing-a-bots-html) apply to both sizes. Copy and Save source keep the original.
+- Every message of the bot's is drawn one way, short or long: its words on the full text column, with no bubble, so headings, lists, tables and code have room (F-065). A bot can introduce a visual in words and follow it with an `html preview` or `svg preview` fence. An ordinary HTML or SVG example opens on Source. A complete block can switch to Preview or open larger. [The page rules](work-pane.md#drawing-a-bots-html) apply to both sizes. Copy and Save source keep the original.
 - A bot can also publish an interactive page. Its title and the controls for Save, Restart and Expand sit above the live page. The conversation scrolls as one. Expand opens the same page over the conversation. Escape returns to the same answer or selection. Restart discards local changes. The Files tab keeps the source and Show in chat returns to the page.
-- A document's name, type and size open its reader. Save downloads the original (F-115). A link to an earlier delivery uses its exact identity. A path alone shows the file name and the reason the file cannot open. On a writable connection, Ask for file adds a request to the draft without sending it.
+- A document's name, type and size open its reader. Save downloads the original (F-115). A link to an earlier delivery uses its exact identity. A file the bot made always arrives as a file: a link in its reply to a file in its own folder is handed by the engine, as a card of its own, and opens it; two links to one file are one file, and a link to one already handed opens that one. A path the engine can't hand is the link's words alone, with no card and nothing to press.
 
 A caption is a 12 px line under a bubble, on the bubble's side:
 
 | Caption                          | Under                                                 | When                                                                                                                        |
 | -------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Incomplete                       | A reply                                               | The run failed or was stopped while it streamed. The text stays. (F-433)                                                    |
-| Steer                            | Your bubble                                           | The gateway accepted it into a running turn. (F-096)                                                                        |
 | Steer · restarted the turn       | Your bubble                                           | The gateway reports that the steer interrupted the turn and restarted it. Never shown on a guess.                           |
 | Failed to send · Resend · Delete | Your bubble                                           | The send failed. The first part is `--danger`. "Resend" sends the same text again; "Delete" removes the bubble. (F-075)     |
 | Sends when reconnected           | Your bubble, in the neutral raised fill with `--text` | Written while offline and held by the host. It is sent once when the connection returns and takes your colour then. (F-287) |
+
+A message sent while the bot works is your bubble like any other, with no caption: it is not labelled a steer (F-096).
 
 A message that has not been sent is never drawn in your colour and never dimmed: white on a dimmed accent falls to 2.7:1.
 
@@ -312,13 +313,12 @@ A fold puts one level between its line and its calls, so an action inside a fold
 
 ### 7.2 The card
 
-Folded, a card is one line: the Messaged card's line from section 10, with the same grid, sizes and surface.
+Folded, a card is one line: the same grid, sizes and surface as the Messaged T3 Code card's line (section 11). A message to another bot is a shorter line of its own (section 10).
 
 ```
 Read  ▤ backup-2026-11-15.log   96 lines                              0.6s  ›
 Ran   ▹ du                      du -sh /srv/media/*                   1.2s  ›
 Searched the web for  ⌕ "cold climate heat pump"   5 results          2.1s  ›
-Messaged  ● Marlow   Write a two-line entry for the house log.    ✓ Replied  ›
 ```
 
 | Part    | Look                                                                                                                                                                                                                                                    |
@@ -332,7 +332,7 @@ Messaged  ● Marlow   Write a two-line entry for the house log.    ✓ Replied 
 
 Size and surface: 40 px tall (44 on touch), `--bg-bubble`, radius 18, as wide as the column up to 640 px (560 px beside a docked Work pane), padded 14 px left and 12 px right, 8 px between parts. In a column narrower than 560 px the card has its own layout, given in 7.9: the verb and the object form one sentence that may take two lines, so that what the action acted on is always readable. The detail is never dropped, and the state word is never shortened.
 
-**Cards in a row form a column.** Cards with nothing between them sit 2 px apart, and their touching corners are 6 px instead of 18, so the actions of a stretch of work read as one quiet column, like the steps of a step list. A bubble, a request card or a note between cards ends the column; the next card starts a new one, 8 px below what came before it. Messaged and T3 Code cards join a column like any other card.
+**Cards in a row form a column.** Cards with nothing between them sit 2 px apart, and their touching corners are 6 px instead of 18, so the actions of a stretch of work read as one quiet column, like the steps of a step list. A bubble, a request card or a note between cards ends the column; the next card starts a new one, 8 px below what came before it. T3 Code cards join a column like any other card; a message to another bot is a line of its own (section 10).
 
 **Name.** The line is a `summary` whose accessible name is the verb and object, the detail and the state: "Read backup-2026-11-15.log, 96 lines, 0.6 seconds". The icon is hidden from assistive technology. Hover shows the whole line as a tooltip when any part is truncated.
 
@@ -677,7 +677,7 @@ When the gateway reviews a command before anyone is asked, the card carries the 
 
 **Open**, only that card opens. Others keep updating, new ones keep arriving, and nothing above it moves. (F-293) Every card of the 26 rows except the two Messaged cards and the question card has two views, switched by a tab list at the top (Readable, Raw), under the "Thought" line when there is one (7.5). The two Messaged cards and request cards have Raw as a button (section 9).
 
-- **Readable.** The inputs as label and value rows, then the result, as the table in 8.1 says for each kind. A running action shows its output as the gateway streams it, with the streaming caret, under "Output so far". (F-432) An action with nothing to add says so in one line ("The gateway sent no result for this action.") and is never an empty box.
+- **Readable.** The inputs as label and value rows, then the result, as the table in 8.1 says for each kind. A running action shows its output as the gateway streams it, with the streaming caret, under "Output so far". (F-432) An action with nothing to add says so in one line ("No result was recorded for this action.") and is never an empty box.
 - **Raw.** What the gateway sent, as section 9 defines it. (F-093, F-094)
 
 **Long output** shows eight lines in full and stops there, with "Show all 96 lines" under it. Nothing is drawn half-faded: the eighth line is as readable as the first. Shown in full, the block scrolls inside itself up to 280 px (60% of the height on a phone) and the button reads "Show fewer". The count is the number of lines there really are. Copy always copies all of it.
@@ -755,9 +755,12 @@ For a tool call, the panel ends with a link, "Open in the gateway's action recor
 
 ## 10. The Messaged card
 
-One card for each message a bot sends to another bot: the action card for `sessions_send` (section 8, row 16). It sits in the transcript where the message was sent and joins a column of cards like any other; it never folds, and the message appears nowhere else in the run. (F-119, F-439)
+One card for each message a bot sends to another bot: the action card for `sessions_send` (section 8, row 16). It sits in the transcript where the message was sent, as one short line of its own, centred in the conversation, not in a column of cards; it never folds into a fold, and the message appears nowhere else in the run. (F-119, F-439)
 
-**Folded**, one line, 40 px (44 on touch): the word "Messaged", the recipient's avatar at 20 px and name, the first line of the message in `--text-muted`, and the state at the right with its mark. In a column narrower than 560 px it is two lines: "Messaged", the recipient and the state on the first; the message's first line on the second. The words "Messaged" and "Message from" are never dropped, and the state word is never shortened. (F-122)
+**Folded**, one line, 30 px (44 on touch), with no surface until it is hovered: the recipient's avatar at 18 px, "Messaged" and the recipient's name, "·" and the first line of the message, and the state word at the right in `--text-xs`, coloured by its tone, with no mark. A follow-up to a task the bot started reads "Sent to" and the task's title. The message's first line is the only part that gives way; the verb, the name and the state word are never dropped or shortened. Lines with nothing between them sit 2 px apart. (F-122)
+
+- **In flight.** While the call has only started, the line reads "Messaging Marlow" ("Sending to" for a follow-up) and shows no state word, since nothing yet establishes more. While it is Call started or Working, the recipient's avatar is its working creature and a soft band of `--accent-soft` crosses the line, on transform and opacity only. When an event confirms the next state the band stops and the creature lands, a single scale of 550 ms; a line that arrives already settled does not land. With reduced motion, a hidden page or a lost connection nothing moves: the words stay, the band is not seen, and the creature holds its still pose. The line's name keeps the state word: "Messaging Marlow: Write a two-line entry for the house log. Call started."
+- **Needing the person.** Waiting for approval and Recipient waiting read in `--warn` on the folded line, and Failed, Recipient failed and Blocked by policy in `--danger`, so none needs opening to be seen.
 
 **States.** Each state is something an event established. There is no state for something the gateway does not report.
 
@@ -803,9 +806,9 @@ Unknown      ─► whatever a later event that names this message establishes
 - **A late reply** is attached to its card only when an identifier ties it there. Otherwise the card stays as it was and the reply arrives as an incoming message, "Message from Marlow" (below).
 - Two events belong to one card only when the gateway's identifiers say so. A replayed event updates the card it names and never makes a second one; an event older than the card's state is ignored. (F-309, F-435, F-469)
 
-**Open**, in place (F-121):
+**Open**, in place, under the line: at most 480 px wide, on `--bg-bubble` with a 1 px `--border` and radius 14. The texts sent and returned are plain text, not insets, and the actions sit under a hairline (F-121):
 
-- **What was sent**: the sender's avatar and name, "sent" and the time the call was issued, then the exact text on a `--bg-pane` inset. Attachments are chips under it. (F-123, F-128)
+- **What was sent**: the sender's avatar and name, "sent" and the time the call was issued, then the exact text. Attachments are chips under it. (F-123, F-128)
 - **What came back**: one row for the recipient, led by its avatar, then what the state allows:
 
 | State                | The recipient's row and what follows                                                                                                                                                                                   |
@@ -836,7 +839,7 @@ Unknown      ─► whatever a later event that names this message establishes
 
 **Coming back.** "Open in Marlow" records where the reader was. On the receiving card, "Open in Otto" returns there: the sender's task, the transcript at the scroll position it had, the card still open, focus on "Open in Marlow". ⌘[ does the same.
 
-**The receiving side.** The recipient's task starts the run with a "Message from <Bot>" card. It is the same component with the sender in the name slot, and its state is the recipient's own run. (F-120, F-437, F-469)
+**The receiving side.** The recipient's task starts the run with a "Message from <Bot>" line: the same short line as the sender's, with the sender's avatar at 18 px, "Message from" and the sender's name, "·" and the first line, and the state word of the recipient's own run, opening to the same exchange box. The sweep crosses it while that run waits its turn or works; the sender's avatar stays at rest, since nothing says what the sender is doing, and lands once when the run ends. Waiting for you reads in `--warn` and Failed in `--danger` on the folded line. Reduced motion, a hidden page or a lost connection keep the words and nothing moves. A routine's message keeps its card, with "Routine" in the place of the sender. (F-120, F-437, F-469)
 
 | State           | Established by                                | Opened                                                                                                                                      |
 | --------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1113,7 +1116,9 @@ Any other question record is shown readable and not answerable: a card titled "O
 | One question, several answers | Chosen rows fill their letter tile and show a check. "Send answer" (primary) is enabled once something is chosen or typed, with "2 chosen" beside it. (F-114)                    |
 | Two or three questions        | Each is answered in its block. "Send answers" (primary) is at the foot, enabled when every question has an answer, with "2 of 3 answered" beside it. Nothing is sent until then. |
 
-**After.** The card keeps each title, now in 14 px `--text-muted`, and shrinks to what was answered. The bot does not repeat the question. (F-113)
+**After, on the engine.** A question is a card only while it is open, at the end of the conversation. Answered, the card leaves, and the answer is your own bubble, where and when you gave it, whether the turn was still running or had ended. Above it, on your side, is the question as one line in `--text-faint`, the reply line's look with its icon, cut with an ellipsis; pressing it shows the whole question, and pressing again folds it to one line. Its accessible name is "Answer to: <the question>". Dismissed, or closed by the turn's end, the card leaves and nothing takes its place. Focus that was in the card goes to the composer. Everything in the conversation stays in time order: no card or line is grouped under the message that started its turn. (F-113, F-302, F-303)
+
+**After, on a gateway.** The card keeps each title, now in 14 px `--text-muted`, and shrinks to what was answered. The bot does not repeat the question. (F-113)
 
 | State     | Under each title                                                                                    | What the bot is told                                 |
 | --------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
@@ -1194,7 +1199,7 @@ The pill from `visual-language.md`, with what a run adds. Send stays; Stop appea
 
 **The menu.** During a run it opens from the mode word. With no run it opens from Send: by right-click, by touch and hold, and from the keyboard with Shift+F10 or the Menu key while Send has focus. Items: "Steer this turn ↵" (or "Hold until you answer ↵"), "Queue after this turn ⌥↵", "Start as new task ⇧⌘↵"; with no run, "Send ↵" and "Start as new task ⇧⌘↵". It is a `menu`; the current mode is a checked `menuitemradio`. It opens with focus on the checked item, Up and Down move, Enter chooses, and Escape closes it and returns focus to what opened it. (F-061, F-096)
 
-**Keys.** Enter sends as the mode word says. Shift+Enter adds a line. ⌥Enter queues. ⇧⌘Enter starts a new task. ⌘. stops, and so does Escape in the composer while a run is active; an open "/" or "@" menu, or any other menu still open, takes Escape first, and a held Escape's repeats stop nothing. ⌘J goes to what needs you. ⌘I focuses the composer. Up in an empty composer brings back the person's latest message in the task, to edit and send again (after a Stop, say); in a draft it moves the caret, and in an open menu it moves through the rows. ⌘Enter sends from anywhere in the window except inside a pending card, where it answers the card (section 12). (F-072)
+**Keys.** Enter sends as the mode word says. Shift+Enter adds a line. ⌥Enter queues. ⇧⌘Enter starts a new task. ⌘. stops, and so does Escape in an empty composer while a run is active. With a draft (words, or only a file, chip or quote), Escape leaves the run alone. An open "/" or "@" menu, or any other menu still open, takes Escape first, and a held Escape's repeats stop nothing. ⌘J goes to what needs you. ⌘I focuses the composer. Up in an empty composer brings back the person's latest message in the task, to edit and send again (after a Stop, say); in a draft it moves the caret, and in an open menu it moves through the rows. ⌘Enter sends from anywhere in the window except inside a pending card, where it answers the card (section 12). (F-072)
 
 **The shelf** is a stack of rows above the pill, each 40 px on `--bg-bubble`, newest at the bottom. A row rises 4 px over 200 ms.
 
@@ -1237,7 +1242,7 @@ While any refusal shows, Send is disabled and its tooltip and description give t
 
 ## 16. Stop
 
-1. Pressing Stop, ⌘., or Escape in the composer, asks the gateway to stop the run and moves it to stopping. The phrase reads "Stopping…", Stop leaves the composer, and a message sent now is queued. (F-097, F-421)
+1. Pressing Stop, ⌘., or Escape in an empty composer, asks the gateway to stop the run and moves it to stopping. The phrase reads "Stopping…", Stop leaves the composer, and a message sent now is queued. (F-097, F-421)
 2. When the gateway confirms, pending approvals and questions close as "Cancelled", including those raised by the run's helpers and by bots it messaged, the status line leaves and a note takes its place. Nothing Clawtrate still holds starts by itself after a stop: messages that were held or queued, or released and not yet sent, stay on the shelf, marked "Not sent", until the user sends or removes each one (section 15). A message already on its way to the gateway is not touched; it settles as the gateway answers it, and one the gateway already accepted settles as the gateway runs it, which can be after the stop.
 
 The note is 13 px `--text-muted`, led by the stopped mark:
@@ -1453,7 +1458,7 @@ Two builders have built parts of the earlier model, and `main` holds them: the r
 **Changed, and kept.**
 
 9. **The status line** keeps its look, lifecycle, motion, and the phrases for status phases, retries, waiting, stopping, an unreachable machine and a lost connection (section 5). Only the running action's phrase changes: it is the card's running words, chosen by 7.8's rule for calls that overlap. Its activation brings the running card or fold into view and focuses it; it no longer opens a block.
-10. **The Messaged card** keeps its states, bodies, return navigation and Raw. It joins the column like any card, never folds, and may carry a "Thought" line when reasoning led to it.
+10. **The Messaged card** keeps its states, bodies, return navigation and Raw. It is a short line of its own (section 10), never folds, and may carry a "Thought" line when reasoning led to it.
 11. **The T3 Code card** keeps its frame, the per-call states and Raw, and the reading-line hold already built for a step that becomes its card. It adds the thread's items each with its own Raw (11.3), the carry-over of open state and focus, joining, lines at later moments, and navigation by identity (11.4).
 12. **The stop note** reads "**Stopped.** Completed actions are not undone."; the run line under it carries "Stopped after 40s · 4 actions".
 13. **Following** keeps `NEAR_BOTTOM_PX` and the reading-line hold, extended to a card becoming a fold, a fold splitting or merging on reconciliation, a call changing in place into its T3 Code card, and a call joining a thread's card (7.4, 11.4).

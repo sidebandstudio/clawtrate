@@ -205,7 +205,7 @@ describe("the main window and a task on the engine", () => {
     });
     const html = text(draw(true, undefined, listed));
     expect(html).toContain(
-      'aria-label="Model: Codex\'s default" disabled="" data-testid="task-model-select"',
+      'aria-label="Model: Codex\'s default" data-label="hidden" disabled="" data-testid="task-model-select"',
     );
     expect(html).toContain('data-testid="task-effort-select"');
     expect(html).toContain('data-testid="task-fast-mode-switch"');
@@ -579,9 +579,9 @@ describe("Settings' parts on the engine", () => {
     // Each entry left keeps its name and, where it has one, its own line.
     expect(engine.map(([, name]) => name)).toEqual([
       "Providers",
-      "General",
       "Usage",
       "Machines",
+      "General",
       "Updates",
     ]);
     // Providers has no default model on the engine: found by its name alone.
@@ -615,7 +615,8 @@ describe("the engine's first launch on a clean Mac", () => {
   it("draws the rail and its connection while connecting and once welcomed", () => {
     const connecting = draw(true, READS, launch("connecting", []));
     expect(connecting).toContain('aria-label="Bots"');
-    expect(connecting).toContain('aria-label="This computer, reconnecting."');
+    // The rail's foot says the strip's wait.
+    expect(connecting).toContain('aria-label="This computer, connecting to your machine."');
     for (const scopes of [[], ["owner", "operate", "manage"]]) {
       const welcomed = draw(true, READS, launch("connected", scopes));
       expect(welcomed).toContain('aria-label="Bots"');

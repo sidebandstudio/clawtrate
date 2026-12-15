@@ -365,13 +365,21 @@ export function TaskModel({
         : (parseModelRef(chosen.model)?.model ?? ref.model);
   const shownEffort =
     chosen.thinkingLevel === undefined ? task.effort : (chosen.thinkingLevel ?? undefined);
+  // A model listed with no levels has no effort to choose: words, not a select that never opens.
+  const effortFixed = models.status === "ready" && levels.length === 0;
   return (
     <>
       {head}
       {info}
-      <div className="b-pair" data-testid="task-model" aria-busy={busy || undefined}>
+      <div
+        className="b-pair task-model-pair"
+        data-alone={effortFixed || undefined}
+        data-testid="task-model"
+        aria-busy={busy || undefined}
+      >
         <Select
           label="Model"
+          labelShown={false}
           value={shownModel}
           choices={modelChoices}
           rows={
@@ -392,17 +400,35 @@ export function TaskModel({
               void save(chosenModel(engine, ref.provider, value, task.inheritedModel));
           }}
         />
-        <Select
-          label="Effort"
-          value={shownEffort ?? `${bot.name}'s own`}
-          choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
-          disabled={busy || read === null || levels.length === 0}
-          testId="task-effort-select"
-          onChoose={(level) => {
-            if (level !== task.effort) void save({ thinkingLevel: level });
-          }}
-        />
+        {!effortFixed && (
+          <Select
+            label="Effort"
+            value={shownEffort ?? `${bot.name}'s own`}
+            choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
+            disabled={busy || read === null || levels.length === 0}
+            testId="task-effort-select"
+            onChoose={(level) => {
+              if (level !== task.effort) void save({ thinkingLevel: level });
+            }}
+          />
+        )}
       </div>
+      {effortFixed && (
+        <>
+          <dl className="facts" data-testid="task-effort">
+            <div>
+              <dt>Effort</dt>
+              <dd>{effortWord}</dd>
+            </div>
+          </dl>
+          {/* Why, only where the list says it: the model is listed, with no levels. */}
+          {row && (
+            <p className="b-hint" data-testid="task-effort-line">
+              {`No effort levels are listed for ${(engine && row.name) || row.id}.`}
+            </p>
+          )}
+        </>
+      )}
       {fastSwitch(row, models.status === "ready")}
       {status.kind === "saving" && (
         <p className="b-hint" data-testid="task-model-line">

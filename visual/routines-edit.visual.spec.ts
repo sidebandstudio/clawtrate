@@ -59,9 +59,49 @@ const save = (page: Page) =>
   editor(page).getByRole("button", { name: "Save", exact: true }).click();
 
 const SCENES: Scene[] = [
+  {
+    name: "admin-empty",
+    query: "scene=main&routines=empty&access=admin",
+    ready: async (page, phone) => {
+      if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      await expect(view(page).getByTestId("routines-empty")).toBeVisible();
+    },
+  },
   { name: "admin-list", ready: routines },
   { name: "admin-page", ready: (page, phone) => routinePage(page, phone) },
   { name: "editor-new", ready: newRoutine },
+  {
+    name: "editor-once",
+    ready: async (page, phone) => {
+      await newRoutine(page, phone);
+      await editor(page).getByRole("radio", { name: "Once" }).click();
+      await editor(page).getByTestId("preview").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "once-page",
+    ready: async (page, phone) => {
+      await routines(page, phone);
+      await row(page, "Send the draft to Sam").locator(".r-row-main").click();
+      await expect(view(page).getByTestId("no-runs")).toBeVisible();
+    },
+  },
+  {
+    name: "editor-cron-error",
+    ready: async (page, phone) => {
+      await newRoutine(page, phone);
+      await fill(page);
+      await editor(page).getByText("More", { exact: true }).click();
+      await editor(page).getByLabel("Cron expression").fill("not a cron");
+      await save(page);
+      await expect(editor(page).getByLabel("Cron expression")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      await editor(page).locator("#e-cron-error").scrollIntoViewIfNeeded();
+    },
+  },
   {
     name: "editor-filled",
     ready: async (page, phone) => {

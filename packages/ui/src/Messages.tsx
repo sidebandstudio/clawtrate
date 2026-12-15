@@ -22,6 +22,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -30,7 +31,7 @@ import { useBridge } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
-import { ShelfRow } from "./Composer.tsx";
+import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
@@ -50,6 +51,7 @@ import {
   reactionName,
   reactionRefused,
   reactionSaid,
+  questionQuoteWords,
   replyQuoteWords,
   userCut,
   type CutRef,
@@ -211,6 +213,28 @@ function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area
 
 type Placement = { top: number; left: number };
 
+/**
+ * Where a message's bubble is, for its actions to sit beside: yours, its box; the bot's, drawn with
+ * no bubble across the column (replies.css), its box up to where its words end, so a short message
+ * has its actions just past its words, and a long one, whose words fill the column, above its
+ * corner. A line of words ends where its words do; anything else, such as a list, a table or code,
+ * where its box does.
+ */
+function wordsBox(bubble: HTMLElement, role: MessageRef["role"]): DOMRect {
+  const box = bubble.getBoundingClientRect();
+  if (role === "user") return box;
+  const range = document.createRange();
+  let right = box.left;
+  for (const block of (bubble.querySelector(".md") ?? bubble).children) {
+    if (/^(P|H[1-6])$/.test(block.tagName)) {
+      range.selectNodeContents(block);
+      right = Math.max(right, range.getBoundingClientRect().right);
+    } else right = Math.max(right, block.getBoundingClientRect().right);
+    if (right >= box.right) return box;
+  }
+  return right > box.left ? new DOMRect(box.left, box.top, right - box.left, box.height) : box;
+}
+
 /** Find the closest free origin along the preferred column or the edges of the blocked areas. */
 function nearestFree(
   preferred: Placement,
@@ -290,7 +314,7 @@ export function MessageActions({
     const bubble = bubbles[bubbles.length - 1];
     if (!bubble) return;
     const turnBox = turn.getBoundingClientRect();
-    const box = bubble.getBoundingClientRect();
+    const box = wordsBox(bubble, role);
     const width = toolbar.offsetWidth;
     const height = toolbar.offsetHeight;
     // A finger's bar goes where its touch areas show, past the fade under the header and the
@@ -625,7 +649,9 @@ export function MessageActions({
       ref={bar}
       className="msg-actions"
       role="toolbar"
-      aria-label="Message actions"
+      aria-label={
+        role === "user" ? "Actions for your message" : `Actions for ${env.botName}'s message`
+      }
       data-side={role === "user" ? "user" : "bot"}
       data-open={held || menu !== null ? "true" : undefined}
       data-testid="message-actions"
@@ -839,6 +865,31 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
   );
 }
 
+/**
+ * Above the person's answer to a bot's question: the question, as one muted line in a reply's
+ * place, cut with an ellipsis. Pressed, it shows the whole question; pressed again, one line.
+ */
+export function QuestionQuote({ item }: { item: TranscriptItem }) {
+  const [open, setOpen] = useState(false);
+  if (!item.answers) return null;
+  const { question } = item.answers;
+  return (
+    <button
+      type="button"
+      className="reply-quote"
+      data-side="user"
+      data-testid="question-quote"
+      data-open={open || undefined}
+      aria-expanded={open}
+      aria-label={questionQuoteWords(question)}
+      onClick={() => setOpen((was) => !was)}
+    >
+      <ReplyIcon />
+      <span>{question}</span>
+    </button>
+  );
+}
+
 /** Under a message that has replies: how many, opening its thread. */
 function RepliesLink({ message }: { message: MessageRef }) {
   const env = useMessages();
@@ -885,6 +936,13 @@ export function reconcileReplyReceipts(
   return delivered;
 }
 
+// A refused send can put words back after the thread has closed and reopened.
+const threadListeners = new Set<() => void>();
+function onThreadDraft(listener: () => void) {
+  threadListeners.add(listener);
+  return () => threadListeners.delete(listener);
+}
+
 /**
  * A message and its replies, with a field to reply from. The gateway keeps no thread, so it is
  * assembled here from its own reply references and nothing else: the message, then each row
@@ -892,20 +950,25 @@ export function reconcileReplyReceipts(
  * its way shows as the main composer shows it: held, queued, not sent, failed or sent, with the
  * same recovery.
  */
-export function ThreadView({ messageId, onClose }: { messageId: string; onClose: () => void }) {
+export function ThreadView({
+  draftKey,
+  messageId,
+  onClose,
+}: {
+  draftKey: string;
+  messageId: string;
+  onClose: () => void;
+}) {
   const env = useMessages();
   const bridge = useBridge();
-  // Each thread keeps its own words and error, so a send refused after another thread was opened
-  // comes back to the thread it was typed in, not the one on screen.
-  const [drafts, setDrafts] = useState<Record<string, { text: string; error: string | null }>>({});
-  const { text, error } = drafts[messageId] ?? { text: "", error: null };
-  const setText = (next: string | ((current: string) => string), id = messageId) =>
-    setDrafts((all) => {
-      const now = all[id] ?? { text: "", error: null };
-      return { ...all, [id]: { ...now, text: typeof next === "string" ? next : next(now.text) } };
-    });
-  const setError = (next: string | null, id = messageId) =>
-    setDrafts((all) => ({ ...all, [id]: { text: all[id]?.text ?? "", error: next } }));
+  const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
+  const setText = (next: string | ((current: string) => string)) => {
+    writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
+    threadListeners.forEach((listener) => listener());
+  };
+  const [errors, setErrors] = useState<Record<string, string | null>>({});
+  const error = errors[draftKey];
+  const setError = (next: string | null) => setErrors((all) => ({ ...all, [draftKey]: next }));
   const field = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const writable = env?.canWrite;

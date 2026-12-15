@@ -25,6 +25,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -66,7 +67,13 @@ import {
   UnreadIcon,
 } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
-import { DEFAULT_THEME, type BubbleChoice, type ThemeChoice } from "./preferences.ts";
+import {
+  BUBBLE_CHOICES,
+  DEFAULT_THEME,
+  THEME_CHOICES,
+  type BubbleChoice,
+  type ThemeChoice,
+} from "./preferences.ts";
 import {
   ArchivedGroup,
   RailDialog,
@@ -79,6 +86,7 @@ import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { dropIndex, edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   botRowLabel,
+  canUnfold,
   summarize,
   taskState,
   TASK_CAP,
@@ -109,7 +117,7 @@ import {
   taskMenuItems,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
-import { loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
+import { footWords, loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
 
@@ -437,6 +445,7 @@ function TaskRows({
             <button
               type="button"
               className="task"
+              aria-haspopup="menu"
               data-testid="task"
               data-key={task.key}
               data-pinned={task.pinned || undefined}
@@ -637,6 +646,8 @@ export function Rail({
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
+  settingsSlot = null,
+  onCloseSettings,
 }: {
   id?: string;
   /**
@@ -711,6 +722,13 @@ export function Rail({
   paletteKeys?: string;
   /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
   updating?: UpdatingHere | null;
+  /**
+   * While Settings is shown: where its list goes, in place of the bots. The bots stay as they were
+   * underneath (scrolled where they were), and the sort and Routines buttons, which act on the
+   * list, step aside.
+   */
+  settingsSlot?: ((element: HTMLDivElement | null) => void) | null;
+  onCloseSettings?: (() => void) | undefined;
 }) {
   const send = useCommand();
   const bridge = useBridge();
@@ -742,6 +760,12 @@ export function Rail({
   const [showHidden, setShowHidden] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
+  // The list's scroll, kept while Settings stands in its place: hidden, it would lose it.
+  const listScroll = useRef(0);
+  const settings = settingsSlot !== null;
+  useLayoutEffect(() => {
+    if (!settings && listRef.current) listRef.current.scrollTop = listScroll.current;
+  }, [settings]);
   const navRef = useRef<HTMLElement>(null);
   useNamesFirst(navRef);
   // One observer for every presence in the list: only those in view move. Presences register
@@ -792,13 +816,18 @@ export function Rail({
   const words = presenceWords(connection, catchingUp, updating);
   // The other machine's bots loading: the foot says the wait's stage, as its cover does.
   const wait = useWait(connection);
-  // The view kept of it, shown while it answers: syncing, with when it was last confirmed.
+  // The view kept of it, shown while it answers: syncing, with when it was last confirmed. While
+  // the engine is away, the strip's own words.
   const { saved } = connection;
-  const loading = saved
-    ? OTHER_WORDS.syncing
-    : connection.otherComputer?.current
-      ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
-      : null;
+  // Once nothing tries, the kept view isn't syncing: not connected, as without it.
+  const stopped = wait.stage === "unreached" || wait.stage === "stopped";
+  const loading =
+    footWords(connection, wait.stage) ??
+    (saved && (connection.status === "connected" || !stopped)
+      ? OTHER_WORDS.syncing
+      : connection.otherComputer?.current
+        ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+        : null);
   const lastSynced = saved ? OTHER_WORDS.lastSynced(saved.at) : null;
   // On the engine, the computer the bots run on and whether it runs, as Settings says them: no
   // address, which is only this window's way to it. A paired app is told the computer's name.
@@ -809,9 +838,12 @@ export function Rail({
           loading ??
           (connection.status === "connected"
             ? "Running"
-            : // Another computer that let this one go or could not restart: not connected.
+            : // Another computer that let this one go, could not restart, or that the host
+              // stopped trying: not connected.
               connection.otherComputer?.current &&
-                (connection.error?.code === "DEVICE_SESSION_ENDED" || connection.wait?.stopped)
+                (connection.status === "error" ||
+                  connection.wait?.stopped ||
+                  connection.wait?.gaveUp)
               ? "Not connected"
               : connection.status === "error" && !updating
                 ? `Can't reach ${machineName(connection)}`
@@ -870,10 +902,14 @@ export function Rail({
   );
   const pinHasRoutines = (botId: string) =>
     arranged.pinned.some((bot) => bot.id === botId && runsUnder(bot).length > 0);
+  const botHasArchived = (botId: string) =>
+    Boolean(interactive && (bots.find((bot) => bot.id === botId)?.archivedTasks ?? 0) > 0);
+  const hasExtraRows = (botId: string, pinned = false) =>
+    botHasArchived(botId) || (pinned && pinHasRoutines(botId));
   const owner =
     matches || pictures
       ? undefined
-      : arranged.pinned.find((bot) => selection.isOpen(bot.id, pinHasRoutines(bot.id)));
+      : arranged.pinned.find((bot) => selection.isOpen(bot.id, hasExtraRows(bot.id, true)));
 
   useEffect(() => {
     if (!announcement) return;
@@ -1304,10 +1340,12 @@ export function Rail({
   const openSearch = useCallback(() => {
     // The rail of pictures has no room for a search field: search opens there instead.
     if (pictures && onOpenPalette) return onOpenPalette();
+    // The bots it searches are under Settings' list: Settings closes so they show.
+    if (settings) onCloseSettings?.();
     focusAfter.current = "search";
     setQuery((current) => current ?? "");
     onShowList();
-  }, [onShowList, pictures, onOpenPalette]);
+  }, [onShowList, pictures, onOpenPalette, settings, onCloseSettings]);
 
   const closeSearch = (refocus: boolean) => {
     if (refocus) focusAfter.current = "search-button";
@@ -1544,7 +1582,7 @@ export function Rail({
     const botId = row.dataset.bot ?? null;
     const isPin = row.classList.contains("pin");
     const isBot = isPin || row.classList.contains("bot");
-    const hasPinRoutines = isPin && botId !== null && pinHasRoutines(botId);
+    const extraRows = botId !== null && hasExtraRows(botId, isPin);
     if (
       event.altKey &&
       event.shiftKey &&
@@ -1572,11 +1610,11 @@ export function Rail({
       !pictures &&
       isBot &&
       botId &&
-      !selection.isOpen(botId, hasPinRoutines)
+      !selection.isOpen(botId, extraRows)
     ) {
       event.preventDefault();
-      if (isPin) selection.unfoldOnly(botId, pinnedIds, hasPinRoutines);
-      else selection.toggleFold(botId);
+      if (isPin) selection.unfoldOnly(botId, pinnedIds, extraRows);
+      else selection.toggleFold(botId, extraRows);
     } else if (event.key === "ArrowLeft" && !pictures) {
       event.preventDefault();
       if (!isBot) {
@@ -1588,8 +1626,8 @@ export function Rail({
         } else {
           row.closest(".bot-group")?.querySelector<HTMLElement>(":scope > .bot")?.focus();
         }
-      } else if (botId && selection.isOpen(botId, hasPinRoutines))
-        selection.toggleFold(botId, hasPinRoutines);
+      } else if (botId && selection.isOpen(botId, extraRows))
+        selection.toggleFold(botId, extraRows);
     } else if (
       isBot &&
       botId &&
@@ -1676,13 +1714,7 @@ export function Rail({
       : []),
     { kind: "rule" },
     { kind: "label", text: "Theme" },
-    ...(
-      [
-        ["system", "Match the system"],
-        ["light", "Light"],
-        ["dark", "Dark"],
-      ] as const
-    ).map(([choice, label]): MenuEntry => ({
+    ...THEME_CHOICES.map(([choice, label]): MenuEntry => ({
       kind: "radio",
       label,
       checked: theme === choice,
@@ -1694,12 +1726,7 @@ export function Rail({
     })),
     { kind: "rule" },
     { kind: "label", text: "Your messages" },
-    ...(
-      [
-        ["accent", "Accent"],
-        ["neutral", "Neutral"],
-      ] as const
-    ).map(([choice, label]): MenuEntry => ({
+    ...BUBBLE_CHOICES.map(([choice, label]): MenuEntry => ({
       kind: "radio",
       label,
       checked: bubbles === choice,
@@ -1782,6 +1809,7 @@ export function Rail({
     };
     const unreadTasks = tasks.filter((each) => isUnread(each, selection.unreadSeen));
     const only = tasks.length === 1 ? tasks[0]! : null;
+    const extraRows = hasExtraRows(bot.id, pinned);
     return tidy([
       ...(interactive
         ? [
@@ -1794,16 +1822,16 @@ export function Rail({
             { kind: "rule" as const },
           ]
         : []),
-      ...(tasks.length > 1 && !hidden && !pictures
+      ...(canUnfold(tasks, extraRows) && !hidden && !pictures
         ? [
             {
               kind: "item" as const,
-              label: selection.isOpen(bot.id) ? "Hide tasks" : "Show tasks",
+              label: selection.isOpen(bot.id, extraRows) ? "Hide tasks" : "Show tasks",
               icon: <ChevronIcon />,
               onSelect: after(() =>
-                pinned && !selection.isOpen(bot.id)
-                  ? selection.unfoldOnly(bot.id, pinnedIds)
-                  : selection.toggleFold(bot.id),
+                pinned && !selection.isOpen(bot.id, extraRows)
+                  ? selection.unfoldOnly(bot.id, pinnedIds, extraRows)
+                  : selection.toggleFold(bot.id, extraRows),
               ),
             },
             { kind: "rule" as const },
@@ -2240,7 +2268,8 @@ export function Rail({
   ];
 
   const gatewayName = engineAt
-    ? `${gateway}, ${engineAt.state.replace("…", "").toLowerCase()}.${lastSynced ? ` ${lastSynced}.` : ""}`
+    ? // The state as it reads in a sentence: its first word, never a machine's name, lowercased.
+      `${gateway}, ${engineAt.state.replace("…", "").replace(/^\S/, (first) => first.toLowerCase())}.${lastSynced ? ` ${lastSynced}.` : ""}`
     : `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
 
   const onContextMenu = (bot: Bot) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -2267,11 +2296,12 @@ export function Rail({
       summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
       running,
     );
-    const open = place !== "search" && !pictures && selection.isOpen(bot.id);
+    const hasArchived = botHasArchived(bot.id);
+    const open = place !== "search" && !pictures && selection.isOpen(bot.id, hasArchived);
     // The row says what all of the bot's conversations say; the rows under it list all but its
     // main conversation, which the row itself opens (docs/design/bot-opens-main.md).
     const listed = tasksUnderBot(tasks);
-    const several = listed.length > 0 && !pictures;
+    const several = (listed.length > 0 || hasArchived) && !pictures;
     const routineRuns = place !== "search" && !pictures && (open || !several) ? runsUnder(bot) : [];
     const showTasks =
       open || (place !== "search" && !pictures && interactive && archivedOpen.has(bot.id));
@@ -2310,6 +2340,7 @@ export function Rail({
           <button
             type="button"
             className="bot"
+            aria-haspopup="menu"
             data-testid="bot"
             data-bot={bot.id}
             data-state={summary.state ?? undefined}
@@ -2349,7 +2380,7 @@ export function Rail({
             className="icon-button bot-toggle"
             tabIndex={-1}
             aria-label={`${open ? "Hide" : "Show"} ${bot.name}'s tasks`}
-            onClick={() => selection.toggleFold(bot.id)}
+            onClick={() => selection.toggleFold(bot.id, hasArchived)}
           >
             <ChevronIcon />
           </button>
@@ -2389,7 +2420,7 @@ export function Rail({
       summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
       runningRoutine(bot.id),
     );
-    const several = !pictures && (tasksUnderBot(tasks).length > 0 || pinHasRoutines(bot.id));
+    const several = !pictures && (tasksUnderBot(tasks).length > 0 || hasExtraRows(bot.id, true));
     return (
       <li
         key={bot.id}
@@ -2400,6 +2431,7 @@ export function Rail({
         <button
           type="button"
           className="pin"
+          aria-haspopup="menu"
           data-draggable={draggable ? "true" : undefined}
           onPointerDown={draggable ? (event) => onDragDown(event, bot.id, "pinned") : undefined}
           data-testid="bot"
@@ -2446,7 +2478,7 @@ export function Rail({
         {top}
         {query === null ? (
           <>
-            {onOpenRoutines && (
+            {onOpenRoutines && !settings && (
               <button
                 type="button"
                 className="icon-button"
@@ -2458,20 +2490,24 @@ export function Rail({
                 <ClockIcon />
               </button>
             )}
-            <button
-              type="button"
-              className="icon-button"
-              aria-haspopup="menu"
-              aria-expanded={menu?.kind === "sort"}
-              aria-label={`Sort bots: ${sortLabel}${manual && !roster.synced ? ", this device only" : ""}`}
-              title={`Sort bots: ${sortLabel}${manual && !roster.synced ? " (this device only)" : ""}`}
-              onClick={(event) => {
-                const trigger = event.currentTarget;
-                setMenu((current) => (current?.kind === "sort" ? null : { kind: "sort", trigger }));
-              }}
-            >
-              <SortIcon />
-            </button>
+            {!settings && (
+              <button
+                type="button"
+                className="icon-button"
+                aria-haspopup="menu"
+                aria-expanded={menu?.kind === "sort"}
+                aria-label={`Sort bots: ${sortLabel}${manual && !roster.synced ? ", this device only" : ""}`}
+                title={`Sort bots: ${sortLabel}${manual && !roster.synced ? " (this device only)" : ""}`}
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
+                  setMenu((current) =>
+                    current?.kind === "sort" ? null : { kind: "sort", trigger },
+                  );
+                }}
+              >
+                <SortIcon />
+              </button>
+            )}
             <button
               type="button"
               ref={searchButtonRef}
@@ -2542,7 +2578,11 @@ export function Rail({
           ref={listRef}
           onKeyDown={onListKey}
           onDoubleClick={onListDoubleClick}
-          onScroll={() => setTip(null)}
+          hidden={settings}
+          onScroll={(event) => {
+            listScroll.current = event.currentTarget.scrollTop;
+            setTip(null);
+          }}
           aria-busy={discovery.status === "loading" && bots.length === 0 ? true : undefined}
         >
           {bots.length === 0 &&
@@ -2635,6 +2675,7 @@ export function Rail({
           {discovery.partial && <li className="list-note">Showing the most recent tasks only.</li>}
         </ul>
       </OnscreenContext.Provider>
+      {settingsSlot && <div className="rail-settings" ref={settingsSlot} />}
       <p className="visually-hidden" role="status">
         {announcement}
       </p>

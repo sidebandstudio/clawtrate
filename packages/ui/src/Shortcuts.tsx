@@ -17,8 +17,9 @@ export const SHORTCUTS: Array<[keys: string, does: string]> = [
   ["⇧⌘F", "Search bots in the sidebar"],
   ["⌘T", "New task for the open bot; ⌥T in a browser"],
   ["⌘1–9", "Open the bot in that place"],
-  ["⌥↑ ⌥↓", "The bot above or below"],
+  ["⌥↑ ⌥↓", "Switch bots outside text fields"],
   ["⌃Tab", "The next bot; ⇧⌃Tab, the one before"],
+  ["Shift+F10", "Open the menu for a bot or task"],
   ["⌘[ ⌘]", "Back and forward, or swipe with two fingers; Alt+← Alt+→ on Windows and Linux"],
   ["⌘B", "Fold the sidebar to its pictures, and back"],
   ["⌘\\", "Show or hide the work panel"],
@@ -57,7 +58,7 @@ export function ShortcutList({ onClose }: { onClose: () => void }) {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onClose();
       }}
     >
-      <p className="shortcuts-title">Keyboard shortcuts</p>
+      <h2 className="shortcuts-title">Keyboard shortcuts</h2>
       <dl>
         {SHORTCUTS.map(([keys, does]) => (
           <div key={keys}>

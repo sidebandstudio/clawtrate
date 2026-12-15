@@ -7,30 +7,32 @@
     - heading "North ridge trail" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:39 PM
-    - paragraph: Which route should we take? Send the trail report, too.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Which route should we take? Send the trail report, too.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
     - group: 3 updates
-    - heading "Take the ridge trail" [level=2]
-    - paragraph:
-      - text: The ridge adds
-      - strong: 20 minutes
-      - text: and avoids both closed footbridges.
-    - group "HTML":
-      - tablist "View":
-        - tab "Source"
-        - tab "Preview" [selected]
-      - button "Copy the code"
-      - button "Save source"
-      - button "Expand preview"
-      - tabpanel "Preview":
-        - iframe
+    - group "Otto":
+      - heading "Take the ridge trail" [level=2]
+      - paragraph:
+        - text: The ridge adds
+        - strong: 20 minutes
+        - text: and avoids both closed footbridges.
+      - group "HTML":
+        - tablist "View":
+          - tab "Source"
+          - tab "Preview" [selected]
+        - button "Copy the code"
+        - button "Save source"
+        - button "Expand preview"
+        - tabpanel "Preview":
+          - iframe
     - button "trail-report.docx, Word document, 178 KB. Open in the Work pane.": trail-report.docx Word document · 178 KB
     - button "Save trail-report.docx": Save
     - status
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
@@ -38,5 +40,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: Take the ridge trail The ridge adds 20 minutes and avoids both closed footbridges. code"
 - status

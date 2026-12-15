@@ -30,6 +30,9 @@ export function countsWords(
   return parts.join(" · ");
 }
 
+const areHere = (n: number) =>
+  n === 0 ? "No bots came over" : n === 1 ? "1 bot is here" : `${n} bots are here`;
+
 export const BRING_WORDS = {
   title: "Bring your bots over",
   lede: "Bringing bots over copies them here. Nothing changes where they are now.",
@@ -56,7 +59,12 @@ export const BRING_WORDS = {
   chatsOf: (done: number, total: number) => `${done} of ${many(total, "chat")}`,
   canClose: "You can close this. It carries on and tells you when it's done.",
   stop: "Stop",
-  areHere: (n: number) => (n === 1 ? "1 bot is here" : `${n} bots are here`),
+  areHere,
+  /** Under "No bots came over": what to do next, by whether anything says why. */
+  noneCame: (left: number) =>
+    left > 0
+      ? "Open what stayed behind to see why, then bring them over again."
+      : "Bring them over again to try once more.",
   open: "Open",
   undo: "Undo",
   done: "Done",
@@ -64,6 +72,10 @@ export const BRING_WORDS = {
   pausedNote: (product: ImportProduct) =>
     `Routines are paused so nothing runs twice. Turn them on here once they're off in ${PRODUCT_NAMES[product]}.`,
   whatStayed: "What stayed behind",
+  showEveryItem: "Show every item",
+  everyItem: "Every item",
+  /** Past what the engine lists in one run: counted, not listed. */
+  notListed: (n: number) => (n === 1 ? "1 more isn't listed." : `${n} more aren't listed.`),
   alreadyHere: "Already here",
   nothingNew: "nothing new",
   newChats: (n: number) => many(n, "new chat"),
@@ -140,7 +152,7 @@ export const BRING_WORDS = {
   stopUnsure: "We couldn't confirm whether the import stopped.",
   /** The notice when a run ends with the sheet closed. */
   noticeDone: (n: number, product: ImportProduct, left: number) =>
-    `${n === 1 ? "1 bot is here" : `${n} bots are here`} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
+    `${areHere(n)} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
   noticePartway: (here: number, total: number) =>
     `Bringing bots over stopped partway. ${here} of ${total} are here.`,
   show: "Show",
@@ -206,7 +218,11 @@ export function homeName(product: ImportProduct, folder: string): string {
  * counted under "Couldn't be read", last; what a person changed here, kept, is not something left
  * behind.
  */
-export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: string[] }[] = [
+export const LEFT_GROUPS: readonly {
+  title: string;
+  line: string | null | ((product: ImportProduct) => string);
+  codes: string[];
+}[] = [
   {
     title: "Sign-ins and keys",
     line: "Never opened. Your bots use the Codex or Claude Code signed in here.",
@@ -224,7 +240,8 @@ export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: 
   },
   {
     title: "Messages not read this time",
-    line: "OpenClaw was writing while they were read. Bring over again to fetch them.",
+    line: (product) =>
+      `${PRODUCT_NAMES[product]} was writing while they were read. Bring over again to fetch them.`,
     codes: ["messagesNotReadYet", "chatsCutShort"],
   },
   {
@@ -288,7 +305,7 @@ const unreadGroup = (product: ImportProduct) => ({
 /** Codes that are a person's own changes here, kept: never counted as left behind. */
 const KEPT = new Set(["filesKept", "schedulesRemoved"]);
 
-/** The groups with a count, in order, zeros left out; then the total. */
+/** The groups with a count, in order, zeros left out, each with the codes it holds; then the total. */
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
   const newer = newerGroup(product);
   // As drawn, the newer version's group goes after pictures and files inside messages.
@@ -298,19 +315,19 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
   const named = new Set([...drawn.flatMap((group) => group.codes), ...routines, unsupported]);
   const sum = (codes: (code: string) => boolean) =>
     Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
+  const holds = (has: (code: string) => boolean) => ({ has, count: sum(has) });
+  const notOffered = holds((code) => code === unsupported);
+  const kinds = holds((code) => routines.includes(code));
   const groups = [
     ...drawn.map((group) => ({
       title: group.title,
-      line: group.line,
-      count: sum((code) => group.codes.includes(code)),
+      line: typeof group.line === "function" ? group.line(product) : group.line,
+      ...holds((code) => group.codes.includes(code)),
       ...("update" in group ? { update: true as const } : {}),
     })),
-    unsupportedGroup(sum((code) => code === unsupported)),
-    routinesGroup(
-      product,
-      sum((code) => routines.includes(code)),
-    ),
-    { ...unreadGroup(product), count: sum((code) => !named.has(code) && !KEPT.has(code)) },
+    { ...unsupportedGroup(notOffered.count), ...notOffered },
+    { ...routinesGroup(product, kinds.count), ...kinds },
+    { ...unreadGroup(product), ...holds((code) => !named.has(code) && !KEPT.has(code)) },
   ].filter((group) => group.count > 0);
   return { groups, total: groups.reduce((total, group) => total + group.count, 0) };
 }

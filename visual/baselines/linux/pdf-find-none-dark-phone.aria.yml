@@ -7,10 +7,12 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Put both trail reviews in one PDF and attach it.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Both reviews are in this two-page draft.
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
     - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
@@ -24,26 +26,29 @@
     - status
     - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 1 action
-    - paragraph: And the route as a spreadsheet?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
       - button "More"
     - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
-    - paragraph: Put the whole field guide in one PDF.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Put the whole field guide in one PDF.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Here is the guide, all forty pages.
+    - group "Otto":
+      - paragraph: Here is the guide, all forty pages.
     - button "lake-and-ridge-field-guide.pdf, PDF, 98 KB. Open in the Work pane.": lake-and-ridge-field-guide.pdf PDF · 98 KB
     - button "Save lake-and-ridge-field-guide.pdf": Save
     - status
     - button "loop-sketch.pdf, PDF, 534 B. Open in the Work pane.": loop-sketch.pdf PDF · 534 B
     - button "Save loop-sketch.pdf": Save
     - status
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - status
   - region "Access":
@@ -66,7 +71,7 @@
     - heading "loop-sketch.pdf" [level=3]
     - button "About loop-sketch.pdf"
     - button "Find in this file"
-    - button "Download loop-sketch.pdf"
+    - button "Save loop-sketch.pdf"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

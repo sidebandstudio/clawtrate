@@ -395,7 +395,7 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
       expect(none).toMatchObject({ code: 1, stdout: "" });
       expect(none.stderr).toContain(`"Gone:" starts no iOS check's title`);
       expect(several).toMatchObject({ code: 1, stdout: "" });
-      expect(several.stderr).toContain(`"on the engine: F-115:" starts 2 iOS checks' titles`);
+      expect(several.stderr).toContain(`"on the engine: F-115:" starts 3 iOS checks' titles`);
     },
     LISTING,
   );

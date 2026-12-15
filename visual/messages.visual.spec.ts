@@ -11,6 +11,7 @@ import {
   openFixture,
   OTTO_DISK,
   settle,
+  showList,
   SIZES,
   THEMES,
 } from "./fixture.ts";
@@ -467,10 +468,21 @@ async function holdReady(page: Page) {
   return turn;
 }
 
+/**
+ * Where a short message's words end: a bot's message has no bubble and spans the column
+ * (replies.css), so its actions sit past its words, not past its box.
+ */
+const wordsEnd = (bubble: Locator) =>
+  bubble.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node.querySelector(".md > p")!);
+    return range.getBoundingClientRect().right;
+  });
+
 test.describe("message actions", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("F-066: hovering a bot message shows react, reply and more to its right, and only while it is hovered", async ({
+  test("F-066: hovering a bot message whose words fill the column shows react, reply and more over its corner, and only while it is hovered", async ({
     page,
   }) => {
     await open(page);
@@ -484,9 +496,11 @@ test.describe("message actions", () => {
     expect(await names(actions)).toEqual(["Add a reaction", "Reply in a thread", "More"]);
     const bar = (await actions.boundingBox())!;
     const box = (await bubble.boundingBox())!;
-    // To its right, level with its first line.
-    expect(bar.x).toBeGreaterThanOrEqual(box.x + box.width);
-    expect(Math.abs(bar.y - box.y)).toBeLessThan(4);
+    // No room past its words: above where they end, as a long reply's.
+    const end = await wordsEnd(bubble);
+    expect(end).toBeGreaterThan(box.x + box.width - bar.width);
+    expect(bar.y + bar.height).toBeLessThanOrEqual(box.y);
+    expect(Math.abs(bar.x + bar.width - end)).toBeLessThan(1);
     await page.getByRole("heading", { name: "Disk almost full on the media box" }).hover();
     await expect.poll(() => shown(actions)).toBe(false);
   });
@@ -594,7 +608,7 @@ test.describe("message actions", () => {
     expect(await shown(final.getByTestId("message-actions"))).toBe(false);
     const bar = (await actions.boundingBox())!;
     const box = (await bubble.boundingBox())!;
-    expect(bar.x).toBeGreaterThanOrEqual(box.x + box.width);
+    expect(bar.x).toBeGreaterThanOrEqual(await wordsEnd(bubble));
     expect(Math.abs(bar.y - box.y)).toBeLessThan(4);
     await actions.getByRole("button", { name: "Add a reaction" }).click();
     await page
@@ -1466,7 +1480,7 @@ for (const width of [320, 390]) {
         const bar = (await actions.boundingBox())!;
         const box = (await bubble.boundingBox())!;
         if (role === "user") expect(bar.x + bar.width).toBeLessThanOrEqual(box.x);
-        else expect(bar.x).toBeGreaterThanOrEqual(box.x + box.width);
+        else expect(bar.x).toBeGreaterThanOrEqual(await wordsEnd(bubble));
       });
 
       test(`F-066: when a reply comes while a short held message ${whose} at the transcript's foot shows its actions, they move off Jump to latest, each button with its 44 px hit area`, async ({
@@ -1976,6 +1990,44 @@ for (const width of [320, 390]) {
         expect(errors).toEqual([]);
       });
     }
+  });
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`thread drafts ${size.name} dark`, () => {
+    test.use(contextFor(size));
+
+    test("F-073 F-067: a reply survives switching tasks until it is sent or cleared", async ({
+      page,
+    }) => {
+      await open(page, "message-actions&gatewayName=Studio", "dark");
+      const quote = page.getByTestId("reply-quote").first();
+      const input = page.getByTestId("thread-input");
+      const close = page.getByRole("button", { name: "Close the thread" });
+      const words = "Can I send you the log?";
+      await quote.click();
+      await input.fill(words);
+      await close.click();
+      await showList(page);
+      await page.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
+      await showList(page);
+      await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
+      await quote.click();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`messages-thread-draft-dark-${size.name}.png`);
+      await expect(input).toHaveValue(words);
+      await page.getByRole("button", { name: "Send reply" }).click();
+      await expect(page.getByTestId("thread").getByTestId("outgoing")).toContainText(words);
+      await close.click();
+      await quote.click();
+      await expect(input).toHaveValue("");
+      await input.fill(words);
+      await input.clear();
+      await close.click();
+      await quote.click();
+      await expect(input).toHaveValue("");
+    });
   });
 }
 

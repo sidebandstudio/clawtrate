@@ -3,7 +3,22 @@
 // Escape closes it, unless something inside it (a menu) handled Escape
 // first; focus returns to the control that opened it.
 
-import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from "react";
+
+/**
+ * Set while the dialogs inside wait out of sight: each stays as it was, closed, and opens again
+ * where it was once they no longer wait. The shell sets it on the first run while Settings is
+ * shown, so Settings comes first and the first run is never dismissed by it.
+ */
+export const DialogsWait = createContext(false);
 
 export function Dialog({
   kind,
@@ -16,7 +31,7 @@ export function Dialog({
   role,
 }: {
   fallbackFocus?: RefObject<HTMLElement | null> | undefined;
-  kind: "create" | "settings" | "confirm" | "delete" | "copy" | "page";
+  kind: "create" | "picture" | "settings" | "confirm" | "delete" | "copy" | "page";
   labelledBy: string;
   describedBy?: string | undefined;
   onClose: () => void;
@@ -31,12 +46,16 @@ export function Dialog({
   });
   // The control that opened it, as it was when the dialog first rendered.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const waits = useContext(DialogsWait);
+  const waitsNow = useRef(waits);
   useEffect(() => {
     const dialog = ref.current;
     const fallback = fallbackFocus?.current;
     if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
-    focusInside(dialog);
+    if (!waitsNow.current) {
+      if (!dialog.open) dialog.showModal();
+      focusInside(dialog);
+    }
     return () => {
       if (dialog.open) dialog.close();
       requestAnimationFrame(() => {
@@ -46,6 +65,19 @@ export function Dialog({
       });
     };
   }, [opener, fallbackFocus]);
+  // Out of sight while it waits, and back where it was after; on its first render the effect above
+  // has done what is needed.
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog || waitsNow.current === waits) return;
+    waitsNow.current = waits;
+    if (waits) {
+      if (dialog.open) dialog.close();
+    } else if (!dialog.open) {
+      dialog.showModal();
+      focusInside(dialog);
+    }
+  }, [waits]);
   return (
     <dialog
       ref={ref}

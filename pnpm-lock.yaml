@@ -64,6 +64,9 @@ importers:
       '@clawtrate/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.6.7)
       json5:
         specifier: 2.2.3
         version: 2.2.3

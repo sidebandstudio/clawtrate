@@ -27,6 +27,19 @@ test.describe("the check for a button's fill", () => {
     ]);
   });
 
+  test("the card's own fill with a hairline passes, and a transparent line does not", async ({
+    page,
+  }) => {
+    await card(
+      page,
+      `<button class="button" style="background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)">Edit</button>
+       <button class="button" style="background:#000;box-shadow:inset 0 0 0 1px transparent">Change</button>`,
+    );
+    expect(await bareButtons(page, "case")).toEqual([
+      'case: the button "Change" has no fill on its surface (rule 8).',
+    ]);
+  });
+
   test("a fill that differs from the card passes, and a quiet button is not checked", async ({
     page,
   }) => {

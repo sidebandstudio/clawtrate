@@ -6,8 +6,10 @@
   - region "Transcript":
     - heading "Marlow" [level=1]
     - text: Today 4:56 PM
-    - paragraph: Can you tighten the intro of the newsletter draft?
-    - paragraph: Tightened the intro and cut about 80 words.
+    - group "You":
+      - paragraph: Can you tighten the intro of the newsletter draft?
+    - group "Marlow":
+      - paragraph: Tightened the intro and cut about 80 words.
     - status
   - region "Setting Marlow up":
     - paragraph: Marlow hasn't been asked to set itself up yet.
@@ -34,14 +36,13 @@
     - term: What it's for
     - definition:
       - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
-    - definition:
-      - button "Ask Marlow to set up"
-      - button "Not now"
     - heading "Model" [level=3]
     - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default"': Model Codex's default
+    - 'button "Model: Codex''s default"': Codex's default
+    - heading "Permissions" [level=3]
     - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
+    - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]
     - button "Duplicate…"

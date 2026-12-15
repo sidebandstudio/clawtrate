@@ -9,7 +9,7 @@ import {
   type EngineImport,
   type ImportBotPreview,
 } from "@clawtrate/core";
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -206,42 +206,15 @@ function Sources({
       )}
       {shown.length > 0 && (
         <ul className="fr-card">
-          {shown.map((home) => {
-            const stop = home.bots === null ? W.cantRead(home.product, where, home.why) : null;
-            return (
-              <li
-                key={home.id}
-                className="fr-row bring-row"
-                // A stop's sentence past two lines at phone width puts Try again under it.
-                data-long-stop={stop !== null && stop.length > LONG_STOP ? "" : undefined}
-                data-testid="bring-source"
-              >
-                <AgentLogo logo={home.product} className="fr-mark" />
-                <div className="fr-grow">
-                  <p className="fr-name">{homeName(home.product, home.name)}</p>
-                  {/* Read again: the wait shows, and its end is heard when the line comes back. */}
-                  <p className="fr-line" aria-live="polite">
-                    {looking ? (
-                      <span className="fr-shim">{W.lookingAgain}</span>
-                    ) : home.bots === null ? (
-                      stop
-                    ) : (
-                      W.onThisComputer(home.bots.length, where)
-                    )}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="button"
-                  data-size="sm"
-                  disabled={looking}
-                  onClick={() => (home.bots === null ? onAgain() : onChoose(home))}
-                >
-                  {home.bots === null ? W.tryAgain : W.bringOver}
-                </button>
-              </li>
-            );
-          })}
+          {shown.map((home) => (
+            <SourceRow
+              key={home.id}
+              home={home}
+              where={where}
+              looking={looking}
+              onPress={() => (home.bots === null ? onAgain() : onChoose(home))}
+            />
+          ))}
         </ul>
       )}
       {(onChooseFolder || onTypeFolder) && (
@@ -310,8 +283,69 @@ function Sources({
   );
 }
 
-/** The longest stop sentence that fits two lines beside its button at phone width. */
-const LONG_STOP = 64;
+/**
+ * A source's row: its bots and Bring over, or the stop that holds it and Try again. A stop's
+ * sentence that runs past two lines beside its button gets `data-long-stop`, which puts the button
+ * under it at phone width (bring.css). It is measured beside the button each time, so moving the
+ * button under never changes the answer; while the home is read again the row stays as it was.
+ */
+function SourceRow({
+  home,
+  where,
+  looking,
+  onPress,
+}: {
+  home: FoundHome;
+  where: string;
+  looking: boolean;
+  onPress: () => void;
+}) {
+  const stop = home.bots === null ? W.cantRead(home.product, where, home.why) : null;
+  const row = useRef<HTMLLIElement>(null);
+  const line = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const li = row.current!;
+    if (stop === null) return void li.removeAttribute("data-long-stop");
+    if (looking) return;
+    const measure = () => {
+      li.removeAttribute("data-long-stop");
+      const sentence = line.current!;
+      const lines = sentence.offsetHeight / parseFloat(getComputedStyle(sentence).lineHeight);
+      li.toggleAttribute("data-long-stop", lines > 2.5);
+    };
+    measure();
+    // The card's width is the row's, beside or under: only a change of it is measured again.
+    let width = li.offsetWidth;
+    const resized = new ResizeObserver(() => {
+      if (li.offsetWidth === width) return;
+      width = li.offsetWidth;
+      measure();
+    });
+    resized.observe(li);
+    return () => resized.disconnect();
+  }, [stop, looking]);
+  return (
+    <li ref={row} className="fr-row bring-row" data-testid="bring-source">
+      <AgentLogo logo={home.product} className="fr-mark" />
+      <div className="fr-grow">
+        <p className="fr-name">{homeName(home.product, home.name)}</p>
+        {/* Read again: the wait shows, and its end is heard when the line comes back. */}
+        <p ref={line} className="fr-line" aria-live="polite">
+          {looking ? (
+            <span className="fr-shim">{W.lookingAgain}</span>
+          ) : home.bots === null ? (
+            stop
+          ) : (
+            W.onThisComputer(home.bots.length, where)
+          )}
+        </p>
+      </div>
+      <button type="button" className="button" data-size="sm" disabled={looking} onClick={onPress}>
+        {home.bots === null ? W.tryAgain : W.bringOver}
+      </button>
+    </li>
+  );
+}
 
 /** Under Choose folder: why the folder brought no bots, set apart as its answer. */
 export function FolderNote({ note, typed = false }: { note: ChosenNote | null; typed?: boolean }) {
@@ -376,40 +410,44 @@ function Choose({
           return (
             <li
               key={bot.source}
-              className="fr-row bring-row"
+              className="bring-row"
               data-off={on ? undefined : ""}
               data-testid="bring-bot"
             >
-              <input
-                type="checkbox"
-                className="bring-tick"
-                checked={on}
-                aria-label={bot.name}
-                onChange={() => toggle(bot.source)}
-              />
-              <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
-              <div className="fr-grow">
-                <p className="fr-name">{bot.name}</p>
-                <p className="fr-line">{chooseLine(bot, anyBefore)}</p>
-              </div>
-              {on && agent !== null && ready.length > 1 ? (
-                <select
-                  className="bring-pick"
-                  aria-label={`${W.runsOn}, ${bot.name}`}
-                  value={agent}
-                  onChange={(event) =>
-                    setAgents({ ...agents, [bot.source]: event.target.value as EngineAgentKind })
-                  }
-                >
-                  {ready.map((each) => (
-                    <option key={each} value={each}>
-                      {AGENT_FACTS[each].name}
-                    </option>
-                  ))}
-                </select>
-              ) : on && agent !== null ? (
-                <span className="bring-word">{AGENT_FACTS[agent].name}</span>
-              ) : null}
+              {/* The row is the checkbox's label, so a press anywhere on it toggles; the checkbox
+                  keeps its own name, and a press on the select inside it only opens the select. */}
+              <label className="fr-row bring-toggle">
+                <input
+                  type="checkbox"
+                  className="bring-tick"
+                  checked={on}
+                  aria-label={bot.name}
+                  onChange={() => toggle(bot.source)}
+                />
+                <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
+                <span className="fr-grow">
+                  <span className="fr-name">{bot.name}</span>
+                  <span className="fr-line">{chooseLine(bot, anyBefore)}</span>
+                </span>
+                {on && agent !== null && ready.length > 1 ? (
+                  <select
+                    className="bring-pick"
+                    aria-label={`${W.runsOn}, ${bot.name}`}
+                    value={agent}
+                    onChange={(event) =>
+                      setAgents({ ...agents, [bot.source]: event.target.value as EngineAgentKind })
+                    }
+                  >
+                    {ready.map((each) => (
+                      <option key={each} value={each}>
+                        {AGENT_FACTS[each].name}
+                      </option>
+                    ))}
+                  </select>
+                ) : on && agent !== null ? (
+                  <span className="bring-word">{AGENT_FACTS[agent].name}</span>
+                ) : null}
+              </label>
             </li>
           );
         })}
@@ -589,7 +627,10 @@ function shown(run: BringRun, bots: readonly Bot[]) {
   const left: Record<string, number> = {};
   for (const bot of counted)
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
-  return { ids, unsure, rows, counted, left };
+  const items = counted.flatMap((bot) =>
+    (bot.items ?? []).map((item) => ({ ...item, source: bot.source })),
+  );
+  return { ids, unsure, rows, counted, left, items };
 }
 
 /**
@@ -625,6 +666,20 @@ function StartUnsure({ run, bots, where }: { run: BringRun; bots: readonly Bot[]
   );
 }
 
+/** A row at a card's foot that opens a page: the whole row is its button, ending in a chevron. */
+function OpenRow({ words, onOpen }: { words: string; onOpen: () => void }) {
+  return (
+    <li className="bring-row">
+      <button type="button" className="fr-row wbl-open" onClick={onOpen}>
+        <span className="fr-grow">
+          <span className="fr-name">{words}</span>
+        </span>
+        <ChevronIcon className="wbl-chev" />
+      </button>
+    </li>
+  );
+}
+
 /** Panel 5: the bots that are here, Open each; what stayed behind; Undo while the sheet is open. */
 function Landed({
   run,
@@ -645,14 +700,15 @@ function Landed({
   // is said by its name alone, and only a bot the bot list still has is shown, counted or opened.
   const { ids, unsure, rows: here, counted, left } = shown(run, bots);
   const { total } = leftGroups(left, run.product);
-  const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
+  const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && (bot.paused ?? 0) > 0);
   // An agent's run whose start was never confirmed leaves nothing this sheet may undo.
   const canUndo =
     run.unconfirmed !== true &&
     (run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0);
   return (
     <>
-      {here.length > 0 && (
+      {ids.size === 0 && <p className="bring-lede">{W.noneCame(total)}</p>}
+      {(here.length > 0 || total > 0) && (
         <ul className="fr-card">
           {here.map((bot) => {
             const botId = ids.get(bot.source)!;
@@ -684,6 +740,7 @@ function Landed({
               </li>
             );
           })}
+          {total > 0 && <OpenRow words={W.stayedBehind(total)} onOpen={onLeft} />}
         </ul>
       )}
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
@@ -698,12 +755,6 @@ function Landed({
             {W.undoStopped(run.undone.removed, run.undone.total)}
           </p>
         )
-      )}
-      {total > 0 && (
-        <button type="button" className="bring-unfold" onClick={onLeft}>
-          {W.stayedBehind(total)}
-          <ChevronIcon />
-        </button>
       )}
       <div className="bring-foot">
         {canUndo && (
@@ -728,35 +779,88 @@ function Left({
   run,
   bots,
   onUpdates,
+  onEvery,
 }: {
   run: BringRun;
   bots: readonly Bot[];
   onUpdates: (() => void) | undefined;
+  onEvery: () => void;
 }) {
-  const { left } = shown(run, bots);
+  const { left, items } = shown(run, bots);
   return (
-    <ul className="fr-card">
-      {leftGroups(left, run.product).groups.map((group) => (
-        <li key={group.title} className="fr-row bring-row" data-testid="bring-left">
-          <div className="fr-grow">
-            <p className="fr-name">{group.title}</p>
-            {group.line && <p className="fr-line">{group.line}</p>}
-          </div>
-          {"update" in group && onUpdates ? (
-            <button type="button" className="button" data-size="sm" onClick={onUpdates}>
-              {W.checkForUpdates}
-            </button>
-          ) : (
-            <span className="bring-num">{group.count}</span>
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="fr-card">
+        {leftGroups(left, run.product).groups.map((group) => (
+          <li key={group.title} className="fr-row bring-row" data-testid="bring-left">
+            <div className="fr-grow">
+              <p className="fr-name">{group.title}</p>
+              {group.line && <p className="fr-line">{group.line}</p>}
+            </div>
+            {"update" in group && onUpdates ? (
+              <button type="button" className="button" data-size="sm" onClick={onUpdates}>
+                {W.checkForUpdates}
+              </button>
+            ) : (
+              <span className="bring-num">{group.count}</span>
+            )}
+          </li>
+        ))}
+        {/* An older engine lists no item and gives only the groups. Any list opens, even one whose
+            items are all kept changes: the panel then says how many aren't listed. */}
+        {items.length > 0 && <OpenRow words={W.showEveryItem} onOpen={onEvery} />}
+      </ul>
+    </>
+  );
+}
+
+/**
+ * Panel 7: every item that stayed behind, under its group's title: where it was, a path or a name,
+ * its bot's name when more than one bot came, and how many it stands for when more than one. What
+ * the engine counted past its list is said.
+ */
+function Items({ run, bots }: { run: BringRun; bots: readonly Bot[] }) {
+  const { left, items, counted } = shown(run, bots);
+  const several = counted.length > 1;
+  const { groups, total } = leftGroups(left, run.product);
+  const listed = items
+    .filter((item) => groups.some((group) => group.has(item.code)))
+    .reduce((n, item) => n + (item.count ?? 1), 0);
+  return (
+    <>
+      {groups.map((group) => {
+        const mine = items.filter((item) => group.has(item.code));
+        if (mine.length === 0) return null;
+        return (
+          <section key={group.title} className="bring-items" data-testid="bring-items">
+            <h3 className="bring-group">{group.title}</h3>
+            <ul className="fr-card">
+              {mine.map((item, at) => (
+                <li key={at} className="fr-row bring-row bring-item" data-testid="bring-item">
+                  <div className="fr-grow">
+                    <p className="bring-where">{item.where}</p>
+                    {several && (
+                      <p className="fr-line">
+                        {run.bots.find((bot) => bot.source === item.source)?.name}
+                      </p>
+                    )}
+                  </div>
+                  {(item.count ?? 1) > 1 && <span className="bring-num">{item.count}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      {total > listed && <p className="other-fine bring-fine">{W.notListed(total - listed)}</p>}
+    </>
   );
 }
 
 export type View =
-  { at: "sources"; removed?: string } | { at: "choose"; home: string } | { at: "left" };
+  | { at: "sources"; removed?: string }
+  | { at: "choose"; home: string }
+  | { at: "left" }
+  | { at: "items" };
 
 export function BringBotsOver({
   found,
@@ -826,6 +930,10 @@ export function BringBotsOver({
         onCheckAgain={over.checkAgain}
       />
     );
+  } else if (run !== null && view.at === "items") {
+    title = W.everyItem;
+    body = <Items run={run} bots={bots} />;
+    back = () => setView({ at: "left" });
   } else if (run !== null && view.at === "left") {
     title = W.whatStayed;
     body = (
@@ -839,6 +947,7 @@ export function BringBotsOver({
             onUpdates();
           })
         }
+        onEvery={() => setView({ at: "items" })}
       />
     );
     back = () => setView({ at: "sources" });

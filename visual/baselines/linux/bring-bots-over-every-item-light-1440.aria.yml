@@ -1,0 +1,113 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on Claude Code or Codex, on a plan you already pay for.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Not on this Mac.
+      - button "Set up"
+  - heading "Bring your bots over" [level=3]
+  - paragraph: Found 4 in OpenClaw
+  - paragraph: Copies them here. Nothing changes where they are now.
+  - button "Bring them over"
+  - button "Make a new bot"
+- dialog "Every item":
+  - button "Back"
+  - heading "Every item" [level=2]
+  - button "Close"
+  - heading "Sign-ins and keys" [level=3]
+  - list:
+    - listitem:
+      - paragraph: workspace/skills/brew/.env
+      - paragraph: Otto
+    - listitem:
+      - paragraph: workspace/skills/brew/id_ed25519
+      - paragraph: Otto
+    - listitem:
+      - paragraph: workspace/skills/mail/credentials.json
+      - paragraph: Otto
+    - listitem:
+      - paragraph: workspace/skills/mail/token.json
+      - paragraph: Otto
+    - listitem:
+      - paragraph: workspace-juniper/skills/calendar/.env
+      - paragraph: Juniper
+    - listitem:
+      - paragraph: workspace-juniper/skills/calendar/auth.json
+      - paragraph: Juniper
+  - heading "Pictures and files inside messages" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Morning plans
+      - paragraph: Otto
+      - text: "12"
+    - listitem:
+      - paragraph: Garden notes
+      - paragraph: Otto
+      - text: "18"
+    - listitem:
+      - paragraph: Trip ideas
+      - paragraph: Juniper
+      - text: "8"
+  - heading "Links to files kept elsewhere" [level=3]
+  - list:
+    - listitem:
+      - paragraph: workspace-marlow/notes/shared.md
+      - paragraph: Marlow
+    - listitem:
+      - paragraph: workspace-marlow/drafts/outline.md
+      - paragraph: Marlow
+    - listitem:
+      - paragraph: workspace-marlow/MEMORY.md
+      - paragraph: Marlow
+  - heading "Messages not read this time" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Weekly review
+      - paragraph: Otto
+      - text: "4"
+  - heading "Skills not finished copying" [level=3]
+  - list:
+    - listitem:
+      - paragraph: workspace-marlow/skills/sketch
+      - paragraph: Marlow
+  - heading "The oldest messages of very long chats" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Reading list
+      - paragraph: Juniper
+      - text: "120"
+  - heading "Files not found" [level=3]
+  - list:
+    - listitem:
+      - paragraph: /Volumes/Archive/pip
+      - paragraph: Pip
+    - listitem:
+      - paragraph: /Volumes/Archive/pip-old
+      - paragraph: Pip
+- status

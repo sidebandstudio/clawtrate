@@ -17,6 +17,7 @@ import {
   startEngine,
   type AgentSetUp,
   type Computer,
+  type ComputerHost,
   type ImportFrom,
   type TrashPlace,
 } from "@clawtrate/engine";
@@ -80,6 +81,7 @@ export async function engine(
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
+    computerHost?: ComputerHost;
     agents?: ReadonlyMap<string, AgentAdapter>;
     env?: Record<string, string>;
     setUp?: AgentSetUp;
@@ -100,6 +102,7 @@ export async function engine(
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
     ...(options.port === undefined ? {} : { port: options.port }),
+    ...(options.computerHost && { computerHost: options.computerHost }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),
     ...(options.trash === undefined ? {} : { trash: options.trash }),
   });

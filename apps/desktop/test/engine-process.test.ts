@@ -987,9 +987,18 @@ describe("the desktop's runtime on an engine it started", () => {
       "Another engine answered.",
     );
     expect(runtime.client.state.connection.status).toBe("disconnected");
+    expect(runtime.client.state.connection.error?.message).toBe("Another engine answered.");
+    await expect(
+      runtime.reattach({ ...engine, ownerSecret: randomBytes(32).toString("base64url") }),
+    ).rejects.toThrow("The engine did not take this app's key.");
+    expect(runtime.client.state.connection).toMatchObject({
+      status: "error",
+      error: { code: "AUTH_TOKEN_MISMATCH", message: "The engine did not take this app's key." },
+    });
     // And told of this one again, it comes back.
     await runtime.reattach(engine);
     expect(runtime.client.state.connection.status).toBe("connected");
+    expect(runtime.client.state.connection.error).toBeNull();
   });
 
   it("brought back, a socket that goes before any welcome leaves the client as it was, for the host to dial again", async () => {

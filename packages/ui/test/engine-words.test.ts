@@ -20,6 +20,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { copyUnavailable, elsewhereLine, unconfirmedLine } from "../src/bots/copy-words.ts";
 import {
   changedLine,
+  deleteLines,
   finalLine,
   folderOption,
   keepsHeading,
@@ -149,10 +150,16 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(removesHeading()).toBe("The gateway removes");
     expect(keepsHeading("this Mac")).toBe("Clawtrate asks this Mac to keep");
     // Nothing goes to a Trash on the engine: the line says only what doesn't come back.
-    expect(finalLine("Otto", true, "this Mac")).toBe(
-      "This can't be undone. Otto and its tasks won't come back.",
-    );
+    expect(finalLine("Otto", true, "this Mac")).toBe("Otto and its tasks won't come back.");
     expect(finalLine("Otto", true)).toMatch(/folders the gateway removes/);
+    // Kept on disk, and still gone for the app: the keep list doesn't contradict the line above.
+    const own = { ...read, workspace: null };
+    expect(deleteLines("Otto", own, false, "this Mac").stays[0]).toBe(
+      "Its tasks and routines, on disk only; the app can't bring them back",
+    );
+    expect(deleteLines("Otto", own, false).stays[0]).toBe(
+      "Its workspace folder, with its files and memory",
+    );
     const gone = { kind: "changed", reason: "gone", read: {} } as unknown as BotDeleteOutcome;
     expect(changedLine("Otto", gone, "this Mac")).toBe(
       "Otto is no longer on this Mac. Nothing was sent.",
@@ -336,10 +343,10 @@ describe("each changed line, on the engine and on a gateway", () => {
       cron: "",
       locked: true,
     } as unknown as Draft;
-    expect(problems(draft, NOW, "this Mac").text).toBe(
+    expect(problems(draft, NOW).text).toBe(
       "This instruction is longer than a routine can hold. Shorten it to save a change.",
     );
-    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW, "this Mac").text).toBe(undefined);
+    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW).text).toBe(undefined);
   });
 
   it("search, usage and an update's restart", () => {
@@ -484,7 +491,7 @@ describe("no engine screen says gateway", () => {
     const version = drawn("this Mac's version");
     const otherVersion = drawn("another machine's version");
     const title = (html: string) => /<h2[^>]*>([^<]*)<\/h2>/.exec(html)?.[1];
-    const lede = (html: string) => /<p class="panel-lede">([^<]*)<\/p>/.exec(html)?.[1];
+    const lede = (html: string) => /<p class="panel-lede"[^>]*>([^<]*)<\/p>/.exec(html)?.[1];
     expect(title(starting)).toBe("Starting Clawtrate on this Mac…");
     expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
     expect(lede(failed)).toBe("Press Try again.");

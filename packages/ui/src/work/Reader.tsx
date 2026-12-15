@@ -24,8 +24,8 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS } from "./artifact.ts";
-import { collect, isShown, type Shown } from "./content.ts";
+import { ARTIFACT_WORDS, typeWords } from "./artifact.ts";
+import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
@@ -251,7 +251,9 @@ export function Reader({
         : "";
   // A newer modified time in the list (a command changed it): read it again.
   const listedAt = listed?.updatedAt ?? null;
-  const loadedFor = shown?.facts.updatedAt ?? null;
+  // A file nothing here draws still has its bytes, when the reader sent them: read again too.
+  const held = (outcome as Unshown | null)?.data ? (outcome as Unshown) : null;
+  const loadedFor = shown?.facts.updatedAt ?? held?.facts.updatedAt ?? null;
   useEffect(() => {
     if (listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
       queueMicrotask(() =>
@@ -321,9 +323,10 @@ export function Reader({
       announce("Couldn't copy. The text is selected.");
     }
   };
-  const download = async () => {
-    if (!shown) return;
-    const result = await downloadBytes(bridge, name, shown.data);
+  const bytes = shown?.data ?? held?.data ?? null;
+  const save = async () => {
+    if (!bytes) return;
+    const result = await downloadBytes(bridge, name, bytes);
     if (!result) return;
     setActionNote(
       result.ok
@@ -350,14 +353,14 @@ export function Reader({
           {name}
         </h3>
         {tools.button}
-        {shown && (
+        {bytes && (
           <button
             type="button"
             className="icon-button"
             data-variant="quiet"
-            aria-label={`Download ${name}`}
-            title="Download"
-            onClick={() => void download()}
+            aria-label={`Save ${name}`}
+            title="Save"
+            onClick={() => void save()}
           >
             <DownloadIcon />
           </button>
@@ -452,6 +455,7 @@ export function Reader({
         facts={facts}
         folder={folder}
         engine={engine}
+        onSave={bytes ? () => void save() : null}
       />
       {outside && (
         <div className="reader-cannot" data-testid="reader-cannot">
@@ -581,6 +585,7 @@ function Outcome({
   facts,
   folder,
   engine,
+  onSave,
 }: {
   outcome: FileRead | null;
   name: string;
@@ -601,6 +606,8 @@ function Outcome({
   folder: string | null;
   /** The limits' sentences name a gateway's readers: the engine has its own. */
   engine: boolean;
+  /** Saves the bytes the reader sent, when it sent them. */
+  onSave: (() => void) | null;
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
@@ -630,10 +637,19 @@ function Outcome({
     <div className="reader-cannot" data-testid="reader-cannot">
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
       <p className="reader-why">
-        {engine
-          ? engineLimitSentence(name, outcome.limit)
-          : limitSentence(name, outcome.limit, bot)}
+        {onSave
+          ? ARTIFACT_WORDS.noPreview
+          : engine
+            ? engineLimitSentence(name, outcome.limit)
+            : limitSentence(name, outcome.limit, bot)}
       </p>
+      {onSave && (
+        <p className="reader-why">
+          <button type="button" className="button" data-variant="default" onClick={onSave}>
+            Save
+          </button>
+        </p>
+      )}
       {sourceStep && (
         <p className="reader-why">
           <button
@@ -668,7 +684,7 @@ function FactsBlock({
     ["Size", facts.size === null ? "Not reported" : formatSize(facts.size)],
     ["Modified", facts.updatedAt ? stampTime(facts.updatedAt) : "Not reported"],
   ];
-  if (facts.mimeType) rows.push(["Type", facts.mimeType]);
+  if (facts.mimeType) rows.push(["Type", typeWords(facts.name, facts.mimeType)]);
   rows.push(["Folder", folder === null ? "Outside the workspace" : folder || "The task's folder"]);
   return (
     <dl className="facts reader-facts">
@@ -726,7 +742,7 @@ export function CodeView({
 function MediaView({ shown, name, from }: { shown: Shown; name: string; from: string }) {
   // A data: address: the pages' policies admit it for pictures and media, and it needs no revoking.
   const url = useMemo(() => `data:${shown.mimeType};base64,${toBase64(shown.data)}`, [shown]);
-  // The reader sent it; this device could not draw or play it. Download still saves it.
+  // The reader sent it; this device could not draw or play it. Save still keeps it.
   const [broken, setBroken] = useState(false);
   if (broken)
     return (
@@ -735,7 +751,7 @@ function MediaView({ shown, name, from }: { shown: Shown; name: string; from: st
           shown.kind === "image"
             ? "display this picture"
             : `play this ${shown.kind === "audio" ? "recording" : "video"}`
-        }. It is ${shown.mimeType}, ${formatSize(shown.bytes)}; Download saves it as it is.`}
+        }. It is ${shown.mimeType}, ${formatSize(shown.bytes)}; Save gives the file as it is.`}
       </p>
     );
   const fail = () => setBroken(true);

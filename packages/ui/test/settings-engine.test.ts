@@ -17,6 +17,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Settings, type SettingsSection } from "../src/Settings.tsx";
+import { appearance } from "./settings-fixtures.ts";
 
 // Drawn once on the server: a store's snapshot is its current one.
 vi.mock("react", async (importOriginal) => {
@@ -83,6 +84,7 @@ function draw(section: SettingsSection, engine: boolean, list = [CODEX], host = 
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Settings, {
+        ...appearance,
         connection,
         info: host,
         accounts,
@@ -104,24 +106,24 @@ function draw(section: SettingsSection, engine: boolean, list = [CODEX], host = 
 
 /** The settings list's sections, by name. */
 const nav = (html: string) =>
-  [...html.matchAll(/class="b-nav-item"[^>]*>([^<]+)</g)].map(([, name]) => name);
+  [...html.matchAll(/class="b-nav-item"[^>]*>.*?<span>([^<]+)</g)].map(([, name]) => name);
 
 /** Each card's label on the section shown. */
 const groups = (html: string) =>
   [...html.matchAll(/<h4 class="b-group[^"]*"[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
 
-// The dialog keeps the control that opened it: none here.
+// Settings keeps the control that opened it: none here.
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
 describe("Settings on the engine", () => {
   it("names the Gateway section Machines and Accounts Providers, and opens Machines for it; a gateway's list keeps its own names", () => {
-    const gateway = ["Accounts", "General", "Usage", "Gateway", "Updates"];
+    const gateway = ["Accounts", "Usage", "Gateway", "General", "Updates"];
     expect(nav(draw("general", false))).toEqual(gateway);
     expect(nav(draw("general", true))).toEqual([
       "Providers",
-      "General",
       "Usage",
       "Machines",
+      "General",
       "Updates",
     ]);
     expect(draw("gateway", true)).toContain('<h3 id="b-section-title" tabindex="-1">Machines');
@@ -154,7 +156,7 @@ describe("Settings on the engine", () => {
     // The line names the thing itself: no title over it.
     expect(html).not.toContain("<span>Turn time limit</span>");
     // Bots has no row left on the engine, so no card.
-    expect(groups(html)).toEqual(["Conversation"]);
+    expect(groups(html)).toEqual(["Appearance", "Conversation"]);
   });
 
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {

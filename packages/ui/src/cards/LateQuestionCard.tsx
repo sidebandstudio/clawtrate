@@ -17,7 +17,7 @@ import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useCardEnv } from "./context.tsx";
 import { LETTERS } from "./model.ts";
-import { ArrowUpIcon, CloseIcon, Glyph } from "./parts.tsx";
+import { ArrowUpIcon, CloseIcon, focusField, Glyph } from "./parts.tsx";
 import { QUESTION_WORDS } from "./question-draft.ts";
 
 type Given = { option: number } | { text: string };
@@ -104,7 +104,7 @@ export function LateQuestionCard({
         return (
           <div className="question" key={number}>
             <header className="request-head">
-              <h3 className="request-title">{item.question}</h3>
+              <h2 className="request-title">{item.question}</h2>
               {number === 0 && writable && (
                 <button
                   type="button"
@@ -144,10 +144,10 @@ export function LateQuestionCard({
               })}
             </ul>
             {writable && (
-              <label className="own-answer">
-                <span className="visually-hidden">{QUESTION_WORDS.ownAnswer}</span>
-                <input
-                  type="text"
+              <div className="own-answer" onMouseDown={focusField}>
+                <textarea
+                  rows={1}
+                  aria-label={QUESTION_WORDS.ownAnswer}
                   placeholder={QUESTION_WORDS.ownAnswer}
                   value={own[number] ?? ""}
                   readOnly={sending}
@@ -181,7 +181,7 @@ export function LateQuestionCard({
                     <ArrowUpIcon />
                   </button>
                 )}
-              </label>
+              </div>
             )}
           </div>
         );

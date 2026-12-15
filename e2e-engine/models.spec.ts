@@ -136,7 +136,7 @@ test("F-588: New bot's Model menu lists the program's models by name; Refresh sa
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
-    .getByRole("radiogroup", { name: "Accounts" })
+    .getByRole("radiogroup", { name: "Subscriptions" })
     .getByRole("radio", { name: CODEX, exact: true })
     .click();
   await dialog.getByTestId("model-select").click();

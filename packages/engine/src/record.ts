@@ -14,7 +14,7 @@ import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
-import { shellTasks } from "./tasks/state.ts";
+import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import type {
   Command,
   CommitResult,
@@ -126,6 +126,12 @@ export class EngineRecord {
    * the message `before` when named, and whether there are earlier ones. Undefined when `before`
    * is not a message of the task.
    */
+  /** The task's opening, as `log.opening` reads it: the first message its agent was given. */
+  openingMessage(taskId: string): Message | undefined {
+    const db = this.#db;
+    return transaction(db, () => log.opening(db, taskId), "DEFERRED");
+  }
+
   givenMessages(
     taskId: string,
     limit: number,
@@ -151,13 +157,22 @@ export class EngineRecord {
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now()): Shell {
+  shell(at = Date.now(), computer = false): Shell {
     return transaction(
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
         tasks: shellTasks(this.#db),
-        bots: withCheckIns(this.#db, listBotRows(this.#db).map(toShellBot)),
+        bots: withArchivedTasks(
+          this.#db,
+          withCheckIns(
+            this.#db,
+            listBotRows(this.#db).map((bot) => ({
+              ...toShellBot(bot),
+              ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
+            })),
+          ),
+        ),
         ...shellImport(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
         settings: readSettings(this.#db),

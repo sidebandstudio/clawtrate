@@ -331,6 +331,8 @@ async function draw(
   options: {
     drafts?: Drafts;
     refuse?: (command: BridgeCommand) => Error | null;
+    /** What a command waits for before it is answered or refused. */
+    wait?: (command: BridgeCommand) => Promise<void> | null;
     /** The engine whose session and file store answer the screens, in place of core's own. */
     engine?: EngineChat;
   } = {},
@@ -346,8 +348,11 @@ async function draw(
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
-      const refused = options.refuse?.(command);
-      return refused ? Promise.reject(refused) : session.apply(command);
+      const answer = () => {
+        const refused = options.refuse?.(command);
+        return refused ? Promise.reject(refused) : session.apply(command);
+      };
+      return options.wait?.(command)?.then(answer) ?? answer();
     },
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
@@ -701,6 +706,7 @@ async function onEngine(
   options: {
     drafts?: Drafts | ((chat: EngineChat) => Promise<Drafts>);
     refuse?: (command: BridgeCommand) => Error | null;
+    wait?: (command: BridgeCommand) => Promise<void> | null;
   } = {},
 ) {
   const chat = await engineChat([[SAY], [SAY], [SAY]], {
@@ -713,6 +719,7 @@ async function onEngine(
     engine: chat,
     ...(drafts ? { drafts } : {}),
     ...(options.refuse ? { refuse: options.refuse } : {}),
+    ...(options.wait ? { wait: options.wait } : {}),
   });
   /** Your messages as the engine keeps them: words and file names. */
   const kept = () =>
@@ -859,12 +866,190 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
   });
 
-  it('F-284: a new task\'s composer has no "+": a new task takes no files', async () => {
-    const { drawn } = await onEngine({ newTask: true });
-    expect(all(drawn, "composer-field")).toHaveLength(1);
-    expect(all(drawn, "attach")).toHaveLength(0);
-    // The field keeps its own left edge in the bar then.
-    expect(one(drawn, "composer").props.style.paddingLeft).toBe(16);
+  it('F-708 F-284: a new task\'s composer has "+", and Send makes the task and sends the files into it', async () => {
+    const { drawn, sent } = await onEngine({ newTask: true });
+    expect(all(drawn, "attach")).toHaveLength(1);
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    const made = () => drawn.commands.filter((each) => each.type === "sendMessage");
+    await settle(() => made().length === 1);
+    expect(
+      drawn.commands
+        .map((each) => each.type)
+        .filter((type) => ["newTask", "createTask", "sendMessage"].includes(type)),
+    ).toEqual(["newTask", "sendMessage"]);
+    await settle(() => sent().length === 1);
+    expect(sent()).toMatchObject([
+      { text: "Here is the disk report", files: [expect.any(String)] },
+    ]);
+    expect(one(drawn, "composer-field").props.value).toBe("");
+    expect(all(drawn, "attached")).toHaveLength(0);
+  });
+
+  it("F-708 F-284: a new task's message with files that is refused goes into the same task on Send again", async () => {
+    let refusals = 1;
+    const { drawn } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0 ? new Error("Not now.") : null,
+      },
+    );
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
+    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
+    await press(one(drawn, "send"));
+    const sent = () =>
+      drawn.commands.filter(
+        (each): each is Extract<BridgeCommand, { type: "sendMessage" }> =>
+          each.type === "sendMessage",
+      );
+    await settle(() => sent().length === 2 && one(drawn, "composer-field").props.value === "");
+    expect(drawn.commands.filter((each) => each.type === "newTask")).toHaveLength(1);
+    expect(new Set(sent().map((each) => each.key)).size).toBe(1);
+  });
+
+  it("F-708 F-284: a file picked while Send makes the new task stays for the next message", async () => {
+    let made!: () => void;
+    const making = new Promise<void>((resolve) => (made = resolve));
+    const { drawn, sent } = await onEngine(
+      { newTask: true },
+      { wait: (command) => (command.type === "newTask" ? making : null) },
+    );
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await choose(drawn, "files", files(chosen(drawn.pickers, "notes.txt", "text/plain", NOTES)));
+    await act(async () => made());
+    await settle(() => sent().length === 1);
+    expect(sent()).toMatchObject([
+      { text: "Here is the disk report", files: [expect.any(String)] },
+    ]);
+    expect(chips(drawn)).toEqual(["file: notes.txt, 1 KB"]);
+  });
+
+  it("F-708 F-284: Send again after a refused first message goes into the task already made, with its file taken off or after New task is opened again", async () => {
+    let refusals = 2;
+    const { drawn } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0 ? new Error("Not now.") : null,
+      },
+    );
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
+    await press(one(drawn, "attached-remove"));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
+    // Closed and opened again: the same Composer is gone, and the task it made is not.
+    await drawn.update({});
+    await drawn.update({ newTask: true });
+    expect(one(drawn, "composer-field").props.value).toBe("Here is the disk report");
+    await press(one(drawn, "send"));
+    const sent = () =>
+      drawn.commands.filter(
+        (each): each is Extract<BridgeCommand, { type: "sendMessage" }> =>
+          each.type === "sendMessage",
+      );
+    await settle(() => sent().length === 3 && one(drawn, "composer-field").props.value === "");
+    expect(drawn.commands.filter((each) => each.type === "createTask")).toHaveLength(0);
+    expect(drawn.commands.filter((each) => each.type === "newTask")).toHaveLength(1);
+    expect(new Set(sent().map((each) => each.key)).size).toBe(1);
+  });
+
+  it("F-708 F-284: a first message that went on Send again makes its bot the one New task starts with, whatever was started meanwhile", async () => {
+    let refusals = 1;
+    const { drawn, client } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0 ? new Error("Not now.") : null,
+      },
+    );
+    const engineId = client.store.get().connection.gatewayId!;
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
+    expect(drawn.drafts.lastBot(engineId)).toBe(null);
+    // Another bot's task is started meanwhile.
+    drawn.drafts.started(engineId, "pip");
+    await press(one(drawn, "send"));
+    await settle(() => drawn.drafts.lastBot(engineId) === BOT.id);
+    expect(drawn.commands.filter((each) => each.type === "sendMessage")).toHaveLength(2);
+  });
+
+  it("F-708 F-284: Send makes a new task once the refused message's draft is emptied, or its task is deleted", async () => {
+    let refusals = 2;
+    const { drawn, chat, client } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0 ? new Error("Not now.") : null,
+      },
+    );
+    const made = () =>
+      drawn.commands.flatMap((each) => (each.type === "newTask" ? [each] : [])).length;
+    const sent = () =>
+      drawn.commands.filter(
+        (each): each is Extract<BridgeCommand, { type: "sendMessage" }> =>
+          each.type === "sendMessage",
+      );
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
+    // Emptied: the words and the file taken away.
+    await type(drawn, "");
+    await press(one(drawn, "attached-remove"));
+    await type(drawn, "Something else");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "notes.txt", "text/plain", NOTES)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Something else");
+    expect(made()).toBe(2);
+    // Deleted: the next Send goes into a new task, not the one gone.
+    const gone = sent().at(-1)!.key;
+    await act(() =>
+      chat.session.apply({
+        type: "deleteTask",
+        key: gone,
+        stamp: {
+          gatewayId: client.store.get().connection.gatewayId,
+          target: client.store.get().connection.target,
+        },
+      }),
+    );
+    await settle(() => !client.store.get().tasksByBot[BOT.id]?.some((each) => each.key === gone));
+    await press(one(drawn, "send"));
+    await settle(() => sent().length === 3 && one(drawn, "composer-field").props.value === "");
+    expect(made()).toBe(3);
+    expect(sent().at(-1)!.key).not.toBe(gone);
+  });
+
+  it("F-708 F-284: a new task's first message with no answer opens its task and leaves its files out of New task", async () => {
+    let unanswered = 1;
+    const { drawn } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && unanswered-- > 0
+            ? Object.assign(new Error("No answer."), { unanswered: true })
+            : null,
+      },
+    );
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => drawn.commands.some((each) => each.type === "sendMessage"));
+    await act(() => sleep(20));
+    expect(one(drawn, "composer-field").props.value).toBe("");
+    expect(chips(drawn)).toEqual([]);
   });
 
   it("F-284: the files go with the words in one message, each read only as it is sent; the copies go once the engine has them", async () => {

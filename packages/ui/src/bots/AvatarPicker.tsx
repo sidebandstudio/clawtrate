@@ -456,7 +456,6 @@ export function AvatarPicker({
         <button
           type="button"
           className="button"
-          data-variant="quiet"
           data-size="sm"
           onClick={() => file.current?.click()}
         >

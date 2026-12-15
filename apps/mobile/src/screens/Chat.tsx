@@ -35,8 +35,8 @@ import {
   callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
-  tasksUnderBot,
   LIVE_UPDATES_NOT_STARTED,
+  makeBotMainChat,
   type ActionCall,
   type Bot,
   type ClawtrateState,
@@ -102,7 +102,12 @@ import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { ChatHeader } from "../components/ChatHeader.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
-import { chatReadingTop, compactChatHeader } from "../presentation/chat-header-layout.ts";
+import {
+  chatReadingTop,
+  compactChatHeader,
+  JUMP_BOTTOM,
+  jumpShortfall,
+} from "../presentation/chat-header-layout.ts";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
@@ -113,10 +118,12 @@ import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
+import { createFileLinks, FileLinksContext } from "../file-links.ts";
 import {
   HeldMessage,
   OutboxQuote,
   ReplyBar,
+  QuestionQuote,
   ReplyQuote,
   SentText,
   useMessageActions,
@@ -140,7 +147,12 @@ import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { chatBarActions, type Sidebar } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { chatMenuRows, type MenuActions, type ChatMenuChoice } from "../presentation/chat-menu.ts";
+import {
+  chatMenuRows,
+  otherTaskCount,
+  type MenuActions,
+  type ChatMenuChoice,
+} from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
@@ -195,12 +207,7 @@ import {
   wantsEarlier,
 } from "../transcript.ts";
 import { runUnfolds, withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
-import {
-  OUTBOX_WORDS,
-  withOutgoing,
-  type OutgoingRow,
-  type ShownRow,
-} from "../presentation/outbox.ts";
+import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
 import { answerTarget, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
@@ -243,6 +250,7 @@ function redactRow(
     return {
       ...row,
       text: redact(row.text),
+      ...(row.question === undefined ? {} : { question: redact(row.question) }),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
     };
   if (row.kind === "files")
@@ -467,6 +475,7 @@ function RowView({
   ring,
   ending,
   messaged,
+  mainChat,
   first = false,
 }: {
   row: ShownRow;
@@ -498,6 +507,8 @@ function RowView({
   ending?: { env: EndingEnv; effort: string | null };
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
   messaged?: { view: MessagedView | null; onOpen: ((target: OpenTarget) => void) | null };
+  /** A `make_bot` call that failed outside its bot's main chat: that bot, and opening the chat. */
+  mainChat?: { name: string; open: () => void } | null;
   /** The row starts the transcript. */
   first?: boolean;
 }) {
@@ -549,23 +560,17 @@ function RowView({
             {ringed}
           </HeldMessage>
         );
-      const quote = row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />;
-      const caption = row.steered && (
-        <Txt
-          testID="turn-steer"
-          size={S["text-sm"]}
-          color="text-faint"
-          style={{ textAlign: "right", paddingHorizontal: 14 }}
-        >
-          {OUTBOX_WORDS.steer}
-        </Txt>
-      );
+      const quote =
+        row.question !== undefined ? (
+          <QuestionQuote question={row.question} onToggle={toggled} />
+        ) : (
+          row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
+        );
       if (row.files.length === 0)
         return (
           <>
             {quote}
             {bubble}
-            {caption}
           </>
         );
       const sent = (
@@ -598,7 +603,6 @@ function RowView({
               {ringed}
             </HeldMessage>
           )}
-          {caption}
         </View>
       );
     }
@@ -617,14 +621,9 @@ function RowView({
       return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
     case "bot": {
       const { messageId, text } = row;
-      const bubble = {
-        alignSelf: "flex-start",
-        maxWidth: "86%",
-        backgroundColor: c["bg-bubble"],
-        borderRadius: S["radius-lg"],
-        paddingVertical: 9,
-        paddingHorizontal: 14,
-      } as const;
+      // Every message of the bot's is drawn one way, short or long: its words across the chat, with
+      // no bubble.
+      const bubble = { paddingHorizontal: 14 } as const;
       const parts = draftParts({ role: "assistant", text, cut: row.cut }, redact);
       if (parts)
         return (
@@ -701,6 +700,7 @@ function RowView({
           cards={cards}
           held={actions}
           column={column}
+          mainChat={mainChat ?? null}
           // Opened, it holds the reader's place: nothing scrolls, and the end isn't followed.
           onDisclosureChange={toggled}
         />
@@ -808,10 +808,12 @@ function JumpToLatest({
   phrase,
   onPress,
   compact,
+  onHeight,
 }: {
   phrase: string | null;
   onPress: () => void;
   compact: boolean;
+  onHeight: (height: number) => void;
 }) {
   const { c, scheme } = useTheme();
   const large = stacked(useWindowDimensions().fontScale);
@@ -820,11 +822,12 @@ function JumpToLatest({
   return (
     <View
       pointerEvents="box-none"
+      onLayout={({ nativeEvent }) => onHeight(nativeEvent.layout.height)}
       style={{
         position: "absolute",
         left: gutter,
         right: gutter,
-        bottom: 10,
+        bottom: JUMP_BOTTOM,
         zIndex: 2,
         flexDirection: "row",
         justifyContent: "center",
@@ -978,6 +981,8 @@ export function Chat({
   const [atEnd, setAtEnd] = useState(startAtEnd);
   const [contentHeight, setContentHeight] = useState(0);
   const [viewHeight, setViewHeight] = useState(0);
+  // Jump to latest's height once it has shown: the transcript keeps that room above the composer.
+  const [jumpHeight, setJumpHeight] = useState(0);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [chatHeight, setChatHeight] = useState(0);
   const [noticeHeight, setNoticeHeight] = useState(0);
@@ -1113,6 +1118,7 @@ export function Chat({
     }
     return null;
   };
+  const [fileLinks] = useState(createFileLinks);
   // "Open in <bot>", made once: a card kept from draw to draw calls the chat's handler as now.
   const openTask = useRef(onOpenTask);
   useLayoutEffect(() => {
@@ -1774,6 +1780,10 @@ export function Chat({
                 : [];
           const made = viewOf(row);
           const view = made && sameView(rowKey(row), made);
+          const mainChat =
+            row.kind === "action" && row.calls.length === 1
+              ? makeBotMainChat(cards?.stepOf(row.calls[0]!.id)?.step, task.key, state)
+              : null;
           // 16 points when the sender changes or a card comes or ends, 4 within one sender.
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
@@ -1910,6 +1920,8 @@ export function Chat({
                     reduce,
                     row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
                     view,
+                    mainChat?.bot.name,
+                    mainChat?.key,
                     index === 0,
                   ],
                   () => (
@@ -1931,6 +1943,13 @@ export function Chat({
                       ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
                       ending={ending}
                       messaged={{ view, onOpen }}
+                      mainChat={
+                        mainChat && {
+                          name: mainChat.bot.name,
+                          open: () =>
+                            onOpen({ botId: mainChat.bot.id, key: mainChat.key, runId: null }),
+                        }
+                      }
                       first={index === 0}
                     />
                   ),
@@ -1968,7 +1987,7 @@ export function Chat({
   };
 
   const listed = state.tasksByBot[bot.id] ?? [];
-  const taskCount = onTasks && !obscured ? tasksUnderBot(listed).length : null;
+  const taskCount = onTasks && !obscured ? otherTaskCount(bot.id, listed, task.key) : null;
   const vertical = useVerticalBar(!covered);
   useEffect(() => {
     if (!focusMore) return;
@@ -2035,7 +2054,7 @@ export function Chat({
       <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} compact={compact} />
     </View>
   );
-  const conversation = (
+  const frame = (
     <ScreenFrame
       rail={vertical}
       pane={sidebar && !sidebar.hidden ? "detail" : undefined}
@@ -2318,6 +2337,7 @@ export function Chat({
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
             compact={tightChat}
+            onHeight={setJumpHeight}
           />
         )}
       </View>
@@ -2353,12 +2373,12 @@ export function Chat({
             replyPreview={
               previewId ? (
                 <ReplyBar
-                  answer={{
-                    title: answering ? redact(`Answering ${bot.name}`) : "Unsent answer",
-                    text: answering
-                      ? redact(answering.questions[0]!.question)
-                      : "This question is unavailable.",
-                  }}
+                  answer={
+                    // The card shows the question: the bar only says what Send answers.
+                    answering
+                      ? { title: redact(`Answering ${bot.name}`) }
+                      : { title: "Unsent answer", text: "This question is unavailable." }
+                  }
                   disabled={sendingAnswer}
                   onClear={() => switchAnswer(previewId, false)}
                 />
@@ -2378,6 +2398,11 @@ export function Chat({
               )
             }
             fieldLines={tightChat ? 1 : undefined}
+            fieldShortfall={
+              hasMessages && jumpHeight > 0 && viewHeight > 0
+                ? jumpShortfall(viewHeight, readingTop, jumpHeight)
+                : undefined
+            }
             notice={composerNotice}
             onNotice={keepComposerNotice}
             onStarted={(replied) => replied && actions.clearReply(replied)}
@@ -2406,6 +2431,9 @@ export function Chat({
       {actions.sheet}
       {actions.renderThread(shownRows)}
     </ScreenFrame>
+  );
+  const conversation = (
+    <FileLinksContext.Provider value={fileLinks}>{frame}</FileLinksContext.Provider>
   );
 
   return (

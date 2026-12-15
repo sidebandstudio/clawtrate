@@ -11,7 +11,7 @@ import {
   TURNS,
   turnsOf,
 } from "./turns/state.ts";
-import type { FollowCursor, FollowResult, Snapshot, StoredEvent } from "./types.ts";
+import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent } from "./types.ts";
 
 /** A follower this far behind gets a snapshot instead of the events. */
 export const FOLLOW_MAX_EVENTS = 128;
@@ -68,6 +68,24 @@ type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlie
  * `atWork`, also every turn queued or running and every turn with an open request, whatever page
  * their messages are on.
  */
+/**
+ * The task's opening: its first message a bot's agent program was given, never a system line,
+ * after the last line that says a conversation was brought over from another app. Read on its own,
+ * so it is known however many messages came after it.
+ */
+export function opening(db: DatabaseSync, taskId: string): Message | undefined {
+  const row = db
+    .prepare(
+      `SELECT * FROM messages WHERE task_id = ? AND role <> 'system'
+         AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
+         AND ordinal > COALESCE((SELECT max(ordinal) FROM messages WHERE task_id = ?
+           AND json_extract(line_json, '$.kind') = 'fresh-start'), -9007199254740991)
+       ORDER BY ordinal LIMIT 1`,
+    )
+    .get(taskId, taskId);
+  return row === undefined ? undefined : toMessages(db, [row])[0];
+}
+
 export function page(
   db: DatabaseSync,
   taskId: string,

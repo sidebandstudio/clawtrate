@@ -98,6 +98,7 @@ export {
 export {
   createTurnRunner,
   FAILURE_TEXT_MAX_CHARS,
+  carriedOnLine,
   FRESH_CONVERSATION_LINE,
   MODEL_REFUSED_LINE,
   SESSION_IDLE_MS,
@@ -161,6 +162,7 @@ export type {
   ShellImport,
 } from "./import/record.ts";
 export * from "./tools/index.ts";
+export * from "./computer.ts";
 export * from "./checkins/index.ts";
 export {
   DEFAULT_SUBSCRIPTION_NAME,

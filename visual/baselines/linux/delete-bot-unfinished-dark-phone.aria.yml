@@ -5,7 +5,7 @@
   - button "Hide work panel" [pressed]
   - heading "Juniper" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Juniper anything, or to put work in a task.
+  - paragraph: Ask Juniper anything. Bigger work can go in its own task.
   - button "Attach files"
   - textbox "Message Juniper"
   - button "Send" [disabled]
@@ -30,10 +30,12 @@
       - 'button "What it''s for: Helps me find things out and keeps the other bots on track.. Change"': Helps me find things out and keeps the other bots on track.
     - heading "Model" [level=3]
     - button "Runs on. Open.": Runs on
-    - 'button "Model: gpt-5.5"': Model gpt-5.5
+    - 'button "Model: gpt-5.5"': gpt-5.5
     - 'button "Effort: Medium"': Effort Medium
+    - heading "Permissions" [level=3]
     - text: Ask before changes Juniper asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
+    - heading "More" [level=3]
     - button "Memory"
     - 'button "Usage: 2.24M tokens this week. Open."': Usage 2.24M tokens this week
     - heading "Manage" [level=3]

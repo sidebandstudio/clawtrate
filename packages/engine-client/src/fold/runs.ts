@@ -156,6 +156,7 @@ export function stepOf(
             taskId: messaged.taskId,
             ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
             ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
+            ...(messaged.replied ? { replied: true as const } : {}),
           },
         }),
     ...(startedTask === null ? {} : { startedTask }),
@@ -172,7 +173,11 @@ function card(request: AgentRequest): PendingCard {
 
 function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
   const ended = turn.status === "failed" ? "run-failed" : "run-ended";
-  return { ...card(request), reason: CLOSED[request.status] ?? ended };
+  return {
+    ...card(request),
+    reason: CLOSED[request.status] ?? ended,
+    ...(request.answeredAt === undefined ? {} : { answeredAt: request.answeredAt }),
+  };
 }
 
 /**

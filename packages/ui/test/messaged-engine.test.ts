@@ -6,11 +6,16 @@ import { describe, expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import {
+  botLine,
   botMessageIds,
   botMessageKey,
   botMessageNote,
   callRaw,
   MESSAGED_STATES,
+  RECEIVED_STATES,
+  receivedLine,
+  type MessagedKey,
+  type ReceivedState,
 } from "../src/cards/model.ts";
 import { stepRawState } from "../src/cards/raw-reads.ts";
 
@@ -63,7 +68,11 @@ const SENDS: Array<[string, string, string]> = [
   ["i3", "m4", "Marlow's turn ended without a reply."],
 ];
 
-function folded() {
+/**
+ * Ada's calls, then `replies`: Marlow's messages here, each with the task its record says it came
+ * from, when it has one.
+ */
+function folded(replies: readonly { from?: string; text: string }[] = []) {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: "t1",
@@ -93,6 +102,18 @@ function folded() {
         title: "clawtrate: message_bot",
         detail,
         startedTaskId,
+      }),
+    ),
+    event("turn.ended", { turnId: "u1", status: "finished" }),
+    ...replies.map(({ from, text }, n) =>
+      event("message.sent", {
+        messageId: `r${n}`,
+        role: "person",
+        text,
+        ordinal: n + 2,
+        startsTurn: `ur${n}`,
+        fromBot: "marlow",
+        ...(from === undefined ? {} : { fromTask: from }),
       }),
     ),
   ]);
@@ -155,5 +176,102 @@ describe("the engine's message to another bot", () => {
     const ended = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
     const line = lineOf(callFromStep(steps[0]!, ended));
     expect([line.kind, line.object]).toEqual(["message", "Marlow"]);
+  });
+});
+
+describe("a message to another bot whose reply came back", () => {
+  it("F-119: reads Replied by the reply's record of its task; the others stay Sent, and none holds the reply", () => {
+    const reply = { from: "m3", text: "Cleared 41 GB of old build caches." };
+    const cards = selectMessageCards(folded([reply]), {}).botMessages;
+    expect(cards.map((card) => [card.recipient.sessionKey, botMessageKey(card)])).toEqual([
+      ["m2", "sent"],
+      ["m3", "replied"],
+      ["m4", "sent"],
+    ]);
+    expect(MESSAGED_STATES.replied[1]).toBe("Replied");
+    // The reply keeps its own line: the card opens to where the conversation is, as before.
+    expect(cards[1]!.reply).toBeNull();
+    expect(cards[1]!.text).toBeNull();
+  });
+
+  it("F-119: a reply's words that name a task say nothing: only its record does", () => {
+    const transcript = folded([{ text: "This answers task m3, and m2 and m4 too." }]);
+    const cards = selectMessageCards(transcript, {}).botMessages;
+    expect(cards.map(botMessageKey)).toEqual(["sent", "sent", "sent"]);
+  });
+});
+
+describe("the short line a message to another bot folds to", () => {
+  const KEYS = Object.keys(MESSAGED_STATES) as MessagedKey[];
+
+  it("F-122: only a started call or a working recipient is in flight, and never while the connection is lost", () => {
+    const live = KEYS.filter((key) => botLine(key, false, false).live);
+    expect(live).toEqual(["call-started", "working"]);
+    expect(KEYS.filter((key) => botLine(key, true, false).live)).toEqual([]);
+  });
+
+  it("F-122: a started call says Messaging and claims nothing more; every other state shows its word", () => {
+    expect(botLine("call-started", false, false)).toEqual({
+      verb: "Messaging",
+      live: true,
+      word: null,
+      name: "Call started",
+    });
+    expect(botLine("call-started", false, true).verb).toBe("Sending to");
+    for (const key of KEYS.filter((each) => each !== "call-started")) {
+      const line = botLine(key, false, false);
+      expect([line.verb, line.word], key).toEqual(["Messaged", MESSAGED_STATES[key][1]]);
+      expect(botLine(key, false, true).verb, key).toBe("Sent to");
+    }
+  });
+
+  it("F-122: needing the person, or going wrong, reads on the folded line", () => {
+    expect(botLine("approval", false, false).word).toBe("Waiting for approval");
+    expect(botLine("recipient-waiting", false, false).word).toBe("Recipient waiting");
+    for (const key of ["failed", "recipient-failed", "blocked"] as const)
+      expect(MESSAGED_STATES[key][2], key).toBe("danger");
+  });
+
+  it("F-122: while the connection is lost, live states read Last seen", () => {
+    expect(botLine("working", true, false)).toMatchObject({ word: "Last seen working" });
+    expect(botLine("call-started", true, false)).toMatchObject({
+      verb: "Messaging",
+      word: "Last seen call started",
+    });
+    expect(botLine("replied", true, false).word).toBe("Replied");
+  });
+});
+
+describe("the short line a message from another bot folds to", () => {
+  const STATES = Object.keys(RECEIVED_STATES) as ReceivedState[];
+
+  it("F-125: every state of the message's run reads its own word on the line", () => {
+    expect(STATES.map((state) => receivedLine(state, false).word)).toEqual([
+      "Queued",
+      "Working",
+      "Waiting for you",
+      "Completed",
+      "Failed",
+      "Stopped",
+      "Unknown",
+    ]);
+  });
+
+  it("F-125: only a run waiting its turn or working is in flight, and nothing moves while the connection is lost", () => {
+    expect(STATES.filter((state) => receivedLine(state, false).live)).toEqual([
+      "queued",
+      "working",
+    ]);
+    expect(STATES.filter((state) => receivedLine(state, true).live)).toEqual([]);
+    expect(STATES.filter((state) => receivedLine(state, true).inFlight)).toEqual([
+      "queued",
+      "working",
+    ]);
+    expect(receivedLine("working", true).word).toBe("Last seen working");
+  });
+
+  it("F-125 F-469: waiting for the person reads amber, a failure red, on the folded line", () => {
+    expect(RECEIVED_STATES.waiting[2]).toBe("warn");
+    expect(RECEIVED_STATES.failed[2]).toBe("danger");
   });
 });

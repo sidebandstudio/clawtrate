@@ -408,6 +408,54 @@ describe("the transcript", () => {
   });
 });
 
+describe("F-721: an approval's action and when it was answered", () => {
+  it("reach the approval card and its run's closed card; one kept before has neither", () => {
+    const action = { kind: "command", command: "rm -rf ~/Downloads/old-receipts" };
+    const asked = (requestId: string, more: Record<string, unknown>) =>
+      event("request.changed", {
+        turnId: "u3",
+        requestId,
+        kind: "approval",
+        prompt: "rm -rf ~/Downloads/old-receipts",
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+        status: "open",
+        ...more,
+      });
+    let record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u3",
+      }),
+      event("turn.began", { turnId: "u3", canSteer: false }),
+      asked("a", { action }),
+      asked("b", {}),
+    ]);
+    expect(transcriptOf("t1", record, 5).approvals.map((card) => card.action)).toEqual([
+      action,
+      undefined,
+    ]);
+    const answered = event("request.answered", {
+      turnId: "u3",
+      requestId: "a",
+      answer: { optionId: "accept" },
+    });
+    record = applyEvents(record, [answered]);
+    expect(record.requests.map((request) => request.answeredAt)).toEqual([
+      answered.occurredAt,
+      undefined,
+    ]);
+    expect(transcriptOf("t1", record, 5).runs[0]?.closedCards).toEqual([
+      expect.objectContaining({ id: "u3:a", answeredAt: answered.occurredAt }),
+    ]);
+  });
+});
+
 describe("steps", () => {
   const item = (kind: string, title: string, status: string, detail?: string): WorkItem => ({
     id: "i1",
@@ -1256,6 +1304,44 @@ describe("who wrote a message", () => {
     expect(transcriptOf("t1", record, 5).outbox.map((message) => message.id)).toEqual(["m2"]);
   });
 
+  it("a reply that came back is the replying bot's, from the task it was written in, live and from the record", () => {
+    // Pip's own task p1, which Otto's reply came back to from Otto's task t1.
+    const own = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "p1",
+      sequence: 0,
+      task: { ...task, id: "p1", botId: "pip" },
+      messages: [],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    const live = applyEvents(own, [
+      { ...sent("r1", "u1", 1, { fromBot: "otto", fromTask: "t1" }), taskId: "p1" },
+    ]);
+    const back = (record: TaskRecord) =>
+      transcriptOf("p1", record, 5).interSession.map((message) => [
+        message.itemId,
+        message.senderAgentId,
+        message.sourceSessionKey,
+      ]);
+    expect(back(live)).toEqual([["r1", "otto", "t1"]]);
+    const read = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "p1",
+      sequence: 1,
+      task: { ...task, id: "p1", botId: "pip" },
+      messages: [...live.messages],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    expect(read.messages[0]?.fromTask).toBe("t1");
+    expect(back(read)).toEqual([["r1", "otto", "t1"]]);
+  });
+
   it("F-125: the same, read back from the record after a restart", () => {
     const message = (id: string, fromBot: string | null) => ({
       id,
@@ -1992,5 +2078,235 @@ describe("a routine's message", () => {
     const [line] = transcriptOf("t1", record, 5).items;
     expect(line).toMatchObject({ role: "system", blocks: [{ kind: "text", text: missed }] });
     expect(line?.sender).toBeUndefined();
+  });
+});
+
+describe("a bot's questions and the person's answers", () => {
+  // Ada's long turn in t1: two questions, with the person's messages between them. Every name and
+  // text is invented.
+  const person = (messageId: string, text: string, ordinal: number, more = {}) =>
+    event("message.sent", { messageId, role: "person", text, ordinal, ...more });
+  const steer = (messageId: string, text: string, ordinal: number) =>
+    person(messageId, text, ordinal, { status: "steered", turnId: "u1" });
+  const bot = (messageId: string, text: string, ordinal: number) =>
+    event("bot.message", { messageId, turnId: "u1", text, status: "whole", ordinal });
+  const asked = (requestId: string, prompt: string, options: { id: string; label: string }[]) =>
+    event("request.changed", {
+      turnId: "u1",
+      requestId,
+      kind: "question",
+      prompt,
+      options,
+      status: "open",
+    });
+  /** The person's answer as the engine keeps it while its turn runs: answered, and their message. */
+  const answered = (
+    requestId: string,
+    answer: { optionId: string } | { text: string },
+    messageId: string,
+    words: string,
+    ordinal: number,
+  ) => [
+    event("request.answered", { turnId: "u1", requestId, answer }),
+    person(messageId, words, ordinal, {
+      turnId: "u1",
+      byClient: true,
+      answers: { turnId: "u1", requestId },
+    }),
+  ];
+  const ROSES = "Roses or tulips for the back bed?";
+  const BENCH = "Where should the bench go? The pond side gets the evening sun.";
+  const started = [
+    person("m1", "Plan the garden", 1, { startsTurn: "u1" }),
+    event("turn.began", { turnId: "u1", canSteer: true }),
+    bot("b1", "I'll look at the beds first.", 2),
+    steer("s1", "Only the back yard", 3),
+    asked("q1", ROSES, [
+      { id: "roses", label: "Roses" },
+      { id: "tulips", label: "Tulips" },
+    ]),
+  ];
+  const firstAnswered = [
+    ...started,
+    ...answered("q1", { optionId: "roses" }, "a1", "Roses", 4),
+    bot("b2", "Roses it is.", 5),
+    steer("s2", "And a bench", 6),
+    asked("q2", BENCH, []),
+  ];
+  const rows = (transcript: ReturnType<typeof transcriptOf>) =>
+    transcript.items.map((item) => [
+      item.id,
+      item.role,
+      item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(""),
+      item.answers ?? null,
+    ]);
+
+  it("keeps everything in time order across a long turn with steers, the open question last", () => {
+    const transcript = transcriptOf("t1", applyEvents(empty, firstAnswered), 5);
+    expect(rows(transcript)).toEqual([
+      ["m1", "user", "Plan the garden", null],
+      ["b1", "assistant", "I'll look at the beds first.", null],
+      ["s1", "user", "Only the back yard", null],
+      ["a1", "user", "Roses", { id: "u1:q1", question: ROSES }],
+      ["b2", "assistant", "Roses it is.", null],
+      ["s2", "user", "And a bench", null],
+    ]);
+    // The open question is pending; the answered one is settled, its answer a message of its own.
+    expect(transcript.questions.map((card) => [card.id, card.status])).toEqual([
+      ["u1:q1", "answered"],
+      ["u1:q2", "pending"],
+    ]);
+    expect(transcript.runs[0]?.state).toBe("waiting");
+  });
+
+  it("an answer while the turn runs is the person's message, with its question, where it was given", () => {
+    const record = applyEvents(empty, [
+      ...firstAnswered,
+      ...answered("q2", { text: "By the pond" }, "a2", "By the pond", 7),
+      bot("b3", "The bench goes by the pond.", 8),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(rows(transcript).slice(-3)).toEqual([
+      ["s2", "user", "And a bench", null],
+      ["a2", "user", "By the pond", { id: "u1:q2", question: BENCH }],
+      ["b3", "assistant", "The bench goes by the pond.", null],
+    ]);
+    expect(transcript.questions.map((card) => card.status)).toEqual(["answered", "answered"]);
+    expect(transcript.runs[0]?.state).toBe("running");
+    // The person's own message: no one else's, never a steer.
+    const answer = transcript.items.find((item) => item.id === "a2");
+    expect(answer).toMatchObject({ role: "user", messageId: "a2" });
+    expect(answer).not.toHaveProperty("sender");
+    expect(answer).not.toHaveProperty("steered");
+  });
+
+  it("F-113: forwarding moves the same answer with its reactions into the next turn", () => {
+    const record = applyEvents(empty, [
+      ...firstAnswered,
+      event("message.reacted", { messageId: "a1", reactions: ["\u{1f44d}"] }),
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("turn.queued", {
+        turnId: "u2",
+        messageId: "a1",
+        forwardedAnswer: `Answer to "${ROSES}": Roses`,
+        ordinal: 7,
+      }),
+    ]);
+    expect(record.messages.at(-1)).toMatchObject({
+      id: "a1",
+      reactions: ["\u{1f44d}"],
+      turnId: null,
+      ordinal: 7,
+      text: `Answer to "${ROSES}": Roses`,
+    });
+    expect(transcriptOf("t1", record, 5).outbox.map((message) => message.text)).toEqual(["Roses"]);
+  });
+
+  it("an answer after the turn ended looks the same: the answer's words, with its question", () => {
+    const record = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      // The question stays open past its turn; the answer is a message of its own, starting a turn.
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+    ]);
+    // Waiting for a lane, it is on its way in the answer's words.
+    expect(transcriptOf("t1", record, 5).outbox.map((message) => message.text)).toEqual(["Tulips"]);
+    const transcript = transcriptOf(
+      "t1",
+      applyEvents(record, [event("turn.began", { turnId: "u2", canSteer: false })]),
+      5,
+    );
+    expect(transcript.outbox).toEqual([]);
+    expect(rows(transcript).at(-1)).toEqual([
+      "a1",
+      "user",
+      "Tulips",
+      { id: "u1:q1", question: ROSES },
+    ]);
+    expect(transcript.questions.map((card) => card.status)).toEqual(["answered"]);
+  });
+
+  it("a skipped question, and one its turn closed, leave nothing", () => {
+    for (const [settled, status] of [
+      [event("request.skipped", { turnId: "u1", requestId: "q1" }), "dismissed"],
+      [event("request.closed", { turnId: "u1", requestId: "q1" }), "closed"],
+    ] as const) {
+      const transcript = transcriptOf("t1", applyEvents(empty, [...started, settled]), 5);
+      expect(transcript.questions.map((card) => [card.status, card.answers])).toEqual([
+        [status, null],
+      ]);
+      expect(rows(transcript).map(([id]) => id)).toEqual(["m1", "b1", "s1"]);
+    }
+  });
+
+  it("an answer an older engine kept no message for is the person's, at the time it was asked", () => {
+    // Asked after s1 and before b2; that engine kept no time for the answer.
+    const held = applyEvents(empty, [
+      ...started,
+      bot("b2", "Roses it is.", 4),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
+    ]);
+    const record = {
+      ...held,
+      requests: held.requests.map(({ answeredAt: _, ...request }) => request),
+    };
+    const transcript = transcriptOf("t1", record, 5);
+    expect(rows(transcript)).toEqual([
+      ["m1", "user", "Plan the garden", null],
+      ["b1", "assistant", "I'll look at the beds first.", null],
+      ["s1", "user", "Only the back yard", null],
+      ["answer:u1:q1", "user", "Roses", { id: "u1:q1", question: ROSES }],
+      ["b2", "assistant", "Roses it is.", null],
+    ]);
+  });
+
+  it("F-113: an answer an engine kept the time of, and no message for, is at the time it was given", () => {
+    const record = applyEvents(empty, [
+      ...started,
+      bot("b2", "Which do you like?", 4),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
+    ]);
+    expect(rows(transcriptOf("t1", record, 5)).slice(-2)).toEqual([
+      ["b2", "assistant", "Which do you like?", null],
+      ["answer:u1:q1", "user", "Roses", { id: "u1:q1", question: ROSES }],
+    ]);
+  });
+
+  it("F-113: an answer cancelled before its turn began leaves its question open, with no answer", () => {
+    const record = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+      event("turn.cancelled", { turnId: "u2", messageId: "a1" }),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(rows(transcript).map(([id]) => id)).toEqual(["m1", "b1", "s1"]);
+    expect(transcript.outbox).toEqual([]);
+    expect(transcript.questions.map((card) => [card.status, card.answers])).toEqual([
+      ["pending", null],
+    ]);
+  });
+
+  it("draws every bot message as its words alone, short or long, whatever its turn", () => {
+    const transcript = transcriptOf("t1", applyEvents(empty, firstAnswered), 5);
+    const bots = transcript.items.filter((item) => item.role === "assistant");
+    expect(bots.map((item) => item.blocks.map((block) => block.kind))).toEqual([
+      ["text"],
+      ["text"],
+    ]);
+    for (const item of bots) {
+      expect(item).not.toHaveProperty("sender");
+      expect(item).not.toHaveProperty("brief");
+    }
   });
 });

@@ -93,6 +93,13 @@ function seedPreferences() {
 
 seedPreferences();
 document.documentElement.dataset.host = "web";
+// The Mac app's hidden title bar, at the zoom `zoom` names: the viewport stands for the window's
+// size in points divided by it.
+if (params.get("host") === "mac") {
+  document.documentElement.dataset.host = "desktop";
+  document.documentElement.dataset.platform = "darwin";
+  document.documentElement.style.setProperty("--window-zoom", params.get("zoom") ?? "1");
+}
 const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopUpdates: fixtureUpdates(params),

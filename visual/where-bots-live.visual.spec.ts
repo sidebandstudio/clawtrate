@@ -12,7 +12,16 @@ import type {
 } from "../packages/core/src/index.ts";
 import { foundMachines } from "../packages/machines/src/found.ts";
 import type { Transport } from "../packages/machines/src/transport.ts";
-import { contextFor, expect, openFixture, picture, settle, SIZES, type Theme } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
 import { reconnect } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
@@ -939,5 +948,53 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       await expect(shown.getByText("Your OpenClaw gateway is here.")).toHaveCount(0);
       await picture(page, "where-bots-live-gateway-windows-dark-1440.png");
     });
+  });
+});
+
+// Settings opened during the first run comes first: the first run waits out of sight, as it was,
+// and is back where it was once Settings closes, never dismissed by it.
+test.describe("Where your bots live, with Settings opened over it, dark, at 1440", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("Settings shown, Machines used, then closed: the first run is back at Add a machine, the name kept", async ({
+    page,
+  }) => {
+    await open(page);
+    const sheet = await addSheet(page, "homelab");
+    const dialogs = await page.locator("dialog[open]").count();
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await expect(settings.first()).toBeVisible();
+    await expect(sheet).toBeHidden();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await settings
+      .getByRole("button", { name: /^Machines/ })
+      .first()
+      .click();
+    const title = page.getByTestId("settings").locator("#b-section-title");
+    await expect(title).toHaveText("Machines");
+    await expect(title).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
+    await expect(page.locator("dialog[open]")).toHaveCount(dialogs);
+  });
+
+  test("F-033: Cmd/Ctrl+K opens search over Settings while the first run waits behind it", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(page.getByTestId("search-palette")).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+K");
+    const field = page.getByTestId("search-palette").getByRole("combobox", { name: "Search" });
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("search-palette")).toHaveCount(0);
+    await expect(settingsPage(page).first()).toBeVisible();
   });
 });

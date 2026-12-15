@@ -7,7 +7,17 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  escapeSettings,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -391,7 +401,7 @@ async function openProviders(page: Page, signedOut = false, none = false, change
   await openFixture(page, ADMIN);
   await providers(page, signedOut, none, changed);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings
     .getByRole("button", { name: /^Providers/ })
     .first()
@@ -807,7 +817,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(firstRun).toBeVisible();
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(firstRun).toHaveCount(0);
-      await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+      await expect(settingsPage(page)).toHaveCount(0);
       await expect(card).toBeVisible();
     });
 
@@ -1130,12 +1140,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const card = page.getByTestId("used-up");
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:claude");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       const kinds = async () => (await commands(page)).map((each) => each.type).sort();
       // What Settings sends of its own as it opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
-      await expect(settings).toBeVisible();
+      await expect(settings.first()).toBeVisible();
       await expect.poll(kinds).not.toEqual([]);
       const settingsOwn = await kinds();
       await page.keyboard.press("Escape");
@@ -1152,8 +1162,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect.poll(kinds).toEqual(settingsOwn);
 
       // Closed, focus comes back to the button that opened it, a frame later.
-      await page.keyboard.press("Escape");
-      await expect(settings).toHaveCount(0);
+      await escapeSettings(page);
       await frames(page);
       await expect(view).toBeFocused();
     });
@@ -1169,12 +1178,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:work");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       const kinds = async () => (await commands(page)).map((each) => each.type).sort();
       // What Settings sends of its own as it opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
-      await expect(settings).toBeVisible();
+      await expect(settings.first()).toBeVisible();
       await expect.poll(kinds).not.toEqual([]);
       const settingsOwn = await kinds();
       await page.keyboard.press("Escape");
@@ -1217,7 +1226,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           access,
           ...(account === "claude:work" ? { movedTo: account } : {}),
         });
-        const settings = page.getByRole("dialog", { name: "Settings" });
+        const settings = settingsPage(page);
         const heading = settings.locator("#b-section-title");
         const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
         await focusMoves(page);
@@ -1250,7 +1259,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(heading).toBeFocused();
         expect((await movesNow(page)).length).toBe(before);
         // Back: to the row of the subscription it showed.
-        await settings.getByRole("button", { name: /^Back/ }).first().click();
+        await page.getByTestId("settings").getByRole("button", { name: /^Back/ }).first().click();
         await expect(settings.locator(`[data-account="${account}"]`).first()).toBeFocused();
       });
 
@@ -1277,8 +1286,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         }));
       });
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await expect(settings).toBeVisible();
+      const settings = settingsPage(page);
+      await expect(settings.first()).toBeVisible();
       await expect(settings.getByTestId("subscription")).toHaveCount(0);
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       await expect(settings.locator("#b-section-title")).toBeFocused();
@@ -1311,7 +1320,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         return at ? `${at.tagName}#${at.id}|${at.textContent?.trim().slice(0, 40)}` : "none";
       });
     const toWork = async (page: Page) => {
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       const heading = settings.locator("#b-section-title");
       await page.getByTestId("used-up").getByRole("button", { name: "View in Providers" }).click();
       await expect(settings.getByTestId("subscription")).toHaveAttribute(
@@ -1343,25 +1352,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect((await movesNow(page)).slice(before)).toEqual(["H3#b-section-title|Providers"]);
       });
 
-      test(`used up, ${grant}: Work removed while the visible Close has the keyboard, nothing moves (#2712)`, async ({
-        page,
-      }) => {
-        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
-        await focusMoves(page);
-        const { settings, heading } = await toWork(page);
-        const close = settings.locator(".settings-close:visible");
-        await close.focus();
-        await expect(close).toBeFocused();
-        const at = await keyboardAt(page);
-        const before = (await movesNow(page)).length;
-        await setWork(page, false);
-        await expect(heading).toHaveText("Providers");
-        await frames(page);
-        await frames(page);
-        await expect(close).toBeFocused();
-        expect(await keyboardAt(page)).toBe(at);
-        expect((await movesNow(page)).slice(before)).toEqual([]);
-      });
+      // Wide only: at phone width a section stands alone, without Back to chats on screen.
+      if (!size.phone)
+        test(`used up, ${grant}: Work removed while Back to chats has the keyboard, nothing moves (#2712)`, async ({
+          page,
+        }) => {
+          await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+          await focusMoves(page);
+          const { settings, heading } = await toWork(page);
+          const close = settings.locator(".settings-close");
+          await close.focus();
+          await expect(close).toBeFocused();
+          const at = await keyboardAt(page);
+          const before = (await movesNow(page)).length;
+          await setWork(page, false);
+          await expect(heading).toHaveText("Providers");
+          await frames(page);
+          await frames(page);
+          await expect(close).toBeFocused();
+          expect(await keyboardAt(page)).toBe(at);
+          expect((await movesNow(page)).slice(before)).toEqual([]);
+        });
 
       // A control made here, not what a real engine is shown to do: Settings opens on the list while
       // Work is not read yet, and its page arrives after.
@@ -1387,7 +1398,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             return { ...state, accounts: { ...state.accounts, status: "loading", accounts: [] } };
           });
         });
-        const settings = page.getByRole("dialog", { name: "Settings" });
+        const settings = settingsPage(page);
         const heading = settings.locator("#b-section-title");
         await expect(heading).toHaveText("Providers");
         await expect(heading).toBeFocused();
@@ -1407,30 +1418,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
-    test("Settings opened the usual way still puts the keyboard on Close (#2712)", async ({
+    test("Settings opened the usual way puts the keyboard on Providers: its heading, or at phone width its place in the list (#2712)", async ({
       page,
     }) => {
       await usedUp(page, ["claude:claude"]);
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await expect(settings).toBeVisible();
-      await expect(settings.locator(".settings-close:visible")).toBeFocused();
+      const settings = settingsPage(page);
+      await expect(settings.first()).toBeVisible();
+      await expect(
+        size.phone
+          ? settings.locator(".b-nav-item[aria-current]")
+          : settings.locator("#b-section-title"),
+      ).toBeFocused();
     });
 
     // A row of Providers' list removed while it has the keyboard (#2720), in Settings opened the
-    // usual way: the keyboard goes to the Close on screen, once. Settings has two Close buttons, one
-    // hidden at each width; it is the one shown that takes it. Anywhere else, the keyboard stays.
-    const closeShown = (page: Page) =>
-      page.evaluate(() => {
-        const shown = [...document.querySelectorAll<HTMLElement>(".settings-close")].filter(
-          (each) => each.getClientRects().length > 0,
-        );
-        return {
-          shown: shown.length,
-          all: document.querySelectorAll(".settings-close").length,
-          focused: shown.length === 1 && document.activeElement === shown[0],
-        };
-      });
+    // usual way: the keyboard goes to the section's heading, once. Anywhere else, the keyboard stays.
     // What opened Settings, given the keyboard back once it closes: a control of the page at each
     // width, there for both grants.
     const opener = (page: Page) =>
@@ -1443,7 +1446,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await opener(page).focus();
       await expect(opener(page)).toBeFocused();
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await settings
         .getByRole("button", { name: /^Providers/ })
         .first()
@@ -1456,7 +1459,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ["admin", "admin"],
       ["read only", "read"],
     ] as const) {
-      test(`${grant}: a subscription's row removed while it has the keyboard puts it on the Close on screen, once; Escape then gives it back to what opened Settings (#2720)`, async ({
+      test(`${grant}: a subscription's row removed while it has the keyboard puts it on the heading, once; Escape then gives it back to what opened Settings (#2720)`, async ({
         page,
       }) => {
         const settings = await listWithKeyboard(page, access);
@@ -1468,17 +1471,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(settings.locator('[data-account="claude:work"]')).toHaveCount(0);
         await frames(page);
         await frames(page);
-        expect(await closeShown(page)).toEqual({ shown: 1, all: 2, focused: true });
-        await expect(settings.locator(".settings-close:visible")).toBeFocused();
-        expect(await movesNow(page)).toEqual(["BUTTON#|"]);
-        await page.keyboard.press("Escape");
-        await expect(settings).toHaveCount(0);
+        await expect(settings.locator("#b-section-title")).toBeFocused();
+        expect(await movesNow(page)).toEqual(["H3#b-section-title|Providers"]);
+        await escapeSettings(page);
         await expect(opener(page)).toBeFocused();
       });
 
       for (const [kept, aim] of [
         ["another row", '[data-account="claude:claude"]'],
-        ["the Close on screen", ".settings-close:visible"],
+        // At phone width the section stands alone: its own Back is the one on screen.
+        ["the Back on screen", size.phone ? '[data-b="to-nav"]' : ".settings-close"],
       ] as const)
         test(`${grant}: ${kept} has the keyboard as a subscription's row is removed: it keeps it (#2720)`, async ({
           page,
@@ -1508,7 +1510,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "codex:side",
       );
       await settings.locator('[data-bs="remove-subscription"]').click();
-      const question = page.getByRole("dialog").filter({ hasText: "Side project" }).last();
+      const question = page.getByRole("alertdialog").filter({ hasText: "Side project" });
       const cancel = question.getByRole("button", { name: "Cancel" });
       await cancel.focus();
       await expect(cancel).toBeFocused();
@@ -1709,6 +1711,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
+    test("with one subscription for each agent, nothing says where new bots start", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await page.evaluate(() =>
+        (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.filter(
+              (each) => each.id === "claude:claude" || each.id === "codex:codex",
+            ),
+          },
+        })),
+      );
+      const rows = settings.getByTestId("providers").locator(".b-choice");
+      await expect(rows).toHaveText(["Claude Code · Max1 bot", "Codex · Plus1 bot"]);
+      await expect(settings.getByText("New bots start here")).toHaveCount(0);
+      await picture(page, `providers-one-each-dark-${size.name}.png`);
+      await settings.locator('[data-account="claude:claude"]').click();
+      await expect(settings.getByTestId("subscription")).toBeVisible();
+      await expect(settings.getByRole("switch", { name: "New bots start here" })).toHaveCount(0);
+    });
+
     test("New bots start here: one press, one write; a refusal shown", async ({ page }) => {
       const settings = await openProviders(page);
       await settings.locator('[data-account="codex:side"]').click();
@@ -1874,7 +1906,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("home-changed-line")).toHaveCount(0);
       await fail("home-changed");
       await page.getByTestId("home-changed-line").click();
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await expect(settings.locator("#b-section-title")).toHaveText("Claude Code · Work");
       await expect(settings.getByTestId("home-changed")).toBeVisible();
     });
@@ -1990,7 +2022,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await setConnection(page, ANOTHER_MACHINE);
       await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
-      await expect(settings).not.toContainText("Ben's Mac");
+      await expect(page.getByTestId("settings")).not.toContainText("Ben's Mac");
     });
 
     test("an older removal's answer never replaces a newer removal's, nor its line", async ({
@@ -2059,8 +2091,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(kept).toHaveText(general!);
           await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
         } else {
-          await page.keyboard.press("Escape");
-          await expect(settings).toHaveCount(0);
+          await escapeSettings(page);
           // Closed Settings hands focus back on the next frame: only then is the person's own
           // focus theirs to keep, before the late answer comes.
           await frames(page);
@@ -2069,7 +2100,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(kept).toBeFocused();
           await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
           await frames(page);
-          await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+          await expect(settingsPage(page)).toHaveCount(0);
           await expect(page.getByTestId("removed-folder")).toHaveCount(0);
         }
         await expect(kept).toBeFocused();

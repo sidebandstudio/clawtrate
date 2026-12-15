@@ -27,6 +27,7 @@ import {
 } from "./import/work.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
+import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
@@ -36,6 +37,7 @@ import { checkMainTasks } from "./tasks/main.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
+import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -83,6 +85,8 @@ export interface StartEngineOptions {
   clock?: TurnClock;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
+  /** The app's private channel to this Mac. */
+  computerHost?: ComputerHost;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
    * the bot's folder is deleted.
@@ -316,7 +320,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // listener or an upload's end.
     const linksRefused = options.control?.platform === "win32";
     const files = createFileStore(folder, { linksRefused, log: log ?? fileNotRemovedToStderr });
-    tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
+    tools = createToolEndpoint({
+      record,
+      botsRoot,
+      home: folder,
+      files,
+      clock,
+      ...(options.computerHost
+        ? { computerHost: options.computerHost }
+        : COMPUTER_USE && options.control?.platform === "darwin"
+          ? { computerHost: null }
+          : {}),
+    });
     const held = record;
     uploads = createUploads({
       record,
@@ -394,6 +409,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...botCallers({ record, botsRoot }),
+        ...tools.computer,
         ...uploads.callers,
         ...namer.callers,
         ...programs.callers,
@@ -446,6 +462,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       situation,
       tools,
       files: (taskFiles = createTaskFiles(folder, record, files, { linksRefused })),
+      replyFiles: createReplyFiles({
+        record,
+        botsRoot,
+        files,
+        sweep: () => sweepUnused(held, files),
+      }),
       skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
     });
     const turns = runner;
@@ -456,7 +478,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...retryEffectHandlers(record),
         ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
         ...subscriptionEffectHandlers(folder, {
-          endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(),
+          endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(true),
         }),
         ...(importFrom === undefined
           ? {}

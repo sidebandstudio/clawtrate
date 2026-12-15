@@ -5,7 +5,16 @@
 // can't be pictured here.
 import { test, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -112,6 +121,19 @@ test.describe("what the host is told and what a notification opens", () => {
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
   });
 
+  test("F-204: Settings shown over the chat leaves no bot on screen, so its notifications come", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&notify=on`);
+    await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await expect.poll(async () => (await stand(page))?.shownBot).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect(settingsPage(page)).toHaveCount(0);
+    await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
+  });
+
   test("F-207: choosing a notification opens that very task, only on the gateway it came from", async ({
     page,
   }) => {
@@ -172,7 +194,7 @@ async function conversationSettings(page: Page, notify: string | null) {
     `scene=composer&${OTTO_DISK}&panel=closed${notify ? `&notify=${notify}` : ""}`,
   );
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByTestId("turn-limit")).toBeVisible();
   return settings;
@@ -213,6 +235,35 @@ const identityUnknown = (page: Page) =>
       },
     })),
   );
+
+for (const size of [WIDE, PHONE])
+  test.describe(`quiet hours with the system's notifications off ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-204: General's quiet hours carry the mark and where to turn notifications on; From and To line up (#2921)", async ({
+      page,
+    }) => {
+      const settings = await conversationSettings(page, "system-off");
+      const toggle = settings.getByRole("switch", { name: "Quiet hours" });
+      await expect(settings.getByTestId("system-notify-off")).toBeVisible();
+      await expect(toggle).toHaveAccessibleDescription(
+        "Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. No notifications from the start to the end time, by this device's clock. Kept on this device.",
+      );
+      await toggle.click();
+      const from = settings.getByLabel("From", { exact: true });
+      const to = settings.getByLabel("To", { exact: true });
+      await expect(to).toHaveValue("08:00");
+      const [a, b] = [await from.boundingBox(), await to.boundingBox()];
+      // Side by side wide; at phone width one under the other, level at their left, each beside
+      // its name.
+      if (size.phone) expect(b!.x).toBe(a!.x);
+      else expect(b!.y).toBe(a!.y);
+      const name = await settings.getByText("From", { exact: true }).boundingBox();
+      expect(name!.y).toBeLessThan(a!.y + a!.height / 2);
+      expect(name!.y + name!.height).toBeGreaterThan(a!.y + a!.height / 2);
+      await picture(page, `settings-quiet-hours-system-off-dark-${size.name}.png`);
+    });
+  });
 
 test.describe("quiet hours", () => {
   test.use(contextFor(WIDE, "dark"));

@@ -65,7 +65,7 @@ export function App({
   onUnreadCount,
 }: {
   info: HostInfo;
-  /** The host's dock or taskbar badge: called with the number of unread tasks. */
+  /** The host's dock or taskbar badge: called with the number of waiting or unread tasks. */
   onUnreadCount?: ((count: number) => void) | undefined;
 }) {
   const state = useClawtrateState();
@@ -79,11 +79,13 @@ export function App({
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
-  // The theme applies on every screen; the gateway menu in the shell changes it.
   const [theme, setTheme] = useTheme();
   const [bubbles, setBubbles] = useBubbles();
-  // Settings opens over either screen, with Cmd/Ctrl+, or from the gateway menu.
+  // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
+  // takes the rail's list and the chat's place; on the connection screen, the whole window. Each
+  // time it is asked for it opens afresh, on the section asked for.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpened, setSettingsOpened] = useState(0);
   const settingsOpener = useRef<HTMLElement | null>(null);
   const openSettings = useCallback((section?: SettingsSection, openClaw = false) => {
     setOpenSection(section ?? null);
@@ -91,13 +93,19 @@ export function App({
     setOpenAccount(null);
     setOpenMachine(null);
     const active = document.activeElement as HTMLElement | null;
-    settingsOpener.current = active && active !== document.body ? active : null;
-    setSettingsOpen(true);
+    // Asked for again while it is shown: it opens afresh, and Back still returns to where it was.
+    setSettingsOpen((open) => {
+      if (!open) settingsOpener.current = active && active !== document.body ? active : null;
+      return true;
+    });
+    setSettingsOpened((n) => n + 1);
   }, []);
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     const opener = settingsOpener.current;
     requestAnimationFrame(() => {
+      // Focus that went on somewhere (a chat opened from search) stays there.
+      if (document.activeElement && document.activeElement !== document.body) return;
       if (opener?.isConnected && opener.getClientRects().length && !opener.closest("[inert]"))
         opener.focus();
       // The control that opened it is gone (another gateway was chosen): the
@@ -200,6 +208,27 @@ export function App({
     setHelpOpen(true);
   }, []);
   const covered = settingsOpen || helpOpen;
+  const settings = settingsOpen && (
+    <Settings
+      key={settingsOpened}
+      theme={theme}
+      onTheme={setTheme}
+      bubbles={bubbles}
+      onBubbles={setBubbles}
+      connection={state.connection}
+      info={info}
+      accounts={state.accounts}
+      bots={state.bots}
+      waitingMessages={waitingMessages}
+      updateReading={updated}
+      initialSection={openSection}
+      initialAccount={openAccount}
+      initialMachine={openMachine}
+      atOpenClaw={atOpenClaw}
+      onClose={closeSettings}
+      onOpenBot={screen === "shell" ? openBot : null}
+    />
+  );
   return (
     <OtherComputerSheetProvider
       here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
@@ -214,12 +243,14 @@ export function App({
                   reading={updated}
                   waitingMessages={waitingMessages}
                   onOpenUpdates={openUpdates}
-                  inert={covered}
+                  inert={helpOpen}
                 />
               )}
               <UpdateAnnouncer reading={updated} />
-              {(updated.snapshot?.state.kind === "preparing" ||
-                updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
+              {/* Settings, opened while Clawtrate restarts, stands in this screen's place until it closes. */}
+              {!settingsOpen &&
+                (updated.snapshot?.state.kind === "preparing" ||
+                  updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
               {helpOpen && (
                 <GetHelp
                   key={
@@ -232,22 +263,7 @@ export function App({
                   onClose={() => setHelpOpen(false)}
                 />
               )}
-              {settingsOpen && (
-                <Settings
-                  connection={state.connection}
-                  info={info}
-                  accounts={state.accounts}
-                  bots={state.bots}
-                  waitingMessages={waitingMessages}
-                  updateReading={updated}
-                  initialSection={openSection}
-                  initialAccount={openAccount}
-                  initialMachine={openMachine}
-                  atOpenClaw={atOpenClaw}
-                  onClose={closeSettings}
-                  onOpenBot={screen === "shell" ? openBot : null}
-                />
-              )}
+              {drawn !== "shell" && settings}
               {drawn === "shell" ? (
                 <OpenOpenClawUpdates.Provider value={openOpenClawUpdates}>
                   <Shell
@@ -287,7 +303,9 @@ export function App({
                       </>
                     }
                     onOpenSettings={openSettings}
-                    inert={covered}
+                    settings={settings || null}
+                    onCloseSettings={closeSettings}
+                    inert={helpOpen}
                     botLinkRef={botLink}
                   />
                 </OpenOpenClawUpdates.Provider>

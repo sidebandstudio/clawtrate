@@ -110,6 +110,7 @@ function sheet(options: {
   where?: string;
   choose?: boolean;
   left?: boolean;
+  every?: boolean;
   run?: BringRun;
   removed?: string;
   folder?: boolean;
@@ -130,7 +131,9 @@ function sheet(options: {
         ? { at: "choose", home: HOME }
         : options.left
           ? { at: "left" }
-          : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
+          : options.every
+            ? { at: "items" }
+            : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
       onAgain: () => {},
       ...(options.folder ? { onChooseFolder: async () => null } : {}),
       ...(options.typed ? { onTypeFolder: async () => null } : {}),
@@ -270,6 +273,33 @@ describe("what came over", () => {
     expect(none).not.toContain("are paused so nothing runs twice");
   });
 
+  it("lists every item that stayed behind under its group, from Show every item", () => {
+    const listed = run(3, 3);
+    listed.results[0]!.bots[0]!.items = [
+      { code: "skillSecretFiles", where: "workspace/skills/brew/.env" },
+      { code: "messagePictures", where: "Morning plans", count: 38 },
+      { code: "mystery", where: "agents/main/sessions/old.jsonl" },
+      { code: "filesKept", where: "workspace/MEMORY.md" },
+    ];
+    // An engine that lists no item gives only the groups.
+    expect(text(sheet({ run: run(3, 3), left: true }))).not.toContain("Show every item");
+    expect(text(sheet({ run: listed, left: true }))).toContain("\nShow every item\n");
+    const every = text(sheet({ run: listed, every: true }));
+    expect(every).toContain(
+      "\nEvery item\nSign-ins and keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
+    );
+    // 45 counted, 40 of them listed; a person's own change kept here is neither.
+    expect(every).toContain("\n5 more aren't listed.\n");
+    expect(every).not.toContain("MEMORY.md");
+  });
+
+  it("opens Every item from a list whose items are all kept changes, to say what isn't listed", () => {
+    const kept = run(3, 3);
+    kept.results[0]!.bots[0]!.items = [{ code: "filesKept", where: "workspace/MEMORY.md" }];
+    expect(text(sheet({ run: kept, left: true }))).toContain("\nShow every item\n");
+    expect(text(sheet({ run: kept, every: true }))).toContain("\n45 more aren't listed.\n");
+  });
+
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {
     expect(text(sheet({ run: run(3, 3) }))).toContain("\n45 things stayed behind\n");
     expect(
@@ -293,6 +323,114 @@ describe("what came over", () => {
       expect.objectContaining({ title: "The oldest messages of very long chats", count: 7 }),
       expect.objectContaining({ title: "Files not found", count: 2 }),
     ]);
+  });
+});
+
+describe("bring-over rough spots (#2931)", () => {
+  const PIP = preview("Pip", { chats: 4 });
+  const result = (
+    source: string,
+    botId: string | null,
+    items: { code: string; where: string; count?: number }[],
+  ) => ({
+    source,
+    botId,
+    came: botId === null ? {} : { chats: 1 },
+    left: Object.fromEntries(items.map((item) => [item.code, item.count ?? 1])),
+    items,
+    paused: 0,
+  });
+  const run = (product: "openclaw" | "hermes", bots: ReturnType<typeof result>[]): BringRun => ({
+    home: HOME,
+    product,
+    bots: [
+      { ...OTTO, agent: "codex" },
+      { ...PIP, agent: "codex" },
+    ],
+    queue: [],
+    imports: ["i1"],
+    current: null,
+    stopped: false,
+    results: [{ id: "i1", status: "done", bots }],
+    undoing: false,
+  });
+
+  it("names the source the person chose in messages not read this time", () => {
+    const line = (product: "openclaw" | "hermes") =>
+      leftGroups({ messagesNotReadYet: 2 }, product).groups[0]!.line;
+    expect(line("hermes")).toBe(
+      "Hermes was writing while they were read. Bring over again to fetch them.",
+    );
+    expect(line("openclaw")).toBe(
+      "OpenClaw was writing while they were read. Bring over again to fetch them.",
+    );
+    const hermes = run("hermes", [
+      result(OTTO.source, "otto", [{ code: "messagesNotReadYet", where: "Weekly review" }]),
+    ]);
+    const left = text(sheet({ run: hermes, left: true }));
+    expect(left).toContain("\nHermes was writing while they were read.");
+    expect(left).not.toContain("OpenClaw");
+  });
+
+  it("says no bots came over in a sentence, and what to do next, never 0 bots are here", () => {
+    const none = run("openclaw", [
+      result(OTTO.source, null, [{ code: "botNotOffered", where: "Otto" }]),
+      result(PIP.source, null, [{ code: "botNotOffered", where: "Pip" }]),
+    ]);
+    const html = text(sheet({ run: none }));
+    expect(html).toContain(
+      "\nNo bots came over\nOpen what stayed behind to see why, then bring them over again.\n2 things stayed behind\n",
+    );
+    expect(html).not.toContain("0 bots");
+    expect(noticeOf(none)?.text).toBe("No bots came over from OpenClaw. 2 things stayed behind.");
+    const nothing = run("openclaw", [result(OTTO.source, null, []), result(PIP.source, null, [])]);
+    expect(text(sheet({ run: nothing }))).toContain(
+      "\nNo bots came over\nBring them over again to try once more.\n",
+    );
+    expect(noticeOf(nothing)?.text).toBe("No bots came over from OpenClaw.");
+  });
+
+  it("makes each bot's row on Choose its checkbox's label, the checkbox keeping its own name", () => {
+    const html = sheet({ choose: true });
+    const rows = html.match(/<li class="bring-row"[^>]*data-testid="bring-bot">.*?<\/li>/g)!;
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      // One label holds the whole row, and the checkbox is the only control it labels.
+      expect(row).toMatch(/^<li[^>]*><label class="fr-row bring-toggle"><input type="checkbox"/);
+      expect(row).toMatch(/<\/label><\/li>$/);
+      expect(row.match(/<input/g)).toHaveLength(1);
+    }
+    expect(rows[0]).toContain('aria-label="Otto"');
+  });
+
+  it("opens what stayed behind and every item from chevron rows inside their cards", () => {
+    const listed = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Morning plans" }]),
+    ]);
+    const landed = sheet({ run: listed });
+    expect(landed).toMatch(
+      /<li class="bring-row"><button type="button" class="fr-row wbl-open"><span class="fr-grow"><span class="fr-name">1 thing stayed behind<\/span><\/span><svg[^>]*class="icon wbl-chev"[^]*?<\/button><\/li><\/ul>/,
+    );
+    expect(sheet({ run: listed, left: true })).toMatch(
+      /<span class="fr-name">Show every item<\/span><\/span><svg[^>]*class="icon wbl-chev"[^]*?<\/button><\/li><\/ul>/,
+    );
+  });
+
+  it("says which bot each item came from when more than one bot came over", () => {
+    const two = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Morning plans" }]),
+      result(PIP.source, "pip", [{ code: "messagePictures", where: "Garden notes", count: 3 }]),
+    ]);
+    expect(text(sheet({ run: two, every: true }))).toContain(
+      "\nPictures and files inside messages\nMorning plans\nOtto\nGarden notes\nPip\n3\n",
+    );
+    const one = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Morning plans" }]),
+    ]);
+    expect(text(sheet({ run: one, every: true }))).toContain(
+      "\nPictures and files inside messages\nMorning plans\n",
+    );
+    expect(text(sheet({ run: one, every: true }))).not.toContain("\nOtto\n");
   });
 });
 
@@ -521,6 +659,7 @@ describe("the desk's round 2", () => {
       title: "Couldn't be read",
       line: "They stay as they are in Hermes.",
       count: 8,
+      has: expect.any(Function),
     });
   });
 
@@ -1002,17 +1141,17 @@ describe("the desk's round 3", () => {
     expect(text(firstRun({ found: found([]) }))).not.toContain("No bots found");
   });
 
-  it("a source in the way is a grey sentence and its button; a long one puts the button under it on a phone", () => {
+  it("a source in the way is a grey sentence and its button", () => {
     const home = (why?: "folder" | "settings"): Found => ({
       status: "ready",
       homes: [
         { id: HOME, product: "openclaw", name: ".openclaw", bots: null, ...(why ? { why } : {}) },
       ],
     });
+    // Whether the button goes under a long one on a phone is measured in the page (visual tests).
     for (const why of [undefined, "folder", "settings"] as const) {
-      const row = sheet({ found: home(why) }).split('data-testid="bring-source"')[0]!;
       expect(sheet({ found: home(why) })).not.toContain("bring-warn");
-      expect(row.includes("data-long-stop")).toBe(why !== undefined);
+      expect(text(sheet({ found: home(why) }))).toContain("\nTry again\n");
     }
   });
 
@@ -1213,6 +1352,7 @@ describe("bots on an agent this version can't run", () => {
         title: "A bot that uses an unsupported agent",
         line: "This version of Clawtrate can't run its agent. Nothing changed for this bot.",
         count: 1,
+        has: expect.any(Function),
       },
     ]);
     expect(total).toBe(1);

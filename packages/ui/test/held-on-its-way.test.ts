@@ -1,0 +1,65 @@
+// While a question waits, "held" puts the temporary row on the shelf. Its id is local
+// until the engine's own message replaces it, so it has no actions (#2507).
+
+import type { ClawtrateBridge, OutgoingMessage } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { ShelfRow } from "../src/Composer.tsx";
+
+const held = (extra: Partial<OutgoingMessage>): OutgoingMessage => ({
+  id: "m-1",
+  text: "Keep the yearly ones too.",
+  mode: "queue",
+  status: "held",
+  runId: null,
+  messageSeq: null,
+  leftAt: null,
+  createdAt: 1,
+  error: null,
+  attachments: [],
+  ...extra,
+});
+
+const row = (message: OutgoingMessage) =>
+  renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge: {} as ClawtrateBridge,
+      children: createElement(ShelfRow, {
+        message,
+        taskKey: "agent:otto:disk-space",
+        stopping: false,
+        asking: true,
+        engine: true,
+        act: () => {},
+        onTakenBack: () => {},
+        onNotice: () => {},
+      }),
+    }),
+  );
+
+const buttons = (html: string) =>
+  [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+
+describe("a held message on the engine", () => {
+  it("F-468: on its way, shows Sending with nothing to press", () => {
+    const html = row(held({ id: "sending:1", onItsWay: true }));
+    expect(html).toContain("Sending");
+    expect(html).not.toContain("Held until you answer");
+    expect(html).toContain("Keep the yearly ones too.");
+    expect(buttons(html)).toEqual([]);
+  });
+
+  it("F-468: a lost confirmation leaves the row unconfirmed with nothing to press", () => {
+    const html = row(held({ id: "sending:1", onItsWay: true, unanswered: true }));
+    expect(html).toContain("Send unconfirmed");
+    expect(buttons(html)).toEqual([]);
+  });
+
+  it("F-468: once the engine queues it, offers Edit and Cancel", () => {
+    const html = row(held({ status: "queued" }));
+    expect(html).toContain("Queued");
+    expect(buttons(html)).toEqual(["Edit", "Cancel"]);
+  });
+});

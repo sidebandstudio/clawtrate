@@ -63,7 +63,7 @@ for (const size of SIZES) {
       await expect(dialog.getByTestId("delete-type")).toBeFocused();
       await expect(dialog.getByRole("button", { name: "Delete Pip" })).toBeDisabled();
       await expect(dialog.getByTestId("delete-final")).toHaveText(
-        "This can't be undone. Pip and its tasks won't come back.",
+        "Pip and its tasks won't come back.",
       );
       await settle(page);
       await expect(page).toHaveScreenshot(`delete-bot-confirm-${size.name}.png`);
@@ -138,12 +138,12 @@ const STOPS =
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(`on the engine ${size.name}`, () => {
-    test.use(contextFor(size, "light"));
+    test.use(contextFor(size, "dark"));
 
     test("F-050: on the engine, the delete dialog says ahead what happens to the bot's work, for either folder choice, and nothing goes until it is confirmed", async ({
       page,
     }) => {
-      await openFixture(page, `${PIP}&access=admin`, "light");
+      await openFixture(page, `${PIP}&access=admin`, "dark");
       await setConnection(page, { engine: true, computer: "this Mac", requestedScopes: [] });
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
@@ -167,14 +167,25 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           [await final.elementHandle(), await field.elementHandle()],
         ),
       ).toBe(true);
-      await settle(page);
-      await expect(page).toHaveScreenshot(
-        `delete-bot-engine-stops-before-confirm-${size.name}.png`,
+      // Only what doesn't come back is red: what happens to the work is in the dialog's own grey.
+      const color = (el: Element) => getComputedStyle(el).color;
+      expect(await final.evaluate(color)).not.toBe(await stops.evaluate(color));
+      expect(await stops.evaluate(color)).toBe(
+        await dialog.getByText("Deleting Pip can't be undone.").evaluate(color),
       );
+      // Kept on disk, and gone for the app: the keep list agrees with the red line.
+      await expect(dialog.getByTestId("delete-stays")).toContainText(
+        "Its tasks and routines, on disk only; the app can't bring them back",
+      );
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-engine-dark-${size.name}.png`);
       // The same with the folder box ticked; nothing about work in progress now, and no count.
-      const box = dialog.getByRole("checkbox", { name: "Also remove this bot's workspace folder" });
+      const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
       await box.check();
       await expect(stops).toHaveText(STOPS);
+      await expect(dialog.getByTestId("delete-goes")).toContainText("Its tasks");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-engine-folder-dark-${size.name}.png`);
       await expect(dialog).not.toContainText(
         /working now|is working|\d+ (?:task|turn|run)s? (?:running|queued)/i,
       );

@@ -89,7 +89,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page, "artifact-kinds");
       await show(page, "readings.csv");
       await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-        "This preview shows the first 499 of 599 rows and 50 of 56 columns, the most it shows; Download and Copy give the whole file.",
+        "This preview shows the first 499 of 599 rows and 50 of 56 columns, the most it shows; Save and Copy give the whole file.",
       );
       await expect(count(page)).toHaveText("499 rows shown");
       await still(page);

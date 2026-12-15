@@ -176,7 +176,7 @@ export function EditPicture({
     }
   };
   return (
-    <Dialog kind="create" labelledBy="picture-title" onClose={onClose} testId="edit-picture">
+    <Dialog kind="picture" labelledBy="picture-title" onClose={onClose} testId="edit-picture">
       <div className="b-sheet">
         <header className="b-head">
           <h2 id="picture-title" tabIndex={-1}>

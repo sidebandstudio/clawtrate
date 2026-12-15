@@ -1,0 +1,11 @@
+- status
+- main "Routines":
+  - button "Back to Morning digest, all runs"
+  - heading "Morning digest" [level=1]
+  - paragraph: Marlow · Nov 14 8:00 AM
+  - paragraph:
+    - strong: Failed
+  - paragraph: That bot is not ready.
+  - button "Open chat"
+  - status
+- status

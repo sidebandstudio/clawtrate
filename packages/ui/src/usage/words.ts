@@ -21,7 +21,7 @@ import {
   type UsageSources,
   type UsageState,
 } from "@clawtrate/core";
-import { clock } from "../bots/words.ts";
+import { clock, ENGINE_AGENT_NAMES } from "../bots/words.ts";
 
 /** A count in full: 1,640,000. */
 export const full = (n: number): string => n.toLocaleString("en-US");
@@ -102,6 +102,13 @@ export const LIMITS_LOADING = "Reading the providers' limits…";
 export const LIMITS_ERROR = "Couldn't read the providers' limits from the gateway.";
 /** On the engine, the machine its limits are read from named. */
 export const limitsErrorOn = (on: string) => `Couldn't read the limits from ${on}.`;
+/** The engine's agents that never report their limits: each has a row that says so, with no bar. */
+export const NO_LIMITS: readonly string[] = ["opencode"];
+
+/** Such an agent's line. */
+export const noLimitsLine = (agent: string): string =>
+  `${ENGINE_AGENT_NAMES[agent] ?? agent} doesn't report its limits.`;
+
 export const limitsNone = (updatedAt: number | null) =>
   `No limits reported${updatedAt === null ? "" : `, ${asOf(updatedAt)}`}.`;
 export const silentLimit = (provider: string, error: string | null) =>

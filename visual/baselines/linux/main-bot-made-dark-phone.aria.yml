@@ -5,7 +5,7 @@
   - button "Show work panel"
   - heading "Juniper" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Juniper anything, or to put work in a task.
+  - paragraph: Ask Juniper anything. Bigger work can go in its own task.
   - region "A new bot from Juniper":
     - status: Made Wren
     - button "Open"

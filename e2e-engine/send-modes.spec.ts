@@ -138,7 +138,7 @@ test("F-061: Queue after this turn holds a message on the shelf and runs it once
   await expect(said(page, HOSE)).toHaveCount(1);
   await expect(said(page, "And then the roses")).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Lovage finished" })).toBeVisible();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
 });
 
 test("F-106: under Queue, three quick messages each start a turn of their own, in order, each with its own reply; again after a reload", async ({
@@ -232,11 +232,13 @@ test("F-468: a question holds a message typed while it is pending, and answering
   await expect(page.getByRole("button", { name: "How to send: Hold" })).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
-  await expect(page.getByTestId("announcer")).toHaveText("Held until you answer");
+  await expect(page.getByTestId("announcer")).toHaveText("Message accepted");
   // On the engine it waits as a turn queued behind the question's, which can't be sent now.
   const row = shelf(page).filter({ hasText: "Also keep the seedlings warm." });
   await expect(row).toBeVisible();
   await expect(row.getByRole("button", { name: "Send now" })).toHaveCount(0);
+  // Edit and Cancel come once the engine's own message replaces the row drawn on its way.
+  await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(0);
 
   await card.getByRole("radio", { name: "North bed" }).click();
@@ -244,6 +246,51 @@ test("F-468: a question holds a message typed while it is pending, and answering
   await expect(said(page, WATERED)).toHaveCount(1);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
+});
+
+test("F-468: Send works at once after Stop and the question still takes an answer", async ({
+  page,
+}) => {
+  await newBot(page, "Thyme");
+  await send(page, "question");
+  const card = page.getByTestId("question-card");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await page.getByRole("button", { name: "Stop Thyme" }).click();
+  await expect(transcript(page).getByText(/^Stopped after/)).toBeVisible();
+  await field(page).fill("Send the plan");
+  await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+    "Thyme asked you a question",
+  );
+  await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
+  await page.getByTestId("send").click();
+  await expect(said(page, "Send the plan")).toHaveCount(1);
+  await expect(said(page, HELLO)).toBeVisible();
+  await card.getByRole("radio", { name: "North bed" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(said(page, "North bed")).toBeVisible();
+});
+
+test("F-468: Hold explains that a queued message runs even if you stop before answering", async ({
+  page,
+}) => {
+  await newBot(page, "Sage");
+  await send(page, "question");
+  const card = page.getByTestId("question-card");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await field(page).fill("Send the plan");
+  const notice = page.getByTestId("needs-you");
+  await expect(notice).toContainText("Queued messages still run if you stop.");
+  await page.getByRole("button", { name: "Hold", exact: true }).click();
+  const queued = shelf(page).filter({ hasText: "Send the plan" });
+  await expect(queued).toContainText("Queued");
+  await expect(notice).toContainText("Queued messages still run if you stop.");
+  await expect(said(page, "Send the plan")).toHaveCount(0);
+  await page.getByRole("button", { name: "Stop Sage" }).click();
+  await expect(queued).toHaveCount(0);
+  await expect(said(page, "Send the plan")).toHaveCount(1);
+  await expect(said(page, HELLO)).toBeVisible();
+  await expect(card.getByRole("radio", { name: "North bed" })).toBeEnabled();
+  await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
 });
 
 test("F-468 F-097: a message queued behind a turn that is stopped runs once the stop lands", async ({
@@ -275,7 +322,7 @@ test("F-468: a queued message cancelled never runs", async ({ page }) => {
   await expect(row).toHaveCount(0);
   await allow(card);
   await expect(said(page, HOSE)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Calendula finished" })).toBeVisible();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(said(page, "Water the tomatoes too.")).toHaveCount(0);
   await expect(said(page, HELLO)).toHaveCount(0);
 });

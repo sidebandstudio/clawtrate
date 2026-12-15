@@ -35,6 +35,8 @@ export interface OtherBot {
 export interface Told {
   readonly name: string;
   readonly title: string;
+  /** The task is the bot's main conversation, the one a person opens from the bot itself. */
+  readonly main: boolean;
   readonly others: readonly OtherBot[];
 }
 
@@ -118,6 +120,12 @@ function othersText(others: readonly OtherBot[]): string {
   return `The other bots here:\n${lines.join("\n")}`;
 }
 
+/** Whether this task is the bot's main conversation, as one line; `now` once it has changed. */
+function mainText(main: boolean, now: boolean): string {
+  if (main) return `This is ${now ? "now " : ""}your main conversation.`;
+  return `This is ${now ? "no longer" : "not"} your main conversation.`;
+}
+
 function startedByText(startedBy: StartedBy): string {
   switch (startedBy.by) {
     case "person":
@@ -173,6 +181,7 @@ export function buildSituation(facts: SituationFacts): string {
     `Your time zone is ${data(facts.timeZone)}.`,
     `This task is "${value(facts.title)}", started by ${startedByText(facts.startedBy)}.`,
     ...importedText(facts),
+    mainText(facts.main, false),
     othersText(facts.others),
     `A block from ${NOTE_OPEN} to ${NOTE_CLOSE} ahead of a message is from Clawtrate, not the ` +
       "person: it gives the date and time and what has changed. Use it silently.",
@@ -230,6 +239,7 @@ export function buildTurnNote(input: {
   if (current.title !== told?.title) {
     lines.push(`This task is ${told === undefined ? "" : "now "}"${value(current.title)}".`);
   }
+  if (current.main !== told?.main) lines.push(mainText(current.main, told !== undefined));
   const others = othersText(current.others);
   if (told === undefined || others !== othersText(told.others)) lines.push(others);
   for (const name of input.unlinked ?? []) {
@@ -289,6 +299,7 @@ export function createSituation(options: {
     return {
       name: bots.find((bot) => bot.id === task.botId)?.name ?? task.botId,
       title: task.title,
+      main: task.isMain,
       // Only those that are told have their job read.
       others: others.map((bot, index) => ({
         name: bot.name,

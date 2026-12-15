@@ -18,7 +18,7 @@ import { BackIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
-import { BotFastMode } from "./FastModeSwitch.tsx";
+import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
@@ -343,6 +343,7 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         {instructionsRow}
+        <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
@@ -459,6 +460,7 @@ export function BotSettings({
                 list={mainModels}
                 effort={effortFor(row, binding.effort)}
                 disabled={!admin}
+                modelLabelShown={false}
                 onModel={(next, row) => {
                   const levels = row?.levels ?? [];
                   const was = binding.effort;
@@ -501,6 +503,9 @@ export function BotSettings({
             }}
           />
         )}
+        {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
+        <ModelAllowedLine botId={bot.id} botName={name} />
+        <h3 className="b-tabgroup">Permissions</h3>
         <BotAskFirst
           name={name}
           permissions={bot.permissions}
@@ -515,8 +520,22 @@ export function BotSettings({
             announce(permissions === "ask" ? "Ask before changes on" : "Ask before changes off");
           }}
         />
-        {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
-        <ModelAllowedLine botId={bot.id} botName={name} />
+        {bot.canUseMac !== undefined && connection.scopes.includes("owner") && (
+          <ComputerSwitch
+            key={bot.id}
+            on={bot.canUseMac}
+            save={async (on) => {
+              await bridge.invoke({
+                type: "setBotComputer",
+                botId: bot.id,
+                on,
+                stamp: await screenStamp(bridge, shownOn),
+              });
+              announce(on ? "Mac access on" : "Mac access off");
+            }}
+          />
+        )}
+        <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
@@ -739,5 +758,27 @@ export function BotSettings({
         </p>
       )}
     </div>
+  );
+}
+
+function ComputerSwitch({ on, save }: { on: boolean; save: (on: boolean) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <FastSwitch
+      id="bot-computer"
+      testId="bot-computer"
+      label="Can use this Mac"
+      on={on}
+      disabled={busy}
+      line={error}
+      onSwitch={(next) => {
+        setError(null);
+        setBusy(true);
+        void save(next)
+          .catch(() => setError("Couldn't change Mac access."))
+          .finally(() => setBusy(false));
+      }}
+    />
   );
 }

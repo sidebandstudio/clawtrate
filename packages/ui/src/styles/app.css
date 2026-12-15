@@ -170,8 +170,9 @@ textarea {
   padding: 0 18px;
   border: 0;
   border-radius: var(--radius-pill);
-  /* A button looks like a button at rest: a grey that shows on the page and on a card. */
-  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
+  /* A button looks like a button at rest: its fill or its line shows on the page and on a card. */
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
   text-decoration: none;
@@ -181,7 +182,7 @@ textarea {
 }
 
 .button:hover {
-  background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
+  background: var(--button-fill-hover);
 }
 
 /* Words that unfold more in place (standard, rule 8): muted words with a small chevron that
@@ -223,6 +224,7 @@ textarea {
 /* The primary action is neutral and high contrast, never the accent. */
 .button[data-variant="primary"] {
   background: var(--bg-inverse);
+  box-shadow: none;
   color: var(--text-inverse);
 }
 
@@ -232,6 +234,7 @@ textarea {
 
 .button[data-variant="quiet"] {
   background: transparent;
+  box-shadow: none;
   color: var(--text-muted);
 }
 
@@ -260,6 +263,7 @@ textarea {
 .button:disabled:hover,
 .button[aria-disabled="true"]:hover {
   background: color-mix(in srgb, var(--bg-bubble) 90%, var(--text));
+  box-shadow: none;
   color: var(--text-muted);
   cursor: default;
 }
@@ -1488,7 +1492,8 @@ button.thread-link:hover {
 .composer {
   position: relative;
   flex: none;
-  padding: 0 var(--space-5) var(--space-4);
+  --composer-gutter: var(--space-5);
+  padding: 0 var(--composer-gutter) var(--space-4);
 }
 
 .composer-inner {
@@ -1693,6 +1698,77 @@ button.thread-link:hover {
 
 .status-strip[data-tone="ok"] .status-dot {
   background: var(--accent-line);
+}
+
+/* The wait for the engine: its bot at work in place of the dot, hopping as it works, and a light
+   crossing the line. It comes and goes on opacity and transform alone; under reduced motion both
+   hold still. */
+.status-strip[data-scene] {
+  padding-left: 8px;
+  animation: wait-in var(--dur-base) var(--ease-out) both;
+}
+
+.status-strip .wait-figure {
+  width: 24px;
+  height: 24px;
+}
+
+.wait-figure {
+  animation: wait-hop 830ms ease-in-out infinite;
+}
+
+.wait-line {
+  background: linear-gradient(
+      100deg,
+      var(--text-muted) 0 40%,
+      var(--text) 50%,
+      var(--text-muted) 60% 100%
+    )
+    0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer var(--loop-shimmer) linear infinite;
+}
+
+[data-motion="reduce"] .wait-line {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wait-line {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+@keyframes wait-hop {
+  0%,
+  100% {
+    transform: translateY(0.8%);
+  }
+  42% {
+    transform: translateY(-3.4%);
+  }
+}
+
+@keyframes wait-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.wait-leaving {
+  display: inline-grid;
+  animation: wait-out 200ms var(--ease-out) both;
+}
+
+@keyframes wait-out {
+  to {
+    opacity: 0;
+    transform: scale(0.9);
+  }
 }
 
 /* The state always shows in full. The explanation after it shortens first. */
@@ -2339,6 +2415,15 @@ button.thread-link:hover {
   margin: 0;
 }
 
+.engine-details > summary {
+  margin-inline: auto;
+}
+
+.engine-details p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .b-disclosure.connect-ids {
   display: grid;
   justify-items: center;
@@ -2505,7 +2590,8 @@ button.thread-link:hover {
   }
 
   .composer {
-    padding: 0 var(--space-3) var(--space-3);
+    --composer-gutter: var(--space-3);
+    padding-bottom: var(--space-3);
   }
 
   .bubble {
@@ -3544,9 +3630,43 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+.settings-card fieldset[role="radiogroup"] {
+  display: flex;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-card fieldset[role="radiogroup"] label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: var(--text-md);
+}
+
+.b-settings .settings-appearance > .b-row {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.settings-appearance fieldset {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+
+.settings-appearance input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* As an "i"'s card in a card is inset. */
 .settings-general .settings-card > .form-error {
   display: block;
-  padding: 0;
+  padding: 10px 12px;
 }
 
 .settings-general .settings-card > .quiet-hours-times {
@@ -3845,6 +3965,7 @@ button.settings-card-open:hover {
 /* A destructive confirmation: the danger colour on its soft fill, never opacity. */
 .button[data-variant="danger"] {
   background: var(--danger-soft);
+  box-shadow: none;
   color: var(--danger);
 }
 

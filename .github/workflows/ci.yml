@@ -226,6 +226,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vitest run apps/desktop/test/update/mac-inspection.test.ts
+      # The iPhone notification extension's Swift opens what the engine's own sealBrief made.
+      - run: pnpm exec vitest run apps/mobile/test/brief-open.test.ts
       # A settings file another account owns, for the settings reader's owner check: made only on
       # a discarded GitHub-hosted runner, where sudo needs no password. The test only reads it.
       - if: runner.environment == 'github-hosted'
@@ -442,13 +444,21 @@ jobs:
       - name: The packaged engine runs on a plain Ubuntu 24.04 server
         run: |
           home="$RUNNER_TEMP/engine"
-          if docker run --rm ubuntu:24.04 sh -c 'ls /lib/*/libatomic.so.1 /usr/lib/*/libatomic.so.1' 2>/dev/null; then
+          libraries=$(docker run --rm ubuntu:24.04 ldconfig -p)
+          if grep -F libatomic.so.1 <<< "$libraries"; then
             echo "ubuntu:24.04 has a libatomic of its own, so this run proves nothing." >&2
             exit 1
           fi
           said=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json)
           echo "$said"
           node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
+          rm "$home/program/current/lib/libatomic.so.1"
+          if error=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json 2>&1); then
+            echo "The engine started without the packaged libatomic.so.1." >&2
+            exit 1
+          fi
+          echo "$error"
+          grep -Fq "libatomic.so.1: cannot open shared object file" <<< "$error"
 
   windows:
     needs: changes

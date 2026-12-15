@@ -5,7 +5,15 @@
 // engine and a gateway are unchanged. The connection is the engine's as its client folds it.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const HOLD = "You can send when this chat finishes syncing.";
 const DRAFT = "Can you check the disk again tonight";
@@ -106,7 +114,7 @@ async function heldPress(
   await before?.();
   const from = (await commands(page)).length;
   await drop(page);
-  await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+  await expect(page.locator(".status-strip")).toContainText("Connecting to this Mac…");
   await press();
   // The engine comes back: what was pressed while it was away doesn't go by itself.
   await welcomeBack(page);
@@ -125,7 +133,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // The caret inside the words, as a person leaves it while thinking.
       await field(page).evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(10, 14));
       await drop(page);
-      await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+      await expect(page.locator(".status-strip")).toContainText("Connecting to this Mac…");
       await expect(field(page)).toBeVisible();
       await expect(field(page)).toHaveValue(DRAFT);
       await expect(field(page)).toBeFocused();
@@ -205,7 +213,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     }
     expect(await sentSince(page, from)).toEqual([]);
     await expect(field(page)).toHaveValue(DRAFT);
-    await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+    await expect(page.locator(".status-strip")).toContainText("Connecting to this Mac…");
     // Back, but this chat's catch-up hasn't come: still held, still nothing sent.
     await welcomeBack(page);
     await expect(page.locator(".status-strip")).toContainText("catching up");
@@ -216,7 +224,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     // Caught up: Send as usual, the strip no longer catching up, and nothing sent by itself.
     await caughtUp(page);
     await expect(page.locator(".status-strip")).not.toContainText("catching up");
-    await expect(page.locator(".status-strip")).not.toContainText("Reconnecting");
+    await expect(page.locator(".status-strip")).not.toContainText("Connecting to");
     await expect(send(page)).toBeEnabled();
     await expect(field(page)).not.toHaveAccessibleDescription(HOLD);
     await expect(field(page)).toHaveValue(DRAFT);
@@ -363,8 +371,8 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     const from = (await commands(page)).length;
     await drop(page);
     await page.keyboard.press("ControlOrMeta+,");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-    await page.getByRole("button", { name: "Close settings" }).click();
+    await expect(settingsPage(page).first()).toBeVisible();
+    await page.getByRole("button", { name: "Back to chats" }).click();
     await heldAsLeft(page);
     await thenOnePress(page, from);
   });
@@ -417,7 +425,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(page.getByText(READ_ONLY)).toBeVisible();
     await drop(page);
     await page.keyboard.press("ControlOrMeta+,");
-    await page.getByRole("button", { name: "Close settings" }).click();
+    await page.getByRole("button", { name: "Back to chats" }).click();
     await expect(page.getByText(READ_ONLY)).toBeVisible();
     await expect(field(page)).toHaveCount(0);
   });
@@ -446,7 +454,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(page.getByTestId("routines-view")).toBeVisible();
     // Settings > Updates: restarting asks first, the file still counted though no composer shows.
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Updates", exact: true }).click();
     await settings.getByRole("button", { name: "Restart to Update" }).click();
     const confirm = page
@@ -459,7 +467,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     );
     await ask.getByRole("button", { name: "Cancel" }).click();
     await expect(ask).toHaveCount(0);
-    await settings.getByRole("button", { name: "Close settings" }).click();
+    await settings.getByRole("button", { name: "Back to chats" }).click();
     await expect(settings).toHaveCount(0);
     await page
       .getByTestId("bot-list")

@@ -33,7 +33,7 @@
   - button "Hide work panel" [pressed]
   - heading "Pip" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Pip anything, or to put work in a task.
+  - paragraph: Ask Pip anything. Bigger work can go in its own task.
   - region "Access":
     - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
     - button "Request access"
@@ -56,10 +56,12 @@
     - definition: Plans my week and reminds me of what's coming up.
     - heading "Model" [level=3]
     - button "Runs on, openai · Home. Open.": Runs on openai · Home
-    - 'button "Model: gpt-5.5-mini" [disabled]': Model gpt-5.5-mini
+    - 'button "Model: gpt-5.5-mini" [disabled]': gpt-5.5-mini
     - 'button "Effort: Low" [disabled]': Effort Low
+    - heading "Permissions" [level=3]
     - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes" [disabled]
+    - heading "More" [level=3]
     - button "Memory"
     - 'button "Usage: 379,000 tokens this week. Open."': Usage 379,000 tokens this week
     - heading "Manage" [level=3]
@@ -99,16 +101,16 @@
       - checkbox "Personality · 1 line"
       - text: Personality · 1 line
       - button "About Personality"
-  - paragraph: The file leaves out account bindings and sign-in stores. The fields you export can contain private text, credentials or paths. Review them before saving.
+  - paragraph: The file leaves out accounts and sign-ins. Check the text for private details, passwords, keys or file paths before saving.
   - heading "Never in a Clawtrate file" [level=3]
   - list:
     - listitem: Tool permissions and skills
-    - listitem: Memory and About you (MEMORY.md, notes, USER.md)
-    - listitem: Tasks and their transcripts
+    - listitem: Memory, notes and what the bot knows about you
+    - listitem: Tasks and their messages
     - listitem: Routines
     - listitem: Approvals and rules
-    - listitem: Channel routes
-    - listitem: Other files in the workspace folder
+    - listitem: Which messages go to the bot
+    - listitem: Other files in the bot's folder
   - contentinfo:
     - button "Reload from gateway"
     - button "Export file…"

@@ -552,6 +552,10 @@ export async function writeEngineFeed(
   return tag;
 }
 
+/** The site's public origin, used when generating sitemap.xml. */
+export const SITE_ORIGIN = "https://clawtrate.dev";
+/** The generated sitemap file, which a site source may not hold. */
+export const SITEMAP_FILE = "sitemap.xml";
 /** The Mac download page, a template the assembly fills from the beta it serves. */
 export const DOWNLOAD_PAGE = join("download", "mac", "index.html");
 /** The install script, whose pinned team must be the beta's. */
@@ -569,11 +573,55 @@ function filesUnder(dir: string, prefix = ""): string[] {
 }
 
 /**
- * Copies the site source into `output`, adds the Beta feed, and fills the Mac
- * download page from the same beta. Refuses, so nothing deploys, a missing
- * source, a source with either feed folder of its own, an output that is not empty, no
- * beta to fill the page from, a template token left anywhere, and an install
- * script whose pinned team is the placeholder or not the beta's.
+ * Builds sitemap.xml for the indexable pages under `dir`: every `index.html`
+ * outside `updates/` that is neither a meta-refresh redirect nor marked
+ * `noindex`, sorted with the home page first.
+ */
+export function sitemapXml(dir: string, lastmod: string, origin = SITE_ORIGIN): string {
+  const urls = filesUnder(dir)
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter(
+      (file) =>
+        (file === "index.html" || file.endsWith("/index.html")) && !file.startsWith("updates/"),
+    )
+    .filter((file) => {
+      const html = readFileSync(join(dir, file), "utf8");
+      if (/<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(html)) return false;
+      if (
+        /<meta\b[^>]*name\s*=\s*["']?robots["']?[^>]*content\s*=\s*["'][^"']*\bnoindex\b/i.test(
+          html,
+        )
+      )
+        return false;
+      if (
+        /<meta\b[^>]*content\s*=\s*["'][^"']*\bnoindex\b[^>]*name\s*=\s*["']?robots\b/i.test(html)
+      )
+        return false;
+      return true;
+    })
+    .map((file) => (file === "index.html" ? "/" : `/${file.slice(0, -"index.html".length)}`))
+    .sort((a, b) => (a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b)));
+  const entries = urls
+    .map(
+      (path) =>
+        `  <url>\n    <loc>${escapeHtml(`${origin}${path}`)}</loc>\n    <lastmod>${escapeHtml(lastmod)}</lastmod>\n  </url>`,
+    )
+    .join("\n");
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    (entries ? `${entries}\n` : "") +
+    "</urlset>\n"
+  );
+}
+
+/**
+ * Copies the site source into `output`, adds the Beta feed, fills the Mac
+ * download page from the same beta, and writes `sitemap.xml`. Refuses, so
+ * nothing deploys, a missing source, a source with either feed folder, the
+ * engine feed folder or a hand-written `sitemap.xml`, an output that is not
+ * empty, no beta to fill the page from, a template token left anywhere, and an
+ * install script whose pinned team is the placeholder or not the beta's.
  */
 export async function assembleSite(
   source: string,
@@ -582,6 +630,7 @@ export async function assembleSite(
   token: string | undefined,
   pin: string | null = LEGACY_BETA_PIN,
   keys: readonly string[] = UPDATE_KEYS,
+  now: Date = new Date(),
 ): Promise<{ tag: string; engine: string | null }> {
   if (!existsSync(join(source, "index.html")))
     throw new Error(`${source}/index.html does not exist: there is no site to deploy.`);
@@ -590,6 +639,8 @@ export async function assembleSite(
       throw new Error(`${source}/${name}/ is reserved for a generated Beta feed.`);
   if (existsSync(join(source, ENGINE_FOLDER)))
     throw new Error(`${source}/${ENGINE_FOLDER}/ is reserved for the generated engine feed.`);
+  if (existsSync(join(source, SITEMAP_FILE)))
+    throw new Error(`${source}/${SITEMAP_FILE} is reserved for the generated sitemap.`);
   for (const required of [DOWNLOAD_PAGE, INSTALL_SCRIPT])
     if (!existsSync(join(source, required)))
       throw new Error(`${source}/${required} does not exist: there is no site to deploy.`);
@@ -623,6 +674,7 @@ export async function assembleSite(
       // a title's "$&" or "$`" would be read as a pattern.
       .replaceAll("__CLAWTRATE_WHATS_NEW__", () => whatsNewHtml(betaNotes(rows), tag.slice(1)));
     writeFileSync(page, filled);
+    writeFileSync(join(work, SITEMAP_FILE), sitemapXml(work, now.toISOString().slice(0, 10)));
     for (const file of filesUnder(work)) {
       const left = TEMPLATE_TOKEN.exec(readFileSync(join(work, file), "latin1"));
       if (left) throw new Error(`${file} still holds ${left[0]}, so nothing deploys.`);

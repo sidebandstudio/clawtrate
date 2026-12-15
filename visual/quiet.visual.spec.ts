@@ -12,6 +12,7 @@ import {
   OTTO_DISK,
   paintedFinal,
   picture,
+  settingsPage,
   SIZES,
 } from "./fixture.ts";
 
@@ -81,7 +82,7 @@ test.describe("the default conversation (7.11)", () => {
     await openFixture(page, "scene=question-single");
     await expect(page.getByTestId("question-card").first()).toBeVisible();
     await openFixture(page, "scene=messaged-started");
-    await expect(page.locator(".transcript .card.messaged").first()).toBeVisible();
+    await expect(page.getByTestId("messaged-card").first()).toBeVisible();
   });
 
   test("F-531: without commands shown, request and Messaged cards offer no Raw; an approval still shows the exact command", async ({
@@ -94,7 +95,7 @@ test.describe("the default conversation (7.11)", () => {
       await expect(approval).toContainText("mv /srv/media/transcode-cache");
       await expect(approval.getByRole("button", { name: "Raw" })).toHaveCount(shown ? 1 : 0);
       await openFixture(page, `scene=messaged-started${extra}`);
-      const messaged = page.locator(".transcript .card.messaged").first();
+      const messaged = page.getByTestId("messaged-card").first();
       await messaged.locator(":scope > summary").click();
       await expect(messaged.getByRole("button", { name: "Raw" })).toHaveCount(shown ? 1 : 0);
     }
@@ -201,7 +202,7 @@ test.describe("the default conversation (7.11)", () => {
     await open(page, "actions-short");
     await expect(looseCards(page)).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const toggle = settings.getByRole("switch", { name: "Show commands" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -299,7 +300,7 @@ test.describe("the default conversation (7.11)", () => {
     await open(page, "actions-repeat", "&gatewaybot=off");
     await expect(transcript(page).locator("details.thought")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const commands = settings.getByRole("switch", { name: "Show commands" });
     const thinking = settings.getByRole("switch", { name: "Show thinking" });
@@ -392,7 +393,7 @@ for (const size of SIZES) {
     test(`F-551: Settings → General, at ${size.name}`, async ({ page }) => {
       await open(page, "actions-failed", "&gatewaybot=off");
       await page.keyboard.press("ControlOrMeta+,");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = settingsPage(page);
       await settings.getByRole("button", { name: "General", exact: true }).click();
       await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
       await paintedFinal(page);

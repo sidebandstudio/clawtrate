@@ -12,6 +12,7 @@ import type {
   NameTaskInput,
   NoticeEvent,
   OpenSessionInput,
+  RequestAction,
   RequestEvent,
   RequestOption,
   SessionEvent,
@@ -23,6 +24,7 @@ import type {
   WorkItemStatus,
 } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
+import { forConversation, turnText } from "./context.ts";
 import { startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
 import { OpenWork } from "./settle.ts";
 
@@ -47,6 +49,7 @@ export type ScriptStep =
       readonly kind: "question" | "approval";
       readonly prompt: string;
       readonly options?: readonly RequestOption[];
+      readonly action?: RequestAction;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -88,10 +91,15 @@ export interface ScriptedAgentOptions {
   readonly capabilities?: Partial<AgentCapabilities>;
   /** The agent's session id it reports, unless it is asked to resume another. */
   readonly sessionId?: string;
+  /**
+   * A conversation it is asked to resume is gone: it starts a new one, with `sessionId`, and says
+   * so, as a program does when its stored conversation is no more.
+   */
+  readonly gone?: boolean;
   /** What it says, with that id, it started the session on. */
   readonly ran?: Pick<SessionEvent, "model" | "effort" | "tier">;
   /** How it names a task; without one it has no `nameTask`. */
-  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -109,7 +117,12 @@ export class ScriptedAgent implements AgentAdapter {
   readonly steered: string[] = [];
   /** Each turn started, as it was given, in order. */
   readonly started: TurnInput[] = [];
-  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  /**
+   * Each turn's text as a program gets it, in order: with the conversation so far only when the
+   * session's conversation is new.
+   */
+  readonly prompts: string[] = [];
+  readonly nameTask?: (input: NameTaskInput) => Promise<string | undefined>;
   readonly #options: ScriptedAgentOptions;
 
   constructor(options: ScriptedAgentOptions) {
@@ -123,11 +136,18 @@ export class ScriptedAgent implements AgentAdapter {
 
   async openSession(input?: OpenSessionInput): Promise<AgentSession> {
     if (input) this.opened.push(input);
-    const sessionId = input?.resumeSessionId ?? this.#options.sessionId;
+    const asked = input?.resumeSessionId;
+    const gone = asked !== undefined && this.#options.gone === true;
+    const sessionId = gone ? this.#options.sessionId : (asked ?? this.#options.sessionId);
     const { canSteer } = this.capabilities();
     const steered = canSteer ? this.steered : undefined;
     const server = input?.toolServer;
-    return new ScriptedSession(this.#options, sessionId, steered, this.started, server);
+    const given = {
+      started: this.started,
+      prompts: this.prompts,
+      resumed: asked !== undefined && !gone,
+    };
+    return new ScriptedSession(this.#options, sessionId, steered, given, server, gone);
   }
 }
 
@@ -150,7 +170,7 @@ class ScriptedSession implements AgentSession {
   readonly #options: ScriptedAgentOptions;
   /** Where steered text goes; none when it cannot steer. */
   readonly #steered: string[] | undefined;
-  readonly #started: TurnInput[];
+  readonly #given: { started: TurnInput[]; prompts: string[]; resumed: boolean };
   readonly #toolServer: ToolServer | undefined;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
@@ -163,15 +183,17 @@ class ScriptedSession implements AgentSession {
     options: ScriptedAgentOptions,
     sessionId: string | undefined,
     steered: string[] | undefined,
-    started: TurnInput[],
+    given: { started: TurnInput[]; prompts: string[]; resumed: boolean },
     toolServer: ToolServer | undefined,
+    gone: boolean,
   ) {
     this.#options = options;
     this.#steered = steered;
-    this.#started = started;
+    this.#given = given;
     this.#toolServer = toolServer;
     const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
-    this.#state = { type: "session", status: "ready", ...id };
+    const said = gone ? { conversationGone: true as const } : {};
+    this.#state = { type: "session", status: "ready", ...id, ...said };
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -192,7 +214,8 @@ class ScriptedSession implements AgentSession {
       throw new Error("a script that heeds a steer needs an agent that can steer");
     }
     this.#turnsStarted += 1;
-    this.#started.push(input);
+    this.#given.started.push(input);
+    this.#given.prompts.push(turnText(forConversation(input, this.#given.resumed), input.files));
     const turn: Turn = {
       id: input.turnId,
       messages: 0,
@@ -277,7 +300,7 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [] } = step;
+        const { id, kind, prompt, options = [], action } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -286,6 +309,7 @@ class ScriptedSession implements AgentSession {
           prompt,
           options,
           status: "open",
+          ...(action === undefined ? {} : { action }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));

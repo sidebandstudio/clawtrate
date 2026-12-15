@@ -208,7 +208,37 @@ export type MachineWait = {
   failed: number;
   /** Try now could not start a fresh connection (saved details gone, or refused for good). */
   stopped?: true;
+  /**
+   * The host stopped trying by itself: after `GIVE_UP_MS` of failed tries, from when it tries only
+   * quietly (`QUIET_RETRY_MS`), or at once on a failure that trying again can't fix. Try now starts
+   * a new wait.
+   */
+  gaveUp?: WaitGaveUp;
 };
+
+/**
+ * Why the host stopped trying another machine: it didn't answer (`unreachable`), or, over SSH, the
+ * host isn't a known one yet (`runOnce`: the line to run once), its key can't be checked, or it
+ * refused the sign-in.
+ */
+export type WaitGaveUp =
+  | { why: "unreachable" }
+  | { why: "host-unknown"; runOnce: string }
+  | { why: "key-not-kept" }
+  | { why: "sign-in-failed" };
+
+/**
+ * How long the host keeps trying an engine whose tries fail before it gives up and says it can't
+ * reach it: past a short drop, which comes back by itself. A clock alone never does on another
+ * machine: it gives up only on a failed try past this.
+ */
+export const GIVE_UP_MS = 5 * 60_000;
+
+/**
+ * Once it gave up on a machine that didn't answer, how often the host still tries it, quietly:
+ * the card stays until a try gets in, and then goes by itself.
+ */
+export const QUIET_RETRY_MS = 30_000;
 
 /** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
 export type SavedMark = {
@@ -303,6 +333,9 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  canUseMac?: boolean;
+  /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
+  archivedTasks?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -512,6 +545,8 @@ export type ChatPicture = {
  */
 export type ChatFile = {
   artifactId: string | null;
+  /** The earlier file this one updates, when the engine names it. */
+  updates?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -673,16 +708,29 @@ export type TranscriptItem = {
    * places them. Absent when no call came first, or where the message began is not known.
    */
   followsCall?: string;
+  /**
+   * On the engine, the person's answer to a bot's question: that question, whose card the answer
+   * takes the place of. The item's words are the answer alone, as the engine kept it.
+   */
+  answers?: AnsweredQuestion;
 };
 
-/** An agent a bot can run on, as the engine names it: one this app offers. */
-export type EngineAgentKind = "claude" | "codex";
+/** The question a person's answer answers: its card's id and its words. */
+export type AnsweredQuestion = {
+  /** The question card's id (`QuestionCard.id`). */
+  id: string;
+  question: string;
+};
 
 /**
- * Every agent kind the engine knows, offered or not yet. One known and not offered is never
- * listed, offered or run here; a record that names it shows its bot as unavailable.
+ * An agent a bot can run on, as the engine names it: every kind the engine knows. Only the ones
+ * the engine offers are listed, offered or run; a record that names another shows its bot as
+ * unavailable.
  */
-export type KnownEngineAgentKind = EngineAgentKind | "opencode";
+export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro";
+
+/** Every agent kind the engine knows, offered or not yet: the same kinds. */
+export type KnownEngineAgentKind = EngineAgentKind;
 
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
@@ -698,6 +746,11 @@ export type EngineAgent = {
   canSignIn: boolean;
   /** The one line an install runs, as text to show. */
   installCommand: string | null;
+  /**
+   * The command a person runs to sign in, as text to show, only where the engine starts no
+   * sign-in for it: the person runs it in a terminal of their own.
+   */
+  signInCommand?: string;
   installing: boolean;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
@@ -766,8 +819,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
- * many of its routines are paused because they came over (`pausedReason: "imported"`), and for a
- * bot already here, `added`: how many chats the run made for it, which its Undo removes.
+ * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
+ * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
+ * already here, `added`: how many chats the run made for it, which its Undo removes.
  */
 export type ImportResult = {
   id: string;
@@ -777,10 +831,15 @@ export type ImportResult = {
     botId: string | null;
     came: ImportCounts;
     left: ImportCounts;
-    paused: number;
+    /** What stayed behind, item by item, as the engine lists it; absent from an older engine. */
+    items?: ImportLeftItem[];
+    paused?: number;
     added?: number;
   }[];
 };
+
+/** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
+export type ImportLeftItem = { code: string; where: string; count?: number };
 
 /** How `installAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =

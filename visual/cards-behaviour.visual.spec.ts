@@ -5,6 +5,7 @@
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, openFixture, settle, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 /** The gateway's id for the fixture's question: run `run_7f3a91c2`, call `call_ask` (`askUserQuestionId`). */
 const QUESTION_ID = "ask_26e18573cf5e61d9e5d65618d22de594";
@@ -695,7 +696,7 @@ test.describe("approval cards", () => {
     await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
     await expect(approvalCard(page)).not.toBeFocused();
     await page.keyboard.press("ControlOrMeta+j");
-    await expect(approvalCard(page)).toBeFocused();
+    await expect(approvalCard(page).locator(".request-full summary")).toBeFocused();
   });
 });
 
@@ -935,6 +936,65 @@ test.describe("question cards", () => {
     expect(await settledFocused()).toBe(true);
   });
 
+  test("F-729: a typed answer and a chosen option not yet sent stay while another bot is open; the next question starts empty", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-three", "light");
+    const card = questionCard(page);
+    const field = card.locator(".question").nth(0).getByPlaceholder("Type your own answer");
+    const attic = card
+      .locator(".question")
+      .nth(1)
+      .getByRole("checkbox", { name: /attic-nas/ });
+    await field.fill("Two weeks");
+    await attic.click();
+
+    const bots = page.getByTestId("bot-list");
+    await bots.getByRole("button", { name: /^Pip\b/ }).click();
+    await expect(card).toHaveCount(0);
+    await bots.getByRole("button", { name: /^Otto\b/ }).click();
+    await page
+      .getByTestId("task-list")
+      .getByRole("button", { name: /transcode/i })
+      .first()
+      .click();
+
+    await expect(field).toHaveValue("Two weeks");
+    await expect(attic).toHaveAttribute("aria-checked", "true");
+    await expect(card.getByText("2 of 3 answered")).toBeVisible();
+    await card.locator(".question").nth(2).getByRole("radio").first().click();
+    await card.getByRole("button", { name: "Send answers" }).click();
+    await expect(card).toHaveAttribute("data-state", "answered");
+
+    // The bot asks the same questions again, as a new question.
+    await page.evaluate((key) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const transcript = state.transcripts[key]!;
+        const asked = transcript.questions[0]!;
+        const again = {
+          ...asked,
+          id: "ask_again",
+          status: "pending" as const,
+          answers: null,
+          sent: null,
+        };
+        const questions = [...transcript.questions, again];
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [key]: { ...transcript, questions } },
+        };
+      });
+    }, "agent:otto:transcode-cache");
+    const next = page.locator('[data-testid="question-card"][data-state="pending"]');
+    await expect(next.getByPlaceholder("Type your own answer").first()).toHaveValue("");
+    await expect(next.getByRole("checkbox", { name: /attic-nas/ })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await expect(next.getByText("0 of 3 answered")).toBeVisible();
+  });
+
   test("F-303: ⌘↵ in a single question's typed field sends the answer once", async ({ page }) => {
     await openFixture(page, "commands=show&scene=question-single", "light");
     await recordCommands(page);
@@ -989,7 +1049,7 @@ test.describe("question cards", () => {
 test.describe("Messaged cards", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("F-119 F-122: the folded card shows Messaged, the recipient's avatar and name, the first line and the state", async ({
+  test("F-119 F-122: the folded line shows the recipient's avatar, Messaged and its name, the first line and the state", async ({
     page,
   }) => {
     await openFixture(page, "commands=show&scene=messaged-working", "light");
@@ -998,14 +1058,100 @@ test.describe("Messaged cards", () => {
     await expect(line).toHaveAccessibleName(
       "Messaged Marlow: Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. Working.",
     );
-    await expect(line.locator(".messaged-verb")).toHaveText("Messaged");
-    await expect(line.locator(".messaged-who")).toHaveText("Marlow");
-    await expect(line.locator(".messaged-who .avatar")).toBeVisible();
+    await expect(line.locator(".peer-line-verb")).toHaveText("Messaged");
+    await expect(line.locator(".peer-line-who")).toHaveText("Marlow");
+    await expect(line.locator(".peer-line-first")).toHaveText(/^Write a two-line entry/);
+    await expect(line.locator(":scope > .avatar")).toBeVisible();
     await expect(line.locator(".state")).toHaveText("Working");
     // It sits under the message that started its run.
     const user = page.locator('.msg[data-role="user"]').first();
     const [userBox, cardBox] = await Promise.all([user.boundingBox(), card.boundingBox()]);
     expect(cardBox!.y).toBeGreaterThan(userBox!.y + userBox!.height - 1);
+  });
+
+  test("F-119 F-122: while the message is in flight the recipient works and a sweep crosses the line; once confirmed, both stop", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=messaged-started", "light");
+    const started = page.getByTestId("messaged-card");
+    const line = started.locator(":scope > summary");
+    // Only the call's start is known: a short verb, and no word that claims more.
+    await expect(line.locator(".peer-line-verb")).toHaveText("Messaging");
+    await expect(line.locator(".state")).toHaveCount(0);
+    await expect(line).toHaveAccessibleName(/^Messaging Marlow: .* Call started\.$/);
+    await expect(started).toHaveAttribute("data-live", "");
+    await expect(line.locator(":scope > .avatar .creature")).toHaveAttribute(
+      "data-state",
+      "working",
+    );
+    expect(
+      await line.evaluate((element) => getComputedStyle(element, "::after").animationName),
+    ).toBe("peer-line-sweep");
+    for (const [scene, live] of [
+      ["messaged-working", true],
+      ["messaged-replied", false],
+      ["messaged-approval", false],
+    ] as const) {
+      await openFixture(page, `commands=show&scene=${scene}`, "light");
+      const card = page.getByTestId("messaged-card").last();
+      await expect(card.locator(":scope > summary > .peer-line-verb"), scene).toHaveText(
+        "Messaged",
+      );
+      if (live) await expect(card, scene).toHaveAttribute("data-live", "");
+      else await expect(card, scene).not.toHaveAttribute("data-live");
+      await expect(card.locator(":scope > summary > .avatar .creature"), scene).toHaveAttribute(
+        "data-state",
+        live ? "working" : "idle",
+      );
+    }
+    // A state that needs the person reads on the folded line.
+    await expect(
+      page.getByTestId("messaged-card").last().locator(":scope > summary > .state"),
+    ).toHaveText("Waiting for approval");
+  });
+
+  test("F-122: when the recipient's run confirms its outcome, the working recipient lands once and the line settles", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=messaged-working", "light");
+    const card = page.getByTestId("messaged-card");
+    await expect(card).toHaveAttribute("data-live", "");
+    await expect(card).not.toHaveAttribute("data-landed");
+    // Marlow's run ends, as its own events would say.
+    await page.evaluate((key) => {
+      type Run = { state: string; endedAt: number | null };
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: {
+            setState(
+              change: (s: {
+                transcripts: Record<string, { linkedRuns: Record<string, Run> }>;
+              }) => unknown,
+            ): void;
+          };
+        }
+      ).clawtrateFixture;
+      fixture.setState((s) => {
+        const t = s.transcripts[key]!;
+        const linkedRuns = Object.fromEntries(
+          Object.entries(t.linkedRuns).map(([id, run]) => [
+            id,
+            { ...run, state: "stopped", endedAt: Date.now() },
+          ]),
+        );
+        return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, linkedRuns } } };
+      });
+    }, "agent:otto:transcode-cache");
+    await expect(card).toHaveAttribute("data-landed", "");
+    await expect(card).toHaveAttribute("data-state", "recipient-stopped");
+    await expect(card).not.toHaveAttribute("data-live");
+    await expect(card.locator(":scope > summary > .state")).toHaveText("Recipient stopped");
+    await expect(card.locator(":scope > summary > .avatar .creature")).toHaveAttribute(
+      "data-state",
+      "idle",
+    );
+    // The landing plays once, then the line is still.
+    await expect(card).not.toHaveAttribute("data-landed", { timeout: 3_000 });
   });
 
   test("F-121: the card opens in place and folds again; nothing above it moves", async ({
@@ -1288,7 +1434,7 @@ test.describe("Messaged cards", () => {
     expect(await word("messaged-recipient-failed")).toBe("Recipient failed");
   });
 
-  test("F-125 F-469: the receiving task starts with a Message from card: the sender, the first line and the run's own state", async ({
+  test("F-125 F-469: the receiving task starts with a Message from line: the sender's Clawling and name, the first line and the run's own state", async ({
     page,
   }) => {
     const states: Record<string, string> = {
@@ -1300,16 +1446,85 @@ test.describe("Messaged cards", () => {
     };
     for (const [scene, state] of Object.entries(states)) {
       await openFixture(page, `commands=show&scene=${scene}`, "light");
-      const line = page.getByTestId("received-card").locator("summary");
-      await expect(line.locator(".messaged-verb")).toHaveText("Message from");
-      await expect(line.locator(".messaged-who")).toHaveText("Otto");
-      await expect(line.locator(".messaged-first")).toHaveText(/^Write a two-line entry/);
+      const card = page.getByTestId("received-card");
+      const line = card.locator(":scope > summary");
+      await expect(line.locator(".peer-line-verb")).toHaveText("Message from");
+      await expect(line.locator(".peer-line-who")).toHaveText("Otto");
+      await expect(line.locator(":scope > .avatar")).toBeVisible();
+      await expect(line.locator(".peer-line-first")).toHaveText(/^Write a two-line entry/);
       await expect(line.locator(".state"), scene).toHaveText(state);
+      await expect(line).toHaveAccessibleName(
+        `Message from Otto: Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. ${state}.`,
+      );
+      // Only the run in flight moves, and the sender's Clawling only rests.
+      if (scene === "received-working") await expect(card, scene).toHaveAttribute("data-live", "");
+      else await expect(card, scene).not.toHaveAttribute("data-live");
+      await expect(line.locator(":scope > .avatar .creature"), scene).toHaveAttribute(
+        "data-state",
+        "idle",
+      );
     }
     await page.getByTestId("received-card").locator("summary").click();
     await expect(
       page.getByTestId("received-card").getByText("This run was stopped before it replied."),
     ).toBeVisible();
+  });
+
+  test("F-125: a run that waits its turn reads Queued and is in flight; one whose end nothing showed reads Unknown; an ending run lands once", async ({
+    page,
+  }) => {
+    const KEY = "agent:marlow:house-log";
+    type Run = { id: string; state: string; outcomeKnown: boolean; endedAt: number | null };
+    const setRun = (change: Partial<Run>) =>
+      page.evaluate(
+        ({ key, change }) => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: {
+                setState(
+                  update: (s: { transcripts: Record<string, { runs: Run[] }> }) => unknown,
+                ): void;
+              };
+            }
+          ).clawtrateFixture;
+          fixture.setState((s) => {
+            const t = s.transcripts[key]!;
+            const runs = t.runs.map((run) => ({ ...run, ...change }));
+            return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, runs } } };
+          });
+        },
+        { key: KEY, change },
+      );
+    await openFixture(page, "commands=show&scene=received-working", "light");
+    const card = page.getByTestId("received-card");
+    const state = card.locator(":scope > summary > .state");
+    await setRun({ state: "queued" });
+    await expect(state).toHaveText("Queued");
+    await expect(card).toHaveAttribute("data-live", "");
+    await expect(card).not.toHaveAttribute("data-landed");
+    await setRun({ state: "completed", outcomeKnown: false, endedAt: Date.now() });
+    await expect(card).toHaveAttribute("data-landed", "");
+    await expect(state).toHaveText("Unknown");
+    await expect(card).not.toHaveAttribute("data-live");
+    await expect(card).not.toHaveAttribute("data-landed", { timeout: 3_000 });
+    await card.locator(":scope > summary").click();
+    await expect(card.getByText("How this run ended is not known.")).toBeVisible();
+  });
+
+  test("F-125: with reduced motion a Message from line keeps its words and nothing on it moves", async ({
+    page,
+  }) => {
+    await page.goto("/?scene=received-working&theme=light&motion=reduce");
+    await page.locator(".app").waitFor();
+    const line = page.getByTestId("received-card").locator(":scope > summary");
+    await expect(line.locator(".state")).toHaveText("Working");
+    const sweep = await line.evaluate((element) => {
+      const style = getComputedStyle(element, "::after");
+      return [style.animationName, style.opacity];
+    });
+    expect(sweep).toEqual(["none", "0"]);
+    for (const part of await line.locator("[data-motion-part]").all())
+      await expect(part).toHaveCSS("animation-name", "none");
   });
 
   test("F-120: a reply no identifier ties to a card arrives as a Message from line that opens to the message and its Raw", async ({
@@ -1327,10 +1542,27 @@ test.describe("Messaged cards", () => {
     page,
   }) => {
     await openFixture(page, "commands=show&scene=messaged-last-seen", "light");
-    const state = page.getByTestId("messaged-card").locator("summary .state");
-    await expect(state).toHaveText("Last seen working");
-    await expect(state.locator(".glyph")).toHaveCSS("animation-name", "none");
-    for (const scene of ["messaged-working", "t3-started", "messaged-approval"]) {
+    const lost = page.getByTestId("messaged-card");
+    await expect(lost.locator("summary .state")).toHaveText("Last seen working");
+    // Nothing on the line moves: no sweep, and the recipient holds still.
+    await expect(lost).not.toHaveAttribute("data-live");
+    for (const part of await lost.locator("summary [data-motion-part]").all())
+      await expect(part).toHaveCSS("animation-name", "none");
+    for (const scene of ["messaged-working", "messaged-started"]) {
+      await page.goto(`/?scene=${scene}&theme=light&motion=reduce`);
+      await page.locator(".app").waitFor();
+      const line = page.getByTestId("messaged-card").locator(":scope > summary");
+      // The words stay; the sweep is not seen and the working recipient holds a still pose.
+      await expect(line.locator(".peer-line-who"), scene).toHaveText("Marlow");
+      const sweep = await line.evaluate((element) => {
+        const style = getComputedStyle(element, "::after");
+        return [style.animationName, style.opacity];
+      });
+      expect(sweep, scene).toEqual(["none", "0"]);
+      for (const part of await line.locator("[data-motion-part]").all())
+        await expect(part, scene).toHaveCSS("animation-name", "none");
+    }
+    for (const scene of ["t3-started"]) {
       await page.goto(`/?scene=${scene}&theme=light&motion=reduce`);
       await page.locator(".app").waitFor();
       const glyph = page.locator(".card summary .state .glyph").first();

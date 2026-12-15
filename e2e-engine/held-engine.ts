@@ -191,6 +191,10 @@ export async function startHeldEngine(): Promise<HeldEngine> {
         },
         startTurn(turn) {
           turns.push(turn);
+          // "start slowly": the turn's start holds this process, where the hosts also run, for
+          // 1.5 s, as an engine's own work on a send can on a busy machine.
+          if (/\bstart slowly\b/i.test(turn.text))
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
           script.push([{ type: "commands", commands: [STATUS_COMMAND] }, ...heldScript(turn.text)]);
           return session.startTurn(turn);
         },

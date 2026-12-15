@@ -30,7 +30,7 @@ import {
   createBotResolver,
   createNamer,
   createTurnRunner,
-  FRESH_CONVERSATION_LINE,
+  carriedOnLine,
   Live,
   SESSION_IDLE_MS,
   homeChangedLine,
@@ -39,6 +39,7 @@ import {
   type Payload,
   type Shell,
 } from "../src/index.ts";
+import { identityOf as folderIdentity } from "../src/subscriptions/home.ts";
 import { BEFORE_MADE_HOME, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { connect, manualClock, owner, serve } from "./socket.ts";
@@ -67,8 +68,7 @@ const folder = (prefix: string): string => realpathSync.native(tempDir(prefix));
 /** The identity kept for a folder, as `subscription.add` keeps it, with `ino` in place of its own. */
 const identityAt = (path: string, ino?: bigint): string => {
   const found = statSync(path, { bigint: true });
-  const birth = found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs;
-  return `${ino ?? found.ino}:${birth}`;
+  return folderIdentity({ ...found, ino: ino ?? found.ino });
 };
 /** The same path with the case of its last part flipped. */
 const flipped = (path: string): string => {
@@ -132,7 +132,7 @@ describe("subscriptions in the record", () => {
     const file = join(home, "notes.txt");
     writeFileSync(file, "");
     const refused = (payload: Payload) => refusal(add(record, payload));
-    expect(refused({ agent: "kiro", home })).toBe("The agent is one of codex, claude.");
+    expect(refused({ agent: "nobody", home })).toBe("The agent is one of codex, claude.");
     expect(refused({ name: " ", home })).toMatch(/^A subscription's name is one line/);
     expect(refused({ name: "x".repeat(61), home })).toMatch(/^A subscription's name/);
     expect(refused({ name: "default", home })).toBe(
@@ -340,7 +340,7 @@ describe("subscriptions in the record", () => {
     expect(await create({})).toBe("codex");
     expect(refusal(set("codex", claudeWork))).toBe("That subscription is another agent's.");
     expect(refusal(set("codex", "nope"))).toBe("That subscription does not exist.");
-    expect(refusal(set("kiro", work))).toBe("The agent is one of codex, claude.");
+    expect(refusal(set("nobody", work))).toBe("The agent is one of codex, claude.");
     expect(startsHere()).toEqual(["codex", "claude"]);
 
     expect(refusal(set("codex", work))).toBeNull();
@@ -852,7 +852,8 @@ describe("a bot behind a subscription", () => {
       agentSessionId: "session-3",
       agentSubscription: work.id,
     });
-    expect(e.lines(taskId).map((line) => line.text)).toEqual([FRESH_CONVERSATION_LINE]);
+    // What was said before went with it.
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([carriedOnLine("codex")]);
 
     commit(e.record, "bot.update", { botId, subscription: null });
     await e.turn(taskId);
@@ -860,8 +861,8 @@ describe("a bot behind a subscription", () => {
     expect(e.opened[3]).not.toHaveProperty("resumeSessionId");
     expect(e.opened[3]).not.toHaveProperty("home");
     expect(e.lines(taskId).map((line) => line.text)).toEqual([
-      FRESH_CONVERSATION_LINE,
-      FRESH_CONVERSATION_LINE,
+      carriedOnLine("codex"),
+      carriedOnLine("codex"),
     ]);
   });
 
@@ -884,7 +885,7 @@ describe("a bot behind a subscription", () => {
     expect(e.opened[1]).toMatchObject({ home: other.home });
     expect(e.opened[1]).not.toHaveProperty("resumeSessionId");
     expect(e.record.snapshot(taskId).task).toMatchObject({ agentSubscription: other.id });
-    expect(e.lines(taskId).map((line) => line.text)).toEqual([FRESH_CONVERSATION_LINE]);
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([carriedOnLine("codex")]);
   });
 });
 
@@ -1310,6 +1311,7 @@ describe("migration 11", () => {
       model_subscription: null,
       works_on: null,
       subscription_chosen: 1,
+      can_use_mac: 0,
     };
     expect(rows).toEqual(
       before.map((row) => ({

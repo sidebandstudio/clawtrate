@@ -1314,32 +1314,6 @@ test.describe("closing edits", () => {
     await expect(tab.getByTestId("computer-browser-failed")).toHaveCount(0);
   });
 
-  test("F-144: Show the question brings that question's own card into view and focuses it, even with a later answered card below it", async ({
-    page,
-  }) => {
-    await openFixture(page, `${COMPUTER}&computer=laterquestion`, "light");
-    const banner = computerPanel(page).getByTestId("computer-banner");
-    await expect(banner).toContainText("Juniper is waiting for you");
-    await page.locator(".transcript").evaluate((element) => {
-      const scroller =
-        element.closest<HTMLElement>("[data-testid=conversation-scroll], .conversation-scroll") ??
-        element.parentElement!;
-      scroller.scrollTop = 0;
-    });
-    await banner.getByRole("button", { name: "Show the question" }).click();
-    const card = page.locator("#card-question-ask_library_sign_in");
-    await expect(card).toBeInViewport();
-    await expect
-      .poll(() => card.evaluate((element) => element.contains(document.activeElement)))
-      .toBe(true);
-    // Not the later, answered card.
-    expect(
-      await page
-        .locator("#card-question-ask_holds_checked")
-        .evaluate((element) => element.contains(document.activeElement)),
-    ).toBe(false);
-  });
-
   test("F-144: the banner offers Take control only while the shown tab can be asked for", async ({
     page,
   }) => {
@@ -1350,6 +1324,30 @@ test.describe("closing edits", () => {
     await expect(banner.getByRole("button", { name: "Take control" })).toHaveCount(0);
   });
 });
+
+for (const size of [WIDE, PHONE, { name: "200%", width: 720, height: 450 }]) {
+  test.describe(`Work pane ${size.name} dark`, () => {
+    test.use(contextFor(size));
+
+    test("F-144: Show the question reveals the waiting card below the header and focuses its answer, even with a later answered card", async ({
+      page,
+    }) => {
+      await openFixture(page, `${COMPUTER}&computer=laterquestion`);
+      const banner = computerPanel(page).getByTestId("computer-banner");
+      await expect(banner).toContainText("Juniper is waiting for you");
+      await page.getByTestId("transcript").evaluate((el) => (el.scrollTop = 0));
+      await banner.getByRole("button", { name: "Show the question" }).click();
+      const card = page.locator("#card-question-ask_library_sign_in");
+      await expect(card).toBeInViewport();
+      const answer = card.getByRole("radio").first();
+      await expect(answer).toBeFocused();
+      const header = page.locator(".conversation-header");
+      const top = await header.evaluate((el) => el.getBoundingClientRect().bottom);
+      expect((await card.boundingBox())!.y).toBeGreaterThanOrEqual(top);
+      await expect(answer).toBeInViewport({ ratio: 1 });
+    });
+  });
+}
 
 test.describe("the Computer tab shows the computer and nothing else (#1440)", () => {
   test.use(contextFor(WIDE));

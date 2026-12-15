@@ -21,7 +21,6 @@ import {
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
-import { atStart } from "../format.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -409,12 +408,7 @@ function validDate(date: string): boolean {
 }
 
 /** What stops a save, before any request is made (section 9). */
-export function problems(
-  draft: Draft,
-  now: number,
-  /** The machine the routine runs on, as words name it. */
-  on: string,
-): Problems {
+export function problems(draft: Draft, now: number): Problems {
   const out: Problems = {};
   if (!draft.name.trim()) out.name = "Give it a name.";
   else if (draft.name.trim().length > MAX_NAME_CHARS)
@@ -428,8 +422,8 @@ export function problems(
       if ((shortestGap(draft.cron, zoneOf(draft), now) ?? Infinity) < MIN_GAP_MINUTES)
         out.cron = FLOOR;
       else if (nextRuns(draft, now).length === 0) out.cron = NEVER;
-    } catch (error) {
-      out.cron = `${atStart(on)} can't read this: ${(error as Error).message}`;
+    } catch {
+      out.cron = "This schedule can't be read. Try five parts, like 0 9 * * 1.";
     }
     return out;
   }
@@ -551,7 +545,8 @@ export function schedulePreview(
   const lead = words.written
     ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
     : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
-  if (next.length === 0) return { text: `${lead}.`, hasNext: false };
+  if (next.length === 0 || schedule.kind === "at")
+    return { text: `${lead}.`, hasNext: next.length > 0 };
   const zone = schedule.kind === "every" ? viewer : tz;
   const firstDay = day(next[0]!);
   const firstClock = clock(next[0]!, zone);

@@ -41,19 +41,22 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Send me the picture for the newsletter.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Send me the picture for the newsletter.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Here is the picture.
+    - group "Otto":
+      - paragraph: Here is the picture.
     - figure:
       - button "A picture the bot handed over":
         - img "A picture the bot handed over"
       - button "More"
       - status
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
-    - paragraph: It fits the top of the newsletter.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: It fits the top of the newsletter.
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 1 action
     - status

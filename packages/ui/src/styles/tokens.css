@@ -82,6 +82,10 @@
 
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
+  /* A secondary button: in dark its grey shows on every surface, so it needs no line. */
+  --button-fill: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
+  --button-fill-hover: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
+  --button-line: transparent;
 
   --text: #f3f3f2;
   --text-muted: #b4b6b9;
@@ -130,7 +134,8 @@
   --bg-pane: #ffffff;
   --bg-raised: #ffffff;
   --bg-bubble: #f0f0ee;
-  --bg-inset: #f0f0ee;
+  /* A step darker than --bg-bubble so fields and meter tracks inside cards stay visible. */
+  --bg-inset: #e0e0dd;
   --bg-code: rgba(17, 18, 19, 0.06);
   --bg-hover: rgba(17, 18, 19, 0.05);
   --bg-selected: rgba(17, 18, 19, 0.08);
@@ -139,6 +144,10 @@
 
   --border: rgba(17, 18, 19, 0.09);
   --border-strong: rgba(17, 18, 19, 0.16);
+  /* A secondary button: the surface with a hairline, because grey on light reads as disabled. */
+  --button-fill: var(--bg-raised);
+  --button-fill-hover: color-mix(in srgb, var(--bg-raised) 92%, var(--text));
+  --button-line: var(--border-strong);
 
   --text: #111213;
   --text-muted: #55575b;
@@ -188,7 +197,7 @@
     --bg-pane: #ffffff;
     --bg-raised: #ffffff;
     --bg-bubble: #f0f0ee;
-    --bg-inset: #f0f0ee;
+    --bg-inset: #e0e0dd;
     --bg-code: rgba(17, 18, 19, 0.06);
     --bg-hover: rgba(17, 18, 19, 0.05);
     --bg-selected: rgba(17, 18, 19, 0.08);
@@ -197,6 +206,9 @@
 
     --border: rgba(17, 18, 19, 0.09);
     --border-strong: rgba(17, 18, 19, 0.16);
+    --button-fill: var(--bg-raised);
+    --button-fill-hover: color-mix(in srgb, var(--bg-raised) 92%, var(--text));
+    --button-line: var(--border-strong);
 
     --text: #111213;
     --text-muted: #55575b;

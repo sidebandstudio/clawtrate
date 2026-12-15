@@ -3,7 +3,11 @@ import {
   CHAT_HEADER_FADE,
   chatReadingTop,
   compactChatHeader,
+  JUMP_BOTTOM,
+  JUMP_GAP,
+  jumpShortfall,
 } from "../src/presentation/chat-header-layout.ts";
+import { fieldMaxHeight, yieldingFieldHeight } from "../src/presentation/composer.ts";
 import {
   finishesReturn,
   keptPlace,
@@ -29,6 +33,69 @@ it("F-668: the compact header leaves space for a question above the keyboard at 
   expect(question.y + question.height + at.gap).toBeLessThanOrEqual(y + at.view);
   expect(compactChatHeader(420, regularHeader)).toBe(false);
   expect(chatReadingTop(false, regularHeader)).toBe(regularHeader + CHAT_HEADER_FADE);
+});
+
+/**
+ * An iPhone 17 Pro at AX5 with the keyboard up, as the Simulator measures it: the compact header
+ * ends at 164, the keyboard starts at 545, and the answer bar and the composer's frame take 91 of
+ * what is between. The field and the transcript share the rest.
+ */
+const AX5 = { fontScale: 3.12, window: 874, statusBar: 62, header: 164, keyboard: 545, other: 91 };
+const FIELD_PADDING = 20;
+/** Jump to latest at AX5: its text stops growing at twice the size, in one 44-point line. */
+const JUMP = 44;
+
+/** Lays the chat out until it settles: the field holds its draft up to its most height. */
+function settle(draftLines: number, shortfallFrom: "jump" | "none") {
+  const most = fieldMaxHeight(AX5.fontScale, AX5.window);
+  const oneLine = fieldMaxHeight(AX5.fontScale, AX5.window, 1) + FIELD_PADDING;
+  const draft = fieldMaxHeight(AX5.fontScale, AX5.window, 1) * draftLines + FIELD_PADDING;
+  const space = AX5.keyboard - AX5.header - AX5.other;
+  let field = 0;
+  let view = 0;
+  for (let pass = 0; pass < 8; pass++) {
+    const shortfall =
+      shortfallFrom === "jump" && field > 0 ? jumpShortfall(view, 0, JUMP) : undefined;
+    field = Math.min(draft, yieldingFieldHeight(most, oneLine, field, shortfall));
+    view = space - field;
+  }
+  const composerTop = AX5.header + view;
+  const jump = { top: composerTop - JUMP_BOTTOM - JUMP, bottom: composerTop - JUMP_BOTTOM };
+  return { field, view, composerTop, jump, oneLine };
+}
+
+describe("F-668: Jump to latest at AX5 with a three-line draft", () => {
+  // Friday, Saturday and Sunday: Saturday wraps at this size, so four lines.
+  it("went under the header and the status bar while the draft took its full height", () => {
+    const { view, jump } = settle(4, "none");
+    expect(view).toBeLessThan(30);
+    expect(jump.top).toBeLessThan(AX5.header);
+  });
+
+  it("sits whole below the header and above the composer, the draft giving way", () => {
+    const { field, jump, composerTop, oneLine } = settle(4, "jump");
+    expect(jump.top).toBeGreaterThanOrEqual(AX5.header + JUMP_GAP);
+    expect(jump.top).toBeGreaterThan(AX5.statusBar);
+    expect(jump.bottom).toBeLessThanOrEqual(composerTop);
+    // The field keeps at least a line, and gives back only what the button needs.
+    expect(field).toBeGreaterThanOrEqual(oneLine);
+    expect(field).toBeLessThan(fieldMaxHeight(AX5.fontScale, AX5.window));
+    expect(jump.top - AX5.header - JUMP_GAP).toBeLessThan(1);
+  });
+
+  it("leaves a short draft its own height", () => {
+    const { field } = settle(1, "jump");
+    expect(field).toBe(fieldMaxHeight(AX5.fontScale, AX5.window, 1) + FIELD_PADDING);
+  });
+
+  it("lets the field grow back into room to spare, never past its most", () => {
+    const most = fieldMaxHeight(AX5.fontScale, AX5.window);
+    expect(yieldingFieldHeight(most, 60, 100, -40)).toBe(140);
+    expect(yieldingFieldHeight(most, 60, 200, -400)).toBe(most);
+    expect(yieldingFieldHeight(most, 60, 100, 90)).toBe(60);
+    expect(yieldingFieldHeight(most, 60, 0, 90)).toBe(most);
+    expect(yieldingFieldHeight(most, 60, 100, undefined)).toBe(most);
+  });
 });
 
 /** A chat at phone width: the title, then three messages with gaps between them. */

@@ -7,10 +7,12 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Put both trail reviews in one PDF and attach it.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Both reviews are in this two-page draft.
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
     - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
@@ -24,26 +26,29 @@
     - status
     - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 1 action
-    - paragraph: And the route as a spreadsheet?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
       - button "More"
     - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
-    - paragraph: Attach the survey scans and the field log.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Attach the survey scans and the field log.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Here are the scans and the log.
+    - group "Otto":
+      - paragraph: Here are the scans and the log.
     - button "survey-scans.pdf, PDF, 32 KB. Open in the Work pane.": survey-scans.pdf PDF · 32 KB
     - button "Save survey-scans.pdf": Save
     - status
     - button "field-log.txt, Text, 193 KB. Open in the Work pane.": field-log.txt Text · 193 KB
     - button "Save field-log.txt": Save
     - status
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - status
   - region "Access":
@@ -72,7 +77,7 @@
     - button "Previous file"
     - text: File 5 of 6
     - button "Next file"
-    - paragraph: This preview shows the first 100 of 120 pages, the most it shows; Download gives the whole file.
+    - paragraph: This preview shows the first 100 of 120 pages, the most it shows; Save gives the whole file.
     - list:
       - listitem "Page 1 of 120"
       - listitem "Page 2 of 120"

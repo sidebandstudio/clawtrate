@@ -1,4 +1,5 @@
 import { GetHelpButton } from "./GetHelp.tsx";
+import { TROUBLESHOOTING_URL } from "./help-prompt.ts";
 import type {
   AvatarChoice,
   ConnectErrorSurface,
@@ -41,6 +42,7 @@ import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
 import { CommandText } from "./CommandText.tsx";
+import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 
 export const PRODUCT_NAME = "Clawtrate";
 /**
@@ -873,18 +875,42 @@ export function EngineConnect({
     connection.status === "error" ||
     connection.status === "disconnected" ||
     connection.status === "idle";
+  // This computer's engine, unanswered as long as the strip waits for it: Restart engine, the
+  // strip's own, which starts it again at once and a new wait.
+  const wait = useWait({ ...connection, engine: true });
+  const stopped = other === null && !failed && wait.stage === "unreached";
+  // The desktop can report a new target before the window draws the intervening wait.
+  const [retryFrom, setRetryFrom] = useState<number | "waiting" | null>(null);
+  if (retryFrom !== null) {
+    if (other || mismatch || connection.status === "connected") setRetryFrom(null);
+    else if (!failed && retryFrom !== "waiting") setRetryFrom("waiting");
+  }
+  const repeated = failed && retryFrom !== null && retryFrom !== connection.target;
   const tryAgain = (
     <div className="actions">
-      {/* The only way forward on the screen: the main button, as panel 7's Try now. */}
       <button
         type="button"
         className="button"
         data-variant="primary"
         data-size="lg"
-        onClick={() => void send({ type: "retry" })}
+        onClick={() => {
+          if (!other && !mismatch) setRetryFrom(connection.target);
+          void send({ type: "retry" });
+        }}
       >
         Try again
       </button>
+      {repeated && (
+        <a
+          className="button"
+          data-size="lg"
+          href={TROUBLESHOOTING_URL}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          Get help
+        </a>
+      )}
     </div>
   );
   let body: ReactNode;
@@ -907,8 +933,41 @@ export function EngineConnect({
     body = (
       <section className="panel" aria-labelledby="engine-title" data-testid="engine-failed">
         <h2 id="engine-title">Couldn&apos;t start Clawtrate</h2>
-        <p className="panel-lede">Press Try again.</p>
+        <p className="panel-lede" role="alert">
+          {repeated ? "Quit Clawtrate and open it again." : "Press Try again."}
+        </p>
+        {repeated && (
+          <details className="b-disclosure engine-details">
+            <summary>
+              <ChevronIcon />
+              Details
+            </summary>
+            <p className="b-disclosure-body">
+              {gatewayWords(connection.error?.message) ?? "No reason was reported."}
+            </p>
+          </details>
+        )}
         {tryAgain}
+      </section>
+    );
+  else if (stopped)
+    body = (
+      <section className="panel" aria-labelledby="engine-title" data-testid="engine-stopped">
+        <h2 id="engine-title" role="status">
+          <span className="strip-long">{OTHER_WORDS.engineStopped}</span>
+          <span className="strip-short">{OTHER_WORDS.engineStoppedShort}</span>
+        </h2>
+        <div className="actions">
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-size="lg"
+            onClick={wait.tryNow}
+          >
+            {OTHER_WORDS.restartEngine}
+          </button>
+        </div>
       </section>
     );
   else

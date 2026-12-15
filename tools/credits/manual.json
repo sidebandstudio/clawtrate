@@ -5,7 +5,7 @@
       "id": "openclaw",
       "name": "OpenClaw",
       "sourceUrl": "https://github.com/openclaw/openclaw",
-      "version": "versions 2026.10.6 and 2026.11.13",
+      "version": "versions 2026.10.6, 2026.11.13 and 2026.12.2",
       "license": "MIT",
       "copyright": "Copyright (c) 2026 OpenClaw Foundation",
       "shipsIn": ["desktop", "mobile"],
@@ -94,6 +94,52 @@
           "repoPath": "packages/import/src/hermes/home.ts",
           "upstream": "extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)",
           "shipsIn": []
+        },
+        {
+          "repoPath": "packages/engine/src/tools/computer.ts",
+          "upstream": "extensions/cua-computer/src/actions.ts (v2026.12.2)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/src/main/computer/driver.ts",
+          "upstream": "CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/src/main/computer/mac.ts",
+          "upstream": "extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/console.m",
+          "upstream": "MacDesktopAvailabilityPlatform.swift (v2026.12.2)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/computer.ts",
+          "upstream": "scripts/stage-cua-driver-macos.sh (v2026.12.2)",
+          "shipsIn": ["desktop"]
+        }
+      ]
+    },
+    {
+      "id": "cua-driver",
+      "name": "Cua Driver",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "version": "0.37.0",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2025 Cua AI, Inc.",
+      "shipsIn": ["desktop"],
+      "files": [
+        {
+          "repoPath": "apps/desktop/packaging/computer.ts",
+          "upstream": "cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/preview.m",
+          "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)",
+          "shipsIn": ["desktop"]
         }
       ]
     },
@@ -169,6 +215,11 @@
         {
           "repoPath": "packages/engine/src/agents/installers.ts",
           "upstream": "packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/engine/src/turns/handoff.ts",
+          "upstream": "packages/provider-core/src/server/handoffBudget.ts, apps/server/src/orchestration-v2/ContextHandoffDelivery.ts (a context handoff's selection under a budget, the opening request kept, the count of what was left out with the tool that reads it, and its place ahead of the user's message, commit 9abb7287)",
           "shipsIn": ["desktop"]
         },
         {
@@ -551,6 +602,29 @@
       "shipsIn": ["desktop"]
     },
     {
+      "id": "simple-icons-opencode-agent",
+      "name": "OpenCode logo, from Simple Icons",
+      "sourceUrl": "https://simpleicons.org",
+      "sourceDetail": "simple-icons 16.38.1 (icons/opencode.svg), the same path Providers draws",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["OpenCode"],
+      "license": "CC0 1.0",
+      "note": "Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "lobe-icons-kiro-agent",
+      "name": "Kiro logo, from Lobe Icons",
+      "sourceUrl": "https://github.com/lobehub/lobe-icons",
+      "sourceDetail": "@lobehub/icons-static-svg 1.106.0 (icons/kiro.svg), its one path unchanged",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Kiro"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2023-present LobeHub",
+      "note": "Lobe Icons publishes its icon paths under MIT. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
       "id": "openclaw-mark",
       "name": "OpenClaw logo",
       "sourceUrl": "https://github.com/openclaw/openclaw",
@@ -572,7 +646,7 @@
     },
     {
       "name": "libatomic, the GCC runtime library",
-      "sourceUrl": "https://gcc.gnu.org/",
+      "sourceUrl": "https://launchpad.net/ubuntu/+source/gcc-12/12-20220319-1ubuntu1",
       "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
       "shipsIn": ["desktop"],
       "text": "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3."

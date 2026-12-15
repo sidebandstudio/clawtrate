@@ -9,6 +9,7 @@ import {
   type ConnectionState,
   type HostInfo,
   type OtherComputerRead,
+  type WaitGaveUp,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement } from "react";
@@ -18,16 +19,21 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import {
   connectProblem,
   ConnectOtherBody,
+  footWords,
   isTailscaleHost,
+  lineText,
   loadingWord,
   machineView,
   OTHER_WORDS,
   OtherComputerCover,
   SavedWait,
+  unreachedWords,
   WaitCard,
+  waitStage,
   WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
+import { appearance } from "./settings-fixtures.ts";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -86,6 +92,7 @@ function computerSection(
       createElement(BridgeProvider, {
         bridge: bridgeOf(state, kind),
         children: createElement(Settings, {
+          ...appearance,
           connection,
           info: { kind, version: "1.0.0" } as HostInfo,
           accounts: { ...initialAccountsState, status: "ready" },
@@ -222,7 +229,11 @@ describe("Settings › Machines", () => {
     expect(computerSection(studio({ status: "connecting" }))).toContain(">Connecting…<");
     const long = { since: Date.now() - 3 * 60_000, failed: 2 };
     expect(computerSection(studio({ status: "reconnecting", wait: long }))).toContain(
-      ">Reconnecting…<",
+      ">Connecting…<",
+    );
+    const gaveUp = { ...long, gaveUp: { why: "unreachable" as const } };
+    expect(computerSection(studio({ status: "reconnecting", wait: gaveUp }))).toContain(
+      ">Not connected<",
     );
   });
 
@@ -243,16 +254,24 @@ describe("Settings › Machines", () => {
     expect(opening).toContain("Connecting to studio…");
     expect(opening).toContain('role="status"');
     expect(opening).not.toContain("<button");
-    const long = { since: Date.now() - 3 * 60_000, failed: 2 };
+    const long = { since: Date.now() - 3 * 60_000, failed: 5 };
+    // However long, while the host still tries: the wait, and nothing to press.
     const trying = cover(studio({ status: "reconnecting", wait: long }));
-    expect(trying).toContain(">Still connecting to studio…<");
-    expect(trying).toContain("Check that the machine is online.");
-    expect(trying).toContain(">Try now<");
-    expect(trying).not.toContain("Use this Mac instead");
+    expect(trying).toContain(">Loading your bots<");
+    expect(trying).toContain("Still connecting to studio…");
+    expect(trying).not.toContain("<button");
+    expect(trying).not.toContain("Can't reach");
+    // Once it gave up: what to check, and Try again.
+    const gaveUp = { ...long, gaveUp: { why: "unreachable" as const } };
+    const unreached = cover(studio({ status: "reconnecting", wait: gaveUp }));
+    expect(unreached).toContain(">Can't reach studio.<");
+    expect(unreached).toContain("Check that the machine is online.");
+    expect(unreached).toContain(">Try again<");
+    expect(unreached).not.toContain("Use this Mac instead");
     const tailnet = cover(
       studio({
         status: "reconnecting",
-        wait: long,
+        wait: gaveUp,
         otherComputer: {
           name: "studio",
           host: "studio.example-tailnet.ts.net",
@@ -342,17 +361,110 @@ describe("Settings › Machines", () => {
         trying,
       );
 
-    it("F-003 F-150: opens, is slow at 15 seconds, and says what to check only after 2 minutes and 2 failed tries", () => {
+    it("F-003 F-150: opens, is slow at 15 seconds through every try, and never unreached by the clock alone", () => {
       expect(view({ status: "connecting" }, 0)).toBe("opening");
       expect(view({}, 14_999, 1)).toBe("opening");
       expect(view({}, 15_000)).toBe("slow");
-      // A first try still pending, past 2 minutes: still slow.
+      // One wait across tries: between them it is connecting again, and still slow.
+      expect(view({ status: "connecting" }, 16_000, 1)).toBe("slow");
+      expect(view({ status: "reconnecting" }, 17_000, 2)).toBe("slow");
+      // A first try still pending, or tries failing, long past the host's limit: still slow.
       expect(view({ status: "connecting" }, 10 * 60_000, 0)).toBe("slow");
-      expect(view({}, 119_999, 2)).toBe("slow");
-      expect(view({}, 120_000, 2)).toBe("waiting");
-      expect(view({}, 3 * 60_000, 1)).toBe("slow");
+      expect(view({}, 10 * 60_000, 9)).toBe("slow");
       // Try now, pressed: trying again until that try ends.
       expect(view({}, 3 * 60_000, 2, null, true)).toBe("trying");
+    });
+
+    it("is unreached once the host gave up, by why, and at once; Try now's new wait opens again", () => {
+      for (const gaveUp of [
+        { why: "unreachable" },
+        { why: "host-unknown", runOnce: "ssh studio" },
+        { why: "key-not-kept" },
+        { why: "sign-in-failed" },
+      ] as const) {
+        expect(view({ wait: { since: at, failed: 1, gaveUp } }, 1_000, 1)).toBe("unreached");
+        expect(view({ status: "disconnected", wait: { since: at, failed: 3, gaveUp } }, 0)).toBe(
+          "unreached",
+        );
+        // Never shown as trying, pressed or not.
+        expect(view({ wait: { since: at, failed: 1, gaveUp } }, 0, 1, null, true)).toBe(
+          "unreached",
+        );
+      }
+      // Try now after it gave up: a new wait from the press.
+      expect(view({ status: "connecting", wait: { since: at + 90_000, failed: 0 } }, 90_000)).toBe(
+        "opening",
+      );
+      // Its bots, once read, stay through it.
+      const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+      const gaveUp = { why: "unreachable" } as const;
+      expect(view({ wait: { since: at, failed: 3, gaveUp } }, 90_000, 3, read)).toBe("bots");
+    });
+
+    it("says why the host stopped, and the one thing that fixes it", () => {
+      const words = (gaveUp: WaitGaveUp) =>
+        unreachedWords(studio({ status: "reconnecting", wait: { since: at, failed: 1, gaveUp } }));
+      expect(words({ why: "unreachable" })).toEqual({
+        title: "Can't reach studio.",
+        line: ["Check that the machine is online."],
+      });
+      expect(words({ why: "host-unknown", runOnce: "ssh studio" })).toEqual({
+        title: "studio isn't one of your known SSH hosts yet.",
+        line: ["Run this once in Terminal and accept it, then press Try again."],
+        code: "ssh studio",
+      });
+      expect(words({ why: "key-not-kept" })?.title).toBe("Can't check studio's key");
+      expect(lineText(words({ why: "sign-in-failed" })!.line)).toBe(
+        "Check that ssh studio works in Terminal, then press Try again.",
+      );
+      // A connection that stopped on an error of its own.
+      const malformed = { code: "MALFORMED", message: "", hint: null };
+      expect(unreachedWords(studio({ status: "error", error: malformed }))).toEqual({
+        title: "Couldn't connect to studio.",
+        line: ["Press Try again."],
+      });
+      // Not while it tries, nor for an ended session or another version, nor this Mac's engine.
+      expect(
+        unreachedWords(studio({ status: "reconnecting", wait: { since: at, failed: 4 } })),
+      ).toBeNull();
+      const ended = { code: "DEVICE_SESSION_ENDED", message: "", hint: null };
+      expect(unreachedWords(studio({ status: "error", error: ended }))).toBeNull();
+      const mismatch = { code: "PROTOCOL_MISMATCH", message: "", hint: null };
+      expect(unreachedWords(studio({ status: "error", error: mismatch }))).toBeNull();
+      expect(unreachedWords({ ...thisMac, status: "error", error: malformed })).toBeNull();
+    });
+
+    it("this computer's own engine: slow, then unreached, once the window has seen it away for 15 seconds and for five minutes", () => {
+      const away = { ...thisMac, status: "reconnecting" as const };
+      const slow = { slow: true, long: false };
+      const long = { slow: true, long: true };
+      expect(waitStage(away, at)).toBe("opening");
+      expect(waitStage({ ...away, status: "connecting" }, at, false, slow)).toBe("slow");
+      expect(waitStage(away, at, false, long)).toBe("unreached");
+      expect(waitStage({ ...away, status: "connecting" }, at, false, long)).toBe("unreached");
+      expect(waitStage({ ...away, status: "error" }, at, false, slow)).toBe("unreached");
+      // Another machine goes by its host's wait, never the window's clock.
+      const host = studio({ status: "reconnecting", wait: { since: at, failed: 9 } });
+      expect(waitStage(host, at, false, long)).toBe("opening");
+    });
+
+    it("gives the rail's foot the strip's words while the engine is away", () => {
+      expect(footWords(studio({ status: "reconnecting" }), "opening")).toBe(
+        "Connecting to studio…",
+      );
+      expect(footWords(studio({ status: "connecting" }), "slow")).toBe(
+        "Still connecting to studio…",
+      );
+      expect(footWords(studio({ status: "reconnecting" }), "trying")).toBe("Trying studio again…");
+      expect(footWords({ ...thisMac, status: "reconnecting" }, "slow")).toBe(
+        "Still connecting to this Mac…",
+      );
+      expect(footWords({ ...thisMac, status: "reconnecting" }, "unreached")).toBe("Not responding");
+      // Its own words otherwise: connected, another machine that stopped, a gateway.
+      expect(footWords(thisMac, "opening")).toBeNull();
+      const gaveUp = { since: at, failed: 3, gaveUp: { why: "unreachable" as const } };
+      expect(footWords(studio({ status: "reconnecting", wait: gaveUp }), "unreached")).toBeNull();
+      expect(footWords({ ...base, status: "reconnecting" }, "opening")).toBeNull();
     });
 
     it("F-003: is connected until this target's read of this engine's bots, and opens them, none included", () => {
@@ -377,11 +489,11 @@ describe("Settings › Machines", () => {
       expect(view({ status: "connecting", connectedAt: 12 }, 0, 0, read())).toBe("bots");
     });
 
-    it("F-150: says what to check and Try now at once when the connection stopped on an error, and never trying", () => {
+    it("F-150: is unreached at once when the connection stopped on an error, and never trying", () => {
       const malformed = { code: "MALFORMED", message: "", hint: null };
-      expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0)).toBe("waiting");
+      expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0)).toBe("unreached");
       expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0, null, true)).toBe(
-        "waiting",
+        "unreached",
       );
     });
 
@@ -418,6 +530,7 @@ describe("Settings › Machines", () => {
       expect(machinePage).toContain(">Remove studio from this Mac…<");
       expect(machinePage).toContain("Remove it and add it again with a new setup code.");
 
+      // Over a kept view, the strip says it; the line above the composer is Tailscale's check's.
       const savedWait = unescape(
         renderToStaticMarkup(
           createElement(BridgeProvider, {
@@ -426,20 +539,17 @@ describe("Settings › Machines", () => {
           }),
         ),
       );
-      expect(savedWait).toContain(
-        "Couldn't connect to studio. Remove it and add it again with a new setup code.",
-      );
-      expect(savedWait).not.toContain(">Try now<");
+      expect(savedWait).toBe("");
 
       const list = computerSection(connection);
       expect(list).toContain(">Not connected<");
     });
 
-    it("gives the rail's foot the wait's word: connecting, then reconnecting, then connected", () => {
+    it("gives the rail's foot the wait's word: connecting, reconnecting on Try now, not connected once nothing tries", () => {
       expect(loadingWord("opening")).toBe("Connecting…");
       expect(loadingWord("slow")).toBe("Connecting…");
-      expect(loadingWord("waiting")).toBe("Reconnecting…");
       expect(loadingWord("trying")).toBe("Reconnecting…");
+      expect(loadingWord("unreached")).toBe("Not connected");
       expect(loadingWord("connected")).toBe("Connected");
       for (const view of ["bots", "ended", "mismatch"] as const)
         expect(loadingWord(view)).toBeNull();

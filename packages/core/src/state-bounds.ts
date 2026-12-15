@@ -253,6 +253,7 @@ import type {
   MessageReaction,
   PairingRequest,
   ReplyReference,
+  AnsweredQuestion,
   ScopeUpgradeState,
   SendLimits,
   Task,
@@ -540,11 +541,18 @@ export const STEP: Bound = flagged<Step>()({
     taskId: ID,
     turnId: ID,
     unavailable: ENUM,
+    replied: FLAG,
   }),
   startedTask: ID,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
-const closedCard = object<ClosedCard>()({ id: ID, kind: ENUM, since: NUMBER, reason: ENUM });
+const closedCard = object<ClosedCard>()({
+  id: ID,
+  kind: ENUM,
+  since: NUMBER,
+  reason: ENUM,
+  answeredAt: NUMBER,
+});
 const runError = object<RunError>()({
   message: text(MAX_ERROR_JSON_CHARS),
   kind: NAME,
@@ -669,6 +677,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   steer: ENUM,
   earlierDelivery: ENUM,
   unanswered: FLAG,
+  onItsWay: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
 });
@@ -766,6 +775,8 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   relation: ENUM,
   exec: execDetail,
   plugin: pluginDetail,
+  // Kept whole or not at all: a cut list of files would count fewer than the change has.
+  action: json(MAX_RECORD_CHARS),
   systemAgent: systemAgentDetail,
   scope: json(MAX_RECORD_CHARS),
   decisionDigest: NAME,
@@ -828,6 +839,7 @@ const picture = object<ChatPicture>()({
 });
 const chatFile = object<ChatFile>()({
   artifactId: ID,
+  updates: ID,
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
@@ -921,6 +933,7 @@ const item = flagged<TranscriptItem>()({
   sender: ENUM,
   engineLine,
   followsCall: ID,
+  answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),
@@ -1076,7 +1089,12 @@ const connection = object<ConnectionState>()({
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
-  wait: object<MachineWait>()({ since: NUMBER, failed: NUMBER, stopped: FLAG }),
+  wait: object<MachineWait>()({
+    since: NUMBER,
+    failed: NUMBER,
+    stopped: FLAG,
+    gaveUp: json(MAX_MACHINE_RESULTS_CHARS),
+  }),
   saved: object<SavedMark>()({
     at: NUMBER,
     tasks: list(1, ID),
@@ -1106,6 +1124,8 @@ const bot = flagged<Bot>()({
   createdAt: NUMBER,
   renameId: ID,
   permissions: ENUM,
+  canUseMac: FLAG,
+  archivedTasks: NUMBER,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -2061,13 +2081,14 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   }),
   turnLimitMinutes: NUMBER,
   engineAgents: list(
-    2,
+    3,
     object<EngineAgent>()({
       agent: ENUM,
       state: ENUM,
       canInstall: FLAG,
       canSignIn: FLAG,
       installCommand: text(512),
+      signInCommand: text(512),
       installing: FLAG,
       installUnfinished: FLAG,
       signedOutBecause: ENUM,

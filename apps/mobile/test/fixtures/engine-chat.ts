@@ -109,6 +109,8 @@ export interface EngineChat {
   address: string;
   /** The engine's home: each bot's folder is `bots/<id>` in it, as its agent writes there. */
   home: string;
+  /** The engine's clock: `step` moves the time it stamps what it records with. */
+  clock: { step(ms: number): void };
   session: ReturnType<typeof createEngineSession>;
   files: AttachmentStore;
   botId: string;
@@ -276,7 +278,10 @@ export async function engineChat(
     fileLimits?: SendLimits;
   } = {},
 ): Promise<EngineChat> {
-  const { address, home } = await engine(turns, options.agent ? { agent: options.agent } : {});
+  const { address, home, clock } = await engine(
+    turns,
+    options.agent ? { agent: options.agent } : {},
+  );
   const { me, held } = await heldPeer(address, options.fileLimits);
   const botId = await makeBot(me, options.name ?? "Otto");
   const files = options.files ?? new PhoneFiles();
@@ -299,6 +304,7 @@ export async function engineChat(
     held,
     address,
     home,
+    clock,
     session,
     files,
     botId,

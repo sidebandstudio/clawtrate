@@ -17,6 +17,50 @@ const press = (me: Peer, botId: string, permissions: "full" | "ask") =>
   me.apply({ type: "setBotPermissions", botId, permissions, stamp: stamp(me.client) });
 
 describe("asking before changes on the engine", () => {
+  it("F-140 a live frame belongs to the open task on this connection, never the shared state", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Done"] }]], {
+      computerHost: {
+        async perform() {
+          return { status: "ready" };
+        },
+        close() {},
+        async preview() {
+          return { status: "frame", jpeg: "private-frame" };
+        },
+      },
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    const at = { ...stamp(me.client), hello: me.client.state.connection.hello };
+    const command = { type: "viewMac", key, full: true, stamp: at } as const;
+    expect(await me.apply(command)).toMatchObject({ jpeg: "private-frame", control: false });
+    expect(await me.apply({ type: "controlMac", take: true, stamp: at })).toBe(true);
+    expect(await me.apply(command)).toMatchObject({ control: true });
+    expect(JSON.stringify(me.client.state)).not.toContain("private-frame");
+    await expect(me.apply({ ...command, stamp: { ...at, hello: at.hello + 1 } })).rejects.toThrow();
+    await expect(me.apply({ ...command, key: "other" })).rejects.toThrow();
+  });
+  it("F-721 the bot page shows the Mac's saved switch on every connection", async () => {
+    const { address } = await engine([], {
+      computerHost: {
+        async perform() {
+          return { status: "ready" };
+        },
+        close() {},
+      },
+    });
+    const me = await peer(address);
+    const other = await peer(address);
+    const botId = await bot(me);
+    for (const on of [true, false]) {
+      await me.apply({ type: "setBotComputer", botId, on, stamp: stamp(me.client) });
+      await until(
+        other.client,
+        (state) => state.bots.find((b) => b.id === botId)?.canUseMac === on,
+      );
+    }
+  });
   it("is off for a new bot; on and off each write once, and every client reads the record", async () => {
     const { address } = await engine([]);
     const me = await peer(address);

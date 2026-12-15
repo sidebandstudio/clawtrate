@@ -1,10 +1,11 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
-import type { OpenSessionInput, ProgramLaunch } from "../adapter.ts";
+import type { AgentModel, OpenSessionInput, PermissionMode, ProgramLaunch } from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { QuestionForm } from "./asks.ts";
+import type { SettingName } from "./config.ts";
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -30,7 +31,16 @@ export interface AcpAgent {
    * The environment that binds every model call of the program to `model`, for this process only;
    * undefined when `model` cannot be bound. An agent without one is not bound.
    */
-  readonly bind?: (model: string) => Readonly<Record<string, string>> | undefined;
+  readonly bind?: (
+    model: string,
+    permissionMode?: PermissionMode,
+  ) => Readonly<Record<string, string>> | undefined;
+  /**
+   * The permission modes the binding holds the program to: given one, every call asks as it says,
+   * whatever the person's settings or the folder's. None: the program asks as its own settings
+   * say, and a session given a mode is refused.
+   */
+  readonly permissionModes?: readonly PermissionMode[];
   /**
    * A setup of the program's own, outside the person's settings, that it reads after the binding
    * and that can change where a call goes: its path, found by its name alone and never read; or
@@ -48,6 +58,54 @@ export interface AcpAgent {
   readonly majors?: readonly number[];
   /** The agent's own form of a question, read into questions; undefined for any other form. */
   readonly questionForm?: (request: unknown) => QuestionForm | undefined;
+  /**
+   * How a look reads whether the program is signed in: the arguments of one short run of it, and
+   * what its standard output says. Not given: a look says nothing of its sign-in.
+   */
+  readonly signInList?: {
+    readonly args: readonly string[];
+    /** Whether it lists any sign-in; undefined when its output can't be read as such a list. */
+    readonly read: (stdout: string) => boolean | undefined;
+  };
+  /**
+   * How a look lists the models the program can run: the arguments of one short run of it, and
+   * what its standard output says, read; undefined when it says nothing usable. Not given: a look
+   * only finds the program.
+   */
+  /**
+   * The arguments of one short run of the program that removes the conversation `id`, which a
+   * look opened only to learn its default model; undefined for an id it won't pass on.
+   */
+  readonly removeConversation?: (id: string) => readonly string[] | undefined;
+  readonly modelList?: {
+    readonly args: readonly string[];
+    readonly read: (stdout: string) => readonly AgentModel[] | undefined;
+  };
+  /**
+   * For an agent with no `modelList`: how a look reads its models from a session it opens with no
+   * model, from what its model setting lists and names as current; undefined when that is nothing
+   * usable. The same session tells a sign-in it needs: it is refused with the protocol's own code.
+   */
+  readonly sessionModels?: (
+    values: readonly string[],
+    current: string | undefined,
+  ) => readonly AgentModel[] | undefined;
+  /**
+   * How long a session that opened with no model setting waits for one in a later
+   * `config_option_update`: an agent that can answer before its model list has loaded. Not given:
+   * a session opens with the settings its answer gives.
+   */
+  readonly modelSettingWaitMs?: number;
+  /**
+   * The ids the agent gives its settings by, read when it gives one with no category. Not given:
+   * only a category names a setting.
+   */
+  readonly settingIds?: Partial<Record<SettingName, string>>;
+  /**
+   * The kinds of a permission request's options shown to the person; the agent's other options
+   * are left out, never answered. Not given: every option it gives.
+   */
+  readonly permissionKinds?: readonly string[];
 }
 
 /** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */

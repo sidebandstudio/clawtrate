@@ -269,8 +269,12 @@ export function FilesTab({
       { kind: "task" },
       {
         kind: "file",
-        source: "task",
+        source: request.source,
         path: request.path,
+        // Search finds files only on the engine, which names them by their path in the folder.
+        ...(request.source === "workspace"
+          ? { name: request.path.split("/").pop()!, folder: folderOf(request.path) }
+          : {}),
         size: null,
         view: request.view,
         stepId: request.stepId,
@@ -923,12 +927,15 @@ function FolderLevel({
     if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   }, [menu]);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
+  const [filter, setFilter] = useState("");
+  const query = filter.trim().toLowerCase();
   const sorted = [...folder.entries].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
     if (sort === "modified")
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
     return a.name.localeCompare(b.name);
   });
+  const shown = query ? sorted.filter((entry) => entry.name.toLowerCase().includes(query)) : sorted;
   const partial = folder.entries.length < folder.totalEntries;
   const moreRef = useRef<HTMLButtonElement>(null);
   return (
@@ -1048,11 +1055,37 @@ function FolderLevel({
               </button>
             </div>
           )}
+          {/* Kept while it filters, so a folder that shrank can still be shown whole again. */}
+          {(folder.entries.length > FILTER_FROM || filter !== "") && (
+            <div className="files-filter">
+              <input
+                className="input"
+                type="search"
+                placeholder="Filter by name"
+                aria-label="Filter this folder by name"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && filter) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setFilter("");
+                  }
+                }}
+              />
+              {query && (
+                <p role="status">
+                  {shown.length} of {folder.entries.length.toLocaleString("en-US")}{" "}
+                  {partial ? "loaded items" : "items"}
+                </p>
+              )}
+            </div>
+          )}
           {sorted.length === 0 ? (
             <p className="files-note">This folder is empty.</p>
           ) : (
             <ul className="file-list" onKeyDown={onRowKeys} aria-label={title}>
-              {sorted.map((entry) => (
+              {shown.map((entry) => (
                 <FileRow
                   key={entry.path}
                   rowKey={`folder:${entry.path}`}

@@ -2,6 +2,7 @@
 // Pure, so the unit tests cover it.
 
 import {
+  approvalHeadline,
   botMainConversation,
   gatewayBotHidden,
   gatewayStamp,
@@ -234,6 +235,18 @@ export function tasksForBotList(bot: Bot, tasks: readonly Task[], includeMain: b
     : listed;
 }
 
+export const PROFILE_TASKS = 5;
+
+/** A profile's first rows of a bot's tasks, and whether there are more; null until they are read. */
+export function profileTasks(
+  bot: Bot,
+  tasks: readonly Task[] | undefined,
+): { shown: Task[]; more: boolean } | null {
+  if (tasks === undefined) return null;
+  const all = tasksForBotList(bot, tasks, true);
+  return { shown: all.slice(0, PROFILE_TASKS), more: all.length > PROFILE_TASKS };
+}
+
 export type TaskRow = {
   task: Task;
   title: string;
@@ -285,6 +298,8 @@ export type WorkRow = {
   draft?: string;
   card?: string;
   question?: string | null;
+  /** A waiting approval's call, shown under its plain words. */
+  call?: string;
 };
 
 export function homeWork(
@@ -341,12 +356,17 @@ export function homeWork(
           })),
         ...(transcript?.approvals ?? [])
           .filter((card) => card.status === "pending")
-          .map((card) => ({
-            card: card.id,
-            badge: "Approval" as const,
-            at: card.createdAt ?? 0,
-            preview: card.plugin?.title ?? "",
-          })),
+          .map((card) => {
+            const prompt = card.plugin?.title ?? "";
+            const headline = card.action ? approvalHeadline(card.action, prompt) : null;
+            return {
+              card: card.id,
+              badge: "Approval" as const,
+              at: card.createdAt ?? 0,
+              preview: headline?.words ?? prompt,
+              ...(headline && { call: headline.call }),
+            };
+          }),
       ].sort((a, b) => a.at - b.at);
       const first = cards[0];
       const request = { ...row };

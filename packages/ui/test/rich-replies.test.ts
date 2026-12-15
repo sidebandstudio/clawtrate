@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "../src/Markdown.tsx";
-import { fileRequest, isFileLink, linkedName } from "../src/ReplyFiles.tsx";
+import { isFileLink } from "../src/ReplyFiles.tsx";
 import { personalityExcerpt } from "../src/bots/Personality.tsx";
 import { replyPageOf } from "../src/reply-markup.ts";
 import { replyBlockOf } from "../src/work/CodeBlock.tsx";
@@ -16,7 +16,7 @@ const fence = (language: string, code: string, mark = "~~~") =>
   [mark + language, code, mark].join("\n");
 
 describe("Files named in a bot's words", () => {
-  it("F-115: local paths are never links and a request uses the file name alone", () => {
+  it("F-115: a path the engine didn't hand is the bot's words alone: no link, no card, nothing to press", () => {
     for (const url of [
       "sandbox:/work/route%20notes.docx?token=secret#notes",
       "file:///work/route%20notes.docx",
@@ -25,22 +25,14 @@ describe("Files named in a bot's words", () => {
       "../work/route%20notes.docx",
       "route%20notes.docx",
       "C:/work/route%20notes.docx",
+      "clawtrate://file/other/other/id",
     ]) {
       expect(isFileLink(url)).toBe(true);
       const html = draw("[Open draft](" + url + ")");
-      expect(html).toContain("Path only.");
-      expect(html).toContain("route notes.docx");
-      expect(html).not.toMatch(/href=|secret|\/work\//);
-      expect(fileRequest(linkedName(url))).toBe(
-        "Please attach the original file “route notes.docx” here, including its comments.",
+      expect(html).toBe(
+        '<div class="md" data-markdown="" data-reply="short"><p>Open draft</p></div>',
       );
     }
-    expect(linkedName("file://internal")).toBe("File");
-    expect(linkedName("sandbox://private.example")).toBe("File");
-    expect(linkedName("file:///out/%E2%80%AEa%0Ab.pdf")).toBe("ab.pdf");
-    expect(linkedName("../test%XY.txt")).toBe("test%XY.txt");
-    expect(linkedName("C:\\work\\résumé.docx")).toBe("résumé.docx");
-    expect(linkedName("clawtrate://file/other/other/id")).toBe("File");
   });
 
   it("F-115: normal web links work, unsupported schemes stay words and no remote image loads", () => {
@@ -50,8 +42,22 @@ describe("Files named in a bot's words", () => {
     expect(html).toContain('href="https://example.org/guide"');
     expect(html).toContain('rel="noreferrer noopener"');
     expect(html.match(/href=/g)).toHaveLength(1);
-    expect(html).not.toMatch(/javascript:|<img|outside\.example|reply-path/);
-    expect(draw("[Draft](file:///docs/draft.docx)", false)).not.toMatch(/href=|reply-path/);
+    expect(html).not.toMatch(/javascript:|<img|outside\.example/);
+    expect(draw("[Draft](file:///docs/draft.docx)", false)).not.toMatch(/href=/);
+  });
+
+  it("F-065: an email link is words to copy, with its address, and a web link stays a link", () => {
+    for (const reply of [true, false]) {
+      const html = draw(
+        "Write [to the team](mailto:team@example.com), ada@example.com, [Pip](xmpp:pip@example.com) or [the guide](https://example.org/guide).",
+        reply,
+      );
+      expect(html).toContain(
+        "Write to the team (team@example.com), ada@example.com, Pip (xmpp:pip@example.com) or ",
+      );
+      expect(html).toContain('<a href="https://example.org/guide"');
+      expect(html.match(/<a /g)).toHaveLength(1);
+    }
   });
 });
 

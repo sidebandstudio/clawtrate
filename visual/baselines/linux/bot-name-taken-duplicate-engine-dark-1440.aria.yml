@@ -44,7 +44,7 @@
   - button "Hide work panel" [pressed]
   - heading "Otto" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Otto anything, or to put work in a task.
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
@@ -63,6 +63,7 @@
   - tabpanel "Settings":
     - heading "About" [level=3]
     - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]
     - button "Duplicate…"
