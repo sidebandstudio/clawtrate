@@ -220,7 +220,9 @@ it("F-728: the chat's Back and More are round buttons, as Back is on every other
   expect(renderer!.root.findAllByType("BackButton" as never)).toHaveLength(0);
   // A native menu draws its own press: the round circle sits behind it, inside its touch area.
   for (const id of ["back", "chat-more"]) {
-    const control = renderer!.root.find((node) => node.props.testID === id && node.type === "View");
+    const control = renderer!.root.find(
+      (node) => node.props.testID === id && (node.type as unknown) === "View",
+    );
     const fills = control.parent!.children.filter(
       (node) => typeof node !== "string" && node.props.testID === "round-fill",
     );

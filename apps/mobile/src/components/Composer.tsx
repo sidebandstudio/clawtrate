@@ -391,10 +391,7 @@ export function Composer({
   // Files go only into a named gateway's draft: one named later doesn't take them along. A new
   // task takes them only on the engine, which makes the task and then sends them into it.
   const attaches =
-    !sample &&
-    !firstMessage &&
-    (taskKey !== null || connection.engine === true) &&
-    named(draftKey);
+    !sample && !firstMessage && (taskKey !== null || connection.engine === true) && named(draftKey);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const told = useRef<Map<string, string> | null>(null);

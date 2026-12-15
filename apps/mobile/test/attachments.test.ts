@@ -873,7 +873,9 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
         .filter((type) => ["newTask", "createTask", "sendMessage"].includes(type)),
     ).toEqual(["newTask", "sendMessage"]);
     await settle(() => sent().length === 1);
-    expect(sent()).toMatchObject([{ text: "Here is the disk report", files: [expect.any(String)] }]);
+    expect(sent()).toMatchObject([
+      { text: "Here is the disk report", files: [expect.any(String)] },
+    ]);
     expect(one(drawn, "composer-field").props.value).toBe("");
     expect(all(drawn, "attached")).toHaveLength(0);
   });
