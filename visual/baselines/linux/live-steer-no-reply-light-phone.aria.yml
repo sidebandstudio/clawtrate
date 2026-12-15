@@ -75,15 +75,15 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "You":
       - paragraph: Only the photos folder, please.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - text: Otto finished without replying.
     - group: Worked for 22s 1 action
     - status

@@ -493,7 +493,11 @@ test.describe("message actions", () => {
     const bubble = turn.locator(".msg > .bubble").last();
     await bubble.hover();
     await expect.poll(() => shown(actions)).toBe(true);
-    expect(await names(actions)).toEqual(["Add a reaction", "Reply in a thread", "More"]);
+    expect(await names(actions)).toEqual([
+      "Add a reaction to Otto's message",
+      "Reply in a thread to Otto's message",
+      "More for Otto's message",
+    ]);
     const bar = (await actions.boundingBox())!;
     const box = (await bubble.boundingBox())!;
     // No room past its words: above where they end, as a long reply's.
@@ -505,15 +509,75 @@ test.describe("message actions", () => {
     await expect.poll(() => shown(actions)).toBe(false);
   });
 
+  test("F-066: the transcript is one Tab stop: Tab from the header reaches the message field in as many stops however long the chat", async ({
+    page,
+  }) => {
+    await open(page);
+    const field = page.locator(".composer-input");
+    const stops = async () => {
+      await page.locator(".conversation-header .title-pill").focus();
+      await expect(page.locator(".conversation-header .title-pill")).toBeFocused();
+      for (let count = 1; count <= 100; count++) {
+        await page.keyboard.press("Tab");
+        if (await field.evaluate((el) => el === document.activeElement)) return count;
+      }
+      return Infinity;
+    };
+    const short = await stops();
+    expect(short).toBeLessThan(Infinity);
+    await addMessages(
+      page,
+      Array.from({ length: 30 }, (_, index) => ({
+        id: `row-many-${index}`,
+        role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+        text: `Message ${index + 1} of a long chat.`,
+      })),
+    );
+    expect(await stops()).toBe(short);
+  });
+
+  test("F-066: Up and Down move between messages, and Tab from a message reaches what it offers, named for whose message it is", async ({
+    page,
+  }) => {
+    await open(page);
+    const units = page.getByTestId("message");
+    const group = (index: number) => units.nth(index).locator(".msg").first();
+    const at = await units.evaluateAll((all) =>
+      all.findIndex((each) => each.textContent?.includes("Nothing alarming that I can see")),
+    );
+    // From the transcript, Down goes to the first message in view.
+    await page.getByTestId("transcript").focus();
+    await page.keyboard.press("ArrowDown");
+    expect(
+      await page.evaluate(() => document.activeElement?.matches(".msg-unit .msg") === true),
+    ).toBe(true);
+    await group(at).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(group(at + 1)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(group(at)).toBeFocused();
+    // Its replies link, then its actions, each named for Otto's message.
+    await page.keyboard.press("Tab");
+    await expect(units.nth(at).getByTestId("replies-link")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
+      units.nth(at).getByRole("button", { name: "Add a reaction to Otto's message", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    expect(await units.nth(at).evaluate((el) => el.contains(document.activeElement))).toBe(false);
+  });
+
   test("F-066: the actions are one tab stop; Left and Right move between them and they show while focused", async ({
     page,
   }) => {
     await open(page);
     const actions = answer(page).getByTestId("message-actions");
     const react = actions.getByRole("button", { name: "Add a reaction" });
+    // Not a Tab stop of its own until focus is on its message.
+    await expect(react).toHaveAttribute("tabindex", "-1");
+    await react.focus();
     await expect(react).toHaveAttribute("tabindex", "0");
     await expect(actions.getByRole("button", { name: "More" })).toHaveAttribute("tabindex", "-1");
-    await react.focus();
     await expect.poll(() => shown(actions)).toBe(true);
     await page.keyboard.press("ArrowRight");
     await expect(actions.getByRole("button", { name: "Reply in a thread" })).toBeFocused();
@@ -1036,7 +1100,7 @@ test.describe("message actions", () => {
     const turn = report(page);
     await expect(turn.getByRole("button", { name: /reaction/ })).toHaveCount(0);
     await expect(turn.getByRole("img", { name: "👍 2 reactions" })).toBeVisible();
-    expect(await names(turn.getByTestId("message-actions"))).toEqual(["More"]);
+    expect(await names(turn.getByTestId("message-actions"))).toEqual(["More for Otto's message"]);
   });
 });
 

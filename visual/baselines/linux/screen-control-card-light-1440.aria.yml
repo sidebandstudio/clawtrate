@@ -44,11 +44,11 @@
     - group "You":
       - paragraph: Take a screenshot of the computer's screen and tell me what's open.
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "Otto":
       - paragraph: "I can't see the screen: this gateway has nothing set up to control it."
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - group:
       - text: Worked 1 action 1 failed
       - group:

@@ -10,11 +10,11 @@
     - group "You":
       - paragraph: How much space is left on the disk?
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group "main":
       - paragraph: About 40 GB are free. The cache uses most of the rest.
     - toolbar "Actions for main's message":
-      - button "More"
+      - button "More for main's message"
     - paragraph: OpenClaw updated to 2026.11.10
     - group: Message text
     - status
