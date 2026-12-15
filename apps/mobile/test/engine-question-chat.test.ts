@@ -273,7 +273,9 @@ describe("a bot's question card in a chat on the engine", () => {
     // With the keyboard down the card shows the question: no bar says it twice (#2805).
     expect(all(renderer, "answer-bar")).toHaveLength(0);
     await focusField(renderer);
-    expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    // The bar says what Send answers; the card alone shows the question (#2805).
+    expect(one(renderer, "answer-bar").props.accessibilityLabel).toBe(`Answering ${chat.bot().name}`);
+    expect(all(renderer, "reply-bar-text")).toHaveLength(0);
     await act(async () => one(renderer, "composer-field").props.onBlur());
     expect(all(renderer, "answer-bar")).toHaveLength(0);
     await focusField(renderer);
@@ -281,7 +283,7 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(field().placeholder).toBe(`Ask ${chat.bot().name}`);
     focus.mockClear();
     await press(one(renderer, "question-own"));
-    expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    expect(one(renderer, "answer-bar").props.accessibilityLabel).toBe(`Answering ${chat.bot().name}`);
     expect(field().placeholder).toBe("Your answer");
     expect(focus).toHaveBeenCalledOnce();
     await act(async () => field().onChangeText("Coast weekend"));
@@ -315,7 +317,7 @@ describe("a bot's question card in a chat on the engine", () => {
     });
     expect(one(renderer, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
     await press(one(renderer, "answer-resume"));
-    expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    expect(one(renderer, "answer-bar").props.accessibilityLabel).toBe(`Answering ${chat.bot().name}`);
     await act(async () => renderer.unmount());
     const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
       runtime,
@@ -344,7 +346,7 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(one(again, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
     await press(one(again, "answer-resume"));
     await focusField(again);
-    expect(one(again, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    expect(one(again, "answer-bar").props.accessibilityLabel).toBe(`Answering ${chat.bot().name}`);
   });
 
   it("F-704: closing a sending answer cannot turn its words into a second send", async () => {
@@ -700,7 +702,7 @@ describe("a reply in a thread while a question is open, on the engine", () => {
     await threadWithDraft(renderer, "By the coast");
     expect(all(renderer, "thread-write")).toHaveLength(0);
     await press(one(renderer, "thread-close"));
-    expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    expect(one(renderer, "answer-bar").props.accessibilityLabel).toBe(`Answering ${chat.bot().name}`);
     expect(one(renderer, "composer-field").props.value).toBe("By the coast");
     await press(one(renderer, "send"));
     await settle(() => chat.sent("request.answer").length === 1);

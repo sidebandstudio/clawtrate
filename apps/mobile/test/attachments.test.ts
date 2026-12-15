@@ -859,12 +859,48 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
   });
 
-  it('F-284: a new task\'s composer has no "+": a new task takes no files', async () => {
-    const { drawn } = await onEngine({ newTask: true });
-    expect(all(drawn, "composer-field")).toHaveLength(1);
-    expect(all(drawn, "attach")).toHaveLength(0);
-    // The field keeps its own left edge in the bar then.
-    expect(one(drawn, "composer").props.style.paddingLeft).toBe(16);
+  it('F-708 F-284: a new task\'s composer has "+", and Send makes the task and sends the files into it', async () => {
+    const { drawn, sent } = await onEngine({ newTask: true });
+    expect(all(drawn, "attach")).toHaveLength(1);
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    const made = () => drawn.commands.filter((each) => each.type === "sendMessage");
+    await settle(() => made().length === 1);
+    expect(
+      drawn.commands
+        .map((each) => each.type)
+        .filter((type) => ["newTask", "createTask", "sendMessage"].includes(type)),
+    ).toEqual(["newTask", "sendMessage"]);
+    await settle(() => sent().length === 1);
+    expect(sent()).toMatchObject([{ text: "Here is the disk report", files: [expect.any(String)] }]);
+    expect(one(drawn, "composer-field").props.value).toBe("");
+    expect(all(drawn, "attached")).toHaveLength(0);
+  });
+
+  it("F-708 F-284: a new task's message with files that is refused goes into the same task on Send again", async () => {
+    let refusals = 1;
+    const { drawn } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0 ? new Error("Not now.") : null,
+      },
+    );
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
+    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
+    await press(one(drawn, "send"));
+    const sent = () =>
+      drawn.commands.filter(
+        (each): each is Extract<BridgeCommand, { type: "sendMessage" }> =>
+          each.type === "sendMessage",
+      );
+    await settle(() => sent().length === 2 && one(drawn, "composer-field").props.value === "");
+    expect(drawn.commands.filter((each) => each.type === "newTask")).toHaveLength(1);
+    expect(new Set(sent().map((each) => each.key)).size).toBe(1);
   });
 
   it("F-284: the files go with the words in one message, each read only as it is sent; the copies go once the engine has them", async () => {

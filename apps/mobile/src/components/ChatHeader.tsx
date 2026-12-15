@@ -18,9 +18,9 @@ import { AvatarMotion } from "./AvatarMotion.tsx";
 import type { Sidebar } from "../presentation/vertical-bar.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
-import { BackIcon, SidebarIcon } from "./icons.tsx";
+import { SidebarIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
-import { HEADER_FONT_SCALE_LIMIT } from "./Top.tsx";
+import { BackButton, HEADER_FONT_SCALE_LIMIT } from "./Top.tsx";
 import { Txt } from "./ui.tsx";
 
 const FACE_SIZE = 76;
@@ -159,6 +159,7 @@ export function ChatHeader({
     >
       {!vertical && !sidebar && backMenu && (
         <ChatMenuButton
+          round
           back
           buttonLabel={back}
           tint={c.text}
@@ -177,14 +178,19 @@ export function ChatHeader({
         />
       )}
       {!vertical && !sidebar && !backMenu && (
-        <Control
-          id="back"
-          label={back}
-          onPress={onBack}
-          place={duo ? { right: edge + CONTROL_SIZE } : { left: edge }}
+        <View
+          style={{
+            position: "absolute",
+            top: edge,
+            ...(duo ? { right: edge + CONTROL_SIZE } : { left: edge }),
+            width: CONTROL_SIZE,
+            height: CONTROL_SIZE,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
-          <BackIcon color={c.text} />
-        </Control>
+          <BackButton label={back} onPress={onBack} />
+        </View>
       )}
       {!vertical && sidebar && (
         <Control
@@ -270,6 +276,7 @@ export function ChatHeader({
       {!vertical && more && (
         <ChatMenuButton
           {...more}
+          round
           tint={c.text}
           style={{
             position: "absolute",

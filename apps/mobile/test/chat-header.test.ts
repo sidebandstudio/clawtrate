@@ -195,3 +195,36 @@ it("F-668: the vertical split chat puts Hide list and More in the rail without B
   expect(toggle).toHaveBeenCalledOnce();
   expect(back).not.toHaveBeenCalled();
 });
+
+it("F-728: the chat's Back and More are round buttons, as Back is on every other screen", async () => {
+  const onBack = vi.fn();
+  await act(async () => {
+    renderer = create(createElement(ChatHeader, { ...props, onBack }));
+  });
+  const button = renderer!.root.findByType("BackButton" as never);
+  expect(button.props.label).toBe("Back to bots");
+  button.props.onPress({ nativeEvent: {} });
+  expect(onBack).toHaveBeenCalledOnce();
+
+  const menu = { offer: 1, rows: [] };
+  const choose = vi.fn();
+  await act(async () =>
+    renderer!.update(
+      createElement(ChatHeader, {
+        ...props,
+        backMenu: { menu, choose },
+        more: { menu, focus: false, buttonLabel: "More", onChoose: vi.fn() },
+      }),
+    ),
+  );
+  expect(renderer!.root.findAllByType("BackButton" as never)).toHaveLength(0);
+  // A native menu draws its own press: the round circle sits behind it, inside its touch area.
+  for (const id of ["back", "chat-more"]) {
+    const control = renderer!.root.find((node) => node.props.testID === id && node.type === "View");
+    const fills = control.parent!.children.filter(
+      (node) => typeof node !== "string" && node.props.testID === "round-fill",
+    );
+    expect(fills).toHaveLength(1);
+    expect(control.props.style).toMatchObject({ position: "absolute", top: 0, left: 0 });
+  }
+});

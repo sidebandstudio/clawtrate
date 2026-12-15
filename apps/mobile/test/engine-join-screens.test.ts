@@ -6,6 +6,7 @@ import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
+import { BackIcon } from "../src/components/icons.tsx";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import {
@@ -332,6 +333,31 @@ describe("joining an engine, on screen", () => {
     }
   });
 
+  it("F-507: the review has one way back, the round Back at the top, and centres its words as the paste page does", async () => {
+    const { renderer } = await pasteAndReview("paired");
+    const back = renderer.root.find(
+      (node) => (node.type as unknown) === "Pressable" && node.props.testID === "setup-code-back",
+    );
+    // The round Back, as on the paste page, and no Cancel beside Connect.
+    expect(back.findAllByType(BackIcon)).toHaveLength(1);
+    expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code"]);
+    const centred = (label: string) =>
+      Object.assign(
+        {},
+        ...[
+          renderer.root.find(
+            (node) => (node.type as unknown) === "Text" && node.props.accessibilityLabel === label,
+          ).props.style,
+        ].flat(Infinity),
+      );
+    expect(centred(`Connect to ${HOST}?`)).toMatchObject({ textAlign: "center" });
+    expect(centred(`This code leads to ${HOST}, on this device.`)).toMatchObject({
+      textAlign: "center",
+    });
+    await press(renderer, "setup-code-back");
+    expect(ids(renderer)).toContain("review-setup-code");
+  });
+
   it("reviews an engine's code with no time and a true line, and connects with no approval", async () => {
     const { renderer } = await pasteAndReview("paired");
     expect(spoken(renderer)).toEqual(
@@ -342,7 +368,7 @@ describe("joining an engine, on screen", () => {
     );
     expect(texts(renderer).some((text) => text.includes("encrypted"))).toBe(false);
     expect(texts(renderer).some((text) => text.startsWith("Expires at"))).toBe(false);
-    expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code", "cancel-setup-code"]);
+    expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code"]);
     await press(renderer, "connect-setup-code");
 
     // Drawn as the link wrote it, which is the host it dials: never as a URL parser rewrites it.
