@@ -41,7 +41,7 @@ async function openMemory(page: Page) {
   await expect(toggle).toBeVisible();
   if ((await toggle.getAttribute("aria-label")) === "Show work panel") await toggle.click();
   await expect(pane).toBeVisible();
-  await pane.getByRole("tab", { name: "Settings" }).click();
+  await pane.getByRole("button", { name: "Bot settings" }).click();
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   const memory = page.getByTestId("memory-page");
   await expect(memory.getByRole("heading", { name: "What Otto remembers" })).toBeVisible();

@@ -22,7 +22,15 @@ import {
   type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
-import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
+import {
+  BackIcon,
+  FileIcon,
+  FolderIcon,
+  RefreshIcon,
+  SearchIcon,
+  SortIcon,
+  WarnIcon,
+} from "../icons.tsx";
 import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
@@ -56,6 +64,8 @@ import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
 import { SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
+import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
+import { LibrarySearch } from "./LibrarySearch.tsx";
 
 export type Level =
   | { kind: "task" }
@@ -415,6 +425,9 @@ export function FilesTab({
     () => (transcript ? fileMarks(transcript) : new Map<string, FileMark>()),
     [transcript],
   );
+  // The Library's search, kind and order: kept while the task's Library is open, a file opened
+  // from it and closed again included.
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>(NO_FILTER);
 
   return (
     <div className="files" ref={rootRef} onKeyDown={onKey} data-testid="files">
@@ -424,6 +437,8 @@ export function FilesTab({
           marks={marks}
           bot={bot}
           online={online}
+          filter={libraryFilter}
+          onFilter={setLibraryFilter}
           transcript={transcript}
           now={now}
           sent={sent}
@@ -634,6 +649,8 @@ function TaskLevel({
   marks,
   bot,
   online,
+  filter,
+  onFilter,
   transcript,
   now,
   sent,
@@ -646,6 +663,8 @@ function TaskLevel({
   marks: Map<string, FileMark>;
   bot: string;
   online: boolean;
+  filter: LibraryFilter;
+  onFilter: (next: LibraryFilter) => void;
   transcript: Transcript | undefined;
   now: number;
   sent: SentList;
@@ -655,7 +674,6 @@ function TaskLevel({
   onOpen: (file: TaskFile) => void;
   onWorkspace: () => void;
 }) {
-  const [filter, setFilter] = useState("");
   const { list, loading, error } = files;
   const all = list?.files ?? [];
   // A file being written that the list does not have yet shows at the top of Changed.
@@ -670,19 +688,26 @@ function TaskLevel({
       size: null,
       updatedAt: null,
     }));
-  const query = filter.trim().toLowerCase();
-  const matches = (file: TaskFile) => !query || file.path.toLowerCase().includes(query);
   const newest = (a: TaskFile, b: TaskFile) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-  const changed = [
-    ...writingNew,
-    ...all.filter((file) => file.kind === "modified").sort(newest),
-  ].filter(matches);
-  const read = all
-    .filter((file) => file.kind === "read")
-    .sort(newest)
-    .filter(matches);
-  const sentRows = sent.rows.filter((row) => !query || row.file.name.toLowerCase().includes(query));
+  // A task's file is searched by its path, as the row shows its folder; one sent in chat by name.
+  const nameOf = (file: TaskFile) => file.name;
+  const pathOf = (file: TaskFile) => file.path;
+  const changed = shownFiles(
+    [...writingNew, ...all.filter((file) => file.kind === "modified").sort(newest)],
+    filter,
+    nameOf,
+    pathOf,
+  );
+  const read = shownFiles(
+    all.filter((file) => file.kind === "read").sort(newest),
+    filter,
+    nameOf,
+    pathOf,
+  );
+  const sentRows = shownFiles(sent.rows, filter, (row) => row.file.name);
   const total = all.length + writingNew.length + sent.rows.length;
+  const shown = changed.length + read.length + sentRows.length;
+  const narrowed = narrowing(filter);
   // The first group: what the bot handed over in this task (F-635).
   const sentGroup = (
     <SentInChat list={sent} rows={sentRows} now={now} hostReads={hostReads} onOpen={onOpenSent} />
@@ -765,31 +790,24 @@ function TaskLevel({
           </button>
         </div>
       )}
-      {total > FILTER_FROM && (
-        <div className="files-filter">
-          <input
-            className="input"
-            type="search"
-            placeholder="Filter by name"
-            aria-label="Filter this task's files by name"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && filter) {
-                event.preventDefault();
-                event.stopPropagation();
-                setFilter("");
-              }
-            }}
-          />
-          {query && (
-            <p role="status">
-              {changed.length + read.length + sentRows.length} of {total} files
-            </p>
-          )}
-        </div>
+      {total > 0 && (
+        <LibrarySearch
+          filter={filter}
+          onFilter={onFilter}
+          status={narrowed ? `${shown} of ${total} files` : null}
+        />
       )}
-      {total === 0 ? (
+      {total > 0 && shown === 0 ? (
+        <div className="work-empty" data-testid="library-no-match">
+          <span className="empty-mark">
+            <SearchIcon />
+          </span>
+          <h3>No matching files</h3>
+          <button type="button" className="button" onClick={() => onFilter(NO_FILTER)}>
+            Show all files
+          </button>
+        </div>
+      ) : total === 0 ? (
         <div className="work-empty">
           <span className="empty-mark">
             <FileIcon />
@@ -825,7 +843,7 @@ function TaskLevel({
               {list.incomplete
                 ? "More of this task's files didn't fit here."
                 : `${list.omitted} more of this task's files didn't fit here.`}{" "}
-              The filter searches only the files listed above.
+              Search covers only the files listed above.
             </p>
           )}
         </div>

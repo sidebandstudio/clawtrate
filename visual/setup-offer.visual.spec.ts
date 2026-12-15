@@ -37,7 +37,7 @@ const pane = (page: Page) => page.getByTestId("work-panel");
 
 async function openSettings(page: Page) {
   if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Bot settings" }).click();
 }
 
 async function closePane(page: Page) {
@@ -96,15 +96,16 @@ for (const size of [WIDE, PHONE]) {
 
       // Another tab of the Work pane and back, by mouse, then by keyboard.
       await openSettings(page);
-      await page.getByRole("tab", { name: "Files" }).click();
-      await page.getByRole("tab", { name: "Settings" }).click();
-      await page.getByRole("tab", { name: "Settings" }).focus();
-      await page.keyboard.press("ArrowLeft");
-      await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute(
-        "aria-selected",
+      await page.getByRole("tab", { name: "Library" }).click();
+      await page.getByRole("button", { name: "Bot settings" }).click();
+      await page.getByRole("tab", { name: "Library" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("button", { name: "Bot settings" })).toHaveAttribute(
+        "aria-pressed",
         "false",
       );
-      await page.keyboard.press("ArrowRight");
+      await page.getByRole("button", { name: "Bot settings" }).focus();
+      await page.keyboard.press("Enter");
       await offeredOnce(page);
 
       // The pane closed and opened, by keyboard, then by mouse.
@@ -112,7 +113,7 @@ for (const size of [WIDE, PHONE]) {
       await page.keyboard.press("ControlOrMeta+\\");
       await expect(pane(page)).toBeHidden();
       await page.keyboard.press("ControlOrMeta+\\");
-      await page.getByRole("tab", { name: "Settings" }).click();
+      await page.getByRole("button", { name: "Bot settings" }).click();
       await expect(row(page)).toContainText(JOB);
       // On a phone the pane covers the conversation and closes from its own bar.
       await (

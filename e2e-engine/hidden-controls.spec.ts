@@ -20,7 +20,7 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
   await expect(pane).toBeVisible();
   const tabs = pane.getByRole("tablist", { name: "Work" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Details", "Files", "Settings"]);
+  await expect(tabs.getByRole("tab")).toHaveText(["Details", "Library", "Instructions"]);
   await expect(pane.getByRole("tab", { name: /Computer/ })).toHaveCount(0);
 
   // The computer the engine runs on, and that it runs: no address.
@@ -137,7 +137,7 @@ test("a bot on the engine is copied, exported and imported from its four places"
   // The bot's Settings tab, under Manage.
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Settings" }).click();
+  await pane.getByRole("button", { name: "Bot settings" }).click();
   const settings = pane.getByTestId("bot-settings");
   await expect(settings.getByRole("heading", { name: "Manage" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Delete bot…" })).toBeVisible();
