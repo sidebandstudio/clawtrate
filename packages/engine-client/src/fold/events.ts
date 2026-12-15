@@ -227,7 +227,7 @@ export const PROJECT: Record<string, Projector> = {
       role: "bot",
       text: text(payload, "text"),
       status: "whole",
-      turnId: null,
+      turnId: typeof payload.turnId === "string" ? payload.turnId : null,
       fromBot: null,
       file: payload.file as Message["file"],
       files: [],

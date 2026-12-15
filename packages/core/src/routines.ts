@@ -220,6 +220,9 @@ export type RunConversation =
       /** The message was longer than `MAX_RUN_MESSAGE_CHARS` and is cut. */
       messageCut: boolean;
       items: TranscriptItem[];
+      /** On the engine, only the turn the routine's message started. */
+      waiting?: boolean;
+      actions?: string[];
       omitted: number;
     }
   | { status: "none"; reason: "no-session" | "not-kept" | "too-long"; error: string | null };
