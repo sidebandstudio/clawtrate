@@ -653,7 +653,7 @@ export function NewBot({
       ref={jobRef}
       className="input b-job"
       id="b-job"
-      rows={2}
+      rows={optional ? 1 : 2}
       maxLength={MAX_BOT_JOB_CHARS}
       placeholder={JOB_EXAMPLE}
       value={draft.job}
@@ -830,7 +830,13 @@ export function NewBot({
             onClick={() => void create()}
             data-testid="create"
           >
-            {preparing ? "Creating…" : createLabel(startersShown ? ticked.length : 0)}
+            {preparing
+              ? "Creating…"
+              : startersShown && ticked.length > 0
+                ? createLabel(ticked.length)
+                : jobGiven(draft.job)
+                  ? CREATE_AND_SET_UP
+                  : createLabel(0)}
           </button>
         )}
         {line && !preparing && (
@@ -1072,7 +1078,7 @@ export function NewBot({
 
   return (
     <Dialog kind="create" labelledBy="create-title" onClose={onClose} testId="new-bot">
-      <div className="b-sheet">
+      <div className="b-sheet" data-first={first || undefined}>
         {head}
         <div className="b-body">{body}</div>
         {foot && <footer className="b-foot">{foot}</footer>}

@@ -39,6 +39,6 @@
         - checkbox "Keeper Ask it about its machine’s disks, logs and backups"
         - text: Keeper Ask it about its machine’s disks, logs and backups
   - contentinfo:
-    - button "Create bot"
+    - button "Create and set up"
   - status
 - status

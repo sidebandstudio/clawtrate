@@ -122,10 +122,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "placeholder",
         "For example: keeps my reading list and tells me what to read next",
       );
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeVisible();
       await job.fill(JOB);
+      const create = dialog.getByRole("button", { name: "Create and set up" });
+      await expect(create).toBeVisible();
+      // At desktop width the whole dialog fits a 1440×900 window, its last starter and Create
+      // whole, with nothing to scroll.
+      if (size.name === "1440") {
+        const body = dialog.locator(".b-body");
+        expect(await body.evaluate((each) => each.scrollHeight - each.clientHeight)).toBe(0);
+        await expect(dialog.locator('[data-starter="keeper"]')).toBeInViewport({ ratio: 1 });
+        await expect(create).toBeInViewport({ ratio: 1 });
+      }
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-job-dark-${size.name}.png`);
-      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await create.click();
       await expect(dialog).toHaveCount(0);
       await expect(page.locator('.msg[data-role="user"]')).toHaveText(
         "Set yourself up for the job you were made for.",
