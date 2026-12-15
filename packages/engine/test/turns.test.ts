@@ -721,7 +721,7 @@ describe("turns", () => {
     let shown = await answerThenRestart("approval");
     expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped"]);
     expect(shown.requests).toMatchObject([{ status: "closed", answer: { optionId: "yes" } }]);
-    expect(shown.messages.map((message) => message.role)).toEqual(["person", "system"]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person"]);
 
     // The person answered the question, so their answer is sent, though the turn is gone.
     shown = await answerThenRestart("question");
