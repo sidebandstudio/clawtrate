@@ -9013,7 +9013,7 @@ describe("the iOS app", () => {
       await shoot("engine-question-quote-open");
       await steps("engine-questions-quote-close", [tap(route), still]);
 
-      const bar = { id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_TRIP_NAME}`) };
+      const bar = { id: "answer-bar", text: lit("Answering Sage") };
       const draft = { id: "composer-field", text: "Coast weekend" };
       await steps("engine-questions-typed-ask", [
         ...ask("And a name for it?"),
@@ -9195,14 +9195,14 @@ describe("the iOS app", () => {
         expect(resting).toBeDefined();
         await steps("engine-ax5-jump-to-question", [
           typeInto("composer-field", "Friday\nSaturday\nSunday"),
-          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
+          see({ id: "answer-bar", text: lit("Answering Flint") }),
           see(jump),
           tap(jump),
           waitGone(jump),
         ]);
         await steps("engine-ax5-focus-answer", [
           typeInto("composer-field", "Weekend by the coast"),
-          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
+          see({ id: "answer-bar", text: lit("Answering Flint") }),
         ]);
         await until("the question and composer above the keyboard", async () => {
           const boxes = await layout();

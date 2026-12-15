@@ -2362,12 +2362,12 @@ export function Chat({
             replyPreview={
               previewId ? (
                 <ReplyBar
-                  answer={{
-                    title: answering ? redact(`Answering ${bot.name}`) : "Unsent answer",
-                    text: answering
-                      ? redact(answering.questions[0]!.question)
-                      : "This question is unavailable.",
-                  }}
+                  answer={
+                    // The card shows the question: the bar only says what Send answers.
+                    answering
+                      ? { title: redact(`Answering ${bot.name}`) }
+                      : { title: "Unsent answer", text: "This question is unavailable." }
+                  }
                   disabled={sendingAnswer}
                   onClear={() => switchAnswer(previewId, false)}
                 />
