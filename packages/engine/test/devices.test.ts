@@ -184,17 +184,19 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
+  const macCalls = ["computer.set", "computer.settings", "computer.view", "computer.control"];
+
   it("F-721 a paired device gets the same refusal when Mac access is unavailable", async () => {
     const { port, me } = await setUp();
     const { peer } = await pair(port, (await makeCode(me)).code);
-    for (const kind of ["computer.set", "computer.settings"]) {
+    for (const kind of macCalls) {
       expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
       expect(await ask(me, "call", kind)).toEqual({ refused: "unknown call" });
     }
     expect(await ask(peer, "call", "no.such.call")).toEqual({ refused: "unknown call" });
   });
 
-  it("F-721 a paired device cannot give Mac access or open its settings", async () => {
+  it("F-721 a paired device cannot grant access, open settings, see or control the Mac", async () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record));
     sendMessage(record, taskId, "send");
@@ -216,16 +218,11 @@ describe("device sessions", () => {
     });
     const available = () => ({ value: null });
     const { port } = await serve(record, {
-      callers: {
-        "computer.set": available,
-        "computer.settings": available,
-        "computer.view": available,
-        "computer.control": available,
-      },
+      callers: Object.fromEntries(macCalls.map((kind) => [kind, available])),
     });
     const me = await owner(port);
     const { peer } = await pair(port, (await makeCode(me)).code);
-    for (const kind of ["computer.set", "computer.settings", "computer.view", "computer.control"]) {
+    for (const kind of macCalls) {
       expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
     }
     peer.send({
