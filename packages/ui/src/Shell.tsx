@@ -384,6 +384,13 @@ export function Shell({
   // Settings takes the main pane too, Work included.
   const settingsShown = settings !== null;
   const drawerOpen = panelOpen && overlay && !routines && !settingsShown;
+  // Settings takes the keyboard from the chat it covers as it opens: a key pressed before its own
+  // control takes focus (a frame later) never reaches the hidden composer.
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (settingsShown && at instanceof HTMLElement && mainRef.current?.contains(at))
+      if (!at.closest(".settings-pane")) at.blur();
+  }, [settingsShown]);
   // The Work pane's width (#1370): the one this device keeps, else the default, fitted to the main
   // pane. Only docked: as a drawer, at phone width and in the whole window it has no width of its own.
   const [panelKept, setPanelKept] = useState(readPanelWidth);

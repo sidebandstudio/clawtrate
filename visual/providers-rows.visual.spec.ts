@@ -7,6 +7,7 @@ import { test, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import {
   contextFor,
+  escapeSettings,
   expect,
   NOW,
   openFixture,
@@ -258,12 +259,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test("closed before the connection is back, it asks nothing, then or after", async ({
       page,
     }) => {
-      const settings = await openProviders(page, {}, async () => {
+      await openProviders(page, {}, async () => {
         await keepCommands(page);
         await connection(page, "away");
       });
-      await page.keyboard.press("Escape");
-      await expect(settings).toHaveCount(0);
+      await escapeSettings(page);
       await connection(page, "welcomed");
       expect(await namedLooks(page)).toBe(0);
     });
