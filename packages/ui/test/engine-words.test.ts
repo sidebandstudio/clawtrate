@@ -334,10 +334,10 @@ describe("each changed line, on the engine and on a gateway", () => {
       cron: "",
       locked: true,
     } as unknown as Draft;
-    expect(problems(draft, NOW, "this Mac").text).toBe(
+    expect(problems(draft, NOW).text).toBe(
       "This instruction is longer than a routine can hold. Shorten it to save a change.",
     );
-    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW, "this Mac").text).toBe(undefined);
+    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW).text).toBe(undefined);
   });
 
   it("search, usage and an update's restart", () => {

@@ -176,6 +176,10 @@
   width: 14px;
 }
 
+.r-row-mark:empty {
+  display: none;
+}
+
 .r-row-text {
   flex: 1;
   min-width: 0;

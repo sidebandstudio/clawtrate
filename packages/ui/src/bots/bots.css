@@ -772,7 +772,7 @@ button.b-choice[data-state="unready"]:hover {
 }
 
 .b-select:hover {
-  background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
+  background-color: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
 }
 
 .b-select small {
@@ -1228,7 +1228,8 @@ button.b-choice[data-state="unready"]:hover {
   visibility: hidden;
 }
 
-select.input {
+select.input,
+select.b-select {
   appearance: none;
   padding-right: 36px;
   background-image:
