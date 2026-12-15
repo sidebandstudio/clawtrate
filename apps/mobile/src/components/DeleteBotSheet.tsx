@@ -295,7 +295,9 @@ export function DeleteBotSheet({
                   )}
                 {offered && (
                   <View style={{ gap: S["space-2"] }}>
-                    <Txt testID="bot-delete-final">{finalLine(name, ticked, on)}</Txt>
+                    <Txt testID="bot-delete-final" weight="strong" color="danger">
+                      {finalLine(name, ticked, on)}
+                    </Txt>
                     <Txt testID="bot-delete-stops" color="text-muted">
                       {STOPS_WORK}
                     </Txt>

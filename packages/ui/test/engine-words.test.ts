@@ -20,6 +20,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { copyUnavailable, elsewhereLine, unconfirmedLine } from "../src/bots/copy-words.ts";
 import {
   changedLine,
+  deleteLines,
   finalLine,
   folderOption,
   keepsHeading,
@@ -151,6 +152,14 @@ describe("each changed line, on the engine and on a gateway", () => {
     // Nothing goes to a Trash on the engine: the line says only what doesn't come back.
     expect(finalLine("Otto", true, "this Mac")).toBe("Otto and its tasks won't come back.");
     expect(finalLine("Otto", true)).toMatch(/folders the gateway removes/);
+    // Kept on disk, and still gone for the app: the keep list doesn't contradict the line above.
+    const own = { ...read, workspace: null };
+    expect(deleteLines("Otto", own, false, "this Mac").stays[0]).toBe(
+      "Its tasks and routines, on disk only; the app can't bring them back",
+    );
+    expect(deleteLines("Otto", own, false).stays[0]).toBe(
+      "Its workspace folder, with its files and memory",
+    );
     const gone = { kind: "changed", reason: "gone", read: {} } as unknown as BotDeleteOutcome;
     expect(changedLine("Otto", gone, "this Mac")).toBe(
       "Otto is no longer on this Mac. Nothing was sent.",
