@@ -87,9 +87,9 @@
   - heading "Otto" [level=2]
   - paragraph: home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library"
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":
     - paragraph: Reconnecting… This Mac shows here once Clawtrate is back.

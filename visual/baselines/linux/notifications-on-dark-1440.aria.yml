@@ -117,9 +117,9 @@
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library"
     - tab "Instructions"
+    - tab "Details"
   - region "Bot settings":
     - heading "About" [level=3]
     - button "Instructions How it works, 4 lines · Personality, 1 line"

@@ -699,7 +699,8 @@ export function fileAnswers(now: number, params: FileParams) {
       }
       case "readTaskFile":
       case "readWorkspaceFile": {
-        opens += 1;
+        // A picture's row reads it for its small picture: only a file opened counts as an opening.
+        if (!/\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(command.path)) opens += 1;
         // `window.fileReadsHeld`: a check holds every read of a file until it lets them go.
         const held = globalThis as { fileReadsHeld?: boolean };
         while (held.fileReadsHeld === true) await new Promise((wait) => setTimeout(wait, 20));

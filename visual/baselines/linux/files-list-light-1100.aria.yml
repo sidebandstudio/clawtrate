@@ -118,17 +118,17 @@
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library" [selected]
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer"
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
     - searchbox "Search library"
     - button "Filter and sort"
-    - heading "Changed" [level=3]
-    - list "Changed":
+    - heading "Changed in this task" [level=3]
+    - list "Changed in this task":
       - listitem:
         - button "usage.png, in charts, 169 KB, changed 5:37 PM": usage.png 5:37 PM charts · 169 KB
       - listitem:

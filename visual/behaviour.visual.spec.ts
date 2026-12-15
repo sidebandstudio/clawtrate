@@ -437,7 +437,7 @@ test.describe("the Work pane", () => {
   test("tabs move with the arrow keys", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
-    await page.getByRole("tab", { name: "Instructions" }).focus();
+    await page.getByRole("tab", { name: "Instructions" }).click();
     await page.keyboard.press("ArrowLeft");
     await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
       "aria-selected",
