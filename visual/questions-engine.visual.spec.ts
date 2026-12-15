@@ -89,7 +89,9 @@ const answered = (requestId: string, answer: object, messageId: string, words: s
 ];
 
 /** Otto's long turn as the engine client folds it: up to the second question, or past it. */
-function folded(scene: "asking" | "answered"): Transcript {
+type Scene = "asking" | "answered" | "queued" | "stopped";
+
+function folded(scene: Scene): Transcript {
   // The same times in every scene, whichever ran before it in this worker.
   sequence = 0;
   ordinal = 0;
@@ -104,7 +106,7 @@ function folded(scene: "asking" | "answered"): Transcript {
     requests: [],
     earlier: false,
   });
-  const asking = [
+  const events = [
     person("m1", ASKED, { startsTurn: "u1" }),
     event("turn.began", { turnId: "u1", canSteer: true }),
     said("b1", SAID.start),
@@ -119,20 +121,22 @@ function folded(scene: "asking" | "answered"): Transcript {
     said("b3", SAID.backups),
     asked("q2", SECOND, []),
   ];
-  const events =
-    scene === "asking"
-      ? asking
-      : [
-          ...asking,
-          ...answered("q2", { text: ANSWERS.second }, "a2", ANSWERS.second),
-          said("b4", SAID.moved),
-          event("turn.ended", { turnId: "u1", status: "finished" }),
-        ];
+  if (scene === "answered") {
+    events.push(
+      ...answered("q2", { text: ANSWERS.second }, "a2", ANSWERS.second),
+      said("b4", SAID.moved),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+    );
+  } else if (scene === "queued") {
+    events.push(person("m2", "Send the plan", { startsTurn: "u2" }));
+  } else if (scene === "stopped") {
+    events.push(event("turn.ended", { turnId: "u1", status: "stopped" }));
+  }
   const bots = [{ id: "otto", name: "Otto" }];
   return transcriptOf(TASK, applyEvents(empty, events), NOW.getTime(), undefined, bots, {});
 }
 
-async function onScene(page: Page, scene: "asking" | "answered", theme: "dark" | "light") {
+async function onScene(page: Page, scene: Scene, theme: "dark" | "light") {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   await page.evaluate(
@@ -210,6 +214,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
       await botMessagesPlain(page);
       await shoot(page, `engine-questions-asking-dark-${size.name}.png`);
+    });
+
+    test("F-468: a draft during a question, the queue and a draft after Stop", async ({ page }) => {
+      for (const scene of ["asking", "queued", "stopped"] as const) {
+        await onScene(page, scene, "dark");
+        await expect(page.getByTestId("question-card")).toBeVisible();
+        if (scene === "queued") await expect(page.getByTestId("shelf-row")).toContainText("Queued");
+        else await page.getByTestId("composer-input").fill("Send the plan");
+        await shoot(page, `engine-question-${scene}-draft-dark-${size.name}.png`);
+      }
     });
 
     test("F-113 F-303: answered: no card, each answer the person's message under its question, which opens whole", async ({
