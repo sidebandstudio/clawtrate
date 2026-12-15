@@ -7,10 +7,12 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Make a page for the ridge loop, and its legs as JSON.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Make a page for the ridge loop, and its legs as JSON.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Here's the page, and the loop's legs.
+    - group "Otto":
+      - paragraph: Here's the page, and the loop's legs.
     - button "ridge-loop.html, HTML, 1.2 KB. Open in the Work pane.": ridge-loop.html HTML · 1.2 KB
     - button "Save ridge-loop.html": Save
     - status
@@ -25,12 +27,14 @@
     - button "Show all 39 lines"
     - button "Copy the text of legs.json": Copy
     - button "Open legs.json in the Work pane": Open in the pane
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
-    - paragraph: And the atlas and the photos?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: And the atlas and the photos?
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: The atlas is large; the photos page didn't come through.
+    - group "Otto":
+      - paragraph: The atlas is large; the photos page didn't come through.
     - button "trail-atlas.html, HTML, 3.2 MB. Open in the Work pane.": trail-atlas.html HTML · 3.2 MB
     - button "Save trail-atlas.html": Save
     - status
@@ -51,16 +55,18 @@
     - paragraph: There's no preview for this kind of file.
     - paragraph:
       - button "Open map-tiles.html in the Work pane": Open in the pane
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
-    - paragraph: How do I use it for three legs?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: How do I use it for three legs?
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: "Import it and ask for three parts:"
-    - group "Python":
-      - button "Copy the code"
-      - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: "Import it and ask for three parts:"
+      - group "Python":
+        - button "Copy the code"
+        - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
+    - toolbar "Actions for Otto's message":
       - button "More"
     - status
   - region "Access":

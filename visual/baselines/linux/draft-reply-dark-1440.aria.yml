@@ -46,19 +46,22 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:30 PM
-    - paragraph: Draft me a reply to Rin's post. Friendly, no link.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Draft me a reply to Rin's post. Friendly, no link.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Here's one that agrees with her and names what you build on.
+    - group "Otto":
+      - paragraph: Here's one that agrees with her and names what you build on.
     - button "Draft discarded reply to @rin"
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Shorter, please.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Shorter, please.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
@@ -70,13 +73,15 @@
       - text: Fair. Mine sits on two open projects and says so in the readme. Build on it, credit it. 87 of 280 characters
       - button "Discard"
       - button "Copy the reply": Copy
-    - paragraph: Want it warmer?
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: Want it warmer?
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Now an email to Dana moving Thursday's review to 3 PM.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Now an email to Dana moving Thursday's review to 3 PM.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
@@ -90,12 +95,13 @@
       - text: Hi Dana, Could we move Thursday's review to 3 PM? The build won't be ready before lunch. Same room. Thanks
       - button "Discard"
       - button "Copy the email": Copy
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Text Sam that I'm running late.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Text Sam that I'm running late.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
@@ -107,12 +113,13 @@
       - text: Running about 15 minutes late, sorry! Order for me if you're hungry.
       - button "Discard"
       - button "Copy the message": Copy
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: And a post for Bluesky about the release.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: And a post for Bluesky about the release.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
@@ -122,7 +129,7 @@
       - text: "The media box update is out: faster thumbnails, and it finally tells you when the disk is nearly full. 102 of 300 characters"
       - button "Discard"
       - button "Copy the post": Copy
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

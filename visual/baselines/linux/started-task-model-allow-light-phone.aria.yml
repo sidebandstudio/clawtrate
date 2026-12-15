@@ -7,8 +7,9 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:30 PM
-    - paragraph: Put the log rotation in a task of its own.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Put the log rotation in a task of its own.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
@@ -18,8 +19,9 @@
       - paragraph: This gateway doesn't allow tasks on OpenAI's gpt-5.5.
       - paragraph:
         - button "Allow OpenAI's gpt-5.5 for Otto's tasks": Allow gpt-5.5
-    - paragraph: The gateway wouldn't start that task.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: The gateway wouldn't start that task.
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

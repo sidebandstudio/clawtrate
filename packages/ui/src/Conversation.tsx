@@ -230,7 +230,8 @@ function Turn({
                     text={block.text}
                     cut={cut}
                     bubble={(words) => (
-                      <div className="msg" data-role={role}>
+                      // Named for a screen reader by who wrote it; to the eye its side says it.
+                      <div className="msg" data-role={role} role="group" aria-label="You">
                         <div className="bubble" title={time}>
                           {words}
                         </div>

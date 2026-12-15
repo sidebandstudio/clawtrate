@@ -8,18 +8,21 @@
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:21 PM
     - group: Routine Check the free space on every disk and say which ones are under 20%. Completed
-    - paragraph: The media box's disk is at 12% free. Every other disk has more than 40% free.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: The media box's disk is at 12% free. Every other disk has more than 40% free.
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Clear the old logs on the media box first.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Clear the old logs on the media box first.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Cleared 9 GB of old logs. The media box now has 31% free.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: Cleared 9 GB of old logs. The media box now has 31% free.
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

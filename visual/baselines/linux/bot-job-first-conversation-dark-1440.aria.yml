@@ -27,7 +27,8 @@
   - button "Show work panel"
   - region "Transcript":
     - heading "Wren" [level=1]
-    - paragraph: Set yourself up for the job you were made for.
+    - group "You":
+      - paragraph: Set yourself up for the job you were made for.
     - group "Wren, thinking.": Thinking
     - status
   - button "Attach files"
