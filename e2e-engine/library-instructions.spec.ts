@@ -27,11 +27,14 @@ test("the Library finds a file the bot handed over by search and by kind, and op
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
   await pane.getByRole("tab", { name: "Library" }).click();
   const library = pane.getByRole("tabpanel", { name: "Library" });
-  const sent = library.getByRole("list", { name: "Sent in chat" }).locator(".file-name");
+  // Sent today: under Today, newest first; any search shows them all under "Sent in chat".
+  await expect(library.getByRole("list", { name: "Today" })).toBeVisible();
+  const sent = library.getByTestId("sent-in-chat").locator(".file-name");
   await expect(sent).toHaveCount(3);
 
   // A search narrows the list, and says how many of how many.
   await library.getByRole("searchbox", { name: "Search library" }).fill("ridge");
+  await expect(library.getByRole("list", { name: "Sent in chat" })).toBeVisible();
   await expect(sent).toHaveCount(2);
   expect((await sent.allInnerTexts()).sort()).toEqual(["ridge-notes.md", "ridge-report.pdf"]);
   await expect(library.getByRole("status").filter({ hasText: "of" })).toHaveText("2 of 3 files");

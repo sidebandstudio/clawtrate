@@ -27,6 +27,8 @@ import { Menu, type MenuEntry } from "../Menu.tsx";
 import { downloadBytes } from "../work/download.ts";
 import type { Mode } from "./colour.ts";
 import type { Bubbles } from "./paint.ts";
+import { ThemeDesigner } from "./designer/ThemeDesigner.tsx";
+import { storeHost } from "./designer/store-host.ts";
 import { previewStyle } from "./preview.ts";
 import { appearanceStore, useAppearance, type ModeChoice } from "./store.ts";
 import { themeFileName, themeFileText } from "./theme-file.ts";
@@ -353,6 +355,9 @@ function NoticeLine({ notice, onDone }: { notice: Notice & { at: number }; onDon
   );
 }
 
+/** The theme designer's way to the store. */
+const DESIGNER_HOST = storeHost();
+
 export function AppearanceSection() {
   const { bubbles, saved } = useAppearance();
   const [dialog, setDialog] = useState<ThemeDialogView | null>(null);
@@ -367,6 +372,7 @@ export function AppearanceSection() {
   const clear = useCallback(() => setNotice(null), []);
   return (
     <div className="settings-cards ap-page">
+      <ThemeDesigner host={DESIGNER_HOST} />
       <div className="ap-heading">
         <h4 className="b-group" id="ap-themes">
           Themes

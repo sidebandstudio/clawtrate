@@ -199,9 +199,7 @@ export function engineCreateLine(
   computer: string,
 ): string | null {
   if (chosen === null)
-    return anyReady
-      ? "Choose what this bot runs on."
-      : `Neither Claude Code nor Codex is ready on ${computer} yet.`;
+    return anyReady ? "Choose what this bot runs on." : `No agent is ready on ${computer} yet.`;
   const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
   if (chosen.status === "missing")
     return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;

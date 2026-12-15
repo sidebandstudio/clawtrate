@@ -4,13 +4,14 @@
 // else in the message, such as the address it names, is ever loaded.
 
 import { toBase64, type ChatPicture } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { lookedAtWords } from "./picture-words.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { screenStamp, shownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
+import { noteRow, pictureFile } from "./work/reader-steps.ts";
 
 type Shown =
   { status: "loading" } | { status: "shown"; url: string } | { status: "failed"; message: string };
@@ -37,6 +38,11 @@ function Picture({
   const [drawnOn] = useState(() => shownStamp(bridge.getState().connection));
   const [shown, setShown] = useState<Shown>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const rowId = `picture-${useId().replace(/[^\w-]/g, "")}`;
+  // So "Show in chat" on the picture opened from Files finds it here.
+  useEffect(() => {
+    if (!thumbnail) noteRow(pictureFile(picture), rowId);
+  }, [picture, rowId, thumbnail]);
   useEffect(() => {
     let current = true;
     const fail = (message: string) => current && setShown({ status: "failed", message });
@@ -69,6 +75,7 @@ function Picture({
     picture.width && picture.height ? `${picture.width} / ${picture.height}` : undefined;
   return (
     <figure
+      id={rowId}
       className={thumbnail ? "picture picture-thumb" : "picture"}
       data-testid="picture"
       data-state={shown.status}

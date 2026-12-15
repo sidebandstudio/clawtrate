@@ -4,7 +4,9 @@
 // that bot's tasks, search hits or check-ins. Naming them again sends the shell again at once.
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
+import { ScriptedAgent } from "@clawtrate/agents";
+import { answerForKinds, listsByKind, shellForKinds } from "../src/kinds-view.ts";
+import { createAsker } from "../src/tasks/asking.ts";
 import { KINDS_READ_UNNAMED, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
@@ -134,6 +136,27 @@ describe("the agent kinds a connection is sent", () => {
     );
   });
 
+  it("an app that names fewer kinds is told only the subscriptions of those that can answer a question", async () => {
+    const { held } = record();
+    const answering = () =>
+      new ScriptedAgent({ turns: [], askOnce: async () => ({ answer: "Amber." }) });
+    const agents = new Map(["codex", "opencode", "kiro"].map((kind) => [kind, answering()]));
+    const asker = createAsker({ record: held, agents });
+    const { port } = await serve(held, { callers: asker.callers });
+    const ask = async (peer: Peer, id: string) => {
+      peer.send({ t: "call", id, kind: "agent.ask.subscriptions", payload: {} });
+      const answer = await until(peer, (frame) => frame.t === "answer" && frame.id === id);
+      return (answer.value as { subscriptions: string[] }).subscriptions;
+    };
+    const fewer = await owner(port, ["codex", "claude", "opencode"]);
+    expect(await ask(fewer, "fewer")).toEqual(["codex", "opencode"]);
+    const older = await owner(port, null);
+    expect(await ask(older, "older")).toEqual(["codex"]);
+    const every = await owner(port, ["codex", "claude", "opencode", "kiro", "copilot"]);
+    expect(await ask(every, "every")).toEqual(["codex", "opencode", "kiro"]);
+    asker.close();
+  });
+
   it("refuses a list of kinds that isn't one, and keeps only the kinds this engine knows", async () => {
     const { held } = record();
     const { port } = await serve(held);
@@ -178,10 +201,43 @@ describe("an answer as an app that reads some kinds is sent it", () => {
       checkIns: [{ id: "a", botId: "bot-1" }],
       next: { at: 1, id: "b" },
     });
+    // Every routine's runs: none of a bot it is not sent, on a page that may be shorter, its
+    // cursor as it was.
+    const runs = {
+      runs: [
+        { id: "r3", checkInId: "a", botId: "bot-1" },
+        { id: "r2", checkInId: "b", botId: "kira" },
+        { id: "r1", checkInId: "b", botId: "kira" },
+      ],
+      next: { at: 1, id: "r1" },
+    };
+    expect(listsByKind("checkins.runs")).toBe(true);
+    expect(answerForKinds("checkins.runs", runs, kinds, left)).toEqual({
+      runs: [{ id: "r3", checkInId: "a", botId: "bot-1" }],
+      next: { at: 1, id: "r1" },
+    });
+    // A page of a bot it is sent alone, as it is.
+    const own = { runs: [{ id: "r3", checkInId: "a", botId: "bot-1" }], next: null };
+    expect(answerForKinds("checkins.runs", own, kinds, left)).toBe(own);
     // An answer it lists nothing of, or of another kind, as it is.
     const whole = { agents: [{ agent: "codex" }] };
     expect(answerForKinds("agents.look", whole, kinds, left)).toBe(whole);
     expect(answerForKinds("task.history", listed, kinds, left)).toBe(listed);
+  });
+
+  it("keeps the subscriptions of those kinds that can answer a question, and none it can't place", () => {
+    const agentOf = () =>
+      new Map([
+        ["codex", "codex"],
+        ["kiro", "kiro"],
+        ["sub-work", "claude"],
+      ]);
+    const asked = { subscriptions: ["codex", "kiro", "sub-work", "sub-gone"] };
+    expect(answerForKinds("agent.ask.subscriptions", asked, kinds, left, agentOf)).toEqual({
+      subscriptions: ["codex", "sub-work"],
+    });
+    const whole = { subscriptions: ["codex", "sub-work"] };
+    expect(answerForKinds("agent.ask.subscriptions", whole, kinds, left, agentOf)).toBe(whole);
   });
 
   it("leaves a shell it reads every kind of as it is", () => {

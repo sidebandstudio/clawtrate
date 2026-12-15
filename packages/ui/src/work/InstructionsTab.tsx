@@ -10,7 +10,9 @@ import {
   BackIcon,
   CheckIcon,
   ChevronIcon,
+  CollapseIcon,
   EditIcon,
+  ExpandIcon,
   EyeIcon,
   FileIcon,
   LockIcon,
@@ -19,7 +21,6 @@ import { Markdown } from "../Markdown.tsx";
 import { BotMemory } from "../memory/BotMemory.tsx";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
 import { GrantedBar, Note } from "../bots/parts.tsx";
-import { atStart } from "../format.ts";
 
 /** The line under each file's name. */
 export const FILE_ABOUT: Record<InstructionFile, string> = {
@@ -52,6 +53,8 @@ export function InstructionsTab({
   info,
   visible,
   announce,
+  wide = false,
+  onWide = () => {},
 }: {
   botId: string;
   name: string;
@@ -59,6 +62,9 @@ export function InstructionsTab({
   info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
+  /** The pane is widened for the editor, and the way to widen it or give the width back. */
+  wide?: boolean;
+  onWide?: (wide: boolean) => void;
 }) {
   const editor = useInstructionsEditor({ botId, connection, info, visible, announce });
   const [sub, setSub] = useState<Sub>(null);
@@ -93,14 +99,14 @@ export function InstructionsTab({
       </div>
     );
 
-  const { reads, readError, online, on } = editor;
+  const { reads, readError, online } = editor;
   const agents = reads?.find((read) => read.name === "AGENTS.md");
   const soul = reads?.find((read) => read.name === "SOUL.md");
   const body = (
     <>
       {editor.granted && <GrantedBar />}
       {!online && (
-        <p className="b-hint">Connect to {on ?? "the gateway"} to read the instructions.</p>
+        <p className="b-hint">Connect to {editor.place.where} to read the instructions.</p>
       )}
       {online && !reads && !readError && <p role="status">Loading instructions…</p>}
       {readError && !reads && (
@@ -133,14 +139,14 @@ export function InstructionsTab({
           </h3>
         </div>
         {body}
-        {soul && <Sheet read={soul} editor={editor} name={name} />}
+        {soul && <Sheet read={soul} editor={editor} name={name} wide={wide} onWide={onWide} />}
       </div>
     );
 
   return (
     <div className="ins" data-testid="instructions-tab">
       {body}
-      {agents && <Sheet read={agents} editor={editor} name={name} />}
+      {agents && <Sheet read={agents} editor={editor} name={name} wide={wide} onWide={onWide} />}
       {agents && agents.guide !== "" && <Guidance text={agents.guide} />}
       {reads && (
         <div className="ins-links" ref={rows}>
@@ -201,8 +207,20 @@ function Guidance({ text }: { text: string }) {
 type Editor = ReturnType<typeof useInstructionsEditor>;
 
 /** One file: its name, the field or its text, what its last save came to, Cancel and Save. */
-function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; name: string }) {
-  const { canEdit, saving, outcomes, on, needsAdmin } = editor;
+function Sheet({
+  read,
+  editor,
+  name,
+  wide,
+  onWide,
+}: {
+  read: InstructionRead;
+  editor: Editor;
+  name: string;
+  wide: boolean;
+  onWide: (wide: boolean) => void;
+}) {
+  const { canEdit, saving, outcomes, needsAdmin } = editor;
   const [preview, setPreview] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const draft = editor.draftOf(read);
@@ -230,6 +248,11 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
       event.stopPropagation();
       setPreview(false);
       requestAnimationFrame(() => area.current?.focus());
+    } else if (event.key === "Escape" && wide) {
+      // The width goes back before Escape closes anything else.
+      event.preventDefault();
+      event.stopPropagation();
+      onWide(false);
     }
   };
   const shown = draft.text;
@@ -273,6 +296,17 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
               <EyeIcon />
             </button>
           ))}
+        <button
+          type="button"
+          className="icon-button ins-wide"
+          data-variant="quiet"
+          aria-label={wide ? "Restore width" : "Expand editor"}
+          aria-pressed={wide}
+          title={wide ? "Restore width (Esc)" : "Expand editor"}
+          onClick={() => onWide(!wide)}
+        >
+          {wide ? <CollapseIcon /> : <ExpandIcon />}
+        </button>
       </header>
       {editable && !preview ? (
         <textarea
@@ -340,10 +374,10 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
       {outcome?.kind === "changed" && (
         <Note tone="warn" testId={`instructions-changed-${read.name}`}>
           <b>
-            {read.name} changed on {on ?? "the gateway"}{" "}
+            {read.name} changed on {editor.place.where}{" "}
             {outcome.again ? "again." : "while you were editing."}
           </b>{" "}
-          Your text is kept here. {on === undefined ? "The gateway" : atStart(on)} now has:
+          Your text is kept here. {editor.place.Where} now has:
           <pre className="instructions-text">{outcome.now.missing ? "" : outcome.now.text}</pre>
           <span className="b-actions">
             <button
@@ -376,7 +410,7 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
                 editor.setOutcomes((current) => ({ ...current, [read.name]: undefined }));
               }}
             >
-              {on === undefined ? "Use the gateway's" : `Use ${on}'s`}
+              {editor.place.theirs}
             </button>
           </span>
         </Note>
@@ -420,7 +454,7 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
               : needsAdmin
                 ? `. Changing ${name}'s instructions needs admin access.`
                 : !editor.online
-                  ? `. Connect to ${on ?? "the gateway"} to change it.`
+                  ? `. Connect to ${editor.place.where} to change it.`
                   : ""}
           </span>
         </footer>

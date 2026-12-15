@@ -308,7 +308,7 @@ export function focusPending(ref: CardRef): void {
   // request, so nobody allows what they haven't seen.
   const decision =
     ref.kind === "approval" && !element.matches("[data-cut]")
-      ? element.querySelector<HTMLElement>('.request-actions[data-row="main"] > button')
+      ? element.querySelector<HTMLElement>('.request-actions[data-row="main"] > button:enabled')
       : null;
   const first =
     decision ??

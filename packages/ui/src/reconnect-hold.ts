@@ -1,8 +1,6 @@
 // A chat on the engine that was writable, while its connection comes back (#2569): the composer
-// stays, with its draft, and Send waits, said by the same words as a kept view's wait. Nothing is
-// sent offline, queued, or sent by itself when the connection returns: the person sends again once
-// the same engine is back and this chat's own catch-up has come. Presentation only: what the
-// connection may do (`canWrite`) is never widened by it.
+// stays with its draft. The person sends again once the same engine is back and this chat has
+// caught up. Keeping the composer never widens what the connection may do (`canWrite`).
 
 import type { ConnectionState, Transcript } from "@clawtrate/core";
 import { OTHER_WORDS } from "./OtherComputer.tsx";
@@ -57,7 +55,7 @@ export function reconnectHold(at: {
   if (connection.engine !== true || connection.saved !== undefined || at.readOnly) return null;
   if (!confirmed || connection.gatewayId !== confirmed.engineId) return null;
   if (connection.status !== "connected")
-    return connection.status === "error" || connection.error ? null : OTHER_WORDS.holding;
+    return connection.status === "error" || connection.error ? null : OTHER_WORDS.away;
   if (!at.interactive) return null;
   // Confirmed on this very connection and still ready: nothing came back, nothing to wait for.
   const same = confirmed.target === connection.target && confirmed.hello === connection.hello;

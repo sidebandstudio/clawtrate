@@ -484,7 +484,7 @@ describe("routines on the engine", () => {
     expect(runOutcome(gone, true)).toEqual({ text: "Started", mark: null });
   });
 
-  it("reads every routine's runs for History, newest first, a page at a time, with each reply's opening", async () => {
+  it("F-760: reads every routine's runs for History, newest first, a page at a time, with each reply's opening", async () => {
     const say = [{ type: "say", pieces: ["Beds watered; the tomatoes need stakes."] }] as const;
     const { address, clock } = await engine(Array(30).fill(say));
     const me = await peer(address);

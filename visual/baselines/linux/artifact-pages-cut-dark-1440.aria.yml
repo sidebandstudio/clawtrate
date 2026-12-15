@@ -97,9 +97,9 @@
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
-    - tab "Details"
     - tab "Library" [selected]
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer"
   - tabpanel "Library":
     - button "Back to this task's files"
@@ -124,7 +124,7 @@
       - listitem "Page 1 of 120": Survey sheet 1
       - listitem "Page 2 of 120": Survey sheet 2
       - listitem "Page 3 of 120": Survey sheet 3
-      - listitem "Page 4 of 120"
+      - listitem "Page 4 of 120": Survey sheet 4
       - listitem "Page 5 of 120"
       - listitem "Page 6 of 120"
       - listitem "Page 7 of 120"

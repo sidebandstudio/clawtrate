@@ -72,7 +72,12 @@ test("F-753: first run lists OpenCode only once it is on the computer", async ({
     const first = page.getByTestId("first-run");
     await expect(first.locator('[data-agent="claude"]')).toHaveAttribute("data-state", "ready");
     await expect(first.locator('[data-agent="codex"]')).toHaveAttribute("data-state", "ready");
+    // Not on the computer: folded under More agents, which starts closed.
     await expect(first.locator('[data-agent="opencode"]')).toHaveCount(0);
+    await expect(first.getByRole("button", { name: "More agents" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
     await picture(page, "first-run-not-installed");
   } finally {
     await engine.close();
@@ -125,6 +130,8 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     // This Mac's own page, where what the bots run on opens again.
     await page.getByText(/Bots here work while this Mac is on/).click();
     await settings.locator('[data-page="agents"]').first().click();
+    // Not on the computer, its row is under More agents.
+    await page.getByTestId("first-run").getByRole("button", { name: "More agents" }).click();
     const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
     await expect(row).toHaveAttribute("data-state", "not-found");
     await expect(row.getByText(NOT_YET)).toBeVisible();
@@ -134,7 +141,9 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     await picture(page, "agents-not-installed");
     engine.set("ready");
     await row.getByRole("button", { name: "Check again" }).click();
+    // Found, it moves up out of More agents.
     await expect(row).toHaveAttribute("data-state", "ready");
+    await expect(row).not.toHaveAttribute("data-fold");
   } finally {
     await engine.close();
   }

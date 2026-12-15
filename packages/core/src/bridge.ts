@@ -685,7 +685,8 @@ export type BridgeCommand =
       home: string;
       path?: string;
       bots: string[];
-      agent: EngineAgentKind;
+      /** One agent for all bots, or one per source. */
+      agent: EngineAgentKind | Record<string, EngineAgentKind>;
       /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
       pictures?: Record<string, string>;
       stamp?: ReadStamp;
@@ -2727,17 +2728,32 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "importHomes", ...importPath(command.path) };
     case "importPreview":
       return { type: "importPreview", home: importHome(command.home), ...importPath(command.path) };
-    case "importStart":
-      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
+    case "importStart": {
+      const bots = importSources(command.bots);
+      let agent: EngineAgentKind | Record<string, EngineAgentKind>;
+      if (command.agent === "claude" || command.agent === "codex") agent = command.agent;
+      else {
+        const choices = record(command.agent, "agent");
+        if (Object.keys(choices).length !== new Set(bots).size) throw new Error("invalid agent");
+        agent = Object.fromEntries(
+          bots.map((source) => {
+            const choice = choices[source];
+            if (!Object.hasOwn(choices, source) || (choice !== "claude" && choice !== "codex"))
+              throw new Error("invalid agent");
+            return [source, choice];
+          }),
+        );
+      }
       return {
         type: "importStart",
         home: importHome(command.home),
         ...importPath(command.path),
-        bots: importSources(command.bots),
-        agent: command.agent,
+        bots,
+        agent,
         ...(command.pictures === undefined ? {} : { pictures: importPictures(command.pictures) }),
         ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),
       };
+    }
     case "importStop":
       return {
         type: "importStop",

@@ -126,7 +126,7 @@ const settled = (frame: Frame) => {
 
 describe("GitHub Copilot, not offered", () => {
   it("is known to this engine and offered by no released build", () => {
-    expect([...AGENTS]).toEqual(["codex", "claude", "opencode"]);
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro"]);
     expect(isOffered("copilot")).toBe(false);
     offerUnreleased(true);
     expect(isOffered("copilot")).toBe(true);
@@ -138,7 +138,7 @@ describe("GitHub Copilot, not offered", () => {
     const { adapter, opened } = copilot({ found: true, signedIn: true, models: MODELS }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
     const shell = await until(peer, (frame) => frame.t === "shell");
-    expect(shell.offered).toEqual(["codex", "claude", "opencode"]);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro"]);
     expect(rowOf(shell)).toBeUndefined();
     expect(
       (shell.subscriptions as ShellSubscription[]).some((each) => each.agent === "copilot"),
@@ -214,6 +214,9 @@ describe("GitHub Copilot, offered", () => {
     const shell = await shellWith(peer, settled);
     expect(shell.offered).toContain("copilot");
     const row = rowOf(shell)!;
+    // Its adapter can hold ask first, but the offer waits until it is checked on the real program.
+    expect(CAPABILITIES.permissionModes).toEqual(["ask", "full-access"]);
+    expect(row.canAskFirst).toBe(false);
     expect(row.models.map(({ id, isDefault }) => ({ id, isDefault }))).toEqual([
       { id: "claude-haiku-4.5", isDefault: false },
       { id: "gpt-5-mini", isDefault: true },

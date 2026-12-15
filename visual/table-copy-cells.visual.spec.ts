@@ -278,6 +278,34 @@ for (const size of [PHONE, NARROW]) {
       await expect(pill(page)).toContainText("1 row, 1 column");
       await barClear(page, foot, 1);
     });
+
+    test("#1593 F-636: a press on a row at the table's foot, where the bar's room is then taken, brings the row up clear of the bar", async ({
+      page,
+    }) => {
+      await openWriting(page);
+      await show(page, "trail-log.csv");
+      await reader(page).evaluate((box) => box.closest(".reader")?.scrollIntoView());
+      // The table scrolled so a row's top stands 30 px above its foot: inside the room the bar
+      // takes from the table when it comes, whatever height the system draws a row at.
+      const row = await scroller(page).evaluate((box) => {
+        const foot = box.getBoundingClientRect().bottom;
+        const cells = [...box.querySelectorAll<HTMLElement>('[data-cell$=":1"]')];
+        const pick =
+          cells.find((each) => each.getBoundingClientRect().bottom > foot) ?? cells.at(-1)!;
+        box.scrollTop += pick.getBoundingClientRect().top - (foot - 30);
+        return Number(pick.getAttribute("data-cell")!.split(":")[0]);
+      });
+      await expect
+        .poll(async () => {
+          const box = (await scroller(page).boundingBox())!;
+          const top = (await cell(page, row, 1).boundingBox())!.y;
+          return Math.round(box.y + box.height - top);
+        })
+        .toBeLessThan(48);
+      await cell(page, row, 1).click({ position: { x: 8, y: 4 } });
+      await expect(pill(page)).toContainText("1 row, 1 column");
+      await barClear(page, row, 1);
+    });
   });
 }
 

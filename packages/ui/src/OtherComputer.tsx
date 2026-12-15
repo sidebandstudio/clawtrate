@@ -104,6 +104,7 @@ export const OTHER_WORDS = {
   syncing: "Syncing…",
   /** In the chat of a kept view whose words weren't kept, until they come. */
   loadingMessages: "Loading messages…",
+  away: "Can't reach this bot's machine right now.",
   holding: "You can send when this chat finishes syncing.",
   lastSynced: (at: number) =>
     daysAgo(at) <= 0 ? `Last synced at ${clockTime(at)}` : `Last synced ${fullDate(at)}`,

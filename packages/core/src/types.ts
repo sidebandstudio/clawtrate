@@ -744,6 +744,11 @@ export type EngineAgent = {
   state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
   /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
   checkFailed?: "timed-out" | "failed" | "could-not-look";
+  /**
+   * False for an agent that can't be held to ask first: a bot on it shows no asks-first setting.
+   * Absent from an engine from before it.
+   */
+  canAskFirst?: boolean;
   canInstall: boolean;
   canSignIn: boolean;
   /** The one line an install runs, as text to show. */
