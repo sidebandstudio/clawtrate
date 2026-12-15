@@ -745,6 +745,26 @@ export function Rail({
     },
   );
   const [tip, setTip] = useState<Tip | null>(null);
+  // Whether the person last acted with keys: a task row's title tip opens for their own keys or
+  // pointer, never for focus the app moved itself (the list shown again on one pane).
+  const byKeys = useRef(false);
+  useEffect(() => {
+    const keys = () => {
+      byKeys.current = true;
+    };
+    const pointer = () => {
+      byKeys.current = false;
+    };
+    document.addEventListener("keydown", keys, true);
+    document.addEventListener("pointerdown", pointer, true);
+    return () => {
+      document.removeEventListener("keydown", keys, true);
+      document.removeEventListener("pointerdown", pointer, true);
+    };
+  }, []);
+  /** A task row's tip, shown only for the person's own keys or a pointer over a task row now. */
+  const taskTip = (next: Tip | null) =>
+    setTip(next && (byKeys.current || document.querySelector(".rail .task:hover")) ? next : null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -2660,7 +2680,7 @@ export function Rail({
                 selection={selection}
                 onOpenTask={openTask}
                 onOpenMain={openMain}
-                onTip={setTip}
+                onTip={taskTip}
                 onTaskMenu={openTaskMenu}
                 actions={taskActions}
                 archived={archivedProps(openBot)}

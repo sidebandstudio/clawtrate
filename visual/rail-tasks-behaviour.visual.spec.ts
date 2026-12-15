@@ -1137,6 +1137,27 @@ test.describe("on a phone", () => {
     await expect(page.locator(".composer-input")).toBeFocused();
     await expect(page.locator(".title-pill-task")).toHaveText("New task");
   });
+
+  test("a task's full title opens for the person's own keys or pointer, never for focus the app moved itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=rail-waiting&${OTTO}`, "light");
+    // Every title clipped, so a tip has something to show on any system.
+    await page.addStyleTag({ content: ".task-title { max-width: 70px !important; }" });
+    const tip = page.getByTestId("rail-tooltip");
+    // Back to the list by a press: the app puts focus on the open task's row, and no tip opens.
+    await page.getByRole("button", { name: "Back to bots" }).click();
+    await expect(tasksOf(page, "Otto").and(page.locator('[aria-current="true"]'))).toBeFocused();
+    await expect(tip).toHaveCount(0);
+    // An arrow key onto a row: its tip.
+    await page.keyboard.press("ArrowDown");
+    await expect(tip).toHaveCount(1);
+    // The pointer over a row: its tip.
+    await page.mouse.click(5, 5);
+    await expect(tip).toHaveCount(0);
+    await tasksOf(page, "Otto").first().hover();
+    await expect(tip).toHaveCount(1);
+  });
 });
 
 test("Regenerate name (#1673): offered only on a task Clawtrate made; the row works until the answer, a name that fits is said once, and so is a refusal", async ({

@@ -377,7 +377,7 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "reviews-draft.pdf"), pdf);
-  // Its row opens its chat; a row already open would close on a second press.
+  // Its row opens its chat.
   const juniper = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
   if ((await juniper.getAttribute("aria-expanded")) !== "true") await juniper.click();
   const transcript = page.getByTestId("transcript");
