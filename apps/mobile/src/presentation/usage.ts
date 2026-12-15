@@ -1,6 +1,7 @@
 // Usage's words that are the phone's own.
 
-import { asOf } from "../../../../packages/ui/src/usage/words.ts";
+import type { EngineAgent, ProviderLimits } from "@clawtrate/core";
+import { asOf, NO_LIMITS, quietAgents } from "../../../../packages/ui/src/usage/words.ts";
 
 /** Names as one list: "A", "A and B", "A, B and C". Not `Intl.ListFormat`, which Hermes may lack. */
 export function listNames(names: readonly string[]): string {
@@ -15,3 +16,16 @@ export function listNames(names: readonly string[]): string {
  */
 export const noLimitsFor = (names: readonly string[], updatedAt: number | null = null) =>
   `No limits reported for ${listNames(names)}${updatedAt === null ? "" : `, ${asOf(updatedAt)}`}.`;
+
+/**
+ * The limits Usage lists, and on the engine (`agents`) the agents that never report theirs, which
+ * leave the list: as on the desktop, one line names those installed on its computer, and one not
+ * there is not mentioned.
+ */
+export function limitsShown(limits: ProviderLimits, agents: readonly EngineAgent[] | null) {
+  if (agents === null) return { providers: limits.providers, never: [] };
+  return {
+    providers: limits.providers.filter((each) => !NO_LIMITS.includes(each.provider)),
+    never: quietAgents(limits.providers, agents),
+  };
+}
