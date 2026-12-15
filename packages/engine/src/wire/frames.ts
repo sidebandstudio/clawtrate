@@ -227,8 +227,6 @@ export interface HandedFile {
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
 export interface TaskFile {
   id: string;
-  /** The source path in the bot's folder, hashed for this task. */
-  pathHash?: string;
   /** The previous file handed over from that path, when a reply links a changed version. */
   updates?: string;
   name: string;

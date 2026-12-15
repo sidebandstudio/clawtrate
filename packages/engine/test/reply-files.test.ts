@@ -33,7 +33,8 @@ async function engine(reply: (folder: string) => string) {
   const folder = join(root, "ada");
   // The reply's words, set once the folder holds what it links.
   const pieces: string[] = [];
-  const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces }]] });
+  const say = [{ type: "say", pieces }] as const;
+  const agent = new ScriptedAgent({ turns: [say, say] });
   const runner = createTurnRunner({
     record,
     agents: new Map([["codex", agent]]),
@@ -76,7 +77,7 @@ async function engine(reply: (folder: string) => string) {
     return String((sent.events[0]?.payload.file as { id: string }).id);
   };
   const run = async () => {
-    pieces.push(reply(folder));
+    pieces[0] = reply(folder);
     commit("message.send", { taskId, text: "Show me the before and after" });
     await worker.drain();
     return record.snapshot(taskId);
@@ -134,6 +135,24 @@ describe("files a bot's reply links in its own folder", () => {
     expect(files[1]).toMatchObject({ updates: original });
     expect(files[2]).not.toHaveProperty("updates");
     expect(messages[2]?.text).toContain(link(e.record.engineId, e.taskId, files[1]?.id));
+  });
+
+  it("remembers a path whose first link reused another file's delivery", async () => {
+    const e = await engine(() => "[Copy](drafts/copy.pdf)");
+    const original = e.handPdf();
+    const copy = join(e.folder, "drafts", "copy.pdf");
+    writeFileSync(copy, PDF);
+    const first = await e.run();
+    const originalFiles = first.messages.flatMap((message) => message.file ?? []);
+    expect(originalFiles).toHaveLength(1);
+    expect(originalFiles[0]).not.toHaveProperty("paths");
+    expect(first.messages.at(-1)?.text).toContain(link(e.record.engineId, e.taskId, original));
+    writeFileSync(copy, "%PDF-1.7 revised copy");
+    const second = await e.run();
+    const files = second.messages.flatMap((message) => message.file ?? []);
+    expect(files).toHaveLength(2);
+    expect(files[0]).toEqual(originalFiles[0]);
+    expect(files[1]).toMatchObject({ name: "copy.pdf", updates: original });
   });
 
   it("hands nothing past the hand-off's limit, through a link, or outside the folder", async () => {
