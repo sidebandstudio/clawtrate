@@ -126,6 +126,12 @@ export class EngineRecord {
    * the message `before` when named, and whether there are earlier ones. Undefined when `before`
    * is not a message of the task.
    */
+  /** The task's opening, as `log.opening` reads it: the first message its agent was given. */
+  openingMessage(taskId: string): Message | undefined {
+    const db = this.#db;
+    return transaction(db, () => log.opening(db, taskId), "DEFERRED");
+  }
+
   givenMessages(
     taskId: string,
     limit: number,

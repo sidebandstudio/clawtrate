@@ -9,13 +9,15 @@
 // newest messages under a size budget with the task's opening request kept, an account of what was
 // left out, and the tool that reads the rest.
 
-import { guardMarks, mark } from "@clawtrate/agents";
+import { graphemes, guardMarks, mark } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
-import { cutAtWord } from "../tasks/commands.ts";
 import { readTask } from "../tools/read-task.ts";
 import type { Message } from "../types.ts";
 
-/** The most characters a handoff holds, its marks and lines included. */
+/**
+ * The most characters a handoff holds, its marks and lines included. Every count here is of UTF-16
+ * code units, as a string's length is.
+ */
 export const HANDOFF_MAX_CHARS = 24_000;
 /** The most messages read from the record to choose from. */
 export const HANDOFF_READ_MESSAGES = 200;
@@ -59,6 +61,11 @@ export interface HandoffParts {
   readonly entries: readonly HandoffEntry[];
   /** Messages came before the first entry. */
   readonly earlier: boolean;
+  /**
+   * The task's opening request, read on its own when it is not among `entries` (they begin later):
+   * kept first, its room taken before any other's.
+   */
+  readonly opening?: HandoffEntry;
   /** Files the work touched, each named with what became of it, newest first. */
   readonly files: readonly string[];
   /** The work touched more files than those named. */
@@ -70,6 +77,25 @@ export interface HandoffParts {
   readonly max?: number;
 }
 
+/**
+ * `text` cut to at most `max` code units, its "…" counted, between two graphemes and, when one is in
+ * the second half, at a space: however heavy in combining marks, it never holds more.
+ */
+export function cutUnits(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const chars = graphemes(text);
+  let end = 0;
+  let used = 0;
+  while (end < chars.length && used + chars[end]!.length <= max - 1) used += chars[end++]!.length;
+  let cut = end;
+  if (!/^\s+$/u.test(chars[end] ?? " ")) {
+    let space = end - 1;
+    while (space > 0 && !/^\s+$/u.test(chars[space]!)) space--;
+    if (space >= end / 2) cut = space;
+  }
+  return `${chars.slice(0, cut).join("").trimEnd()}…`;
+}
+
 /** One line of data: spaces for line breaks, no control or format character, no mark. */
 const oneLine = (text: string): string =>
   guardMarks(
@@ -78,7 +104,7 @@ const oneLine = (text: string): string =>
       .replace(/[\p{Cc}\p{Cf}]/gu, "")
       .trim(),
   );
-const named = (text: string): string => cutAtWord(oneLine(text), NAME_CHARS);
+const named = (text: string): string => cutUnits(oneLine(text), NAME_CHARS);
 
 /** The date and time to the minute in `zone`, as `2026-12-14 08:09`. */
 function stamp(at: number, zone: string): string {
@@ -99,7 +125,8 @@ function stamp(at: number, zone: string): string {
 }
 
 function rendered(entry: HandoffEntry, zone: string): string {
-  const text = guardMarks(cutAtWord(entry.text.trim(), HANDOFF_MESSAGE_CHARS));
+  // Cut once its marks are guarded, which can lengthen it.
+  const text = cutUnits(guardMarks(entry.text.trim()), HANDOFF_MESSAGE_CHARS);
   const files = entry.files.length === 0 ? [] : [`Files: ${entry.files.map(named).join(", ")}`];
   return [
     `[${named(entry.who)}, ${stamp(entry.at, zone)}]`,
@@ -132,12 +159,17 @@ function leftOutLine(
 
 /**
  * The handoff, between its marks, or undefined when there is nothing to hand over. The newest
- * messages that fit, with the opening request when it is among the entries and fits, and one line
- * for those left out between them. Pure.
+ * messages that fit, with the opening request kept first when it fits (read on its own, or the first
+ * entry), and one line for those left out between them. At most `max` code units, everything it
+ * says counted. Pure.
  */
 export function buildHandoff(parts: HandoffParts): string | undefined {
   const { entries, timeZone } = parts;
-  if (entries.length === 0) return undefined;
+  // The opening request: what the task is for, kept whatever came after it.
+  const inWindow = !parts.earlier && entries[0]?.who === PERSON ? entries[0] : undefined;
+  const opening = parts.opening ?? inWindow;
+  const rest = inWindow !== undefined && parts.opening === undefined ? entries.slice(1) : entries;
+  if (opening === undefined && rest.length === 0) return undefined;
   const max = parts.max ?? HANDOFF_MAX_CHARS;
   const shown = parts.files.slice(0, HANDOFF_FILES).map(named);
   const more = parts.moreFiles || parts.files.length > shown.length;
@@ -146,23 +178,34 @@ export function buildHandoff(parts: HandoffParts): string | undefined {
       ? undefined
       : `Files your work in this task made, changed or removed: ${shown.join(", ")}` +
         `${more ? ", and more" : ""}.`;
-  const fixed = [HISTORY_OPEN, parts.intro, filesLine ?? "", HISTORY_CLOSE].join("\n\n");
-  let room = max - fixed.length - LEFT_OUT_CHARS;
-  const texts = entries.map((entry) => rendered(entry, timeZone));
-  const take = (index: number): boolean => {
-    const cost = texts[index]!.length + 2;
+  // What is said whatever is kept, each with what joins it: the marks, the intro, the files' line
+  // and room for the line that says what was left out.
+  const fixed =
+    HISTORY_OPEN.length +
+    2 +
+    parts.intro.length +
+    (filesLine === undefined ? 0 : filesLine.length + 1) +
+    LEFT_OUT_CHARS +
+    1 +
+    HISTORY_CLOSE.length;
+  let room = max - fixed;
+  const take = (text: string): boolean => {
+    const cost = text.length + 2;
     if (cost > room) return false;
     room -= cost;
     return true;
   };
-  // The opening request, when the entries begin with it: what the task is for.
-  const pinned = !parts.earlier && entries[0]!.who === PERSON && take(0) ? 1 : 0;
-  let from = entries.length;
-  while (from > pinned && take(from - 1)) from -= 1;
-  const left = entries.slice(pinned, from);
-  const earlier = parts.earlier && pinned === 0;
-  const leftOut = leftOutLine(left, earlier, entries[from]?.id, parts);
-  const kept = [...texts.slice(0, pinned), ...texts.slice(from)];
+  const openingText = opening === undefined ? undefined : rendered(opening, timeZone);
+  const pinned = openingText !== undefined && take(openingText);
+  const texts = rest.map((entry) => rendered(entry, timeZone));
+  let from = rest.length;
+  while (from > 0 && take(texts[from - 1]!)) from -= 1;
+  // An opening from the window that did not fit is the first of those left out.
+  const unkept = opening === inWindow && !pinned && opening !== undefined ? [opening] : [];
+  const left = [...unkept, ...rest.slice(0, from)];
+  const said = leftOutLine(left, parts.earlier, rest[from]?.id, parts);
+  const leftOut = said === undefined ? undefined : cutUnits(said, LEFT_OUT_CHARS);
+  const kept = [...(pinned ? [openingText] : []), ...texts.slice(from)];
   const head = [parts.intro, leftOut, filesLine].filter((line) => line !== undefined).join("\n");
   return [HISTORY_OPEN, head, ...kept, HISTORY_CLOSE].join("\n\n");
 }
@@ -200,18 +243,23 @@ export function taskHandoff(
   if (task === undefined || read === undefined) return undefined;
   const brought = read.messages.findLastIndex((message) => message.line?.kind === "fresh-start");
   const messages = read.messages.slice(brought + 1);
+  const entryOf = (message: Message): HandoffEntry => ({
+    id: message.id,
+    who: whoOf(record, task.botId, message),
+    text: message.text,
+    at: message.createdAt,
+    files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
+      (file) => file.name,
+    ),
+  });
   const entries = messages
     .filter((message) => message.role !== "system")
-    .map((message) => ({
-      id: message.id,
-      who: whoOf(record, task.botId, message),
-      text: message.text,
-      at: message.createdAt,
-      files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
-        (file) => file.name,
-      ),
-    }))
+    .map(entryOf)
     .filter((entry) => entry.text.trim() !== "" || entry.files.length > 0);
+  const earlier = brought === -1 && read.earlier;
+  // Past the messages read, the opening is read on its own: a person's is kept.
+  const first = earlier ? record.openingMessage(taskId) : undefined;
+  const opening = first === undefined ? undefined : entryOf(first);
   const changes = record.readers()["task.changes"]?.({
     taskId,
     after: null,
@@ -226,7 +274,8 @@ export function taskHandoff(
   return buildHandoff({
     intro: HANDOFF_INTRO,
     entries,
-    earlier: brought === -1 && read.earlier,
+    earlier,
+    ...(opening?.who === PERSON ? { opening } : {}),
     files,
     moreFiles: listed.next !== null,
     timeZone: input.timeZone,
