@@ -67,6 +67,21 @@ describe("the text a bot's session starts with", () => {
     expect(text.endsWith(`${ENGINE_RULES}\nThe tools text.`)).toBe(true);
   });
 
+  it("tells every bot to keep off OpenClaw's tools and other apps, and not to ask for the computer", () => {
+    const told = [
+      "Never use OpenClaw's tools: the openclaw command, its nodes, its browser profiles or " +
+        "anything in ~/.openclaw.",
+      "Don't drive other apps (Word, browsers, System Events) with AppleScript, osascript, UI " +
+        "scripting or any outside computer-use tool. Work on the files directly; if you can't, " +
+        "say what you need.",
+      "Never ask the person to unlock their computer or hand it over to you.",
+    ];
+    for (const permissions of ["full-access", "ask", undefined] as const) {
+      const text = lines(buildSituation({ ...FACTS, ...(permissions ? { permissions } : {}) }));
+      for (const line of told) expect(text.filter((each) => each === line)).toHaveLength(1);
+    }
+  });
+
   it("tells a bot in ask that it may read without asking, and only a bot in ask", () => {
     expect(ASKS_FIRST_TEXT).toBe(
       "In asks-first mode you don't need to ask before reading anything, outside your folder " +
@@ -243,7 +258,10 @@ describe("the text a bot's session starts with", () => {
     const plain = buildSituation({ ...FACTS, tools: TOOLS_RULES });
     expect(plain).not.toContain(unseen);
     expect(plain).not.toContain(readable);
-    for (const text of [withTools, without]) expect(text).not.toMatch(/openclaw|hermes/i);
+    // The import names no app; only the engine's rules name OpenClaw, to keep the bot off it.
+    for (const text of [withTools, without]) {
+      expect(text.replace(ENGINE_RULES, "")).not.toMatch(/openclaw|hermes/i);
+    }
   });
 
   it(`stays under ${SITUATION_MAX_BYTES} bytes, with the engine's rules, for the largest bot`, () => {

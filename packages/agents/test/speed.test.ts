@@ -20,7 +20,7 @@ import {
   type AgentTransport,
   type ProgramCall,
 } from "../src/index.ts";
-import type { RunQuery } from "../src/claude/launch.ts";
+import { DENIED_COMMANDS, type RunQuery } from "../src/claude/launch.ts";
 import { AsyncQueue } from "../src/claude/queue.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -228,8 +228,8 @@ describe("standard speed unless asked, wherever a program is started or continue
     });
     expect(await turnAndSteer(resumed)).toMatchObject({ outcome: "finished" });
     expect(claude.opened.map((options) => [options.resume, options.settings])).toEqual([
-      [undefined, { fastMode: false }],
-      ["s1", { fastMode: false }],
+      [undefined, { fastMode: false, permissions: { deny: DENIED_COMMANDS } }],
+      ["s1", { fastMode: false, permissions: { deny: DENIED_COMMANDS } }],
     ]);
     // A steer is one more message into the same query, which keeps its speed.
     expect(claude.prompts).toHaveLength(4);

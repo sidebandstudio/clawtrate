@@ -63,7 +63,7 @@ export const ASKS_FIRST_TEXT =
   `first. ${OWN_SETTINGS_RULE}`;
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4200;
+export const SITUATION_MAX_BYTES = 4600;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */

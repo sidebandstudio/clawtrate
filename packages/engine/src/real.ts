@@ -16,10 +16,45 @@ export const realAgents = (): Map<string, AgentAdapter> =>
     ["claude", new ClaudeAdapter()],
   ]);
 
+/** OpenClaw's own variables, under its name and its older ones, such as its gateway's port and token. */
+const OPENCLAW_VARIABLE = /^(?:openclaw|clawdbot|moltbot)_/iu;
 /**
- * The environment as the agents' programs get it: this process's own, its values set, with the
- * installers' folders after its PATH's own entries, so a program installed while the engine runs
- * is found without a restart. `home` names those folders when the environment does not.
+ * A folder of OpenClaw's own, by its name: a home (`.openclaw`, `.openclaw-<profile>`, the older
+ * `.clawdbot` and `.moltbot`), its package's folder (`openclaw`) or its app (`OpenClaw.app`).
+ */
+const OPENCLAW_FOLDER = /^(?:\.openclaw(?:-.+)?|\.clawdbot|\.moltbot|openclaw|openclaw\.app)$/iu;
+
+/**
+ * `env` without OpenClaw: none of its variables, and no PATH entry in one of its folders, so a
+ * bot's program is not handed OpenClaw's tools. A shared folder such as `/opt/homebrew/bin` stays,
+ * whatever it holds, and no folder is read. Every other entry and variable stays as it was.
+ */
+export function withoutOpenClaw(
+  env: Record<string, string>,
+  platform: NodeJS.Platform,
+): Record<string, string> {
+  const windows = platform === "win32";
+  const kept = Object.fromEntries(
+    Object.entries(env).filter(([name]) => !OPENCLAW_VARIABLE.test(name)),
+  );
+  const key = windows
+    ? Object.keys(kept).findLast((name) => name.toUpperCase() === "PATH")
+    : Object.hasOwn(kept, "PATH")
+      ? "PATH"
+      : undefined;
+  if (key === undefined) return kept;
+  const delimiter = windows ? ";" : ":";
+  const openClaws = (entry: string): boolean =>
+    entry.split(windows ? /[\\/]/u : /\//u).some((part) => OPENCLAW_FOLDER.test(part));
+  const entries = kept[key]!.split(delimiter);
+  return { ...kept, [key]: entries.filter((entry) => !openClaws(entry)).join(delimiter) };
+}
+
+/**
+ * The environment as the agents' programs get it: this process's own, its values set, without
+ * OpenClaw's, with the installers' folders after its PATH's own entries, so a program installed
+ * while the engine runs is found without a restart. `home` names those folders when the
+ * environment does not.
  */
 export const ownEnvironment = (
   env: NodeJS.ProcessEnv,
@@ -27,8 +62,11 @@ export const ownEnvironment = (
   home: string = homedir(),
 ): Record<string, string> =>
   withInstallerFolders(
-    Object.fromEntries(
-      Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    withoutOpenClaw(
+      Object.fromEntries(
+        Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+      ),
+      platform,
     ),
     platform,
     home,

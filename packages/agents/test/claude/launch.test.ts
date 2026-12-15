@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { findClaude, queryOptions } from "../../src/claude/launch.ts";
+import { DENIED_COMMANDS, findClaude, queryOptions } from "../../src/claude/launch.ts";
 import {
   ClaudeAdapter,
   KEYCHAIN_LIST_MAX_CHARS,
@@ -90,6 +90,19 @@ describe("how Claude Code is started", () => {
       ).toThrow(`does not offer the "${mode}" permission mode`);
     }
     expect(new ClaudeAdapter().capabilities().permissionModes).toEqual(["full-access", "ask"]);
+  });
+
+  it("denies OpenClaw's and AppleScript's commands in every mode, and no tool of Claude Code's", () => {
+    expect(DENIED_COMMANDS).toEqual(["Bash(openclaw:*)", "Bash(osascript:*)"]);
+    for (const mode of ["full-access", "ask"] as const) {
+      const options = queryOptions({ ...INPUT, permissionMode: mode }, "/bin/claude", callbacks);
+      expect(options.settings).toEqual({
+        fastMode: false,
+        permissions: { deny: ["Bash(openclaw:*)", "Bash(osascript:*)"] },
+      });
+      expect(options).not.toHaveProperty("disallowedTools");
+      expect(options).not.toHaveProperty("tools");
+    }
   });
 
   it("fails to open with no claude found, and never starts a query", async () => {

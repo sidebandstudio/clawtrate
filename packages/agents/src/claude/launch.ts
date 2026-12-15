@@ -27,8 +27,10 @@
 // - resume: the conversation to carry on, when there is one; otherwise Claude Code starts one.
 // - model, effort: only when the turn names them; Claude Code judges them.
 // - settings: the flag-tier `fastMode`, false unless the turn asks for fast, so the person's own
-//   setting of it does not run a bot faster and costlier unasked. A later turn's other model,
-//   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`.
+//   setting of it does not run a bot faster and costlier unasked, and deny rules for the commands
+//   a bot never runs (`DENIED_COMMANDS`), which Claude Code applies in every mode, beside the
+//   person's own rules. A later turn's other model, effort or speed is applied to the live
+//   session with `setModel` and `applyFlagSettings`, which leaves the rules as they are.
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
 //   or environment, and the first prompt waits until Claude Code has taken the server.
@@ -195,6 +197,14 @@ export interface QueryCallbacks {
   readonly stderr: (data: string) => void;
 }
 
+/**
+ * The commands a bot never runs, as Claude Code's deny rules: OpenClaw's, and AppleScript's, which
+ * drives other apps. Only these: Claude Code's own tools stay as they are. A rule matches the
+ * command by its name, so one called by its full path is not refused; the engine's rules tell the
+ * bot not to run them either way.
+ */
+export const DENIED_COMMANDS: readonly string[] = ["Bash(openclaw:*)", "Bash(osascript:*)"];
+
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
 export function queryOptions(
   input: OpenSessionInput,
@@ -229,7 +239,7 @@ export function queryOptions(
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
-    settings: { fastMode: input.fast === true },
+    settings: { fastMode: input.fast === true, permissions: { deny: [...DENIED_COMMANDS] } },
     ...(server === undefined
       ? {}
       : {

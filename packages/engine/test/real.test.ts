@@ -1,6 +1,6 @@
 import { networkInterfaces, userInfo } from "node:os";
 import { describe, expect, it } from "vitest";
-import { ownEnvironment, realAgents, realEngineOptions } from "../src/real.ts";
+import { ownEnvironment, realAgents, realEngineOptions, withoutOpenClaw } from "../src/real.ts";
 import { AGENTS } from "../src/wire/frames.ts";
 
 describe("what a real engine is started with", () => {
@@ -98,6 +98,98 @@ describe("the installers' folders on the agents' PATH", () => {
       Path: [
         "D:\\Tools",
         "d:\\people\\someone\\.local\\bin",
+        "D:\\People\\Someone\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin",
+      ].join(";"),
+      USERPROFILE: "D:\\People\\Someone",
+    });
+  });
+});
+
+describe("OpenClaw, kept out of the agents' environment", () => {
+  const HOME = "/people/someone";
+  const LOCAL = `${HOME}/.local/bin`;
+
+  it("drops OpenClaw's variables, under its older names too, and keeps every other", () => {
+    const env = ownEnvironment(
+      {
+        PATH: "/a",
+        HOME,
+        OPENCLAW_GATEWAY_PORT: "18789",
+        OPENCLAW_GATEWAY_TOKEN: "made-up",
+        OPENCLAW_STATE_DIR: `${HOME}/.openclaw`,
+        openclaw_profile: "work",
+        CLAWDBOT_GATEWAY_PORT: "18789",
+        MOLTBOT_HOME: `${HOME}/.moltbot`,
+        MY_OPENCLAW_NOTES: "kept: not one of OpenClaw's",
+        CLAWTRATE_SETTING: "kept",
+        EMPTY: "",
+      },
+      "darwin",
+      HOME,
+    );
+    expect(env).toEqual({
+      PATH: `/a:${LOCAL}`,
+      HOME,
+      MY_OPENCLAW_NOTES: "kept: not one of OpenClaw's",
+      CLAWTRATE_SETTING: "kept",
+      EMPTY: "",
+    });
+  });
+
+  it("drops the PATH's entries in OpenClaw's folders, and keeps the others in their order", () => {
+    const path = [
+      "/opt/homebrew/bin",
+      `${HOME}/.openclaw/bin`,
+      `${HOME}/.openclaw-work/tools/`,
+      "/usr/bin",
+      "/opt/homebrew/lib/node_modules/openclaw/bin",
+      "/Applications/OpenClaw.app/Contents/MacOS",
+      `${HOME}/.clawdbot/bin`,
+      "",
+      `${HOME}/openclaw-notes/bin`,
+      `${HOME}/projects/clawtrate/bin`,
+      "/bin",
+    ].join(":");
+    expect(ownEnvironment({ PATH: path, HOME }, "darwin", HOME).PATH).toBe(
+      [
+        "/opt/homebrew/bin",
+        "/usr/bin",
+        "",
+        `${HOME}/openclaw-notes/bin`,
+        `${HOME}/projects/clawtrate/bin`,
+        "/bin",
+        LOCAL,
+      ].join(":"),
+    );
+  });
+
+  it("leaves a PATH with nothing of OpenClaw's exactly as it was, and reads no folder", () => {
+    const env = { PATH: "/b::/a/", HOME, OTHER: "x" };
+    expect(withoutOpenClaw(env, "darwin")).toEqual(env);
+    expect(withoutOpenClaw({ HOME }, "darwin")).toEqual({ HOME });
+  });
+
+  it("does the same on Windows, whatever the case of the PATH and the slashes", () => {
+    const env = ownEnvironment(
+      {
+        Path: [
+          "D:\\Tools",
+          "D:\\People\\Someone\\.openclaw\\bin",
+          "D:\\People\\Someone\\AppData\\Roaming\\npm\\node_modules\\OpenClaw\\bin",
+          "D:/People/Someone/.OpenClaw/tools",
+          "C:\\Windows",
+        ].join(";"),
+        USERPROFILE: "D:\\People\\Someone",
+        OpenClaw_Gateway_Port: "18789",
+      },
+      "win32",
+      "D:\\Elsewhere",
+    );
+    expect(env).toEqual({
+      Path: [
+        "D:\\Tools",
+        "C:\\Windows",
+        "D:\\People\\Someone\\.local\\bin",
         "D:\\People\\Someone\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin",
       ].join(";"),
       USERPROFILE: "D:\\People\\Someone",
