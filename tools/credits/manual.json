@@ -602,6 +602,29 @@
       "shipsIn": ["desktop"]
     },
     {
+      "id": "simple-icons-opencode-agent",
+      "name": "OpenCode logo, from Simple Icons",
+      "sourceUrl": "https://simpleicons.org",
+      "sourceDetail": "simple-icons 16.38.1 (icons/opencode.svg), the same path Providers draws",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["OpenCode"],
+      "license": "CC0 1.0",
+      "note": "Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "lobe-icons-kiro-agent",
+      "name": "Kiro logo, from Lobe Icons",
+      "sourceUrl": "https://github.com/lobehub/lobe-icons",
+      "sourceDetail": "@lobehub/icons-static-svg 1.106.0 (icons/kiro.svg), its one path unchanged",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Kiro"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2023-present LobeHub",
+      "note": "Lobe Icons publishes its icon paths under MIT. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
       "id": "openclaw-mark",
       "name": "OpenClaw logo",
       "sourceUrl": "https://github.com/openclaw/openclaw",

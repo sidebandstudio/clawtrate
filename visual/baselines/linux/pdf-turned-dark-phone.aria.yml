@@ -7,10 +7,12 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Put both trail reviews in one PDF and attach it.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Both reviews are in this two-page draft.
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
     - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
@@ -24,23 +26,26 @@
     - status
     - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 1 action
-    - paragraph: And the route as a spreadsheet?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
       - button "More"
     - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
     - status
-    - paragraph: Send the map notes as a PDF.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Send the map notes as a PDF.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Here they are, laid out as the map is.
+    - group "Otto":
+      - paragraph: Here they are, laid out as the map is.
     - button "map-notes.pdf, PDF, 2.4 KB. Open in the Work pane.": map-notes.pdf PDF · 2.4 KB
     - button "Save map-notes.pdf": Save
     - status
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - status
   - region "Access":
@@ -63,7 +68,7 @@
     - heading "map-notes.pdf" [level=3]
     - button "About map-notes.pdf"
     - button "Find in this file"
-    - button "Download map-notes.pdf"
+    - button "Save map-notes.pdf"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

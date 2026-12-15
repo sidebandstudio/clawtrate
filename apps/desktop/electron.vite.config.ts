@@ -5,6 +5,16 @@ import { engineDefines, updateDefines, withCommit } from "./packaging/update-def
 
 const buildEnv = withCommit(process.env, process.cwd());
 
+// OpenCode and any other agent a released build doesn't offer yet, offered by the engine of a
+// development run (`electron-vite dev` with CLAWTRATE_OFFER_UNRELEASED=1) and never by a build:
+// any build fixes the switch off, so a packaged app carries no way to turn it on. A development
+// run is the one whose command is `dev`: the word anywhere else, as in `build --mode dev`, is not.
+const offerUnreleased = (command: "build" | "serve"): Record<string, string> => ({
+  __CLAWTRATE_OFFER_UNRELEASED__: JSON.stringify(
+    command === "serve" && process.env.CLAWTRATE_OFFER_UNRELEASED === "1",
+  ),
+});
+
 export default defineConfig({
   main: {
     // The update feed's address and the build's own release date, fixed here
@@ -16,6 +26,7 @@ export default defineConfig({
       ...(await pageDefines()),
       ...updateDefines(buildEnv, new Date()),
       ...engineDefines(buildEnv),
+      ...offerUnreleased(process.argv[2] === "dev" ? "serve" : "build"),
     },
     // Workspace packages ship TypeScript source, so they are bundled rather than required;
     // so are `ws`, which setup's synthetic gateway uses, and `json5`, which the settings reader's

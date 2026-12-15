@@ -83,13 +83,15 @@ describe("the logos' data", () => {
   const KEYS = { path: ["type", "d", ...PAINT], circle: ["type", "cx", "cy", "r", ...PAINT] };
   const COLOUR = /^(#[0-9a-fA-F]{3,8}|currentColor|none)$/;
 
-  it("holds all six programs, each with a viewBox and only shapes", () => {
+  it("holds all eight programs, each with a viewBox and only shapes", () => {
     expect(Object.keys(AGENT_LOGOS).sort()).toEqual([
       "anthropic",
       "claude-code",
       "codex",
       "hermes",
+      "kiro",
       "openclaw",
+      "opencode",
       "tailscale",
     ]);
     for (const [name, logo] of Object.entries(AGENT_LOGOS)) {
@@ -130,7 +132,12 @@ describe("the logos' data", () => {
   });
 
   it("gives each of the engine's agents its program's logo", () => {
-    expect(ENGINE_AGENT_LOGOS).toEqual({ claude: "claude-code", codex: "codex" });
+    expect(ENGINE_AGENT_LOGOS).toEqual({
+      opencode: "opencode",
+      kiro: "kiro",
+      claude: "claude-code",
+      codex: "codex",
+    });
   });
 });
 

@@ -46,13 +46,15 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:38 PM
-    - paragraph: How much space is left on the disk?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: How much space is left on the disk?
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: About 40 GB are free. The cache uses most of the rest.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: About 40 GB are free. The cache uses most of the rest.
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

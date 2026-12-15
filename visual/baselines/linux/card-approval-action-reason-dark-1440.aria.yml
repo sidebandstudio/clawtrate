@@ -1,5 +1,5 @@
 - region "Otto wants to run a command. Needs approval.":
-  - heading "Otto wants to run a command" [level=3]
+  - heading "Otto wants to run a command" [level=2]
   - text: Needs approval
   - paragraph:
     - code: curl -O https://example.com/receipts.zip

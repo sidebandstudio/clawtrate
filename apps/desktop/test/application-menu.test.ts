@@ -78,6 +78,14 @@ it("F-735: the Mac menus offer the window's commands and their shortcuts", () =>
   expect(open.mock.calls).toEqual([["https://clawtrate.dev/docs/"]]);
 });
 
+it("F-745: View offers Actual Size, Zoom In and Zoom Out without Shift", () => {
+  expect(menu().group("viewMenu").slice(0, 3)).toEqual([
+    { role: "resetZoom", accelerator: "CmdOrCtrl+0" },
+    { role: "zoomIn", accelerator: "CmdOrCtrl+=" },
+    { role: "zoomOut", accelerator: "CmdOrCtrl+-" },
+  ]);
+});
+
 it("F-735: a key handled by the window skips its menu accelerator, leaving native shortcuts alone", () => {
   const command = { meta: true, control: false, alt: false, shift: false };
   expect(isMenuShortcut({ ...command, key: "t" })).toBe(true);

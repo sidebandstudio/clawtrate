@@ -111,6 +111,7 @@ export function JobLine({
     <div className="c-composer-notes">
       <section
         className="c-composer-note name-line"
+        data-standing=""
         data-tone="neutral"
         aria-label={`What ${bot.name} is for`}
         data-testid="job-line"

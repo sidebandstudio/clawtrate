@@ -64,7 +64,7 @@ import {
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
-import { MessageUnit } from "../Messages.tsx";
+import { MessageUnit, useMessageEnv } from "../Messages.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
@@ -708,7 +708,11 @@ export function ActionScope({
   const feeds = useMemo(() => {
     const index = stepIndex(transcript.runs);
     const t3 = codingCalls(selected);
-    const taken = new Set<string>();
+    // On the engine a card goes where it arrived among the rows (`placeCards`), one a call names
+    // too: its call doesn't draw it again.
+    const taken = new Set<string>(
+      onEngine ? [...placement.afterItem.values()].flatMap((refs) => refs.map(refKey)) : [],
+    );
     const cards: CardsFor = {
       taken,
       arrivedAt: (ref) =>
@@ -1051,8 +1055,9 @@ function Bubble({
   live?: boolean;
   title?: string | undefined;
 }) {
+  const botName = useMessageEnv()?.botName;
   return (
-    <div className="msg" data-role="assistant">
+    <div className="msg" data-role="assistant" role="group" aria-label={botName}>
       <div
         className="bubble"
         title={title}

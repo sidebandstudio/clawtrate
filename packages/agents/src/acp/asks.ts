@@ -77,13 +77,21 @@ function unreadable(
 
 const PERMISSION_CANCELLED = { outcome: { outcome: "cancelled" } };
 
-/** `session/request_permission`: the tool call's title, and the agent's own options. */
-export function permissionAsk(params: unknown, agentName: string): AcpAsk {
+/**
+ * `session/request_permission`: the tool call's title, and the agent's own options; with `kinds`,
+ * only its options of those kinds.
+ */
+export function permissionAsk(
+  params: unknown,
+  agentName: string,
+  kinds?: readonly string[],
+): AcpAsk {
   const fallback = `${agentName} asks to use a tool`;
   const call = isRecord(params) && isRecord(params.toolCall) ? params.toolCall : {};
   const given = isRecord(params) && Array.isArray(params.options) ? params.options : [];
   const options = given.flatMap((option): PermissionOption[] => {
     if (!isRecord(option)) return [];
+    if (kinds !== undefined && !kinds.includes(text(option.kind) ?? "")) return [];
     const optionId = text(option.optionId);
     if (optionId === undefined || optionId === "") return [];
     return [{ optionId, name: shown(option.name, ASK_LABEL_MAX_CHARS, optionId) }];

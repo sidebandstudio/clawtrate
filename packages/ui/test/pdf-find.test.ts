@@ -229,7 +229,7 @@ describe("#1370 F-307: the head folds its actions into More, least used first", 
   const nine = [...six, icon("print"), icon("share"), icon("open")];
   const at = (width: number) => width - HEAD_FIXED - NAME_MIN;
 
-  it("F-307: three actions: all shown with room; short of it, Copy and Download fold (one alone would only trade places with More), Find last", () => {
+  it("F-307: three actions: all shown with room; short of it, Copy and Save fold (one alone would only trade places with More), Find last", () => {
     expect(foldHead(three, HEAD_FIXED + NAME_MIN + 108).folded).toEqual([]);
     const short = foldHead(three, HEAD_FIXED + NAME_MIN + 107);
     expect(short.folded).toEqual(["copy", "download"]);

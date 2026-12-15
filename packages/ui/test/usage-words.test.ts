@@ -6,6 +6,8 @@ import type { Budget, BudgetCount, UsageFigure, UsageReport } from "@clawtrate/c
 import { describe, expect, it } from "vitest";
 import { clock } from "../src/bots/words.ts";
 import {
+  NO_LIMITS,
+  noLimitsLine,
   barText,
   botBars,
   botsLeftOut,
@@ -348,5 +350,12 @@ describe("a provider's limit, in the app's words", () => {
       limitWords("Claude", { label: "Opus", usedPercent: 40, resetAt: null }, null).heading,
     ).toBe("Claude · Opus");
     expect(week.spoken).toBe("OpenAI's weekly limit: 92% used");
+  });
+});
+
+describe("an agent that never reports its limits", () => {
+  it("has one line naming it, and is OpenCode alone", () => {
+    expect(NO_LIMITS).toEqual(["opencode"]);
+    expect(noLimitsLine("opencode")).toBe("OpenCode doesn't report its limits.");
   });
 });

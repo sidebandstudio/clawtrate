@@ -382,6 +382,17 @@ export const scrollTo = (selector: Selector, direction: "UP" | "DOWN", ms = 30_0
 });
 
 /**
+ * A bot's row on Home, wholly on screen. On the engine Home leads with Recent, and each bot row
+ * has its line under the name, so a row can sit below the fold: with tasks earlier checks left,
+ * and at the largest text size, several swipes down. This scrolls Home down until the row shows,
+ * and looks first, so a row already in view takes no swipe. It waits as `waitFor` does, for a row
+ * that hasn't come yet or for its words to change, and 180 s fits the swipes the largest text
+ * size takes on a hosted runner. It only scrolls down: where a row may be above, start from the
+ * top of Home.
+ */
+export const homeRow = (selector: Selector, ms = 180_000): Step => scrollTo(selector, "DOWN", ms);
+
+/**
  * Until the screen is still, 5 s at most. After a drag a list glides on, and the keyboard it put
  * away still goes: iOS takes a touch then as the end of the glide, and what is under it gets none.
  */

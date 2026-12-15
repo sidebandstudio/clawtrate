@@ -67,6 +67,7 @@ import {
   HISTORY_OPEN,
   LATE_REPLIES_INTRO,
 } from "../src/turns/handoff.ts";
+import { browserPath } from "../src/tools/page-preview.ts";
 import { manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -1118,8 +1119,11 @@ describe("tools for agents", () => {
     });
     expect(e.record.snapshot(taskId).messages).toHaveLength(before);
     const content = response.content as { text: string }[];
-    if (response.isError) expect(content[0]?.text).toMatch(/Preview needs Chrome/);
+    // Without a browser the tool says so. With one, a crash gets a fresh browser, so only a
+    // picture is right.
+    if (!browserPath()) expect(content[0]?.text).toMatch(/Preview needs Chrome/);
     else {
+      expect(response.isError, content[0]?.text).toBeFalsy();
       expect(JSON.parse(content[0]!.text)).toMatchObject({
         width: 360,
         overflow: false,

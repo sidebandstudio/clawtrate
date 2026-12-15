@@ -70,9 +70,12 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
   };
 }
 
-export function limitsOf(subscriptions: readonly ShellSubscription[]): SubscriptionLimits {
-  // Only the agents this app offers: one a newer engine has of another is never listed here.
-  const offered = subscriptions.filter((each) => isOffered(each.agent));
+export function limitsOf(
+  subscriptions: readonly ShellSubscription[],
+  offers: (agent: unknown) => boolean = isOffered,
+): SubscriptionLimits {
+  // Only the agents the engine offers: one a newer engine has of another is never listed here.
+  const offered = subscriptions.filter((each) => offers(each.agent));
   const providers = offered.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
   // The figures are as of the oldest time any of them was seen. With no figures, the screens say
   // the time of every subscription, so one never read leaves it out (#2211).
@@ -91,8 +94,9 @@ export function limitsOf(subscriptions: readonly ShellSubscription[]): Subscript
 export function foldUsage(
   state: ClawtrateState,
   subscriptions: readonly ShellSubscription[],
+  offers: (agent: unknown) => boolean = isOffered,
 ): ClawtrateState {
-  const { providers, ...rest } = limitsOf(subscriptions);
+  const { providers, ...rest } = limitsOf(subscriptions, offers);
   const limits: ProviderLimits = {
     ...rest,
     providers: providers.map(({ provider, displayName, windows, error, account }) => ({

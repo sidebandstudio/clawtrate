@@ -28,7 +28,7 @@ import { forConversation, turnText } from "../context.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
 import { OpenWork } from "../settle.ts";
-import type { ProgramExit } from "../transport.ts";
+import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
 import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
 import type { AcpAgent } from "./launch.ts";
@@ -191,6 +191,11 @@ export class AcpSession implements AgentSession {
       },
       this.#clock,
     );
+  }
+
+  /** The conversation's own id, once one is open. */
+  get conversationId(): string | undefined {
+    return this.#sessionId ?? undefined;
   }
 
   /** What the agent offers to set, as it last said. */
@@ -361,7 +366,7 @@ export class AcpSession implements AgentSession {
    */
   #settled(setup: SessionSetup | undefined, updatesBefore: number) {
     const carries = isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
-    if (carries) this.#settings = readSettings(setup);
+    if (carries) this.#settings = readSettings(setup, this.#agent.settingIds);
     else if (this.#configUpdates === updatesBefore) this.#settings = {};
   }
 
@@ -777,7 +782,7 @@ export class AcpSession implements AgentSession {
       isRecord(answer) &&
       Array.isArray(answer.configOptions)
     )
-      this.#take(readSettings(answer));
+      this.#take(readSettings(answer, this.#agent.settingIds));
     const current = this.#settings[name]?.current;
     if (current !== value) {
       this.#forgetAll();
@@ -855,7 +860,7 @@ export class AcpSession implements AgentSession {
     if (!isRecord(update)) return;
     if (update.sessionUpdate === "config_option_update") {
       this.#configUpdates += 1;
-      this.#take(readSettings(update));
+      this.#take(readSettings(update, this.#agent.settingIds));
     }
     const turn = this.#turn;
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the
@@ -866,7 +871,8 @@ export class AcpSession implements AgentSession {
 
   #onRequest(id: RpcId, method: string, params: unknown) {
     let ask: AcpAsk;
-    if (method === "session/request_permission") ask = permissionAsk(params, this.#agent.name);
+    if (method === "session/request_permission")
+      ask = permissionAsk(params, this.#agent.name, this.#agent.permissionKinds);
     else if (method === "elicitation/create")
       ask = elicitationAsk(params, this.#agent.name, this.#agent.questionForm);
     else return this.#rpc.respondError(id, ACP_ERRORS.methodNotFound, `${method} is not supported`);
@@ -892,7 +898,7 @@ export class AcpSession implements AgentSession {
     const turn = this.#turn;
     if (turn) {
       const message =
-        exit.status === "success" ? undefined : `${this.#agent.name} stopped unexpectedly`;
+        exit.status === "success" ? undefined : programEndedWords(this.#agent.name, exit);
       // A turn the person stopped before its prompt went out ends as stopped, as asked.
       this.#end(
         turn,
@@ -929,6 +935,9 @@ export class AcpSession implements AgentSession {
         error.version === undefined ? undefined : this.#secrets.text(error.version),
       );
     const message = error instanceof Error ? error.message : String(error);
+    // A sign-in the agent says it needs keeps the protocol's code, which alone says so.
+    if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
+      return new AcpRpcError(error.code, this.#secrets.text(message));
     return new Error(this.#secrets.text(message));
   }
 

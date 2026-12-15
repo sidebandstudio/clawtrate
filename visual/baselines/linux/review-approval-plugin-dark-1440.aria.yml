@@ -45,10 +45,11 @@
   - region "Transcript":
     - heading "Tidy the transcode cache" [level=1]
     - text: Today 5:37 PM
-    - paragraph: Check that last night's backups finished, and tidy the transcode cache on media-box if it is still in /srv/media.
+    - group "You":
+      - paragraph: Check that last night's backups finished, and tidy the transcode cache on media-box if it is still in /srv/media.
     - group: Wants to run a command Waiting for you
     - region "Otto asks for approval. Needs approval.":
-      - heading "Otto asks for approval" [level=3]
+      - heading "Otto asks for approval" [level=2]
       - text: Needs approval
       - paragraph: post to the house noticeboard. Post this week's backup summary to the house noticeboard.
       - group: Show full request

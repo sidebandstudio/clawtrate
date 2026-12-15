@@ -722,14 +722,15 @@ export type AnsweredQuestion = {
   question: string;
 };
 
-/** An agent a bot can run on, as the engine names it: one this app offers. */
-export type EngineAgentKind = "claude" | "codex";
-
 /**
- * Every agent kind the engine knows, offered or not yet. One known and not offered is never
- * listed, offered or run here; a record that names it shows its bot as unavailable.
+ * An agent a bot can run on, as the engine names it: every kind the engine knows. Only the ones
+ * the engine offers are listed, offered or run; a record that names another shows its bot as
+ * unavailable.
  */
-export type KnownEngineAgentKind = EngineAgentKind | "opencode";
+export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro";
+
+/** Every agent kind the engine knows, offered or not yet: the same kinds. */
+export type KnownEngineAgentKind = EngineAgentKind;
 
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
@@ -745,6 +746,11 @@ export type EngineAgent = {
   canSignIn: boolean;
   /** The one line an install runs, as text to show. */
   installCommand: string | null;
+  /**
+   * The command a person runs to sign in, as text to show, only where the engine starts no
+   * sign-in for it: the person runs it in a terminal of their own.
+   */
+  signInCommand?: string;
   installing: boolean;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;

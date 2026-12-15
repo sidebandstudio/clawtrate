@@ -648,7 +648,9 @@ export function MessageActions({
       ref={bar}
       className="msg-actions"
       role="toolbar"
-      aria-label="Message actions"
+      aria-label={
+        role === "user" ? "Actions for your message" : `Actions for ${env.botName}'s message`
+      }
       data-side={role === "user" ? "user" : "bot"}
       data-open={held || menu !== null ? "true" : undefined}
       data-testid="message-actions"
