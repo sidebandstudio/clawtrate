@@ -17,6 +17,26 @@ const press = (me: Peer, botId: string, permissions: "full" | "ask") =>
   me.apply({ type: "setBotPermissions", botId, permissions, stamp: stamp(me.client) });
 
 describe("asking before changes on the engine", () => {
+  it("F-721 the bot page shows the Mac's saved switch on every connection", async () => {
+    const { address } = await engine([], {
+      computerHost: {
+        async perform() {
+          return { status: "ready" };
+        },
+        close() {},
+      },
+    });
+    const me = await peer(address);
+    const other = await peer(address);
+    const botId = await bot(me);
+    for (const on of [true, false]) {
+      await me.apply({ type: "setBotComputer", botId, on, stamp: stamp(me.client) });
+      await until(
+        other.client,
+        (state) => state.bots.find((b) => b.id === botId)?.canUseMac === on,
+      );
+    }
+  });
   it("is off for a new bot; on and off each write once, and every client reads the record", async () => {
     const { address } = await engine([]);
     const me = await peer(address);

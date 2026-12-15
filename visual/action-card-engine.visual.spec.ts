@@ -189,6 +189,71 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`An action card on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    test("F-721 the Mac asks once in the chat and offers the missing permission", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+      });
+      await settle(page);
+      await expect(transcript(page).getByTestId("approval-card")).toHaveCount(0);
+      for (const [computer, prompt] of [
+        ["consent", "Otto wants to use this Mac"],
+        ["accessibility", "Allow Accessibility for Clawtrate"],
+        ["recording", "Allow Screen Recording for Clawtrate"],
+      ] as const) {
+        const consent = computer === "consent";
+        held.requests = [
+          {
+            id: computer,
+            taskId: TASK,
+            turnId: "turn-1",
+            kind: "approval",
+            status: "open",
+            createdAt: AT,
+            prompt,
+            answer: null,
+            action: { kind: "access", computer },
+            options: consent
+              ? [
+                  { id: "allow_once", label: "Allow for this task" },
+                  { id: "always_allow", label: "Always allow" },
+                ]
+              : [{ id: "allow_once", label: "Open System Settings" }],
+          },
+        ];
+        await turnIs(page, held);
+        const card = transcript(page).getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText(prompt);
+        await expect(card.getByRole("button")).toHaveText(
+          consent ? ["Allow for this task", "Always allow"] : ["Open System Settings"],
+        );
+        await expect(page.getByText("Otto needs your approval to run a command")).toHaveCount(0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`mac-${computer}-dark-${size.name}.png`);
+        await card.getByRole("button").first().press("Enter");
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+                .filter((command) => command.type === "resolveApproval")
+                .at(-1),
+            ),
+          )
+          .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+      }
+    });
+
     test("opened while the turn runs, it stays above the reply, 8 px apart, as the turn ends", async ({
       page,
     }) => {

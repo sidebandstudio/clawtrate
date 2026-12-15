@@ -1123,6 +1123,7 @@ const bot = flagged<Bot>()({
   createdAt: NUMBER,
   renameId: ID,
   permissions: ENUM,
+  canUseMac: FLAG,
 });
 const nameLine = object<NameLine>()({
   botId: ID,

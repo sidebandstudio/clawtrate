@@ -901,6 +901,7 @@ export type BridgeCommand =
       effort: string;
       stamp: GatewayStamp;
     }
+  | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
@@ -1416,6 +1417,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   settleGatewaySetting: void;
   putBackModel: void;
   setBotEffort: void;
+  setBotComputer: void;
   setBotFastMode: void;
   setBotPermissions: void;
   allowBotModel: void;
@@ -2796,10 +2798,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         effort: id(command.effort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotComputer":
     case "setBotFastMode":
-      if (typeof command.on !== "boolean") throw new Error("invalid fast mode");
+      if (typeof command.on !== "boolean")
+        throw new Error(
+          command.type === "setBotComputer" ? "invalid Mac access" : "invalid fast mode",
+        );
       return {
-        type: "setBotFastMode",
+        type: command.type,
         botId: botId(command.botId),
         on: command.on,
         stamp: gatewayStampOf(command.stamp),
@@ -4532,8 +4538,9 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotFastMode":
         return client.setBotFastMode(command.botId, command.on, command.stamp);
+      case "setBotComputer":
       case "setBotPermissions":
-        // Only the engine keeps whether a bot asks first.
+        // Only the engine keeps these permissions.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
         return client.allowBotModel(

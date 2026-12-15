@@ -574,6 +574,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   for (const theme of THEMES) {
+    if (theme === "dark")
+      test.describe(`Mac access at ${size.name}`, () => {
+        test.use(contextFor(size, theme));
+        test("F-721 only a Mac with computer use offers a switch on the bot page", async ({
+          page,
+        }) => {
+          await openFixture(page, PANE, theme);
+          await onEngine(page, true);
+          const tab = page.getByTestId("bot-settings");
+          const toggle = tab.getByRole("switch", { name: "Can use this Mac" });
+          await expect(toggle).toHaveCount(0);
+          await page.evaluate(() => {
+            const { clawtrateFixture: fixture } = window as unknown as {
+              clawtrateFixture: { setState(change: (s: ClawtrateState) => ClawtrateState): void };
+            };
+            fixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+              bots: state.bots.map((bot) =>
+                bot.id === "otto" ? { ...bot, canUseMac: true } : bot,
+              ),
+            }));
+          });
+          await expect(toggle).toBeChecked();
+          await toggle.scrollIntoViewIfNeeded();
+          await picture(page, `mac-switch-dark-${size.name}.png`);
+          await toggle.press("Space");
+          await expect
+            .poll(() =>
+              page.evaluate(
+                () =>
+                  (window as unknown as { clawtrateFixture: { sent: unknown[] } }).clawtrateFixture
+                    .sent,
+              ),
+            )
+            .toContainEqual(
+              expect.objectContaining({ type: "setBotComputer", botId: "otto", on: false }),
+            );
+        });
+      });
+
     test.describe(`Ask before changes on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
 
