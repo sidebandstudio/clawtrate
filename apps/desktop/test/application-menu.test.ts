@@ -1,5 +1,10 @@
 import type { MenuItemConstructorOptions as Item } from "electron";
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { applicationMenu, isMenuShortcut } from "../src/main/application-menu.ts";
 import type { DesktopHostApi } from "../src/preload/index.ts";
@@ -77,6 +82,60 @@ it("F-735: the Mac menus offer the window's commands and their shortcuts", () =>
   click("help", "Clawtrate Help");
   expect(open.mock.calls).toEqual([["https://clawtrate.dev/docs/"]]);
 });
+
+it("F-745: View offers Actual Size, Zoom In and Zoom Out without Shift", () => {
+  expect(menu().group("viewMenu").slice(0, 3)).toEqual([
+    { role: "resetZoom", accelerator: "CmdOrCtrl+0" },
+    { role: "zoomIn", accelerator: "CmdOrCtrl+=" },
+    { role: "zoomOut", accelerator: "CmdOrCtrl+-" },
+  ]);
+});
+
+it.runIf(process.platform === "darwin")(
+  "F-745: Electron restores the file page's zoom on the next launch",
+  () => {
+    const electron: string = createRequire(import.meta.url)("electron");
+    const home = mkdtempSync(join(tmpdir(), "clawtrate-zoom-"));
+    try {
+      const script = join(home, "zoom.cjs");
+      const zoom = menu().group("viewMenu").slice(0, 3);
+      writeFileSync(join(home, "index.html"), "<!doctype html><title>Clawtrate</title>");
+      writeFileSync(
+        script,
+        `
+        const { app, BrowserWindow, Menu } = require("electron");
+        app.whenReady().then(async () => {
+          const win = new BrowserWindow({ show: false });
+          await win.loadFile(__dirname + "/index.html");
+          const items = Menu.buildFromTemplate(${JSON.stringify(zoom)}).items;
+          if (process.argv.includes("--zoom-in"))
+            items.find(item => item.role === "zoomin").click({}, win, win.webContents);
+          console.log(win.webContents.getZoomLevel());
+          app.quit();
+        }).catch(error => { console.error(error); app.exit(1); });
+      `,
+      );
+      const launch = (...args: string[]) =>
+        Number(
+          execFileSync(
+            electron,
+            [script, `--user-data-dir=${home}/profile`, "--use-mock-keychain", ...args],
+            {
+              env: { HOME: home, CFFIXED_USER_HOME: home, PATH: process.env.PATH },
+              encoding: "utf8",
+              timeout: 20000,
+            },
+          ).trim(),
+        );
+      const level = launch("--zoom-in");
+      expect(level).toBeGreaterThan(0);
+      expect(launch()).toBe(level);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+  45000,
+);
 
 it("F-735: a key handled by the window skips its menu accelerator, leaving native shortcuts alone", () => {
   const command = { meta: true, control: false, alt: false, shift: false };

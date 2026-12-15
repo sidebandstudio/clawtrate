@@ -79,9 +79,9 @@ export function applicationMenu(
   if (!packaged)
     view.push({ role: "reload" }, { role: "forceReload" }, { role: "toggleDevTools" }, separator);
   view.push(
-    { role: "resetZoom" },
-    { role: "zoomIn" },
-    { role: "zoomOut" },
+    { role: "resetZoom", accelerator: "CmdOrCtrl+0" },
+    { role: "zoomIn", accelerator: "CmdOrCtrl+=" },
+    { role: "zoomOut", accelerator: "CmdOrCtrl+-" },
     separator,
     shortcut("Show Work Panel", "\\"),
     separator,
