@@ -298,6 +298,10 @@ export const botRowName = (bot: Pick<Bot, "name" | "theme">) =>
 export const taskRowName = (title: string, bot: string, when: string) =>
   `Task ${title}, ${bot}${when ? `, ${when}` : ""}`;
 
+/** Who a message row says sent it: a bot by name, the person as "You" with the bot it went to. */
+export const messageSender = (role: "user" | "assistant", bot: string) =>
+  role === "user" ? `You to ${bot}` : bot;
+
 /** A message row's accessible name. */
 export const messageRowName = (
   title: string,
@@ -306,7 +310,7 @@ export const messageRowName = (
   timestamp: number | null,
   snippet: string,
 ) =>
-  `Message in ${title}, from ${role === "user" ? "a user" : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
+  `Message in ${title}, from ${role === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
 
 /** A link row's accessible name, and why it can't be handed over when it can't. */
 export const linkRowName = (link: Pick<IndexedLink, "address" | "refused">, title: string) =>

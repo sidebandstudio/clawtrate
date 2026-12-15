@@ -819,7 +819,7 @@ describe("the iOS app", () => {
     // The person's message in the disk task, as VoiceOver reads its row.
     const message = {
       id: "search-option-message:.*",
-      text: `Message in ${lit(title)}, from a user, .*: ${lit(asked)}`,
+      text: `Message in ${lit(title)}, from you to Marram, .*: ${lit(asked)}`,
     };
     const before = searches().length;
     await steps("search-find", [
