@@ -1591,6 +1591,36 @@ describe("bringing bots over again after Undo", () => {
     expect(ids.map((id) => chatsOf(e, id))).toEqual(before);
   });
 
+  it("counts a bot that became a kind it doesn't offer while it waited, and writes nothing to it", async () => {
+    const { e, home } = await openclawEngine();
+    const first = await importAll(e);
+    const ids = first.bots.map((bot) => bot.botId as string);
+    const [waited] = ids as [string];
+    await undo(e, first);
+    const release = hold("bot.restore");
+    for (const id of ids) await ask(e.peer, "command", "bot.restore", { botId: id });
+    await vi.waitFor(() => expect(effectsRunning(e, "bot.restore")).toBe(ids.length));
+    const before = chatsOf(e, waited);
+
+    const row = await startImport(e, home);
+    // Made the other kind as its restore lands, before the run it held looks at it again.
+    const stop = e.record.subscribe(() => {
+      if (e.record.view((state) => state.bot(waited))?.status !== "ready") return;
+      stop();
+      madeUnoffered(e, [waited]);
+    });
+    release();
+    await vi.waitFor(() => expect(row().status).toBe("done"));
+    await e.worker.drain();
+    const [held, other] = row().bots;
+    expect(held?.left.botNotOffered).toBe(1);
+    // Found offered and waited on, so its id is given, unlike one found up front.
+    expect(held?.botId).toBe(waited);
+    expect(chatsOf(e, waited)).toEqual(before);
+    expect(other?.left.botNotOffered).toBeUndefined();
+    expect(other?.botId).toBe(ids[1]);
+  });
+
   it("gives the id of a bot it made whose making failed, so Undo can remove it", async () => {
     const { e, home } = await openclawEngine();
     chmodSync(e.botsRoot, 0o500);
