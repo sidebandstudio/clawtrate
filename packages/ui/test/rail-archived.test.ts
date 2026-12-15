@@ -92,9 +92,8 @@ function bridgeFor(me: Peer): ClawtrateBridge {
       await invoke(command);
     },
     invoke: invoke as ClawtrateBridge["invoke"],
-    info: () => Promise.resolve({ mode: "electron" as const, version: "0.0.0-test", platform: "darwin" }),
-    onWindow: () => () => {},
-  };
+    info: { kind: "desktop", version: "0.0.0-test", devGateway: null },
+  } as unknown as ClawtrateBridge;
 }
 
 function RailHarness() {
@@ -113,7 +112,7 @@ function RailHarness() {
     onShowList: () => {},
     theme: "dark",
     onTheme: () => {},
-    bubbles: "plain",
+    bubbles: "accent",
     onBubbles: () => {},
     onOpenSettings: () => {},
     onNewBot: () => {},
@@ -176,7 +175,10 @@ describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
     let tree!: Renderer;
     await act(async () => {
       tree = create(
-        createElement(BridgeProvider, { bridge: bridgeFor(first) }, createElement(RailHarness)),
+        createElement(BridgeProvider, {
+          bridge: bridgeFor(first),
+          children: createElement(RailHarness),
+        }),
       );
     });
     // Select Otto.
@@ -242,7 +244,10 @@ describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
 
     await act(async () => {
       tree = create(
-        createElement(BridgeProvider, { bridge: bridgeFor(reloaded) }, createElement(RailHarness)),
+        createElement(BridgeProvider, {
+          bridge: bridgeFor(reloaded),
+          children: createElement(RailHarness),
+        }),
       );
     });
     // Open Otto after reload.
@@ -254,9 +259,9 @@ describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
     // Pip still shows nothing new.
     const pipReloaded = botGroup(tree, pipId)!;
     expect(pipReloaded.findAllByProps({ "data-testid": "archived-group" })).toHaveLength(0);
-    expect(
-      pipReloaded.findAll((n) => n.props.className === "icon-button bot-toggle"),
-    ).toHaveLength(0);
+    expect(pipReloaded.findAll((n) => n.props.className === "icon-button bot-toggle")).toHaveLength(
+      0,
+    );
 
     // Otto shows Archived (closed by default) with no open task rows.
     const ottoReloaded = botGroup(tree, ottoId)!;
@@ -287,9 +292,9 @@ describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
     await act(async () => {
       (hideItem!.props.onClick as () => void)();
     });
-    expect(botGroup(tree, ottoId)!.findAllByProps({ "data-testid": "archived-group" })).toHaveLength(
-      0,
-    );
+    expect(
+      botGroup(tree, ottoId)!.findAllByProps({ "data-testid": "archived-group" }),
+    ).toHaveLength(0);
 
     await openBotMenu();
     const showItem = tree.root

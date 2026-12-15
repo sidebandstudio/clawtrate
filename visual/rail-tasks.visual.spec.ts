@@ -143,12 +143,14 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await page.getByRole("menuitem", { name: "Archive" }).click();
       await expect(taskRow(page, "Extra notes")).toHaveCount(0);
       await expect(
-        page.getByRole("list", { name: "Marlow's tasks" }).getByRole("button", { name: "Archived" }),
+        page
+          .getByRole("list", { name: "Marlow's tasks" })
+          .getByRole("button", { name: "Archived" }),
       ).toHaveAttribute("aria-expanded", "false");
       // Let the transient 2 s screen-reader announcement clear so the record never races its timer.
-      await expect(page.getByRole("status").filter({ hasText: "Archived Extra notes." })).toHaveCount(
-        0,
-      );
+      await expect(
+        page.getByRole("status").filter({ hasText: "Archived Extra notes." }),
+      ).toHaveCount(0);
     },
   },
   {
