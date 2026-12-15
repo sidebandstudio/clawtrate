@@ -4,6 +4,7 @@
 // fixture is made the engine's (visual/bots-helpers.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateBridge, BridgeCommand } from "../packages/core/src/index.ts";
+import { JOB_EXAMPLE } from "../packages/ui/src/bots/setup-ask.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -198,6 +199,30 @@ for (const size of [WIDE, PHONE]) {
       await field.fill("Plans my week.");
       await field.press("Enter");
       await expect(row).toContainText("Plans my week.");
+    });
+
+    test("F-627: the job's field in Settings is New bot's: its example, its whole ring and a Save", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        "scene=main&access=admin&nojob=1&bot=marlow&task=agent:marlow:main&panel=open&tab=settings",
+        "dark",
+      );
+      await onEngine(page);
+      const row = page.getByTestId("bot-job");
+      await row.getByRole("button", { name: "What it's for: Not set yet. Change" }).click();
+      const field = page.getByRole("textbox", { name: "What Marlow is for" });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveAttribute("placeholder", JOB_EXAMPLE);
+      // Its ring isn't cut by the row.
+      await expect(row.locator("dd").first()).toHaveCSS("overflow", "visible");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-field-dark-${size.name}.png`);
+      await field.fill("Plans my week.");
+      await row.getByRole("button", { name: "Save" }).click();
+      await expect(row).toContainText("Plans my week.");
+      await expect(row.getByRole("button", { name: "Save" })).toHaveCount(0);
     });
 
     test("F-627: a bot with no job: its conversation says so, and its Settings row sets one and asks it", async ({

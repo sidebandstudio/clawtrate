@@ -80,6 +80,15 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-instructions-row-dark-${size.name}.png`);
     });
 
+    test("F-040: an Instructions row with nothing written says so", async ({ page }) => {
+      await openFixture(page, `${ADMIN}&instructions=empty`, "dark");
+      await onEngine(page);
+      await expect(row(page)).toContainText("Not written yet");
+      await expect(row(page)).not.toContainText("0 lines");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-instructions-row-empty-dark-${size.name}.png`);
+    });
+
     test("F-040: the page, on admin: the two files in their fields", async ({ page }) => {
       await open(page, ADMIN);
       await settle(page);

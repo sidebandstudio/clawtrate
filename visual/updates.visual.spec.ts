@@ -148,7 +148,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
             expect(
               await page
                 .locator(
-                  ".updates-section dd,.update-status-line,.update-source,.updates-section .settings-card-title",
+                  ".updates-section dd,.update-status-line,.background-download small,.updates-section .settings-card-title",
                 )
                 .evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)),
             ).toBe(true);

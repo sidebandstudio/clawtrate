@@ -53,7 +53,9 @@
     - button "Instructions How it works, 4 lines · Personality, 1 line"
     - term: What it's for
     - definition:
-      - textbox "What Marlow is for"
+      - textbox "What Marlow is for":
+        - /placeholder: "For example: keeps my reading list and tells me what to read next"
+      - button "Save"
     - heading "Model" [level=3]
     - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
     - 'button "Model: Codex''s default"': Model Codex's default

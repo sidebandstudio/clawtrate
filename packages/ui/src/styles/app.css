@@ -3619,9 +3619,10 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* As an "i"'s card in a card is inset. */
 .settings-general .settings-card > .form-error {
   display: block;
-  padding: 0;
+  padding: 10px 12px;
 }
 
 .settings-general .settings-card > .quiet-hours-times {

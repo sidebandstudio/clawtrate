@@ -175,6 +175,17 @@ export const botsWord = (count: number): string =>
   count === 0 ? "No bots yet" : count === 1 ? "1 bot" : `${count} bots`;
 
 /**
+ * Whether `account` is said to be where new bots start: only when it is, and its agent has another
+ * subscription new bots could start on instead.
+ */
+export const startsHereSaid = (
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): boolean =>
+  account.startsHere === true &&
+  accounts.some((each) => each.provider === account.provider && each.id !== account.id);
+
+/**
  * Where `account`'s bots move when it is removed: the one its agent's new bots start on, or, when
  * that is this one, its agent's own, where new bots start once it is gone.
  */
@@ -371,7 +382,7 @@ export function providerRowState(
       [
         planWord(account) !== shortName(account, siblings) ? planWord(account) : null,
         botsWord(bots),
-        account.startsHere ? RUNS_ON_WORDS.startsHere : null,
+        startsHereSaid(account, siblings) ? RUNS_ON_WORDS.startsHere : null,
       ]
         .filter(Boolean)
         .join(" · "),

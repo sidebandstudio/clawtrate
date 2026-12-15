@@ -10,7 +10,7 @@
     - text: Stable
     - radio "Beta"
     - text: Beta
-  - text: Download updates in the background Downloads Clawtrate 0.2.0, only when you choose to.
+  - text: Download updates in the background Downloads each newer build as soon as it's found.
   - switch "Download updates in the background"
   - group: Build details
   - button "Credits and licenses"

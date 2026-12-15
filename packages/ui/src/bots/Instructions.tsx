@@ -32,13 +32,19 @@ export const FILE_TITLE: Record<InstructionFile, string> = {
   "SOUL.md": "Personality",
 };
 
-/** "1 line", "5 lines"; a file not there yet is "none". */
+/** "1 line", "5 lines"; a file not there yet, or empty, is "none". */
 export const linesWord = (read: Pick<InstructionRead, "missing" | "lines">) =>
-  read.missing ? "none" : `${read.lines} ${read.lines === 1 ? "line" : "lines"}`;
+  read.missing || read.lines === 0
+    ? "none"
+    : `${read.lines} ${read.lines === 1 ? "line" : "lines"}`;
 
-/** The row's value: "How it works, 5 lines · Personality, 1 line". */
+export const NOT_WRITTEN_YET = "Not written yet";
+
+/** The row's value: "How it works, 5 lines · Personality, 1 line", or "Not written yet". */
 export const instructionsSummary = (reads: readonly InstructionRead[]) =>
-  reads.map((read) => `${FILE_TITLE[read.name]}, ${linesWord(read)}`).join(" · ");
+  reads.every((read) => linesWord(read) === "none")
+    ? NOT_WRITTEN_YET
+    : reads.map((read) => `${FILE_TITLE[read.name]}, ${linesWord(read)}`).join(" · ");
 
 /** What the page's "i" says. */
 export const instructionsAbout = (

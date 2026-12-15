@@ -50,9 +50,11 @@ const SYSTEM_PLACE: Record<NotificationsSnapshot["platform"], string> = {
   other: "in your system's settings",
 };
 
-/** What the "i" beside a bot's Notifications switch says. */
-export function notificationsNote(snapshot: Pick<NotificationsSnapshot, "system" | "platform">) {
-  const kept = "Kept on this device.";
+/** What the "i" beside a bot's Notifications switch says; beside quiet hours, `kept` is theirs. */
+export function notificationsNote(
+  snapshot: Pick<NotificationsSnapshot, "system" | "platform">,
+  kept = "Kept on this device.",
+) {
   return snapshot.system === "off"
     ? `Your system has notifications off for Clawtrate. Turn them on ${SYSTEM_PLACE[snapshot.platform]}. ${kept}`
     : kept;

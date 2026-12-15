@@ -11,7 +11,7 @@
     - text: Stable
     - radio "Beta" [checked]
     - text: Beta
-  - text: Download updates in the background Downloads Clawtrate 0.2.0-beta.20261116.1, only when you choose to.
+  - text: Download updates in the background Downloads each newer build as soon as it's found.
   - switch "Download updates in the background"
   - group:
     - text: What's new in 0.2.0-beta.20261116.1

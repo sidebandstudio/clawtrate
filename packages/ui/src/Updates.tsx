@@ -443,14 +443,10 @@ export function Updates({
       ? `The next check asks the ${names[s.selectedTrack]} source.`
       : null;
   const tracks = source && s.tracks.length === 2;
-  // The background-download switch; where it shows, "Downloads …" is its line, not the first row's.
+  // The background-download switch: wherever Download shows, so does it.
   const backgroundSwitch = !!source && !downloadBlocked(s.install);
   const shownAction = action && s.selectedTrack ? action : null;
   const filled = filledUpdate(shownAction) === "app";
-  const downloadsLine =
-    shownAction === "Download" && state.kind === "offered" && s.selectedTrack
-      ? `Downloads Clawtrate ${versionLabel(state.version, s.selectedTrack)}, only when you choose to.`
-      : null;
   // Standing facts, one level down in Build details: what this copy is, where it looks, and that
   // a ready download matched the source.
   const runningTrackFact =
@@ -462,7 +458,7 @@ export function Updates({
   // Where it checks, in the states that said so on the first row: never beside a Download, whose
   // file comes from elsewhere, nor while a track is being chosen.
   const sourceFact =
-    shownAction && shownAction !== "Restart to Update" && !downloadsLine
+    shownAction && shownAction !== "Restart to Update" && shownAction !== "Download"
       ? `Checks ${source} for a newer build.`
       : null;
   // A checked download, ready or not installable from here: never one that changed since.
@@ -476,15 +472,8 @@ export function Updates({
     ...(sourceFact ? [{ id: "update-source-fact", text: sourceFact }] : []),
     ...(checkedFact ? [{ text: checkedFact }] : []),
   ];
-  // What the action button is described by: the Downloads line, or else where it checks.
-  const describedBy =
-    shownAction === "Restart to Update"
-      ? undefined
-      : downloadsLine
-        ? "update-source"
-        : sourceFact
-          ? "update-source-fact"
-          : undefined;
+  // What the action button is described by: where it checks.
+  const describedBy = sourceFact ? "update-source-fact" : undefined;
   return (
     <div className="updates-section">
       {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
@@ -535,11 +524,6 @@ export function Updates({
             {notice && !pending && <small>{notice}</small>}
             {attempt && <small>{attempt}</small>}
             {message && <small>{message}</small>}
-            {downloadsLine && !backgroundSwitch && (
-              <small id="update-source" className="update-source">
-                {downloadsLine}
-              </small>
-            )}
           </div>
           {shownAction && (
             <button
@@ -612,11 +596,9 @@ export function Updates({
               <span className="settings-card-title" id="background-download-label">
                 Download updates in the background
               </span>
-              {downloadsLine && (
-                <small id="update-source" className="update-source">
-                  {downloadsLine}
-                </small>
-              )}
+              <small id="background-download-line">
+                Downloads each newer build as soon as it's found.
+              </small>
             </span>
             <button
               type="button"
@@ -624,6 +606,7 @@ export function Updates({
               role="switch"
               aria-checked={s.backgroundDownload === true}
               aria-labelledby="background-download-label"
+              aria-describedby="background-download-line"
               onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
             />
           </div>
