@@ -81,6 +81,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.runs": "read",
+  "checkins.runs": "read",
   "devices.list": "manage",
   "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.
