@@ -192,6 +192,11 @@ export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 
 /** The chips' tasks a send links, only when there are any: a send without chips is unchanged. */
 const linksOf = (linkKeys: string[]) => (linkKeys.length > 0 ? { linkKeys } : {});
+// The task a new task's Send made before its first message was refused, by engine and bot: Send
+// again goes into it, with or without files, also once New task has been closed and opened again.
+// shortcut: forgotten when the app ends, so a Send after a relaunch makes another task; keep it
+// with the draft if that matters.
+const madeFor = new Map<string, string>();
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
@@ -317,8 +322,6 @@ export function Composer({
   useEffect(() => onNotice?.(notice), [onNotice, notice]);
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
-  // The task a new task's Send made before its message with files was refused.
-  const madeFor = useRef<{ draft: string; key: string } | null>(null);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
   // Once the wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
   // The reply it was pressed with goes with them, and what Send said it would do (`as`); a press
@@ -742,7 +745,10 @@ export function Composer({
       replyTo ? chosen : null,
     );
     const pressedOn = opened;
-    const newWithFiles = !taskKey && attach.count > 0;
+    const madeAt = `${connection.gatewayId}|${bot.id}`;
+    const makeThenSend = !taskKey && (attach.count > 0 || madeFor.has(madeAt));
+    // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
+    const taken = attached.get(where);
     const O = OUTBOX_WORDS;
     const first = !connected ? O.reconnect : O.sending;
     try {
@@ -781,22 +787,21 @@ export function Composer({
           told.current!.set(messageId, said);
         }
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
-      } else if (newWithFiles) {
+      } else if (makeThenSend) {
         say(first);
-        // createTask takes no files: the task is made empty, then the message goes into it with
-        // them. A Send again after the message was refused goes into the same task.
-        const key =
-          madeFor.current?.draft === where
-            ? madeFor.current.key
-            : (await send({ type: "newTask", botId: bot.id, label: null })).key;
-        madeFor.current = { draft: where, key };
-        // A message goes only to a task open in this view; its chat opens it again for itself.
-        await send({ type: "openSession", key });
-        try {
-          await attached.send(where, (attachmentIds) => {
+        await attached.send(where, async (attachmentIds) => {
+          // createTask takes no files: the task is made empty, then the message goes into it with
+          // them.
+          const key =
+            madeFor.get(madeAt) ??
+            (await send({ type: "newTask", botId: bot.id, label: null })).key;
+          madeFor.set(madeAt, key);
+          // A message goes only to a task open in this view; its chat opens it again for itself.
+          await send({ type: "openSession", key });
+          try {
             const { body, keys } = linkedBody(token, words, true);
             held.linked(keys, body);
-            return send({
+            return await send({
               type: "sendMessage",
               key,
               text: body,
@@ -804,11 +809,12 @@ export function Composer({
               attachmentIds,
               ...linksOf(keys),
             });
-          });
-        } finally {
-          void send({ type: "closeSession", key }).catch(() => {});
-        }
-        madeFor.current = null;
+          } finally {
+            void send({ type: "closeSession", key }).catch(() => {});
+          }
+        });
+        const key = madeFor.get(madeAt)!;
+        madeFor.delete(madeAt);
         held.release();
         onCreated?.(key);
       } else {
@@ -827,13 +833,17 @@ export function Composer({
         onCreated?.(key);
       }
     } catch (error) {
-      const made = madeFor.current?.draft === where ? madeFor.current.key : null;
+      const made = makeThenSend ? madeFor.get(madeAt) : undefined;
       // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
-      // sent twice. A new task's files went only once its task was made, so that task opens.
-      if (unansweredSend(error) && (made !== null || !newWithFiles)) {
+      // sent twice. A new task's files went only once its task was made, so that task opens, and
+      // the files `attached.send` gave back to New task's draft don't go a second time.
+      if (unansweredSend(error) && (made !== undefined || !makeThenSend)) {
         held.release();
-        madeFor.current = null;
-        if (made !== null) onCreated?.(made);
+        if (made !== undefined) {
+          madeFor.delete(madeAt);
+          for (const chip of taken) attached.remove(where, chip.key);
+          onCreated?.(made);
+        }
       }
       // A creation core keeps says itself what became of it, with its ways on (`NewTask`); one
       // that Use another gateway overtook brings nothing back.

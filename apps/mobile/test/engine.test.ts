@@ -335,6 +335,13 @@ describe("the app on an engine", () => {
     ]);
   });
 
+  it("F-708: a task made empty for a first message with files is the bot New task starts with next", async () => {
+    const engineId = runtime.client.state.connection.gatewayId!;
+    runtime.drafts.started(engineId, "someone-else");
+    await runtime.send({ type: "newTask", botId, label: null });
+    expect(runtime.drafts.lastBot(engineId)).toBe(botId);
+  });
+
   it("links a task the engine lists, from its own list, and none it doesn't or while not connected", async () => {
     const { key } = await runtime.send({ type: "createTask", botId, text: "Roses", label: null });
     const engineId = runtime.client.state.connection.gatewayId!;
