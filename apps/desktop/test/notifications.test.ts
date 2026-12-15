@@ -18,6 +18,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { menuBarOf, menuBarTemplate } from "../src/main/menu-bar.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   followEngine,
@@ -244,6 +245,24 @@ async function host(
     armed: () => timers.filter((each) => !each.cleared),
   };
 }
+
+it("F-737: choosing the menu bar line brings up the waiting task with system notifications off", async () => {
+  const app = await host({ system: NO_SYSTEM_NOTIFICATIONS });
+  const waiting = state([asking("agent:pip:a")]);
+  app.engineNow(waiting);
+  const bar = menuBarOf("darwin", waiting)!;
+  const menu = menuBarTemplate(bar, { open() {}, quit() {}, choose: app.notifications.choose });
+  menu[0]!.click!();
+  expect(app.chosen()).toBe(1);
+  expect(app.notifications.take()).toEqual({
+    gatewayId: GATEWAY,
+    taskKey: "agent:pip:a",
+    botId: "pip",
+    sessionId: "s-agent:pip:a",
+    card: "approval",
+  });
+  expect(app.notifications.take()).toBeNull();
+});
 
 describe("the desktop host's notifications", () => {
   it("F-204 shows the event through the system, under the bot's name", async () => {

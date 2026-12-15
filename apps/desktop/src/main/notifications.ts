@@ -270,6 +270,13 @@ export function startNotifications(options: {
     while (waiting.length > 0 && room()) show(waiting.shift()!);
   };
 
+  // A menu choice uses the same handoff even when the system shows no notifications.
+  const choose = (target: NoticeTarget) => {
+    if (stopped) return;
+    pending = target;
+    options.chosen();
+  };
+
   const show = (notice: TaskNotice) => {
     if (stopped) return;
     if (!room()) {
@@ -295,9 +302,7 @@ export function startNotifications(options: {
       {
         chosen: () => {
           done();
-          if (stopped) return;
-          pending = target;
-          options.chosen();
+          choose(target);
         },
         shown: () => {
           kept.up = true;
@@ -410,6 +415,7 @@ export function startNotifications(options: {
 
   return {
     ready,
+    choose,
     /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
     update(state: NoticeState, live: boolean): void {
       if (loaded) notifier.update(state, live);
