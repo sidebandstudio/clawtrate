@@ -84,7 +84,16 @@ describe("the engine-package job's gate", () => {
     );
     expect(local).toBeGreaterThan(packaging);
     expect(container).toBeGreaterThan(local);
-    expect(runs[container]).toContain("libatomic.so.1");
+    const check = runs[container]!;
+    expect(check).toContain("ubuntu:24.04 ldconfig -p");
+    expect(check).toContain("grep -F libatomic.so.1");
+    const [withLibrary, withoutLibrary] = check.split(
+      'rm "$home/program/current/lib/libatomic.so.1"',
+    );
+    expect(withLibrary).toContain("said=$(docker run");
+    expect(withoutLibrary).toContain("if error=$(docker run");
+    expect(withoutLibrary).toContain("exit 1");
+    expect(withoutLibrary).toContain("libatomic.so.1: cannot open shared object file");
     expect(runs[container]).toContain('v !== "0.0.0-ci.1"');
     expect(runs[local]).toContain('v !== "0.0.0-ci.1"');
     expect(runs[local]).toContain("clawtrate-engine-0.0.0-ci.1-$TARGET.tar.gz");
