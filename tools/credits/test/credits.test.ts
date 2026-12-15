@@ -9,8 +9,10 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { LIBATOMIC_VERSION } from "../../../apps/desktop/packaging/engine-pins.ts";
 import {
   buildDesktopNotices,
@@ -79,6 +81,49 @@ describe("official credits and third-party notices", () => {
     expect(desktop).toContain("sucrase ");
     expect(generated["packages/engine/third-party-notices.txt"]).toContain("croner 10.0.1");
   });
+
+  it("ships a notice for every package version Vite bundles into engine.mjs", async () => {
+    // Capture Vite's module ids for the embedded page bundles as well as the engine itself.
+    const vite = createRequire(join(REPO_ROOT, "packages/engine/package.json")).resolve("vite");
+    type Output = { output: { moduleIds?: string[] }[] };
+    const modules = new Set<string>();
+    vi.doMock(vite, async (importOriginal) => {
+      const { build } = await importOriginal<{
+        build(options: unknown): Promise<Output | Output[]>;
+      }>();
+      return {
+        async build(options: unknown) {
+          const result = await build(options);
+          for (const { output } of [result].flat())
+            for (const chunk of output) for (const id of chunk.moduleIds ?? []) modules.add(id);
+          return result;
+        },
+      };
+    });
+    const { buildEngine } = await import("../../../packages/engine/scripts/build.ts");
+    vi.doUnmock(vite);
+    await buildEngine(tempDir("notices-engine-"), undefined);
+    const shipped = new Set(
+      buildEngineNotices(REPO_ROOT).flatMap((notice) => notice.packages ?? []),
+    );
+    const dirs = new Set<string>();
+    for (const id of modules) {
+      const dir = id.replaceAll("\\", "/").match(/^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0];
+      if (dir) dirs.add(dir);
+    }
+    const bundled = new Set<string>();
+    for (const dir of dirs) {
+      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+      bundled.add(`${pkg.name} ${pkg.version}`);
+    }
+    expect([...bundled]).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^croner /),
+        expect.stringMatching(/^scheduler /),
+      ]),
+    );
+    expect([...bundled.difference(shipped)]).toEqual([]);
+  }, 120_000);
 
   it("links libatomic to the Ubuntu source build the engine ships", () => {
     const library = readManual(REPO_ROOT).runtimeNotes.find((note) =>
