@@ -15,6 +15,7 @@ import {
   FIRST_MESSAGE_FILES,
   firstMessage,
   TURN_DECIDERS,
+  whyCommandRefused,
   whyNotRunnable,
 } from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
@@ -44,7 +45,9 @@ export const DECIDERS: Record<string, Decider> = {
     }
     // Its first message is refused as `message.send` refuses one, before anything is kept: a new
     // task has no model of its own.
-    const unsendable = whyNotRunnable(state, { botId, model: null });
+    const unsendable =
+      whyNotRunnable(state, { botId, model: null }) ??
+      whyCommandRefused(state, botId, payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
     const sent = firstMessage(state, taskId, title, payload, newId);
     if ("refused" in sent) return sent;

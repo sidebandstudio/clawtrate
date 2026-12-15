@@ -656,7 +656,7 @@ export interface AgentRequest {
  * can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists, makes or runs
  * it.
  */
-export const KNOWN_AGENTS = ["codex", "claude", "opencode", "kiro"] as const;
+export const KNOWN_AGENTS = ["codex", "claude", "opencode", "kiro", "copilot"] as const;
 /** An agent kind this engine knows, offered or not. */
 export type KnownAgent = (typeof KNOWN_AGENTS)[number];
 /** An agent a bot can run on: one this engine knows. Whether it is offered is `isOffered`'s. */
@@ -722,6 +722,7 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
   claude: false,
   opencode: true,
   kiro: true,
+  copilot: true,
 };
 
 /**
@@ -737,16 +738,25 @@ export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
   codex: "codex login",
   opencode: "opencode auth login",
   kiro: "kiro-cli login",
+  copilot: "copilot login",
 };
 
 /** Why a message to a bot whose agent needs a chosen model, and has none, is not sent. */
 export const CHOICE_NEEDED_LINE = "Choose a model for this bot first.";
+/**
+ * Why a message to a bot is not sent when its first word is a slash command, for each agent whose
+ * program runs a command of its own from a message's start, where one could turn its asking off.
+ */
+export const SLASH_COMMAND_LINES: Readonly<Partial<Record<KnownAgent, string>>> = {
+  copilot: "Copilot bots don't take slash commands. Start your message with a word.",
+};
 /** Each agent's program as a person knows it: what a line in a task names it. */
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
   claude: "Claude Code",
   opencode: "OpenCode",
   kiro: "Kiro",
+  copilot: "GitHub Copilot",
 };
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
