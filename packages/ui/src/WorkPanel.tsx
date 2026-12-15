@@ -48,9 +48,9 @@ type PictureSession = {
  * and stand in the tabs' place until a tab is chosen again.
  */
 export const WORK_TABS = [
-  { id: "details", label: "Details" },
   { id: "files", label: "Library" },
   { id: "instructions", label: "Instructions" },
+  { id: "details", label: "Details" },
   { id: "computer", label: "Computer" },
 ] as const;
 
@@ -290,6 +290,9 @@ export function WorkPanel({
   const engine = connection.engine === true;
   const mac = engine && bot?.canUseMac !== undefined && connection.scopes.includes("owner");
   const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
+  // The instructions editor, widened: only while its tab shows.
+  const [editorWide, setEditorWide] = useState(false);
+  const widened = editorWide && tab === "instructions";
 
   return (
     <aside
@@ -298,6 +301,7 @@ export function WorkPanel({
       aria-label="Work"
       data-testid="work-panel"
       data-wide={wide || undefined}
+      data-editor-wide={widened || undefined}
       ref={panelRef}
       role={drawer ? "dialog" : undefined}
       aria-modal={drawer ? true : undefined}
@@ -487,6 +491,8 @@ export function WorkPanel({
               info={info}
               visible={tab === "instructions"}
               announce={announce}
+              wide={widened}
+              onWide={setEditorWide}
             />
           ) : (
             <p className="work-note">Pick a bot to see its instructions.</p>

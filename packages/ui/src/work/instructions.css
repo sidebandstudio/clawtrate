@@ -286,3 +286,14 @@
     transition: none;
   }
 }
+
+/* Expand: the pane takes more of the window for the editor, as far as the conversation's own
+   minimum allows, and the field grows with it. */
+.work-panel[data-editor-wide] {
+  --panel-width-live: 760px;
+}
+
+.work-panel[data-editor-wide] .ins-text,
+.work-panel[data-editor-wide] .ins-read {
+  height: clamp(245px, 52dvh, 620px);
+}

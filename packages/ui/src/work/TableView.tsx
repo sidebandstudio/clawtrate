@@ -200,15 +200,20 @@ export function TableView({
   // The range's bar is held at the foot of the view while the table goes on below it (its CSS):
   // when it stands over the range's last row, that row is brought up clear of it, by the table's
   // own scroll first and then the pane's, each only as far as the row stays below the headings.
-  // A last row out of the table's sight is left there.
+  // A last row out of the table's sight is left there. When the bar has just come, the table gave
+  // it `RANGE_ROOM` at its foot a moment before (above): a row that was in sight then still is.
+  const hadRange = useRef(false);
   useLayoutEffect(() => {
+    const came = !hadRange.current;
+    hadRange.current = range !== null;
     const bar = barRef.current;
     const box = scrollRef.current;
     if (!range || !bar || !box) return;
     const last = box.querySelector<HTMLElement>(
       `[data-cell="${rectOf(range).bottom}:${range.focus.column}"]`,
     );
-    if (!last || last.getBoundingClientRect().top >= box.getBoundingClientRect().bottom) return;
+    const sight = box.getBoundingClientRect().bottom + (came ? RANGE_ROOM : 0);
+    if (!last || last.getBoundingClientRect().top >= sight) return;
     const under = () => last.getBoundingClientRect().bottom + 8 - bar.getBoundingClientRect().top;
     if (under() <= 0) return;
     // The headings stay at the table's top as it scrolls: the row goes no higher than under them.

@@ -39,13 +39,18 @@ export function shellForKinds<T extends KindsCarried>(shell: T, kinds: ReadonlyS
   };
 }
 
-/** Each answer that lists something by its agent or by its bot: the list, and what it is keyed by. */
-const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" }>> = {
+/**
+ * Each answer that lists something by its agent, by its bot or by its subscription: the list, and
+ * what it is keyed by. A list `by` "subscription" holds the subscriptions' ids themselves.
+ */
+const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" | "subscription" }>> = {
   "agents.look": { list: "agents", by: "agent" },
   "messages.search": { list: "hits", by: "botId" },
   "checkins.list": { list: "checkIns", by: "botId" },
   // Every routine's runs, each with its routine's bot.
   "checkins.runs": { list: "runs", by: "botId" },
+  // Which subscriptions can answer a question: only those of a kind the app reads.
+  "agent.ask.subscriptions": { list: "subscriptions", by: "subscription" },
 };
 
 /** Whether an answer of `kind` may list something an app that reads only some kinds is not sent. */
@@ -53,14 +58,16 @@ export const listsByKind = (kind: string): boolean => Object.hasOwn(LISTS, kind)
 
 /**
  * An answer of `kind` as an app that reads `kinds` is sent it: the agent rows of those kinds, and
- * nothing of a bot of another kind (`left`, the ids of such bots). A page may then be shorter; its
- * cursor is unchanged.
+ * nothing of a bot of another kind (`left`, the ids of such bots) or a subscription of one
+ * (`agentOf`, each subscription's agent by its id; one it doesn't know is left out). A page may
+ * then be shorter; its cursor is unchanged.
  */
 export function answerForKinds(
   kind: string,
   value: unknown,
   kinds: ReadonlySet<string>,
   left: () => ReadonlySet<string>,
+  agentOf: () => ReadonlyMap<string, string> = () => new Map(),
 ): unknown {
   const listed = LISTS[kind];
   if (listed === undefined || typeof value !== "object" || value === null) return value;
@@ -70,6 +77,14 @@ export function answerForKinds(
     typeof item === "object" && item !== null
       ? String((item as Record<string, unknown>)[listed.by])
       : "";
+  if (listed.by === "subscription") {
+    const agents = agentOf();
+    const kept = items.filter((item) => {
+      const agent = typeof item === "string" ? agents.get(item) : undefined;
+      return agent !== undefined && kinds.has(agent);
+    });
+    return kept.length === items.length ? value : { ...value, [listed.list]: kept };
+  }
   const gone = listed.by === "botId" ? left() : undefined;
   const kept = items.filter((item) =>
     gone === undefined ? kinds.has(keyOf(item)) : !gone.has(keyOf(item)),

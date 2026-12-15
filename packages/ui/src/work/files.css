@@ -2055,3 +2055,59 @@
     animation: none;
   }
 }
+
+/* The Library's fold for the files sent before today: a quiet line with a chevron that turns. */
+.files-earlier {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin: 2px 0 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.files-earlier:hover {
+  color: var(--text);
+}
+
+.files-earlier .icon {
+  width: 14px;
+  height: 14px;
+  transition: transform 160ms var(--ease-out);
+}
+
+.files-earlier[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+/* A picture's row shows the picture itself in its icon's place. */
+.file-icon:has(> .file-thumb) {
+  overflow: hidden;
+  padding: 0;
+}
+
+.file-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .files-earlier .icon {
+    transition: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .files-earlier {
+    min-height: 44px;
+  }
+}

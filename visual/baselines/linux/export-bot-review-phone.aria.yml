@@ -18,9 +18,9 @@
   - button "About changing Pip's name"
   - paragraph: planning
   - tablist "Work":
-    - tab "Details"
     - tab "Library"
     - tab "Instructions"
+    - tab "Details"
     - tab "Computer"
   - region "Bot settings":
     - heading "About" [level=3]

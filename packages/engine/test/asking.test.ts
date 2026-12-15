@@ -2,7 +2,16 @@
 // scripted agent that answers as the test says.
 import { existsSync, readdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate/agents";
+import {
+  AcpAdapter,
+  COPILOT,
+  KIRO,
+  OPENCODE,
+  ScriptedAgent,
+  type AgentAdapter,
+  type AskOnceAnswer,
+  type AskOnceInput,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CALL_SCOPES, createAsker, type EngineRecord } from "../src/index.ts";
 import {
@@ -15,6 +24,7 @@ import {
   askLines,
 } from "../src/tasks/asking.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
+import { isOffered, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { owner, serve } from "./socket.ts";
 
@@ -243,6 +253,67 @@ describe("a question asked of a subscription's agent", () => {
     expect(await ask({ subscription: "claude" })).toEqual({
       refused: askLines.cannotAnswer("Claude Code"),
     });
+  });
+
+  it("never lists or asks an agent this engine doesn't offer, whatever its adapter can do", async () => {
+    // GitHub Copilot is known and not offered in a released build.
+    expect(isOffered("copilot")).toBe(false);
+    const asked: string[] = [];
+    const answering = (kind: string) =>
+      new ScriptedAgent({
+        turns: [],
+        askOnce: async () => {
+          asked.push(kind);
+          return { answer: "Amber." };
+        },
+      });
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    looked(record, true);
+    const agents = new Map(["codex", "copilot"].map((kind) => [kind, answering(kind)]));
+    const asker = createAsker({ record, agents, env: ENV, now: () => 10_000 });
+    onTestFinished(() => asker.close());
+    const gone = new AbortController().signal;
+    expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toEqual({
+      value: { subscriptions: ["codex"] },
+    });
+    const refused = await asker.callers["agent.ask"]!(
+      { subscription: "copilot", model: MODEL, prompt: "A warm theme?" },
+      gone,
+    );
+    expect(refused).toHaveProperty("refused");
+    expect(asked).toEqual([]);
+    // Offered where a check turns it on, it can be: the adapter alone never decides.
+    offerUnreleased(true);
+    onTestFinished(() => offerUnreleased(false));
+    expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toMatchObject({
+      value: { subscriptions: expect.arrayContaining(["codex", "copilot"]) },
+    });
+  });
+
+  it("never lists OpenCode, Kiro or GitHub Copilot, offered or not: none can be held to no tools", async () => {
+    offerUnreleased(true);
+    onTestFinished(() => offerUnreleased(false));
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    looked(record, true);
+    const agents = new Map<string, AgentAdapter>([
+      ["codex", new ScriptedAgent({ turns: [], askOnce: async () => ({ answer: "Amber." }) })],
+      ...[OPENCODE, KIRO, COPILOT].map(
+        (agent) => [agent.kind, new AcpAdapter({ agent, version: "1.2.3" })] as const,
+      ),
+    ]);
+    const asker = createAsker({ record, agents, env: ENV, now: () => 10_000 });
+    onTestFinished(() => asker.close());
+    const gone = new AbortController().signal;
+    expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toEqual({
+      value: { subscriptions: ["codex"] },
+    });
+    for (const subscription of ["opencode", "kiro", "copilot"]) {
+      const answer = await asker.callers["agent.ask"]!(
+        { subscription, model: MODEL, prompt: "A warm theme?" },
+        gone,
+      );
+      expect(answer).toHaveProperty("refused");
+    }
   });
 
   it("says which subscriptions can answer: only those whose agent can", async () => {
