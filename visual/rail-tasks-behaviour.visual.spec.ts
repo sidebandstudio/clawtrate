@@ -449,6 +449,31 @@ test("F-022: leaving a task whose opening read the gateway refused keeps its dot
   await expect.poll(badge).toBe(before);
 });
 
+test("F-023: the open task counts while the window is minimized and leaves the badge on restore", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=rail-waiting&engine=on&bot=pip&task=agent:pip:birthday", "light");
+  const badge = () =>
+    page.evaluate(
+      () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.badge,
+    );
+  await expect.poll(badge).not.toBeNull();
+  const before = (await badge())!;
+  const visibility = (value: DocumentVisibilityState) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  const sessions = () => Promise.all([sent(page, "openSession"), sent(page, "closeSession")]);
+  const followed = await sessions();
+  await visibility("hidden");
+  await expect.poll(badge).toBe(before + 1);
+  expect(await sessions()).toEqual(followed);
+  await visibility("visible");
+  await expect.poll(badge).toBe(before);
+  expect(await sessions()).toEqual(followed);
+});
+
 test("F-022 F-023: a reply that comes while the read made on leaving a task is on its way keeps the task unread", async ({
   page,
 }) => {

@@ -314,7 +314,7 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     name: "libatomic, the GCC runtime library",
     category: "runtime",
     license: "GPL-3.0-or-later WITH GCC-exception-3.1",
-    sourceUrl: "https://gcc.gnu.org/",
+    sourceUrl: "https://launchpad.net/ubuntu/+source/gcc-12/12-20220319-1ubuntu1",
     text: "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3.",
   },
   {
