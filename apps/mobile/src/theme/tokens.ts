@@ -44,7 +44,7 @@ export const LIGHT: Palette = {
   "bg-rail": "#f6f6f5",
   "bg-raised": "#ffffff",
   "bg-bubble": "#f0f0ee",
-  "bg-inset": "#f0f0ee",
+  "bg-inset": "#e0e0dd",
   "bg-code": "rgba(17, 18, 19, 0.06)",
   "bg-hover": "rgba(17, 18, 19, 0.05)",
   "bg-selected": "rgba(17, 18, 19, 0.08)",
