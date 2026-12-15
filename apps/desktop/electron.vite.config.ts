@@ -31,6 +31,7 @@ export default defineConfig({
           "@clawtrate/engine-client",
           "@clawtrate/agents",
           "@clawtrate/machines",
+          "@modelcontextprotocol/sdk",
           "ws",
           "json5",
           "sucrase",

@@ -1,0 +1,25 @@
+/** Internal until consent, watching and taking control ship together. */
+export const COMPUTER_USE: boolean = false;
+
+export type Point = { x: number; y: number };
+
+/** The app accepts only these operations on its own primary display. */
+export type ComputerAction =
+  | { action: "check" }
+  | { action: "screenshot" }
+  | { action: "key"; key: string; modifiers: string[] }
+  | { action: "type"; text: string }
+  | ({ action: "click" | "double_click" | "right_click" | "move" } & Point)
+  | ({ action: "scroll"; direction: "up" | "down" | "left" | "right"; amount: number } & Point)
+  | ({ action: "drag"; to: Point } & Point);
+
+export type ComputerResult =
+  | { status: "ready" | "sent" | "confirmed" }
+  | { status: "picture"; png: string; width: number; height: number }
+  | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" };
+
+/** Owned by the desktop app. Ending a run discards its picture and stops its driver. */
+export interface ComputerHost {
+  perform(action: ComputerAction, signal: AbortSignal): Promise<ComputerResult>;
+  close(): void;
+}
