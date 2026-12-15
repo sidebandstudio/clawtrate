@@ -216,6 +216,52 @@ describe("where a question card goes among the chat's rows", () => {
   });
 });
 
+describe("an engine's question once it is settled (F-113, F-302)", () => {
+  const ENGINE = { ...ANSWERS, engine: true };
+  const QUESTION = "Which route should I plan for Saturday?";
+  /** The engine's card of a question, as the fold makes it. */
+  const engineCard = (extra: Partial<QuestionCard>) =>
+    card({ id: "turn-1:route", raw: { kind: "question" }, ...extra });
+
+  it("answered, the card leaves and the answer is your row under the question; an older engine's stand-in reads the same", () => {
+    const items = [
+      user("u1", "Plan Saturday", 0),
+      // What an engine that kept no message for the answer leaves: its stand-in, at the question.
+      message("user", "answer:turn-1:route", "Ridge trail", {
+        answers: { id: "turn-1:route", question: QUESTION },
+      }),
+      said("a1", "Ridge trail it is.", 2),
+    ];
+    const t = transcript({
+      items,
+      runs: [run("completed", { anchorItemId: items[0]!.id })],
+      questions: [engineCard({ status: "answered", answers: { route: ["Ridge trail"] } })],
+    });
+    const rows = rowsOf(t, ENGINE);
+    expect(shape(rows)).toEqual(["user", "user", "bot"]);
+    expect(rows[1]).toMatchObject({
+      kind: "user",
+      id: "answer:turn-1:route",
+      text: "Ridge trail",
+      question: QUESTION,
+    });
+    // On a gateway the card stays, folded.
+    expect(shape(rowsOf(t))).toEqual(["user", "question:turn-1:route", "user", "bot"]);
+  });
+
+  it("skipped or closed, it leaves nothing; still open, it waits at the end", () => {
+    const items = [user("u1", "Plan Saturday", 0), said("a1", "I'll plan without it.", 1)];
+    const runs = [run("completed", { anchorItemId: items[0]!.id })];
+    for (const status of ["cancelled", "closed"] as const)
+      expect(
+        shape(rowsOf(transcript({ items, runs, questions: [engineCard({ status })] }), ENGINE)),
+      ).toEqual(["user", "bot"]);
+    expect(shape(rowsOf(transcript({ items, runs, questions: [engineCard({})] }), ENGINE))).toEqual(
+      ["user", "bot", "question:turn-1:route"],
+    );
+  });
+});
+
 /** A run of Otto's that has called ask_user, its question not sent to this connection. */
 function asking(status: "start" | "result" = "start") {
   const asked = { questions: [{ questionId: "route", question: "Which route should I plan?" }] };
