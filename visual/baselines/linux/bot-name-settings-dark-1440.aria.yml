@@ -77,6 +77,7 @@
   - tabpanel "Settings":
     - heading "About" [level=3]
     - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - heading "More" [level=3]
     - button "Memory"
     - 'button "Usage: 0 tokens this week. Open."': Usage 0 tokens this week
     - heading "Recent changes" [level=4]

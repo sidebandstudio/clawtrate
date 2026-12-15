@@ -88,9 +88,11 @@
       - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
     - heading "Model" [level=3]
     - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default"': Model Codex's default
+    - 'button "Model: Codex''s default"': Codex's default
+    - heading "Permissions" [level=3]
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
+    - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]
     - button "Duplicate…"
