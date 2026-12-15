@@ -338,7 +338,7 @@ export function Usage({
   onBot,
   preview,
 }: {
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots">;
+  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "engineAgents">;
   now: number;
   botId: string | null;
   botName?: string | undefined;
