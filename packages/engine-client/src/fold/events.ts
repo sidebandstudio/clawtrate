@@ -422,8 +422,18 @@ export const PROJECT: Record<string, Projector> = {
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
     const messageId = text(event.payload, "messageId");
+    const answers = record.messages.find((message) => message.id === messageId)?.answers;
+    // An answer the agent never had: its question is open again, as the engine's projector keeps it.
+    const reopened =
+      answers === undefined
+        ? record
+        : editRequest(record, { ...answers }, (request) => {
+            if (request.status !== "answered") return request;
+            const { answeredAt: _, ...open } = request;
+            return { ...open, status: "open", answer: null };
+          });
     return {
-      ...record,
+      ...reopened,
       turns: record.turns.filter((turn) => turn.id !== turnId),
       messages: record.messages.filter((message) => message.id !== messageId),
     };

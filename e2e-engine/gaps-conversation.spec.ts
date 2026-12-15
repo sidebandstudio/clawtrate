@@ -1681,6 +1681,7 @@ test.describe("on an agent that steers", () => {
     await botRow(page, "Gadwall").click();
     await taskRow(page, "Gadwall", "Steer unanswered").click();
     await expect(line).toHaveText("Gadwall finished without replying.");
+    await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveCount(0);
   });
 });
