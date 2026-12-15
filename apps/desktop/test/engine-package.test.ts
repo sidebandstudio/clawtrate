@@ -1203,10 +1203,36 @@ describe("libatomic for Linux", () => {
       runpath: "$ORIGIN",
     });
     expect(readElf(linuxNode("linux-x64")).runpath).toBeNull();
-    // A string offset past its table is refused, not read.
-    const broken = linuxNode("linux-x64");
-    broken.writeBigUInt64LE(1n << 20n, 64 + 2 * 56 + 8);
-    expect(() => readElf(broken)).toThrow("has a dynamic string outside its string table");
+  });
+
+  it("refuses ELF program headers that end past the file", () => {
+    const truncated = linuxNode("linux-x64").subarray(0, 64 + 2 * 56 - 1);
+    expect(() => readElf(truncated)).toThrow("has program headers outside the file");
+  });
+
+  it("refuses an ELF dynamic section that ends past the file", () => {
+    const file = linuxNode("linux-x64");
+    file.writeBigUInt64LE(BigInt(file.length), 152); // PT_DYNAMIC p_filesz
+    expect(() => readElf(file)).toThrow("has a dynamic section outside the file");
+  });
+
+  it("refuses ELF strings that extend beyond the load segment", () => {
+    const file = elf({ machine: EM_X86_64, needed: ["libc.so.6"] });
+    file.writeBigUInt64LE(BigInt(file.length - 1), 96); // PT_LOAD p_filesz
+    expect(() => readElf(file)).toThrow("has its dynamic strings outside every segment");
+  });
+
+  it("refuses ELF strings inside the load segment but past the file", () => {
+    const file = elf({ machine: EM_X86_64, needed: ["libc.so.6"] });
+    expect(() => readElf(file.subarray(0, -1))).toThrow("has its dynamic strings outside the file");
+  });
+
+  it.each([0n, 1n])("refuses an ELF string offset of DT_STRSZ + %s", (extra) => {
+    const file = elf({ machine: EM_X86_64, needed: ["libc.so.6"] });
+    const dynamic = 64 + 2 * 56;
+    const size = file.readBigUInt64LE(dynamic + 2 * 16 + 8);
+    file.writeBigUInt64LE(size + extra, dynamic + 8);
+    expect(() => readElf(file)).toThrow("has a dynamic string outside its string table");
   });
 
   it("stops in one sentence, before building, when patchelf is missing", async () => {
@@ -1237,6 +1263,8 @@ describe("libatomic for Linux", () => {
     const cases: Array<[says: string, found: string]> = [
       ["patchelf 0.18.0\n", "0.18.0"],
       ["patchelf 0.19.4\n", "0.19.4"],
+      ["patchelf 0.19.3\n…", "of an unknown version"],
+      ["foo-patchelf 0.19.3", "of an unknown version"],
       ["patchelf\n", "of an unknown version"],
     ];
     for (const [says, found] of cases) {
