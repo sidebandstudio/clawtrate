@@ -56,6 +56,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -86,7 +87,14 @@ import {
   TrailingCards,
 } from "./cards/index.ts";
 import { approvalView } from "./cards/model.ts";
-import { Composer, reachable, type AddDraft, type NeedsYou, type Notice } from "./Composer.tsx";
+import {
+  Composer,
+  reachable,
+  type AddDraft,
+  type AttachFiles,
+  type NeedsYou,
+  type Notice,
+} from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
@@ -1690,6 +1698,40 @@ export function Conversation({
   });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const addDraft = useRef<AddDraft>(null);
+  const attachFiles = useRef<AttachFiles>(null);
+  // A file held over the conversation, while it has a composer to take it (F-074).
+  const [fileOver, setFileOver] = useState(false);
+  const carriesFiles = (event: DragEvent) =>
+    attachFiles.current !== null && event.dataTransfer.types.includes("Files");
+  const onDragOver = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setFileOver(true);
+  };
+  // Moving between the conversation's own elements leaves one and enters another: only a leave
+  // to somewhere else ends the target. The composer may be over the reading view, outside it.
+  const onDragLeave = (event: DragEvent) => {
+    const to = event.relatedTarget as Node | null;
+    if (!sectionRef.current?.contains(to) && !composerHost.contains(to)) setFileOver(false);
+  };
+  const onDrop = (event: DragEvent) => {
+    setFileOver(false);
+    if (!carriesFiles(event) || event.dataTransfer.files.length === 0) return;
+    event.preventDefault();
+    attachFiles.current!(event.dataTransfer.files);
+  };
+  // A cancelled drag or a drop elsewhere may end with no leave here, from an element since redrawn.
+  useEffect(() => {
+    if (!fileOver) return;
+    const end = (event: Event) => {
+      if (!(event instanceof KeyboardEvent) || event.key === "Escape") setFileOver(false);
+    };
+    for (const name of ["keydown", "drop", "dragend"]) window.addEventListener(name, end);
+    return () => {
+      for (const name of ["keydown", "drop", "dragend"]) window.removeEventListener(name, end);
+    };
+  }, [fileOver]);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
   const focusAfterAsk = useRef(false);
@@ -2198,6 +2240,10 @@ export function Conversation({
       aria-label="Conversation"
       inert={inert}
       data-strip={strip ? "true" : undefined}
+      onDragEnter={onDragOver}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
     >
       {strip}
       <header className="conversation-header">
@@ -2347,6 +2393,7 @@ export function Conversation({
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
               addDraft={addDraft}
+              attachFiles={attachFiles}
               holding={held}
             />,
             composerHost,
@@ -2363,6 +2410,13 @@ export function Conversation({
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>
+      {fileOver && bot && (
+        <div className="file-drop" data-testid="file-drop">
+          <p>
+            Drop to attach to your message to <bdi>{bot.name}</bdi>
+          </p>
+        </div>
+      )}
     </section>
   );
 }
