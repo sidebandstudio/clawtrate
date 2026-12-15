@@ -310,6 +310,28 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   expect(own.turns.length).toBe(before);
 });
 
+test("F-113: an answer after the agent stops waiting but before its turn ends appears once", async ({
+  page,
+}) => {
+  await botWithTask(page, "Redshank", "Route");
+  await send(page, "Ask a needed question and keep working");
+  const card = page.getByTestId("question-card");
+  await expect(card).toContainText(NEEDED.question);
+  expect(own.relay!.stopWaiting("ask_question")).toBe(1);
+  await expect.poll(() => own.pausing()).toBe(1);
+  try {
+    await card.getByRole("radio", { name: /Lake loop/ }).click();
+    await expect(card).toHaveCount(0);
+  } finally {
+    own.release();
+  }
+  await expect(said(page, planning("Lake loop"))).toBeVisible();
+  await answeredAs(page, NEEDED.question, "Lake loop");
+  await openTask(page, "Redshank", "Route");
+  await expect(said(page, planning("Lake loop"))).toBeVisible();
+  await answeredAs(page, NEEDED.question, "Lake loop");
+});
+
 test("F-649: a task dragged into another bot's chat goes with the message, the bot reads it with the engine's read_task and answers from its contents, and a drop for a task the list doesn't hold adds nothing", async ({
   page,
 }) => {

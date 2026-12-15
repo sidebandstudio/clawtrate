@@ -16,6 +16,7 @@ import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 const START = NOW.getTime() - 20 * 60_000;
 const PDF = { id: "pdf-file", name: "Trail report, before and after.pdf", type: "application/pdf" };
 const DOCX = { id: "docx-file", name: "Trail report.docx", type: "application/octet-stream" };
+const DISK = { ...PDF, name: "Disk usage.pdf" };
 const OUTSIDE = "/srv/shared/crew-notes.txt";
 
 const task: Task = {
@@ -42,7 +43,7 @@ const task: Task = {
 };
 
 /** Otto's turn as the engine saved it, its links to files in the task by `engineId`. */
-function folded(engineId: string): Transcript {
+function folded(engineId: string, revised: boolean): Transcript {
   let sequence = 0;
   const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
     sequence: ++sequence,
@@ -72,31 +73,69 @@ function folded(engineId: string): Transcript {
   });
   const handed = (messageId: string, ordinal: number, file: typeof PDF, size: number, text = "") =>
     event("file.sent", { messageId, text, ordinal, file: { ...file, size } });
-  const events = [
-    event("message.sent", {
-      messageId: "m1",
-      role: "person",
-      text: "Show me the report before and after",
-      ordinal: 1,
-      startsTurn: "u1",
-    }),
-    event("turn.began", { turnId: "u1", canSteer: false }),
-    handed("h1", 2, PDF, 125_891, "Page 1 shows the trail changes."),
-    event("bot.message", {
-      messageId: "b1",
-      turnId: "u1",
-      text: reply,
-      status: "whole",
-      ordinal: 3,
-    }),
-    handed("h2", 4, DOCX, 48_120),
-    event("turn.ended", { turnId: "u1", status: "finished" }),
-  ];
+  const newer = { ...DISK, id: "revision", updates: DISK.id };
+  const events = revised
+    ? [
+        event("message.sent", {
+          messageId: "m1",
+          role: "person",
+          text: "Send me the disk usage report",
+          ordinal: 1,
+          startsTurn: "u1",
+        }),
+        event("turn.began", { turnId: "u1", canSteer: false }),
+        event("bot.message", {
+          messageId: "b1",
+          turnId: "u1",
+          text: `Here is [the report](${link(DISK.id)}).`,
+          status: "whole",
+          ordinal: 2,
+        }),
+        handed("h1", 3, DISK, 48_120),
+        event("turn.ended", { turnId: "u1", status: "finished" }),
+        event("message.sent", {
+          messageId: "m2",
+          role: "person",
+          text: "Include the backups",
+          ordinal: 4,
+          startsTurn: "u2",
+        }),
+        event("turn.began", { turnId: "u2", canSteer: false }),
+        event("bot.message", {
+          messageId: "b2",
+          turnId: "u2",
+          text: `I added the backups to [the report](${link(newer.id)}).`,
+          status: "whole",
+          ordinal: 5,
+        }),
+        handed("h2", 6, newer, 51_932),
+        event("turn.ended", { turnId: "u2", status: "finished" }),
+      ]
+    : [
+        event("message.sent", {
+          messageId: "m1",
+          role: "person",
+          text: "Show me the report before and after",
+          ordinal: 1,
+          startsTurn: "u1",
+        }),
+        event("turn.began", { turnId: "u1", canSteer: false }),
+        handed("h1", 2, PDF, 125_891, "Page 1 shows the trail changes."),
+        event("bot.message", {
+          messageId: "b1",
+          turnId: "u1",
+          text: reply,
+          status: "whole",
+          ordinal: 3,
+        }),
+        handed("h2", 4, DOCX, 48_120),
+        event("turn.ended", { turnId: "u1", status: "finished" }),
+      ];
   const bots = [{ id: "otto", name: "Otto" }];
   return transcriptOf(TASK, applyEvents(empty, events), NOW.getTime(), undefined, bots, {});
 }
 
-async function onReply(page: Page, theme: "dark" | "light") {
+async function onReply(page: Page, theme: "dark" | "light", revised = false) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   const engineId = await page.evaluate(
@@ -112,7 +151,7 @@ async function onReply(page: Page, theme: "dark" | "light") {
         transcripts: { ...state.transcripts, [key]: { ...state.transcripts[key]!, ...transcript } },
       }));
     },
-    { key: TASK, transcript: folded(engineId) },
+    { key: TASK, transcript: folded(engineId, revised) },
   );
 }
 
@@ -138,6 +177,17 @@ async function filesArrived(page: Page) {
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`Files a reply links on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    test("F-115: only the newer card for a changed file says Updated", async ({ page }) => {
+      await onReply(page, "dark", true);
+      const cards = transcript(page).getByTestId("bot-file");
+      await expect(cards).toContainText([DISK.name, DISK.name]);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-reply-updated-dark-${size.name}.png`);
+      await expect(cards.first()).not.toContainText("Updated");
+      await expect(cards.last()).toContainText("Updated");
+    });
 
     test("F-115: each file the reply links arrives as a file, once; a path outside is its words alone", async ({
       page,

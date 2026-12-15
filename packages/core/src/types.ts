@@ -545,6 +545,8 @@ export type ChatPicture = {
  */
 export type ChatFile = {
   artifactId: string | null;
+  /** The earlier file this one updates, when the engine names it. */
+  updates?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
