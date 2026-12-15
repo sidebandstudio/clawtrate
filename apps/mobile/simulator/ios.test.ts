@@ -6338,8 +6338,8 @@ describe("the iOS app", () => {
         ]);
         await shoot(`2970-delete-sheet-kept-${form}`, "dark");
         await steps("engine-delete-bot-folder", [
-          tap(folder),
-          waitFor({ ...folder, checked: true }, 10_000),
+          // The flow's first touch, after the shot: a tap the Simulator drops is tapped again.
+          ...tapUntilShown(folder, { ...folder, checked: true }, "Turn on the folder switch"),
           scrollTo({ id: "bot-delete-type" }, "DOWN"),
         ]);
         await shoot(`2818-delete-sheet-folder-${form}`, "dark");
