@@ -1,6 +1,7 @@
+import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CodexAdapter,
   parseRecording,
@@ -10,9 +11,10 @@ import {
   type ProgramExit,
 } from "../../src/index.ts";
 import { codexLaunch } from "../../src/codex/launch.ts";
-import { spawnCodex } from "../../src/codex/transport.ts";
+import { MAX_LINE_CHARS, OUTPUT_CLOSE_WAIT_MS, spawnCodex } from "../../src/codex/transport.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-codex.mjs", import.meta.url));
+const OUTLIVED = fileURLToPath(new URL("./outlived.mjs", import.meta.url));
 const HERE = realpathSync(fileURLToPath(new URL(".", import.meta.url)));
 const env = { PATH: process.env.PATH ?? "" };
 
@@ -42,7 +44,77 @@ describe("Codex's program over a real child process", () => {
   });
 });
 
+const running = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 describe("the child process transport", () => {
+  it("ends a turn in plain words, and the program, when the program sends too long a line", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let pid = 0;
+    const adapter = new CodexAdapter({
+      version: "1.2.3",
+      codexPath: FAKE,
+      start: (launch) =>
+        spawnCodex(launch, ((...args: Parameters<typeof spawn>) => {
+          const child = spawn(...args);
+          pid = child.pid ?? 0;
+          return child;
+        }) as typeof spawn),
+    });
+    try {
+      const session = await adapter.openSession({
+        cwd: HERE,
+        instructions: "",
+        env: { ...env, FAKE_CODEX_LINE_CHARS: String(MAX_LINE_CHARS + 1) },
+        toolServer: { url: "http://127.0.0.1:1/mcp", bearerToken: "not-a-real-token" },
+      });
+      const ended = new Promise<AgentEvent>((resolve) =>
+        session.subscribe((event) => event.type === "turn_ended" && resolve(event)),
+      );
+      await session.startTurn({ turnId: "t1", text: "hi", files: [] }).catch(() => {});
+      expect(await ended).toMatchObject({
+        outcome: "failed",
+        failure: {
+          kind: "process_ended",
+          message: "Codex sent more than the engine will read in one line, and was stopped",
+        },
+      });
+      expect(pid).toBeGreaterThan(0);
+      expect(running(pid)).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 60_000);
+
+  it("reads a frame written while its output is held open, and ends within the wait", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let held = 0;
+    try {
+      const program = spawnCodex({ command: process.execPath, args: [OUTLIVED], cwd: HERE, env });
+      const heard: unknown[] = [];
+      program.transport.onFrame((frame) => {
+        heard.push(frame);
+        const { held: pid } = frame as { held?: number };
+        if (typeof pid === "number") held = pid;
+      });
+      const started = Date.now();
+      const exit = await new Promise<ProgramExit>((resolve) => program.transport.onExit(resolve));
+      expect(Date.now() - started).toBeLessThan(OUTPUT_CLOSE_WAIT_MS + 2_000);
+      expect(exit).toEqual({ status: "success" });
+      expect(heard).toEqual([{ held }, { late: true }]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("its output was still open"));
+    } finally {
+      vi.restoreAllMocks();
+      if (held > 0 && running(held)) process.kill(held);
+    }
+  });
+
   it("lets nothing a listener throws escape into the host", async () => {
     const uncaught: unknown[] = [];
     const collect = (error: unknown) => uncaught.push(error);
