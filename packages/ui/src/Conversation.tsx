@@ -85,6 +85,7 @@ import {
   OpenTaskContext,
   TrailingCards,
 } from "./cards/index.ts";
+import { approvalView } from "./cards/model.ts";
 import { Composer, reachable, type AddDraft, type NeedsYou, type Notice } from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
@@ -1553,18 +1554,21 @@ export function buildLive(
 /** The oldest card that needs the person, which "Review" and ⌘J go to: the cards' own choice. */
 function needsYouOf(
   bot: Bot,
+  bots: Bot[],
   transcript: Transcript | undefined,
   may: { canApprove: boolean; canAnswer: boolean },
 ): NeedsYou {
   if (!transcript) return null;
   const oldest = oldestPending(transcript, may);
-  if (
-    oldest?.kind === "approval" &&
-    transcript.approvals.find((card) => card.id === oldest.id)?.action?.computer
-  )
-    return null;
-  if (oldest?.kind === "approval")
-    return { kind: "approval", text: `${bot.name} needs your approval to run a command` };
+  if (oldest?.kind === "approval") {
+    const card = transcript.approvals.find((card) => card.id === oldest.id)!;
+    if (card.action?.computer) return null;
+    const text =
+      card.kind === "plugin" && !card.action
+        ? `${bot.name} needs your approval`
+        : approvalView(card, bots, bot).title;
+    return { kind: "approval", text };
+  }
   if (oldest?.kind === "question")
     return { kind: "question", text: `${bot.name} asked you a question` };
   return null;
@@ -2324,7 +2328,7 @@ export function Conversation({
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
               ]}
-              needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
+              needsYou={needsYouOf(bot, bots, transcript, { canApprove, canAnswer })}
               onReview={review}
               onNotice={addNotice}
               onDismissNotice={(id) => {
