@@ -122,7 +122,20 @@ const componentsFor = (reply: boolean): Components => ({
     if (link) return <ThreadLinkChip link={link} title={node ? textOf(node as Node) : ""} />;
     if (!href) return <>{children}</>;
     if (reply && isFileLink(href)) return <ReplyFileLink url={href}>{children}</ReplyFileLink>;
-    if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return <>{children}</>;
+    // The desktop host opens only http and https (`openExternally`), so any other address is
+    // words to copy: a scheme's address follows the link's words when they don't already say it.
+    if (!/^https?:\/\//i.test(href)) {
+      const address =
+        isFileLink(href) || !/^[a-z][\w+.-]*:/i.test(href) ? "" : href.replace(/^mailto:/i, "");
+      const label = node ? textOf(node as Node).replace(/^mailto:/i, "") : "";
+      return address && address !== label ? (
+        <>
+          {children} ({address})
+        </>
+      ) : (
+        <>{children}</>
+      );
+    }
     return (
       <a href={href} target="_blank" rel="noreferrer noopener">
         {children}
