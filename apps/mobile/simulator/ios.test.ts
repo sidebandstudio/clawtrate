@@ -9288,16 +9288,14 @@ describe("the iOS app", () => {
         tap(line),
         waitFor({ id: "action-line" }),
         tap({ id: "action-line" }),
-        waitFor({ id: "make-bot-main-chat" }),
-        see({ text: lit("Otto makes new bots only from its main chat.") }),
-        scrollTo(open, "DOWN"),
+        waitFor(open),
       ]);
       await shoot("make-bot-main-chat", "dark");
       await steps("make-bot-main-chat-open", [
         tap(open),
         // Its main chat, where nothing has been said yet.
         waitFor(lit("Ask Otto anything, or to put work in a task."), 60_000),
-        notSee({ id: "make-bot-main-chat" }),
+        notSee({ id: "open-main-chat" }),
         notSee(reply),
       ]);
       await shoot("make-bot-main-chat-opened", "dark");

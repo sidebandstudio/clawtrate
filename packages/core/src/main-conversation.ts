@@ -75,8 +75,5 @@ export function makeBotMainChat(
   return { bot, key: botMainConversationKey(bot.id, state.tasksByBot[bot.id]) };
 }
 
-/** What the card of such a call says, on the desktop and the iPhone. */
-export const MAKE_BOT_MAIN_CHAT_WORDS = {
-  only: (name: string) => `${name} makes new bots only from its main chat.`,
-  open: (name: string) => `Open chat with ${name}`,
-};
+/** The button on the card of such a call, on the desktop and the iPhone. */
+export const openChatWith = (name: string): string => `Open chat with ${name}`;

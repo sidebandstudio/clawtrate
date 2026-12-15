@@ -336,16 +336,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
       const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-bot"]');
       await card.locator(":scope > summary").click();
-      const offer = card.getByTestId("make-bot-main-chat");
-      await expect(offer).toContainText("Otto makes new bots only from its main chat.");
+      const open = card.getByRole("button", { name: "Open chat with Otto" });
+      await expect(open).toBeVisible();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-main-chat-dark-${size.name}.png`);
       const current = page.locator('[data-testid="task"][aria-current="true"]');
       await expect(current).toHaveCount(1);
-      await offer.getByRole("button", { name: "Open chat with Otto" }).click();
+      await open.click();
       await expect(current).toHaveCount(0);
-      await expect(page.getByTestId("make-bot-main-chat")).toHaveCount(0);
+      await expect(page.getByTestId("open-main-chat")).toHaveCount(0);
     });
 
     test("its Raw names the command's arguments, as Readable does", async ({ page }) => {

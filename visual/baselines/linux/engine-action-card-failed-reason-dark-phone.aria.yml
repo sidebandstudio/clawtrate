@@ -14,12 +14,12 @@
       - button "More"
     - group:
       - text: "Couldn't use clawtrate: make bot Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row o… Failed"
+      - paragraph:
+        - button "Open chat with Otto"
       - tablist "Detail view":
         - tab "Readable" [selected]
         - tab "Raw"
       - tabpanel "Readable":
-        - paragraph: Otto makes new bots only from its main chat.
-        - button "Open chat with Otto"
         - paragraph: Error
         - button "Copy error"
         - text: Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row on Home on the iPhone, then ask there.

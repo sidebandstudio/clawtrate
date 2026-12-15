@@ -11,8 +11,8 @@ import {
   foldLineOf,
   isOpenOutcome,
   lineOf,
-  MAKE_BOT_MAIN_CHAT_WORDS,
   makeBotMainChat,
+  openChatWith,
   readableOf,
   screenControlRefusal,
   tookOf,
@@ -222,24 +222,8 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
   const refused = screenControlRefusal(call);
   const botId = refused ? botIdFromSessionKey(env.sessionKey) : null;
-  const openTask = useContext(OpenTaskContext);
-  const state = useBridgeIfAny()?.getState?.();
-  const mainChat = state ? makeBotMainChat(env.stepOf(call.id)?.step, env.taskKey, state) : null;
   return (
     <>
-      {mainChat && openTask && (
-        <div className="action-help" data-testid="make-bot-main-chat">
-          <p className="action-note">{MAKE_BOT_MAIN_CHAT_WORDS.only(mainChat.bot.name)}</p>
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => openTask(mainChat.bot.id, mainChat.key)}
-          >
-            {MAKE_BOT_MAIN_CHAT_WORDS.open(mainChat.bot.name)}
-          </button>
-        </div>
-      )}
       {botId && (
         <p className="action-help">
           <GetHelpButton
@@ -317,6 +301,27 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   );
 }
 
+/** A `make_bot` call that failed outside its bot's main chat: the one way there, under the line. */
+function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const openTask = useContext(OpenTaskContext);
+  const state = useBridgeIfAny()?.getState?.();
+  const mainChat = state ? makeBotMainChat(env.stepOf(call.id)?.step, env.taskKey, state) : null;
+  if (!mainChat || !openTask) return null;
+  return (
+    <p className="action-help">
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        data-testid="open-main-chat"
+        onClick={() => openTask(mainChat.bot.id, mainChat.key)}
+      >
+        {openChatWith(mainChat.bot.name)}
+      </button>
+    </p>
+  );
+}
+
 /** The Readable and Raw tabs of one call (8.6). One tab stop; the arrows move between them. */
 function ActionDetail({ call }: { call: ActionCall }) {
   const env = useActionEnv();
@@ -357,6 +362,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
   if (env.ctx.quiet)
     return (
       <div className="step-body" data-view="readable">
+        <MainChatButton call={call} env={env} />
         <StepFileLinks callId={call.id} />
         <Readable call={call} env={env} />
       </div>
@@ -377,6 +383,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
   );
   return (
     <div className="step-body">
+      <MainChatButton call={call} env={env} />
       <div className="step-tools">
         <div className="seg" role="tablist" aria-label={RAW_WORDS.views} onKeyDown={onKey}>
           {tab("readable", RAW_WORDS.readable)}

@@ -483,13 +483,11 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
   const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-here"]');
   await expect(card).toHaveAttribute("data-status", "failed");
   await card.locator(":scope > summary").click();
-  const offer = card.getByTestId("make-bot-main-chat");
-  await expect(offer).toContainText("Chiffchaff makes new bots only from its main chat.");
-  await offer.getByRole("button", { name: "Open chat with Chiffchaff" }).click();
+  await card.getByRole("button", { name: "Open chat with Chiffchaff" }).click();
   await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Chiffchaff\b/);
   await expect(current).toHaveCount(0);
   // Its main chat offers nothing of the kind.
-  await expect(page.getByTestId("make-bot-main-chat")).toHaveCount(0);
+  await expect(page.getByTestId("open-main-chat")).toHaveCount(0);
 });
 
 test.describe("calls of another tool server's tools", () => {

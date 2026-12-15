@@ -18,8 +18,8 @@
 import {
   gatewayStamp,
   isOpenStep,
-  MAKE_BOT_MAIN_CHAT_WORDS,
   MAX_FULL_READS,
+  openChatWith,
   type ActionCall,
   type ConnectionState,
   type GatewayStamp,
@@ -785,6 +785,15 @@ function ActionDetail({
   };
   return (
     <View style={{ gap: S["space-3"] }}>
+      {mainChat && (
+        <Button
+          label={openChatWith(mainChat.name)}
+          small
+          testID="open-main-chat"
+          style={{ alignSelf: "flex-start" }}
+          onPress={mainChat.open}
+        />
+      )}
       <View
         accessibilityRole="tablist"
         accessibilityLabel={RAW_WORDS.views}
@@ -796,27 +805,9 @@ function ActionDetail({
       {view === "raw" ? (
         <RawPanel raw={rawShown(raw.content, redact, on)} />
       ) : (
-        <>
-          {mainChat && (
-            <View
-              testID="make-bot-main-chat"
-              style={{ gap: S["space-2"], alignItems: "flex-start" }}
-            >
-              <Txt size={S["text-base"]} color="text-muted">
-                {MAKE_BOT_MAIN_CHAT_WORDS.only(mainChat.name)}
-              </Txt>
-              <Button
-                label={MAKE_BOT_MAIN_CHAT_WORDS.open(mainChat.name)}
-                small
-                testID="open-main-chat"
-                onPress={mainChat.open}
-              />
-            </View>
-          )}
-          <ReadablePanel
-            view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
-          />
-        </>
+        <ReadablePanel
+          view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
+        />
       )}
     </View>
   );
