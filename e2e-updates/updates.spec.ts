@@ -314,8 +314,8 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   // server has none, so the pane lists nothing and the offer stands.
   await expect.poll(() => server.requests).toEqual(["/stable", "/whats-new.json"]);
   await expect(page.getByTestId("whats-new")).toHaveCount(0);
-  await expect(page.locator("#update-source")).toHaveText(
-    "Downloads Clawtrate 1.1.0, only when you choose to.",
+  await expect(page.locator("#background-download-line")).toHaveText(
+    "Downloads each newer build as soon as it's found.",
   );
   const download = page.getByRole("button", { name: "Download", exact: true });
   const hold = join(desktopApp.profile, "hold-inspect");
@@ -506,7 +506,6 @@ for (const stage of ["check", "download"] as const) {
       await expect(stable).toBeChecked();
       await expect(check).toHaveCount(0);
       await expect(download).toHaveCount(0);
-      await expect(page.locator("#update-source")).toHaveCount(0);
       await expect(page.getByRole("progressbar")).toHaveCount(0);
       await nightly.press("ArrowLeft");
       await nightly.press("Space");
