@@ -37,6 +37,7 @@ export {
   type StartedProgram,
   type StartProgram,
 } from "./name.ts";
+export { ASK_DEADLINE_MS, askPrompt } from "./ask.ts";
 export { ScriptedAgent, type ScriptStep, type ScriptedAgentOptions } from "./scripted.ts";
 export {
   parseRecording,

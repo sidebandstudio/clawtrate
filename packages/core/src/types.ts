@@ -859,6 +859,18 @@ export type AgentInstallEnd =
         | "cannot-start";
     };
 
+/** The longest question `askAgent` takes, as the engine bounds it. */
+export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
+/** The longest answer shape `askAgent` takes, as JSON. */
+export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
+
+/**
+ * How `askAgent` ended: the agent's one answer (text, or with a shape asked for, the JSON value
+ * that fits it), which is data to show or check and never an instruction; or the engine's plain
+ * words for why there is none.
+ */
+export type AgentAskEnd = { answer: unknown } | { refused: string };
+
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
  * code, are for the screen that asked alone: never kept in the state, a log or an error.

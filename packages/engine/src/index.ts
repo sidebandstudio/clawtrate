@@ -80,6 +80,14 @@ export {
 export { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/commands.ts";
 export { checkMainTasks, MAIN_TASK_STAYS } from "./tasks/main.ts";
 export {
+  ASK_ANSWER_MAX_CHARS,
+  ASK_DEADLINE_MS,
+  ASK_PROMPT_MAX_CHARS,
+  ASK_SCHEMA_MAX_CHARS,
+  createAsker,
+  type Asker,
+} from "./tasks/asking.ts";
+export {
   createNamer,
   NAME_CALLS_AT_ONCE,
   NAME_FROM_CHARS,

@@ -111,7 +111,9 @@ import {
   MAX_PHONE_CODE_ID_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
+import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "./types.ts";
 import type {
+  AgentAskEnd,
   AgentInstallEnd,
   AgentSignInStart,
   EngineAgentKind,
@@ -648,6 +650,21 @@ export type BridgeCommand =
   | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
+  /**
+   * On the engine, one question asked of a subscription's own agent outside any bot or task, on
+   * the model named, with the shape its answer must have when one is given; no task is made and
+   * nothing is kept. One at a time on a connection: `stopAskingAgent` stops it. Which
+   * subscriptions can answer one: `listAskableSubscriptions`.
+   */
+  | {
+      type: "askAgent";
+      subscription: string;
+      model: string;
+      prompt: string;
+      schema?: Record<string, unknown>;
+    }
+  | { type: "stopAskingAgent" }
+  | { type: "listAskableSubscriptions" }
   /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
    * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
@@ -1368,6 +1385,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   signInAgent: AgentSignInStart;
   stopAgentSignIn: void;
   sendAgentSignInCode: void;
+  askAgent: AgentAskEnd;
+  stopAskingAgent: void;
+  listAskableSubscriptions: { subscriptions: string[] };
   importHomes: ImportHome[];
   importPreview: ImportPreview;
   /**
@@ -2664,6 +2684,29 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         return { type: command.type, agent };
       return { type: command.type, agent, away: true };
     }
+    case "askAgent": {
+      const schema = command.schema;
+      if (
+        schema !== undefined &&
+        (schema === null ||
+          typeof schema !== "object" ||
+          Array.isArray(schema) ||
+          JSON.stringify(schema).length > ASK_AGENT_SCHEMA_MAX_CHARS)
+      )
+        throw new Error("invalid shape");
+      return {
+        type: "askAgent",
+        subscription: id(command.subscription, "subscription"),
+        model: id(command.model, "model"),
+        prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),
+        ...(schema === undefined
+          ? {}
+          : { schema: JSON.parse(JSON.stringify(schema)) as Record<string, unknown> }),
+      };
+    }
+    case "stopAskingAgent":
+    case "listAskableSubscriptions":
+      return { type: command.type };
     case "importHomes":
       return { type: "importHomes", ...importPath(command.path) };
     case "importPreview":
@@ -4402,13 +4445,16 @@ class ViewerSession implements BridgeSession {
       case "signInAgent":
       case "stopAgentSignIn":
       case "sendAgentSignInCode":
+      case "askAgent":
+      case "stopAskingAgent":
+      case "listAskableSubscriptions":
       case "importHomes":
       case "importPreview":
       case "importStart":
       case "importStop":
       case "importResult":
       case "importUndo":
-        // Only the engine sets its agents' programs up, and brings bots over.
+        // Only the engine sets its agents' programs up, asks them a question, and brings bots over.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));

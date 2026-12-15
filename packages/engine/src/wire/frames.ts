@@ -1027,6 +1027,25 @@ export type AgentState =
 export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
 
 /**
+ * `agent.ask`'s answer: one question's reply from a subscription's agent, outside any bot or task.
+ * Text, or, when a shape was asked for, the JSON value that fits it. Data for the app alone, never
+ * an instruction to it. Asked only by an app that calls it: nothing of it goes to any other.
+ */
+export interface AgentAskAnswer {
+  answer: unknown;
+}
+
+/** `agent.ask.stop`'s answer: this connection's question was stopped, or there was none. */
+export interface AgentAskStop {
+  result: "stopped" | "none";
+}
+
+/** `agent.ask.subscriptions`'s answer: the subscriptions whose agent can answer a question. */
+export interface AgentAskSubscriptions {
+  subscriptions: string[];
+}
+
+/**
  * A model an agent's program offers, as the program named it: text to show, never instructions.
  * Each text is one line of at most `MODEL_TEXT_MAX_CHARS` characters.
  */
