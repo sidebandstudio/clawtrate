@@ -1,7 +1,8 @@
 // Settings › Providers on the engine, from the iPhone: each agent's subscriptions with the words the
 // desktop's rows say, and under each the bots that run on it, a tap opening that bot. A named
 // subscription is renamed as on the desktop. Signing in needs the machine itself, so the page says
-// where in one grey line and offers nothing that would only look like a sign-in.
+// where in one grey line and offers nothing that would only look like a sign-in; an agent that signs
+// in only in its own terminal shows the command to run there, to copy.
 
 import type { ClawtrateState, GatewayAccount, GatewayStamp } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -17,11 +18,14 @@ import {
   subscriptionName,
 } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
+import { copiedWords } from "../../../../packages/ui/src/cards/raw-format.ts";
+import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
+import { CodeBlock, copy } from "../components/ActionCard.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { SheetHeader } from "../components/SheetHeader.tsx";
 import { SettingsDivider, SettingsGroup, SettingsRow } from "../components/SettingsRows.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
-import { SHEET_TURNS, Txt } from "../components/ui.tsx";
+import { Button, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -29,6 +33,8 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 export const PROVIDERS_TITLE = W.section;
 /** Where a signed-out subscription signs in again: the computer, which the phone can't stand in for. */
 export const SIGN_IN_ON_COMPUTER = "To sign in, open Providers in Clawtrate on your computer.";
+/** Above the command an agent's own sign-in runs, where only its person can run it. */
+export const signInIn = (computer: string) => `To sign in, run this in a terminal on ${computer}.`;
 
 /** A rename the engine answered with no reason: it may or may not have taken. */
 export const UNCONFIRMED = "Clawtrate couldn't confirm the new name.";
@@ -42,14 +48,14 @@ export function Providers({
   onOpenBot,
   contentStyle,
 }: {
-  state: Pick<ClawtrateState, "connection" | "accounts" | "bots">;
+  state: Pick<ClawtrateState, "connection" | "accounts" | "bots" | "engineAgents">;
   now: number;
   onOpenBot: (botId: string) => void;
   contentStyle: ViewStyle;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
-  const { accounts, bots, connection } = state;
+  const { accounts, bots, connection, engineAgents } = state;
   const connected = connection.status === "connected";
   const [pulling, setPulling] = useState(false);
   const opened = useOpenedOn(connection);
@@ -69,6 +75,11 @@ export function Providers({
   const groups = subscriptionGroups(accounts.accounts);
   const shownRename = accounts.accounts.find((each) => each.id === renaming);
   const nameOf = (id: string) => redact(bots.find((bot) => bot.id === id)?.name ?? id);
+  // The engine gives a command only for an agent whose sign-in it can't start: its person runs it.
+  const commandFor = (account: GatewayAccount) =>
+    signedOut(account)
+      ? engineAgents?.find((each) => each.agent === account.provider)?.signInCommand
+      : undefined;
   return (
     <>
       <ScrollView
@@ -88,8 +99,8 @@ export function Providers({
             {accounts.status === "ready" ? W.noSubscriptions : "Loading…"}
           </Txt>
         )}
-        {groups.flatMap((group) =>
-          group.accounts.map((account, at) => {
+        {groups.flatMap((group) => [
+          ...group.accounts.map((account, at) => {
             const on = botsOn(account, accounts.bindings);
             const { line, warn } = providerRowState(
               account,
@@ -136,8 +147,31 @@ export function Providers({
               </SettingsGroup>
             );
           }),
-        )}
-        {accounts.accounts.some(needsSignIn) && (
+          ...group.accounts.map((account) => {
+            const command = commandFor(account);
+            return (
+              command !== undefined && (
+                <View key={`sign-in-${account.id}`} style={{ gap: S["space-2"] }}>
+                  <CodeBlock
+                    testID={`provider-sign-in-${account.id}`}
+                    label={signInIn(computer)}
+                    text={command}
+                    danger={false}
+                    truncated={null}
+                  />
+                  <Button
+                    label={FIRST_RUN_WORDS.copy}
+                    testID={`provider-sign-in-copy-${account.id}`}
+                    onPress={() => void copy(command, copiedWords("command"))}
+                  />
+                </View>
+              )
+            );
+          }),
+        ])}
+        {accounts.accounts.some(
+          (account) => needsSignIn(account) && commandFor(account) === undefined,
+        ) && (
           <Txt size={S["text-sm"]} color="text-muted" testID="providers-sign-in">
             {SIGN_IN_ON_COMPUTER}
           </Txt>

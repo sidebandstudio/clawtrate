@@ -703,7 +703,15 @@ export function BotProfile({
                     }
                   />
                 )}
-                {engine && <AskFirst key={bot.id} bot={bot} name={name} shown={identityStamp} />}
+                {engine &&
+                  // An agent the engine can't hold to ask first: its bots show no such setting.
+                  state.engineAgents?.find(
+                    (each) =>
+                      each.agent ===
+                      state.accounts.bindings.find((binding) => binding.botId === bot.id)?.provider,
+                  )?.canAskFirst !== false && (
+                    <AskFirst key={bot.id} bot={bot} name={name} shown={identityStamp} />
+                  )}
               </View>
               {at === null ? (
                 <Txt color="text-muted">{notConnected(machine)}</Txt>
