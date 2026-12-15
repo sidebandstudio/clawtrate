@@ -9,27 +9,27 @@
     - group "You":
       - paragraph: can i name u
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "New bot":
       - paragraph: Yes. What would you like to call me?
     - toolbar "Actions for New bot's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to New bot's message"
+      - button "Reply in a thread to New bot's message"
+      - button "More for New bot's message"
     - group "You":
       - paragraph: Johnny
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "New bot":
       - paragraph: Johnny it is.
     - toolbar "Actions for New bot's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to New bot's message"
+      - button "Reply in a thread to New bot's message"
+      - button "More for New bot's message"
     - status
   - region "New bot's name":
     - status: New bot now calls itself Johnny.

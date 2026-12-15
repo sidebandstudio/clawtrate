@@ -44,7 +44,7 @@
     - group "You":
       - paragraph: Plan Saturday's errands around the backup window.
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group: Read backup-2026-11-15.log 6 lines
     - group: Couldn't ask a question questions must contain at least one question Failed
     - group: Read errands.md 3 lines
@@ -55,7 +55,7 @@
     - group "Otto":
       - paragraph: "Lake loop it is: hardware store first, then the library and the post office."
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - group: Worked 4 actions 1 failed
     - status
   - region "Access":

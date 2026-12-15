@@ -121,6 +121,8 @@ export type EngineRuntimeOptions = {
         importFrom?: ImportFrom;
       }
     | {
+        /** Only the utility process shipped with the app. */
+        bundledEngine?: true;
         /** The loopback port it listens on. */
         port: number;
         /** The owner's secret the host gave this start of it. */

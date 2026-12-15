@@ -324,7 +324,7 @@ export function startDesktopEngine<Port>(
         kind: "desktop",
         displayName: "Clawtrate Desktop",
         version,
-        engine: { ...listening, dropped, retry },
+        engine: { ...listening, bundledEngine: true, dropped, retry },
       });
       if (stopping !== null) {
         await made.stop();

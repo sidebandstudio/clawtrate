@@ -568,6 +568,7 @@ export const SIGN_INS: Readonly<
   codex: { program: "codex", args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
   opencode: { program: "opencode", args: ["auth", "login"], homeVariable: null },
   kiro: { program: "kiro-cli", args: ["login"], homeVariable: null },
+  copilot: { program: "copilot", args: ["login"], homeVariable: null },
 };
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>

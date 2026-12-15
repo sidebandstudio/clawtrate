@@ -44,7 +44,7 @@
     - group "You":
       - paragraph: Put each part of the clean-up in a task of its own.
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - 'group "Started a task: Check the backup drive"':
       - text: Started a task Otto Check the backup drive Working
       - paragraph: Check the backup drive's free space and last good copy.
@@ -67,11 +67,11 @@
     - group "Otto":
       - paragraph: I started three tasks. A fourth had a name already in use.
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - group "Otto":
       - paragraph: "Clear old downloads finished: 18 GB freed."
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - group: Worked 4 actions 1 failed
     - status
   - region "Access":

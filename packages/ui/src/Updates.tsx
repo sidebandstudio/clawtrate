@@ -3,6 +3,7 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
+import { CommandText } from "./CommandText.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
 import {
   downloadBlocked,
@@ -335,7 +336,32 @@ function BuildDetails({
   );
 }
 
+export function EngineUpdate({
+  engine,
+}: {
+  engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
+}) {
+  if (!engine) return null;
+  return (
+    <div className="settings-card-row engine-update">
+      <div className="settings-card-text">
+        <span className="settings-card-title">
+          Engine {engine.version} is behind Clawtrate {engine.app}
+        </span>
+        <small>
+          Run{" "}
+          <code>
+            <CommandText command="clawtrate-engine update" />
+          </code>{" "}
+          on {engine.computer}.
+        </small>
+      </div>
+    </div>
+  );
+}
+
 export function Updates({
+  engine,
   snapshot: s,
   pending,
   message,
@@ -546,6 +572,7 @@ export function Updates({
             </button>
           )}
         </div>
+        <EngineUpdate engine={engine} />
         {(tracks || saving || nextSource) && (
           <div className="settings-card-row update-track">
             <span className="settings-card-text">

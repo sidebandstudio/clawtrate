@@ -138,3 +138,15 @@
   vertical-align: -1px;
   color: var(--text-muted);
 }
+
+.engine-update {
+  user-select: text;
+}
+
+.engine-update small {
+  text-wrap: pretty;
+}
+
+.engine-update code {
+  font-family: var(--font-mono);
+}

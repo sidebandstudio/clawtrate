@@ -44,7 +44,7 @@
     - group "You":
       - paragraph: Is last night's backup log there, and did it finish?
     - toolbar "Actions for your message":
-      - button "More"
+      - button "More for your message"
     - group: Read backup-2026-11-15.log 6 lines
     - group:
       - text: Ran tail -n 2 logs/backup-2026-11-15.log
@@ -88,7 +88,7 @@
     - group "Otto":
       - paragraph: Yes. The log is there, and the backup finished at 3:25 AM. The next run is tonight at 2:14.
     - toolbar "Actions for Otto's message":
-      - button "More"
+      - button "More for Otto's message"
     - group: Worked 2 actions
     - status
   - region "Access":

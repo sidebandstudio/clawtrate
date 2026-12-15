@@ -155,7 +155,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     // Kept on disk, and still gone for the app: the keep list doesn't contradict the line above.
     const own = { ...read, workspace: null };
     expect(deleteLines("Otto", own, false, "this Mac").stays[0]).toBe(
-      "Its tasks and routines, on disk only; the app can't bring them back",
+      "Its tasks and routines stay on this computer's disk; the app can't bring them back",
     );
     expect(deleteLines("Otto", own, false).stays[0]).toBe(
       "Its workspace folder, with its files and memory",

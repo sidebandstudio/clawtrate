@@ -57,6 +57,7 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -231,7 +232,13 @@ function Turn({
                     cut={cut}
                     bubble={(words) => (
                       // Named for a screen reader by who wrote it; to the eye its side says it.
-                      <div className="msg" data-role={role} role="group" aria-label="You">
+                      <div
+                        className="msg"
+                        data-role={role}
+                        role="group"
+                        aria-label="You"
+                        tabIndex={-1}
+                      >
                         <div className="bubble" title={time}>
                           {words}
                         </div>
@@ -316,6 +323,7 @@ function TaskTranscript({
         aria-label={normal ? "Transcript" : undefined}
         data-testid="transcript"
         data-status={normal ? status : undefined}
+        onKeyDown={normal ? moveBetweenMessages : undefined}
       >
         <div
           className="transcript-inner"
@@ -329,6 +337,42 @@ function TaskTranscript({
       </div>
     </div>
   );
+}
+
+/**
+ * The transcript is one Tab stop: Up and Down go from it to the first or last message in view, and
+ * from a message to the one before or after it. Past the ends they scroll, as on the transcript.
+ */
+function moveBetweenMessages(event: ReactKeyboardEvent<HTMLDivElement>) {
+  const down = event.key === "ArrowDown";
+  if (!down && event.key !== "ArrowUp") return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const region = event.currentTarget;
+  const at = event.target as HTMLElement;
+  const messages = [...region.querySelectorAll(".msg-unit")].flatMap(
+    (unit) => unit.querySelector<HTMLElement>(".msg") ?? [],
+  );
+  const view = region.getBoundingClientRect();
+  // The protected band at the top keeps the header and the strip clear, as Find's match does.
+  const top =
+    view.top + Number.parseFloat(getComputedStyle(region.firstElementChild ?? region).paddingTop);
+  let next: HTMLElement | undefined;
+  if (at === region) {
+    next = down
+      ? messages.find((each) => each.getBoundingClientRect().bottom > top)
+      : messages.findLast((each) => each.getBoundingClientRect().top < view.bottom);
+  } else {
+    const index = messages.indexOf(at);
+    if (index === -1) return;
+    next = messages[index + (down ? 1 : -1)];
+  }
+  if (!next) return;
+  event.preventDefault();
+  next.focus({ preventScroll: true });
+  const box = next.getBoundingClientRect();
+  if (box.top < top) region.scrollTop += box.top - top;
+  else if (box.bottom > view.bottom)
+    region.scrollTop += Math.min(box.bottom - view.bottom, box.top - top);
 }
 
 /** Under the task's name: how much of the model's context the task uses, once the gateway reports it. */
@@ -677,6 +721,8 @@ function TranscriptView({
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
+  // A screen or more from the end, the way back shows even with nothing new (#3006).
+  const [farFromEnd, setFarFromEnd] = useState(false);
 
   // Whether the view follows the end, and where it last put the end. A scroll
   // the reader did not make (the content grew under a followed end) keeps
@@ -707,7 +753,7 @@ function TranscriptView({
         : null;
     holdingQuestion.current = question !== null;
     if (question) {
-      const band = Number.parseFloat(getComputedStyle(question).scrollMarginTop);
+      const band = Number.parseFloat(getComputedStyle(element).scrollPaddingTop);
       top =
         element.scrollTop +
         question.getBoundingClientRect().top -
@@ -889,6 +935,7 @@ function TranscriptView({
     else pinAt(near ? element.scrollTop : null);
     following.current = near;
     setAtEnd(near);
+    setFarFromEnd(!near && distance >= element.clientHeight);
     if (near) setSeenActivity(activity);
   }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
   useEffect(() => {
@@ -1138,7 +1185,7 @@ function TranscriptView({
                 <ArrowDownIcon />
               </button>
             ) : (
-              newActivity && (
+              (newActivity || farFromEnd) && (
                 <button
                   type="button"
                   className="jump-latest"

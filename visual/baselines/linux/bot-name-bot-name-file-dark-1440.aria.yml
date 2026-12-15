@@ -31,27 +31,27 @@
     - group "You":
       - paragraph: can i name u
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Johnny":
       - paragraph: Yes. What would you like to call me?
     - toolbar "Actions for Johnny's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Johnny's message"
+      - button "Reply in a thread to Johnny's message"
+      - button "More for Johnny's message"
     - group "You":
       - paragraph: Johnny
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Johnny":
       - paragraph: Johnny it is.
     - toolbar "Actions for Johnny's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Johnny's message"
+      - button "Reply in a thread to Johnny's message"
+      - button "More for Johnny's message"
     - status
   - region "Johnny's name":
     - status: New bot is now Johnny, the name in its identity file

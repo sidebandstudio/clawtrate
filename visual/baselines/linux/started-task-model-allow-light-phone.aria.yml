@@ -10,9 +10,9 @@
     - group "You":
       - paragraph: Put the log rotation in a task of its own.
     - toolbar "Actions for your message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Couldn''t start a task: Rotate the media logs"':
       - text: Couldn't start a task Otto Rotate the media logs Couldn't start
       - paragraph: Rotate the transcode logs and keep the last month. Ask before deleting anything older.
@@ -22,9 +22,9 @@
     - group "Otto":
       - paragraph: The gateway wouldn't start that task.
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group: Worked 1 action 1 failed
     - status
   - button "Attach files"

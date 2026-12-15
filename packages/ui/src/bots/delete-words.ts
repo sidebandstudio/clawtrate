@@ -157,7 +157,7 @@ export function deleteLines(
       : {
           goes: [bot],
           stays: [
-            "Its tasks and routines, on disk only; the app can't bring them back",
+            "Its tasks and routines stay on this computer's disk; the app can't bring them back",
             shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE,
             said,
           ],

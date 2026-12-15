@@ -247,11 +247,11 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
 
 /**
  * The agents whose program reads the bot's `AGENTS.md` from its folder itself: Claude Code through
- * the engine's `CLAUDE.md`, which imports it, and Codex and Kiro in the folder they work in.
- * OpenCode reads no setup from its folder, so the engine hands it the file with the bot's
- * instructions.
+ * the engine's `CLAUDE.md`, which imports it, and Codex, Kiro and GitHub Copilot in the folder
+ * they work in. OpenCode reads no setup from its folder, so the engine hands it the file with the
+ * bot's instructions.
  */
-const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro"];
+const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro", "copilot"];
 
 /** A bot resolver; with `current`, the record's settings for a bot now, which a setup is held to. */
 export interface BotResolver {

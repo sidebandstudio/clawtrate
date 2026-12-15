@@ -175,6 +175,8 @@ export type ConnectionState = {
   sendLimits: SendLimits | null;
   /** The connection is to Clawtrate's own engine rather than a gateway. Present and true only then. */
   engine?: true;
+  /** The host started this engine from its own build. A separately installed service has no mark. */
+  bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner, the computer's name to a paired app, "this computer" when not told.
@@ -727,7 +729,7 @@ export type AnsweredQuestion = {
  * the engine offers are listed, offered or run; a record that names another shows its bot as
  * unavailable.
  */
-export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro";
+export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
 /** Every agent kind the engine knows, offered or not yet: the same kinds. */
 export type KnownEngineAgentKind = EngineAgentKind;
