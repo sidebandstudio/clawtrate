@@ -272,6 +272,11 @@ test.describe("the rail", () => {
   test("a truncated task title shows in full on keyboard focus", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     const long = page.getByTestId("task").filter({ hasText: "Rotate the logs" });
+    // Keyboard focus: a key is the person's last act. Focus with no key before it shows no tip.
+    await long.focus();
+    await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
+    await long.blur();
+    await page.keyboard.press("Shift");
     await long.focus();
     await expect(page.getByTestId("rail-tooltip")).toHaveText(
       "Rotate the logs on every machine in the rack before the disks fill up again",

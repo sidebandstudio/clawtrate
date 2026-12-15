@@ -434,6 +434,8 @@ test("the rail names every bot", async ({ page }) => {
   // and each task row shows the time of its latest activity.
   await botRow(page, "Knot").click();
   const tasks = tasksOf(page, "Knot").getByTestId("task");
+  // Keyboard focus: a key is the person's last act. Focus the app moves after a click shows no tip.
+  await page.keyboard.press("Shift");
   await tasks.filter({ hasText: "Disk almost full on the media box in the hall" }).focus();
   await expect(page.getByTestId("rail-tooltip")).toHaveText(
     "Disk almost full on the media box in the hall",

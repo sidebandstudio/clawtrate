@@ -46,7 +46,6 @@
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
-  - tooltip "Certificate renewal warning"
 - separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
