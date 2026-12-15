@@ -16,11 +16,6 @@ export interface AgentCapabilities {
    * the session opened anew, carrying on its conversation. Not given: a turn can change it.
    */
   readonly modelPerSession?: boolean;
-  /**
-   * The agent asks as its own settings say: a session takes no permission mode, and one given a
-   * mode is refused. Not given: `permissionModes` says which it takes.
-   */
-  readonly ownPermissions?: boolean;
 }
 
 export interface ToolServer {
@@ -163,7 +158,8 @@ export interface LookInput {
 export interface ProgramSeen {
   /** What the program says its version is, as it printed it. */
   readonly version?: string;
-  readonly signedIn: boolean;
+  /** Left out when nothing the program gave says. */
+  readonly signedIn?: boolean;
   /** The plan's short name, as the look shows it. */
   readonly plan?: string;
 }

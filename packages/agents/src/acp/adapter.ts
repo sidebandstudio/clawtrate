@@ -55,9 +55,8 @@ export class AcpAdapter implements AgentAdapter {
     return {
       canSteer: false,
       canResumeAfterRestart: this.#options.agent.canResumeAfterRestart,
-      permissionModes: [],
+      permissionModes: this.#options.agent.permissionModes ?? [],
       hasSpeedOption: false,
-      ownPermissions: true,
       // A held agent's process keeps the model it was started on.
       ...(this.#options.agent.bind === undefined ? {} : { modelPerSession: true }),
     };
@@ -71,7 +70,10 @@ export class AcpAdapter implements AgentAdapter {
     const { agent } = this.#options;
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
     const input: OpenSessionInput = { ...given, env: { ...given.env } };
-    if (input.permissionMode !== undefined)
+    if (
+      input.permissionMode !== undefined &&
+      !(agent.permissionModes ?? []).includes(input.permissionMode)
+    )
       throw new Error(
         `${agent.name} does not offer the permission mode ${shownId(input.permissionMode)}`,
       );
@@ -100,7 +102,7 @@ export class AcpAdapter implements AgentAdapter {
     input: OpenSessionInput,
     host: LaunchHost,
     heldTo: string | null | undefined,
-  ): Promise<AgentSession> {
+  ): Promise<AcpSession> {
     const { agent } = this.#options;
     let process: CodexProcess;
     try {
@@ -125,10 +127,11 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   /**
-   * Whether the program a session would start is there, and the models it lists, from one short
-   * run of it (`modelList`). Nothing it gives says whether it is signed in, so the look never
-   * does: a list of models is no sign-in. A program that is there and could not list them, or a
-   * look stopped first, could not be looked at. Nothing it printed besides its list is read.
+   * Whether the program a session would start is there; whether it is signed in, from one short
+   * run of it (`signInList`); and, when `readModels` says so, the models it lists (`modelList`),
+   * with its own default as a session it opens with no model names it. Nothing it gives is read
+   * but what those say. A program that is there and could not list its models, or a look stopped
+   * first, could not be looked at; one whose sign-in can't be read says nothing of it.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const { agent } = this.#options;
@@ -138,18 +141,32 @@ export class AcpAdapter implements AgentAdapter {
     );
     if (program === undefined) return { found: false };
     if (input.signal.aborted) return COULD_NOT_LOOK;
-    const listing = agent.modelList;
-    if (listing === undefined) return { found: true };
     // A folder of its own is only ever given through the agent's own variable.
     if (input.home !== undefined && agent.homeVariable === undefined) return COULD_NOT_LOOK;
+    const start = this.#options.startProgram ?? spawnProgram;
+    /** One short run of the program with `args`: what it printed, or undefined when it failed. */
+    const runOf = async (args: readonly string[]): Promise<string | undefined> => {
+      const launch = acpLaunch({ ...agent, args }, program, input, host);
+      const result = await runProgram(start, { ...launch, stdin: "" }, agent.name, input.signal);
+      return result.code === 0 ? result.stdout : undefined;
+    };
     const run = async (): Promise<AgentLook> => {
       try {
-        const launch = acpLaunch({ ...agent, args: listing.args }, program, input, host);
-        const start = this.#options.startProgram ?? spawnProgram;
-        const result = await runProgram(start, { ...launch, stdin: "" }, agent.name, input.signal);
-        if (result.code !== 0) return COULD_NOT_LOOK;
-        const models = listing.read(result.stdout);
-        return models === undefined ? COULD_NOT_LOOK : { found: true, models };
+        const said = agent.signInList && (await runOf(agent.signInList.args));
+        const signedIn = said === undefined ? undefined : agent.signInList?.read(said);
+        const known = signedIn === undefined ? {} : { signedIn };
+        const listing = agent.modelList;
+        if (listing === undefined || input.readModels?.(known) === false)
+          return { found: true, ...known };
+        const listed = await runOf(listing.args);
+        const models = listed === undefined ? undefined : listing.read(listed);
+        if (models === undefined) return COULD_NOT_LOOK;
+        const own = await this.#ownModel(program, input, host).catch(() => undefined);
+        return {
+          found: true,
+          ...known,
+          models: models.map((model) => ({ ...model, isDefault: model.id === own })),
+        };
       } catch {
         return COULD_NOT_LOOK;
       }
@@ -159,6 +176,27 @@ export class AcpAdapter implements AgentAdapter {
       input.signal.addEventListener("abort", () => resolve(COULD_NOT_LOOK), { once: true }),
     );
     return Promise.race([this.#oneAtATime(run), stopped]);
+  }
+
+  /**
+   * The model the program runs on when none is chosen, as a session it opens with no model names
+   * it; undefined when it names none. That session is given no instructions or tools, sends no
+   * prompt and is closed at once.
+   */
+  async #ownModel(
+    program: string,
+    input: LookInput,
+    host: LaunchHost,
+  ): Promise<string | undefined> {
+    if (input.signal.aborted) return undefined;
+    const asked: OpenSessionInput = { cwd: input.cwd, instructions: "", env: { ...input.env } };
+    const launch = acpLaunch(this.#options.agent, program, asked, host);
+    const session = await this.#open(launch, asked, host, null);
+    try {
+      return session.settings.model?.current;
+    } finally {
+      await session.close();
+    }
   }
 
   /**
@@ -196,7 +234,7 @@ export class AcpAdapter implements AgentAdapter {
     if (agent.bind === undefined) return {};
     this.#override(input, host);
     if (input.model === undefined) return {};
-    const binding = agent.bind(input.model);
+    const binding = agent.bind(input.model, input.permissionMode);
     if (binding === undefined) {
       // The id as text shows it, and without a secret the caller gave.
       const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);

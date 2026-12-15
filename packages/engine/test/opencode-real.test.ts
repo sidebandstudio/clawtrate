@@ -1,11 +1,11 @@
 // Real OpenCode on an engine that offers it, with a scripted model and no account. The installed
 // `opencode acp` runs in a throwaway profile (its own home and XDG folders), under a macOS sandbox
 // that lets it reach loopback and nothing else, and write only in the profile. A scripted provider
-// answers on loopback. Through the engine's socket, as the app drives it: OpenCode is found with
-// its models; a bot is made on it and given a model; a message gets one streamed answer; a second
-// turn is stopped; and after the engine starts again the task reads back the same history and its
-// next turn carries on the same conversation. The check-only switch offers OpenCode, which no
-// released build does yet.
+// answers on loopback. Through the engine's socket, as the app drives it: OpenCode is found signed
+// in, with its models and its own default; a bot made on it naming no model starts on that one; a
+// message gets one streamed answer; a second turn is stopped; and after the engine starts again
+// the task reads back the same history and its next turn carries on the same conversation. The
+// check-only switch offers OpenCode, which no released build does yet.
 //
 // Off by default and in CI: it needs the program installed. Run it with
 // `CLAWTRATE_REAL_OPENCODE=1 pnpm exec vitest run packages/engine/test/opencode-real.test.ts`.
@@ -193,6 +193,8 @@ describe.skipIf(!ENABLED)("real OpenCode on the engine, scripted model, no accou
             models: { small: { name: "Small" }, large: { name: "Large" } },
           },
         },
+        // OpenCode's own default, as the profile's settings name it.
+        model: CHOSEN,
         autoupdate: false,
         share: "disabled",
       }),
@@ -205,6 +207,9 @@ describe.skipIf(!ENABLED)("real OpenCode on the engine, scripted model, no accou
       OPENCODE_DISABLE_MODELS_FETCH: "1",
       OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
       LANG: "en_US.UTF-8",
+      // A provider's key in its environment: OpenCode lists it as a sign-in. Made up, and never
+      // used, since every call is held to the scripted provider.
+      ANTHROPIC_API_KEY: "not-a-real-key",
     };
     for (const name of ["cache", "config", "data", "state"])
       env[`XDG_${name.toUpperCase()}_HOME`] = join(root, name);
@@ -221,7 +226,7 @@ describe.skipIf(!ENABLED)("real OpenCode on the engine, scripted model, no accou
   it("chooses OpenCode, streams one answer, stops a turn, and reopens with its history", async () => {
     let peer = await start();
 
-    // Found, with its models, and nothing said of its sign-in.
+    // Found, signed in, with its models and its own default.
     const shell = await until(peer, (frame) => {
       const row = (frame.agents as ShellAgent[] | undefined)?.find(
         (each) => each.agent === "opencode",
@@ -229,25 +234,28 @@ describe.skipIf(!ENABLED)("real OpenCode on the engine, scripted model, no accou
       return frame.t === "shell" && row !== undefined && row.state !== "looking";
     });
     const row = (shell.agents as ShellAgent[]).find((each) => each.agent === "opencode")!;
-    expect(row.state).toBe("unknown");
+    expect(row.state).toBe("ready");
     expect(row.models.map((model) => model.id)).toEqual(
       expect.arrayContaining(["bravo/small", "bravo/large"]),
     );
+    expect(row.models.filter((model) => model.isDefault).map((model) => model.id)).toEqual([
+      CHOSEN,
+    ]);
 
-    // A bot on OpenCode, on the model the person chose.
+    // A bot on OpenCode, naming no model: it starts on OpenCode's own.
     const made = await command(peer, "bot.create", {
       name: "Pip",
       job: "Says hello.",
       agent: "opencode",
     });
     const botId = (made.made as string[])[0]!;
-    await until(
+    const ready = await until(
       peer,
       (frame) =>
         frame.t === "shell" &&
         (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
     );
-    await command(peer, "bot.update", { botId, model: CHOSEN });
+    expect((ready.bots as Frame[]).find((bot) => bot.id === botId)!.model).toBe(CHOSEN);
     const task = await command(peer, "task.create", { botId, title: "Hello" });
     const taskId = (task.made as string[])[0]!;
     await snapshot(peer, taskId);

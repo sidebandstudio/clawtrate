@@ -39,13 +39,16 @@ import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
+  isKnown,
   ITEM_INPUT_MAX_BYTES,
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
 } from "../wire/frames.ts";
+import { signedInBy } from "../agents/installers.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
@@ -294,6 +297,16 @@ function choiceFor(
     },
     fastUnavailable: asked && !fast,
   };
+}
+
+/**
+ * The engine's line for a turn its agent refused for want of a sign-in, where the person signs in
+ * to that agent in a terminal of their own: what to run. None for any other.
+ */
+function signInLine(agent: string, failure: Failure | undefined): string | undefined {
+  if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
+    return undefined;
+  return signInNeededLine(agent);
 }
 
 /** A choice that drops a model or effort the session has in force needs a session opened anew. */
@@ -995,7 +1008,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "turn_ended":
-        return finish(turn, event.outcome, event.outcome === "failed" ? event.failure : undefined);
+        return finish(
+          turn,
+          event.outcome,
+          event.outcome === "failed" ? event.failure : undefined,
+          event.outcome === "failed" ? signInLine(held.agent, event.failure) : undefined,
+        );
     }
   };
 
@@ -1044,10 +1062,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     linkFor(turn, task.botId);
-    // An agent that asks as its own settings say is given no mode, and its start text names none.
-    const ownPermissions = adapter.capabilities().ownPermissions === true;
-    const { permissions: _permissions, ...unmoded } = bot;
-    const start = situation?.start(task, messages, ownPermissions ? unmoded : bot);
+    const start = situation?.start(task, messages, bot);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session.
     const granted = tools?.grant(task.botId, task.id);
@@ -1067,9 +1082,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.home === undefined ? {} : { home: bot.home }),
       ...(resume ? { resumeSessionId: resume } : {}),
       ...choice,
-      ...(bot.permissions === undefined || ownPermissions
-        ? {}
-        : { permissionMode: bot.permissions }),
+      ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(granted?.card === undefined ? {} : { engineToolCard: granted.card }),
