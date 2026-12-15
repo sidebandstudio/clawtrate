@@ -221,7 +221,7 @@ describe("a bot's questions in a long turn on the engine", () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
-  it("draws a Messaged card where its call ended, above an answer given after it", () => {
+  it("F-119: draws a Messaged card where its call was made, above an answer given after it", () => {
     const html = render(
       asking(
         () =>

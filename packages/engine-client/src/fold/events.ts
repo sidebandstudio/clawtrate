@@ -427,7 +427,7 @@ export const PROJECT: Record<string, Projector> = {
     const reopened =
       answers === undefined
         ? record
-        : editRequest(record, answers, (request) => {
+        : editRequest(record, { ...answers }, (request) => {
             if (request.status !== "answered") return request;
             const { answeredAt: _, ...open } = request;
             return { ...open, status: "open", answer: null };
