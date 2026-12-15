@@ -630,9 +630,10 @@ export type BridgeCommand =
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
-   * engine, each added subscription is also looked at on its own folder.
+   * engine, each added subscription is also looked at on its own folder. `fresh`, from a person's
+   * Check again: on the engine, the agents are looked at again however recent the last look.
    */
-  | { type: "refreshAccounts"; named?: true }
+  | { type: "refreshAccounts"; named?: true; fresh?: true }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -2648,7 +2649,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "refreshAccounts":
-      return { type: command.type, ...(command.named === true ? { named: true as const } : {}) };
+      return {
+        type: command.type,
+        ...(command.named === true ? { named: true as const } : {}),
+        ...(command.fresh === true ? { fresh: true as const } : {}),
+      };
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };

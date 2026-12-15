@@ -165,7 +165,7 @@ function Limits() {
         </p>
       </>
     );
-  // An agent that never reports its limits has a row of its own that says so, with no bar.
+  // The agents that never report their limits: one line names them, with no bar.
   const never = state.connection.engine
     ? limits.providers.filter((each) => NO_LIMITS.includes(each.provider))
     : [];
@@ -186,8 +186,8 @@ function Limits() {
         {
           <div className="facts settings-card c-limits">
             {/* Nothing reported: one card row, the state and when it was read (rule 12). */}
-            {/* Unless the only rows are agents that never report. */}
-            {reporting.length === 0 && (others.length > 0 || never.length === 0) && (
+            {/* Not above the line for the agents that never report: that line alone says it. */}
+            {reporting.length === 0 && never.length === 0 && (
               <div
                 className="c-limit"
                 role="status"
@@ -223,14 +223,13 @@ function Limits() {
                 </span>
               </div>
             ))}
-            {never.map((each) => (
-              <div className="c-limit c-limit-line" key={each.provider} data-testid="limit-never">
-                <span className="c-limit-which settings-card-title">
-                  <Named agent={agentOf(each.provider)}>{each.displayName}</Named>
+            {never.length > 0 && (
+              <div className="c-limit" role="status" data-testid="limit-never">
+                <span className="c-limit-which settings-card-title c-limit-none">
+                  {noLimitsLine(never.map((each) => each.provider))}
                 </span>
-                <span className="c-limit-note">{noLimitsLine(each.provider)}</span>
               </div>
-            ))}
+            )}
           </div>
         }
       </div>

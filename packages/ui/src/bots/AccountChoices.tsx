@@ -297,7 +297,7 @@ export function LookAgain({
         if (looking) return;
         setLooking(true);
         void bridge
-          .invoke({ type: "refreshAccounts" })
+          .invoke({ type: "refreshAccounts", fresh: true })
           .catch(() => {})
           .finally(() => setLooking(false));
       }}

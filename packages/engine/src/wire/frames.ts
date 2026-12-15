@@ -663,7 +663,7 @@ export type KnownAgent = (typeof KNOWN_AGENTS)[number];
 export type BotAgent = KnownAgent;
 
 /** The agents a released build offers. Adding a kind here offers it everywhere. */
-const RELEASED: readonly BotAgent[] = ["codex", "claude"];
+const RELEASED: readonly BotAgent[] = ["codex", "claude", "opencode"];
 
 /** The agents offered now, in `KNOWN_AGENTS`' order; changed only by `offerUnreleased`. */
 const offered: BotAgent[] = [...RELEASED];

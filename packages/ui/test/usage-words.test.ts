@@ -354,8 +354,12 @@ describe("a provider's limit, in the app's words", () => {
 });
 
 describe("an agent that never reports its limits", () => {
-  it("has one line naming it, and is OpenCode alone", () => {
+  it("has one line naming them, and is OpenCode alone", () => {
     expect(NO_LIMITS).toEqual(["opencode"]);
-    expect(noLimitsLine("opencode")).toBe("OpenCode doesn't report its limits.");
+    expect(noLimitsLine(["opencode"])).toBe("OpenCode doesn't report its limits.");
+    expect(noLimitsLine(["opencode", "kiro"])).toBe("OpenCode and Kiro don't report their limits.");
+    expect(noLimitsLine(["opencode", "kiro", "newer"])).toBe(
+      "OpenCode, Kiro and newer don't report their limits.",
+    );
   });
 });
