@@ -150,6 +150,7 @@ import {
   type BotRoutines,
   type CalendarRuns,
   type RoutineRuns,
+  type RoutineHistory,
   type NewRoutine,
   type Routine,
   type RoutineFields,
@@ -575,6 +576,8 @@ export type BridgeCommand =
   | { type: "readBotRoutines"; botId: string }
   /** A page of a routine's runs in the gateway's order, newest finished first, from `offset`. */
   | { type: "readRoutineRuns"; id: string; offset: number }
+  /** On the engine: a page of every routine's runs, or one bot's, newest first, from `offset`. */
+  | { type: "readRoutineHistory"; botId: string | null; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
   | { type: "readCalendarRuns"; from: number; to: number }
   /** One run's conversation, when the gateway keeps it; the run by its id, else its start. */
@@ -1360,6 +1363,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   refreshRoutines: void;
   readBotRoutines: BotRoutines;
   readRoutineRuns: RoutineRuns;
+  readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
@@ -2531,6 +2535,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "readRoutineRuns",
         id: id(command.id, "routine id"),
+        offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
+      };
+    case "readRoutineHistory":
+      return {
+        type: "readRoutineHistory",
+        botId: command.botId === null ? null : botId(command.botId),
         offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
       };
     case "readRunConversation":
@@ -4140,6 +4150,8 @@ export type BridgeSession = {
 
 /** The refusal of a reread from a view that doesn't hold the task, so the view can open it instead. */
 export const NOT_OPEN_IN_VIEW = "That task isn't open in this view.";
+/** A gateway reads runs a routine at a time: every routine's runs together are the engine's. */
+export const HISTORY_ON_ENGINE = "Run history across routines needs the Clawtrate engine.";
 
 export function createBridgeSession(
   client: ClawtrateClient,
@@ -4253,7 +4265,9 @@ class ViewerSession implements BridgeSession {
     return { ...read, files };
   }
 
-  private routineResult(result: BotRoutines | RoutineRuns | CalendarRuns | RunConversation) {
+  private routineResult(
+    result: BotRoutines | RoutineRuns | RoutineHistory | CalendarRuns | RunConversation,
+  ) {
     const max = this.policy.maxResultChars;
     if (max !== undefined && JSON.stringify(result).length > max)
       throw new RangeError("The gateway returned more routine data than this view can receive.");
@@ -4366,6 +4380,8 @@ class ViewerSession implements BridgeSession {
         return this.routineResult(await client.readRoutineRuns(command.id, command.offset));
       case "readCalendarRuns":
         return this.routineResult(await client.readCalendarRuns(command.from, command.to));
+      case "readRoutineHistory":
+        throw new Error(HISTORY_ON_ENGINE);
       case "readRunConversation":
         return this.routineResult(
           await client.readRunConversation(command.id, {

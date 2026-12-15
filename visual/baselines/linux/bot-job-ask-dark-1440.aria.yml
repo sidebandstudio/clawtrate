@@ -41,6 +41,7 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings" [pressed]
   - button "Close work panel"
   - button "Change Marlow's picture"
   - heading "Marlow" [level=2]:
@@ -48,9 +49,9 @@
   - button "Change Marlow's label, editing": editing
   - tablist "Work":
     - tab "Details"
-    - tab "Files"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
+    - tab "Library"
+    - tab "Instructions"
+  - region "Bot settings":
     - heading "About" [level=3]
     - button "Instructions How it works, 4 lines · Personality, 1 line"
     - term: What it's for

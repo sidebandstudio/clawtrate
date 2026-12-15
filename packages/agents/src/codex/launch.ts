@@ -252,15 +252,17 @@ export function codexNameCall(
 
 /**
  * Codex's own tools, each turned off by its setting for a question: its shell (both kinds), its
- * freeform patch tool, web search, its other agents and its code runner. The read-only sandbox
- * holds what is left: nothing is written. Only settings a released Codex loads are here: it
- * refuses the whole call for one it rejects (`include_apply_patch_tool` and the image-viewing
- * settings, as a signed-in Codex showed), and a question must never run without them.
+ * freeform patch tool, image viewing, web search, its other agents and its code runner. The
+ * read-only sandbox holds what is left: nothing is written. Only settings a released Codex loads
+ * are here: it refuses the whole call for one it rejects (`include_apply_patch_tool`,
+ * `features.view_image_tool` and `tools.view_image`, as a signed-in Codex showed), and a question
+ * must never run without them.
  */
 export const CODEX_NO_TOOLS: readonly string[] = [
   "features.shell_tool=false",
   "features.unified_exec=false",
   "features.apply_patch_freeform=false",
+  "features.view_image=false",
   'web_search="disabled"',
   "tools.web_search=false",
   "features.web_search_request=false",

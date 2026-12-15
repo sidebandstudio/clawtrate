@@ -20,7 +20,7 @@ import { seedBot } from "./seed.ts";
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
 const files = (page: Page) =>
-  page.getByTestId("work-panel").getByRole("tabpanel", { name: "Files" });
+  page.getByTestId("work-panel").getByRole("tabpanel", { name: "Library" });
 /** A row of the folder shown, by the name its label starts with. */
 const row = (page: Page, name: string) =>
   files(page).getByRole("button", { name: new RegExp(`^${name.replace(/\./g, "\\.")},`) });
@@ -231,7 +231,7 @@ test("on a phone the Files tab is the pane's sheet, and a file of the bot's fold
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Show work panel" }).click();
-  await page.getByRole("tab", { name: "Files" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
   await files(page)
     .getByRole("button", { name: "Sainfoin's workspace, all files, by folder" })
     .click();

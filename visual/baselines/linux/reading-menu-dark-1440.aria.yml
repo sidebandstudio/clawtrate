@@ -72,7 +72,7 @@
     - status
   - status
 - complementary "Work":
-  - tabpanel "Files":
+  - tabpanel "Library":
     - button "Otto, reviews-draft.pdf" [expanded]: Otto ·reviews-draft.pdf
     - menu "reviews-draft.pdf":
       - strong: reviews-draft.pdf
