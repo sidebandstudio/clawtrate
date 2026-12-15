@@ -1,0 +1,237 @@
+// The theme designer's conversation: one question at a time to the person's own agent, through the
+// engine, and what came of it. One a window, so a question still out when Settings closes is the
+// same one when it opens again. Asking, checking the answer, applying and saving are all here, so
+// they can be started from outside the card too.
+
+import type { AgentAskEnd, ClawtrateBridge } from "@clawtrate/core";
+import { readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
+import type { DesignedTheme, KeptTheme, ThemeDesignerHost } from "./host.ts";
+
+/** How long a question has: the engine's own limit, which the designer keeps too. */
+export const ASK_TIME_LIMIT_MS = 90_000;
+/** The longest description a person can send. */
+export const QUESTION_MAX_CHARS = 1000;
+
+export const TOO_LONG = "That took too long. Try again.";
+/** No theme: the answer was refused, by the engine or by the checks here, or none came. */
+export const NO_THEME = "No theme came back. Try again.";
+
+/** What Surprise me shows as the person's words, and what it asks the agent. */
+export const SURPRISE = "Surprise me";
+export const SURPRISE_QUESTION =
+  "Surprise me with a theme of your own choosing, and give it a name.";
+
+/** One question and what came back. */
+export type Turn = { id: number; text: string; reply: string };
+
+export type DesignerState = {
+  turns: Turn[];
+  /** A question is out: the box is held and Stop is offered. */
+  asking: boolean;
+  /** What the person is typing; kept when a question fails or is stopped. */
+  question: string;
+  /** Why the last question gave no theme, in plain words; "" when it did. */
+  failure: string;
+  /** New was pressed: the next question makes a new theme rather than refining one. */
+  fresh: boolean;
+  /** The themes this designer saved or changed, newest last, each with what puts back the one before. */
+  kept: (KeptTheme & { turn: number })[];
+};
+
+export type DesignerClock = {
+  after(ms: number, run: () => void): () => void;
+};
+
+const SYSTEM_CLOCK: DesignerClock = {
+  after(ms, run) {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
+const EMPTY: DesignerState = {
+  turns: [],
+  asking: false,
+  question: "",
+  failure: "",
+  fresh: false,
+  kept: [],
+};
+
+/** What the engine answers once a question was stopped: nothing is shown for it. */
+const STOPPED = "The question was stopped.";
+/** The engine's lines for an answer it refused or that never came: all are `NO_THEME` here. */
+const NO_ANSWER = [
+  /^The answer wasn't in the shape asked for\.$/,
+  /^The answer was too long\.$/,
+  / gave no answer\.$/,
+];
+
+/**
+ * The words for a question that ended without a theme: the engine's own plain line (a sentence,
+ * as `agent.ask` refuses with: signed out, a usage limit, a model not offered), or `NO_THEME` for
+ * an answer refused or missing and for anything else, such as a reason of the wire itself
+ * ("failed", "unknown call"), which is never shown.
+ */
+function failureOf(end: AgentAskEnd | undefined): string {
+  if (end === undefined || !("refused" in end)) return NO_THEME;
+  const line = end.refused;
+  if (!/^\p{Lu}.{0,300}\.$/u.test(line) || NO_ANSWER.some((each) => each.test(line)))
+    return NO_THEME;
+  return line;
+}
+
+/** What to ask, beside the host and the agent: what the box holds, unless given here. */
+export type AskOptions = {
+  /** The words to send, in place of what is typed; the box is left as it is. */
+  words?: string;
+  /** The words shown as the person's, when they differ from what is sent. */
+  shown?: string;
+  /** A new theme, whatever came before. */
+  fresh?: boolean;
+};
+
+export function createDesignerSession(
+  bridge: Pick<ClawtrateBridge, "invoke">,
+  clock: DesignerClock = SYSTEM_CLOCK,
+) {
+  let state = EMPTY;
+  let serial = 0;
+  /** The question out now; null when none is. */
+  let out: { late: boolean } | null = null;
+  const listeners = new Set<() => void>();
+
+  const change = (patch: Partial<DesignerState>) => {
+    state = { ...state, ...patch };
+    for (const listener of listeners) listener();
+  };
+
+  /** A question refines the theme in use once this designer has made one, unless New was pressed. */
+  const refining = () => !state.fresh && state.kept.length > 0;
+
+  const stopAsking = () => void bridge.invoke({ type: "stopAskingAgent" }).catch(() => {});
+
+  /**
+   * Asks `choice` for a theme, checks the answer, and saves and uses it through `host`: a new theme,
+   * or the theme in use refined. Resolves once it has ended, whatever the end.
+   */
+  async function ask(
+    host: ThemeDesignerHost,
+    choice: { subscription: string; model: string },
+    options: AskOptions = {},
+  ): Promise<void> {
+    const typed = options.words === undefined;
+    const text = (options.words ?? state.question).trim().slice(0, QUESTION_MAX_CHARS);
+    if (text === "" || out !== null) return;
+    const id = ++serial;
+    const asked = { late: false };
+    out = asked;
+    const refine = options.fresh !== true && refining();
+    // Refining: the theme in use goes with the question, so only what is asked for changes.
+    const current: DesignedTheme | undefined = refine ? host.current() : undefined;
+    change({ asking: true, failure: "" });
+    // The designer's own limit, so the person hears it in its words whatever the engine says.
+    const cancel = clock.after(ASK_TIME_LIMIT_MS, () => {
+      asked.late = true;
+      stopAsking();
+    });
+    let end: AgentAskEnd | undefined;
+    try {
+      end = await bridge.invoke({
+        type: "askAgent",
+        subscription: choice.subscription,
+        model: choice.model,
+        prompt: themeQuestion(text, current),
+        schema: THEME_SCHEMA,
+      });
+    } catch {
+      end = undefined;
+    } finally {
+      cancel();
+    }
+    // Stopped, or the conversation started over, while it was out: nothing of it is used.
+    if (out !== asked) return;
+    out = null;
+    if (asked.late) return change({ asking: false, failure: TOO_LONG });
+    if (end === undefined || "refused" in end) {
+      if (end?.refused === STOPPED) return change({ asking: false });
+      return change({ asking: false, failure: failureOf(end) });
+    }
+    const theme = readTheme(end.answer);
+    if (theme === undefined) return change({ asking: false, failure: NO_THEME });
+    const kept = refine ? host.refine(theme) : host.keep(theme);
+    if ("refused" in kept) return change({ asking: false, failure: kept.refused });
+    const updated = refine && "copied" in kept && !kept.copied;
+    const reply = `${updated ? "Updated" : "Created"} and saved ${kept.name}.`;
+    change({
+      asking: false,
+      turns: [...state.turns.slice(-15), { id, text: options.shown ?? text, reply }],
+      // What was sent from the box is done: it is clear for the next change.
+      question: typed ? "" : state.question,
+      fresh: false,
+      kept: [...state.kept, { name: kept.name, undo: kept.undo, turn: id }],
+    });
+  }
+
+  /** Ends the question out now; what was typed stays. */
+  function stop() {
+    if (out === null) return;
+    out = null;
+    change({ asking: false, failure: "" });
+    stopAsking();
+  }
+
+  return {
+    get: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    type(question: string) {
+      if (out !== null) return;
+      change({ question: question.slice(0, QUESTION_MAX_CHARS), failure: "" });
+    },
+    ask,
+    /** A theme of the agent's own choosing, with a name: always a new one. */
+    surprise(host: ThemeDesignerHost, choice: { subscription: string; model: string }) {
+      return ask(host, choice, { words: SURPRISE_QUESTION, shown: SURPRISE, fresh: true });
+    },
+    stop,
+    /** Starts over: the next question makes a new theme. What is in use stays. */
+    startNew() {
+      stop();
+      change({ turns: [], question: "", failure: "", fresh: true });
+    },
+    /** Back from New to refining the theme in use. */
+    refine() {
+      change({ fresh: false, failure: "" });
+    },
+    /** Whether the next question refines the theme in use. */
+    refining,
+    /** Puts back what was there before the last theme this designer saved or changed. */
+    undo() {
+      const last = state.kept.at(-1);
+      if (last === undefined || out !== null) return;
+      last.undo();
+      change({
+        kept: state.kept.slice(0, -1),
+        turns: state.turns.filter((turn) => turn.id !== last.turn),
+        failure: "",
+      });
+    },
+  };
+}
+
+export type DesignerSession = ReturnType<typeof createDesignerSession>;
+
+const sessions = new WeakMap<object, DesignerSession>();
+
+/** The window's designer for `bridge`, made the first time it is asked for. */
+export function designerSession(bridge: Pick<ClawtrateBridge, "invoke">): DesignerSession {
+  let session = sessions.get(bridge);
+  if (session === undefined) {
+    session = createDesignerSession(bridge);
+    sessions.set(bridge, session);
+  }
+  return session;
+}
