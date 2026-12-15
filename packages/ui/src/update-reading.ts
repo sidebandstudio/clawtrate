@@ -1,5 +1,7 @@
 import type {
+  ConnectionState,
   DesktopUpdates,
+  HostInfo,
   DesktopUpdateSnapshot,
   DesktopUpdateReply,
   UpdateTrack,
@@ -215,12 +217,50 @@ export class UpdateReading {
     );
 }
 
-export function useDesktopUpdateSnapshot(host: DesktopUpdates) {
+const release = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+
+export function engineBehind(
+  connection: ConnectionState,
+  snapshot: DesktopUpdateSnapshot | null,
+  info: HostInfo,
+) {
+  const { computer, serverVersion: version, scopes } = connection;
+  // The app uses the owner secret only for the engine it starts itself.
+  if (
+    !connection.engine ||
+    connection.status !== "connected" ||
+    connection.saved ||
+    scopes.includes("owner") ||
+    !computer ||
+    !version ||
+    !snapshot
+  )
+    return null;
+  const { state } = snapshot;
+  if (state.kind === "failed" && state.reason === "development-build") return null;
+  const app =
+    info.kind === "web" && state.kind === "failed" && state.reason === "no-updater"
+      ? info.version
+      : snapshot.runningVersion;
+  if (!app || !release.test(app) || !release.test(version)) return null;
+  const current = app.split(".").map(Number);
+  const engine = version.split(".").map(Number);
+  const first = engine.findIndex((part, i) => part !== current[i]);
+  return first !== -1 && engine[first]! < current[first]! ? { computer, version, app } : null;
+}
+
+export function useDesktopUpdateSnapshot(
+  host: DesktopUpdates,
+  connection: ConnectionState,
+  info: HostInfo,
+) {
   const store = useMemo(() => new UpdateReading(host), [host]);
   const reading = useSyncExternalStore(store.subscribe, store.get, store.get);
   useEffect(() => store.connect(), [store]);
+  const engine = engineBehind(connection, reading.snapshot, info);
   return {
     ...reading,
+    ...(engine && { engine }),
     pending: reading.snapshot?.pendingTrack ?? reading.localChoice,
     retryRead: store.retryRead,
     check: store.check,

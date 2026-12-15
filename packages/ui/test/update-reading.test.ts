@@ -1,11 +1,13 @@
 import {
+  initialState,
+  type ConnectionState,
   noDesktopUpdates,
   type DesktopUpdateSnapshot,
   type DesktopUpdates,
   type DesktopUpdateReply,
 } from "@clawtrate/core";
 import { it, expect, vi } from "vitest";
-import { UpdateReading } from "../src/update-reading.ts";
+import { engineBehind, UpdateReading } from "../src/update-reading.ts";
 
 const base: DesktopUpdateSnapshot = {
   revision: 3,
@@ -328,4 +330,54 @@ it("F-554: lists arriving keep a command's feedback on the screen", async () => 
   h.event({ ...base, listsRevision: 1, whatsNew: { coming: [], running: ["This build (#1)"] } });
   expect(h.reader.get().snapshot?.whatsNew?.running).toEqual(["This build (#1)"]);
   expect(h.reader.get().message).toBe("Couldn't get a reply to the update check.");
+});
+
+const paired: ConnectionState = {
+  ...initialState.connection,
+  status: "connected",
+  engine: true,
+  computer: "Devbox",
+  serverVersion: "0.2.9",
+  scopes: ["read", "operate", "manage"],
+};
+
+it("F-748: only an older release of a connected, paired engine needs an update", () => {
+  const app = { ...base, runningVersion: "0.2.10" };
+  const host = { kind: "desktop", version: "0.2.10", devGateway: null } as const;
+  expect(engineBehind(paired, app, host)).toEqual({
+    computer: "Devbox",
+    version: "0.2.9",
+    app: "0.2.10",
+  });
+  for (const serverVersion of [
+    "0.2.10",
+    "0.2.11",
+    "0.3.0",
+    "1.0.0",
+    "0.0.0-ci.1",
+    "source",
+    "unversioned",
+    "0.2",
+    null,
+  ])
+    expect(engineBehind({ ...paired, serverVersion }, app, host), serverVersion).toBeNull();
+  for (const runningVersion of ["0.3.0-beta.1", "dev", null])
+    expect(engineBehind(paired, { ...app, runningVersion }, host)).toBeNull();
+  expect(
+    engineBehind(
+      paired,
+      { ...app, state: { kind: "failed", stage: "check", reason: "development-build" } },
+      host,
+    ),
+  ).toBeNull();
+  expect(engineBehind({ ...paired, scopes: [...paired.scopes, "owner"] }, app, host)).toBeNull();
+  expect(engineBehind({ ...paired, status: "disconnected" }, app, host)).toBeNull();
+  const gateway = { ...paired };
+  delete gateway.engine;
+  expect(engineBehind(gateway, app, host)).toBeNull();
+});
+
+it("F-748: the web host supplies its version when there is no desktop updater", async () => {
+  const host = { kind: "web", version: "1.0.0", devGateway: null } as const;
+  expect(engineBehind(paired, await noDesktopUpdates.get(), host)?.app).toBe("1.0.0");
 });

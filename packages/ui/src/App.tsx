@@ -70,7 +70,7 @@ export function App({
 }) {
   const state = useClawtrateState();
   const { desktopUpdates } = useBridge();
-  const updated = useDesktopUpdateSnapshot(desktopUpdates);
+  const updated = useDesktopUpdateSnapshot(desktopUpdates, state.connection, info);
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
   // With Providers: the subscription whose page it opens on.
