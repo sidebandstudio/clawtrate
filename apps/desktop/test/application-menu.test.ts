@@ -1,0 +1,115 @@
+import type { MenuItemConstructorOptions as Item } from "electron";
+import { expect, it, vi } from "vitest";
+import { applicationMenu, isMenuShortcut } from "../src/main/application-menu.ts";
+
+function menu(platform = "darwin", packaged = true) {
+  const run = vi.fn();
+  const open = vi.fn();
+  const items = applicationMenu(platform, packaged, run, open);
+  const group = (name: string) => items.find((item) => item.role === name)?.submenu as Item[];
+  const labels = (name: string) => group(name).map((item) => item.label ?? item.role ?? item.type);
+  const click = (name: string, label: string) => {
+    const item = group(name).find((item) => item.label === label)!;
+    expect(item.enabled).not.toBe(false);
+    (item.click as () => void)();
+  };
+  return { items, group, labels, click, run, open };
+}
+
+it("F-735: the Mac menus offer the window's commands and their shortcuts", () => {
+  const { items, group, labels, click, run, open } = menu();
+  expect(items.map((item) => item.role)).toEqual([
+    "appMenu",
+    "fileMenu",
+    "editMenu",
+    "viewMenu",
+    "windowMenu",
+    "help",
+  ]);
+  expect(labels("appMenu")).toEqual([
+    "about",
+    "separator",
+    "Settings…",
+    "separator",
+    "services",
+    "separator",
+    "hide",
+    "hideOthers",
+    "unhide",
+    "separator",
+    "quit",
+  ]);
+  expect(labels("fileMenu")).toEqual(["New Task", "New Bot…", "separator", "close"]);
+  expect(labels("editMenu")).toEqual(
+    expect.arrayContaining([
+      "undo",
+      "redo",
+      "cut",
+      "copy",
+      "paste",
+      "selectAll",
+      "Find",
+      "Search…",
+    ]),
+  );
+  expect(labels("help")).toEqual(["Keyboard Shortcuts", "Clawtrate Help"]);
+  for (const [name, label, key, code] of [
+    ["appMenu", "Settings…", ",", "Comma"],
+    ["fileMenu", "New Task", "T", "KeyT"],
+    ["fileMenu", "New Bot…", "N", "KeyN"],
+    ["editMenu", "Find", "F", "KeyF"],
+    ["editMenu", "Search…", "K", "KeyK"],
+    ["viewMenu", "Show Work Panel", "\\", "Backslash"],
+    ["help", "Keyboard Shortcuts", "/", "Slash"],
+  ] as const) {
+    expect(group(name).find((item) => item.label === label)?.accelerator).toBe(`CmdOrCtrl+${key}`);
+    click(name, label);
+    expect(run.mock.calls).toEqual([
+      [{ key: key.toLowerCase(), code, metaKey: true, ctrlKey: false }],
+    ]);
+    run.mockClear();
+    expect(isMenuShortcut({ key, meta: true, control: false, alt: false, shift: false })).toBe(
+      true,
+    );
+  }
+  click("help", "Clawtrate Help");
+  expect(open.mock.calls).toEqual([["https://clawtrate.dev/docs/"]]);
+});
+
+it("F-735: a key handled by the window skips its menu accelerator, leaving native shortcuts alone", () => {
+  const command = { meta: true, control: false, alt: false, shift: false };
+  expect(isMenuShortcut({ ...command, key: "t" })).toBe(true);
+  expect(isMenuShortcut({ ...command, key: "f", shift: true })).toBe(false);
+  expect(isMenuShortcut({ ...command, key: "c" })).toBe(false);
+  expect(isMenuShortcut({ ...command, key: "t", meta: false })).toBe(false);
+});
+
+it.each(["darwin", "win32", "linux"])(
+  "F-735: %s keeps development tools out of packaged View",
+  (platform) => {
+    const normal = [
+      "resetZoom",
+      "zoomIn",
+      "zoomOut",
+      "separator",
+      "Show Work Panel",
+      "separator",
+      "togglefullscreen",
+    ];
+    expect(menu(platform).labels("viewMenu")).toEqual(normal);
+    expect(menu(platform, false).labels("viewMenu")).toEqual([
+      "reload",
+      "forceReload",
+      "toggleDevTools",
+      "separator",
+      ...normal,
+    ]);
+  },
+);
+
+it.each(["win32", "linux"])("F-735: %s puts Settings in File and uses Control", (platform) => {
+  const { items, click, run } = menu(platform);
+  expect(items.some((item) => item.role === "appMenu")).toBe(false);
+  click("fileMenu", "Settings…");
+  expect(run.mock.calls).toEqual([[{ key: ",", code: "Comma", metaKey: false, ctrlKey: true }]]);
+});
