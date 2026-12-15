@@ -643,11 +643,13 @@ export function NewBot({
       <BackIcon />
     </button>
   );
-  // Where no agent is ready, the way to the welcome's list of agents to set up: Create stays off.
+  // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
+  // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
     <button
       type="button"
       className="button"
+      data-variant="primary"
       data-size="lg"
       onClick={() => {
         if (requestAgentsPage(null, "new-bot")) onClose();

@@ -292,15 +292,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await openFixture(page, "scene=first-bot&access=admin&accounts=none");
       await onEngine(page);
+      await noneReady(page);
+      // The welcome offers the agents first; skipped, New bot is where a bot is made.
+      await page.getByTestId("first-run").getByRole("button", { name: "Skip for now" }).click();
+      await expect(page.getByTestId("first-run")).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+n");
       const dialog = newBot(page);
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
-      await noneReady(page);
       await expect(dialog.getByText(NONE_READY, { exact: true })).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Create bot" })).toBeDisabled();
       await expect(dialog.getByRole("button", { name: SET_UP_AGENTS })).toBeVisible();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-engine-none-ready-dark-${size.name}.png`);
+      // Set up opens the welcome's agents; closed, it comes back to first-bot setup.
+      await dialog.getByRole("button", { name: SET_UP_AGENTS }).click();
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun.getByText("What your bots run on")).toBeVisible();
+      await expect(newBot(page)).toHaveCount(0);
+      await firstRun.getByRole("button", { name: "Skip for now" }).click();
+      await expect(
+        newBot(page).getByRole("heading", { name: "Make your first bot" }),
+      ).toBeVisible();
     });
 
     test("first-bot setup lists every account, one that can't answer saying why", async ({

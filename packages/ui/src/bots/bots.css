@@ -244,14 +244,20 @@
   padding-block: 11px;
 }
 
-/* Its field, while it is changed, takes the rest of the row, its focus ring whole. */
+/* Its field, while it is changed, goes under the name on a line of its own, its focus ring
+   whole, and grows to its text or its example. */
 .b-job-fact dd:has(> .b-job-field) {
-  flex: 1;
+  flex-basis: 100%;
   overflow: visible;
 }
 
 .b-job-field {
   text-align: left;
+}
+
+.b-job-field .b-job {
+  width: 100%;
+  field-sizing: content;
 }
 
 .in-place-actions {
