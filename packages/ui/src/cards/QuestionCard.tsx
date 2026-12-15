@@ -12,6 +12,7 @@ import {
   ArrowUpIcon,
   CardFoot,
   CloseIcon,
+  focusField,
   Glyph,
   useRawDisclosure,
   type RawContent,
@@ -157,7 +158,7 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
       >
         {card.questions.map((item) => (
           <div key={item.id} className="question-settled">
-            <h3 className="request-title">{itemTitle(item)}</h3>
+            <h2 className="request-title">{itemTitle(item)}</h2>
             {card.status === "answered" ? (
               answeredRows(item, card.answers?.[item.id]).map((row, index) => (
                 <div className="answer" key={index}>
@@ -197,7 +198,7 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
         aria-label={unanswerableTitle(name)}
         data-testid="question-card"
       >
-        <h3 className="request-title">{unanswerableTitle(name)}</h3>
+        <h2 className="request-title">{unanswerableTitle(name)}</h2>
         {card.questions.map((item) => {
           const options = optionsLine(item);
           return (
@@ -355,7 +356,7 @@ function PendingQuestion({
       {...track}
     >
       <header className="request-head">
-        <h3 className="request-title">{pendingTitle(items, name)}</h3>
+        <h2 className="request-title">{pendingTitle(items, name)}</h2>
         {!readOnly && (
           <button
             type="button"
@@ -377,10 +378,10 @@ function PendingQuestion({
         return (
           <div className="question" key={item.id} data-question={item.id}>
             {several && (
-              <h4 className="question-title">
+              <h3 className="question-title">
                 <span>{itemCount(number, items.length)}</span>
                 {title}
-              </h4>
+              </h3>
             )}
             {item.multiSelect && <p className="request-hint">{QUESTION_WORDS.chooseAll}</p>}
             <ul
@@ -418,10 +419,10 @@ function PendingQuestion({
               ))}
             </ul>
             {item.allowsOther && !readOnly && (
-              <label className="own-answer">
-                <span className="visually-hidden">{ownAnswerName(several, number)}</span>
+              <div className="own-answer" onMouseDown={focusField}>
                 <textarea
                   rows={1}
+                  aria-label={ownAnswerName(several, number)}
                   placeholder={QUESTION_WORDS.ownAnswer}
                   value={draft.own}
                   readOnly={busy}
@@ -454,7 +455,7 @@ function PendingQuestion({
                     <ArrowUpIcon />
                   </button>
                 )}
-              </label>
+              </div>
             )}
           </div>
         );

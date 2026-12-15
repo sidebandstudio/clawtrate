@@ -22,9 +22,9 @@ export function writePreference(key: string, value: string | null): void {
 }
 
 export const THEME_CHOICES = [
-  ["system", "Match the system"],
-  ["light", "Light"],
   ["dark", "Dark"],
+  ["light", "Light"],
+  ["system", "Match the system"],
 ] as const;
 export type ThemeChoice = (typeof THEME_CHOICES)[number][0];
 

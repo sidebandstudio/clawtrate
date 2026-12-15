@@ -28,23 +28,27 @@
   - region "Transcript":
     - heading "Johnny" [level=1]
     - text: Today 5:35 PM
-    - paragraph: can i name u
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: can i name u
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Yes. What would you like to call me?
-    - toolbar "Message actions":
+    - group "Johnny":
+      - paragraph: Yes. What would you like to call me?
+    - toolbar "Actions for Johnny's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Johnny
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Johnny
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Johnny it is.
-    - toolbar "Message actions":
+    - group "Johnny":
+      - paragraph: Johnny it is.
+    - toolbar "Actions for Johnny's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

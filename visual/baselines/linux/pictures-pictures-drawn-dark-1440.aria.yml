@@ -41,16 +41,18 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: That table is confusing. Can you make it an image or something?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: That table is confusing. Can you make it an image or something?
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Here it is as a picture.
+    - group "Otto":
+      - paragraph: Here it is as a picture.
     - figure:
       - button "A picture the bot handed over":
         - img "A picture the bot handed over"
       - button "More"
       - status
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "More"
     - status
   - region "Access":

@@ -178,6 +178,41 @@ describe("requests and answers", () => {
     ]);
   });
 
+  it("refuse at once a request under the id of one still open, and leave that one as it was", () => {
+    const { transport, sent, deliver } = pipe();
+    const asked: unknown[] = [];
+    const rpc = new AcpRpc(
+      "Agent",
+      transport,
+      { notification() {}, request: (id, method) => void asked.push([id, method]), exit() {} },
+      new ManualClock(),
+    );
+    deliver({ jsonrpc: "2.0", id: 7, method: "session/request_permission", params: {} });
+    deliver({ jsonrpc: "2.0", id: 7, method: "elicitation/create", params: {} });
+    expect(asked).toEqual([[7, "session/request_permission"]]);
+    expect(sent).toEqual([
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        error: {
+          code: -32600,
+          message: "request 7 is still open: an id is used once until it is answered",
+        },
+      },
+    ]);
+    rpc.respond(7, "allowed");
+    expect(sent.at(-1)).toEqual({ jsonrpc: "2.0", id: 7, result: "allowed" });
+    // Answered, the id may be used again.
+    deliver({ jsonrpc: "2.0", id: 7, method: "elicitation/create", params: {} });
+    expect(asked).toEqual([
+      [7, "session/request_permission"],
+      [7, "elicitation/create"],
+    ]);
+    rpc.respond(7, "said");
+    expect(sent.at(-1)).toEqual({ jsonrpc: "2.0", id: 7, result: "said" });
+    expect(sent).toHaveLength(3);
+  });
+
   it("fail a request the agent leaves unanswered past its deadline", async () => {
     const { transport } = pipe();
     const clock = new ManualClock();

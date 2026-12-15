@@ -41,12 +41,14 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:10 PM
-    - paragraph: Is a heat pump worth it in a cold, damp town?
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Is a heat pump worth it in a cold, damp town?
+    - toolbar "Actions for your message":
       - button "More"
     - group: Thought
-    - paragraph: "Usually yes, if two things are true: the house holds its heat, and the unit is sized for your coldest week, not an average one. Damp air makes the unit defrost more often, which costs a little efficiency, not a lot."
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: "Usually yes, if two things are true: the house holds its heat, and the unit is sized for your coldest week, not an average one. Damp air makes the unit defrost more often, which costs a little efficiency, not a lot."
+    - toolbar "Actions for Otto's message":
       - button "More"
     - status
   - region "Access":

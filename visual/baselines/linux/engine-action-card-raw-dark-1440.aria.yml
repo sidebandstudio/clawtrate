@@ -46,8 +46,9 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:39 PM
-    - paragraph: Read your instructions
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Read your instructions
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
@@ -88,8 +89,9 @@
           - definition:
             - text: agent:otto:disk-space
             - button "Copy session id"
-    - paragraph: Your instructions say to keep the disks under 80% full.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: Your instructions say to keep the disks under 80% full.
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

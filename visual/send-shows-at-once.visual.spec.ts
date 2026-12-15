@@ -353,6 +353,35 @@ test.describe("A send whose answer never came", () => {
     await expect(field(page)).toHaveValue("Never went");
   });
 
+  test("F-745: a send error comes before the restored draft's missing file when folded", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 450 });
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+    await onEngine(page);
+    await page.locator('.composer input[type="file"]').setInputFiles({
+      name: "schedule.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Friday"),
+    });
+    await field(page).fill("Check the schedule");
+    await expect(page.getByTestId("send")).toBeEnabled();
+    await page.reload();
+    await onEngine(page);
+    const missing = page.getByText(/schedule.txt wasn't kept/);
+    await expect(missing).toBeVisible();
+    await refuse(page, "sendMessage", {});
+    await field(page).press("Enter");
+    const more = page.getByRole("button", { name: "1 more notice" });
+    await expect(more).toBeVisible();
+    await expect(notices(page)).toContainText("Couldn't send this message.");
+    await expect(notices(page)).toBeVisible();
+    await expect(missing).toBeHidden();
+    await more.click();
+    await expect(missing).toBeVisible();
+    await expect(notices(page)).toBeVisible();
+  });
+
   test("F-081 F-073: is told by its mark, never its words: the same words unmarked are given back", async ({
     page,
   }) => {

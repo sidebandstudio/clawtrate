@@ -7,14 +7,17 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:10 PM
-    - paragraph: Look through memory, make two sketches and tidy the backup folder.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Look through memory, make two sketches and tidy the backup folder.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Starting the sketches.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: Starting the sketches.
+    - toolbar "Actions for Otto's message":
       - button "More"
-    - paragraph: Now the backup folder.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: Now the backup folder.
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: "Commands · 3 calls 1 failed: couldn't run a command Waiting for approval"
     - group:

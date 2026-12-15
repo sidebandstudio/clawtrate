@@ -668,6 +668,32 @@ test("F-235: a gateway whose providers report no limits says so, with its time (
   await expect(none.locator(".c-limit-figures")).toHaveText("as of 5:38 PM");
 });
 
+test("F-745: closing a usage notice keeps it closed in the bot's next task", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 450 });
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=write&budget=reached&plimit=near&panel=closed`,
+  );
+  await page.getByRole("button", { name: "1 more notice" }).click();
+  const note = page.getByTestId("limit-note");
+  await note.getByRole("button", { name: "Close" }).click();
+  await expect(note).toHaveCount(0);
+  await page.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Weekly backup check");
+  await expect(page.getByTestId("budget-reached-note")).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await reportLimits(page, [
+    {
+      provider: "openai",
+      displayName: "OpenAI",
+      windows: [{ label: "Weekly", usedPercent: 93, resetAt: NOW.getTime() + 86_400_000 }],
+    },
+  ]);
+  await expect(note).toContainText("93%");
+  await expect(note).toBeVisible();
+  await expect(page.getByTestId("budget-reached-note")).toBeHidden();
+});
+
 test("F-236: near a provider's limit the note names no account, closes, and at the limit says when it resets (fixture)", async ({
   page,
 }) => {
