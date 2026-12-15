@@ -103,6 +103,7 @@
     - toolbar "Actions for Otto's message":
       - button "More"
     - status
+  - button "Jump to latest"
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
     - button "Request access"

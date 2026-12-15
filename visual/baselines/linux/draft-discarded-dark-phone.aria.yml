@@ -95,6 +95,7 @@
       - button "Reply in a thread"
       - button "More"
     - status
+  - button "Jump to latest"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]

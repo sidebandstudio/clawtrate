@@ -70,6 +70,7 @@
       - button "Reply in a thread"
       - button "More"
     - status
+  - button "Jump to latest"
   - status
 - dialog "Work":
   - tabpanel "Files":
