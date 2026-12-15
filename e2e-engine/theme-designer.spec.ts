@@ -125,8 +125,10 @@ test("Stop ends the question and keeps the words", async ({ page }) => {
 });
 
 test("a question past the time limit says so and keeps the words", async ({ page }) => {
-  await page.clock.install();
+  // The clock is the page's own only once Appearance is open: opening it under a held clock can
+  // leave the app waiting on a timer that never fires. The question's limit is set after this.
   await appearance(page);
+  await page.clock.install();
   const asked = await ask(page, "midnight blue", 1);
   await page.clock.fastForward(90_000);
   await expect.poll(() => asked.stopped()).toBe(true);
