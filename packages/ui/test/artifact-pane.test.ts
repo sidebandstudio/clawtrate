@@ -187,6 +187,14 @@ describe("F-307: the pane's words for each state", () => {
     const none = view(contentPhase(zip, "application/zip", bytes("PK\u0003\u0004")), zip);
     expect(words(none)).toContain("There's no preview for this kind of file. Save");
     expect(words(none)).toContain("Name trail-photos.zip Type ZIP archive Size 861 B");
+
+    const badPng = file("broken.png", "application/octet-stream");
+    const broken = view(
+      contentPhase(badPng, "application/octet-stream", new Uint8Array([0x00, 0xff, 0x10, 0x20])),
+      badPng,
+    );
+    expect(words(broken)).toContain("This picture couldn't be drawn. Save");
+    expect(words(broken)).not.toContain("There's no preview for this kind of file.");
   });
 
   it('F-307 #1370: the head names the file on one line, its facts behind an "i", one Show in chat, and the whole-window button', () => {

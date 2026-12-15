@@ -5,6 +5,7 @@
 
 import {
   isDrawnPicture,
+  isShownPictureType,
   pictureTypeOf,
   MAX_CHAT_FILE_BYTES,
   MAX_DRAWN_PAGE_BYTES,
@@ -196,8 +197,20 @@ export const GENERIC_TYPES = new Set([
 ]);
 
 const PICTURE_NAMES = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
+const PREVIEWED_PICTURE_NAMES = new Set(["gif", "jpeg", "jpg", "png", "svg", "webp"]);
 const AUDIO_NAMES = new Set(["aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav", "weba"]);
 const VIDEO_NAMES = new Set(["m4v", "mkv", "mov", "mp4", "ogv", "webm"]);
+
+/**
+ * Whether a file is a picture of a kind this app previews (PNG, JPEG, GIF, WebP or SVG): when one
+ * fails to draw, the pane says so instead of blaming its kind.
+ */
+export function isPreviewedPicture(name: string, mimeType: string | null): boolean {
+  const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
+  if (type === "image/svg+xml" || isShownPictureType(type)) return true;
+  if (type !== null && !GENERIC_TYPES.has(type)) return false;
+  return PREVIEWED_PICTURE_NAMES.has(extensionOf(name));
+}
 
 /** What the name alone says a file is. */
 function kindOfName(name: string): Kind {
@@ -516,12 +529,18 @@ const LIMIT = formatSize(MAX_CHAT_FILE_BYTES);
 export const ARTIFACT_WORDS = {
   loading: (name: string) => `Loading ${name}…`,
   failed: (name: string) => `Couldn't open ${name}.`,
+  readNotAllowed: (bot: string, name: string) =>
+    `${bot} can't read ${name}. It isn't allowed to read it.`,
+  readGone: (bot: string, name: string) => `${bot} can't read ${name}. It's gone.`,
+  readUnavailable: (bot: string, name: string) =>
+    `${bot} can't read ${name}. Something went wrong opening it.`,
   unsupported:
     "The gateway lists this item, but not its content, so it can't be opened or saved here.",
   notHandedOver: "The gateway didn't hand this file over, so it can't be opened or saved here.",
   elsewhere: (host: string) =>
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
   noPreview: "There's no preview for this kind of file.",
+  pictureNotDrawn: "This picture couldn't be drawn.",
   /** Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. */
   tooLarge: (name: string, size: number | null) =>
     `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`,
@@ -579,6 +598,35 @@ export const ARTIFACT_WORDS = {
   /** An address elsewhere that carries a user name or a password: its host as text, no link. */
   elsewhereNoLink: (host: string) => `This file is at ${host}, outside the gateway.`,
 } as const;
+
+/** The engine's guarded filesystem failure (`Bot <id>: <CODE>.` or `A bot: <CODE>.`). */
+const ENGINE_BOT_FAILURE = /^(?:Bot [a-z0-9]+(?:-[a-z0-9]+)*|A bot): ([A-Z][A-Z0-9_]*|failed)\.?$/;
+
+/**
+ * Plain words for a failed file read in the reader, and whether Try again can help. Engine
+ * filesystem refusals drop the bot's id and raw error code from the first level; access denied and
+ * missing files offer no retry.
+ */
+export function readFailure(
+  name: string,
+  bot: string,
+  message: string,
+): { line: string; retryable: boolean } {
+  if (message === "No such file.") {
+    return { line: ARTIFACT_WORDS.readGone(bot, name), retryable: false };
+  }
+  const code = ENGINE_BOT_FAILURE.exec(message)?.[1];
+  if (code !== undefined) {
+    if (code === "EACCES" || code === "EPERM") {
+      return { line: ARTIFACT_WORDS.readNotAllowed(bot, name), retryable: false };
+    }
+    if (code === "ENOENT") {
+      return { line: ARTIFACT_WORDS.readGone(bot, name), retryable: false };
+    }
+    return { line: ARTIFACT_WORDS.readUnavailable(bot, name), retryable: true };
+  }
+  return { line: `${ARTIFACT_WORDS.failed(name)} ${message}`, retryable: true };
+}
 
 const count = (value: number) => value.toLocaleString("en-US");
 

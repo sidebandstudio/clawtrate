@@ -56,7 +56,14 @@ export function WorkspaceKind({
   wrap: boolean;
 }) {
   const [undrawn, setUndrawn] = useState<Content | null>(null);
-  if (undrawn === phase) return <p className="reader-why">{ARTIFACT_WORDS.noPreview}</p>;
+  if (undrawn === phase)
+    return (
+      <p className="reader-why">
+        {phase.body === "svg" || phase.body === "picture"
+          ? ARTIFACT_WORDS.pictureNotDrawn
+          : ARTIFACT_WORDS.noPreview}
+      </p>
+    );
   return (
     <ArtifactBodyView
       phase={phase}

@@ -9,7 +9,9 @@
 
 import {
   instructionContent,
+  instructionTooLongError,
   isJobDocument,
+  MAX_BRIDGE_FRAME_BYTES,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
@@ -285,9 +287,28 @@ export function BotInstructions({
     keep(key, name, draft);
     setDrafts((current) => ({ ...current, [name]: draft }));
   };
+  const tooLongErrorOf = (base: InstructionRead, text: string) =>
+    base.tooLong
+      ? null
+      : instructionTooLongError(
+          instructionContent(base, text),
+          info.kind === "web"
+            ? {
+                botId,
+                name: base.name,
+                expectedHash: base.hash,
+                stamp: stamp ?? { gatewayId: "", target: 0 },
+                limit: MAX_BRIDGE_FRAME_BYTES,
+              }
+            : undefined,
+        );
   const changed = (reads ?? []).filter((read) => {
     const draft = draftOf(read);
     return !draft.base.tooLong && draft.text !== draft.base.text;
+  });
+  const anyTooLong = changed.some((read) => {
+    const draft = draftOf(read);
+    return tooLongErrorOf(draft.base, draft.text) !== null;
   });
   // The page takes the live connection's bot list read when it has none, and a newer one (after
   // admin access was granted, say) while nothing typed waits to be saved; text typed on one read
@@ -308,6 +329,11 @@ export function BotInstructions({
     base: InstructionRead,
     again: boolean,
   ) => {
+    const tooLong = tooLongErrorOf(base, text);
+    if (tooLong !== null) {
+      setOutcomes((current) => ({ ...current, [file]: { kind: "failed", error: tooLong } }));
+      return false;
+    }
     let result: InstructionWrite;
     try {
       // Sent nothing unless the bot list shown is still the read the page opened on.
@@ -398,6 +424,7 @@ export function BotInstructions({
   const field = (read: InstructionRead) => {
     const draft = draftOf(read);
     const outcome = outcomes[read.name];
+    const tooLongError = canEdit ? tooLongErrorOf(draft.base, draft.text) : null;
     const id = `instructions-${read.name.replace(".", "-")}`;
     const document =
       connection.engine &&
@@ -464,11 +491,15 @@ export function BotInstructions({
             {FILE_TITLE[read.name]}: saved, read back at {clock(outcome.at)}
           </p>
         )}
-        {outcome?.kind === "failed" && (
+        {tooLongError ? (
+          <p className="b-field-error" role="alert">
+            {tooLongError}
+          </p>
+        ) : outcome?.kind === "failed" ? (
           <p className="b-field-error" role="alert">
             {outcome.error}
           </p>
-        )}
+        ) : null}
         {outcome?.kind === "unknown" && (
           <>
             <p className="b-hint">{FILE_TITLE[read.name]}: couldn't check</p>
@@ -503,7 +534,12 @@ export function BotInstructions({
                   type="button"
                   className="button"
                   data-size="sm"
-                  disabled={saving || !canEdit || outcome.now.tooLong}
+                  disabled={
+                    saving ||
+                    !canEdit ||
+                    outcome.now.tooLong ||
+                    tooLongErrorOf(outcome.now, draft.text) !== null
+                  }
                   onClick={async () => {
                     setSaving(true);
                     const done = await saveFile(read.name, draft.text, outcome.now, true);
@@ -588,7 +624,7 @@ export function BotInstructions({
             type="button"
             className="button"
             data-variant="primary"
-            disabled={saving || changed.length === 0}
+            disabled={saving || changed.length === 0 || anyTooLong}
             onClick={() => void save()}
           >
             {saving ? "Saving…" : "Save"}

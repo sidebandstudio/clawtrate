@@ -77,3 +77,30 @@ test("F-040: SOUL.md changed elsewhere while its field is open is shown, not ove
   );
   expect(botFile(botId, "SOUL.md")).toBe("Brisk and exact.\n");
 });
+
+test("F-040: instructions over the save limit say so in plain words with no byte count, keep what was typed, and save once shortened", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Borage");
+  const instructions = await openInstructions(page, "Borage");
+  const agents = instructions.getByRole("textbox", { name: "How it works" });
+  const save = instructions.getByRole("button", { name: "Save", exact: true });
+  const oversized = "a".repeat(80_000);
+  await agents.fill(oversized);
+  const alert = instructions.getByTestId("instructions-AGENTS.md").getByRole("alert");
+  await expect(alert).toHaveText(
+    "These instructions are too long to save. Shorten them by about a fifth.",
+  );
+  await expect(alert).not.toContainText(/\d|bytes|Shorten the message/i);
+  await expect(save).toBeDisabled();
+  await expect(agents).toHaveValue(oversized);
+
+  await agents.fill("Keep replies concise.\n");
+  await expect(alert).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(
+    instructions.getByTestId("instructions-AGENTS.md").getByRole("status"),
+  ).toContainText("How it works: saved");
+  expect(botFile(botId, "AGENTS.md")).toBe("Keep replies concise.\n");
+});

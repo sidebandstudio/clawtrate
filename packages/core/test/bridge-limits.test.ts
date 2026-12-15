@@ -229,6 +229,31 @@ describe("bridge frames", () => {
       encodeBridgeFrame(frame("a".repeat(MAX_BRIDGE_FRAME_BYTES - overhead + 1))),
     ).toThrow(BridgeFrameTooLargeError);
   });
+
+  it("F-040: refuses an oversized writeBotInstruction frame in words about instructions with no byte count", () => {
+    let thrown: unknown;
+    try {
+      encodeBridgeFrame({
+        type: "command",
+        id: "1",
+        command: {
+          type: "writeBotInstruction",
+          botId: "otto",
+          name: "AGENTS.md",
+          content: "a".repeat(360_000),
+          expectedHash: null,
+          stamp: { gatewayId: "engine-a", target: 1 },
+        },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(BridgeFrameTooLargeError);
+    expect((thrown as Error).message).toBe(
+      "These instructions are too long to save. Shorten them by about four fifths.",
+    );
+    expect((thrown as Error).message).not.toMatch(/\d|bytes|Shorten the message/i);
+  });
 });
 
 describe("files arriving at the same time", () => {
