@@ -139,6 +139,22 @@ describe("content put together from its chunks", () => {
     }
   }, 60_000);
 
+  it("F-731: a failed transfer of a file without a preview can be retried", async () => {
+    const bridge = {
+      invoke: async () => {
+        throw new Error("The transfer ended.");
+      },
+      send: async () => {},
+    } as unknown as ClawtrateBridge;
+    const result = await collect(bridge, {
+      status: "cannot-show",
+      facts: { name: "archive.bin", path: "archive.bin", size: 4, updatedAt: null, mimeType: null },
+      limit: { code: "not-text-or-media", mimeType: null },
+      file: { bytes: 4, transfer: { id: "file", chunks: 2, data: "AAAA" } },
+    });
+    expect(result).toEqual({ status: "failed", message: "The transfer ended." });
+  });
+
   it("F-319: the desktop's Save hands its save exactly the bytes the reader supplied", async () => {
     const bytes = Uint8Array.from([
       ...Array.from({ length: 256 }, (_, i) => i),

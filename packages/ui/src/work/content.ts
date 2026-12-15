@@ -57,8 +57,8 @@ export type Unshown = Extract<FileRead, { status: "cannot-show" }> & { data?: Ui
 export async function collect(bridge: ClawtrateBridge, read: FileRead): Promise<Shown | FileRead> {
   if (read.status === "cannot-show" && read.file) {
     const data = await collectBytes(bridge, read.file.transfer, read.file.bytes);
-    // Bytes that didn't arrive leave the file's facts and its limit, with no Save.
-    const unshown: Unshown = data instanceof Uint8Array ? { ...read, data } : read;
+    if (!(data instanceof Uint8Array)) return data;
+    const unshown: Unshown = { ...read, data };
     return unshown;
   }
   if (read.status !== "content") return read;
