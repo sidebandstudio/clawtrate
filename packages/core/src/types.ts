@@ -333,6 +333,7 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  canUseMac?: boolean;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };

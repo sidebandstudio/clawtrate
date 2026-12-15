@@ -913,6 +913,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // question it answers, by its turn and its id, is kept with it. Null on every other message.
     sql: `ALTER TABLE messages ADD COLUMN answers_json TEXT;`,
   },
+  {
+    version: 49,
+    sql: `
+      ALTER TABLE bots ADD COLUMN can_use_mac INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN can_use_mac INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

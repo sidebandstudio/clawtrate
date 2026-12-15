@@ -185,6 +185,7 @@ async function engine(
     tools,
     clock,
     readers: endpoint.readers(),
+    ...(endpoint.computer && { callers: endpoint.computer }),
     ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
   });
   if (options.listening === false) await server.close();
@@ -360,13 +361,16 @@ describe("tools for agents", () => {
     e.commit("request.answer", {
       turnId: payload.turnId,
       requestId: payload.requestId,
-      answer: { optionId: "task" },
+      answer: { optionId: "allow_once" },
     });
     expect((await picture).content).toContainEqual({
       type: "image",
       mimeType: "image/png",
       data: png,
     });
+    expect(e.record.view((state) => state.canUseMac("ada", taskId))).toBe(true);
+    expect(e.record.view((state) => state.bot("ada")?.canUseMac)).toBe(false);
+    expect(e.record.view((state) => state.canUseMac("bo", taskId))).toBe(false);
     expect((await call("computer", { action: "key", keys: "Command+Space" })).error).toBe(false);
     expect(perform.mock.calls.at(-1)?.[0]).toEqual({
       action: "key",
@@ -385,6 +389,90 @@ describe("tools for agents", () => {
     e.commit("request.skip", { turnId: request.turnId, requestId: request.requestId });
     expect((await attempt).error).toBe(true);
     expect(perform).toHaveBeenCalledTimes(4);
+  });
+
+  it("F-721 Always allow carries to the next task and switching off stops the bot", async () => {
+    const close = vi.fn();
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => ({
+      status: action === "check" ? "ready" : "confirmed",
+    }));
+    const e = await engine({ computerHost: { perform, close } });
+    const peer = await owner(e.server.port);
+    const first = await e.working();
+    const { call } = await e.client(first.token);
+    const asks = until(e.record, (event) => event.kind === "request.changed");
+    const pending = call("computer", { action: "key", keys: "cmd+space" });
+    const { payload } = await asks;
+    expect(payload.action).toEqual({ kind: "access", computer: "consent" });
+    expect(payload.options).toEqual([
+      { id: "allow_once", label: "Allow for this task" },
+      { id: "always_allow", label: "Always allow" },
+    ]);
+    peer.send({
+      t: "command",
+      id: "grant",
+      kind: "request.answer",
+      payload: {
+        turnId: payload.turnId,
+        requestId: payload.requestId,
+        answer: { optionId: "always_allow" },
+      },
+    });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect((await pending).error).toBe(false);
+    expect(e.record.shell(0, true).bots.find((b) => b.id === "ada")?.canUseMac).toBe(true);
+    expect(e.record.shell().bots[0]).not.toHaveProperty("canUseMac");
+    e.commit("turn.stop", { turnId: payload.turnId });
+    const next = await e.working();
+    const another = await e.client(next.token);
+    expect((await another.call("computer", { action: "type", text: "Hello" })).error).toBe(false);
+    close.mockClear();
+    peer.send({ t: "call", id: "off", kind: "computer.set", payload: { botId: "ada", on: false } });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect(close).toHaveBeenCalled();
+    expect(e.record.view((s) => s.canUseMac("ada", first.taskId))).toBe(false);
+    expect(e.record.view((s) => s.canUseMac("ada", next.taskId))).toBe(false);
+    expect((await another.call("computer", { action: "type", text: "No" })).error).toBe(true);
+    expect(perform).toHaveBeenCalledTimes(3);
+  });
+
+  it("F-721 only a live card opens the pane and both Mac grants resume one waiting input", async () => {
+    let status: "accessibility" | "recording" | "ready" = "accessibility";
+    const sent: string[] = [];
+    const perform = vi.fn<ComputerHost["perform"]>(async (action) => {
+      if (action.action === "settings") status = "recording";
+      if (status === "ready" && action.action === "type") {
+        sent.push(action.text);
+        return { status: "confirmed" };
+      }
+      return { status };
+    });
+    const e = await engine({ computerHost: { perform, close: vi.fn() } });
+    const peer = await owner(e.server.port);
+    const { token, taskId } = await e.working();
+    const { call } = await e.client(token);
+    e.commit("computer.permission", { botId: "ada", on: true });
+    expect((await call("computer", { action: "settings" })).error).toBe(true);
+    const asks = () =>
+      until(e.record, (ev) => ev.kind === "request.changed" && ev.payload.status === "open");
+    const asked = asks();
+    const pending = call("computer", { action: "type", text: "Hello" });
+    const {
+      payload: { turnId, requestId, action },
+    } = await asked;
+    expect(action).toMatchObject({ computer: "accessibility" });
+    const next = asks();
+    peer.send({ t: "call", id: "open", kind: "computer.settings", payload: { turnId, requestId } });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect((await next).payload.action).toMatchObject({ computer: "recording" });
+    expect(e.record.view((s) => s.openRequests(taskId))).toHaveLength(1);
+    expect(sent).toEqual([]);
+    peer.send({ t: "call", id: "late", kind: "computer.settings", payload: { turnId, requestId } });
+    expect(await peer.next()).toMatchObject({ ok: false });
+    status = "ready";
+    expect((await pending).error).toBe(false);
+    expect(sent).toEqual(["Hello"]);
+    expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
   });
 
   it("answers only a live session's token, never a page, and keeps the token out of the record", async () => {

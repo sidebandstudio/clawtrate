@@ -15,7 +15,7 @@ type Picture = {
 };
 
 function input(
-  action: Exclude<ComputerAction, { action: "check" | "screenshot" }>,
+  action: Exclude<ComputerAction, { action: "check" | "screenshot" | "settings" }>,
 ): [string, Record<string, unknown>] {
   switch (action.action) {
     case "key":
@@ -57,6 +57,7 @@ const size = (n: unknown): n is number => typeof n === "number" && Number.isInte
 export function macComputer(
   check: () => Promise<Availability>,
   start: (signal: AbortSignal) => Promise<Driver>,
+  open?: (url: string) => Promise<void>,
 ): ComputerHost {
   let driver: Driver | undefined;
   let picture: Picture | undefined;
@@ -75,6 +76,14 @@ export function macComputer(
       signal.addEventListener("abort", close, { once: true });
       try {
         const status = await check();
+        stop.throwIfAborted();
+        if (action.action === "settings") {
+          if (status === action.permission) {
+            const pane = status === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility";
+            await open?.(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+          }
+          return { status };
+        }
         if (status !== "ready") close();
         if (action.action === "check" || status !== "ready") return { status };
         stop.throwIfAborted();
@@ -157,7 +166,11 @@ export function macComputer(
   };
 }
 
-export function appComputer(helpers: string, accessible: () => boolean): ComputerHost {
+export function appComputer(
+  helpers: string,
+  accessible: () => boolean,
+  open: (url: string) => Promise<void>,
+): ComputerHost {
   return macComputer(
     async () => {
       const { stdout } = await promisify(execFile)(join(helpers, "ClawtrateConsole"), [], {
@@ -169,5 +182,6 @@ export function appComputer(helpers: string, accessible: () => boolean): Compute
       return accessible() ? state : "accessibility";
     },
     (signal) => startDriver(join(helpers, "cua-driver"), signal),
+    open,
   );
 }

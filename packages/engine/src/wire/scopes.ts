@@ -105,6 +105,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
+  "computer.set": "owner",
+  "computer.settings": "owner",
   "bot.file.write": "manage",
   "task.name.again": "operate",
   // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.

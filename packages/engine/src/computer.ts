@@ -6,6 +6,7 @@ export type Point = { x: number; y: number };
 /** The app accepts only these operations on its own primary display. */
 export type ComputerAction =
   | { action: "check" }
+  | { action: "settings"; permission: "accessibility" | "recording" }
   | { action: "screenshot" }
   | { action: "key"; key: string; modifiers: string[] }
   | { action: "type"; text: string }

@@ -4,11 +4,10 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/**
- * Takes the questions answers answer back out, for a test that stands in for a record from before
- * them. The newest link: each earlier one builds on it.
- */
-export const BEFORE_ANSWERS = "ALTER TABLE messages DROP COLUMN answers_json;";
+/** Permissions weren't kept before migration 49. Each earlier record builds on this one. */
+export const BEFORE_COMPUTER =
+  "ALTER TABLE bots DROP COLUMN can_use_mac; ALTER TABLE tasks DROP COLUMN can_use_mac;";
+export const BEFORE_ANSWERS = BEFORE_COMPUTER + " ALTER TABLE messages DROP COLUMN answers_json;";
 
 /**
  * Takes what an approval asks to do and when a request was answered back out, for a test that

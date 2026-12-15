@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { DirectRequest } from "../bots/work.ts";
 import { z } from "zod";
 import type { ComputerAction, ComputerHost, ComputerResult, Point } from "../computer.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
@@ -106,28 +108,107 @@ function resultOf(result: ComputerResult) {
   }
 }
 
-async function allowed(context: ToolContext, turnId: string, name: string) {
-  const requestId = `computer-${randomUUID()}`;
-  const answer = await context.awaitAnswer(
-    turnId,
-    requestId,
-    () =>
-      context.commit("turn.request", {
-        turnId,
-        requestId,
-        kind: "approval",
-        status: "open",
-        prompt: `${name} wants to use this Mac`,
-        options: [{ id: "task", label: "Allow for this task" }],
-      }).events.length > 0,
-  );
-  return answer !== undefined && "optionId" in answer && answer.optionId === "task";
+function openCard(
+  context: ToolContext,
+  request: { turnId: string; requestId: string },
+  signal: AbortSignal,
+) {
+  const settle = (status: "answered" | "dismissed") =>
+    context.commit("turn.request", { ...request, status });
+  const dismiss = () => settle("dismissed");
+  signal.addEventListener("abort", dismiss, { once: true });
+  return {
+    open: () =>
+      !signal.aborted &&
+      context.commit("turn.request", { ...request, status: "open" }).events.length > 0,
+    finish(granted?: boolean) {
+      signal.removeEventListener("abort", dismiss);
+      if (granted !== undefined && !signal.aborted) settle(granted ? "answered" : "dismissed");
+    },
+  };
 }
+
+async function ask(context: ToolContext, turnId: string, name: string, signal: AbortSignal) {
+  const request = {
+    turnId,
+    requestId: `computer-${randomUUID()}`,
+    kind: "approval",
+    action: { kind: "access", computer: "consent" },
+    prompt: `${name} wants to use this Mac`,
+    options: [
+      { id: "allow_once", label: "Allow for this task" },
+      { id: "always_allow", label: "Always allow" },
+    ],
+  };
+  const card = openCard(context, request, signal);
+  const answer = await context
+    .awaitAnswer(turnId, request.requestId, card.open, signal)
+    .finally(() => card.finish());
+  if (signal.aborted || !answer) return false;
+  if (!("optionId" in answer) || !["allow_once", "always_allow"].includes(answer.optionId))
+    return false;
+  return (
+    context.commit("computer.permission", {
+      botId: context.botId,
+      on: true,
+      ...(answer.optionId === "allow_once" && { taskId: context.taskId }),
+    }).events.length > 0
+  );
+}
+
+type Permission = "accessibility" | "recording";
+type Waiting = { turnId: string; requestId: string; open: boolean };
 
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
 export function computerTool(host: ComputerHost | null) {
-  let owner: { taskId: string; turnId: string; stop: AbortController; busy: boolean } | undefined;
-  const tasks = new Set<string>();
+  let owner:
+    | { botId: string; taskId: string; turnId: string; stop: AbortController; busy: boolean }
+    | undefined;
+  let waiting: Waiting | undefined;
+
+  // Keep the request open while System Settings is in front. Only the Mac can settle it.
+  async function waitForGrant(
+    context: ToolContext,
+    turnId: string,
+    permission: Permission,
+    signal: AbortSignal,
+  ) {
+    const requestId = `computer-settings-${randomUUID()}`;
+    const request = {
+      turnId,
+      requestId,
+      kind: "approval",
+      action: { kind: "access", computer: permission },
+      prompt:
+        permission === "accessibility"
+          ? "Allow Accessibility for Clawtrate"
+          : "Allow Screen Recording for Clawtrate",
+      options: [{ id: "allow_once", label: "Open System Settings" }],
+    };
+    const card = openCard(context, request, signal);
+    const pending: Waiting = { turnId, requestId, open: false };
+    waiting = pending;
+    let state: ComputerResult = { status: permission };
+    try {
+      if (!card.open()) return refuse(stopped);
+      while (state.status === permission) {
+        await sleep(750, undefined, { signal }).catch(() => undefined);
+        if (signal.aborted || !host) return refuse(stopped);
+        const action: ComputerAction = pending.open
+          ? { action: "settings", permission }
+          : { action: "check" };
+        pending.open = false;
+        state = await host.perform(action, signal);
+      }
+      return state;
+    } finally {
+      if (waiting === pending) waiting = undefined;
+      const granted =
+        state.status === "ready" ||
+        (permission === "accessibility" && state.status === "recording");
+      card.finish(granted);
+    }
+  }
   const close = () => {
     owner?.stop.abort();
     owner = undefined;
@@ -149,13 +230,20 @@ export function computerTool(host: ComputerHost | null) {
       const bot = record.shell().bots.find((b) => b.id === botId);
       if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
       if (!host) return refuse(`Open Clawtrate on this Mac to let ${bot.name} use it.`);
-      const run = (owner ??= { taskId, turnId: turn.id, stop: new AbortController(), busy: false });
+      const run = (owner ??= {
+        botId,
+        taskId,
+        turnId: turn.id,
+        stop: new AbortController(),
+        busy: false,
+      });
       if (run.turnId !== turn.id || run.busy) return refuse("This Mac is already in use.");
       if (run.stop.signal.aborted) return refuse(stopped);
       run.busy = true;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
-        if (!tasks.has(taskId)) {
+        const allowed = () => record.view((state) => state.canUseMac(botId, taskId));
+        if (!allowed()) {
           const state = await host.perform({ action: "check" }, signal);
           if (
             state.status === "locked" ||
@@ -165,13 +253,21 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return resultOf(state);
           }
-          if (signal.aborted || !(await allowed(context, turn.id, bot.name)) || signal.aborted) {
+          if (
+            signal.aborted ||
+            !(await ask(context, turn.id, bot.name, signal)) ||
+            signal.aborted
+          ) {
             run.stop.abort();
             return refuse(stopped);
           }
-          tasks.add(taskId);
         }
-        const result = await host.perform(action, signal);
+        let result: ComputerResult = { status: "ready" };
+        while (!signal.aborted && allowed()) {
+          if (result.status === "ready") result = await host.perform(action, signal);
+          if (result.status !== "accessibility" && result.status !== "recording") break;
+          result = await waitForGrant(context, turn.id, result.status, signal);
+        }
         if (signal.aborted) return refuse(stopped);
         if (result.status === "locked" || result.status === "display") run.stop.abort();
         return resultOf(result);
@@ -183,8 +279,32 @@ export function computerTool(host: ComputerHost | null) {
   return {
     tool,
     close,
+    callers(commit: ToolContext["commit"]): Record<string, DirectRequest> {
+      return {
+        "computer.set"({ botId, on }) {
+          const { receipt } = commit("computer.permission", { botId, on });
+          return receipt.status === "refused"
+            ? { refused: receipt.error ?? stopped }
+            : { value: null };
+        },
+        "computer.settings"({ turnId, requestId }) {
+          if (!waiting || waiting.turnId !== turnId || waiting.requestId !== requestId)
+            return { refused: "This request has ended." };
+          waiting.open = true;
+          return { value: null };
+        },
+      };
+    },
+    revoke(botId: unknown) {
+      if (owner && owner.botId === botId) {
+        owner.stop.abort();
+        host?.close();
+      }
+    },
+    skip(requestId: unknown) {
+      if (waiting && waiting.requestId === requestId) owner?.stop.abort();
+    },
     end(taskId: string | null, turnId?: unknown) {
-      if (turnId === undefined && taskId) tasks.delete(taskId);
       if (owner && owner.taskId === taskId && (turnId === undefined || turnId === owner.turnId))
         close();
     },

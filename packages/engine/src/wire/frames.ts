@@ -621,6 +621,7 @@ export interface WorkItem {
  * its files, a tool and its name, or more access.
  */
 export interface RequestAction {
+  computer?: "consent" | "accessibility" | "recording";
   kind: "command" | "file_change" | "tool" | "access";
   command?: string;
   paths?: string[];
@@ -769,6 +770,7 @@ export const SOUL_CONTROL_REFUSED =
 
 /** What the shell carries of a bot. */
 export interface ShellBot {
+  canUseMac?: boolean;
   id: string;
   name: string;
   /** The line under its name, kept beside the name in `bot.json`; null when it has none. */
