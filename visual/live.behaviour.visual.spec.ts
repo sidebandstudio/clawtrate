@@ -945,7 +945,7 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("status-line")).toHaveCount(0);
     // No message that only says it is done.
     await expect(page.locator(".transcript")).not.toContainText(/Otto is done|finished\./);
-    await expect(announcer(page)).toHaveText("Otto finished");
+    await expect(announcer(page)).toHaveText("Otto: Half of the reply.");
   });
 
   test("F-089: a run whose ending nothing established is not announced as finished or stopped", async ({

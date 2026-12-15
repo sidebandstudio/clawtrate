@@ -75,7 +75,7 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
-import { useAnnouncer } from "./announcer.ts";
+import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -86,7 +86,7 @@ import {
   OpenTaskContext,
   TrailingCards,
 } from "./cards/index.ts";
-import { approvalView } from "./cards/model.ts";
+import { approvalView, questionName } from "./cards/model.ts";
 import {
   Composer,
   reachable,
@@ -1566,20 +1566,25 @@ function needsYouOf(
   bots: Bot[],
   transcript: Transcript | undefined,
   may: { canApprove: boolean; canAnswer: boolean },
-): NeedsYou {
+): { line: NeedsYou; title: string } | null {
   if (!transcript) return null;
   const oldest = oldestPending(transcript, may);
   if (oldest?.kind === "approval") {
     const card = transcript.approvals.find((card) => card.id === oldest.id)!;
-    if (card.action?.computer) return null;
+    if (card.action?.computer) return { line: null, title: card.plugin?.title ?? "" };
     const text =
       card.kind === "plugin" && !card.action
         ? `${bot.name} needs your approval`
         : approvalView(card, bots, bot).title;
-    return { kind: "approval", text };
+    return { line: { kind: "approval", text }, title: text };
   }
-  if (oldest?.kind === "question")
-    return { kind: "question", text: `${bot.name} asked you a question` };
+  if (oldest?.kind === "question") {
+    const card = transcript.questions.find((card) => card.id === oldest.id)!;
+    return {
+      line: { kind: "question", text: `${bot.name} asked you a question` },
+      title: questionName(card, bot.name),
+    };
+  }
   return null;
 }
 
@@ -1900,9 +1905,13 @@ export function Conversation({
   // each phrase. A repeated message is spoken again.
   // A removed bot's status, still the line, is not left to be read; the bot shown with the same
   // status owns the line instead.
-  const { bots } = useClawtrateState();
-  const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
-  const lifecycle = bot ? lifecycleWords(bot, active, lastRun) : null;
+  const { bots, tasksByBot } = useClawtrateState();
+  const needs = bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer });
+  const lifecycle = needs?.title || (bot ? lifecycleWords(bot, active, ended) : null);
+  const waiting = useMemo(
+    () => bots.filter((each) => tasksByBot[each.id]?.some((task) => task.status === "waiting")),
+    [bots, tasksByBot],
+  );
   const announcer = useAnnouncer(
     discovery.status === "ready" ? bots : null,
     bot ? { botId: bot.id, words: lifecycle } : null,
@@ -1927,16 +1936,60 @@ export function Conversation({
         ? "Access requested"
         : null,
   ];
-  const [spoken, setSpoken] = useState(heard);
-  if (heard.some((words, index) => words !== spoken[index])) {
-    setSpoken(heard);
-    const changed = heard.filter((words, index) => words && words !== spoken[index]);
+  const finished = ended?.state === "completed" && ended.outcomeKnown ? ended : null;
+  const now = {
+    heard,
+    waiting,
+    machine,
+    task: transcript?.status === "ready" ? task?.key : null,
+    finished: finished?.id,
+  };
+  const [spoken, setSpoken] = useState(now);
+  // Track the open bot too, so switching away from its card isn't a new wait.
+  const arrivals = waiting.filter(
+    (each) => !spoken.waiting.some((before) => before.id === each.id),
+  );
+  if (
+    heard.some((words, index) => words !== spoken.heard[index]) ||
+    arrivals.length ||
+    waiting.length !== spoken.waiting.length ||
+    machine !== spoken.machine ||
+    now.task !== spoken.task ||
+    now.finished !== spoken.finished
+  ) {
+    setSpoken(now);
     // A first hello is not news; a return after a drop is.
-    const news = changed.filter(
-      (words) => words !== "Connected" || (spoken[1] !== null && spoken[1] !== "Connected"),
+    const changed = heard.filter(
+      (words, index) =>
+        words &&
+        words !== spoken.heard[index] &&
+        (words !== "Connected" || spoken.heard[1] !== null),
     );
-    const said = news.at(-1);
-    if (said) announcer.status(said, said === heard[0] && bot ? bot.id : null);
+    let said = changed.at(-1);
+    let owner = said === lifecycle ? bot?.id : null;
+    // A task's first read brings history, not a new reply.
+    if (
+      bot &&
+      transcript &&
+      finished &&
+      !needs &&
+      now.finished !== spoken.finished &&
+      now.task &&
+      now.task === spoken.task &&
+      machine === spoken.machine
+    ) {
+      const reply = spokenReply(finished, transcript.items);
+      if (reply) {
+        said = `${bot.name}: ${reply}`;
+        owner = bot.id;
+      }
+    }
+    const others = arrivals.filter((each) => each.id !== bot?.id && machine === spoken.machine);
+    if (others.length) {
+      const words = others.map((each) => `${each.name} needs you`);
+      if (said) words.unshift(said);
+      announcer.say(words.join(". "), words.length === 1 ? others[0]!.id : null);
+    } else if (said) announcer.say(said, owner);
   }
 
   // A control that held focus and has gone (a failed message's Resend or
@@ -2375,7 +2428,7 @@ export function Conversation({
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
               ]}
-              needsYou={needsYouOf(bot, bots, transcript, { canApprove, canAnswer })}
+              needsYou={needs?.line ?? null}
               onReview={review}
               onNotice={addNotice}
               onDismissNotice={(id) => {
