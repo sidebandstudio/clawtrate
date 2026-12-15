@@ -73,6 +73,30 @@ beforeEach(() => {
 afterEach(() => void vi.useRealTimers());
 
 describe("this Mac's engine starting with nothing loaded", () => {
+  it("F-730: waits for the retry to fail, scrubs its reason and forgets it after a connection", async () => {
+    const failed: ConnectionState = { ...starting, status: "disconnected" };
+    let renderer!: Renderer;
+    await act(() => void (renderer = create(screen(failed))));
+    const details = () => renderer.root.findAllByType("details");
+    const retry = renderer.root.findAllByType("button")[0]!;
+    await act(() => (retry.props.onClick as () => void)());
+    expect(sent).toEqual([{ type: "retry" }]);
+    expect(details()).toHaveLength(0);
+
+    // The host can finish the attempt before the window draws "connecting".
+    const next = { ...failed, target: failed.target + 1 };
+    const home = ["", "Users", "example"].join("/");
+    const error = { code: "STOPPED", message: `Could not open ${home}/data.`, hint: null };
+    await act(() => renderer.update(screen({ ...next, error })));
+    expect(details()[0]!.findAllByType("p")[0]!.props.children).toBe("Could not open ~/data.");
+    await act(() => renderer.update(screen(next)));
+    expect(details()[0]!.findAllByType("p")[0]!.props.children).toBe("No reason was reported.");
+    await act(() => renderer.update(screen({ ...next, status: "connected" })));
+    await act(() => renderer.update(screen(failed)));
+    expect(details()).toHaveLength(0);
+    renderer.unmount();
+  });
+
   it("says it is starting for five minutes, then that it stopped responding, with Restart engine", async () => {
     let renderer!: Renderer;
     await act(() => void (renderer = create(screen(starting))));

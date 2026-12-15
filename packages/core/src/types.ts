@@ -334,6 +334,8 @@ export type Bot = {
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
   canUseMac?: boolean;
+  /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
+  archivedTasks?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };

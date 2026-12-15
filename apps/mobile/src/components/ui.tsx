@@ -252,7 +252,7 @@ export function RoundButton({
   small?: boolean;
   fill?: "bg-raised" | "button-fill";
 }) {
-  const { c, scheme } = useTheme();
+  const theme = useTheme();
   const size = small ? 28 : TOUCH.roundButton;
   return (
     <Pressable
@@ -266,29 +266,41 @@ export function RoundButton({
       onPress={() => onPress()}
       hitSlop={(TOUCH.taskRow - size) / 2}
       style={({ pressed }) => ({
-        width: size,
-        height: size,
-        borderRadius: size / 2,
+        ...roundFill(theme, fill, size),
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: pressed ? c["bg-selected"] : c[fill],
-        // --shadow-button: a hairline ring and, in light, a soft drop.
-        borderWidth: 1,
-        borderColor:
-          scheme === "dark"
-            ? "rgba(255, 255, 255, 0.06)"
-            : fill === "button-fill"
-              ? c["button-line"]
-              : "rgba(17, 18, 19, 0.06)",
-        shadowColor: "#111213",
-        shadowOpacity: scheme === "dark" ? 0 : 0.06,
-        shadowRadius: 2,
-        shadowOffset: { width: 0, height: 1 },
+        ...(pressed && { backgroundColor: theme.c["bg-selected"] }),
       })}
     >
       {children}
     </Pressable>
   );
+}
+
+/** A round control's circle at rest, for a control that draws its own press, such as a menu. */
+export function roundFill(
+  { c, scheme }: Pick<ReturnType<typeof useTheme>, "c" | "scheme">,
+  fill: "bg-raised" | "button-fill" = "bg-raised",
+  size: number = TOUCH.roundButton,
+): ViewStyle {
+  return {
+    width: size,
+    height: size,
+    borderRadius: size / 2,
+    backgroundColor: c[fill],
+    // --shadow-button: a hairline ring and, in light, a soft drop.
+    borderWidth: 1,
+    borderColor:
+      scheme === "dark"
+        ? "rgba(255, 255, 255, 0.06)"
+        : fill === "button-fill"
+          ? c["button-line"]
+          : "rgba(17, 18, 19, 0.06)",
+    shadowColor: "#111213",
+    shadowOpacity: scheme === "dark" ? 0 : 0.06,
+    shadowRadius: 2,
+    shadowOffset: { width: 0, height: 1 },
+  };
 }
 
 export function EmptyPane({

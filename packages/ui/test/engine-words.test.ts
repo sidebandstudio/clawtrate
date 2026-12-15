@@ -334,10 +334,10 @@ describe("each changed line, on the engine and on a gateway", () => {
       cron: "",
       locked: true,
     } as unknown as Draft;
-    expect(problems(draft, NOW, "this Mac").text).toBe(
+    expect(problems(draft, NOW).text).toBe(
       "This instruction is longer than a routine can hold. Shorten it to save a change.",
     );
-    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW, "this Mac").text).toBe(undefined);
+    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW).text).toBe(undefined);
   });
 
   it("search, usage and an update's restart", () => {
@@ -482,7 +482,7 @@ describe("no engine screen says gateway", () => {
     const version = drawn("this Mac's version");
     const otherVersion = drawn("another machine's version");
     const title = (html: string) => /<h2[^>]*>([^<]*)<\/h2>/.exec(html)?.[1];
-    const lede = (html: string) => /<p class="panel-lede">([^<]*)<\/p>/.exec(html)?.[1];
+    const lede = (html: string) => /<p class="panel-lede"[^>]*>([^<]*)<\/p>/.exec(html)?.[1];
     expect(title(starting)).toBe("Starting Clawtrate on this Mac…");
     expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
     expect(lede(failed)).toBe("Press Try again.");

@@ -94,6 +94,7 @@ export function NewTask({
             >
               {!vertical && backMenu && (
                 <ChatMenuButton
+                  round
                   back
                   buttonLabel={back}
                   tint={c.text}
@@ -108,9 +109,6 @@ export function NewTask({
                     top: S["space-2"],
                     width: 44,
                     height: 44,
-                    borderRadius: 22,
-                    backgroundColor: c["button-fill"],
-                    ...secondaryLine(c),
                   }}
                 />
               )}

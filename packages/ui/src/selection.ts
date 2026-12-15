@@ -161,9 +161,9 @@ export function botRowLabel(
   return botLabel(bot, tasksUnderBot(all).length, summary, extra);
 }
 
-/** Whether a bot has rows to unfold: a task listed under it, or routine runs. */
-export function canUnfold(tasks: readonly Task[], hasRoutineRows = false): boolean {
-  return hasRoutineRows || tasksUnderBot(tasks).length > 0;
+/** Whether a bot has rows to unfold: a task listed under it, archived tasks, or routine runs. */
+export function canUnfold(tasks: readonly Task[], hasExtraRows = false): boolean {
+  return hasExtraRows || tasksUnderBot(tasks).length > 0;
 }
 
 /**
@@ -509,17 +509,17 @@ export function useSelection(
   );
 
   const isOpen = useCallback(
-    (id: string, hasRoutineRows = false) =>
-      canUnfold(state.tasksByBot[id] ?? [], hasRoutineRows) &&
+    (id: string, hasExtraRows = false) =>
+      canUnfold(state.tasksByBot[id] ?? [], hasExtraRows) &&
       (held.has(id) || (id === bot?.id && !openFolded)),
     [state.tasksByBot, held, bot, openFolded],
   );
 
   /** Fold or unfold by hand, without changing the selection. */
   const toggleFold = useCallback(
-    (id: string, hasRoutineRows = false) => {
-      if (!canUnfold(state.tasksByBot[id] ?? [], hasRoutineRows)) return;
-      if (isOpen(id, hasRoutineRows)) {
+    (id: string, hasExtraRows = false) => {
+      if (!canUnfold(state.tasksByBot[id] ?? [], hasExtraRows)) return;
+      if (isOpen(id, hasExtraRows)) {
         updateHeld((ids) => ids.delete(id));
         if (id === bot?.id) setFolded(true);
       } else {
@@ -532,10 +532,10 @@ export function useSelection(
 
   /** Make one bot the only one unfolded among `group` (the pinned bots: their block has one owner). */
   const unfoldOnly = useCallback(
-    (id: string, group: string[], hasRoutineRows = false) => {
+    (id: string, group: string[], hasExtraRows = false) => {
       updateHeld((ids) => {
         for (const other of group) if (other !== id) ids.delete(other);
-        if (canUnfold(state.tasksByBot[id] ?? [], hasRoutineRows)) ids.add(id);
+        if (canUnfold(state.tasksByBot[id] ?? [], hasExtraRows)) ids.add(id);
       });
       if (bot && bot.id !== id && group.includes(bot.id)) setFolded(true);
       if (bot?.id === id) setFolded(false);

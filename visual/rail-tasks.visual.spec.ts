@@ -100,6 +100,60 @@ export const RAIL_TASK_SCENES: Scene[] = [
     },
   },
   {
+    name: "rail-only-task-archived",
+    rows: "F-277",
+    query: "scene=rail-write&bot=marlow",
+    darkOnly: true,
+    prepare: async (page) => {
+      await showList(page);
+      await page.evaluate(() => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(change: (state: Record<string, unknown>) => Record<string, unknown>): void;
+            };
+          }
+        ).clawtrateFixture;
+        fixture.setState((state) => {
+          const tasksByBot = state.tasksByBot as Record<string, Array<Record<string, unknown>>>;
+          const transcripts = state.transcripts as Record<string, Record<string, unknown>>;
+          const main = tasksByBot.marlow![0]!;
+          const extra = {
+            ...main,
+            key: "agent:marlow:extra",
+            sessionId: "marlow-extra",
+            title: "Extra notes",
+            isMain: undefined,
+            updatedAt: (main.updatedAt as number) + 60_000,
+          };
+          return {
+            ...state,
+            tasksByBot: { ...tasksByBot, marlow: [extra, main] },
+            transcripts: {
+              ...transcripts,
+              "agent:marlow:extra": {
+                ...transcripts["agent:marlow:main"],
+                sessionKey: "agent:marlow:extra",
+              },
+            },
+          };
+        });
+      });
+      await taskMenu(page, "Extra notes");
+      await page.getByRole("menuitem", { name: "Archive" }).click();
+      await expect(taskRow(page, "Extra notes")).toHaveCount(0);
+      await expect(
+        page
+          .getByRole("list", { name: "Marlow's tasks" })
+          .getByRole("button", { name: "Archived" }),
+      ).toHaveAttribute("aria-expanded", "false");
+      // Let the transient 2 s screen-reader announcement clear so the record never races its timer.
+      await expect(
+        page.getByRole("status").filter({ hasText: "Archived Extra notes." }),
+      ).toHaveCount(0);
+    },
+  },
+  {
     name: "rail-delete-confirm",
     rows: "F-278",
     query: `scene=rail-synced&${OTTO}`,
