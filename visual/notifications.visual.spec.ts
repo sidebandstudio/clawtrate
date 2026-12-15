@@ -223,6 +223,31 @@ const identityUnknown = (page: Page) =>
     })),
   );
 
+for (const size of [WIDE, PHONE])
+  test.describe(`quiet hours with the system's notifications off ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-204: General's quiet hours carry the mark and where to turn notifications on; From and To line up (#2921)", async ({
+      page,
+    }) => {
+      const settings = await conversationSettings(page, "system-off");
+      const toggle = settings.getByRole("switch", { name: "Quiet hours" });
+      await expect(settings.getByTestId("system-notify-off")).toBeVisible();
+      await expect(toggle).toHaveAccessibleDescription(
+        "Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. No notifications from the start to the end time, by this device's clock. Kept on this device.",
+      );
+      await toggle.click();
+      const from = settings.getByLabel("From", { exact: true });
+      const to = settings.getByLabel("To", { exact: true });
+      await expect(to).toHaveValue("08:00");
+      const [a, b] = [await from.boundingBox(), await to.boundingBox()];
+      // Side by side wide; one under the other, level at their left, at phone width.
+      if (size.phone) expect(b!.x).toBe(a!.x);
+      else expect(b!.y).toBe(a!.y);
+      await picture(page, `settings-quiet-hours-system-off-dark-${size.name}.png`);
+    });
+  });
+
 test.describe("quiet hours", () => {
   test.use(contextFor(WIDE, "dark"));
 

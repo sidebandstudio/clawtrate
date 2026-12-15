@@ -2998,6 +2998,20 @@ button.b-open > .icon {
   height: 44px;
 }
 
+/* At phone width the two times stack: their fields line up, one under the other. */
+@media (max-width: 687px) {
+  .quiet-hours-times {
+    display: grid;
+    grid-template-columns: max-content max-content;
+  }
+
+  .quiet-hours-time {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+  }
+}
+
 /* A bot's instructions (bots.md section 25): each file in a mono field of its own, its text drawn
    as text. A file shown, not edited (too long, or below admin), keeps its line breaks and scrolls
    inside its block. */
