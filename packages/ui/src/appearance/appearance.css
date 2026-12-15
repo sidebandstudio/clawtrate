@@ -1,0 +1,297 @@
+/* Settings › Appearance: the light and dark switch, the gallery of themes, your messages. */
+
+/* Choices side by side on a soft track; the one on is raised. */
+.ap-segments {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border-radius: 12px;
+  /* A tint over whatever it sits on: the section's head or a card. */
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.ap-segments button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ap-segments button:hover {
+  color: var(--text);
+}
+
+.ap-segments button[aria-checked="true"] {
+  background: var(--bg-pane);
+  box-shadow: var(--shadow-button);
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.ap-segments button:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.ap-segments .icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* Your messages' two fills, as small dots. */
+.ap-segments i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ap-segments i[data-fill="neutral"] {
+  background: var(--bg-inverse);
+}
+
+/* Beside the section's title, at its right end. */
+.b-section-head .ap-modes {
+  margin-left: auto;
+}
+
+/* Narrow: the marks alone, each still named. */
+@media (max-width: 687px) {
+  .ap-modes button {
+    padding: 0 10px;
+  }
+
+  .ap-modes button > span {
+    display: none;
+  }
+}
+
+[data-input="touch"] .ap-segments button {
+  height: 40px;
+}
+
+.ap-page {
+  container: ap / inline-size;
+}
+
+.ap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@container ap (max-width: 540px) {
+  .ap-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+/* A theme: its two circles, light and dark, over its name. The whole card chooses it. */
+.ap-card {
+  --orb: 52px;
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(90px, 1fr) 40px;
+  min-height: 132px;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.ap-card:hover,
+.ap-card:focus-within {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.ap-card[data-active] {
+  box-shadow: inset 0 0 0 1.5px var(--accent-line);
+}
+
+@container ap (max-width: 540px) {
+  .ap-card {
+    --orb: 44px;
+    grid-template-rows: minmax(76px, 1fr) 36px;
+    min-height: 112px;
+  }
+}
+
+.ap-choose {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 14px 13px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ap-choose span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-choose:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.ap-orbs {
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(16px, 7cqw, 30px);
+  padding-top: 8px;
+  /* The card's button is under the circles; only the circles themselves take a press. */
+  pointer-events: none;
+}
+
+.ap-orb {
+  position: relative;
+  flex: none;
+  width: var(--orb);
+  height: var(--orb);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.ap-orb:hover {
+  transform: scale(1.06);
+}
+
+.ap-orb:active {
+  transform: scale(0.97);
+}
+
+.ap-orb:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 7px;
+}
+
+/* The ring around the circle in use. */
+.ap-orb::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--accent-line);
+  opacity: 0;
+  transform: scale(0.92);
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.ap-orb[aria-pressed="true"]::after {
+  opacity: 1;
+  transform: none;
+}
+
+.ap-pearl {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+.ap-pearl > span {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50%;
+  transform: scale(1.12);
+  filter: blur(3px);
+}
+
+.ap-pearl::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.13), transparent 42%);
+}
+
+.ap-pearl[data-side="light"]::after {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+}
+
+.ap-pearl[data-side="dark"]::after {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+/* Which appearance a circle is, shown on the one in use and on hover. */
+.ap-sign {
+  position: absolute;
+  z-index: 1;
+  right: -6px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+  opacity: 0;
+  transform: scale(0.7);
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.ap-sign .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.ap-orb[aria-pressed="true"] .ap-sign,
+.ap-orb:hover .ap-sign,
+.ap-orb:focus-visible .ap-sign {
+  opacity: 1;
+  transform: none;
+}
+
+.ap-messages {
+  margin-top: var(--space-6);
+}
+
+.ap-messages > .b-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}

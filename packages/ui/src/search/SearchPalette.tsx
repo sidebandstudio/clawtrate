@@ -185,6 +185,7 @@ function middleCut(name: string, max = 48): string {
 const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "accounts",
   "general",
+  "appearance",
   "usage",
   "updates",
 ]);

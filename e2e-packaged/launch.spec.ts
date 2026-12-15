@@ -273,6 +273,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "save",
     "saveHanded",
     "send",
+    "setBackground",
     "setBadge",
     "zoomFactor",
   ]);
