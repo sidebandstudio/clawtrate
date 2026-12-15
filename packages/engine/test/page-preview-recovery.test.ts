@@ -8,10 +8,14 @@ import { compilePage } from "../src/tools/page.ts";
 // Each temporary browser can be given one fault, injected when the preview asks the page for
 // its report, the moment the logged CI failures happened:
 // - exit: the browser's main process ends by SIGTRAP, as on freshly booted runners;
-// - crash: the page's tab crashes, and the pending command never gets an answer;
+// - crash: the tab's renderer is killed, and the pending command never gets an answer. The
+//   browser names its processes but not which tab each draws, so every renderer of this
+//   temporary browser is ended, by the id it gives;
 // - context: the command answers "Cannot find context with specified id";
 // - throw: the preview's own function fails in the browser, so its report is empty.
 type Fault = "exit" | "crash" | "context" | "throw";
+/** The id of the test's own question to the browser, out of the preview's way. */
+const PROCESSES = 1e6;
 // What each browser said back, other than plain answers, printed when a check fails.
 const browsers = vi.hoisted(() => ({
   started: 0,
@@ -34,10 +38,24 @@ vi.mock("node:child_process", async (importOriginal) => {
         buffer += String(chunk);
         let at;
         while ((at = buffer.indexOf("\0")) !== -1) {
-          const { id, method, params, error } = JSON.parse(buffer.slice(0, at));
+          const { id, method, params, error, result } = JSON.parse(buffer.slice(0, at));
           buffer = buffer.slice(at + 1);
           if (method) note(`${method} ${JSON.stringify(params).slice(0, 160)}`);
           else if (error) note(`answer ${id}: ${JSON.stringify(error)}`);
+          else if (id === PROCESSES) {
+            const renderers = (result.processInfo as { type: string; id: number }[])
+              .filter((each) => each.type === "renderer")
+              .map((each) => each.id)
+              .filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== child.pid);
+            note(`killing renderers ${renderers.join(", ") || "(none listed)"}`);
+            for (const pid of renderers) {
+              try {
+                process.kill(pid, "SIGKILL");
+              } catch (error) {
+                note(`renderer ${pid}: ${(error as Error).message}`);
+              }
+            }
+          }
         }
       });
       child.on("exit", (code, signal) => note(`exit ${code ?? signal}`));
@@ -56,9 +74,7 @@ vi.mock("node:child_process", async (importOriginal) => {
         note(`fault ${fault}`);
         if (fault === "exit") child.kill("SIGTRAP");
         if (fault === "crash")
-          write(
-            JSON.stringify({ id: 1e6, method: "Page.crash", sessionId: command.sessionId }) + "\0",
-          );
+          write(JSON.stringify({ id: PROCESSES, method: "SystemInfo.getProcessInfo" }) + "\0");
         return written;
       }) as typeof pipe.write;
       return child;
