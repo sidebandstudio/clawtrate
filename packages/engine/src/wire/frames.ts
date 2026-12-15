@@ -675,7 +675,7 @@ export type BotAgent = KnownAgent;
 export const KINDS_READ_UNNAMED: readonly KnownAgent[] = ["codex", "claude"];
 
 /** The agents a released build offers. Adding a kind here offers it everywhere. */
-const RELEASED: readonly BotAgent[] = ["codex", "claude", "opencode"];
+const RELEASED: readonly BotAgent[] = ["codex", "claude", "opencode", "kiro"];
 
 /** The agents offered now, in `KNOWN_AGENTS`' order; changed only by `offerUnreleased`. */
 const offered: BotAgent[] = [...RELEASED];
@@ -1113,6 +1113,12 @@ export interface ShellAgent {
   modelsAt: number | null;
   /** When the last look at it ended; null before the first. */
   lookedAt: number | null;
+  /**
+   * Whether a bot on it can be held to ask first: false for an agent that asks only as its own
+   * settings say (its adapter's `ownPermissions`), whose bots the app shows no asks-first setting.
+   * Absent from an engine from before it.
+   */
+  canAskFirst?: boolean;
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;
