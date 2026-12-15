@@ -6292,6 +6292,11 @@ describe("the iOS app", () => {
           "hideKeyboard",
           scrollTo({ id: "bot-delete-confirm", text: "Delete Pip", enabled: true }, "DOWN"),
           tap({ id: "bot-delete-confirm" }),
+          waitFor({ id: "bot-delete-title", text: lit("Pip is deleted, with its folder") }, 60_000),
+        ]);
+        await shoot(`2889-delete-result-${form}`, "dark");
+        await steps("engine-delete-bot-home", [
+          tap({ id: "bot-delete-cancel", text: "Close" }),
           waitFor({ id: "home" }, 60_000),
           waitGone({ id: `bot-${pip}` }, 30_000),
           notSee({ id: `recent-preview-${roses}` }),
