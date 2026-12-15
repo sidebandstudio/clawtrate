@@ -2319,14 +2319,7 @@ describe("the iOS app", () => {
         waitFor({ id: "transcript" }, 60_000),
         // The chat opens on its latest: Tern's reply and the turn after it are below the run.
         ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
-        // A relaunch keeps the run open, and its card shows under its line: a tap then would
-        // close it. The line is tapped only while the card isn't there.
-        {
-          runFlow: {
-            when: { notVisible: card },
-            commands: [tap({ id: "run-line", text: ".*actions?.*" })],
-          },
-        },
+        tap({ id: "run-line", text: ".*actions?.*" }),
         // Maestro counts a row behind the composer in view, and at the largest size the card can
         // stop there: from the chat's end it comes in from above, to the middle.
         { tapOn: { id: "jump-to-latest", optional: true } },
@@ -2335,9 +2328,11 @@ describe("the iOS app", () => {
         // then fall on the keyboard: a drag in the transcript puts it away first.
         dismissKeyboard,
         still,
+        // Any card of Bunting's message to Tern, whatever state it says: the steps after it say
+        // which, so a card in another state fails on its words, not on a scroll that found none.
         {
           scrollUntilVisible: {
-            element: card,
+            element: { id: "messaged-toggle", text: "Messaged Tern\\..*" },
             direction: "UP",
             timeout: TRANSCRIPT_SCROLL_MS,
             centerElement: true,
