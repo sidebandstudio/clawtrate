@@ -33,37 +33,33 @@ async function taskMenu(page: Page, title: string) {
   await expect(page.getByRole("menu", { name: new RegExp(`^${title}`) })).toBeVisible();
 }
 
-test("F-012 F-054: on a writing connection a round + sits at the top right beside search; its New task creates an empty task, selects it and focuses its composer", async ({
+test("F-012 F-054: on a writing connection New task heads the open bot's tasks, and the bots' + adds a bot; New task creates an empty task, selects it and focuses its composer", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
-  const top = page.locator(".rail-top");
-  const search = top.getByRole("button", { name: "Search", exact: true });
-  const plus = top.getByRole("button", { name: "New", exact: true });
-  await expect(plus).toBeVisible();
-  // Top right, after search, round.
-  const [s, p, r] = await Promise.all([
-    search.boundingBox(),
-    plus.boundingBox(),
-    rail(page).boundingBox(),
-  ]);
-  expect(p!.x).toBeGreaterThan(s!.x);
-  expect(r!.x + r!.width - (p!.x + p!.width)).toBeLessThan(20);
-  expect(await plus.evaluate((el) => getComputedStyle(el).borderRadius)).not.toBe("0px");
-  await expect(plus).toHaveAttribute("aria-haspopup", "menu");
+  const head = page.locator(".rail-tasks-head");
+  await expect(head.getByRole("heading", { name: "Tasks" })).toHaveAttribute(
+    "title",
+    "Otto's tasks",
+  );
+  const create = head.getByTestId("new-task-row");
+  await expect(create).toHaveAccessibleName("New task");
+  await expect(create).toHaveAttribute("title", "New task for Otto (⌥T)");
+  // At the right of the heading, beside the bots' own + above.
+  const [c, r] = await Promise.all([create.boundingBox(), rail(page).boundingBox()]);
+  expect(r!.x + r!.width - (c!.x + c!.width)).toBeLessThan(20);
+  const plus = page.locator(".rail-bots-head").getByTestId("plus");
+  await expect(plus).toHaveAccessibleName("Add a bot");
+  await expect(plus).toHaveAttribute("aria-haspopup", "dialog");
+  // A writing connection without admin: Import is in the machine menu, shown and not offered.
+  await page.locator(".rail-footer .gateway-pill").click();
+  await expect(
+    page.getByRole("menuitem", { name: /^Import a bot file…/ }),
+  ).toHaveAccessibleDescription("Importing a bot needs admin access.");
+  await page.keyboard.press("Escape");
 
-  await plus.click();
-  const menu = page.getByRole("menu", { name: "New" });
-  // New task first; New bot follows it in the same menu.
-  await expect(menu.getByRole("menuitem")).toHaveText([
-    "New task for Otto⌥T",
-    "New bot⌘N",
-    // A writing connection without admin: shown and not offered, with its reason.
-    "Import a bot file…Importing a bot needs admin access.",
-  ]);
-  await expect(menu.getByRole("menuitem").first()).toBeFocused();
-  await page.keyboard.press("Enter");
-  // Selected, first under Otto, and the composer has focus.
+  await create.click();
+  // Selected, first in Otto's tasks, and the composer has focus.
   await expect(page.locator(".title-pill-task")).toHaveText("New task");
   await expect(tasksOf(page, "Otto").first()).toHaveAttribute("aria-current", "true");
   await expect(tasksOf(page, "Otto").first()).toHaveAccessibleName("New task");
@@ -71,7 +67,7 @@ test("F-012 F-054: on a writing connection a round + sits at the top right besid
   expect(await sent(page, "newTask")).toEqual([{ type: "newTask", botId: "otto", label: null }]);
 });
 
-test("F-054: Show all unfolds a bot's tasks in place, says it is open, and turns its chevron down", async ({
+test("F-054: Show all lists the rest of the open bot's tasks, says it is open, and turns its chevron down", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO}`, "light");
@@ -81,17 +77,18 @@ test("F-054: Show all unfolds a bot's tasks in place, says it is open, and turns
       const m = new DOMMatrix(getComputedStyle(icon).transform);
       return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
     });
-  await expect(more).toHaveAccessibleName("Show all 14");
+  await expect(more).toHaveAccessibleName("Show all 15");
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect.poll(turn).toBe(0);
   await more.click();
+  // Fourteen tasks and Main.
   await expect(tasksOf(page, "Otto")).toHaveCount(14);
   await expect(more).toHaveAccessibleName("Show fewer");
   await expect(more).toHaveAttribute("aria-expanded", "true");
   await expect.poll(turn).toBe(90);
 });
 
-test("F-054: New task from the bot's menu, from the last row of its tasks and with ⌥T, each selects the new task with focus in its composer", async ({
+test("F-054: New task from the bot's menu, from the head of its tasks and with ⌥T, each selects the new task with focus in its composer", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -101,7 +98,7 @@ test("F-054: New task from the bot's menu, from the last row of its tasks and wi
   await page.getByRole("menuitem", { name: "New task" }).click();
   await expect(page.locator(".composer-input")).toBeFocused();
   await expect(tasksOf(page, "Juniper").first()).toHaveAttribute("aria-current", "true");
-  // The New task row at the end of the open bot's tasks.
+  // New task at the head of the open bot's tasks.
   await page.getByTestId("new-task-row").first().click();
   await expect(page.locator(".composer-input")).toBeFocused();
   expect((await sent(page, "newTask")).length).toBe(2);
@@ -1059,9 +1056,7 @@ test("on a read-only connection the rail offers none of the task actions", async
   for (const scene of ["main", "access-pinned", "rail-read"]) {
     await openFixture(page, `scene=${scene}&${OTTO}`, "light");
     await settle(page);
-    await expect(
-      page.locator(".rail-top").getByRole("button", { name: "New", exact: true }),
-    ).toHaveCount(0);
+    await expect(page.getByTestId("plus")).toHaveCount(0);
     await expect(page.getByTestId("new-task-row")).toHaveCount(0);
     await expect(page.getByTestId("archived-group")).toHaveCount(0);
     // A task's menu offers only Copy link.
@@ -1103,17 +1098,16 @@ test.describe("on a phone", () => {
   const PHONE = SIZES.find((size) => size.phone)!;
   test.use(contextFor(PHONE, "light"));
 
-  test("F-054 F-025: every row with a menu shows a 44 px control for it, its menu has no shortcut hints, New task focuses the composer, and the list stays in view with a bot unfolded", async ({
+  test("F-054 F-025: every row with a menu shows a 44 px control for it, its menu has no shortcut hints, New task focuses the composer, and the open bot's tasks are in view under the bots", async ({
     page,
   }) => {
     await openFixture(page, `scene=rail-write&${OTTO}`, "light");
     await page.getByRole("button", { name: "Back to bots" }).tap();
-    // Otto is unfolded: three of its tasks, then the rest of the list, all in view.
-    await expect(tasksOf(page, "Otto")).toHaveCount(3);
-    await expect(page.getByRole("button", { name: "Show all 14" })).toBeVisible();
-    const last = bot(page, "Quartermaster");
-    const box = (await last.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(PHONE.height);
+    // Otto is open: its tasks under the bots, the first of them in view.
+    await expect(tasksOf(page, "Otto").first()).toBeVisible();
+    const first = (await tasksOf(page, "Otto").first().boundingBox())!;
+    expect(first.y + first.height).toBeLessThanOrEqual(PHONE.height);
+    expect(first.y).toBeGreaterThan((await bot(page, "Otto").boundingBox())!.y);
     // A visible control for every bot's and every task's menu, at least 44 px.
     for (const control of await page.locator(".row-more").all()) {
       const size = (await control.boundingBox())!;
@@ -1122,7 +1116,10 @@ test.describe("on a phone", () => {
       await expect(control).toBeVisible();
     }
     await expect(page.locator(".bot-group > .row-more")).toHaveCount(5);
-    await expect(page.getByTestId("task-list").first().locator(".row-more")).toHaveCount(3);
+    const rows = page.getByTestId("task-list").first().locator(".task:not(.task-more)");
+    await expect(page.getByTestId("task-list").first().locator(".row-more")).toHaveCount(
+      await rows.count(),
+    );
     // A tap opens the task's menu, with no keyboard shortcuts in it.
     await page.getByRole("button", { name: "More for Weekly backup check" }).tap();
     const menu = page.getByRole("menu", { name: "Weekly backup check" });
@@ -1140,6 +1137,27 @@ test.describe("on a phone", () => {
     await expect(page.locator(".composer-input")).toBeFocused();
     await expect(page.locator(".title-pill-task")).toHaveText("New task");
   });
+
+  test("a task's full title opens for the person's own keys or pointer, never for focus the app moved itself", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=rail-waiting&${OTTO}`, "light");
+    // Every title clipped, so a tip has something to show on any system.
+    await page.addStyleTag({ content: ".task-title { max-width: 70px !important; }" });
+    const tip = page.getByTestId("rail-tooltip");
+    // Back to the list by a press: the app puts focus on the open task's row, and no tip opens.
+    await page.getByRole("button", { name: "Back to bots" }).click();
+    await expect(tasksOf(page, "Otto").and(page.locator('[aria-current="true"]'))).toBeFocused();
+    await expect(tip).toHaveCount(0);
+    // An arrow key onto a row: its tip.
+    await page.keyboard.press("ArrowDown");
+    await expect(tip).toHaveCount(1);
+    // The pointer over a row: its tip.
+    await page.mouse.click(5, 5);
+    await expect(tip).toHaveCount(0);
+    await tasksOf(page, "Otto").first().hover();
+    await expect(tip).toHaveCount(1);
+  });
 });
 
 test("Regenerate name (#1673): offered only on a task Clawtrate made; the row works until the answer, a name that fits is said once, and so is a refusal", async ({
@@ -1151,8 +1169,7 @@ test("Regenerate name (#1673): offered only on a task Clawtrate made; the row wo
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Regenerate name" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+  await page.getByTestId("new-task-row").click();
   await expect(page.locator(".title-pill-task")).toHaveText("New task");
   const fixture = (call: "holdRail" | "releaseRail" | "refuse") =>
     page.evaluate((call) => {

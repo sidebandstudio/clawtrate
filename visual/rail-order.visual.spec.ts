@@ -25,7 +25,7 @@ const item = (page: Page, name: string) =>
     .locator(".bot-group, .pin-grid > li")
     .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}\\b`) }) });
 const listOrder = (page: Page) =>
-  page.locator(".bot-list > .bot-group > .bot .bot-name").allTextContents();
+  page.locator(".rail-roster > .bot-group > .bot .bot-name").allTextContents();
 const pinOrder = (page: Page) =>
   page.locator(".pin-grid .pin .pin-name > span:first-child").allTextContents();
 const sort = (page: Page) => page.getByRole("button", { name: /^Sort bots/ });

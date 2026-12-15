@@ -1,14 +1,25 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "main, primary bot": main
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "main, primary bot": main
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
+      - list "main's tasks":
+        - listitem:
+          - button "Main"
   - status
+  - button "Routines"
   - button "This PC, running."
   - button "Settings"
 - separator "Sidebar width"
