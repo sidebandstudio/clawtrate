@@ -2294,8 +2294,9 @@ describe("the iOS app", () => {
         { text: ENGINE_PASSED, senderId: bunting, fromTask: sent.key, sender: "bot" },
       ]);
       const [first] = ENGINE_PASSED.split("\n") as [string];
-      // The engine keeps no message text or reply on the call: the card says Sent, and nothing more.
-      const card = { id: "messaged-toggle", text: lit("Messaged Tern. Sent.") };
+      // The engine keeps no message text or reply on the call. Tern's reply comes back to this task
+      // as its own line, so the card says Replied (#2850), and nothing more.
+      const card = { id: "messaged-toggle", text: lit("Messaged Tern. Replied.") };
       const body = { id: "messaged-body" };
       const line = { id: "messaged-note", text: lit("The conversation is in Tern's task.") };
       const openIn = { id: "messaged-open", text: lit("Open this message in Tern's task") };
