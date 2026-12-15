@@ -34,9 +34,6 @@
     - term: What it's for
     - definition:
       - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
-    - definition:
-      - button "Ask Marlow to set up"
-      - button "Not now"
     - heading "Model" [level=3]
     - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
     - 'button "Model: Codex''s default"': Codex's default
