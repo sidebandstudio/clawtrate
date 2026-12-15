@@ -339,7 +339,7 @@ export function resolvedView(
   card: ApprovalCard,
   bots: Bot[],
   taskBot: Bot | undefined,
-  run: Pick<Run, "state" | "stopRequestedAt"> | undefined,
+  run: Pick<Run, "state" | "stopRequestedAt" | "restarted"> | undefined,
   /** On the engine, the machine the request was for. */
   on?: string,
 ): ResolvedView {
@@ -409,6 +409,15 @@ export function resolvedView(
       };
     case "closed":
     case "pending": {
+      // On the engine, a request its run was waiting on when the engine restarted.
+      if (run?.restarted)
+        return {
+          tag: "Not answered",
+          tone: null,
+          sentence: `This can't be answered any more because the run stopped. ${notRun}`,
+          saved: null,
+          winner: null,
+        };
       // Closed: the gateway settled it without saying how (`outcomeUnknown`, a
       // settlement that allows nothing), or a reload no longer listed it
       // (`inferred`, which says nothing about how it ended).
@@ -503,7 +512,10 @@ export function answeredRows(item: QuestionItem, answers: string[] | undefined):
 }
 
 /** What a settled question says under each title. */
-export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undefined): string {
+export function questionNote(
+  card: QuestionCard,
+  run: Pick<Run, "state" | "restarted"> | undefined,
+): string {
   switch (card.status) {
     case "dismissed":
       return "Dismissed";
@@ -512,6 +524,7 @@ export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undef
     case "cancelled":
       return "Cancelled: you stopped the run";
     case "closed":
+      if (run?.restarted) return "Can't be answered any more: the run stopped";
       return run?.state === "failed" ? "Closed: the run failed" : "Closed: the run ended";
     default:
       return "";

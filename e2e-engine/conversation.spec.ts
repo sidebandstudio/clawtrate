@@ -6,7 +6,6 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { stopChild } from "../e2e/global-setup.ts";
-import { RESTARTED_LINE } from "../packages/engine/src/index.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { answeredAs } from "./answers.ts";
 import { seedBot } from "./seed.ts";
@@ -257,7 +256,7 @@ test("F-323: a page closed while a turn waits, and opened again, shows the turn 
   await expect(botRow(again, "Eyebright")).not.toHaveAccessibleName(/working|waiting/);
 });
 
-test("F-054 F-073: the host restarted under an open page: a finished turn once, the turn in flight ended by the engine's own line, and the draft still there", async ({
+test("F-054 F-073: the host restarted under an open page: a finished turn once, the turn in flight said once to have stopped at the restart, with Try again, and the draft still there", async ({
   page,
   context,
 }) => {
@@ -286,10 +285,11 @@ test("F-054 F-073: the host restarted under an open page: a finished turn once, 
       { name: "clawtrate_access", value: token, url: new URL(host.url).origin },
     ]);
 
-    // The turn in flight is ended by the engine's line for it, never the person's.
-    const restarted = transcript(page).getByText(RESTARTED_LINE);
+    // The turn in flight says once that it stopped at the restart, with Try again.
+    const restarted = transcript(page).getByText("Feverfew stopped when Clawtrate restarted.");
     await expect(restarted).toHaveCount(1, { timeout: 30_000 });
-    await expect(userRows(page).filter({ hasText: RESTARTED_LINE })).toHaveCount(0);
+    await expect(transcript(page).getByText(/engine restarted|no local Stop/)).toHaveCount(0);
+    await expect(transcript(page).getByRole("button", { name: "Try again" })).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Stop Feverfew" })).toHaveCount(0);
     // Each message and reply once.
     await expect(userRows(page)).toHaveText(["Say hello", "Please wait"]);

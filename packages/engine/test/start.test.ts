@@ -28,7 +28,6 @@ import { logTo } from "../src/start.ts";
 import {
   ENGINE_RULES,
   HomeInUseError,
-  RESTARTED_LINE,
   SESSION_OPEN_WAIT_MS,
   startEngine,
   TICK_MS,
@@ -340,7 +339,7 @@ describe("starting the engine", () => {
     await expect(call()).rejects.toThrow();
   });
 
-  it("closes with a turn in flight by ending its session; the next start stops it with its line and runs nothing by itself", async () => {
+  it("closes with a turn in flight by ending its session; the next start stops it, writes no line of its own and runs nothing by itself", async () => {
     const home = newHome();
     const first = scripted([ASK]);
     const { engine } = await start(home, first.agents);
@@ -357,7 +356,7 @@ describe("starting the engine", () => {
     peer = await owner(again.port);
     let shown = await snapshot(peer, taskId);
     expect(shown.turns).toMatchObject([{ status: "stopped", failureKind: "engine-restarted" }]);
-    expect(shown.messages.at(-1)).toMatchObject({ role: "system", text: RESTARTED_LINE });
+    expect(shown.messages.map((message) => message.role)).toEqual(["person"]);
     expect(second.agent.opened).toHaveLength(0);
 
     await sent(peer, taskId, "And now?");

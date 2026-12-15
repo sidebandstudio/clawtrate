@@ -933,7 +933,7 @@ export function Shell({
   const broughtOver =
     brought !== null &&
     runEnded(brought) &&
-    brought.results.some((result) => result.bots.some((bot) => bot.botId !== null));
+    brought.result?.bots.some((bot) => bot.botId !== null) === true;
   useEffect(() => {
     if (broughtOver) gatewaySeen();
   }, [broughtOver, gatewaySeen]);

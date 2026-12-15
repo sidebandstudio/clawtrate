@@ -163,6 +163,12 @@ export const isSettleId = (id: unknown): id is string =>
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
 export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
 
+/**
+ * The line earlier engines wrote in a task when a restart stopped its turn. The turn's own
+ * `engine-restarted` says it now, so apps leave this line out.
+ */
+export const RESTARTED_LINE = "Stopped because the engine restarted";
+
 export const MAX_REACTION_BYTES = 64;
 /** A message has at most this many different reactions. */
 export const MAX_MESSAGE_REACTIONS = 8;

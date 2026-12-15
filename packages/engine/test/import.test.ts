@@ -303,6 +303,48 @@ function expectNoDecoy(e: Engine): void {
 }
 
 describe("bringing bots over", () => {
+  it("F-751: records one start for two agents and gives the same run on replay", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const home = homes[0]!.id;
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    const agent = { [bots[1]!]: "claude", [bots[0]!]: "codex" };
+    for (const bad of [
+      { [bots[0]!]: "codex" },
+      { ...agent, extra: "claude" },
+      { ...agent, [bots[1]!]: "x" },
+    ]) {
+      expect(await ask(e.peer, "command", "import.start", { home, bots, agent: bad })).toEqual({
+        refused: "Choose an agent for the bots.",
+      });
+    }
+    const start = {
+      id: "mixed",
+      kind: "import.start",
+      payload: { home, bots, agent },
+      at: Date.now(),
+    };
+    const { receipt } = e.record.commit(start);
+    expect(receipt.status).toBe("accepted");
+    await e.worker.drain();
+    const importId = receipt.made[0]!;
+    expect(await ask(e.peer, "read", "import.result", { importId })).toMatchObject({
+      status: "done",
+      progress: { bots: { done: 2, total: 2 } },
+      bots: bots.map((source) => ({ source, made: true })),
+    });
+    expect(e.record.shell().bots.map((bot) => [bot.name, bot.agent])).toEqual([
+      ["Pebble", "codex"],
+      ["Scout", "claude"],
+    ]);
+    expect(e.record.commit(start).receipt).toEqual(receipt);
+    expect(effectsOf(e, "import.run")).toBe(1);
+  });
+
   it("brings an OpenClaw home's two bots over, as they are, and leaves the home as it was", async () => {
     const made = makeHome();
     write(join(made.mainWorkspace, "avatars/pebble.png"), PNG);
