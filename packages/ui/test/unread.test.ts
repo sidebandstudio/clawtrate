@@ -43,3 +43,16 @@ it("F-023: a waiting task counts once, even when also unread, unless it is on sc
   expect(badgeCount(tasks, {}, null)).toBe(2);
   expect(badgeCount(tasks, {}, waiting.key)).toBe(1);
 });
+
+it("F-023: a followed task counts only new replies or a wait while hidden, and neither when shown", () => {
+  const atHide = task(100, false);
+  const reply = task(150, false);
+  const waiting: Task = { ...atHide, status: "waiting", waitingFor: "question" };
+  const hidden = (current: Task) => badgeCount({ otto: [current] }, {}, null, atHide);
+  expect(hidden(atHide)).toBe(0);
+  expect(hidden(reply)).toBe(1);
+  expect(hidden(waiting)).toBe(1);
+  expect(hidden({ ...waiting, updatedAt: 150, unread: true })).toBe(1);
+  expect(badgeCount({ otto: [reply] }, {}, reply.key)).toBe(0);
+  expect(badgeCount({ otto: [waiting] }, {}, waiting.key)).toBe(0);
+});

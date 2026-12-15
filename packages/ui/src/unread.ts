@@ -33,12 +33,17 @@ export function badgeCount(
   tasksByBot: Record<string, Task[]>,
   seen: SeenMap,
   onScreenKey: string | null,
+  atHide: Pick<Task, "key" | "updatedAt"> | null = null,
 ): number {
   let count = 0;
   for (const tasks of Object.values(tasksByBot)) {
     for (const task of tasks) {
-      if (task.key !== onScreenKey && (task.status === "waiting" || isUnread(task, seen)))
-        count += 1;
+      if (task.key === onScreenKey) continue;
+      const unread =
+        task.key === atHide?.key
+          ? (task.updatedAt ?? 0) > (atHide.updatedAt ?? 0)
+          : isUnread(task, seen);
+      if (task.status === "waiting" || unread) count += 1;
     }
   }
   return count;

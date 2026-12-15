@@ -784,11 +784,17 @@ export function Shell({
 
   const [commandsShown] = useShowCommands();
 
+  // The engine doesn't mark replies unread while we follow the task. Keep its row as it
+  // was when the window hid, until the window returns or another task takes its place.
+  const hiddenTask = windowShown ? null : task;
+  const [atHide, setAtHide] = useState(hiddenTask);
+  if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
   const badge = badgeCount(
     listedTasksOf(state, selection.kept),
     selection.unreadSeen,
     conversationVisible ? (task?.key ?? null) : null,
+    atHide,
   );
   useEffect(() => {
     onUnreadCount?.(badge);
@@ -851,15 +857,14 @@ export function Shell({
   );
   const shown = useRef<string | null>(null);
   useEffect(() => {
-    // The engine leaves new replies unread only when no window follows the task.
-    if (!taskKey || !windowShown) return;
+    if (!taskKey) return;
     shown.current = taskKey;
     void open(taskKey);
     return () => {
       shown.current = null;
       void send({ type: "closeSession", key: taskKey });
     };
-  }, [taskKey, send, open, windowShown]);
+  }, [taskKey, send, open]);
   // The web bridge opens this view's tasks again after it reconnects to the host. One the host
   // refuses then is no longer held here, and the task shown says why, as for a refused open,
   // unless an open of it the Shell asked for since is still to answer.
