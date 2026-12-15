@@ -27,5 +27,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: Cleared 41 GB of old build caches. The backup ran again and finished."
 - status

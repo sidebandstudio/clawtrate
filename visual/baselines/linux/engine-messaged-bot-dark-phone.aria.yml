@@ -23,5 +23,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: I asked Marlow to clear old build caches on the build server. It works on that in its own task."
 - status

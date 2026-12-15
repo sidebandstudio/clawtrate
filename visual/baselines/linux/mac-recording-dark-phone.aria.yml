@@ -21,5 +21,5 @@
   - textbox "Answer above, or message Otto"
   - button "Stop Otto"
   - button "Request a steer" [disabled]
-  - status: Otto is waiting for you
+  - status: Allow Screen Recording for Clawtrate
 - status

@@ -243,7 +243,8 @@ test.describe("questions", () => {
       const question = page.getByTestId("question-card");
       await expect(question).toHaveAttribute("data-state", "pending");
       await question.getByRole("button", { name: "Dismiss Whimbrel's question" }).click();
-      await expect(page.getByRole("status").filter({ hasText: "Whimbrel finished" })).toBeVisible();
+      await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
+      await expect(page.getByTestId("status-line")).toHaveCount(0);
       await expect(question).toHaveCount(0);
       await expect(page.getByTestId("question-quote")).toHaveCount(0);
       await expect(userRows(page)).toHaveCount(1);
