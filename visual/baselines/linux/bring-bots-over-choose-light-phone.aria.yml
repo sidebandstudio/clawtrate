@@ -32,24 +32,16 @@
   - list:
     - listitem:
       - checkbox "Otto" [checked]
-      - paragraph: Otto
-      - paragraph: 112 chats · 3 routines · 5 skills
-      - text: Claude Code
+      - text: Otto 112 chats · 3 routines · 5 skills Claude Code
     - listitem:
       - checkbox "Juniper" [checked]
-      - paragraph: Juniper
-      - paragraph: 48 chats · 1 routine · 2 skills
-      - text: Claude Code
+      - text: Juniper 48 chats · 1 routine · 2 skills Claude Code
     - listitem:
       - checkbox "Marlow" [checked]
-      - paragraph: Marlow
-      - paragraph: 9 chats
-      - text: Claude Code
+      - text: Marlow 9 chats Claude Code
     - listitem:
       - checkbox "Pip" [checked]
-      - paragraph: Pip
-      - paragraph: 2 routines · 1 skill
-      - text: Claude Code
+      - text: Pip 2 routines · 1 skill Claude Code
   - paragraph:
     - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.
     - button "About Bring your bots over"
