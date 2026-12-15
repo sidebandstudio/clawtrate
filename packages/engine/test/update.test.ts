@@ -815,6 +815,55 @@ describe("update", () => {
       expect(JSON.parse(linux.printed())).not.toHaveProperty("teamChecked");
     });
 
+    it("comes up on the new version when launchd is still stopping the old one as bootout returns", async () => {
+      const s = stand(["1.0.0"], "darwin");
+      // launchd as it is: `bootout` returns while the job still stops, for two looks here, and
+      // loading it again before it is gone fails.
+      const engine = s.starter;
+      let loaded = false;
+      let stopping = 0;
+      const answer = (code: number, said = ""): Promise<ServiceRun> =>
+        Promise.resolve({ code, stdout: code === 0 ? said : "", stderr: code === 0 ? "" : said });
+      s.starter = (command) => {
+        if (command[1] === "print") {
+          s.service.push([...command]);
+          if (stopping > 0) stopping -= 1;
+          else if (!loaded) return answer(113, "Could not find service\n");
+          return answer(0, "\tstate = running\n\tlast exit code = 0\n");
+        }
+        if (command[1] === "bootout") {
+          s.service.push([...command]);
+          if (!loaded) return answer(3, "Boot-out failed: 3: No such process\n");
+          loaded = false;
+          stopping = 2;
+          s.engine = undefined;
+          return answer(0);
+        }
+        if (command[1] === "bootstrap" && (loaded || stopping > 0)) {
+          s.service.push([...command]);
+          return answer(5, "Bootstrap failed: 5: Input/output error\n");
+        }
+        if (command[1] === "bootstrap") loaded = true;
+        return engine(command);
+      };
+      await installService(s, "darwin");
+      serve(s, systemPackage("2.0.0", "darwin-arm64"));
+      expect(
+        await s.update(["--json"], { service: { ...s.options().service, stopWaitMs: 5_000 } }),
+      ).toBeUndefined();
+      expect(JSON.parse(s.printed())).toMatchObject({ updated: true, from: "1.0.0", to: "2.0.0" });
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(s.engine).toBe("2.0.0");
+      const target = "gui/501/dev.clawtrate.engine";
+      expect(s.service).toEqual([
+        ["launchctl", "bootout", target],
+        ["launchctl", "print", target],
+        ["launchctl", "print", target],
+        ["launchctl", "print", target],
+        ["launchctl", "bootstrap", "gui/501", join(s.unitFolder, "dev.clawtrate.engine.plist")],
+      ]);
+    });
+
     it("requires a Developer ID Application certificate of the team", () => {
       expect(teamRequirement("ABCDE12345")).toBe(
         // The two markers' last parts, written apart: together they read as an address.
