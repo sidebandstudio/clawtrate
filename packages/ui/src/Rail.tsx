@@ -728,7 +728,7 @@ export function Rail({
    * list, step aside.
    */
   settingsSlot?: ((element: HTMLDivElement | null) => void) | null;
-  onCloseSettings?: () => void;
+  onCloseSettings?: (() => void) | undefined;
 }) {
   const send = useCommand();
   const bridge = useBridge();
