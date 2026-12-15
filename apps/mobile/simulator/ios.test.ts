@@ -154,6 +154,8 @@ import {
   ENGINE_DRAFT_REPLY,
   ENGINE_FILED,
   ENGINE_FILER,
+  ENGINE_LINKED,
+  ENGINE_LINKER,
   ENGINE_NOTER,
   ENGINE_PONDERER,
   ENGINE_READER,
@@ -2016,6 +2018,41 @@ describe("the iOS app", () => {
         async () => containerHits([reviewsDraftPdf()])[0] === 0,
       );
       await shoot("handed-over-files");
+    },
+  );
+
+  it(
+    "on the engine: F-115: on iPhone, a reply's link to a file the bot handed opens that file in the reader, as its card does",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // Yarrow writes the PDF in its own folder and links it by its path; the engine hands it over.
+      const [yarrow] = await engineBots(engine.url, engine.credential, ["Yarrow"], ENGINE_LINKER);
+      const key = await engineTask(engine.url, engine.credential, yarrow!, "Link check");
+      const link = lit(ENGINE_LINKED);
+      const close = { id: "document-preview-close" };
+      launch({ fresh: true, engine: true });
+      await steps("reply-file-link", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${yarrow}` }, 60_000),
+        ...openBotTasks(yarrow!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        waitFor(link, 60_000),
+        waitFor({ id: "bot-file-info", text: "reviews-draft\\.pdf.*" }, 60_000),
+      ]);
+      await shoot("reply-file-link");
+      await steps("reply-file-link-open", [
+        // The link's own words: a link in text is its own element on iOS.
+        await transcriptLinkTap(new RegExp(`^${lit(ENGINE_LINKED)}$`)),
+        waitFor(close, 60_000),
+        waitFor("PDF.*"),
+        waitFor("Lake loop review"),
+      ]);
+      await shoot("reply-file-link-open");
+      await steps("reply-file-link-closed", [tap(close), waitFor(link, 30_000)]);
     },
   );
 

@@ -149,6 +149,12 @@ export const ENGINE_CHANGED_TEXT = "Cleared transcode cache\n";
  */
 export const ENGINE_FILER = "Hands over the files it is asked for.";
 export const ENGINE_FILED = "Here are the files you asked for.";
+/**
+ * The job of a bot each of whose replies links `ATTACH_PDF_PATH` in its own folder, by its path, as
+ * `ENGINE_LINKED`: the engine hands the file over and points the link at it.
+ */
+export const ENGINE_LINKER = "Links the review draft it wrote.";
+export const ENGINE_LINKED = "the review draft";
 /** What a filer writes, by its path in its folder: a two-page PDF and a short note. */
 export const FILED: Readonly<Record<string, string>> = {
   [ATTACH_PDF_PATH]: reviewsDraftPdf(),
@@ -629,6 +635,7 @@ class LookedAgent extends ScriptedAgent {
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
+    if (input !== undefined && own.includes(ENGINE_LINKER)) return linker(input);
     if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
     if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
     if (own.includes(ENGINE_LATE) && !this.#refused.has(input!.cwd)) {
@@ -749,6 +756,20 @@ async function reader(input: OpenSessionInput): Promise<AgentSession> {
       ...steps,
       { type: "say", pieces: [readFileSync(join(input.cwd, "memory", name), "utf8")] },
     ]);
+    return start(turn);
+  };
+  return session;
+}
+
+/** A linker's session: each turn writes the PDF in the bot's folder, then links it by its path. */
+async function linker(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    mkdirSync(dirname(join(input.cwd, ATTACH_PDF_PATH)), { recursive: true });
+    writeFileSync(join(input.cwd, ATTACH_PDF_PATH), FILED[ATTACH_PDF_PATH]!);
+    turns.push([{ type: "say", pieces: [`Here is [${ENGINE_LINKED}](${ATTACH_PDF_PATH}).`] }]);
     return start(turn);
   };
   return session;

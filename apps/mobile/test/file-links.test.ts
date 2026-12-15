@@ -109,10 +109,10 @@ async function chat(text: string, { card = true, onOpen = undefined as undefined
 }
 
 const links = () =>
-  tree!.root.findAll((n) => n.type === "Text" && n.props.accessibilityRole === "link");
+  tree!.root.findAll((n) => (n.type as unknown) === "Text" && n.props.accessibilityRole === "link");
 const words = () =>
   tree!.root
-    .findAll((n) => n.type === "Text" && typeof n.props.children !== "undefined")
+    .findAll((n) => (n.type as unknown) === "Text" && typeof n.props.children !== "undefined")
     .map((n) => textOf(n))
     .join("");
 const textOf = (node: ReactTestInstance | string): string =>
