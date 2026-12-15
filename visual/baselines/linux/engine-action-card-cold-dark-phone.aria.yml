@@ -44,5 +44,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: The disk is 64% full."
 - status

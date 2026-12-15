@@ -1,6 +1,3 @@
-// The conversation's live region after a bot is deleted, mounted: a removed bot's own status, while
-// it is still the line, is not left to be read; a line said after it is kept; the region says
-// nothing of the delete, which is said once in its own place; another bot's status is untouched.
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -100,8 +97,14 @@ const taskOf = (bot: Bot): Task =>
     status: "idle",
   }) as unknown as Task;
 
-/** A run's moment: none started, under way, being stopped, or stopped. */
-type Run = boolean | "stopping" | "stopped";
+type Run =
+  | boolean
+  | "stopping"
+  | "stopped"
+  | "question"
+  | "question-stopped"
+  | "approval"
+  | { reply: string; earlier?: string };
 
 /** A transcript of the bot's task: idle, or with its run at `working`. */
 function transcript(bot: Bot, working: Run): Transcript {
@@ -139,6 +142,47 @@ function transcript(bot: Bot, working: Run): Transcript {
       ? [event(4, "turn.ended", { turnId: "a", status: "stopped", handed: true })]
       : []),
   ];
+  if (typeof working === "object") {
+    for (const text of [working.earlier, working.reply]) {
+      if (text === undefined) continue;
+      const ordinal = events.length + 1;
+      events.push(
+        event(ordinal, "bot.message", {
+          turnId: "a",
+          messageId: `reply-${ordinal}`,
+          ordinal,
+          text,
+          status: "whole",
+        }),
+      );
+    }
+    events.push(event(events.length + 1, "turn.ended", { turnId: "a", status: "finished" }));
+  }
+  if (working === "question" || working === "question-stopped" || working === "approval") {
+    events.push(
+      event(3, "request.changed", {
+        requestId: "ask",
+        turnId: "a",
+        kind: working === "approval" ? "approval" : "question",
+        prompt: "Should I delete them?",
+        ...(working === "approval"
+          ? {
+              action: { kind: "file_change", paths: ["one.md", "two.md"] },
+              options: [
+                { id: "accept", label: "Allow" },
+                { id: "decline", label: "Deny" },
+              ],
+            }
+          : {}),
+      }),
+    );
+  }
+  if (working === "question-stopped") {
+    events.push(
+      event(4, "turn.stopping", { turnId: "a", handed: true }),
+      event(5, "turn.ended", { turnId: "a", status: "stopped", handed: true }),
+    );
+  }
   return transcriptOf(taskId, applyEvents(empty, events as never), 1002);
 }
 
@@ -160,6 +204,8 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
     status: connected ? "connected" : "reconnecting",
     engine: true,
     canWrite: true,
+    canApprove: true,
+    canAnswer: true,
   };
   state = {
     ...initialState,
@@ -222,6 +268,73 @@ afterEach(async () => {
   if (tree) await act(() => tree!.unmount());
   tree = undefined;
   heard = [];
+});
+
+describe("the conversation's polite live region", () => {
+  it.each([
+    ["a short reply", "Done. The backups are safe.", "Done. The backups are safe."],
+    ["a long reply", "All done! " + "More details. ".repeat(20), "All done!"],
+    ["a long first sentence", "saved ".repeat(40), "saved ".repeat(33).trim()],
+    [
+      "Markdown",
+      "## **Read** [the report](https://example.invalid)\n```js\nprocess.exit()\n```",
+      "Read the report code",
+    ],
+  ])("F-740: speaks %s once, when the run finishes", async (_, reply, words) => {
+    await show(view([otto], otto, false));
+    await show(view([otto], otto, true));
+    await show(view([otto], otto, { reply }));
+    expect(heard).toEqual(["", "Otto is working", `Otto: ${words}`]);
+    await press("Copied");
+    await show(view([otto], otto, { reply }));
+    expect(region()).toBe("Copied");
+  });
+
+  it("F-740: reads the final message when only history holds the reply", async () => {
+    await show(view([otto], otto, true));
+    await show(view([otto], otto, { earlier: "Checking.", reply: "Ready." }));
+    expect(region()).toBe("Otto: Ready.");
+  });
+
+  for (const [kind, words] of [
+    ["question", "Otto asks: Should I delete them?"],
+    ["approval", "Otto wants to change 2 files"],
+  ] as const) {
+    it(`F-740: speaks the open ${kind} card's title once`, async () => {
+      await show(view([otto], otto, true));
+      const next = view([otto], otto, kind);
+      state.tasksByBot.otto![0]!.status = "waiting";
+      await show(next);
+      expect(heard).toEqual(["", words]);
+    });
+  }
+
+  it("F-740: announces Stopped even while the question stays open", async () => {
+    await show(view([otto], otto, true));
+    await show(view([otto], otto, "question"));
+    await show(view([otto], otto, "question-stopped"));
+    expect(tree!.root.findAllByProps({ "data-testid": "question-card" })).toHaveLength(1);
+    expect(heard).toEqual(["", "Otto asks: Should I delete them?", "Stopped"]);
+  });
+
+  it("F-740: another bot needs you once each time it starts waiting", async () => {
+    const showTasks = async (waiting: boolean) => {
+      const next = view([otto, juniper], juniper, true);
+      if (waiting) {
+        state.tasksByBot.otto![0]!.status = "waiting";
+        state.tasksByBot.otto![0]!.waitingFor = "approval";
+      }
+      await show(next);
+    };
+    await showTasks(false);
+    await showTasks(true);
+    expect(region()).toBe("Otto needs you");
+    await press("Copied");
+    await showTasks(true);
+    await showTasks(false);
+    await showTasks(true);
+    expect(heard).toEqual(["", "Otto needs you", "Copied", "Otto needs you"]);
+  });
 });
 
 describe("the conversation's live region when a bot is deleted", () => {

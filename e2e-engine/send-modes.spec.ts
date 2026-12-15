@@ -138,7 +138,7 @@ test("F-061: Queue after this turn holds a message on the shelf and runs it once
   await expect(said(page, HOSE)).toHaveCount(1);
   await expect(said(page, "And then the roses")).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Lovage finished" })).toBeVisible();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
 });
 
 test("F-106: under Queue, three quick messages each start a turn of their own, in order, each with its own reply; again after a reload", async ({
@@ -322,7 +322,7 @@ test("F-468: a queued message cancelled never runs", async ({ page }) => {
   await expect(row).toHaveCount(0);
   await allow(card);
   await expect(said(page, HOSE)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Calendula finished" })).toBeVisible();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(said(page, "Water the tomatoes too.")).toHaveCount(0);
   await expect(said(page, HELLO)).toHaveCount(0);
 });

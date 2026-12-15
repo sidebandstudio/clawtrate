@@ -33,5 +33,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: The data disk is the tight one: 18 GB left for a 25 GB backup."
 - status

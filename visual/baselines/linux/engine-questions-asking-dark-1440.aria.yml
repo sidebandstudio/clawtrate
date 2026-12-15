@@ -98,5 +98,5 @@
   - textbox "Answer above, or message Otto"
   - button "Stop Otto"
   - button "Hold" [disabled]
-  - status: Otto is waiting for you
+  - status: "Otto asks: Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."
 - status
