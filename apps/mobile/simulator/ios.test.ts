@@ -9577,9 +9577,10 @@ describe("the iOS app", () => {
         toEnd,
         waitFor({ text: lit(engineLateReply("Lake loop")) }, 120_000),
       ]);
+      // The answer's message reads as the answer alone; it names its question apart.
       expect((await engineSent(url, credential, key)).map((sent) => sent.text)).toEqual([
         "Plan Saturday",
-        `Answer to "${ENGINE_ROUTE}": Lake loop`,
+        "Lake loop",
       ]);
       await steps("engine-late-question-answer-in-view", [
         ...scrollToChat(answered, "UP", TRANSCRIPT_SCROLL_MS),
