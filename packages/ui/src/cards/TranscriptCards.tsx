@@ -300,13 +300,13 @@ export function CardScope({
   );
 }
 
-/** Focus the card itself: a question at its first option, an approval as a region. */
 export function focusPending(ref: CardRef): void {
   const element = document.getElementById(cardDomId(ref));
   if (!element) return;
-  element.scrollIntoView({ block: "nearest" });
-  const first =
-    ref.kind === "question" ? element.querySelector<HTMLElement>('.option[tabindex="0"]') : null;
+  element.scrollIntoView({ block: "start" });
+  const first = element.querySelector<HTMLElement>(
+    ref.kind === "question" ? '.option[tabindex="0"], textarea' : "summary, button:enabled",
+  );
   (first ?? element).focus({ preventScroll: true });
 }
 

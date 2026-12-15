@@ -141,9 +141,11 @@
   - term: ⌘1–9
   - definition: Open the bot in that place
   - term: ⌥↑ ⌥↓
-  - definition: The bot above or below
+  - definition: Switch bots outside text fields
   - term: ⌃Tab
   - definition: The next bot; ⇧⌃Tab, the one before
+  - term: Shift+F10
+  - definition: Open the menu for a bot or task
   - term: ⌘[ ⌘]
   - definition: Back and forward, or swipe with two fingers; Alt+← Alt+→ on Windows and Linux
   - term: ⌘B
