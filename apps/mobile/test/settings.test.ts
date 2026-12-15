@@ -1699,7 +1699,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(opened).toHaveBeenCalledExactlyOnceWith("pip");
   });
 
-  it("F-476: an agent that signs in only in its own terminal shows the command to copy, and the grey line stays for the rest", async () => {
+  it("F-477: an agent that signs in only in its own terminal shows the command to copy, and the grey line stays for the rest", async () => {
     const signedOut = {
       ...extra,
       accounts: {
