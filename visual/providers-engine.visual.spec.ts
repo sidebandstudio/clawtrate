@@ -1711,6 +1711,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
+    test("with one subscription for each agent, nothing says where new bots start", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await page.evaluate(() =>
+        (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.filter(
+              (each) => each.id === "claude:claude" || each.id === "codex:codex",
+            ),
+          },
+        })),
+      );
+      const rows = settings.getByTestId("providers").locator(".b-choice");
+      await expect(rows).toHaveText(["Claude Code · Max1 bot", "Codex · Plus1 bot"]);
+      await expect(settings.getByText("New bots start here")).toHaveCount(0);
+      await picture(page, `providers-one-each-dark-${size.name}.png`);
+      await settings.locator('[data-account="claude:claude"]').click();
+      await expect(settings.getByTestId("subscription")).toBeVisible();
+      await expect(settings.getByRole("switch", { name: "New bots start here" })).toHaveCount(0);
+    });
+
     test("New bots start here: one press, one write; a refusal shown", async ({ page }) => {
       const settings = await openProviders(page);
       await settings.locator('[data-account="codex:side"]').click();

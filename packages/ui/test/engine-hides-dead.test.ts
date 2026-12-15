@@ -205,7 +205,7 @@ describe("the main window and a task on the engine", () => {
     });
     const html = text(draw(true, undefined, listed));
     expect(html).toContain(
-      'aria-label="Model: Codex\'s default" disabled="" data-testid="task-model-select"',
+      'aria-label="Model: Codex\'s default" data-label="hidden" disabled="" data-testid="task-model-select"',
     );
     expect(html).toContain('data-testid="task-effort-select"');
     expect(html).toContain('data-testid="task-fast-mode-switch"');
