@@ -9,6 +9,7 @@
     - button "Usage"
     - button "Gateway"
     - button "General"
+    - button "Appearance"
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
   - status
