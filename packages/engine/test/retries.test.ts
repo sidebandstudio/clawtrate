@@ -3,23 +3,24 @@
 // every order is exact. A retry is a new turn of the same message, kept apart from that message's
 // own actions.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, renameSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { Effect, EngineRecord } from "../src/index.ts";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { createTurnRunner, Live } from "../src/index.ts";
+import { createTurnRunner, Live, subscriptionDeciders } from "../src/index.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { BEFORE_RETRIES, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
 
 const RESET = 50_000;
 
-function retries() {
+/** `options` add to the record's own, a restart's included. */
+function retries(options: Parameters<typeof testRecord>[1] = {}) {
   const path = recordPath();
-  let record: EngineRecord = testRecord(path, { newId: randomUUID });
+  let record: EngineRecord = testRecord(path, { newId: randomUUID, ...options });
   const raw = (sql: string, ...values: (string | number)[]) => {
     const db = new DatabaseSync(path);
     try {
@@ -86,7 +87,7 @@ function retries() {
   };
   const restart = () => {
     record.close();
-    record = testRecord(path, { newId: randomUUID });
+    record = testRecord(path, { newId: randomUUID, ...options });
   };
   /** What the worker does when a scheduled retry's time comes: its report, committed. */
   const fire = async (turnId: string) => {
@@ -738,8 +739,8 @@ function identityOf(path: string, subscriptionId: string): string {
 
 describe("a retry and its folder's first failed check (B76)", () => {
   /** Ada on Work, Bo on Home, each with a turn that stopped on a usage limit and a retry asked for. */
-  function twoFolders(stage: "scheduled" | "queued") {
-    const e = retries();
+  function twoFolders(stage: "scheduled" | "queued", options?: Parameters<typeof retries>[0]) {
+    const e = retries(options);
     const named = (name: string) => {
       const home = join(tempDir("retry-folder-"), name);
       mkdirSync(home);
@@ -806,6 +807,23 @@ describe("a retry and its folder's first failed check (B76)", () => {
     expect(confirmed.events.map((event) => event.kind)).toEqual(["subscription.home.confirmed"]);
     expect(e.retryOf(f.taskId, f.turnId)?.state).toBe("scheduled");
   });
+
+  for (const stage of ["scheduled", "queued"] as const) {
+    it(`is kept ${stage} by a confirm of that same folder after a file is written in it, a restart included`, async () => {
+      // Its folders read as on a Mac, where a folder's birth time is kept as it is.
+      const deciders = subscriptionDeciders({ platform: "darwin" });
+      const { e, f, g, work } = twoFolders(stage, { deciders });
+      const kept = identityOf(e.path, work.id);
+      writeFileSync(join(work.home, "auth.json"), "sample");
+      e.restart();
+      const confirmed = e.ok("subscription.home.confirm", { subscriptionId: work.id });
+      expect(confirmed.events.map((event) => event.kind)).toEqual(["subscription.home.confirmed"]);
+      expect(identityOf(e.path, work.id)).toBe(kept);
+      expect(e.retryOf(f.taskId, f.turnId)?.state).toBe(stage);
+      expect(queuedTurns(e, f.taskId)).toHaveLength(stage === "queued" ? 1 : 0);
+      expect(e.retryOf(g.taskId, g.turnId)?.state).toBe(stage);
+    });
+  }
 });
 
 describe("the folder a turn began in, kept only while the turn is (B76)", () => {
