@@ -2088,8 +2088,8 @@ button.thread-link:hover {
   text-align: left;
 }
 
-/* The hero's own text rule is for its label line: a field's lines keep their own colour, centred
-   under the centred field. */
+/* The hero's own text rule is for its label line: a field's lines keep their own colour, under
+   the field. */
 .work-hero .in-place-error {
   color: var(--danger);
   text-align: left;
