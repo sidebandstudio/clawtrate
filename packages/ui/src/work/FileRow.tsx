@@ -3,6 +3,7 @@
 // happened to it.
 
 import { guessKind, type FileMark } from "@clawtrate/core";
+import type { ReactNode } from "react";
 import { rowTime } from "../format.ts";
 import {
   ChevronIcon,
@@ -57,7 +58,10 @@ export function FileRow({
   bot,
   now,
   onOpen,
+  thumb,
 }: {
+  /** A picture of the file in place of its kind's icon (`TaskFileThumb`), given its icon to fall back on. */
+  thumb?: ((icon: ReactNode) => ReactNode) | undefined;
   rowKey: string;
   name: string;
   /** The folder it is in, relative to the root; "" or null at the root. */
@@ -101,6 +105,8 @@ export function FileRow({
         <span className="file-icon" aria-hidden="true">
           {writing ? (
             <span className="glyph" data-state="working" />
+          ) : thumb ? (
+            thumb(<KindIcon name={name} folder={isFolder} />)
           ) : (
             <KindIcon name={name} folder={isFolder} />
           )}
