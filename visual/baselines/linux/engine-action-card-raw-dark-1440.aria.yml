@@ -98,5 +98,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: Your instructions say to keep the disks under 80% full."
 - status

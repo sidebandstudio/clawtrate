@@ -295,6 +295,18 @@
     display: none;
   }
 
+  /* The Mac app keeps an empty title row for its window controls to sit in and to drag the window
+     by. The controls keep their size in screen points at any zoom, so the row stays 40 points
+     tall: 40 CSS px divided by the page's zoom, which the desktop renderer sets as --window-zoom. */
+  [data-host="desktop"][data-platform="darwin"] .titlebar {
+    display: flex;
+    height: calc(40px / var(--window-zoom, 1));
+  }
+
+  [data-host="desktop"][data-platform="darwin"] .titlebar > * {
+    display: none;
+  }
+
   .rail-top > .brand {
     display: flex;
     margin-right: auto;

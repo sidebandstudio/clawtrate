@@ -24,7 +24,7 @@
   - textbox "Name":
     - /placeholder: Juniper
     - text: Juniper
-  - radiogroup "Account":
+  - radiogroup "Subscription":
     - heading "Subscriptions" [level=4]
     - list:
       - listitem:

@@ -56,7 +56,6 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
   return transcript ? activeRun(transcript) : undefined;
 }
 
-/** Whether a question from this run is pending: it holds every outgoing message (the engine's rule). */
 export { questionPending };
 
 /**
@@ -334,11 +333,12 @@ export function lifecycleWords(
   bot: Pick<Bot, "name">,
   run: Run | undefined,
   last: Run | undefined,
+  waitingTitle?: string,
 ): string | null {
   if (run) {
     if (run.state === "stopping") return "Stopping";
     if (run.state === "waiting" || run.pendingCards.length > 0)
-      return `${bot.name} is waiting for you`;
+      return waitingTitle || `${bot.name} is waiting for you`;
     return `${bot.name} is working`;
   }
   // An ending nothing established is not announced as one.
@@ -404,6 +404,7 @@ export function composerFor(
     bot: string;
     connected: boolean;
     chosen: "steer" | "queue" | null;
+    engine?: boolean;
     /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
     holding?: boolean;
   },
@@ -412,8 +413,11 @@ export function composerFor(
   const offline = !options.connected;
   // Held, the words stay the chat's own: Send's reason says why it waits.
   const away = offline && options.holding !== true;
-  // A pending question holds every message, also when no run is shown as active.
-  const held = !!transcript && questionPending(transcript, run);
+  // The engine keeps a question answerable after its run ends. The gateway can still
+  // take an ordinary message as an answer even when no run is shown.
+  const held = options.engine
+    ? run?.pendingCards.some((card) => card.kind === "question")
+    : !!transcript && questionPending(transcript, run);
   if (!run || !transcript) {
     return {
       placeholder: away

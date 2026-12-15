@@ -126,8 +126,8 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   await expect(page.getByRole("radio", { name: "Dome" })).toBeFocused();
   expect(homeFocusedFirst).toBe(true);
   await page.getByRole("textbox", { name: "Name" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
-  await expect(page.getByText("Choose the account Viral runs on.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
+  await expect(page.getByText("Choose the subscription Viral runs on.")).toBeVisible();
   // Back keeps everything.
   await page.getByRole("button", { name: "Back to the picture" }).click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
@@ -137,7 +137,7 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   );
 });
 
-test("F-472: focus a person moves into the Account step at once stays there when the step's own focus move comes late", async ({
+test("F-472: focus a person moves into the Runs on step at once stays there when the step's own focus move comes late", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "light");
@@ -145,7 +145,7 @@ test("F-472: focus a person moves into the Account step at once stays there when
   await holdFrames(page);
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  const radios = page.getByRole("radiogroup", { name: "Accounts" }).getByRole("radio");
+  const radios = page.getByRole("radiogroup", { name: "Subscriptions" }).getByRole("radio");
   await radios.first().focus();
   await releaseFrames(page);
   await expect(radios.first()).toBeFocused();
@@ -154,7 +154,7 @@ test("F-472: focus a person moves into the Account step at once stays there when
   await expect(radios.nth(1)).toHaveAttribute("aria-checked", "true");
 });
 
-test("F-472: with focus left alone, the Account step's heading takes it as the step changes", async ({
+test("F-472: with focus left alone, the Runs on step's heading takes it as the step changes", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "light");
@@ -163,7 +163,7 @@ test("F-472: with focus left alone, the Account step's heading takes it as the s
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await releaseFrames(page);
-  await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Runs on", level: 2 })).toBeFocused();
 });
 
 test("F-472: Create writes the bot on the account chosen, with its model and effort, then opens it", async ({
@@ -363,7 +363,7 @@ const change = (page: Page, run: string) =>
     fixture.setState(new Function("state", body) as (state: unknown) => unknown);
   }, run);
 
-/** New bot's Account step with OpenAI · Work chosen. */
+/** New bot's Runs on step with OpenAI · Work chosen. */
 async function newBotOnWork(page: Page, query: string) {
   await openFixture(page, query, "light");
   await onEngine(page, { listed: true });
@@ -520,7 +520,7 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  const group = page.getByRole("radiogroup", { name: "Accounts" });
+  const group = page.getByRole("radiogroup", { name: "Subscriptions" });
   const work = group.getByRole("radio", { name: /^OpenAI openai:work, / });
   const home = group.getByRole("radio", { name: /^OpenAI openai:home, / });
   await expect(work).toContainText("openai:work");
@@ -553,7 +553,7 @@ test("F-476: two accounts that share a label, whatever its case, are told apart 
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  const group = page.getByRole("radiogroup", { name: "Accounts" });
+  const group = page.getByRole("radiogroup", { name: "Subscriptions" });
   await expect(group.getByRole("radio", { name: /^OpenAI · Work openai:work, / })).toBeVisible();
   await expect(group.getByRole("radio", { name: /^OpenAI · work openai:home, / })).toBeVisible();
   // xAI's label is its own: no id.
@@ -567,7 +567,7 @@ const labelsOf = (page: Page, home: string, work: string) =>
     `return { ...state, accounts: { ...state.accounts, accounts: state.accounts.accounts.map((a) => a.id === "openai:home" ? { ...a, label: ${JSON.stringify(home)} } : a.id === "openai:work" ? { ...a, label: ${JSON.stringify(work)} } : a) } };`,
   );
 
-/** Each OpenAI id in the Account step: its own line, wholly inside its title. */
+/** Each OpenAI id in the Runs on step: its own line, wholly inside its title. */
 const idsShown = (page: Page) =>
   newBot(page)
     .locator('[data-value^="openai:"] .b-choice-id')

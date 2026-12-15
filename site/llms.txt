@@ -1,0 +1,40 @@
+# Clawtrate
+
+> Free, open-source Mac desktop app for running Codex and Claude Code bots side by side. MIT licensed.
+
+Clawtrate gives your AI agents a bots-first workspace on macOS 13 or later (Apple silicon and Intel). Each bot sits in a sidebar with its own tasks, files in the Work pane beside the conversation, scheduled routines on a calendar, and account settings.
+
+## What Clawtrate does
+
+- Run Codex and Claude Code side by side using your existing subscriptions or API accounts.
+- Create specialist bots and let them message each other inside linked tasks.
+- Hand coding bugs to T3 Code over MCP and follow results back in chat.
+- Read PDFs, spreadsheets, documents, code, and images in the Work pane beside the chat, and quote passages with page numbers.
+- Schedule recurring routines on a calendar and review each run's history.
+- Connect remote machines over SSH so bots work where your files live.
+- Preview and import existing bots, chats, files, skills, and routines from OpenClaw or Hermes without modifying the originals.
+- Keep task history on the computer running the bot. Clawtrate does not copy provider credentials.
+
+## Install on macOS
+
+Homebrew:
+
+```sh
+brew install --cask sidebandstudio/tap/clawtrate
+```
+
+Shell installer:
+
+```sh
+curl -fsSL https://clawtrate.dev/install.sh | sh
+```
+
+Direct downloads (Apple silicon and Intel, signed and notarized): https://clawtrate.dev/download/mac/
+
+## Pages
+
+- [Overview](https://clawtrate.dev/): Product overview, T3 Code handoff preview, pricing, Cloud and Enterprise waitlists, and FAQ.
+- [Download for Mac](https://clawtrate.dev/download/mac/): Latest signed Mac beta builds for Apple silicon and Intel, Terminal install commands, and release notes.
+- [Use cases](https://clawtrate.dev/use-cases/): Step-by-step workflows for PDF research, scheduled morning briefings, T3 Code bug fixes, and remote machines over SSH.
+- [Documentation](https://clawtrate.dev/docs/): Setup guide for Codex and Claude Code on Mac, importing bots from OpenClaw or Hermes, agent tools, routines, remote machines, and earlier OpenClaw gateway documentation.
+- [Source code on GitHub](https://github.com/sidebandstudio/clawtrate): MIT-licensed source repository and release archive.

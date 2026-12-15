@@ -253,7 +253,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
-  // validated, never the raw link, `onMenuShortcut` hears a menu choice, and
+  // validated, never the raw link, `onMenuShortcut` hears a menu choice,
+  // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the
   // notification the person chose; anything else here is a regression.
   expect(page_.host).toEqual([
@@ -273,6 +274,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "saveHanded",
     "send",
     "setBadge",
+    "zoomFactor",
   ]);
   expect(page_.csp).toContain("default-src 'self'");
   expect(page_.csp).toContain("script-src 'self'");

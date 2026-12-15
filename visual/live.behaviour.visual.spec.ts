@@ -945,7 +945,7 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("status-line")).toHaveCount(0);
     // No message that only says it is done.
     await expect(page.locator(".transcript")).not.toContainText(/Otto is done|finished\./);
-    await expect(announcer(page)).toHaveText("Otto finished");
+    await expect(announcer(page)).toHaveText("Otto: Half of the reply.");
   });
 
   test("F-089: a run whose ending nothing established is not announced as finished or stopped", async ({
@@ -1045,7 +1045,7 @@ test.describe("Stop", () => {
     await expect(announcer(page)).toHaveText("Stopped");
   });
 
-  test("F-097: Escape in the message field stops; an open / menu takes Escape first", async ({
+  test("F-097: Escape in an empty message field stops; an open / menu takes Escape first, and a draft keeps the run", async ({
     page,
   }) => {
     await open(page, "run-working");
@@ -1057,6 +1057,11 @@ test.describe("Stop", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("listbox")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+    // The "/" is still typed: a draft, and the run goes on.
+    await page.keyboard.press("Escape");
+    expect(await stopsSent(page)).toBe(0);
+    await expect(field).toHaveValue("/");
+    await page.keyboard.press("Backspace");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("status-phrase")).toHaveText("Stopping…");
     await expect(page.getByRole("button", { name: "Stop Otto" })).toHaveCount(0);
@@ -1078,6 +1083,7 @@ test.describe("Stop", () => {
     await page.keyboard.down("Escape");
     await page.keyboard.up("Escape");
     expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Backspace");
     await page.keyboard.press("Escape");
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
@@ -1097,6 +1103,11 @@ test.describe("Stop", () => {
     await expect(menu).toHaveCount(0);
     expect(await stopsSent(page)).toBe(0);
     await expect(field(page)).toBeFocused();
+    // The words are a draft: Escape leaves them and the run alone, and stops once they're gone.
+    await page.keyboard.press("Escape");
+    expect(await stopsSent(page)).toBe(0);
+    await expect(field(page)).toHaveValue("Then send me a summary");
+    await field(page).fill("");
     await page.keyboard.press("Escape");
     await expect.poll(() => stopsSent(page)).toBe(1);
   });

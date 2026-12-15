@@ -10,6 +10,11 @@ async function boot() {
   document.documentElement.dataset.host = api ? "desktop" : "web";
   if (api) {
     document.documentElement.dataset.platform = api.platform;
+    // A zoom changes the page's width in CSS px, so it always comes with a resize.
+    const keepZoom = () =>
+      document.documentElement.style.setProperty("--window-zoom", String(api.zoomFactor()));
+    keepZoom();
+    window.addEventListener("resize", keepZoom);
     api.onMenuShortcut((shortcut) => {
       window.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, cancelable: true }));
     });
