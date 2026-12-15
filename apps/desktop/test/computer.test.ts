@@ -20,6 +20,31 @@ function channel(host: ComputerHost) {
 }
 
 describe("Mac computer", () => {
+  it.each([
+    ["accessibility", "Privacy_Accessibility"],
+    ["recording", "Privacy_ScreenCapture"],
+  ] as const)(
+    "F-721 opens only the missing %s pane without starting input",
+    async (permission, pane) => {
+      const open = vi.fn(async () => {});
+      const start = vi.fn<() => Promise<Driver>>();
+      const host = macComputer(async () => permission, start, open);
+      const signal = new AbortController().signal;
+      await host.perform(
+        {
+          action: "settings",
+          permission: permission === "recording" ? "accessibility" : "recording",
+        },
+        signal,
+      );
+      expect(open).not.toHaveBeenCalled();
+      await host.perform({ action: "settings", permission }, signal);
+      expect(open).toHaveBeenCalledWith(
+        `x-apple.systempreferences:com.apple.preference.security?${pane}`,
+      );
+      expect(start).not.toHaveBeenCalled();
+    },
+  );
   it.each(["locked", "display", "recording", "accessibility"] as const)(
     "F-141 %s starts no driver",
     async (status) => {

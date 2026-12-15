@@ -157,13 +157,19 @@ export class EngineRecord {
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now()): Shell {
+  shell(at = Date.now(), computer = false): Shell {
     return transaction(
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
         tasks: shellTasks(this.#db),
-        bots: withCheckIns(this.#db, listBotRows(this.#db).map(toShellBot)),
+        bots: withCheckIns(
+          this.#db,
+          listBotRows(this.#db).map((bot) => ({
+            ...toShellBot(bot),
+            ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
+          })),
+        ),
         ...shellImport(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
         settings: readSettings(this.#db),

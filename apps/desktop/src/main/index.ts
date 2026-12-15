@@ -485,8 +485,10 @@ async function startOnEngine(): Promise<boolean> {
   const agents = engineAgents(SETUP.kind, process.env);
   const computerHost =
     COMPUTER_USE && process.platform === "darwin" && SETUP.kind === "production" && app.isPackaged
-      ? appComputer(join(process.resourcesPath, "..", "Helpers"), () =>
-          systemPreferences.isTrustedAccessibilityClient(false),
+      ? appComputer(
+          join(process.resourcesPath, "..", "Helpers"),
+          () => systemPreferences.isTrustedAccessibilityClient(false),
+          (url) => shell.openExternal(url),
         )
       : undefined;
   if (computerHost) {

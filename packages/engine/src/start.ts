@@ -401,6 +401,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...botCallers({ record, botsRoot }),
+        ...tools.computer,
         ...uploads.callers,
         ...namer.callers,
         ...programs.callers,
