@@ -1680,6 +1680,21 @@
   margin: 0 -32px;
 }
 
+/* Text, and a file with only its facts, read in a column under the title, as wide as the
+   composer: never pinned to the window's left edge. */
+.shell[data-wide="true"]
+  .artifact-reader:is(
+    [data-body="markdown"],
+    [data-body="code"],
+    [data-body="json"],
+    [data-body="none"],
+    :not([data-body])
+  )
+  > :not(.reading-bar) {
+  max-width: 720px;
+  margin-inline: auto;
+}
+
 /* One bar, the chat's 56 px band: the title pill in the middle of the display, the tools right. */
 .reading-bar {
   position: relative;

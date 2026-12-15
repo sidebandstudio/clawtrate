@@ -102,7 +102,7 @@ for (const size of [WIDE, PHONE]) {
       });
     }
 
-    test("F-307: a recording this device can't play says there's no preview, with Download", async ({
+    test("F-307: a recording this device can't play says there's no preview, with Save", async ({
       page,
     }) => {
       await open(page);
@@ -127,7 +127,7 @@ test.describe("artifact pane limits 1440", () => {
     await limits(page);
     await show(page, "survey-scans.pdf", "content", "pdf");
     await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-      "This preview shows the first 100 of 120 pages, the most it shows; Download gives the whole file.",
+      "This preview shows the first 100 of 120 pages, the most it shows; Save gives the whole file.",
     );
     await expect(reader(page).locator(".pdf-page")).toHaveCount(100);
     await expect(reader(page).locator(".pdf-page[data-drawn]").first()).toBeVisible({
@@ -143,7 +143,7 @@ test.describe("artifact pane limits 1440", () => {
     await limits(page);
     await show(page, "field-log.txt", "content", "code");
     await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-      "This preview shows the first 5,000 of 6,000 lines, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 5,000 of 6,000 lines, the most it shows; Save and Copy give the whole file.",
     );
     await expect(reader(page).locator(".code-line")).toHaveCount(5_000);
     await settle(page);
@@ -254,7 +254,7 @@ test.describe("artifact pane behaviour", () => {
     await expect(page.getByText("Showing the file in the chat")).toBeAttached();
   });
 
-  test('F-307: the head\'s words: the file, Show in chat, its facts behind its "i", Download and Copy', async ({
+  test('F-307: the head\'s words: the file, Show in chat, its facts behind its "i", Save and Copy', async ({
     page,
   }) => {
     await open(page);
@@ -266,7 +266,7 @@ test.describe("artifact pane behaviour", () => {
     await expect(reader(page).locator(".info-tip-card")).toContainText(/Type\s*Code/);
     await expect(reader(page).locator(".info-tip-card")).toContainText(/Sent\s*By Otto, /);
     await expect(
-      reader(page).getByRole("button", { name: "Download disk_sizes.py" }),
+      reader(page).getByRole("button", { name: "Save disk_sizes.py" }),
     ).toBeVisible();
     await expect(
       reader(page).getByRole("button", { name: "Copy the text of disk_sizes.py" }),

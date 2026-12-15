@@ -470,13 +470,13 @@ test.describe("the reading view's rules", () => {
 test.describe("the reading view on a narrow window", () => {
   test.use(contextFor(PHONE, "dark"));
 
-  test("F-307: the bar keeps the count, Find, Download and Close; zoom is by pinch and keys", async ({
+  test("F-307: the bar keeps the count, Find, Save and Close; zoom is by pinch and keys", async ({
     page,
   }) => {
     await reading(page);
     await expect(count(page)).toBeVisible();
     await expect(bar(page).getByRole("button", { name: "Find in this file" })).toBeVisible();
-    await expect(bar(page).getByRole("button", { name: `Download ${PDF}` })).toBeVisible();
+    await expect(bar(page).getByRole("button", { name: `Save ${PDF}` })).toBeVisible();
     await expect(bar(page).getByRole("button", { name: "Close" })).toBeVisible();
     await expect(bar(page).getByRole("button", { name: "Zoom in" })).toBeHidden();
     await expect(bar(page).getByRole("button", { name: "Zoom out" })).toBeHidden();

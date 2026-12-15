@@ -160,6 +160,25 @@ describe("the bot's own folder, on the engine", () => {
     expect(text(read)).toBe("File 200.\n");
   });
 
+  it("F-731: a file no view draws comes with its whole bytes, for Save", async () => {
+    const { me, botId, write } = await botWith([]);
+    write("out/archive.bin", "PK\u0000\u0001archive");
+    const read = await me.apply({
+      type: "readWorkspaceFile",
+      botId,
+      path: "out/archive.bin",
+      size: null,
+      key: null,
+    });
+    expect(read).toMatchObject({
+      status: "cannot-show",
+      limit: { code: "not-text-or-media" },
+      file: { bytes: 11 },
+    });
+    if (read.status !== "cannot-show" || !read.file) throw new Error("no bytes");
+    expect(Buffer.from(read.file.transfer.data, "base64").toString()).toBe("PK\u0000\u0001archive");
+  });
+
   it("never reads a page drawn on an earlier connection on this one", async () => {
     const { me, botId, write, address } = await botWith([]);
     for (let n = 0; n < 201; n += 1) write(`many/f-${String(n).padStart(3, "0")}.txt`, "");

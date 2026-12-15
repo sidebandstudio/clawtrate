@@ -63,7 +63,7 @@ test("F-446: the bot's folder is listed one folder at a time, without the engine
   ]);
 });
 
-test("F-152 F-319: a file in the bot's folder opens with its content, and Download gives its exact bytes", async ({
+test("F-152 F-319: a file in the bot's folder opens with its content, and Save gives its exact bytes", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Vervain");
@@ -79,13 +79,13 @@ test("F-152 F-319: a file in the bot's folder opens with its content, and Downlo
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    reader.getByRole("button", { name: "Download scratch.md" }).click(),
+    reader.getByRole("button", { name: "Save scratch.md" }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("scratch.md");
   expect(readFileSync(await download.path())).toEqual(botFileBytes(botId, "notes/scratch.md"));
 });
 
-test("F-449: a file over the reader's limit says so with that limit, and has no Download", async ({
+test("F-449: a file over the reader's limit says so with that limit, and has no Save", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Madder");
@@ -94,7 +94,7 @@ test("F-449: a file over the reader's limit says so with that limit, and has no 
   await row(page, "transcode.log").click();
   const reader = files(page).getByTestId("file-reader");
   await expect(reader).toContainText("transcode.log is 5.1 MB. Files up to 5 MB are shown here.");
-  await expect(reader.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+  await expect(reader.getByRole("button", { name: /^Save/ })).toHaveCount(0);
 });
 
 test("#1370: each kind in the bot's folder opens in its viewer: JSON laid out, a table, code and a picture", async ({

@@ -116,7 +116,7 @@
     - button "About trail_stats.py"
     - button "Find in this file"
     - button "Compare trail_stats.py with another file"
-    - button "Download trail_stats.py"
+    - button "Save trail_stats.py"
     - button "Copy the text of trail_stats.py"
     - button "Show in the whole window"
     - paragraph:

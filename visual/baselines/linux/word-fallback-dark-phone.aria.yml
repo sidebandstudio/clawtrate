@@ -71,7 +71,7 @@
     - button "Back to this task's files"
     - heading "old-minutes.docx" [level=3]
     - button "About old-minutes.docx"
-    - button "Download old-minutes.docx"
+    - button "Save old-minutes.docx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
@@ -86,8 +86,8 @@
     - definition: 41 B
     - term: Sent
     - definition: Today 5:22 PM
-    - paragraph: This Word document can't be shown here. Download saves it as it is.
+    - paragraph: This Word document can't be shown here. Save gives the file as it is.
     - paragraph:
-      - button "Download"
+      - button "Save"
   - status
 - status

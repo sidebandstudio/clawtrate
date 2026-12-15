@@ -158,7 +158,7 @@ test("F-115: a PDF and a text file the bot hands over show as rows that save the
   await page.emulateMedia({ colorScheme: null });
 });
 
-test("F-115: a PDF or a text file the bot handed over opens in the Work pane, Download there gives its exact bytes, and the page fetches nothing elsewhere", async ({
+test("F-115: a PDF or a text file the bot handed over opens in the Work pane, Save there gives its exact bytes, and the page fetches nothing elsewhere", async ({
   page,
 }) => {
   const botId = await seedBot(HOST, "Tormentil");
@@ -189,7 +189,7 @@ test("F-115: a PDF or a text file the bot handed over opens in the Work pane, Do
   await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
   const [pdfDownload] = await Promise.all([
     page.waitForEvent("download"),
-    reader.getByRole("button", { name: "Download reviews-draft.pdf" }).click(),
+    reader.getByRole("button", { name: "Save reviews-draft.pdf" }).click(),
   ]);
   expect(pdfDownload.suggestedFilename()).toBe("reviews-draft.pdf");
   expect(readFileSync((await pdfDownload.path())!)).toEqual(PDF);
@@ -208,7 +208,7 @@ test("F-115: a PDF or a text file the bot handed over opens in the Work pane, Do
   await expect(reader.locator(".code-line .lc")).toHaveText(NOTE.trimEnd().split("\n"));
   const [textDownload] = await Promise.all([
     page.waitForEvent("download"),
-    reader.getByRole("button", { name: "Download reviews.txt" }).click(),
+    reader.getByRole("button", { name: "Save reviews.txt" }).click(),
   ]);
   expect(readFileSync((await textDownload.path())!, "utf8")).toBe(NOTE);
 

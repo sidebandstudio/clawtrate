@@ -50,8 +50,17 @@ export async function collectBytes(
   return data;
 }
 
+/** A file nothing here draws, with its bytes when the reader sent them: Save keeps it as it is. */
+export type Unshown = Extract<FileRead, { status: "cannot-show" }> & { data?: Uint8Array };
+
 /** Read every chunk of a file's content; the transfer ends with its last chunk. */
 export async function collect(bridge: ClawtrateBridge, read: FileRead): Promise<Shown | FileRead> {
+  if (read.status === "cannot-show" && read.file) {
+    const data = await collectBytes(bridge, read.file.transfer, read.file.bytes);
+    // Bytes that didn't arrive leave the file's facts and its limit, with no Save.
+    const unshown: Unshown = data instanceof Uint8Array ? { ...read, data } : read;
+    return unshown;
+  }
   if (read.status !== "content") return read;
   const data = await collectBytes(bridge, read.transfer, read.bytes);
   if (!(data instanceof Uint8Array)) return data;

@@ -65,7 +65,7 @@ describe("sizes and names", () => {
         "Otto",
       ),
     ).toBe(
-      "tiny.bmp is a picture of a type (image/bmp) the gateway doesn't send from a repository it keeps, so it can't be shown or downloaded here.",
+      "tiny.bmp is a picture of a type (image/bmp) the gateway doesn't send from a repository it keeps, so it can't be shown or saved here.",
     );
     expect(limitSentence("memo.m4a", { code: "media-outside-task", media: "audio" }, "Otto")).toBe(
       "This recording is in Otto's workspace, outside this task's folder. The gateway sends recordings only from a task's folder, so it can't be played here.",
@@ -139,7 +139,7 @@ describe("content put together from its chunks", () => {
     }
   }, 60_000);
 
-  it("F-319: the desktop's Download hands its save exactly the bytes the reader supplied", async () => {
+  it("F-319: the desktop's Save hands its save exactly the bytes the reader supplied", async () => {
     const bytes = Uint8Array.from([
       ...Array.from({ length: 256 }, (_, i) => i),
       ...Array.from({ length: 1_100_000 }, (_, i) => (i * 37 + 11) & 255),
@@ -175,7 +175,7 @@ describe("content put together from its chunks", () => {
     if (!isShown(shown)) throw new Error("not shown");
     expect(await downloadBytes(bridge, "usage.png", shown.data)).toEqual({
       ok: true,
-      announcement: "Downloaded usage.png",
+      announcement: "Saved usage.png",
     });
     const saved = new Uint8Array(handed!.data);
     expect(handed!.name).toBe("usage.png");

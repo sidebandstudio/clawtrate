@@ -63,7 +63,7 @@
     - heading "map-notes.pdf" [level=3]
     - button "About map-notes.pdf"
     - button "Find in this file"
-    - button "Download map-notes.pdf"
+    - button "Save map-notes.pdf"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

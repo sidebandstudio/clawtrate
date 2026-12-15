@@ -394,7 +394,7 @@ test.describe("the Files tab", () => {
     await expect(failed).toHaveCount(0);
   });
 
-  test("F-449: a file no reader sends shows its facts and the limit it met, and offers no Download", async ({
+  test("F-449: a file no reader sends shows its facts and the limit it met, and offers no Save", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
@@ -403,33 +403,33 @@ test.describe("the Files tab", () => {
     await expect(cannot.locator("dt")).toHaveText(["Name", "Size", "Modified", "Folder"]);
     await expect(cannot.locator("dd").nth(1)).toHaveText("3.4 MB");
     await expect(cannot).toContainText(
-      "transcode.log is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or downloaded here.",
+      "transcode.log is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or saved here.",
     );
-    await expect(page.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Save/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Back to this task's files" }).click();
     await openRow(page, "receipts.pdf");
     await expect(page.getByTestId("reader-cannot")).toContainText("application/pdf");
     await expect(page.getByTestId("reader-cannot")).toContainText(
-      "receipts.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or downloaded here.",
+      "receipts.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or saved here.",
     );
-    await expect(page.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Save/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Back to this task's files" }).click();
     await openRow(page, "cache-walkthrough.mp4");
     await expect(page.getByTestId("reader-cannot")).toContainText(
-      "cache-walkthrough.mp4 is 14 MB. The gateway sends recordings and videos from a task's folder up to 1 MB, so it can't be played or downloaded here.",
+      "cache-walkthrough.mp4 is 14 MB. The gateway sends recordings and videos from a task's folder up to 1 MB, so it can't be played or saved here.",
     );
   });
 
-  test("F-449: a picture that arrived but this device can't display says so, apart from what can't be fetched, and keeps Download", async ({
+  test("F-449: a picture that arrived but this device can't display says so, apart from what can't be fetched, and keeps Save", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await openRow(page, "scan.heic");
     await expect(page.getByTestId("reader-unrendered")).toHaveText(
-      "scan.heic arrived from the gateway, but this device can't display this picture. It is image/heic, 2 KB; Download saves it as it is.",
+      "scan.heic arrived from the gateway, but this device can't display this picture. It is image/heic, 2 KB; Save gives the file as it is.",
     );
     await expect(page.getByTestId("reader-cannot")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Download scan.heic" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save scan.heic" })).toBeVisible();
   });
 
   test("F-449: in a repository-backed task a video says the repository sends only text and pictures", async ({
@@ -438,11 +438,11 @@ test.describe("the Files tab", () => {
     await openFixture(page, `${FILES}&files=repo`, "light");
     await openRow(page, "cache-walkthrough.mp4");
     await expect(page.getByTestId("reader-cannot")).toContainText(
-      "This task works in a repository the gateway keeps. The gateway sends only text and pictures from it, so cache-walkthrough.mp4 can't be played or downloaded here.",
+      "This task works in a repository the gateway keeps. The gateway sends only text and pictures from it, so cache-walkthrough.mp4 can't be played or saved here.",
     );
   });
 
-  test("F-319: Download saves exactly the bytes the reader supplied, under the file's name", async ({
+  test("F-319: Save saves exactly the bytes the reader supplied, under the file's name", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
@@ -452,7 +452,7 @@ test.describe("the Files tab", () => {
       .evaluate((img: HTMLImageElement) => img.src.split(",")[1]!);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download usage.png" }).click(),
+      page.getByRole("button", { name: "Save usage.png" }).click(),
     ]);
     expect(download.suggestedFilename()).toBe("usage.png");
     const saved = readFileSync((await download.path())!);
@@ -465,7 +465,7 @@ test.describe("the Files tab", () => {
     const text = await page.locator(".code-view .lc").allTextContents();
     const [second] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download media-box.md" }).click(),
+      page.getByRole("button", { name: "Save media-box.md" }).click(),
     ]);
     expect(second.suggestedFilename()).toBe("media-box.md");
     expect(readFileSync((await second.path())!, "utf8")).toBe(`${text.join("\n")}\n`);
@@ -506,8 +506,8 @@ test.describe("the Files tab", () => {
     );
     expect(size[0]).toBe(64);
     expect(size[1]).toBeGreaterThan(0);
-    // Download is offered for content the reader supplied.
-    await expect(page.getByRole("button", { name: "Download rack-clip.webm" })).toBeVisible();
+    // Save is offered for content the reader supplied.
+    await expect(page.getByRole("button", { name: "Save rack-clip.webm" })).toBeVisible();
   });
 
   test("F-152: markdown opens on Preview, and the views switch with the arrow keys", async ({

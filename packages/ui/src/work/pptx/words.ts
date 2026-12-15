@@ -26,9 +26,9 @@ export const PPTX_WORDS = {
     return sentences.length ? sentences.join(" ") : null;
   },
   slidesCut: (shown: number, total: number) =>
-    `This preview shows the first ${shown} of ${total} slides; Download gives the whole file.`,
-  cut: "Some of this deck is past what the preview draws; Download gives the whole file.",
-  unreadable: "This presentation can't be shown here. Download saves it as it is.",
+    `This preview shows the first ${shown} of ${total} slides; Save gives the whole file.`,
+  cut: "Some of this deck is past what the preview draws; Save gives the whole file.",
+  unreadable: "This presentation can't be shown here. Save gives the file as it is.",
   notes: "Notes",
   /** The slide field's name: it is typed into to go to a slide. */
   slide: "Go to slide",

@@ -368,7 +368,12 @@ async function readFile(
   }
   const drawn = kindOf(facts.mimeType!, data);
   if (drawn === null) {
-    return { status: "cannot-show", facts, limit: { code: "not-text-or-media", mimeType: null } };
+    return {
+      status: "cannot-show",
+      facts,
+      limit: { code: "not-text-or-media", mimeType: null },
+      file: { bytes: data.length, transfer: transfers.start(viewer, data, policy.maxResultChars) },
+    };
   }
   return {
     status: "content",

@@ -77,7 +77,7 @@
     - button "Back to this task's files"
     - heading "old-slides.pptx" [level=3]
     - button "About old-slides.pptx"
-    - button "Download old-slides.pptx"
+    - button "Save old-slides.pptx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
@@ -92,8 +92,8 @@
     - definition: 36 B
     - term: Sent
     - definition: Today 5:22 PM
-    - paragraph: This presentation can't be shown here. Download saves it as it is.
+    - paragraph: This presentation can't be shown here. Save gives the file as it is.
     - paragraph:
-      - button "Download"
+      - button "Save"
   - status
 - status

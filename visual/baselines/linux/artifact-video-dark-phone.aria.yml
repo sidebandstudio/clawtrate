@@ -93,7 +93,7 @@
     - button "Back to this task's files"
     - heading "ridge-clip.webm" [level=3]
     - button "About ridge-clip.webm"
-    - button "Download ridge-clip.webm"
+    - button "Save ridge-clip.webm"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

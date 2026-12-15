@@ -68,7 +68,7 @@
       - button "Zoom out"
       - 'button "Zoom: fit width"': Fit
       - button "Zoom in"
-    - button "Download reviews-draft.pdf"
+    - button "Save reviews-draft.pdf"
     - button "Close"
     - list:
       - listitem "Page 1 of 2": Lake loop review

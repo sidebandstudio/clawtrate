@@ -328,7 +328,7 @@ test.describe("a picture's menu", () => {
       { name: "calendar.png", data: await drawnBytes(page, MINE) },
     ]);
     await expect(
-      page.getByRole("status").filter({ hasText: "Downloaded calendar.png" }),
+      page.getByRole("status").filter({ hasText: "Saved calendar.png" }),
     ).toHaveCount(1);
     await open(page, "pictures");
     await drawn(page, BOTS);

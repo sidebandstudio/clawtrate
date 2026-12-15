@@ -126,6 +126,6 @@
     - definition: Today 5:29 PM
     - term: Folder
     - definition: logs
-    - paragraph: transcode.log is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or downloaded here.
+    - paragraph: transcode.log is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or saved here.
   - status
 - status
