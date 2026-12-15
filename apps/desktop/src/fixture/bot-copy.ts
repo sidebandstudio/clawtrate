@@ -7,7 +7,7 @@
 //   copyread=loading|failed   the dialog's read never answers, or fails
 //   copykept=1                Pip's model is on an account Pip keeps alone ("Pip's key")
 //   copyleft=1                Pip has a GitHub sign-in, a sandbox set-up and command paths of its own
-//   copyresult=attention|refused|unconfirmed|unlisted|unknown|failed   how the copy goes:
+//   copyresult=attention|refused|account-changed|unconfirmed|unlisted|unknown|failed   how the copy goes:
 //            attention: the effort still has the new bot's starting value, SOUL.md was changed
 //            by another writer and the tool permissions couldn't be checked; Check again then
 //            reads them as written, and Try again writes the effort; refused: the gateway refuses
@@ -16,6 +16,7 @@
 //            can't be read; failed: nothing could be sent.
 
 import {
+  ACCOUNT_CHANGED,
   type BotExportRead,
   type SaveResult,
   type BotCopyOutcome,
@@ -220,6 +221,8 @@ export function botCopyCommands(params: BotCopyParams) {
       return later((): BotCopyOutcome => {
         if (params.result === "failed")
           return { kind: "not-sent", message: "Not connected to the gateway. Nothing was made." };
+        if (params.result === "account-changed")
+          return { kind: "account-changed", message: ACCOUNT_CHANGED };
         if (params.result === "refused" || get().bots.some((bot) => bot.id === id))
           return { kind: "refused", message: `agent "${id}" already exists` };
         if (

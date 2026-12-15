@@ -1,0 +1,47 @@
+- dialog "Otto's picture":
+  - banner:
+    - heading "Otto's picture" [level=2]
+    - button "Close"
+  - img "Otto's new picture"
+  - group:
+    - paragraph: Creature
+    - radiogroup "Creature":
+      - radio "Clawlings" [checked]
+      - radio "Shellfolk"
+      - radio "Lanterns"
+    - paragraph: Body
+    - radiogroup "Body":
+      - radio "Dome"
+      - radio "Tall" [checked]
+      - radio "Wide"
+      - radio "Round"
+    - paragraph: Eyes
+    - radiogroup "Eyes":
+      - radio "Two eyes"
+      - radio "Splayed eyes" [checked]
+      - radio "Short stalks"
+      - radio "One eye"
+    - paragraph: Claws
+    - radiogroup "Claws":
+      - radio "Even claws"
+      - radio "Fiddler claw"
+      - radio "Big claws" [checked]
+    - paragraph: Colour
+    - radiogroup "Colour":
+      - radio "Green"
+      - radio "Blue"
+      - radio "Orchid"
+      - radio "Violet"
+      - radio "Yellow"
+      - radio "Pink"
+      - radio "Sky" [checked]
+      - radio "Lime"
+      - radio "Black"
+      - radio "White"
+      - radio "Grey"
+      - radio "Teal"
+      - radio "Navy"
+      - radio "Magenta"
+    - button "Use your own picture"
+  - contentinfo:
+    - button "Save" [disabled]
