@@ -216,11 +216,16 @@ describe("device sessions", () => {
     });
     const available = () => ({ value: null });
     const { port } = await serve(record, {
-      callers: { "computer.set": available, "computer.settings": available },
+      callers: {
+        "computer.set": available,
+        "computer.settings": available,
+        "computer.view": available,
+        "computer.control": available,
+      },
     });
     const me = await owner(port);
     const { peer } = await pair(port, (await makeCode(me)).code);
-    for (const kind of ["computer.set", "computer.settings"]) {
+    for (const kind of ["computer.set", "computer.settings", "computer.view", "computer.control"]) {
       expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
     }
     peer.send({

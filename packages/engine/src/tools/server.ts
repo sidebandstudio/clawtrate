@@ -14,6 +14,7 @@ import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
 import { sentence } from "../bots/record.ts";
+import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
@@ -67,7 +68,7 @@ export interface ToolEndpointOptions {
 }
 
 export interface ToolEndpoint extends ToolGrants {
-  readonly computer?: Record<string, DirectRequest>;
+  readonly computer?: Record<string, DirectRequest | DirectCall>;
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
@@ -324,7 +325,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       waiter?.resolve(answer);
       return waiter !== undefined;
     },
-    ...(computer && options.computerHost && { computer: computer.callers(commit) }),
+    ...(computer && options.computerHost && { computer: computer.callers(commit, record) }),
     readers: () => ({ "task.file": taskFileReader(record, files) }),
     listening(address) {
       url = address;

@@ -475,6 +475,65 @@ describe("tools for agents", () => {
     expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
   });
 
+  it("F-145 taking control waits for current input and holds the next bot until handback", async () => {
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const perform = vi.fn<ComputerHost["perform"]>(async (action) => {
+      if (action.action === "type") {
+        started.resolve();
+        await gate.promise;
+      }
+      return action.action === "screenshot"
+        ? { status: "picture", width: 100, height: 100, png: PNG.toString("base64") }
+        : { status: "confirmed" };
+    });
+    const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({
+      status: "frame",
+      jpeg: "private-view",
+    }));
+    const e = await engine({ computerHost: { perform, preview, close: vi.fn() } });
+    for (const botId of ["ada", "bo"]) e.commit("computer.permission", { botId, on: true });
+    const { taskId, token } = await e.working();
+    const a = await e.client(token);
+    const peer = await owner(e.server.port);
+    const action = a.call("computer", { action: "type", text: "One" });
+    await started.promise;
+    peer.send({ t: "call", id: "pause", kind: "computer.control", payload: { take: true } });
+    peer.send({ t: "call", id: "view", kind: "computer.view", payload: { taskId, full: false } });
+    expect(await peer.next()).toMatchObject({
+      id: "view",
+      value: { working: true, control: false, jpeg: "private-view" },
+    });
+    gate.resolve();
+    expect(await peer.next()).toMatchObject({ id: "pause", value: true });
+    expect((await action).error).toBe(false);
+    e.commit("turn.stop", { turnId: e.record.snapshot(taskId).turns[0]!.id });
+    const next = await e.working("bo");
+    const b = await e.client(next.token);
+    const pending = b.call("computer", { action: "key", keys: "enter" });
+    // This task owns the Mac, but its pending action cannot be dispatched.
+    await vi.waitFor(async () => {
+      peer.send({
+        t: "call",
+        id: "held",
+        kind: "computer.view",
+        payload: { taskId: next.taskId, full: true },
+      });
+      expect(await peer.next()).toMatchObject({ value: { working: true, control: true } });
+    });
+    expect(perform).toHaveBeenCalledTimes(1);
+    peer.send({ t: "call", id: "back", kind: "computer.control", payload: { take: false } });
+    expect(await peer.next()).toMatchObject({ id: "back", value: false });
+    expect(await pending).toMatchObject({
+      error: true,
+      text: expect.stringContaining("fresh screenshot"),
+    });
+    expect(perform).toHaveBeenCalledTimes(1);
+    expect((await b.call("computer", { action: "screenshot" })).error).toBe(false);
+    expect((await b.call("computer", { action: "key", keys: "enter" })).error).toBe(false);
+    expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain("private-view");
+  });
+
   it("answers only a live session's token, never a page, and keeps the token out of the record", async () => {
     const logged = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
       vi.spyOn(console, method),

@@ -135,6 +135,11 @@
           "repoPath": "apps/desktop/packaging/computer.ts",
           "upstream": "cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz",
           "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/preview.m",
+          "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)",
+          "shipsIn": ["desktop"]
         }
       ]
     },

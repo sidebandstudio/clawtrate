@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Payload } from "../types.ts";
+import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { z } from "zod";
 import type { ComputerAction, ComputerHost, ComputerResult, Point } from "../computer.ts";
@@ -162,9 +164,61 @@ type Waiting = { turnId: string; requestId: string; open: boolean };
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
 export function computerTool(host: ComputerHost | null) {
   let owner:
-    | { botId: string; taskId: string; turnId: string; stop: AbortController; busy: boolean }
+    | {
+        botId: string;
+        taskId: string;
+        turnId: string;
+        stop: AbortController;
+        busy: boolean;
+        needsPicture: boolean;
+      }
     | undefined;
   let waiting: Waiting | undefined;
+  // This belongs to the person, not to a run. A different bot or a new turn must also wait.
+  let held: AbortController | undefined;
+  let dispatch: Promise<ComputerResult> | undefined;
+  const control: DirectCall = async ({ take }) => {
+    if (typeof take !== "boolean") return { refused: "Choose who has control." };
+    if (take) {
+      held ??= new AbortController();
+      if (owner) owner.needsPicture = true;
+      // An atomic action already sent to the Mac must settle before we acknowledge takeover.
+      await dispatch?.catch(() => undefined);
+    } else {
+      held?.abort();
+      held = undefined;
+    }
+    return { value: held !== undefined };
+  };
+
+  function view(record: ToolContext["record"]): DirectCall {
+    return async ({ taskId, full }, signal) => {
+      if (
+        !host?.preview ||
+        typeof taskId !== "string" ||
+        typeof full !== "boolean" ||
+        signal.aborted
+      )
+        return { refused: "This view is unavailable." };
+      const local = () =>
+        record.view((state) => {
+          const task = state.task(taskId);
+          const bot = task && state.bot(task.botId);
+          return bot?.status === "ready" && bot.worksOn === null;
+        });
+      if (!local()) return { refused: "This task isn't on this Mac." };
+      const frame = await host.preview(full);
+      if (signal.aborted || !local()) return { refused: "This view has ended." };
+      const run = owner;
+      const working =
+        run?.taskId === taskId &&
+        !run.stop.signal.aborted &&
+        record.view((state) => state.canUseMac(run.botId, taskId));
+      return {
+        value: { ...frame, working, control: held !== undefined && dispatch === undefined },
+      };
+    };
+  }
 
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
   async function waitForGrant(
@@ -236,6 +290,7 @@ export function computerTool(host: ComputerHost | null) {
         turnId: turn.id,
         stop: new AbortController(),
         busy: false,
+        needsPicture: held !== undefined,
       });
       if (run.turnId !== turn.id || run.busy) return refuse("This Mac is already in use.");
       if (run.stop.signal.aborted) return refuse(stopped);
@@ -264,7 +319,25 @@ export function computerTool(host: ComputerHost | null) {
         }
         let result: ComputerResult = { status: "ready" };
         while (!signal.aborted && allowed()) {
-          if (result.status === "ready") result = await host.perform(action, signal);
+          if (result.status === "ready") {
+            if (held) {
+              const resume = AbortSignal.any([signal, held.signal]);
+              await new Promise<void>((resolve) =>
+                resume.addEventListener("abort", () => resolve(), { once: true }),
+              );
+              continue;
+            }
+            // Never play a queued click or keystroke into a window the person may have changed.
+            if (run.needsPicture && action.action !== "screenshot")
+              return refuse("Control returned. Take a fresh screenshot before continuing.");
+            const sent = (dispatch = host.perform(action, signal));
+            try {
+              result = await sent;
+              if (result.status === "picture" && !held) run.needsPicture = false;
+            } finally {
+              if (dispatch === sent) dispatch = undefined;
+            }
+          }
           if (result.status !== "accessibility" && result.status !== "recording") break;
           result = await waitForGrant(context, turn.id, result.status, signal);
         }
@@ -279,15 +352,20 @@ export function computerTool(host: ComputerHost | null) {
   return {
     tool,
     close,
-    callers(commit: ToolContext["commit"]): Record<string, DirectRequest> {
+    callers(
+      commit: ToolContext["commit"],
+      record: ToolContext["record"],
+    ): Record<string, DirectRequest | DirectCall> {
       return {
-        "computer.set"({ botId, on }) {
+        "computer.view": view(record),
+        "computer.control": control,
+        "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });
           return receipt.status === "refused"
             ? { refused: receipt.error ?? stopped }
             : { value: null };
         },
-        "computer.settings"({ turnId, requestId }) {
+        "computer.settings"({ turnId, requestId }: Payload) {
           if (!waiting || waiting.turnId !== turnId || waiting.requestId !== requestId)
             return { refused: "This request has ended." };
           waiting.open = true;

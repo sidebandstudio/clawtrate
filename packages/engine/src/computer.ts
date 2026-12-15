@@ -19,8 +19,13 @@ export type ComputerResult =
   | { status: "picture"; png: string; width: number; height: number }
   | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" };
 
+/** Only the owner can ask for these. A preview never becomes an agent's screenshot. */
+export type ComputerPreview =
+  { status: "frame"; jpeg: string } | { status: "locked" | "display" | "recording" | "failed" };
+
 /** Owned by the desktop app. Ending a run discards its picture and stops its driver. */
 export interface ComputerHost {
+  preview?(full: boolean): Promise<ComputerPreview>;
   perform(action: ComputerAction, signal: AbortSignal): Promise<ComputerResult>;
   close(): void;
 }

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ComputerAction, ComputerHost, ComputerResult, Point } from "@clawtrate/engine";
+import { screenPreview } from "./preview.ts";
 import { startDriver, type Driver } from "./driver.ts";
 
 const target = { kind: "desktop", display_id: "primary" };
@@ -171,7 +172,8 @@ export function appComputer(
   accessible: () => boolean,
   open: (url: string) => Promise<void>,
 ): ComputerHost {
-  return macComputer(
+  const preview = screenPreview(join(helpers, "ClawtrateConsole"));
+  const host = macComputer(
     async () => {
       const { stdout } = await promisify(execFile)(join(helpers, "ClawtrateConsole"), [], {
         timeout: 2000,
@@ -184,4 +186,12 @@ export function appComputer(
     (signal) => startDriver(join(helpers, "cua-driver"), signal),
     open,
   );
+  return {
+    perform: host.perform,
+    preview: preview.read,
+    close() {
+      preview.close();
+      host.close();
+    },
+  };
 }
