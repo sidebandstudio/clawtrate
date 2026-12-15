@@ -1168,6 +1168,7 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-screen" }, 20_000),
         waitFor(row("5-hour", 42), 60_000),
         see(row("weekly", 18)),
+        scrollTo({ text: "No limits reported for .*" }, "DOWN"),
         still,
       ]);
       // No window is named by the agent's own id, as a heading or in its sentence.
@@ -6645,7 +6646,13 @@ describe("the iOS app", () => {
         scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
       ]);
       await shoot("engine-providers", "dark");
+      await steps("engine-providers-sign-in", [
+        scrollTo({ id: "provider-opencode:opencode" }, "DOWN"),
+        scrollTo({ id: "providers-sign-in" }, "DOWN"),
+      ]);
+      await shoot("engine-providers-sign-in", "dark");
       await steps("engine-providers-rename", [
+        scrollTo({ id: `provider-rename-codex:${frame}` }, "UP"),
         tap({ id: `provider-rename-codex:${frame}` }),
         waitFor({ id: "provider-rename-field" }, 20_000),
         typeInto("provider-rename-field", "Glasshouse"),

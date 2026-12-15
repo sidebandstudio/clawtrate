@@ -846,6 +846,13 @@ const clock = {
     }),
 };
 
+/** An agent's program a look finds on the computer, signed out: it runs nothing. */
+class SignedOutAgent extends ScriptedAgent {
+  async look(): Promise<AgentLook> {
+    return { found: true, signedIn: false };
+  }
+}
+
 export async function serveEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-engine-"));
   const credential = randomBytes(32).toString("base64url");
@@ -877,7 +884,12 @@ export async function serveEngine() {
     const engine = await startEngine({
       home: join(home, "engine"),
       ownerSecret: credential,
-      agents: new Map([["codex", agent]]),
+      // OpenCode and Kiro there but signed out: they sign in only in their own terminal.
+      agents: new Map<string, ScriptedAgent>([
+        ["codex", agent],
+        ["opencode", new SignedOutAgent({ turns: [] })],
+        ["kiro", new SignedOutAgent({ turns: [] })],
+      ]),
       env: {},
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
