@@ -287,7 +287,10 @@ describe("Kiro, offered", () => {
     ]);
     const { peer } = await engineWith(adapter);
     await shellWith(peer, settled);
-    const { botId, taskId, bot } = await botOn(peer, { permissions: "ask" });
+    const { botId, taskId, bot } = await botOn(peer, {
+      permissions: "ask",
+      instructions: "Answer in short words.",
+    });
     // No model named: Kiro's own, so nothing asks for one first.
     expect(bot.model).toBe("auto");
     expect(await send(peer, "command", "message.send", { taskId, text: "Hello" })).toMatchObject({
@@ -300,6 +303,8 @@ describe("Kiro, offered", () => {
     expect(opened[0]!.permissionMode).toBeUndefined();
     expect(opened[0]!.instructions).toContain("Helps.");
     expect(opened[0]!.instructions).not.toContain(ASKS_FIRST_TEXT);
+    // Kiro reads its folder's AGENTS.md itself: the engine doesn't hand it a second time.
+    expect(opened[0]!.instructions).not.toContain("Answer in short words.");
 
     // Another model: the same session takes it for the next turn.
     expect(

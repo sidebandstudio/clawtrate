@@ -199,6 +199,7 @@ function relayScript(turn: TurnInput): ScriptStep[] | undefined {
     return [
       tool("route", "ask_question", { question: NEEDED.question, options: [...NEEDED.options] }),
       say(NEEDED.waiting),
+      ...(text.includes("keep working") ? [{ type: "pause" as const, ms: 1 }] : []),
     ];
   // A late answer, as the engine sends it (packages/engine/src/turns/commands.ts, answerAsMessage).
   const late = /^Answer to "(.+)": (.+)$/.exec(text);

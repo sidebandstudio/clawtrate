@@ -2214,6 +2214,28 @@ describe("a bot's questions and the person's answers", () => {
     expect(answer).not.toHaveProperty("steered");
   });
 
+  it("F-113: forwarding moves the same answer with its reactions into the next turn", () => {
+    const record = applyEvents(empty, [
+      ...firstAnswered,
+      event("message.reacted", { messageId: "a1", reactions: ["\u{1f44d}"] }),
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("turn.queued", {
+        turnId: "u2",
+        messageId: "a1",
+        forwardedAnswer: `Answer to "${ROSES}": Roses`,
+        ordinal: 7,
+      }),
+    ]);
+    expect(record.messages.at(-1)).toMatchObject({
+      id: "a1",
+      reactions: ["\u{1f44d}"],
+      turnId: null,
+      ordinal: 7,
+      text: `Answer to "${ROSES}": Roses`,
+    });
+    expect(transcriptOf("t1", record, 5).outbox.map((message) => message.text)).toEqual(["Roses"]);
+  });
+
   it("an answer after the turn ended looks the same: the answer's words, with its question", () => {
     const record = applyEvents(empty, [
       ...started,

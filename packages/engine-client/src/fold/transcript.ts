@@ -79,7 +79,16 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
         ],
       }
     : {
-        files: [{ artifactId: file.id, name, mimeType: file.type, sizeBytes: file.size, ...sent }],
+        files: [
+          {
+            artifactId: file.id,
+            name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            ...sent,
+            ...(file.updates && { updates: file.updates }),
+          },
+        ],
       };
 }
 

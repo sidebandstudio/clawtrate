@@ -358,7 +358,16 @@ export function queueTurn(
 /** Each changes its rows, then the task's status. */
 const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
   "turn.queued"(db, event) {
-    queueTurn(db, event, value(event, "turnId"), value(event, "messageId"));
+    const messageId = value(event, "messageId");
+    const { forwardedAnswer, ordinal } = event.payload;
+    if (typeof forwardedAnswer === "string") {
+      // The earlier turn never took the answer. Only the new turn can mark it handed.
+      db.prepare(
+        `UPDATE messages SET text = ?, ordinal = ?, turn_id = NULL, calls_before = NULL,
+           handed_at = NULL WHERE id = ?`,
+      ).run(forwardedAnswer, Number(ordinal), messageId);
+    }
+    queueTurn(db, event, value(event, "turnId"), messageId);
   },
   "turn.began"(db, event) {
     // The subscription it runs on, kept whatever the bot runs on later, and, for a named one, the

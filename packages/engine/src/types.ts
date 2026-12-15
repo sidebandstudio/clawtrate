@@ -180,6 +180,8 @@ export interface StateView
   taskFileBytes(taskId: string): number;
   /** The first file the task's bot handed over in it with these bytes, by their hash. */
   handedFile(taskId: string, hash: string): string | undefined;
+  /** The delivery most recently handed or linked at this path in the task. */
+  handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /**

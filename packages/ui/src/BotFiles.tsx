@@ -112,7 +112,7 @@ export const fileDetails = (file: Pick<ChatFile, "name" | "mimeType" | "sizeByte
 
 /** The row's name for its open button: "reviews-draft.pdf, PDF, 861 B. Open in the Work pane." */
 export const openName = (file: ChatFile) =>
-  `${[file.name, ...metaLine(file).split(" · ")].join(", ")}. Open in the Work pane.`;
+  `${[file.name, ...(file.updates ? ["Updated"] : []), ...metaLine(file).split(" · ")].join(", ")}. Open in the Work pane.`;
 
 function BotFile({
   taskKey,
@@ -186,7 +186,12 @@ function BotFile({
       </span>
       <span className="bot-file-text">
         <span className="bot-file-name">{file.name}</span>
-        {details && <span className="bot-file-details">{details}</span>}
+        {details && (
+          <span className="bot-file-details">
+            {file.updates && <span className="chip-tag">Updated · </span>}
+            {details}
+          </span>
+        )}
       </span>
     </>
   );
