@@ -66,8 +66,9 @@
         - text: Hide full request
         - term: Asked by
         - definition: Otto
-    - paragraph: Otto stopped when Clawtrate restarted.
-    - button "Try again"
+    - paragraph:
+      - text: Otto stopped when Clawtrate restarted.
+      - button "Try again"
     - status
   - button "Attach files"
   - textbox "Message Otto"

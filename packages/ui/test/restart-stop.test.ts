@@ -113,8 +113,13 @@ describe("a run the engine stopped when it restarted", () => {
     const { renderer } = mount(stopped(true));
     const notes = renderer.root.findAllByProps({ "data-testid": "stop-note" });
     expect(notes).toHaveLength(1);
-    const lines = notes[0]!.findAllByType("p").map(words);
-    expect(lines).toEqual(["Otto stopped when Clawtrate restarted."]);
+    // One row: the line, then its Try again.
+    const lines = notes[0]!.findAllByType("p");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.findAllByType("b").map(words)).toEqual([
+      "Otto stopped when Clawtrate restarted.",
+    ]);
+    expect(lines[0]!.findAllByType("button").map(words)).toEqual(["Try again"]);
     renderer.unmount();
   });
 

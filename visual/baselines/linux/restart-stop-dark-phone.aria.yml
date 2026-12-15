@@ -22,8 +22,9 @@
     - group:
       - text: Not answered Delete /srv/media/cache/thumbs?
       - time
-    - paragraph: Otto stopped when Clawtrate restarted.
-    - button "Try again"
+    - paragraph:
+      - text: Otto stopped when Clawtrate restarted.
+      - button "Try again"
     - status
   - button "Attach files"
   - textbox "Message Otto"

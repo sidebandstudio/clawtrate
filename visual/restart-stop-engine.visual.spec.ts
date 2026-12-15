@@ -134,7 +134,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const transcript = page.getByTestId("transcript");
       const note = transcript.getByTestId("stop-note");
       await expect(note).toHaveCount(1);
-      await expect(note.locator("p")).toHaveText(["Otto stopped when Clawtrate restarted."]);
+      await expect(note.locator("p")).toHaveCount(1);
+      await expect(note.locator("p b")).toHaveText("Otto stopped when Clawtrate restarted.");
       await expect(note.getByRole("button", { name: "Try again" })).toBeEnabled();
       await expect(transcript.getByText(/engine restarted|no local Stop|Closed/)).toHaveCount(0);
       const card = transcript.getByTestId("approval-card");

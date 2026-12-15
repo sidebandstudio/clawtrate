@@ -401,11 +401,7 @@ function RunEndingCard({
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <div>
           <p>
-            <b>{bot.name} stopped when Clawtrate restarted.</b>
-          </p>
-          {handoffs.length > 0 && <HandoffList lines={handoffs} />}
-          {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
-          <div className="turn-note-actions">
+            <b>{bot.name} stopped when Clawtrate restarted.</b>{" "}
             <button
               type="button"
               className="button"
@@ -415,7 +411,9 @@ function RunEndingCard({
             >
               Try again
             </button>
-          </div>
+          </p>
+          {handoffs.length > 0 && <HandoffList lines={handoffs} />}
+          {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
         </div>
       </div>
     );
