@@ -1378,6 +1378,7 @@ div.status-line:hover {
 
 .shortcuts-title {
   margin: 0 0 10px;
+  font-size: inherit;
   font-weight: var(--weight-strong);
 }
 

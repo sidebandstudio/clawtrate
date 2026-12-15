@@ -46,8 +46,10 @@
     - heading "Rotate the logs on every machine in the rack before the disks fill up again" [level=1]
     - paragraph: "Context: 10,275 of 128,000 tokens"
     - text: Today 5:37 PM
-    - paragraph: Rotate the logs on every machine in the rack before the disks fill up again.
-    - paragraph: Rotating logs on rack-2
+    - group "You":
+      - paragraph: Rotate the logs on every machine in the rack before the disks fill up again.
+    - group "Otto":
+      - paragraph: Rotating logs on rack-2
     - group "Otto, thinking.": Thinking
     - status
   - button "Attach files"

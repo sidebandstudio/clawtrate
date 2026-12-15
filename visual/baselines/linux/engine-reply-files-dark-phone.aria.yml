@@ -7,26 +7,29 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:21 PM
-    - paragraph: Show me the report before and after
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Show me the report before and after
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Page 1 shows the trail changes.
+    - group "Otto":
+      - paragraph: Page 1 shows the trail changes.
     - button "Trail report, before and after.pdf, PDF, 123 KB. Open in the Work pane.": Trail report, before and after.pdf PDF · 123 KB
     - button "Save Trail report, before and after.pdf": Save
     - status
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: I compared the two drafts. The ridge section is shorter now, and the crew's notes are in.
-    - paragraph:
-      - button "Trail report, before and after.pdf"
-      - text: ·
-      - button "Trail report.docx"
-      - text: · The crew's notes
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: I compared the two drafts. The ridge section is shorter now, and the crew's notes are in.
+      - paragraph:
+        - button "Trail report, before and after.pdf"
+        - text: ·
+        - button "Trail report.docx"
+        - text: · The crew's notes
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

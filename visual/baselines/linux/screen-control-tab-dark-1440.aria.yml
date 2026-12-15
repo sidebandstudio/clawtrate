@@ -41,11 +41,13 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:10 PM
-    - paragraph: Take a screenshot of the computer's screen and tell me what's open.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Take a screenshot of the computer's screen and tell me what's open.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: "I can't see the screen: this gateway has nothing set up to control it."
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: "I can't see the screen: this gateway has nothing set up to control it."
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 1 action 1 failed
     - status

@@ -264,9 +264,9 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
         {...track}
       >
         <header className="request-head">
-          <h3 className="request-title" id={`${domId}-title`}>
+          <h2 className="request-title" id={`${domId}-title`}>
             {card.plugin?.title}
-          </h3>
+          </h2>
         </header>
         {env.connection.scopes.includes("owner") && <ComputerActions card={card} />}
       </section>
@@ -604,7 +604,7 @@ function PendingApproval({
       {...track}
     >
       <header className="request-head">
-        <h3 className="request-title">{view.title}</h3>
+        <h2 className="request-title">{view.title}</h2>
         <span className="tag" data-tone="warn">
           Needs approval
         </span>

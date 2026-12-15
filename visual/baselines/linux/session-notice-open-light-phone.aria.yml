@@ -7,11 +7,13 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:38 PM
-    - paragraph: Clear the build cache in the background and tell me when it's done.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Clear the build cache in the background and tell me when it's done.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Started. I'll tell you when it finishes.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: Started. I'll tell you when it finishes.
+    - toolbar "Actions for Otto's message":
       - button "More"
     - paragraph: The gateway started a turn by itself
     - group:
