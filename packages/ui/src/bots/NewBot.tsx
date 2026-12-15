@@ -643,6 +643,19 @@ export function NewBot({
       <BackIcon />
     </button>
   );
+  // Where no agent is ready, the way to the welcome's list of agents to set up: Create stays off.
+  const setUpAgents = canSetUp && (
+    <button
+      type="button"
+      className="button"
+      data-size="lg"
+      onClick={() => {
+        if (requestAgentsPage(null, "new-bot")) onClose();
+      }}
+    >
+      Set up Claude Code or Codex
+    </button>
+  );
 
   if (first && madeFirst !== null) {
     // The first bot is made: each starter ticked is added in turn, then its conversation opens.
@@ -787,6 +800,7 @@ export function NewBot({
             {line}
           </p>
         )}
+        {offered && candidates.length === 0 && !preparing && setUpAgents}
       </>
     );
   } else if (step === "look") {
@@ -891,13 +905,10 @@ export function NewBot({
     const loading = accounts.status === "loading" || accounts.status === "idle";
     // Why Create is off for want of an account that can answer.
     const chosenAccount = accounts.accounts.find((each) => each.id === draft.account) ?? null;
+    const anyReady = accounts.accounts.some((each) => engineState(each, computer) === null);
     const line =
       !loading && accounts.accounts.length > 0 && (draft.account === null || chosenAccount !== null)
-        ? engineCreateLine(
-            chosenAccount,
-            accounts.accounts.some((each) => engineState(each, computer) === null),
-            computer,
-          )
+        ? engineCreateLine(chosenAccount, anyReady, computer)
         : null;
     // An agent that listed its models offers them; one with only its default says it in words.
     const listed = provider !== null && modelsOf(accounts, provider).length > 1;
@@ -1030,6 +1041,7 @@ export function NewBot({
             {line}
           </p>
         )}
+        {!loading && accounts.accounts.length > 0 && !anyReady && setUpAgents}
         {!canSubmitHere && engineWait("reconnecting")}
       </>
     );

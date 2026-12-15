@@ -155,6 +155,43 @@ async function emptyAccountStep(page: Page, engine: boolean, agents = engine) {
   await expect(newBot(page).getByTestId("no-accounts")).toBeVisible();
 }
 
+/**
+ * No agent ready on the engine: Claude Code isn't on this Mac and Codex isn't signed in, its
+ * subscriptions with it, as the engine's agent rows and its client's fold say.
+ */
+async function noneReady(page: Page) {
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) => ({
+          ...each,
+          status: each.provider === "claude" ? ("not-found" as const) : ("missing" as const),
+        })),
+      },
+      engineAgents: (["claude", "codex"] as const).map((agent) => ({
+        agent,
+        state: agent === "claude" ? ("not-found" as const) : ("not-signed-in" as const),
+        canInstall: true,
+        canSignIn: true,
+        installCommand: null,
+        installing: false,
+        installUnfinished: false,
+        signingIn: false,
+        lastSignIn: null,
+      })),
+    })),
+  );
+}
+
+const NONE_READY = "Neither Claude Code nor Codex is ready on this Mac yet.";
+const SET_UP_AGENTS = "Set up Claude Code or Codex";
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`New bot on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -227,6 +264,43 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-set-up-back-dark-${size.name}.png`);
+    });
+
+    test("F-034: with no agent ready, Account says so and Set up opens the agents to set up; Create stays off", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onEngine(page);
+      await noneReady(page);
+      await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+      await page.getByRole("button", { name: "Next" }).click();
+      const dialog = newBot(page);
+      await expect(dialog.getByText(NONE_READY, { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Create and set up" })).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-none-ready-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: SET_UP_AGENTS }).click();
+      await expect(page.getByTestId("first-run")).toBeVisible();
+      await expect(newBot(page)).toHaveCount(0);
+    });
+
+    test("F-034: first-bot setup with no agent ready says so, with Set up; Create bot stays off", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=first-bot&access=admin&accounts=none");
+      await onEngine(page);
+      const dialog = newBot(page);
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await noneReady(page);
+      await expect(dialog.getByText(NONE_READY, { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeDisabled();
+      await expect(dialog.getByRole("button", { name: SET_UP_AGENTS })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-engine-none-ready-dark-${size.name}.png`);
     });
 
     test("first-bot setup lists every account, one that can't answer saying why", async ({

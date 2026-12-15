@@ -149,7 +149,9 @@ test.describe("the rail", () => {
     await bot(page, "Juniper").click();
     await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
     await expect(page.getByRole("heading", { level: 2, name: "Nothing here yet" })).toBeVisible();
-    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper anything. Bigger work can go in its own task."),
+    ).toBeVisible();
     // No session is made for it, and its tasks are as they were.
     await expect(
       page.getByRole("list", { name: "Juniper's tasks" }).getByTestId("task"),
@@ -173,7 +175,9 @@ test.describe("the rail", () => {
     await expect(
       page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toHaveCount(0);
+    await expect(
+      page.getByText("Ask Juniper anything. Bigger work can go in its own task."),
+    ).toHaveCount(0);
   });
 
   test("F-676: a starter's job changed in Settings takes its line away at once", async ({
@@ -199,7 +203,9 @@ test.describe("the rail", () => {
     await field.press("Enter");
     await expect(page.getByTestId("bot-job")).toContainText("Plans my week.");
     await expect(ask).toHaveCount(0);
-    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper anything. Bigger work can go in its own task."),
+    ).toBeVisible();
   });
 
   test("F-676: a starter's job is read again on the next connection after its reads failed", async ({
@@ -221,7 +227,9 @@ test.describe("the rail", () => {
           ).clawtrateFixture.sent.filter((command) => command.type === "readBotJob").length,
       );
     await expect.poll(reads, { timeout: 15_000 }).toBe(10);
-    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper anything. Bigger work can go in its own task."),
+    ).toBeVisible();
     await page.evaluate(() =>
       (
         window as unknown as {

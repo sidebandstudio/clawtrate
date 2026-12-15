@@ -1155,7 +1155,8 @@ function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState 
       bot={bot}
       title="Nothing here yet"
       body={
-        (job && starterAsk(job, bot.name)) ?? `Ask ${bot.name} anything, or to put work in a task.`
+        (job && starterAsk(job, bot.name)) ??
+        `Ask ${bot.name} anything. Bigger work can go in its own task.`
       }
     />
   );

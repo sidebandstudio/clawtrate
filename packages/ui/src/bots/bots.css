@@ -244,9 +244,20 @@
   padding-block: 11px;
 }
 
-/* Its field, while it is changed, takes the rest of the row. */
+/* Its field, while it is changed, takes the rest of the row, its focus ring whole. */
 .b-job-fact dd:has(> .b-job-field) {
   flex: 1;
+  overflow: visible;
+}
+
+.b-job-field {
+  text-align: left;
+}
+
+.in-place-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
 }
 
 .b-job-text {
@@ -749,6 +760,12 @@ button.b-choice[data-state="unready"]:hover {
 
 .b-pair[data-alone] {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* In a narrow pane a task's model name wraps rather than losing its end. */
+.task-model-pair .b-select span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .b-select {

@@ -89,6 +89,23 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await expect(page).toHaveScreenshot(`task-model-engine-saving-dark-${size.name}.png`);
     });
 
+    test(`F-045: on the engine, one Model heading, and Effort a model has none of as words with why, ${size.name}`, async ({
+      page,
+    }) => {
+      await openFixture(page, `${DETAILS}&taskmodel=set`);
+      await onEngine(page);
+      const pane = page.getByTestId("work-panel");
+      await expect(pane.getByText("Model", { exact: true })).toHaveCount(1);
+      await expect(page.getByTestId("task-model-select")).toHaveText("Codex's default");
+      await expect(page.getByTestId("task-effort-select")).toHaveCount(0);
+      await expect(page.getByTestId("task-effort")).toContainText("Effort");
+      await expect(page.getByTestId("task-effort-line")).toHaveText(
+        "No effort levels are listed for Codex's default.",
+      );
+      await settle(page);
+      await expect(page).toHaveScreenshot(`task-model-engine-no-effort-dark-${size.name}.png`);
+    });
+
     test(`F-045: a change the gateway refused says why, ${size.name}`, async ({ page }) => {
       await openFixture(page, `${DETAILS}&taskmodel=refused`);
       await chooseEffort(page, "High");
