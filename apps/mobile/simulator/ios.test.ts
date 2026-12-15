@@ -8816,10 +8816,11 @@ describe("the iOS app", () => {
       await steps("engine-questions-open", open);
       const resting = await waitForLayout("composer at rest", (at) => at.get("composer")?.[0]);
 
-      // One question: shown in full, and the chat waits for you.
+      // One question: shown in full, once, and the chat waits for you. The answer bar shows only
+      // with the keyboard up, when the card may be out of view.
       await steps("engine-questions-ask", [
         ...toTitle,
-        see({ id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_ROUTE}`) }),
+        notSee({ id: "answer-bar" }),
         see({ id: "question-title", text: lit(ENGINE_ROUTE) }),
         see({ id: "question-dismiss", text: "Dismiss Sage's question" }),
         scrollTo({ id: "question-option-A", text: lit("A, Lake loop") }, "DOWN"),
@@ -8901,8 +8902,10 @@ describe("the iOS app", () => {
       launch({ engine: "joined" });
       await steps("engine-questions-relaunch", [
         ...open,
-        waitFor(bar, 120_000),
-        waitFor(draft),
+        waitFor(draft, 120_000),
+        notSee({ id: "answer-bar" }),
+        tap({ id: "composer-field" }),
+        waitFor(bar),
         still,
       ]);
       await shootPostures("engine-question-restored");
@@ -9031,8 +9034,8 @@ describe("the iOS app", () => {
           waitGone(jump),
         ]);
         await steps("engine-ax5-focus-answer", [
-          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
           typeInto("composer-field", "Weekend by the coast"),
+          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
         ]);
         await until("the question and composer above the keyboard", async () => {
           const boxes = await layout();

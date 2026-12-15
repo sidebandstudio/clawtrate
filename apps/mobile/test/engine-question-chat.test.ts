@@ -220,6 +220,9 @@ const textOf = (node: ReactTestInstance | string): string =>
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
+/** The field takes the focus, as a tap on it does: the keyboard comes up. */
+const focusField = (renderer: ReactTestRenderer) =>
+  act(async () => one(renderer, "composer-field").props.onFocus());
 /** Touch and hold a bubble, then choose in the system's sheet by the words on its button. */
 async function holdAndChoose(bubble: ReactTestInstance, label: string) {
   await act(async () => {
@@ -266,7 +269,13 @@ describe("a bot's question card in a chat on the engine", () => {
     await appearance("dark");
     expect(field().keyboardAppearance).toBe("dark");
     expect(renderer.root.findAll((node) => node.type === ("TextInput" as never))).toHaveLength(1);
+    // With the keyboard down the card shows the question: no bar says it twice (#2805).
+    expect(all(renderer, "answer-bar")).toHaveLength(0);
+    await focusField(renderer);
     expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    await act(async () => one(renderer, "composer-field").props.onBlur());
+    expect(all(renderer, "answer-bar")).toHaveLength(0);
+    await focusField(renderer);
     await press(one(renderer, "answer-clear"));
     expect(field().placeholder).toBe(`Ask ${chat.bot().name}`);
     focus.mockClear();
@@ -296,6 +305,7 @@ describe("a bot's question card in a chat on the engine", () => {
 
   it("F-704: after Stop and reopening, the next words are a message unless Answer is chosen", async () => {
     const { chat, renderer, runtime, transcript } = await asked();
+    await focusField(renderer);
     const runId = transcript().questions[0]!.runId!;
     await press(one(renderer, "question-own"));
     await act(async () => {
@@ -322,6 +332,7 @@ describe("a bot's question card in a chat on the engine", () => {
 
   it("F-704: closing the bar with no words survives reopening while the run waits", async () => {
     const { chat, renderer, runtime } = await asked();
+    await focusField(renderer);
     await press(one(renderer, "answer-clear"));
     await act(async () => renderer.unmount());
     const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
@@ -331,11 +342,13 @@ describe("a bot's question card in a chat on the engine", () => {
     await settle(() => all(again, "question-card").length === 1);
     expect(one(again, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
     await press(one(again, "answer-resume"));
+    await focusField(again);
     expect(one(again, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
   });
 
   it("F-704: closing a sending answer cannot turn its words into a second send", async () => {
     const { chat, renderer, transcript } = await asked();
+    await focusField(renderer);
     await act(async () => one(renderer, "composer-field").props.onChangeText("By the coast"));
     const close = one(renderer, "answer-clear");
     chat.held.hold();
@@ -352,6 +365,7 @@ describe("a bot's question card in a chat on the engine", () => {
 
   it("F-704: Answer stays disabled while a choice sends", async () => {
     const { chat, renderer } = await asked();
+    await focusField(renderer);
     await press(one(renderer, "answer-clear"));
     chat.held.hold();
     await press(one(renderer, "question-option-A"));
@@ -506,6 +520,7 @@ describe("a bot's question card in a chat on the engine", () => {
 
   it("files sent while the question is open go with their message, which waits queued behind the turn until the card is answered, then runs", async () => {
     const { chat, renderer, transcript, pickers } = await asked();
+    await focusField(renderer);
     await press(one(renderer, "answer-clear"));
     await act(async () => one(renderer, "composer-field").props.onChangeText("Take these too"));
     pickers.next = {
@@ -589,6 +604,7 @@ describe("a reply in a thread while a question is open, on the engine", () => {
 
   it("F-067 F-704: while the question waits, the thread offers no Reply, and the words stay the answer they show as", async () => {
     const { chat, renderer } = await asked(ASKING, true);
+    await focusField(renderer);
     await threadWithDraft(renderer, "By the coast");
     expect(all(renderer, "thread-write")).toHaveLength(0);
     await press(one(renderer, "thread-close"));
@@ -672,6 +688,7 @@ describe("a reply in a thread while a question is open, on the engine", () => {
 
   it("F-067 F-704: a chat opened with a file, the file removed, brings Answer back and takes Reply from a hold and VoiceOver, and a Reply pressed from before chooses no parent and sends nothing", async () => {
     const { chat, renderer } = await asked(ASKING, false, true);
+    await focusField(renderer);
     expect(all(renderer, "answer-bar")).toHaveLength(0);
     const sheet = await hold(renderer);
     expect(sheet.options.options).toContain("Reply");

@@ -379,8 +379,11 @@ export function Composer({
   );
   // How tall the attachments area is: the "/" and "@" menus leave it room.
   const [attachmentsHeight, setAttachmentsHeight] = useState(0);
+  // The answer bar keeps the question above the keyboard (F-704). With the keyboard down the card
+  // shows it, so the bar would say it twice.
+  const reply = answer && !focused ? null : replyPreview;
   const attachmentsShown =
-    !!replyPreview || attach.view.rows.length > 0 || attach.line !== null || taskKeys.length > 0;
+    !!reply || attach.view.rows.length > 0 || attach.line !== null || taskKeys.length > 0;
   const hasContent =
     text.trim() !== "" || attach.count > 0 || visibleChip !== null || taskKeys.length > 0;
   // Files go only into a named gateway's draft: one named later doesn't take them along.
@@ -1153,7 +1156,7 @@ export function Composer({
         line={attach.line}
         onRemove={attach.remove}
         onHeight={setAttachmentsHeight}
-        reply={replyPreview}
+        reply={reply}
         tasks={taskKeys.map((key) => (
           <DraftTaskChip
             key={key}
