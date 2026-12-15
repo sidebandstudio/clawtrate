@@ -75,8 +75,18 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await openFixture(page, ADMIN, "dark");
       await onEngine(page);
+      const tab = page.getByTestId("bot-settings");
       await expect(row(page)).toContainText("How it works, 4 lines · Personality, 1 line");
       await settle(page);
+      const label = (await row(page).getByText("Instructions", { exact: true }).boundingBox())!;
+      const value = row(page).locator(".b-open-value > span");
+      const summary = (await value.boundingBox())!;
+      expect.soft(summary.y).toBeGreaterThanOrEqual(label.y + label.height);
+      expect.soft(summary.x).toBeCloseTo(label.x, 0);
+      expect.soft(await value.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const instructions = (await row(page).boundingBox())!;
+      const job = (await tab.getByTestId("bot-job").boundingBox())!;
+      expect(job.y - instructions.y - instructions.height).toBeGreaterThanOrEqual(8);
       await expect(page).toHaveScreenshot(`bot-instructions-row-dark-${size.name}.png`);
     });
 
@@ -92,6 +102,11 @@ for (const size of [WIDE, PHONE]) {
     test("F-040: the page, on admin: the two files in their fields", async ({ page }) => {
       await open(page, ADMIN);
       await settle(page);
+      const personality = (await soul(page).boundingBox())!;
+      const saveButton = (await page
+        .getByRole("button", { name: "Save", exact: true })
+        .boundingBox())!;
+      expect(saveButton.y - personality.y - personality.height).toBeGreaterThanOrEqual(16);
       await expect(page).toHaveScreenshot(`bot-instructions-page-dark-${size.name}.png`);
     });
 

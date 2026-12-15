@@ -118,9 +118,11 @@
     - definition: Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default" [disabled]': Model Codex's default
+    - 'button "Model: Codex''s default" [disabled]': Codex's default
+    - heading "Permissions" [level=3]
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes" [disabled]
+    - heading "More" [level=3]
     - button "Memory"
     - text: Notifications
     - button "About Notifications" [expanded]

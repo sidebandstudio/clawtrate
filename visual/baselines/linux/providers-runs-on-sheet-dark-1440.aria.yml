@@ -145,9 +145,11 @@
           - listitem:
             - radio "Side project"
       - paragraph: Otto moves from its next task. A task that's running finishes where it started.
-    - 'button "Model: Claude Code''s default"': Model Claude Code's default
+    - 'button "Model: Claude Code''s default"': Claude Code's default
+    - heading "Permissions" [level=3]
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
+    - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]
     - button "Duplicate…"

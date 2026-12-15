@@ -61,10 +61,12 @@
       - button "Not now"
     - heading "Model" [level=3]
     - button "Runs on, openai · Work. Open.": Runs on openai · Work
-    - 'button "Model: gpt-5.5"': Model gpt-5.5
+    - 'button "Model: gpt-5.5"': gpt-5.5
     - 'button "Effort: Low"': Effort Low
+    - heading "Permissions" [level=3]
     - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
+    - heading "More" [level=3]
     - button "Memory"
     - 'button "Usage: 562,000 tokens this week. Open."': Usage 562,000 tokens this week
     - heading "Manage" [level=3]
