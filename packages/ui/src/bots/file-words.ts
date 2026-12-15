@@ -20,16 +20,16 @@ export const EXPORT_INTRO =
 export const HOLDS_HEADING = "The file will hold exactly this";
 export const CHOOSE_HEADING = "Instructions, if you choose them";
 export const EXPORT_WARNING =
-  "The file leaves out account bindings and sign-in stores. The fields you export can contain private text, credentials or paths. Review them before saving.";
+  "The file leaves out accounts and sign-ins. Check the text for private details, passwords, keys or file paths before saving.";
 export const NEVER_HEADING = "Never in a Clawtrate file";
 export const NEVER_LINES = [
   "Tool permissions and skills",
-  "Memory and About you (MEMORY.md, notes, USER.md)",
-  "Tasks and their transcripts",
+  "Memory, notes and what the bot knows about you",
+  "Tasks and their messages",
   "Routines",
   "Approvals and rules",
-  "Channel routes",
-  "Other files in the workspace folder",
+  "Which messages go to the bot",
+  "Other files in the bot's folder",
 ];
 export const CHANGED_SINCE =
   "The bot changed on the gateway since this was read. Review the new values before saving.";

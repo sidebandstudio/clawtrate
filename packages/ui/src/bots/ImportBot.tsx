@@ -311,14 +311,8 @@ export function ImportBot({
   const close = (open: string | null = null) => {
     if (!busy) onClose(open);
   };
-  const closeButton = (label = "Close", quiet = false): ReactNode => (
-    <button
-      type="button"
-      className="button"
-      data-variant={quiet ? "quiet" : undefined}
-      disabled={busy}
-      onClick={() => close()}
-    >
+  const closeButton = (label = "Close"): ReactNode => (
+    <button type="button" className="button" disabled={busy} onClick={() => close()}>
       {label}
     </button>
   );
@@ -382,6 +376,7 @@ export function ImportBot({
               <button
                 type="button"
                 className="button"
+                data-variant="primary"
                 data-b-focus=""
                 onClick={() => input.current?.click()}
               >
@@ -405,7 +400,7 @@ export function ImportBot({
         </div>
       </>
     );
-    foot = <div className="b-actions b-delete-actions">{closeButton("Cancel", true)}</div>;
+    foot = <div className="b-actions b-delete-actions">{closeButton("Cancel")}</div>;
   } else if (phase.at === "unconfirmed") {
     body = (
       <Note tone="warn" testId="copy-unconfirmed">
@@ -414,7 +409,7 @@ export function ImportBot({
     );
     foot = (
       <div className="b-actions b-delete-actions">
-        {closeButton("Close", phase.listed !== true)}
+        {closeButton()}
         {phase.listed === true && phase.botId ? (
           <button type="button" className="button" onClick={() => close(phase.botId)}>
             Open
@@ -593,10 +588,11 @@ export function ImportBot({
           </Note>
         )}
         <div className="b-actions b-delete-actions">
-          {closeButton("Cancel", true)}
+          {closeButton("Cancel")}
           <button
             type="button"
             className="button"
+            data-variant="primary"
             disabled={!canAdd}
             onClick={() => void add(chosen)}
             data-testid="import-add"

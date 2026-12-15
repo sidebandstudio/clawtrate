@@ -42,6 +42,7 @@ import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
 import { shownStamp } from "../stamp.ts";
 import { engineMachine } from "../format.ts";
+import { draftScopeOf } from "../legacy-drafts.ts";
 
 /**
  * Raw for a question: the record as the gateway sent it, which the engine keeps
@@ -95,6 +96,13 @@ export function dismissPress(card: Pick<Question, "id" | "questions">, key: stri
     ...(questionKind(card.questions[0]?.id) === "needs" ? { skip: true as const } : {}),
   };
 }
+
+/**
+ * A question's unsent answers, by connection, task and question, kept while its card is away
+ * (another bot, Settings), as a composer's draft is. In memory only; they go once it is answered
+ * or dismissed from here.
+ */
+const keptDrafts = new Map<string, Drafts>();
 
 export function QuestionCardView({ card, domId }: { card: Question; domId: string }) {
   const env = useCardEnv();
@@ -226,7 +234,12 @@ function PendingQuestion({
   const items = card.questions;
   const several = items.length > 1;
   const instant = answersAtOnce(items);
-  const [drafts, setDrafts] = useState<Drafts>({});
+  const draftKey = `${draftScopeOf(env.connection) ?? ""}|${env.taskKey}|${card.id}`;
+  const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
+  const setDrafts = (next: Drafts) => {
+    keptDrafts.set(draftKey, next);
+    setDraftsState(next);
+  };
   const [focusIndex, setFocusIndex] = useState<Record<string, number>>({});
   const draftFor = (id: string) => draftOf(drafts, id);
   const readOnly = readsOnly(env.connected, env.connection.canAnswer);
@@ -246,6 +259,7 @@ function PendingQuestion({
     const over = card.error;
     // Sent through the card's own `invoke`, which sends nothing this connection may not answer.
     void pressQuestion(bridge, env.invoke, shown, command).then((reason) => {
+      if (reason === null) keptDrafts.delete(draftKey);
       setRefused(reason === null ? null : { words: reason, over });
       setPressing(false);
     });
@@ -272,7 +286,7 @@ function PendingQuestion({
   };
 
   const type = (item: QuestionItem, own: string) =>
-    setDrafts((current) => ({ ...current, [item.id]: typedDraft(own) }));
+    setDrafts({ ...drafts, [item.id]: typedDraft(own) });
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
