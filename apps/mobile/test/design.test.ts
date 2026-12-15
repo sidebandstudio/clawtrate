@@ -41,8 +41,12 @@ describe("the iOS app's design tokens", () => {
       expect(DARK[token], `dark --${token}`).toBe(dark[token]);
     }
     const sizes = block(":root");
-    for (const [token, value] of Object.entries(SIZE_TOKENS))
-      expect(`${value}px`, `--${token}`).toBe(sizes[token]);
+    for (const [token, value] of Object.entries(SIZE_TOKENS)) {
+      const size = sizes[token];
+      if (token.startsWith("text-") && size?.endsWith("rem"))
+        expect(value, `--${token}`).toBe(Number(size.slice(0, -3)) * 16);
+      else expect(`${value}px`, `--${token}`).toBe(size);
+    }
   });
 
   it("keeps ordinary buttons visible on every dark surface by their grey", () => {
