@@ -439,6 +439,7 @@ function TaskRows({
             <button
               type="button"
               className="task"
+              aria-haspopup="menu"
               data-testid="task"
               data-key={task.key}
               data-pinned={task.pinned || undefined}
@@ -2340,6 +2341,7 @@ export function Rail({
           <button
             type="button"
             className="bot"
+            aria-haspopup="menu"
             data-testid="bot"
             data-bot={bot.id}
             data-state={summary.state ?? undefined}
@@ -2430,6 +2432,7 @@ export function Rail({
         <button
           type="button"
           className="pin"
+          aria-haspopup="menu"
           data-draggable={draggable ? "true" : undefined}
           onPointerDown={draggable ? (event) => onDragDown(event, bot.id, "pinned") : undefined}
           data-testid="bot"

@@ -264,3 +264,39 @@ for (const size of [WIDE, PHONE]) {
     });
   }
 }
+
+for (const size of [WIDE, PHONE, { name: "200%", width: 720, height: 450 }]) {
+  test.describe(`review ${size.name} dark`, () => {
+    test.use(contextFor(size));
+
+    for (const scene of ["approval-plugin", "question-single"]) {
+      test(`F-292: Review and ⌘J show the title and focus the first control of ${scene}`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=${scene}&panel=closed&gatewayName=Home`);
+        const card = page.getByTestId(testIdOf(scene));
+        const control =
+          scene === "approval-plugin"
+            ? card.locator(".request-full summary")
+            : card.getByRole("radio").first();
+        const header = page.locator(".conversation-header");
+        for (const key of ["Review", "ControlOrMeta+j"]) {
+          const transcript = page.getByTestId("transcript");
+          await transcript.focus();
+          await transcript.evaluate((el) => (el.scrollTop = el.scrollHeight));
+          await settle(page);
+          if (key === "Review")
+            await page.getByTestId("needs-you").getByRole("button", { name: key }).click();
+          else await page.keyboard.press(key);
+          await settle(page);
+          const top = await header.evaluate((el) => el.getBoundingClientRect().bottom);
+          expect((await card.boundingBox())!.y).toBeGreaterThanOrEqual(top);
+          await expect(control).toBeFocused();
+          await expect(control).toBeInViewport({ ratio: 1 });
+        }
+        if (size.name !== "200%")
+          await expect(page).toHaveScreenshot(`review-${scene}-dark-${size.name}.png`);
+      });
+    }
+  });
+}

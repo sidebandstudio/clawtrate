@@ -1,0 +1,74 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Marlow, working, 1 task, editing": Marlow editing
+    - listitem:
+      - button "Otto, working, 15 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Tidy the transcode cache, working": Tidy the transcode cache
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Show all 15"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "Home, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Tidy the transcode cache. Show details.": Otto ·Tidy the transcode cache
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Tidy the transcode cache" [level=1]
+    - text: Today 5:37 PM
+    - paragraph: Check that last night's backups finished, and tidy the transcode cache on media-box if it is still in /srv/media.
+    - 'region "Otto asks: How long should I keep the cache in /srv/scratch before deleting it?"':
+      - heading "How long should I keep the cache in /srv/scratch before deleting it?" [level=3]
+      - button "Dismiss Otto's question"
+      - radiogroup "How long should I keep the cache in /srv/scratch before deleting it?":
+        - listitem:
+          - radio "A week Delete it next Monday"
+        - listitem:
+          - radio "A month"
+        - listitem:
+          - radio "Until I say so Keep it and remind me"
+        - listitem:
+          - radio "Delete it now"
+      - text: Type your own answer
+      - textbox "Type your own answer Send this answer":
+        - /placeholder: Type your own answer
+      - button "Send this answer" [disabled]
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - text: Otto asked you a question
+  - button "Review"
+  - button "Attach files"
+  - textbox "Answer above, or message Otto"
+  - button "Stop Otto"
+  - button "Hold until you answer" [disabled]
+  - status
+- status

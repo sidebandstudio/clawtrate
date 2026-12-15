@@ -696,7 +696,7 @@ test.describe("approval cards", () => {
     await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
     await expect(approvalCard(page)).not.toBeFocused();
     await page.keyboard.press("ControlOrMeta+j");
-    await expect(approvalCard(page)).toBeFocused();
+    await expect(approvalCard(page).locator(".request-full summary")).toBeFocused();
   });
 });
 
