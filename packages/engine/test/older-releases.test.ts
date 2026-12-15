@@ -39,13 +39,16 @@ describe("the released apps checked against this engine", () => {
     expect(step).toContain(
       'CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients',
     );
-    // Each release's cases, as many as the connected test has for one; a release checked only for
-    // the kinds it is sent, that one case alone.
-    const each = read("packages/engine/test/older-clients.connected.ts").match(
-      /^ {4}it\(/gm,
-    )?.length;
+    // Each release's cases: the retry cases for every release but one checked only for the kinds
+    // it is sent, and the kinds cases for every release.
+    const source = read("packages/engine/test/older-clients.connected.ts");
+    const split = source.indexOf("on an engine offering every agent it knows");
+    expect(split).toBeGreaterThan(0);
+    const count = (text: string) => text.match(/^ {4}it\(/gm)?.length ?? 0;
     const kindsOnly = releases.filter((each) => each.kindsOnly === true).length;
-    const expected = (releases.length - kindsOnly) * (each ?? 0) + kindsOnly;
+    const expected =
+      (releases.length - kindsOnly) * count(source.slice(0, split)) +
+      releases.length * count(source.slice(split));
     expect(expected).toBeGreaterThan(0);
     expect(step).toContain(
       `ran.numTotalTests !== ${expected} || ran.numPassedTests !== ${expected}`,

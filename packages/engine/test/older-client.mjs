@@ -9,6 +9,10 @@
 //   state        what the app holds of the bots: their ids, the accounts, each bot's tasks, the
 //                agents' rows, and any error its code threw
 //   send <text>  the app's send of a message in the task it follows; answered with its id
+//   details      what its conversation holds that names another task or bot: each call's tool and
+//                whether it is drawn as a Messaged card, each message's linked threads, each
+//                message from another bot with the sender it names, and whether the app lists the
+//                task it follows, and under which bot
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -73,6 +77,46 @@ for await (const line of createInterface({ input: process.stdin })) {
           thrown,
         },
       });
+    } else if (what === "details") {
+      const transcript = client.state.transcripts[taskId];
+      const calls = [];
+      const walk = (value) => {
+        if (Array.isArray(value)) return value.forEach(walk);
+        if (value === null || typeof value !== "object") return;
+        if (typeof value.toolName === "string")
+          calls.push({
+            tool: value.toolName,
+            card: value.raw !== null && value.raw !== undefined,
+            messaged: value.messaged ?? null,
+          });
+        Object.values(value).forEach(walk);
+      };
+      walk(transcript?.runs ?? []);
+      const listedUnder = Object.entries(client.state.tasksByBot).find(([, tasks]) =>
+        tasks.some((task) => task.key === taskId),
+      )?.[0];
+      out({
+        details: {
+          calls,
+          links: [...(transcript?.items ?? []), ...(transcript?.outbox ?? [])].flatMap(
+            (item) => item.links ?? [],
+          ),
+          senders: (transcript?.interSession ?? []).map((each) => ({
+            label: each.senderLabel,
+            agent: each.senderAgentId,
+            from: each.sourceSessionKey,
+          })),
+          listedUnder: listedUnder ?? null,
+          thrown,
+        },
+      });
+    } else if (what === "stopall") {
+      const running = (client.state.transcripts[taskId]?.runs ?? []).filter(
+        (run) => run.state === "running" || run.state === "queued",
+      );
+      for (const run of running)
+        await session.apply({ type: "stopRun", key: taskId, runId: run.id });
+      out({ stopped: running.map((run) => run.id) });
     } else if (what === "send") {
       const text = line.slice("send ".length);
       const sentMessage = await session.apply({
