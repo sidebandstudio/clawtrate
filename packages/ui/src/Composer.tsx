@@ -198,6 +198,36 @@ const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "")
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
+/** Whether the composer holds a message: words, or a file, chip, quote or task with none. */
+export const holdsContent = (draft: {
+  text: string;
+  files: readonly unknown[];
+  tokens: readonly unknown[];
+  quotes: readonly unknown[];
+  linked: readonly unknown[];
+}) =>
+  draft.text.trim().length > 0 ||
+  draft.files.length > 0 ||
+  draft.tokens.length > 0 ||
+  draft.quotes.length > 0 ||
+  draft.linked.length > 0;
+
+/**
+ * What Escape in the message field does while a run can be stopped. A menu left open as focus came
+ * back to the field (⌘I) takes it first: the composer's own closes, and with another open the run
+ * goes on. Then it stops the run, as ⌘. does, but only from an empty field: Escape also dismisses
+ * a mistake, and a draft, files included, keeps the run. A held key's repeats stop nothing, nor
+ * does an Escape an input method took (229, as for Enter).
+ */
+export function fieldEscape(
+  event: { repeat: boolean; isComposing: boolean; keyCode: number },
+  field: { menu: boolean; otherMenu: boolean; draft: boolean },
+): "menu" | "stop" | null {
+  if (event.repeat || event.isComposing || event.keyCode === 229) return null;
+  if (field.menu) return "menu";
+  return field.otherMenu || field.draft ? null : "stop";
+}
+
 export type Notice = {
   id: string;
   title: string;
@@ -610,12 +640,7 @@ export function Composer({
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
-  const hasContent =
-    text.trim().length > 0 ||
-    files.length > 0 ||
-    tokens.length > 0 ||
-    quotes.length > 0 ||
-    linked.length > 0;
+  const hasContent = holdsContent({ text, files, tokens, quotes, linked });
   const canSend = hasContent && !refused && !uploading && !attaching && holding === null;
   const refusalReason =
     holding ??
@@ -1282,22 +1307,20 @@ export function Composer({
         return;
       }
     }
-    // Escape in the field stops the task's run, as ⌘. does. An open picker takes it first (above),
-    // and so does a menu left open as focus came back to the field (⌘I): the composer's own
-    // closes, and with another open the run goes on. A held key's repeats stop nothing, nor does
-    // an Escape an input method took (229, as for Enter below).
-    if (
+    // An open picker took Escape first (above).
+    const escape =
       event.key === "Escape" &&
-      !event.repeat &&
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229 &&
       view.stoppable &&
-      (menu || !document.querySelector('[role="menu"]'))
-    ) {
+      fieldEscape(event.nativeEvent, {
+        menu: menu !== null,
+        otherMenu: document.querySelector('[role="menu"]') !== null,
+        draft: hasContent,
+      });
+    if (escape) {
       event.preventDefault();
       event.stopPropagation();
-      if (menu) setMenuState(null);
-      else stop(view.stoppable);
+      if (escape === "menu") setMenuState(null);
+      else stop(view.stoppable!);
       return;
     }
     // Up in an empty field brings back the person's latest message in this task, to edit and send
