@@ -57,6 +57,7 @@ import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
+import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
@@ -291,12 +292,10 @@ const KEYCHAIN_CHECK = keychainCheckName(
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
 function createWindow(): BrowserWindow {
+  const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   const win = new BrowserWindow({
     title: "Clawtrate",
-    width: 1320,
-    height: 840,
-    minWidth: 900,
-    minHeight: 560,
+    ...windowBounds(boundsPath),
     show: false,
     // The dark theme's ground: the app opens dark until a person chooses otherwise.
     backgroundColor: "#101112",
@@ -320,6 +319,7 @@ function createWindow(): BrowserWindow {
   win.webContents.on("before-input-event", (_event, input) => {
     win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
   });
+  rememberWindowBounds(win, boundsPath);
   win.on("closed", () => {
     if (window === win) window = null;
   });
