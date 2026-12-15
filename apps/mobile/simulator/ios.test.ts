@@ -3890,6 +3890,7 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Ada"]));
       const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
       const errands = await engineTask(
         url,
