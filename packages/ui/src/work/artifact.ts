@@ -529,11 +529,6 @@ const LIMIT = formatSize(MAX_CHAT_FILE_BYTES);
 export const ARTIFACT_WORDS = {
   loading: (name: string) => `Loading ${name}…`,
   failed: (name: string) => `Couldn't open ${name}.`,
-  readNotAllowed: (bot: string, name: string) =>
-    `${bot} can't read ${name}. It isn't allowed to read it.`,
-  readGone: (bot: string, name: string) => `${bot} can't read ${name}. It's gone.`,
-  readUnavailable: (bot: string, name: string) =>
-    `${bot} can't read ${name}. Something went wrong opening it.`,
   unsupported:
     "The gateway lists this item, but not its content, so it can't be opened or saved here.",
   notHandedOver: "The gateway didn't hand this file over, so it can't be opened or saved here.",
@@ -598,35 +593,6 @@ export const ARTIFACT_WORDS = {
   /** An address elsewhere that carries a user name or a password: its host as text, no link. */
   elsewhereNoLink: (host: string) => `This file is at ${host}, outside the gateway.`,
 } as const;
-
-/** The engine's guarded filesystem failure (`Bot <id>: <CODE>.` or `A bot: <CODE>.`). */
-const ENGINE_BOT_FAILURE = /^(?:Bot [a-z0-9]+(?:-[a-z0-9]+)*|A bot): ([A-Z][A-Z0-9_]*|failed)\.?$/;
-
-/**
- * Plain words for a failed file read in the reader, and whether Try again can help. Engine
- * filesystem refusals drop the bot's id and raw error code from the first level; access denied and
- * missing files offer no retry.
- */
-export function readFailure(
-  name: string,
-  bot: string,
-  message: string,
-): { line: string; retryable: boolean } {
-  if (message === "No such file.") {
-    return { line: ARTIFACT_WORDS.readGone(bot, name), retryable: false };
-  }
-  const code = ENGINE_BOT_FAILURE.exec(message)?.[1];
-  if (code !== undefined) {
-    if (code === "EACCES" || code === "EPERM") {
-      return { line: ARTIFACT_WORDS.readNotAllowed(bot, name), retryable: false };
-    }
-    if (code === "ENOENT") {
-      return { line: ARTIFACT_WORDS.readGone(bot, name), retryable: false };
-    }
-    return { line: ARTIFACT_WORDS.readUnavailable(bot, name), retryable: true };
-  }
-  return { line: `${ARTIFACT_WORDS.failed(name)} ${message}`, retryable: true };
-}
 
 const count = (value: number) => value.toLocaleString("en-US");
 

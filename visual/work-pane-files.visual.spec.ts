@@ -95,7 +95,12 @@ for (const size of [WIDE, PHONE])
         const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Invoking };
         const invoke = fixture.invoke.bind(fixture);
         fixture.invoke = async (command) => {
-          if (command.type === "readWorkspaceFile") throw new Error("Bot otto: EACCES.");
+          if (command.type === "readWorkspaceFile")
+            return {
+              status: "failed",
+              message: "The bot isn't allowed to read this file.",
+              retryable: false,
+            };
           const answer = (await invoke(command)) as {
             path?: string;
             entries?: Array<Record<string, unknown>>;
@@ -124,7 +129,9 @@ for (const size of [WIDE, PHONE])
       await folderRow(page, "out").click();
       await folderRow(page, "locked.txt").click();
       const failed = page.getByTestId("file-reader").getByTestId("reader-failed");
-      await expect(failed).toHaveText("Otto can't read locked.txt. It isn't allowed to read it.");
+      await expect(failed).toHaveText(
+        "Couldn't open locked.txt. The bot isn't allowed to read this file.",
+      );
       await expect(failed.getByRole("button", { name: "Try again" })).toHaveCount(0);
       await rest(page);
       await expect(page).toHaveScreenshot(`work-pane-unreadable-dark-${size.name}.png`);

@@ -24,7 +24,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS, isPreviewedPicture, readFailure, typeWords } from "./artifact.ts";
+import { ARTIFACT_WORDS, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
@@ -611,11 +611,12 @@ function Outcome({
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
-    const { line, retryable } = readFailure(name, bot, outcome.message);
     return (
       <div className="files-alert" role="alert" data-testid="reader-failed">
-        <span>{line}</span>
-        {retryable && (
+        <span>
+          {ARTIFACT_WORDS.failed(name)} {outcome.message}
+        </span>
+        {outcome.retryable !== false && (
           <button type="button" className="button" onClick={onRetry}>
             Try again
           </button>

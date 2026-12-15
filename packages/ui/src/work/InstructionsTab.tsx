@@ -209,6 +209,7 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
   const outcome = outcomes[read.name];
   const unsaved = editor.changed.includes(read);
   const editable = canEdit && !read.tooLong;
+  const tooLongError = editable ? editor.tooLongErrorOf(draft.base, draft.text) : null;
   const id = `ins-${read.name.replace(".", "-")}`;
   const status = sheetStatus({
     canEdit,
@@ -223,7 +224,7 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      if (editable && unsaved) save();
+      if (editable && unsaved && tooLongError === null) save();
     } else if (event.key === "Escape" && preview) {
       event.preventDefault();
       event.stopPropagation();
@@ -313,11 +314,15 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
           )}
         </div>
       )}
-      {outcome?.kind === "failed" && (
+      {tooLongError ? (
+        <p className="b-field-error" role="alert">
+          {tooLongError}
+        </p>
+      ) : outcome?.kind === "failed" ? (
         <p className="b-field-error" role="alert">
           Couldn't save. {outcome.error} Your text is kept here.
         </p>
-      )}
+      ) : null}
       {outcome?.kind === "unknown" && (
         <Note tone="warn">
           Clawtrate couldn't read {read.name} back: {outcome.error} Your text is kept here. Check
@@ -345,7 +350,12 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
               type="button"
               className="button"
               data-size="sm"
-              disabled={saving || !canEdit || outcome.now.tooLong}
+              disabled={
+                saving ||
+                !canEdit ||
+                outcome.now.tooLong ||
+                editor.tooLongErrorOf(outcome.now, draft.text) !== null
+              }
               onClick={async () => {
                 editor.setSaving(true);
                 const done = await editor.saveFile(read.name, draft.text, outcome.now, true);
@@ -394,7 +404,7 @@ function Sheet({ read, editor, name }: { read: InstructionRead; editor: Editor; 
             className="button"
             data-variant="primary"
             title="Save changes (⌘S or Ctrl+S)"
-            disabled={!unsaved || saving}
+            disabled={!unsaved || saving || tooLongError !== null}
             onClick={save}
           >
             Save

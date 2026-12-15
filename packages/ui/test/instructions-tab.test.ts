@@ -218,6 +218,22 @@ describe("the Instructions tab", () => {
     );
     expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
   });
+
+  it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {
+    await open();
+    const oversized = "a".repeat(80_000);
+    await type(oversized);
+    const alerts = all((node) => node.props.role === "alert");
+    expect(alerts.map((node) => node.props.children)).toContain(
+      "These instructions are too long to save. Shorten them by about a fifth.",
+    );
+    expect(button("Save")!.props.disabled).toBe(true);
+    expect(field().props.value).toBe(oversized);
+    expect(writes).toEqual([]);
+    await type("Short enough.");
+    expect(all((node) => node.props.role === "alert")).toEqual([]);
+    expect(button("Save")!.props.disabled).toBe(false);
+  });
 });
 
 describe("the sheet's status line", () => {

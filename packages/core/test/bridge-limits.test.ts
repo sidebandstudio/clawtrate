@@ -250,7 +250,7 @@ describe("bridge frames", () => {
     }
     expect(thrown).toBeInstanceOf(BridgeFrameTooLargeError);
     expect((thrown as Error).message).toBe(
-      "These instructions are too long to save. Shorten them by about four fifths.",
+      "These instructions are too long to save. Shorten them by more than half.",
     );
     expect((thrown as Error).message).not.toMatch(/\d|bytes|Shorten the message/i);
   });

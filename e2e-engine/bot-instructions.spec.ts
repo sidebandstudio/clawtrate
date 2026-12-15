@@ -81,8 +81,8 @@ test("F-040: SOUL.md changed elsewhere while its field is open is shown, not ove
 test("F-040: instructions over the save limit say so in plain words with no byte count, keep what was typed, and save once shortened", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Borage");
-  const instructions = await openInstructions(page, "Borage");
+  const botId = await seedBot(URL, "Plantain");
+  const instructions = await openInstructions(page, "Plantain");
   const agents = instructions.getByRole("textbox", { name: "How it works" });
   const save = instructions.getByRole("button", { name: "Save", exact: true });
   const oversized = "a".repeat(80_000);

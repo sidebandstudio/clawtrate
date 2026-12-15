@@ -110,18 +110,19 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
-    - tab "Files" [selected]
-    - tab "Settings"
-  - tabpanel "Files":
+    - tab "Library" [selected]
+    - tab "Instructions"
+  - tabpanel "Library":
     - button "Back to out"
     - heading "locked.txt" [level=3]
     - paragraph: out
-    - alert: Otto can't read locked.txt. It isn't allowed to read it.
+    - alert: Couldn't open locked.txt. The bot isn't allowed to read this file.
   - status
 - status

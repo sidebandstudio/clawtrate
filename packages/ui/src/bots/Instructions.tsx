@@ -9,9 +9,10 @@
 
 import {
   instructionContent,
-  instructionTooLongError,
+  instructionsTooLong,
   isJobDocument,
-  MAX_BRIDGE_FRAME_BYTES,
+  MAX_INSTRUCTION_EDIT_BYTES,
+  utf8Bytes,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
@@ -298,21 +299,13 @@ export function useInstructionsEditor({
     keep(key, name, draft);
     setDrafts((current) => ({ ...current, [name]: draft }));
   };
-  const tooLongErrorOf = (base: InstructionRead, text: string) =>
-    base.tooLong
-      ? null
-      : instructionTooLongError(
-          instructionContent(base, text),
-          info.kind === "web"
-            ? {
-                botId,
-                name: base.name,
-                expectedHash: base.hash,
-                stamp: stamp ?? { gatewayId: "", target: 0 },
-                limit: MAX_BRIDGE_FRAME_BYTES,
-              }
-            : undefined,
-        );
+  const tooLongErrorOf = (base: InstructionRead, text: string): string | null => {
+    if (base.tooLong) return null;
+    const bytes = utf8Bytes(instructionContent(base, text)).length;
+    return bytes > MAX_INSTRUCTION_EDIT_BYTES
+      ? instructionsTooLong(bytes, MAX_INSTRUCTION_EDIT_BYTES)
+      : null;
+  };
   const changed = (reads ?? []).filter((read) => {
     const draft = draftOf(read);
     return !draft.base.tooLong && draft.text !== draft.base.text;
@@ -468,6 +461,8 @@ export function useInstructionsEditor({
     saving,
     setSaving,
     changed,
+    anyTooLong,
+    tooLongErrorOf,
     live,
     saveFile,
     save,
@@ -517,6 +512,8 @@ export function BotInstructions({
     saving,
     setSaving,
     changed,
+    anyTooLong,
+    tooLongErrorOf,
     live,
     saveFile,
     save,

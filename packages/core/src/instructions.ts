@@ -17,70 +17,22 @@ export const MAX_INSTRUCTION_EDIT_BYTES = 64 * 1024;
 /** How much of a file too long to edit is shown. */
 export const INSTRUCTION_PREVIEW_CHARS = 4_000;
 
+const SHORTEN_STEPS: ReadonlyArray<readonly [number, string]> = [
+  [0.05, "Shorten them a little."],
+  [0.14, "Shorten them by about a tenth."],
+  [0.26, "Shorten them by about a fifth."],
+  [0.42, "Shorten them by about a third."],
+  [0.58, "Shorten them by about half."],
+];
+
 /**
  * Plain words for instructions that exceed their save limit: no byte count, and a share worked out
  * from the real sizes.
  */
 export function instructionsTooLong(bytes: number, limit: number): string {
   const cut = limit > 0 && bytes > limit ? (bytes - limit) / bytes : 0;
-  const how =
-    cut <= 0.05
-      ? "Shorten them a little."
-      : cut <= 0.12
-        ? "Shorten them by about a tenth."
-        : cut <= 0.22
-          ? "Shorten them by about a fifth."
-          : cut <= 0.29
-            ? "Shorten them by about a quarter."
-            : cut <= 0.4
-              ? "Shorten them by about a third."
-              : cut <= 0.58
-                ? "Shorten them by about half."
-                : cut <= 0.71
-                  ? "Shorten them by about two thirds."
-                  : cut <= 0.79
-                    ? "Shorten them by about three quarters."
-                    : cut <= 0.85
-                      ? "Shorten them by about four fifths."
-                      : "Shorten them by more than four fifths.";
+  const how = SHORTEN_STEPS.find(([upTo]) => cut <= upTo)?.[1] ?? "Shorten them by more than half.";
   return `These instructions are too long to save. ${how}`;
-}
-
-/**
- * Plain words when saving `content` would exceed the edit limit (or, on a web host, one bridge
- * frame); null when it fits.
- */
-export function instructionTooLongError(
-  content: string,
-  webFrame?: {
-    botId: string;
-    name: InstructionFile;
-    expectedHash: string | null;
-    stamp: { gatewayId: string | null; target: number };
-    limit: number;
-  },
-): string | null {
-  if (webFrame) {
-    const frameBytes = utf8Length(
-      JSON.stringify({
-        type: "command",
-        id: "999999",
-        command: {
-          type: "writeBotInstruction",
-          botId: webFrame.botId,
-          name: webFrame.name,
-          content,
-          expectedHash: webFrame.expectedHash,
-          stamp: webFrame.stamp,
-        },
-      }),
-    );
-    if (frameBytes > webFrame.limit) return instructionsTooLong(frameBytes, webFrame.limit);
-  }
-  const bytes = utf8Length(content);
-  if (bytes > MAX_INSTRUCTION_EDIT_BYTES)
-    return instructionsTooLong(bytes, MAX_INSTRUCTION_EDIT_BYTES);
-  return null;
 }
 
 /** One instruction file as read, with the part the person edits apart from Clawtrate's own. */

@@ -12,7 +12,6 @@ import {
   instructionContent,
   instructionOf,
   instructionsTooLong,
-  instructionTooLongError,
   MAX_INSTRUCTION_EDIT_BYTES,
   readInstructions,
   writeInstruction,
@@ -220,36 +219,26 @@ describe("F-040: a bot's instructions", () => {
     expect(instructionsTooLong(66_000, MAX_INSTRUCTION_EDIT_BYTES)).toBe(
       "These instructions are too long to save. Shorten them a little.",
     );
+    expect(instructionsTooLong(72_000, MAX_INSTRUCTION_EDIT_BYTES)).toBe(
+      "These instructions are too long to save. Shorten them by about a tenth.",
+    );
     expect(instructionsTooLong(80_000, MAX_INSTRUCTION_EDIT_BYTES)).toBe(
       "These instructions are too long to save. Shorten them by about a fifth.",
+    );
+    expect(instructionsTooLong(100_000, MAX_INSTRUCTION_EDIT_BYTES)).toBe(
+      "These instructions are too long to save. Shorten them by about a third.",
     );
     expect(instructionsTooLong(131_072, MAX_INSTRUCTION_EDIT_BYTES)).toBe(
       "These instructions are too long to save. Shorten them by about half.",
     );
     expect(instructionsTooLong(360_270, MAX_INSTRUCTION_EDIT_BYTES)).toBe(
-      "These instructions are too long to save. Shorten them by about four fifths.",
+      "These instructions are too long to save. Shorten them by more than half.",
     );
-    for (const bytes of [66_000, 80_000, 131_072, 360_270, 900_000]) {
+    for (const bytes of [66_000, 72_000, 80_000, 100_000, 131_072, 360_270]) {
       const words = instructionsTooLong(bytes, MAX_INSTRUCTION_EDIT_BYTES);
       expect(words).not.toMatch(/\d/);
       expect(words).not.toMatch(/bytes|message/i);
     }
-    expect(instructionTooLongError("Short.\n")).toBeNull();
-    expect(instructionTooLongError("a".repeat(80_000))).toBe(
-      "These instructions are too long to save. Shorten them by about a fifth.",
-    );
-    // Web bridge frame overhead counts JSON escaping and the command envelope.
-    const almostFull = "a".repeat(MAX_INSTRUCTION_EDIT_BYTES - 50);
-    expect(instructionTooLongError(almostFull)).toBeNull();
-    expect(
-      instructionTooLongError(almostFull, {
-        botId: "otto",
-        name: "AGENTS.md",
-        expectedHash: null,
-        stamp: { gatewayId: "engine-a", target: 1 },
-        limit: MAX_INSTRUCTION_EDIT_BYTES,
-      }),
-    ).toBe("These instructions are too long to save. Shorten them a little.");
   });
 
   it("F-040: a section that isn't Clawtrate's intact one stays in the text, as the person's own", async () => {
