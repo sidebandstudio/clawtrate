@@ -262,3 +262,62 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }
   });
 }
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`The engine's search results at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("F-731: Enter on a file result opens it in its bot's Files and closes the palette", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type("disk-2026");
+      const file = palette.getByRole("option", { name: "File notes/disk-2026-11-16.md, Otto" });
+      await expect(file).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Enter");
+      await expect(palette).toHaveCount(0);
+      const files = page.locator("#work-tabpanel-files");
+      await expect(files.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`search-engine-file-opened-dark-${size.name}.png`);
+    });
+
+    test("F-033: a message row cuts its task's title first and keeps who sent it and when", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type("disk");
+      await expect(palette.getByTestId("search-announcer")).not.toHaveText("");
+      const rows = palette.getByTestId("search-group-messages").getByRole("option");
+      await expect(rows.first()).toBeVisible();
+      // The line's last letter, the time's, is inside every box up to the line: nothing after the
+      // title is cut.
+      const cut = await rows.evaluateAll((each) =>
+        each.flatMap((row) => {
+          const line = row.querySelector(".s-first")!;
+          const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+          let last: Text | null = null;
+          while (walker.nextNode())
+            if (walker.currentNode.textContent?.trim()) last = walker.currentNode as Text;
+          const range = document.createRange();
+          range.setStart(last!, last!.length - 1);
+          range.setEnd(last!, last!.length);
+          const right = range.getBoundingClientRect().right;
+          for (let box = last!.parentElement!; ; box = box.parentElement!) {
+            if (right > box.getBoundingClientRect().right + 0.01) return [line.textContent];
+            if (box === line) return [];
+          }
+        }),
+      );
+      expect(cut).toEqual([]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`search-engine-message-rows-dark-${size.name}.png`);
+    });
+  });
+}
