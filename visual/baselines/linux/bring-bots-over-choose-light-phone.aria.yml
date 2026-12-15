@@ -52,7 +52,6 @@
       - text: Claude Code
   - paragraph:
     - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.
-    - button "About Bring your bots over" [expanded]
-  - note: "A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Sign-ins and keys are never opened: bots here use the Claude Code or Codex signed in on this Mac."
+    - button "About Bring your bots over"
   - button "Bring 4 bots over"
 - status
