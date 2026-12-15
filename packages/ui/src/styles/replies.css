@@ -131,6 +131,12 @@
   height: clamp(250px, 36vh, 360px);
 }
 
+/* A drawing sits on its card, not on the white a page is drawn on, so a drawing shorter
+   than its frame leaves no bright strip in dark mode. */
+.reply-code[data-page="svg"] .page-frame {
+  background: transparent;
+}
+
 .reply-frame-slot,
 .reply-frame-host {
   width: 100%;
