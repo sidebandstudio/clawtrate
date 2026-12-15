@@ -1057,7 +1057,7 @@ function Bubble({
 }) {
   const botName = useMessageEnv()?.botName;
   return (
-    <div className="msg" data-role="assistant" role="group" aria-label={botName}>
+    <div className="msg" data-role="assistant" role="group" aria-label={botName} tabIndex={-1}>
       <div
         className="bubble"
         title={title}
