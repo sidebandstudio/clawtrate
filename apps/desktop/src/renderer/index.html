@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' data: https:; media-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; script-src 'self' 'sha256-5yPKE3H7+qJB5ti6Xn64p/JoFL90Dh7dA7SPf28VXx0=' 'sha256-1q5VJ2QGkpvhYVjXe+hM06hE0/SngJNqZ6Bdx+CwZtw='; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'"
+      content="default-src 'self'; img-src 'self' data: https:; media-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; script-src 'self' 'sha256-QvgwsbC6h9ar0rXjrWBxucKZ+QNR1RZWnw7ojoD05hM=' 'sha256-1q5VJ2QGkpvhYVjXe+hM06hE0/SngJNqZ6Bdx+CwZtw='; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'"
     />
     <!-- Dark unless the script below finds a chosen theme. It sets the theme before the
          stylesheet and the bundle load, so the first frame is already the chosen one. -->
@@ -29,11 +29,16 @@
           scheme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
         }
         document.querySelector('meta[name="color-scheme"]').content = scheme;
-        // A chosen theme's colours, kept by the app for this first frame.
+        // A chosen theme's colours, kept by the app for this first frame. Only a plain colour in
+        // the form the app writes is painted: never a url(), var() or anything else from storage.
         const colours = paint?.[scheme];
         if (colours && typeof colours === "object") {
           for (const [name, value] of Object.entries(colours)) {
-            if (/^--[a-z0-9-]+$/.test(name) && typeof value === "string") {
+            if (
+              /^--[a-z0-9-]+$/.test(name) &&
+              typeof value === "string" &&
+              /^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|transparent)$/.test(value)
+            ) {
               root.style.setProperty(name, value);
             }
           }

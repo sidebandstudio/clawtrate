@@ -3,7 +3,14 @@
 
 import { oklch, paletteFrom, type Mode, type Palette } from "./colour.ts";
 
-export type Theme = { id: string; name: string; light: Palette; dark: Palette };
+export type Theme = {
+  id: string;
+  name: string;
+  light: Palette;
+  dark: Palette;
+  /** Made or imported on this device, not one of the gallery's own. */
+  saved?: true;
+};
 
 /** The app's own theme: nothing is painted over the stylesheet. */
 export const DEFAULT_THEME_ID = "clawtrate";
@@ -199,7 +206,3 @@ export const THEMES: readonly Theme[] = [
   seeded("Orchid", ["#fff5fe", "#8e358a", "#a898e1"], ["#271625", "#ffa4d9", "#9661de"]),
   seeded("Afterglow", ["#fff3ef", "#be3942", "#ffb161"], ["#21182a", "#ff9878", "#a95dcd"]),
 ];
-
-export function themeById(id: string | null | undefined): Theme | undefined {
-  return THEMES.find((theme) => theme.id === id);
-}
