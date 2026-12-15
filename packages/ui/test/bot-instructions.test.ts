@@ -31,9 +31,7 @@ describe("F-040: the words of a bot's instructions", () => {
   });
 
   it("F-040: a row with nothing written says so, not 0 lines", () => {
-    expect(instructionsSummary([read("AGENTS.md", 0), read("SOUL.md", 0)])).toBe(
-      "Not written yet",
-    );
+    expect(instructionsSummary([read("AGENTS.md", 0), read("SOUL.md", 0)])).toBe("Not written yet");
     expect(instructionsSummary([read("AGENTS.md", 0), read("SOUL.md", 0, true)])).toBe(
       "Not written yet",
     );
