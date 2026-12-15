@@ -449,6 +449,47 @@ test("F-022: leaving a task whose opening read the gateway refused keeps its dot
   await expect.poll(badge).toBe(before);
 });
 
+test("F-023: the open task counts while the window is minimized and leaves the badge on restore", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  const badge = () =>
+    page.evaluate(
+      () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.badge,
+    );
+  await expect.poll(badge).not.toBeNull();
+  const before = (await badge())!;
+  const visibility = (value: DocumentVisibilityState) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  await visibility("hidden");
+  await expect
+    .poll(() => sent(page, "closeSession"))
+    .toContainEqual({ type: "closeSession", key: "agent:otto:disk-space" });
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    bridge.setState((state) => {
+      const tasksByBot = bridge.getState().tasksByBot;
+      return {
+        ...state,
+        tasksByBot: {
+          ...tasksByBot,
+          otto: tasksByBot.otto!.map((task) =>
+            task.key === "agent:otto:disk-space"
+              ? { ...task, status: "waiting", waitingFor: "question", unread: true }
+              : task,
+          ),
+        },
+      };
+    });
+  });
+  await expect.poll(badge).toBe(before + 1);
+  await visibility("visible");
+  await expect.poll(badge).toBe(before);
+});
+
 test("F-022 F-023: a reply that comes while the read made on leaving a task is on its way keeps the task unread", async ({
   page,
 }) => {
