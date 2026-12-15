@@ -3,6 +3,7 @@ import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import { isClosedTo } from "./bots/bot.ts";
 import { linkBotSkills } from "./bots/index.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -38,6 +39,7 @@ import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
+import { createMachineHub } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
@@ -335,6 +337,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
     });
     const { setUp } = options;
+    // Turns on the machines bots work on, over each one's socket.
+    const machines = createMachineHub({
+      // The bots it is told of (situation.ts), so its cards name no bot it can't message.
+      names: (botId) =>
+        held
+          .shell()
+          .bots.filter(
+            (bot) =>
+              bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
+          )
+          .map(({ id, name }) => ({ id, name })),
+    });
     programs = createAgentWork({
       record,
       agents,
@@ -416,6 +430,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       sessionsChanged: settlePort,
+      machines,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
@@ -461,6 +476,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         sweep: () => sweepUnused(held, files),
       }),
       skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
+      machines,
     });
     const turns = runner;
     worker = record.startWorker({

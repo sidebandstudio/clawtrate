@@ -4,12 +4,14 @@
 // most a bot may do here, which starts at no limit; the folder each bot works in, under this
 // computer's own bots folder and named by the bot's id; and this computer's own environment and
 // sign-ins. It dials out to the home, so it needs no open port.
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   fsyncSync,
   lstatSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -17,19 +19,33 @@ import {
   writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
-import type { AgentAdapter, AgentSession, PermissionMode } from "@clawtrate/agents";
+import type {
+  AgentAdapter,
+  AgentEvent,
+  AgentSession,
+  OpenSessionInput,
+  PermissionMode,
+  RequestAnswer,
+  SteerInput,
+  TurnChoice,
+  TurnInput,
+  TurnLink,
+} from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
 import { prepareHome } from "./home.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import { Refusal } from "./refusal.ts";
-import { PING_INTERVAL_MS } from "./server.ts";
+import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
+import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
+import { engineCard } from "./tools/message-bot.ts";
 import { ENGINE_PROTOCOL, isDeviceName } from "./wire/frames.ts";
+import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
 /** This computer's switch and limit, in its home. */
 export const WORK_FILE = "work.json";
@@ -108,6 +124,174 @@ function frameOf(data: RawData | string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
+}
+
+export const NO_SUCH_SUBSCRIPTION =
+  "This computer runs a bot only on its own sign-in of the bot's agent.";
+/** What the home is told of a frame of its that isn't one this computer takes. */
+const REFUSED = "This computer didn't take that.";
+/** What the home is told of a session that failed to open for a reason of the program's own. */
+export const COULD_NOT_START = "This computer couldn't start the bot's program.";
+/** ...and of a turn, a steer or an answer its program wouldn't take. */
+export const PROGRAM_REFUSED = "The bot's program on this computer didn't take that.";
+/** At most this many sessions run here for the home, on one link and in all. */
+export const MAX_SESSIONS = 16;
+export const TOO_MANY_SESSIONS = `This computer runs at most ${MAX_SESSIONS} of the home's sessions at once.`;
+/** The conversations this computer's own sessions reported, by bot: the only ones it resumes. */
+export const CONVERSATIONS_FILE = "conversations.json";
+/** Each bot's newest this many are kept. */
+const CONVERSATIONS_KEPT = 64;
+/** How a value the agent's program was told to hide shows in what goes home. */
+const HIDDEN = "[hidden]";
+
+/**
+ * A refusal in this file's own words, which the home may be told. Anything else, such as a
+ * program's error naming a path here, reaches the home only as a fixed line.
+ */
+class Said extends Error {}
+/** A frame to the home stays within what the home takes from a socket. */
+const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
+
+/** One link's turns, as `serve` makes them. */
+interface Served {
+  receive(body: Record<string, unknown>): void;
+  close(): void;
+}
+
+/** A session the home opened on the link, and the turn it runs now, the only one its proxy takes. */
+interface Serving {
+  session?: AgentSession;
+  turnId: string | undefined;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string";
+const isNames = (value: unknown): value is { id: string; name: string }[] =>
+  Array.isArray(value) &&
+  value.every((each) => isObject(each) && isText(each.id) && isText(each.name));
+
+/** The conversations this computer's sessions reported for each bot; none when unreadable. */
+function reportedConversations(home: string): Record<string, string[]> {
+  try {
+    return (
+      readKept<Record<string, string[]>>(join(home, CONVERSATIONS_FILE), (kept) =>
+        Object.values(kept).every((ids) => Array.isArray(ids) && ids.every(isText)),
+      ) ?? {}
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** Keeps `id` as a conversation a session here reported for `botId`. */
+function keepConversation(home: string, botId: string, id: string): void {
+  try {
+    locked(home, () => {
+      const kept = reportedConversations(home);
+      const ids = [...(kept[botId] ?? []).filter((each) => each !== id), id];
+      writeKept(join(home, CONVERSATIONS_FILE), {
+        ...kept,
+        [botId]: ids.slice(-CONVERSATIONS_KEPT),
+      });
+    });
+  } catch {
+    // Busy or unwritable: that conversation starts afresh next time instead.
+  }
+}
+
+const linksOf = (value: unknown): TurnLink[] => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Said(REFUSED);
+  return value.map((link) => {
+    if (!isObject(link) || !isText(link.taskId) || !isText(link.name)) throw new Said(REFUSED);
+    return { taskId: link.taskId, name: link.name };
+  });
+};
+
+const choiceOf = (value: unknown): TurnChoice => {
+  if (!isObject(value) || typeof value.fast !== "boolean") throw new Said(REFUSED);
+  const choice: { -readonly [K in keyof TurnChoice]: TurnChoice[K] } = { fast: value.fast };
+  for (const key of ["model", "effort", "fastTier"] as const) {
+    const given = value[key];
+    if (given === undefined) continue;
+    if (!isText(given)) throw new Said(REFUSED);
+    choice[key] = given;
+  }
+  return choice;
+};
+
+/**
+ * A turn as the home sends it, taken field by field. It carries no file: a path the home names is
+ * never one here.
+ */
+function turnInputOf(value: unknown): TurnInput {
+  if (!isObject(value) || !isText(value.turnId) || !isText(value.text)) throw new Said(REFUSED);
+  if (!Array.isArray(value.files) || value.files.length > 0) throw new Said(REFUSED);
+  const { context, command, choice } = value;
+  if (!(context === undefined || isText(context))) throw new Said(REFUSED);
+  if (!(command === undefined || typeof command === "boolean")) throw new Said(REFUSED);
+  const links = linksOf(value.links);
+  return {
+    turnId: value.turnId,
+    text: value.text,
+    files: [],
+    ...(links.length > 0 && { links }),
+    ...(context !== undefined && { context }),
+    ...(command !== undefined && { command }),
+    ...(choice !== undefined && { choice: choiceOf(choice) }),
+  };
+}
+
+function steerInputOf(value: unknown): SteerInput {
+  if (!isObject(value) || !isText(value.text) || value.files !== undefined) throw new Said(REFUSED);
+  const links = linksOf(value.links);
+  return { text: value.text, ...(links.length > 0 && { links }) };
+}
+
+function responseOf(value: unknown): { requestId: string; answer: RequestAnswer } {
+  const answer = isObject(value) ? value.answer : undefined;
+  if (!isObject(value) || !isText(value.requestId) || !isObject(answer)) throw new Said(REFUSED);
+  if (isText(answer.optionId))
+    return { requestId: value.requestId, answer: { optionId: answer.optionId } };
+  if (isText(answer.text)) return { requestId: value.requestId, answer: { text: answer.text } };
+  throw new Said(REFUSED);
+}
+
+const realFolder = (folder: string): string | undefined => {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * An event as the home is sent it: a file a work item names inside the bot's folder here is named
+ * from that folder, and the folder is taken out of its detail. No path here names the home's.
+ */
+function outward(event: AgentEvent, folders: readonly (string | undefined)[]): AgentEvent {
+  if (event.type !== "work_item") return event;
+  const named = (path: string): string => {
+    if (!isAbsolute(path)) return path;
+    for (const folder of folders) {
+      if (folder === undefined) continue;
+      const inside = relative(folder, path);
+      if (inside !== "" && !inside.startsWith("..") && !isAbsolute(inside)) return inside;
+    }
+    return path;
+  };
+  let { detail } = event;
+  for (const folder of folders) {
+    if (folder !== undefined && detail !== undefined) detail = detail.replaceAll(folder, ".");
+  }
+  return {
+    ...event,
+    ...(detail !== undefined && { detail }),
+    ...(event.changes && {
+      changes: event.changes.map((change) => ({ ...change, path: named(change.path) })),
+    }),
+  };
 }
 
 /** A file this computer keeps, undefined when there is none; nothing in one is ever guessed at. */
@@ -248,6 +432,7 @@ export function stricter(
 function socketTo(address: string, pin: string | undefined): WebSocket {
   const socket = new WebSocket(socketUrl(address, pin), {
     handshakeTimeout: DIAL_MS,
+    maxPayload: HARD_FRAME_BYTES,
     ...(pin !== undefined && { rejectUnauthorized: false }),
   });
   // Every failure also closes the socket, which is where each is handled.
@@ -482,7 +667,20 @@ export interface WorkSessionAsked {
   instructions: string;
   /** The bot's own setting; none runs as the agent's program does by default. */
   permissionMode?: PermissionMode;
+  /**
+   * The subscription the turn was sent for. This computer runs only its own sign-in of each agent,
+   * named by the agent's kind; any other is refused here, never swapped for one.
+   */
+  subscription?: string;
+  resumeSessionId?: string;
+  model?: string;
+  effort?: string;
+  mode?: string;
+  fast?: boolean;
 }
+
+/** What only this computer gives a session: its own tool proxy, and the secret no event may show. */
+export type WorkSessionOwn = Pick<OpenSessionInput, "toolServer" | "secrets" | "engineToolCard">;
 
 export interface WorkOptions {
   home: string;
@@ -506,7 +704,14 @@ export interface Work {
    */
   open(
     asked: WorkSessionAsked,
-  ): Promise<{ session: AgentSession; permissionMode?: PermissionMode; limited: boolean }>;
+    own?: WorkSessionOwn,
+  ): Promise<{
+    session: AgentSession;
+    permissionMode?: PermissionMode;
+    limited: boolean;
+    /** The bot's folder here, which every turn starts in. */
+    folder: string;
+  }>;
   /** Settles once the work has ended: aborted, or the home ended this computer's session there. */
   readonly done: Promise<void>;
 }
@@ -519,12 +724,207 @@ export interface Work {
 export function startWork(options: WorkOptions): Work {
   const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
   const { botsRoot } = prepareHome(home);
-  // shortcut: a session closed another way stays here until the switch turns off or the work
-  // ends; the frames that run turns here (#2531) take it out when they end it.
+  /** Every session open here, until it closes. */
   const sessions = new Set<AgentSession>();
   /** The link, once the home has welcomed it. */
   let link: { socket: WebSocket; id: string; leaving: boolean } | undefined;
   let wake = (): void => {};
+  /** The turns the home runs over the link it is linked by now. */
+  let serving: Served | undefined;
+
+  /**
+   * Serves one link: each session the home opens on it, by the home's id for it, its calls, its
+   * events back, and its tool requests through this computer's proxy. Every session it opened ends
+   * with the link.
+   */
+  const serve = (send: (body: object) => void): Served => {
+    const opened = new Map<string, Serving>();
+    const toolCalls = new Map<string, (answer: ToolAnswer) => void>();
+    let ended = false;
+    const answer = (id: string, run: () => Promise<object | undefined>, otherwise: string): void =>
+      void run().then(
+        (value) => send({ kind: "answer", id, ok: true, ...(value && { value }) }),
+        (error: unknown) =>
+          send({
+            kind: "answer",
+            id,
+            ok: false,
+            reason: error instanceof Said ? error.message : otherwise,
+          }),
+      );
+    const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>
+      new Promise((resolve) => {
+        if (ended) return resolve({ status: 502, body: "" });
+        const id = randomUUID();
+        toolCalls.set(id, resolve);
+        send({ kind: "tool", id, sid, ...request });
+      });
+
+    const openFor = async (sid: string, body: Record<string, unknown>) => {
+      const { botId, agent, subscription, instructions, names } = body;
+      if (opened.has(sid) || !isText(botId) || !isText(agent) || !isText(subscription)) {
+        throw new Said(REFUSED);
+      }
+      if (opened.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
+      if (!isText(instructions) || !(names === undefined || isNames(names))) {
+        throw new Said(REFUSED);
+      }
+      const asked: WorkSessionAsked = { botId, agent, subscription, instructions };
+      for (const key of ["resumeSessionId", "model", "effort", "mode"] as const) {
+        const value = body[key];
+        if (value === undefined) continue;
+        if (!isText(value)) throw new Said(REFUSED);
+        asked[key] = value;
+      }
+      if (body.fast !== undefined) {
+        if (typeof body.fast !== "boolean") throw new Said(REFUSED);
+        asked.fast = body.fast;
+      }
+      if (body.permissionMode !== undefined) {
+        if (!isMode(body.permissionMode)) throw new Said(REFUSED);
+        asked.permissionMode = body.permissionMode;
+      }
+      // Its id is taken before anything waits, so a second open with it is refused.
+      const held: Serving = { turnId: undefined };
+      opened.set(sid, held);
+      let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
+      let made: Awaited<ReturnType<Work["open"]>>;
+      try {
+        // The engine's tools only when the home gave the session them, through a proxy made here.
+        if (names !== undefined) {
+          proxy = await startToolProxy(
+            (request) => forward(sid, request),
+            () => held.turnId,
+          );
+        }
+        if (ended) throw new Said(REFUSED);
+        made = await work.open(
+          asked,
+          proxy && {
+            toolServer: proxy.server,
+            secrets: [proxy.server.bearerToken],
+            engineToolCard: (tool, input) => engineCard(names!, tool, input),
+          },
+        );
+      } catch (error) {
+        proxy?.close();
+        opened.delete(sid);
+        throw error;
+      }
+      const { session, folder } = made;
+      held.session = session;
+      const folders = [folder, realFolder(folder)];
+      const secret = proxy?.server.bearerToken;
+      // Hidden here too, whatever the program does with it: the secret never goes home.
+      const hide = (event: AgentEvent): AgentEvent =>
+        secret === undefined
+          ? event
+          : (JSON.parse(JSON.stringify(event).replaceAll(secret, HIDDEN)) as AgentEvent);
+      session.subscribe((event) => {
+        if (event.type === "turn_ended" && event.turnId === held.turnId) held.turnId = undefined;
+        if (event.type === "session" && event.status === "closed") {
+          proxy?.close();
+          opened.delete(sid);
+        }
+        sendEvent(sid, hide(outward(event, folders)));
+      });
+      // The link ended while it opened.
+      if (ended) void session.close().catch(() => {});
+      const { permissionMode, limited } = made;
+      return { ...(permissionMode && { permissionMode }), limited };
+    };
+
+    const sendEvent = (sid: string, event: AgentEvent): void => {
+      const body = { kind: "event", sid, event };
+      if (Buffer.byteLength(JSON.stringify(body)) <= WORK_FRAME_BYTES) return send(body);
+      // What can't go whole goes without its call's input and detail, or its text cut.
+      let less: AgentEvent = event;
+      if (event.type === "work_item") {
+        const { input: _input, detail: _detail, ...bare } = event;
+        less = bare;
+      } else if (event.type === "message") {
+        less = { ...event, text: event.text.slice(0, WORK_FRAME_BYTES / 8) };
+      }
+      const smaller = { kind: "event", sid, event: less };
+      if (Buffer.byteLength(JSON.stringify(smaller)) <= WORK_FRAME_BYTES) send(smaller);
+    };
+
+    const callFor = async (held: Serving, call: unknown, input: unknown) => {
+      const { session } = held;
+      if (session === undefined) throw new Said(REFUSED);
+      // A turn, a steer or an answer only while this computer lets the home run bots here.
+      const working = call === "interrupt" || call === "close" || now()?.on === true;
+      if (!working) throw new Said(SWITCH_OFF);
+      switch (call) {
+        case "start": {
+          const turn = turnInputOf(input);
+          held.turnId = turn.turnId;
+          try {
+            await session.startTurn(turn);
+          } catch (error) {
+            held.turnId = undefined;
+            throw error;
+          }
+          return;
+        }
+        case "steer":
+          return session.steerTurn(steerInputOf(input));
+        case "interrupt":
+          return session.interruptTurn();
+        case "respond":
+          return session.respond(responseOf(input));
+        case "close":
+          return session.close();
+        default:
+          throw new Said(REFUSED);
+      }
+    };
+
+    return {
+      receive(body) {
+        const { kind, id, sid } = body;
+        if (kind === "tool.answer") {
+          const resolve = isText(id) ? toolCalls.get(id) : undefined;
+          if (resolve === undefined) return;
+          toolCalls.delete(id as string);
+          const { status, contentType, body: said } = body;
+          const fits =
+            Number.isInteger(status) && (status as number) >= 200 && (status as number) < 600;
+          return resolve({
+            status: fits ? (status as number) : 502,
+            ...(isText(contentType) && { contentType }),
+            body: isText(said) ? said : "",
+          });
+        }
+        if (!isText(id) || !isText(sid)) return;
+        if (kind === "open") return answer(id, () => openFor(sid, body), COULD_NOT_START);
+        if (kind === "call") {
+          const held = opened.get(sid);
+          return answer(
+            id,
+            async () => {
+              if (held === undefined) throw new Said(REFUSED);
+              await callFor(held, body.call, body.input);
+              return undefined;
+            },
+            PROGRAM_REFUSED,
+          );
+        }
+      },
+      close() {
+        ended = true;
+        for (const resolve of toolCalls.values()) resolve({ status: 502, body: "" });
+        toolCalls.clear();
+        // A turn the home can no longer hear is never left running here.
+        for (const { session } of opened.values()) void session?.close().catch(() => {});
+      },
+    };
+  };
+
+  /** Sends the home a `work` frame on `socket`, while it is open. */
+  const sendWork = (socket: WebSocket, body: object): void => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "work", body }));
+  };
 
   const closeSessions = (): void => {
     for (const session of sessions) void session.close().catch(() => {});
@@ -610,6 +1010,7 @@ export function startWork(options: WorkOptions): Work {
         // Every frame on the link is an object with its kind: anything else ends the link.
         if (link?.socket === socket) {
           if (typeof frame?.t !== "string") socket.terminate();
+          else if (frame.t === "work" && isObject(frame.body)) serving?.receive(frame.body);
           return;
         }
         // Its first answer must be the home's, as it was when this computer joined.
@@ -618,12 +1019,17 @@ export function startWork(options: WorkOptions): Work {
           return socket.terminate();
         }
         link = { socket, id: joined.id, leaving: false };
+        serving = serve((body) => sendWork(socket, body));
+        const offered = [...agents].map(([kind, adapter]) => [kind, adapter.capabilities()]);
+        sendWork(socket, { kind: "agents", agents: Object.fromEntries(offered) });
         welcomed();
         check();
       });
       socket.on("close", () => {
         cancel();
         signal.removeEventListener("abort", stop);
+        serving?.close();
+        serving = undefined;
         if (link?.socket === socket) link = undefined;
         resolve(ended ? "ended" : "lost");
       });
@@ -671,17 +1077,18 @@ export function startWork(options: WorkOptions): Work {
     closeSessions();
   });
 
-  return {
+  const work: Work = {
     done,
-    async open(asked) {
+    async open(asked, own = {}) {
       const state = readWork(home);
-      if (state.home === undefined || state.home.leaving === true) throw new Error(NOT_JOINED);
-      if (!state.on) throw new Error(SWITCH_OFF);
+      if (state.home === undefined || state.home.leaving === true) throw new Said(NOT_JOINED);
+      if (!state.on) throw new Said(SWITCH_OFF);
       if (!BOT_FOLDER.test(asked.botId) || isWindowsDevice(asked.botId)) {
-        throw new Error("That is not a bot's id.");
+        throw new Said("That is not a bot's id.");
       }
       const adapter = agents.get(asked.agent);
-      if (adapter === undefined) throw new Error(`No agent "${asked.agent}" is set up here.`);
+      if (adapter === undefined) throw new Said(`No agent "${asked.agent}" is set up here.`);
+      if (sessions.size >= MAX_SESSIONS) throw new Said(TOO_MANY_SESSIONS);
       const cwd = walk(botsRoot, [asked.botId], true)!.at(-1)!.path;
       const most = stricter(asked.permissionMode, state.limit);
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
@@ -689,13 +1096,27 @@ export function startWork(options: WorkOptions): Work {
       const permissionMode =
         most && MODES.slice(0, MODES.indexOf(most) + 1).findLast((mode) => offered.includes(mode));
       if (most !== undefined && permissionMode === undefined) {
-        throw new Error(`"${asked.agent}" here offers no mode within ${most}.`);
+        throw new Said(`"${asked.agent}" here offers no mode within ${most}.`);
       }
+      const { subscription, resumeSessionId, model, effort, mode, fast } = asked;
+      if (subscription !== undefined && subscription !== asked.agent) {
+        throw new Said(NO_SUCH_SUBSCRIPTION);
+      }
+      // Only a conversation a session here reported for this bot: the home names none of its own.
+      const resumes =
+        resumeSessionId !== undefined &&
+        reportedConversations(home)[asked.botId]?.includes(resumeSessionId) === true;
       const session = await adapter.openSession({
         cwd,
         instructions: asked.instructions,
         env: { ...env },
         ...(permissionMode && { permissionMode }),
+        ...(resumes && { resumeSessionId }),
+        ...(model !== undefined && { model }),
+        ...(effort !== undefined && { effort }),
+        ...(mode !== undefined && { mode }),
+        ...(fast !== undefined && { fast }),
+        ...own,
       });
       // The switch may have turned off, or the home been left, while it opened.
       const still = now();
@@ -706,13 +1127,22 @@ export function startWork(options: WorkOptions): Work {
         still.home.leaving
       ) {
         await session.close();
-        throw new Error(SWITCH_OFF);
+        throw new Said(SWITCH_OFF);
       }
       sessions.add(session);
+      let reported: string | undefined;
+      session.subscribe((event) => {
+        if (event.type !== "session") return;
+        if (event.status === "closed") sessions.delete(session);
+        const id = event.agentSessionId;
+        if (id !== undefined && id !== reported)
+          keepConversation(home, asked.botId, (reported = id));
+      });
       const limited = permissionMode !== asked.permissionMode;
-      return { session, ...(permissionMode && { permissionMode }), limited };
+      return { session, ...(permissionMode && { permissionMode }), limited, folder: cwd };
     },
   };
+  return work;
 }
 
 /** The first line of `stdin`, where a work code is given: never an argument, which others may see. */
