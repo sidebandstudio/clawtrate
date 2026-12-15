@@ -1907,7 +1907,7 @@ export function Conversation({
   // status owns the line instead.
   const { bots, tasksByBot } = useClawtrateState();
   const needs = bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer });
-  const lifecycle = needs?.title || (bot ? lifecycleWords(bot, active, ended) : null);
+  const lifecycle = bot ? lifecycleWords(bot, active, ended, needs?.title) : null;
   const waiting = useMemo(
     () => bots.filter((each) => tasksByBot[each.id]?.some((task) => task.status === "waiting")),
     [bots, tasksByBot],
@@ -1972,7 +1972,6 @@ export function Conversation({
       bot &&
       transcript &&
       finished &&
-      !needs &&
       now.finished !== spoken.finished &&
       now.task &&
       now.task === spoken.task &&

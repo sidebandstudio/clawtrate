@@ -98,7 +98,13 @@ const taskOf = (bot: Bot): Task =>
   }) as unknown as Task;
 
 type Run =
-  boolean | "stopping" | "stopped" | "question" | "approval" | { reply: string; earlier?: string };
+  | boolean
+  | "stopping"
+  | "stopped"
+  | "question"
+  | "question-stopped"
+  | "approval"
+  | { reply: string; earlier?: string };
 
 /** A transcript of the bot's task: idle, or with its run at `working`. */
 function transcript(bot: Bot, working: Run): Transcript {
@@ -152,12 +158,12 @@ function transcript(bot: Bot, working: Run): Transcript {
     }
     events.push(event(events.length + 1, "turn.ended", { turnId: "a", status: "finished" }));
   }
-  if (working === "question" || working === "approval") {
+  if (working === "question" || working === "question-stopped" || working === "approval") {
     events.push(
       event(3, "request.changed", {
         requestId: "ask",
         turnId: "a",
-        kind: working,
+        kind: working === "approval" ? "approval" : "question",
         prompt: "Should I delete them?",
         ...(working === "approval"
           ? {
@@ -169,6 +175,12 @@ function transcript(bot: Bot, working: Run): Transcript {
             }
           : {}),
       }),
+    );
+  }
+  if (working === "question-stopped") {
+    events.push(
+      event(4, "turn.stopping", { turnId: "a", handed: true }),
+      event(5, "turn.ended", { turnId: "a", status: "stopped", handed: true }),
     );
   }
   return transcriptOf(taskId, applyEvents(empty, events as never), 1002);
@@ -296,6 +308,14 @@ describe("the conversation's polite live region", () => {
       expect(heard).toEqual(["", words]);
     });
   }
+
+  it("F-740: announces Stopped even while the question stays open", async () => {
+    await show(view([otto], otto, true));
+    await show(view([otto], otto, "question"));
+    await show(view([otto], otto, "question-stopped"));
+    expect(tree!.root.findAllByProps({ "data-testid": "question-card" })).toHaveLength(1);
+    expect(heard).toEqual(["", "Otto asks: Should I delete them?", "Stopped"]);
+  });
 
   it("F-740: another bot needs you once each time it starts waiting", async () => {
     const showTasks = async (waiting: boolean) => {
