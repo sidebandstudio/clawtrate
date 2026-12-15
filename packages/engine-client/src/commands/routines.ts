@@ -482,21 +482,27 @@ export const ROUTINE_COMMANDS = {
       return { status: "none", reason: record.earlier ? "too-long" : "not-kept", error: null };
     const transcript = transcriptOf(taskId, record, null);
     const turn = transcript.runs.find((each) => each.anchorItemId === asked.id);
+    const messages = new Map(record.messages.map((message) => [message.id, message]));
     const items = transcript.items.filter((item) => {
       if (!turn) return false;
       if (item.runId !== undefined) return item.runId === turn.id;
-      // Older engines kept no turn id on a file. Prefer the turn still finishing
-      // at that instant, even if the next prompt was already queued.
       const at = item.timestamp;
       if (at === null || (!item.files && !item.pictures)) return false;
-      return (
-        transcript.runs.find(
-          (run) =>
-            run.startedAt !== null &&
-            run.startedAt <= at &&
-            (run.endedAt === null || at <= run.endedAt),
-        ) === turn
-      );
+      if (turn.startedAt === null || at < turn.startedAt) return false;
+      if (turn.endedAt !== null && at > turn.endedAt) return false;
+      // Older files lack a turn id. A turn can't send one before its prompt.
+      // The same routine skips a run while its last one is busy, so its next
+      // prompt proves the previous run ended. A queued chat message can't.
+      const file = messages.get(item.id)!;
+      if (file.ordinal < asked.ordinal) return false;
+      return !record.turns.some((other) => {
+        if (other.id === turn.id || other.startedAt === null || other.startedAt > at) return false;
+        if (other.endedAt !== null && other.endedAt < at) return false;
+        const prompt = messages.get(other.messageId);
+        if (!prompt) return true;
+        if (prompt.ordinal > file.ordinal) return false;
+        return prompt.checkInId !== command.id || prompt.ordinal >= asked.ordinal;
+      });
     });
     const actions =
       turn?.steps
