@@ -13,9 +13,19 @@ import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
+import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { olderEvent, olderTurns } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
-import { AGENTS, isSettleId, isStartId, LINK_NOT_YOURS, settleIdOf } from "./wire/frames.ts";
+import {
+  AGENTS,
+  isKnown,
+  isSettleId,
+  isStartId,
+  KINDS_READ_UNNAMED,
+  KNOWN_AGENTS,
+  LINK_NOT_YOURS,
+  settleIdOf,
+} from "./wire/frames.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -221,7 +231,16 @@ interface Connection {
   retries: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
+  /**
+   * The agent kinds its app reads, as it named them (`connection.understands` with `agents`), or
+   * `KINDS_READ_UNNAMED`: it is sent nothing of another (`kinds-view.ts`).
+   */
+  kinds: ReadonlySet<string>;
 }
+
+/** The most agent kinds a connection may name, and the longest name of one. */
+const MAX_KINDS_NAMED = 64;
+const MAX_KIND_CHARS = 64;
 
 const STATUS_TEXT: Record<number, string> = {
   400: "Bad Request",
@@ -357,26 +376,32 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * The shell; `full` for the owner and a device on the local network, which are told its port and
    * the computer's addresses there. Any other device is told only whether it is on.
    */
-  const shellFrame = (full: boolean): ServerFrame => {
+  const shellFrame = (full: boolean, kinds: ReadonlySet<string>): ServerFrame => {
     const shell = record.shell(clock.now(), tools?.computer !== undefined);
-    return {
-      t: "shell",
-      ...shell,
-      // Each subscription with its own sign-in, from the looks of it alone.
-      subscriptions: shell.subscriptions.map((each) => ({
-        ...each,
-        ...programs?.signInOf(each),
-      })),
-      ...(programs === undefined ? {} : { agents: programs.list() }),
-      offered: [...AGENTS],
-      runsOnItsOwn: options.runsOnItsOwn === true,
-      sharing: devices.sharing(),
-      ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
-      ...(lan === undefined ? {} : { lan: lan.shell(full) }),
-    };
+    return shellForKinds(
+      {
+        t: "shell" as const,
+        ...shell,
+        // Each subscription with its own sign-in, from the looks of it alone.
+        subscriptions: shell.subscriptions.map((each) => ({
+          ...each,
+          ...programs?.signInOf(each),
+        })),
+        ...(programs === undefined ? {} : { agents: programs.list() }),
+        offered: [...AGENTS],
+        runsOnItsOwn: options.runsOnItsOwn === true,
+        sharing: devices.sharing(),
+        ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
+        ...(lan === undefined ? {} : { lan: lan.shell(full) }),
+      },
+      kinds,
+    );
   };
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
+  /** Which shell a connection is sent: what it sees of the network, and the kinds it reads. */
+  const shellKey = (connection: Connection): string =>
+    `${seesLan(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -387,15 +412,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       shellQueued = false;
       const followers = [...connections].filter((connection) => connection.shell);
       if (followers.length === 0 || closing !== undefined) return;
-      const texts = new Map<boolean, string>();
+      const texts = new Map<string, string>();
       try {
-        for (const full of new Set(followers.map(seesLan))) {
-          texts.set(full, JSON.stringify(shellFrame(full)));
+        for (const connection of followers) {
+          const key = shellKey(connection);
+          if (!texts.has(key))
+            texts.set(key, JSON.stringify(shellFrame(seesLan(connection), connection.kinds)));
         }
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
       }
-      for (const connection of followers) sendText(connection, texts.get(seesLan(connection))!);
+      for (const connection of followers) sendText(connection, texts.get(shellKey(connection))!);
     });
   };
 
@@ -512,8 +539,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /**
    * `connection.understands`: what this connection's app understands, said once before anything of
    * a task is sent to it. `retries`: it folds a retry's own turn as kept. Answered with what the
-   * connection is sent from here on, which, once a task has been sent, stays what it was. It gives
-   * no permission; a new connection starts again without it.
+   * connection is sent from here on, which, once a task has been sent, stays what it was. `agents`:
+   * the agent kinds it reads, which it may name at any time; a shell it follows goes again at once
+   * when that changes. It gives no permission; a new connection starts again without it.
    */
   const understands = (
     connection: Connection,
@@ -527,16 +555,44 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.retries !== undefined && typeof payload.retries !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    const named = payload.agents;
+    if (
+      named !== undefined &&
+      !(
+        Array.isArray(named) &&
+        named.length <= MAX_KINDS_NAMED &&
+        named.every((each) => typeof each === "string" && each.length <= MAX_KIND_CHARS)
+      )
+    ) {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (!connection.delivered && payload.retries !== undefined) {
       connection.retries = payload.retries;
     }
-    return { t: "answer", id, ok: true, value: { retries: connection.retries } };
+    if (named !== undefined) {
+      // Only kinds this engine knows: a newer app's others are never sent anyway.
+      const kinds = new Set((named as string[]).filter(isKnown));
+      const changed =
+        kinds.size !== connection.kinds.size ||
+        [...kinds].some((each) => !connection.kinds.has(each));
+      connection.kinds = kinds;
+      if (changed && connection.shell) send(connection, shellFrame(seesLan(connection), kinds));
+    }
+    return {
+      t: "answer",
+      id,
+      ok: true,
+      value: {
+        retries: connection.retries,
+        ...(named === undefined ? {} : { agents: [...connection.kinds] }),
+      },
+    };
   };
 
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
-      send(connection, shellFrame(seesLan(connection)));
+      send(connection, shellFrame(seesLan(connection), connection.kinds));
       tunnel?.followed();
       return programs?.followed();
     }
@@ -722,10 +778,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
         if (history) connection.delivered = true;
+        // An app that reads every kind this engine knows is sent each answer as it is.
+        const listed =
+          listsByKind(frame.kind) && !KNOWN_AGENTS.every((kind) => connection.kinds.has(kind));
+        // The bots of a kind this connection's app doesn't read, looked up only when needed.
+        const left = () =>
+          new Set(
+            record
+              .shell(clock.now(), false)
+              .bots.filter((bot) => !connection.kinds.has(bot.agent))
+              .map((bot) => bot.id),
+          );
         const viewed = (answer: ServerFrame): ServerFrame =>
           history && !connection.retries && answer.t === "answer" && answer.ok
             ? { ...answer, value: olderTurns(answer.value as { turns: Turn[] }) }
-            : answer;
+            : listed && answer.t === "answer" && answer.ok
+              ? {
+                  ...answer,
+                  value: answerForKinds(frame.kind, answer.value, connection.kinds, left),
+                }
+              : answer;
         const reply = (answer: ServerFrame): void => {
           const text = JSON.stringify(viewed(answer));
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
@@ -774,6 +846,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       bufferedAtPing: 0,
       retries: false,
       delivered: false,
+      kinds: new Set(KINDS_READ_UNNAMED),
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {

@@ -267,6 +267,39 @@ describe("check-ins", () => {
     expect(checkIn(e.record, id)?.taskId).toBe([...tasks][0]);
   });
 
+  it("F-190: records why a question holds up the next run, even after it is answered", () => {
+    const e = engine();
+    const checkInId = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.command("checkin.run", { checkInId });
+    const turnId = runs(e.record, checkInId)[0]!.turnId;
+    e.command("turn.begin", { turnId, canSteer: false });
+    const question = { turnId, requestId: "q1" };
+    e.command("turn.request", {
+      ...question,
+      kind: "question",
+      prompt: "Which notes?",
+      options: [],
+      status: "open",
+    });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    const skipped = { status: "skipped-busy", reason: "the last run is waiting for you." };
+    expect(runs(e.record, checkInId)).toMatchObject([
+      skipped,
+      { turn: { state: "running", waiting: true } },
+    ]);
+    e.command("request.answer", { ...question, answer: { text: "All of them." } });
+    e.clock.set(T0 + 2 * HOUR);
+    e.scheduler.tick();
+    const history = runs(e.record, checkInId);
+    expect(history).toMatchObject([
+      { status: "skipped-busy", reason: "Its last run has not finished." },
+      skipped,
+      { turn: { state: "running" } },
+    ]);
+    expect(history[2]).not.toHaveProperty("turn.waiting");
+  });
+
   it("new-task makes a task each run", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });

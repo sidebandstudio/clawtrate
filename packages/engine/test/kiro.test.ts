@@ -126,7 +126,7 @@ const settled = (frame: Frame) => {
 
 describe("Kiro, not offered", () => {
   it("is known to this engine and offered by no released build", () => {
-    expect([...AGENTS]).toEqual(["codex", "claude"]);
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode"]);
     expect(isOffered("kiro")).toBe(false);
     offerUnreleased(true);
     expect(isOffered("kiro")).toBe(true);
@@ -138,7 +138,7 @@ describe("Kiro, not offered", () => {
     const { adapter, opened } = kiro({ found: true, signedIn: true, models: MODELS }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
     const shell = await until(peer, (frame) => frame.t === "shell");
-    expect(shell.offered).toEqual(["codex", "claude"]);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode"]);
     expect(rowOf(shell)).toBeUndefined();
     expect((shell.subscriptions as ShellSubscription[]).some((each) => each.agent === "kiro")).toBe(
       false,

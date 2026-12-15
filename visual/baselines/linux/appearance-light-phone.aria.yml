@@ -1,0 +1,64 @@
+- status
+- region "Appearance":
+  - button "Back to settings"
+  - heading "Appearance" [level=3]
+  - radiogroup "Appearance":
+    - radio "System"
+    - radio "Light" [checked]
+    - radio "Dark"
+  - heading "Themes" [level=4]
+  - list "Themes":
+    - listitem:
+      - button "Clawtrate" [pressed]
+      - button "Clawtrate, light" [pressed]
+      - button "Clawtrate, dark"
+    - listitem:
+      - button "Iris"
+      - button "Iris, light"
+      - button "Iris, dark"
+    - listitem:
+      - button "Ocean"
+      - button "Ocean, light"
+      - button "Ocean, dark"
+    - listitem:
+      - button "Grove"
+      - button "Grove, light"
+      - button "Grove, dark"
+    - listitem:
+      - button "Ember"
+      - button "Ember, light"
+      - button "Ember, dark"
+    - listitem:
+      - button "Blossom"
+      - button "Blossom, light"
+      - button "Blossom, dark"
+    - listitem:
+      - button "Moonrise"
+      - button "Moonrise, light"
+      - button "Moonrise, dark"
+    - listitem:
+      - button "Lagoon"
+      - button "Lagoon, light"
+      - button "Lagoon, dark"
+    - listitem:
+      - button "Solstice"
+      - button "Solstice, light"
+      - button "Solstice, dark"
+    - listitem:
+      - button "Graphite"
+      - button "Graphite, light"
+      - button "Graphite, dark"
+    - listitem:
+      - button "Orchid"
+      - button "Orchid, light"
+      - button "Orchid, dark"
+    - listitem:
+      - button "Afterglow"
+      - button "Afterglow, light"
+      - button "Afterglow, dark"
+  - text: Your messages
+  - radiogroup "Your messages":
+    - radio "Accent" [checked]
+    - radio "Neutral"
+  - status
+- status

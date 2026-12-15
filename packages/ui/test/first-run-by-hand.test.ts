@@ -31,13 +31,24 @@ const bridge = {
   invoke: () => new Promise(() => {}),
 } as unknown as ClawtrateBridge;
 
-/** The page with Claude Code and Codex ready and OpenCode as `state`; the first run's, or later. */
-const page = (state: EngineAgent["state"], first: boolean) =>
+/**
+ * The page with OpenCode as `state` and Claude Code and Codex as `others` (ready unless named);
+ * the first run's, or later.
+ */
+const page = (
+  state: EngineAgent["state"],
+  first: boolean,
+  others: { claude?: EngineAgent["state"]; codex?: EngineAgent["state"] } = {},
+) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(FirstRun, {
-        agents: [row("opencode", state), row("codex", "ready"), row("claude", "ready")],
+        agents: [
+          row("opencode", state),
+          row("codex", others.codex ?? "ready"),
+          row("claude", others.claude ?? "ready"),
+        ],
         accounts: [],
         computer: "this Mac",
         machine: null,
@@ -92,5 +103,33 @@ describe("OpenCode on the first-run page", () => {
     const unknown = openCodeRow(page("unknown", true))!;
     expect(unknown).toContain(`>${W.installed}<`);
     expect(unknown).not.toContain("<code>");
+  });
+
+  it("installed, with nothing said of its sign-in, it alone lets the first run start", () => {
+    const none = { claude: "not-found", codex: "not-found" } as const;
+    const start = (html: string) =>
+      html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
+    expect(start(page("unknown", true, none))).not.toMatch(/^<button[^>]* disabled/);
+    expect(start(page("not-signed-in", true, none))).toMatch(/^<button[^>]* disabled/);
+  });
+});
+
+describe("the order of What your bots run on", () => {
+  it("lists installed ones first, then the rest, each group in its fixed order", () => {
+    const at = (html: string) =>
+      ["claude", "codex", "opencode"].sort(
+        (a, b) => html.indexOf(`data-agent="${a}"`) - html.indexOf(`data-agent="${b}"`),
+      );
+    expect(at(page("ready", false))).toEqual(["claude", "codex", "opencode"]);
+    expect(at(page("unknown", false, { claude: "not-found" }))).toEqual([
+      "codex",
+      "opencode",
+      "claude",
+    ]);
+    expect(at(page("not-found", false, { claude: "not-signed-in", codex: "not-found" }))).toEqual([
+      "claude",
+      "codex",
+      "opencode",
+    ]);
   });
 });

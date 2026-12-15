@@ -1981,4 +1981,18 @@ describe("agents.look asked again at once", () => {
     });
     expect(claude.state.calls).toHaveLength(calls + 4);
   });
+
+  it("looks again when a person pressed for it, however recent the last look", async () => {
+    const { folder, claude, call, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    await call("agents.look");
+    const calls = claude.state.calls.length;
+    await call("agents.look", { fresh: true });
+    expect(claude.state.calls).toHaveLength(calls + 2);
+
+    const work = addSubscription("claude");
+    await call("agents.look", { subscription: work.id });
+    await call("agents.look", { subscription: work.id, fresh: true });
+    expect(claude.state.calls).toHaveLength(calls + 6);
+  });
 });

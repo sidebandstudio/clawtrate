@@ -58,6 +58,7 @@ export interface CheckInRun {
 /** How the turn a run started stands, as its turn's row says when it is read. */
 export interface RunTurn {
   state: "running" | "done" | "failed" | "stopped";
+  waiting?: true;
   /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
   failureKind?: string;
   failureMessage?: string;

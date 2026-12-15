@@ -6,9 +6,10 @@ import {
   TailscaleCheckProvider,
   WaitPressProvider,
 } from "./OtherComputer.tsx";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
+import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, useBubbles, useTheme } from "./preferences.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
@@ -79,6 +80,8 @@ export function App({
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
+  // The chosen theme painted over the page, following the system where that is chosen.
+  useLayoutEffect(() => appearanceStore().start(), []);
   const [theme, setTheme] = useTheme();
   const [bubbles, setBubbles] = useBubbles();
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
@@ -211,10 +214,6 @@ export function App({
   const settings = settingsOpen && (
     <Settings
       key={settingsOpened}
-      theme={theme}
-      onTheme={setTheme}
-      bubbles={bubbles}
-      onBubbles={setBubbles}
       connection={state.connection}
       info={info}
       accounts={state.accounts}

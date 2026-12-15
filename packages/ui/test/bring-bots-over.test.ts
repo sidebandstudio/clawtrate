@@ -629,7 +629,7 @@ describe("the desk's round 2", () => {
       "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.\n",
     );
     expect(html).toContain('aria-label="About Bring your bots over"');
-    expect(text(html)).toContain("bots here use the Claude Code or Codex signed in on this Mac.");
+    expect(text(html)).toContain("bots here use the agent signed in on this Mac.");
   });
 
   it("names two homes of one product apart", () => {

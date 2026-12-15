@@ -92,7 +92,7 @@ SOFTWARE.
 
 ### T3 Code
 
-Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title logic. Licence: MIT.
+Source: https://github.com/pingdotgg/t3code, commits 18d1c4db and c6ee9f78, and thread title logic. Licence: MIT.
 
 | File in this repository                                                                  | Ported from                                                                                                                                                                                                                                                                                                       |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -124,6 +124,9 @@ Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title lo
 | `packages/agents/test/recordings/message_steering/claude_transcript.ndjson`              | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                                                                    |
 | `packages/agents/test/recordings/usage_limit/claude_transcript.ndjson`                   | `apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the name of the proxy it was recorded through replaced by a placeholder, in two places)`                                                 |
 | `packages/agents/test/recordings/claude_result_is_error/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the id of the run it was transcribed from replaced by a placeholder)`                                                         |
+| `packages/ui/src/appearance/colour.ts`                                                   | `themePalette.ts (sRGB and OKLCH conversion, gamut mapping, WCAG contrast, lightness solving and the palette made from a background and an accent, commit c6ee9f78)`                                                                                                                                              |
+| `packages/ui/src/appearance/themes.ts`                                                   | `packages/shared/src/themePalettes.ts (the Iris, Ocean, Grove and Ember palettes, and the one named Blossom here, commit c6ee9f78)`                                                                                                                                                                               |
+| `packages/ui/src/appearance/preview.ts`                                                  | `themePreview.ts and ThemePreviewCircles.tsx (a theme's preview circle, commit c6ee9f78)`                                                                                                                                                                                                                         |
 
 ```text
 MIT License

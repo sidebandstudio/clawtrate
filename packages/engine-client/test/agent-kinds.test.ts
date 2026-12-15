@@ -64,20 +64,25 @@ const bot = (id: string, agent: string) => ({
   pictureRev: 0,
 });
 
-/** A newer engine's shell: Codex unknown, Claude Code ready, and OpenCode with a bot on it. */
+/**
+ * A newer engine's shell: Codex unknown, Claude Code ready, OpenCode with a bot on it, and Kiro,
+ * which no released build offers, with a bot on it too.
+ */
 const SHELL = {
   sequence: 1,
   tasks: [],
-  bots: [bot("ada", "codex"), bot("otto", "opencode")],
+  bots: [bot("ada", "codex"), bot("otto", "opencode"), bot("kira", "kiro")],
   agents: [
     agentRow("codex", "unknown"),
     agentRow("claude", "ready", { checkFailed: "timed-out" }),
     agentRow("opencode", "ready"),
+    agentRow("kiro", "ready"),
   ],
   subscriptions: [
     subscription("codex", "codex"),
     subscription("claude", "claude"),
     subscription("opencode", "opencode"),
+    subscription("kiro", "kiro"),
   ],
 } as unknown as Shell;
 
@@ -92,24 +97,28 @@ const folded = (): ClawtrateState => {
 describe("an engine that knows an agent this app doesn't offer", () => {
   it("never lists its row or its subscription", () => {
     const state = folded();
-    expect(state.engineAgents?.map((each) => each.agent)).toEqual(["codex", "claude"]);
+    expect(state.engineAgents?.map((each) => each.agent)).toEqual(["codex", "claude", "opencode"]);
     expect(state.accounts.accounts.map((each) => each.id)).toEqual([
       "codex:codex",
       "claude:claude",
+      "opencode:opencode",
     ]);
-    expect(JSON.stringify(state.accounts.models)).not.toContain("opencode");
+    expect(JSON.stringify(state.accounts.models)).not.toContain("kiro");
   });
 
   it("keeps a bot on it, shown with its account missing", () => {
     const state = folded();
-    expect(state.bots.map((each) => each.id)).toEqual(["ada", "otto"]);
-    const binding = state.accounts.bindings.find((each) => each.botId === "otto");
-    expect(binding).toMatchObject({ provider: "opencode", accountMissing: true });
+    expect(state.bots.map((each) => each.id)).toEqual(["ada", "otto", "kira"]);
+    const binding = state.accounts.bindings.find((each) => each.botId === "kira");
+    expect(binding).toMatchObject({ provider: "kiro", accountMissing: true });
+    // OpenCode is released: from an engine that names none, its bot's account is there.
+    const otto = state.accounts.bindings.find((each) => each.botId === "otto");
+    expect(otto).toMatchObject({ provider: "opencode", accountMissing: false });
   });
 });
 
 describe("an engine that offers it", () => {
-  const offering = { ...SHELL, offered: ["codex", "claude", "opencode"] } as Shell;
+  const offering = { ...SHELL, offered: ["codex", "claude", "opencode", "kiro"] } as Shell;
   const start: ClawtrateState = {
     ...initialState,
     connection: { ...initialState.connection, engine: true as const },
@@ -117,23 +126,28 @@ describe("an engine that offers it", () => {
 
   it("lists its row, its subscription and its bot's account, and Usage lists it", () => {
     const state = foldAccounts(foldShell(start, offering, READ), offering, READ, 10);
-    expect(state.engineAgents?.map((each) => each.agent)).toEqual(["codex", "claude", "opencode"]);
-    expect(state.accounts.accounts.map((each) => each.id)).toContain("opencode:opencode");
-    const binding = state.accounts.bindings.find((each) => each.botId === "otto");
-    expect(binding).toMatchObject({ provider: "opencode", accountMissing: false });
+    expect(state.engineAgents?.map((each) => each.agent)).toEqual([
+      "codex",
+      "claude",
+      "opencode",
+      "kiro",
+    ]);
+    expect(state.accounts.accounts.map((each) => each.id)).toContain("kiro:kiro");
+    const binding = state.accounts.bindings.find((each) => each.botId === "kira");
+    expect(binding).toMatchObject({ provider: "kiro", accountMissing: false });
     expect(
       limitsOf(offering.subscriptions, offeredBy(offering)).providers.map((each) => each.provider),
-    ).toContain("opencode");
+    ).toContain("kiro");
   });
 });
 
 describe("Usage, on an engine that knows an agent this app doesn't offer", () => {
   it("lists only the offered agents' subscriptions, each by its own name", () => {
     const limits = limitsOf(SHELL.subscriptions);
-    expect(limits.providers.map((each) => each.provider)).toEqual(["codex", "claude"]);
+    expect(limits.providers.map((each) => each.provider)).toEqual(["codex", "claude", "opencode"]);
     const state = foldUsage(folded(), SHELL.subscriptions);
     const providers = state.usage?.limits?.providers ?? [];
-    expect(providers.map((each) => each.provider)).toEqual(["codex", "claude"]);
+    expect(providers.map((each) => each.provider)).toEqual(["codex", "claude", "opencode"]);
     expect(providers.every((each) => typeof each.displayName === "string")).toBe(true);
   });
 });
@@ -242,12 +256,12 @@ describe("a turn the agent refused for one model choice", () => {
 describe("a bot brought in from a file, on an engine that knows an agent it doesn't offer", () => {
   it("runs on the first offered agent's subscription, never that agent's", () => {
     const client = {
-      subscriptions: () => [subscription("opencode", "opencode"), subscription("claude", "claude")],
-      offers: offeredBy({ offered: ["codex", "claude"] }),
+      subscriptions: () => [subscription("kiro", "kiro"), subscription("claude", "claude")],
+      offers: offeredBy({ offered: ["codex", "claude", "opencode"] }),
       state: folded(),
     } as unknown as Parameters<typeof importModel>[0];
     expect(importModel(client, null, null).agent).toBe("claude");
-    const none = { ...client, subscriptions: () => [subscription("opencode", "opencode")] };
+    const none = { ...client, subscriptions: () => [subscription("kiro", "kiro")] };
     expect(importModel(none as typeof client, null, null).agent).toBe("codex");
   });
 
@@ -268,6 +282,7 @@ describe("what the engine offers", () => {
     expect(offeredBy({ offered: ["codex", "opencode", "newer"] as never })("newer")).toBe(false);
     expect(offeredBy({ offered: ["codex"] })("claude")).toBe(false);
     expect(offeredBy({})("claude")).toBe(true);
-    expect(offeredBy({})("opencode")).toBe(false);
+    expect(offeredBy({})("opencode")).toBe(true);
+    expect(offeredBy({})("kiro")).toBe(false);
   });
 });

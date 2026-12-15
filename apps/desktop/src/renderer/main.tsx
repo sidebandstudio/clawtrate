@@ -1,4 +1,4 @@
-import { App, BridgeProvider } from "@clawtrate/ui";
+import { App, appearanceStore, BridgeProvider } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createDesktopBridge } from "./bridge-desktop.ts";
@@ -18,6 +18,8 @@ async function boot() {
     api.onMenuShortcut((shortcut) => {
       window.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, cancelable: true }));
     });
+    // The window opens on the chosen theme's background next time, and shows it while resizing.
+    appearanceStore().onBackground((color) => api.setBackground(color));
   }
   try {
     const bridge = api ? await createDesktopBridge(api) : await createWebBridge();

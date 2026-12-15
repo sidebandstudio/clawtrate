@@ -12,7 +12,6 @@ import { engine, peer, until, type Peer } from "../../engine-client/test/engine.
 import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Settings, type SettingsSection } from "../src/Settings.tsx";
-import { appearance } from "./settings-fixtures.ts";
 
 type Renderer = { update(element: unknown): void; unmount(): void };
 // The renderer the phone app's tests use, taken from where it is installed.
@@ -82,7 +81,6 @@ async function engineWithWork() {
     return createElement(BridgeProvider, {
       bridge,
       children: createElement(Settings, {
-        ...appearance,
         connection: state.connection,
         info: { engine: true } as never,
         accounts: state.accounts,
