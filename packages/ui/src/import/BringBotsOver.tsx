@@ -483,7 +483,7 @@ function Choose({
 
 /** The counts a bot's row shows once it is here: what came, routines paused by their reason. */
 function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string {
-  const result = run.results.flatMap((each) => each.bots).find((each) => each.source === source);
+  const result = run.result?.bots.find((each) => each.source === source);
   if (result === undefined)
     return countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
   const { came, paused } = result;
@@ -510,12 +510,8 @@ function Bringing({
   onCheckAgain: () => void;
 }) {
   const states = botStates(run, running);
-  const ids = botIds(run);
-  // For its face alone, until its result names it: a bot brought over before, by the preview's id.
-  // Whether it is here, and everything said or done about it, waits for the result.
-  const faceId = (bot: ImportBotPreview) =>
-    ids.get(bot.source) ?? (bot.before ? bot.botId : undefined);
-  // Its end not known: only a bot a read confirmed is said to be here; nothing is next.
+  // A bot already here keeps its face from the preview until the result names it.
+  const faceId = (bot: ImportBotPreview) => (bot.before ? bot.botId : undefined);
   const unknown = run.unsettled !== undefined;
   return (
     <>
@@ -589,9 +585,9 @@ function Bringing({
 /** Each chosen bot's id here, once its run gave one. */
 const botIds = (run: BringRun): Map<string, string> =>
   new Map(
-    run.results
-      .flatMap((each) => each.bots)
-      .flatMap((bot) => (bot.botId === null ? [] : [[bot.source, bot.botId] as const])),
+    (run.result?.bots ?? []).flatMap((bot) =>
+      bot.botId === null ? [] : [[bot.source, bot.botId] as const],
+    ),
   );
 
 /** Whether an Undo stopped before it was sure of every bot: it removed some, or isn't sure. */
@@ -618,12 +614,10 @@ function shown(run: BringRun, bots: readonly Bot[]) {
     if (botId === undefined || went.has(bot.source)) return false;
     return !guarded || unsure.includes(bot.source) || listed.has(botId);
   });
-  const counted = run.results
-    .flatMap((each) => each.bots)
-    .filter(
-      (bot) =>
-        !guarded || (rows.some((row) => row.source === bot.source) && !unsure.includes(bot.source)),
-    );
+  const counted = (run.result?.bots ?? []).filter(
+    (bot) =>
+      !guarded || (rows.some((row) => row.source === bot.source) && !unsure.includes(bot.source)),
+  );
   const left: Record<string, number> = {};
   for (const bot of counted)
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
@@ -631,39 +625,6 @@ function shown(run: BringRun, bots: readonly Bot[]) {
     (bot.items ?? []).map((item) => ({ ...item, source: bot.source })),
   );
   return { ids, unsure, rows, counted, left, items };
-}
-
-/**
- * A start the engine never confirmed, with the sheet open: the bots an earlier run brought are
- * listed as information, and it says the import may still be running; nothing to press but Close.
- */
-function StartUnsure({ run, bots, where }: { run: BringRun; bots: readonly Bot[]; where: string }) {
-  const ids = botIds(run);
-  const here = run.bots.filter((bot) => ids.has(bot.source));
-  return (
-    <>
-      {here.length > 0 && (
-        <ul className="fr-card">
-          {here.map((bot) => (
-            <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
-              <Face
-                listed={bot}
-                bot={bots.find((each) => each.id === ids.get(bot.source))}
-                landed
-              />
-              <div className="fr-grow">
-                <p className="fr-name">{bot.name}</p>
-                <p className="fr-line">{cameLine(run, bot.source, bot)}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="other-fine bring-fine" role="status" data-testid="bring-start-unsure">
-        {W.startUnsure(where)}
-      </p>
-    </>
-  );
 }
 
 /** A row at a card's foot that opens a page: the whole row is its button, ending in a chevron. */
@@ -701,10 +662,7 @@ function Landed({
   const { ids, unsure, rows: here, counted, left } = shown(run, bots);
   const { total } = leftGroups(left, run.product);
   const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && (bot.paused ?? 0) > 0);
-  // An agent's run whose start was never confirmed leaves nothing this sheet may undo.
-  const canUndo =
-    run.unconfirmed !== true &&
-    (run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0);
+  const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0;
   return (
     <>
       {ids.size === 0 && <p className="bring-lede">{W.noneCame(total)}</p>}
@@ -917,7 +875,11 @@ export function BringBotsOver({
   if (run !== null && run.unconfirmed === true) {
     // Whether its start went through isn't known: said at once, with nothing to press but Close.
     title = W.importStatus;
-    body = <StartUnsure run={run} bots={bots} where={where} />;
+    body = (
+      <p className="other-fine bring-fine" role="status" data-testid="bring-start-unsure">
+        {W.startUnsure(where)}
+      </p>
+    );
   } else if (run !== null && !ended) {
     title = run.unsettled === undefined ? W.bringing(run.bots.length) : W.importStatus;
     body = (

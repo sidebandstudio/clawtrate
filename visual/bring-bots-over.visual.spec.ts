@@ -567,6 +567,19 @@ for (const theme of ["dark", "light"] as const) {
         await picks.first().selectOption("codex");
         await expect(opened.getByRole("checkbox", { name: "Otto" })).toBeChecked();
         await expect(picks.first()).toHaveValue("codex");
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await running(page, {
+          ...RUNNING,
+          bots: { done: 0, total: 4 },
+          chats: { done: 31, total: 169 },
+        });
+        await expect(opened.getByTestId("bring-landing")).toHaveText([
+          /Otto31 of 112 chats/,
+          /JuniperNext/,
+          /MarlowNext/,
+          /PipNext/,
+        ]);
+        await picture(page, name("bringing-two-agents"));
       });
 
       test("9: again later, only what is new", async ({ page }) => {
