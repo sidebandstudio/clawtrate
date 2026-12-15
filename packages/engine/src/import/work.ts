@@ -577,16 +577,21 @@ export function importEffectHandlers(options: {
       // The home read, for each item's place under it.
       let homeDir = "";
       let listedItems = 0;
-      /** Counts `by` of `code` as left behind, and lists the item while the run has room. */
+      /**
+       * Counts `by` of `code` as left behind, and lists the item while the run has room: `where` is
+       * a name as it is, or a path as `inHome` gives it.
+       */
       const leave = (result: ImportedBot, code: string, where: string, by = 1): void => {
         if (by === 0) return;
         add(result.left, code, by);
         if (listedItems >= LEFT_ITEMS_MAX) return;
         listedItems += 1;
-        const under = homeDir !== "" && where.startsWith(homeDir + sep);
-        const place = cut(under ? where.slice(homeDir.length + 1) : where, WHERE_MAX_CHARS);
+        const place = cut(where, WHERE_MAX_CHARS);
         (result.items ??= []).push({ code, where: place, ...(by === 1 ? {} : { count: by }) });
       };
+      /** A path under the home read, relative to it; any other path as it is. */
+      const inHome = (path: string): string =>
+        homeDir !== "" && path.startsWith(homeDir + sep) ? path.slice(homeDir.length + 1) : path;
       let commits = 0;
       let reported = now();
 
@@ -634,11 +639,12 @@ export function importEffectHandlers(options: {
         if (bot.picture.kind !== "file") return (leave(result, "pictureAddress", bot.name), null);
         const { path } = bot.picture;
         const read = await readSource(path, PICTURE_MAX_BYTES);
-        if (typeof read === "string") return (leave(result, `picture${upper(read)}`, path), null);
+        if (typeof read === "string")
+          return (leave(result, `picture${upper(read)}`, inHome(path)), null);
         try {
           checkPicture({ bytes: read });
         } catch {
-          return (leave(result, "pictureNotImage", path), null);
+          return (leave(result, "pictureNotImage", inHome(path)), null);
         }
         return { bytes: Buffer.from(read).toString("base64") };
       };
@@ -649,7 +655,7 @@ export function importEffectHandlers(options: {
         const copied = record.view((state) => state.importedFiles(botId));
         const hashes: Record<string, string> = {};
         for (const file of bot.files) {
-          const left = (code: string) => leave(result, code, file.path);
+          const left = (code: string) => leave(result, code, inHome(file.path));
           if (file.size > BOT_FILE_MAX_BYTES) {
             left("filesTooLarge");
             continue;
@@ -706,7 +712,7 @@ export function importEffectHandlers(options: {
         const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
         const added: Record<string, string> = {};
-        const left = (code: string, where: string) => leave(result, code, where);
+        const left = (code: string, path: string) => leave(result, code, inHome(path));
         for (const skill of bot.skills) {
           const name = skillName(skill);
           if (name === undefined) {
@@ -966,7 +972,7 @@ export function importEffectHandlers(options: {
               ...bot.chats.flatMap((chat) => chat.skipped),
             ];
             for (const entry of read)
-              if (entry.left) leave(result, entry.left, entry.where, entry.count ?? 1);
+              if (entry.left) leave(result, entry.left, inHome(entry.where), entry.count ?? 1);
             for (const { code, where } of schedules.left) leave(result, code, where);
           }
           progress.bots.done += 1;

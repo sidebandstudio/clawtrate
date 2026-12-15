@@ -680,7 +680,7 @@ function Landed({
   // is said by its name alone, and only a bot the bot list still has is shown, counted or opened.
   const { ids, unsure, rows: here, counted, left } = shown(run, bots);
   const { total } = leftGroups(left, run.product);
-  const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
+  const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && (bot.paused ?? 0) > 0);
   // An agent's run whose start was never confirmed leaves nothing this sheet may undo.
   const canUndo =
     run.unconfirmed !== true &&
@@ -771,9 +771,6 @@ function Left({
   onEvery: () => void;
 }) {
   const { left, items } = shown(run, bots);
-  const { groups } = leftGroups(left, run.product);
-  // An engine that lists no item, an older one, gives only the groups.
-  const listed = items.some((item) => groups.some((group) => group.has(item.code)));
   return (
     <>
       <ul className="fr-card">
@@ -793,7 +790,9 @@ function Left({
           </li>
         ))}
       </ul>
-      {listed && (
+      {/* An older engine lists no item and gives only the groups. Any list opens, even one whose
+          items are all kept changes: the panel then says how many aren't listed. */}
+      {items.length > 0 && (
         <button type="button" className="bring-unfold" onClick={onEvery}>
           {W.showEveryItem}
           <ChevronIcon />

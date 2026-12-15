@@ -205,7 +205,7 @@ export const IMPORT_COMMANDS = {
     // is asked about often.
     const paused =
       result.status === "running" || !result.bots.some((bot) => (bot.came.schedules ?? 0) > 0)
-        ? new Map<string, number>()
+        ? undefined
         : await pausedByBot(client);
     return {
       id: result.id,
@@ -221,7 +221,10 @@ export const IMPORT_COMMANDS = {
           came,
           left,
           ...(items === undefined ? {} : { items }),
-          paused: botId === null ? 0 : (paused.get(botId) ?? 0),
+          // Not read, it is left out rather than said as none.
+          ...(paused === undefined
+            ? {}
+            : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
           ...(chats > 0 ? { added: chats } : {}),
         };
       }),

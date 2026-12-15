@@ -809,8 +809,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
- * many of its routines are paused because they came over (`pausedReason: "imported"`), and for a
- * bot already here, `added`: how many chats the run made for it, which its Undo removes.
+ * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
+ * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
+ * already here, `added`: how many chats the run made for it, which its Undo removes.
  */
 export type ImportResult = {
   id: string;
@@ -822,7 +823,7 @@ export type ImportResult = {
     left: ImportCounts;
     /** What stayed behind, item by item, as the engine lists it; absent from an older engine. */
     items?: ImportLeftItem[];
-    paused: number;
+    paused?: number;
     added?: number;
   }[];
 };

@@ -812,6 +812,20 @@ describe("bringing bots over", () => {
     expect(served.bots.map((bot) => bot.items)).toEqual(row.bots.map((bot) => bot.items));
   });
 
+  it("lists a chat by its title as it is, even one that reads as a path in the home", async () => {
+    const made = makeHome();
+    const title = join(made.dir, "project");
+    const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"));
+    db.prepare("UPDATE session_nodes SET entry_json = ? WHERE session_key = ?").run(
+      JSON.stringify({ sessionId: "s-a", label: title, updatedAt: 5 }),
+      "agent:main:main",
+    );
+    db.close();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.bots[0]?.items).toContainEqual({ code: "messagePictures", where: title });
+  });
+
   it("lists at most LEFT_ITEMS_MAX things a run left behind, and counts every one", async () => {
     const made = makeHome();
     for (let n = 0; n <= LEFT_ITEMS_MAX; n += 1)

@@ -293,6 +293,13 @@ describe("what came over", () => {
     expect(every).not.toContain("MEMORY.md");
   });
 
+  it("opens Every item from a list whose items are all kept changes, to say what isn't listed", () => {
+    const kept = run(3, 3);
+    kept.results[0]!.bots[0]!.items = [{ code: "filesKept", where: "workspace/MEMORY.md" }];
+    expect(text(sheet({ run: kept, left: true }))).toContain("\nShow every item\n");
+    expect(text(sheet({ run: kept, every: true }))).toContain("\n45 more aren't listed.\n");
+  });
+
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {
     expect(text(sheet({ run: run(3, 3) }))).toContain("\n45 things stayed behind\n");
     expect(
