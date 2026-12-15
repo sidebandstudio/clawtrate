@@ -43,6 +43,7 @@ import {
 import { machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
+import { CloseSettings } from "./settings-close.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
@@ -907,18 +908,20 @@ export function Settings({
 
   return (
     <OpenOpenClawUpdates.Provider value={openOpenClaw}>
-      {slots?.nav && slots.pane ? (
-        <>
-          {createPortal(nav, slots.nav)}
-          {createPortal(sectionPart, slots.pane)}
-        </>
-      ) : (
-        // No rail to stand in: the two panes over the whole window.
-        <div className="b-settings-page" data-pane={pane}>
-          {nav}
-          {sectionPart}
-        </div>
-      )}
+      <CloseSettings.Provider value={onClose}>
+        {slots?.nav && slots.pane ? (
+          <>
+            {createPortal(nav, slots.nav)}
+            {createPortal(sectionPart, slots.pane)}
+          </>
+        ) : (
+          // No rail to stand in: the two panes over the whole window.
+          <div className="b-settings-page" data-pane={pane}>
+            {nav}
+            {sectionPart}
+          </div>
+        )}
+      </CloseSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );
 }
