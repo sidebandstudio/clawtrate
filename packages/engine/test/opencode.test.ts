@@ -270,7 +270,10 @@ describe("OpenCode, offered", () => {
     ]);
     const { peer } = await engineWith(adapter);
     await shellWith(peer, settled);
-    const { botId, taskId, bot } = await botOn(peer, { permissions: "ask" });
+    const { botId, taskId, bot } = await botOn(peer, {
+      permissions: "ask",
+      instructions: "Answer in short words.",
+    });
     // No model named: OpenCode's own default, so nothing asks for one first.
     expect(bot.model).toBe("bravo/large");
     expect(await send(peer, "command", "message.send", { taskId, text: "Hello" })).toMatchObject({
@@ -281,6 +284,8 @@ describe("OpenCode, offered", () => {
     expect(opened[0]).toMatchObject({ model: "bravo/large", fast: false, permissionMode: "ask" });
     expect(opened[0]!.resumeSessionId).toBeUndefined();
     expect(opened[0]!.instructions).toContain("Helps.");
+    // Its AGENTS.md, which OpenCode reads from no folder, is handed to it with the rest.
+    expect(opened[0]!.instructions).toContain("Answer in short words.");
     // It asks first, and is told so.
     expect(opened[0]!.instructions).toContain(ASKS_FIRST_TEXT);
 

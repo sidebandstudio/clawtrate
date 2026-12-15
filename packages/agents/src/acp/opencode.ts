@@ -319,4 +319,7 @@ export const OPENCODE: AcpAgent = {
   questionForm: openCodeQuestions,
   signInList: { args: ["auth", "list"], read: openCodeSignedIn },
   modelList: { args: ["models"], read: openCodeModels },
+  // Only an id of OpenCode's own shape, as one argument; never anything that reads as an option.
+  removeConversation: (id) =>
+    /^ses_[A-Za-z0-9]+$/u.test(id) ? ["session", "delete", id] : undefined,
 };
