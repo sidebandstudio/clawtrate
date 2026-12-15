@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
 import { KINDS_READ_UNNAMED, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { owner, serve, type Frame, type Peer } from "./socket.ts";
+import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 beforeEach(() => offerUnreleased(true));
 afterEach(() => offerUnreleased(false));
@@ -75,6 +76,32 @@ describe("the agent kinds a connection is sent", () => {
       subscriptions: ["codex", "claude"],
       offered: ["codex", "claude"],
     });
+  });
+
+  it("a paired phone that names none, as every phone app released before it, is sent Codex and Claude Code alone", async () => {
+    const { held } = record();
+    const { port } = await serve(held);
+    const me = await owner(port);
+    me.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
+    const code = String(
+      ((await until(me, (frame) => frame.id === "code")).value as { code: string }).code,
+    );
+    // It pairs, then comes back with its own session, as a phone does, naming no kinds.
+    const pairing = await connect(port);
+    pairing.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "A phone" } });
+    const welcome = await pairing.next();
+    const token = (welcome as { device: { token: string } }).device.token;
+    const phone = await connect(port);
+    phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await phone.next()).toMatchObject({ t: "welcome" });
+    for (const peer of [pairing, phone]) {
+      expect(agentsOf(await shellOf(peer))).toEqual({
+        bots: ["codex"],
+        tasks: ["bot-1"],
+        subscriptions: ["codex", "claude"],
+        offered: ["codex", "claude"],
+      });
+    }
   });
 
   it("an app that names fewer kinds than the engine offers is sent those alone, in its shell and its search", async () => {

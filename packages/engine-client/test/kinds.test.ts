@@ -34,7 +34,7 @@ const EVERY: Record<Kind, 0> = {
   listHandedFiles: 0, readTaskFile: 0, listMemory: 0, readMemory: 0, writeMemory: 0,
   listWorkspace: 0, readWorkspaceFile: 0, readCheckoutDiff: 0, readChatPicture: 0, readChatFile: 0,
   readSentPicture: 0, readFileChunk: 0, releaseFile: 0, refreshRoutines: 0, readBotRoutines: 0,
-  readRoutineRuns: 0, readCalendarRuns: 0, readRunConversation: 0, createRoutine: 0,
+  readRoutineRuns: 0, readRoutineHistory: 0, readCalendarRuns: 0, readRunConversation: 0, createRoutine: 0,
   checkRoutineCreate: 0, checkRoutineUpdate: 0, readRoutine: 0, updateRoutine: 0,
   setRoutineEnabled: 0, runRoutineNow: 0, removeRoutine: 0,
   refreshAccounts: 0, checkClaudeCode: 0, useClaudeCode: 0, undoClaudeCode: 0, claudeCodeMoves: 0,

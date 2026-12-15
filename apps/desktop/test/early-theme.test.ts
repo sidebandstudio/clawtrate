@@ -139,6 +139,28 @@ describe.each(ENTRIES)("%s", (entry) => {
     });
   });
 
+  it("paints only a plain colour: no url(), var(), declarations or long strings from storage", () => {
+    const paint = JSON.stringify({
+      dark: {
+        "--bg": "#14202c",
+        "--bg-hover": "#ffffff0f",
+        "--button-line": "transparent",
+        "--bg-rail": "url(https://example.com/x.png)",
+        "--bg-raised": "var(--bg)",
+        "--text": "#fff; background: url(https://example.com/y)",
+        "--text-muted": "#ffffff}",
+        "--text-faint": `#${"a".repeat(300)}`,
+        "--accent": "red",
+        "--accent-on": "#FFFFFF",
+      },
+    });
+    expect(run(script, { paint }).painted).toEqual({
+      "--bg": "#14202c",
+      "--bg-hover": "#ffffff0f",
+      "--button-line": "transparent",
+    });
+  });
+
   it("paints nothing from colours it cannot read", () => {
     for (const paint of ["{not json", "null", "[]", JSON.stringify({ dark: "#000000" })]) {
       expect(chosen(script, { paint })).toEqual({ theme: "dark", scheme: "dark" });

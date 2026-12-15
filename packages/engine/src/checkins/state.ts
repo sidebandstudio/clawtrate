@@ -64,10 +64,18 @@ export interface RunTurn {
   failureMessage?: string;
   startedAt: number | null;
   endedAt: number | null;
+  /**
+   * The opening of the bot's last reply in the turn, on one line and cut to `PREVIEW_MAX_CHARS` as
+   * a task's preview is; absent when it has none with words.
+   */
+  reply?: string;
 }
 
 /** A run as `checkin.runs` gives it: with its turn, or null when it started none still kept. */
 export type ListedRun = CheckInRun & { turn: RunTurn | null };
+
+/** A run as `checkins.runs` gives it: with its check-in's bot and name. */
+export type HistoryRun = ListedRun & { botId: string; name: string };
 
 /**
  * A check-in as a client reads it (`checkin.get`): for one an import brought over, the product it

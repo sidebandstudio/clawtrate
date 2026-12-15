@@ -942,6 +942,20 @@ function TranscriptView({
   useEffect(() => {
     onScrollRef.current = onScroll;
   }, [onScroll]);
+  // Content that grows or shrinks with no scroll, such as a page preview that finishes drawing,
+  // moves the end all the same: a reader reading back gets the way back by the same rule (#3037).
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (following.current) return;
+      const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+      setFarFromEnd(distance >= NEAR_BOTTOM_PX && distance >= element.clientHeight);
+    });
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
 
   // Show all draws a message's rest below where the reader is: their place stays (#1257).
   const holdPlace = useCallback(() => {

@@ -42,6 +42,7 @@ const connection = {
 } as const;
 const state = {
   connection,
+  bots: [{ id: "pip", name: "Pip" }],
   discovery: { botsRead: { gatewayId: "engine-a", target: 1, connectedAt: 1 } },
   accounts: { bindings: [] },
 };

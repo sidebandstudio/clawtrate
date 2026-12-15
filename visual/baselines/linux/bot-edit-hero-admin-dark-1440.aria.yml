@@ -118,6 +118,7 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
+  - button "Bot settings"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -125,9 +126,9 @@
   - button "Add a label to Otto": Add a label
   - tablist "Work":
     - tab "Details" [selected]
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions"
     - tab "Computer"
-    - tab "Settings"
   - tabpanel "Details":
     - paragraph: Disk almost full on the media box
     - term: Model

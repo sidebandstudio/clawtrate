@@ -960,7 +960,7 @@ test("F-234: a Usage page kept out of view asks for no recount, and asks once sh
     .click();
   await page.getByRole("tab", { name: "Details" }).waitFor();
   expect(await recounts()).toBe(before);
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Bot settings" }).click();
   await expect.poll(recounts).toBeGreaterThan(before);
 });
 

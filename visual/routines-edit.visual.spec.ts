@@ -35,8 +35,8 @@ async function fill(page: Page) {
   await editor(page)
     .getByLabel("Instruction")
     .fill("Collect the articles I saved this week and list the three worth reading first.");
-  await editor(page).getByRole("radio", { name: "Some days of the week" }).click();
-  await editor(page).getByRole("button", { name: "Fri" }).click();
+  await editor(page).getByLabel("Repeats").selectOption({ label: "Weekly" });
+  await editor(page).getByRole("button", { name: "Friday" }).click();
 }
 
 async function routinePage(page: Page, phone: boolean, name = "Morning digest") {
@@ -56,7 +56,9 @@ async function editDigest(page: Page, phone: boolean) {
 }
 
 const save = (page: Page) =>
-  editor(page).getByRole("button", { name: "Save", exact: true }).click();
+  editor(page)
+    .getByRole("button", { name: /^(Save changes|Create routine)$/ })
+    .click();
 
 const SCENES: Scene[] = [
   {
@@ -65,7 +67,7 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
       await page.getByRole("button", { name: "Routines", exact: true }).click();
-      await expect(view(page).getByTestId("routines-empty")).toBeVisible();
+      await expect(view(page).getByTestId("routine-templates")).toBeVisible();
     },
   },
   { name: "admin-list", ready: routines },
@@ -75,7 +77,7 @@ const SCENES: Scene[] = [
     name: "editor-once",
     ready: async (page, phone) => {
       await newRoutine(page, phone);
-      await editor(page).getByRole("radio", { name: "Once" }).click();
+      await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
       await editor(page).getByTestId("preview").scrollIntoViewIfNeeded();
     },
   },
@@ -116,7 +118,7 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await newRoutine(page, phone);
       await fill(page);
-      await editor(page).getByRole("radio", { name: "Once" }).click();
+      await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
       await editor(page).getByText("More", { exact: true }).click();
       await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
       await expect(editor(page).getByTestId("preview")).toContainText("New York time");
@@ -128,7 +130,9 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await newRoutine(page, phone);
       await fill(page);
-      await editor(page).getByRole("radio", { name: "Every few hours or minutes" }).click();
+      await editor(page)
+        .getByLabel("Repeats")
+        .selectOption({ label: "Every few hours or minutes" });
       await editor(page).getByLabel("Every").fill("2");
       await save(page);
       await expect(editor(page)).toContainText("Routines run at least 5 minutes apart.");
@@ -197,7 +201,9 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await routines(page, phone);
       await row(page, "Morning digest").getByRole("switch").click();
-      await expect(row(page, "Morning digest")).toContainText("Paused ·");
+      await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
+        "Morning digest",
+      );
     },
   },
 ];

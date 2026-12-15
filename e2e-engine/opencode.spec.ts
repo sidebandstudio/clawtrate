@@ -161,7 +161,7 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
 
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("tab", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Bot settings" }).click();
     const runsOn = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
     await expect(runsOn).toHaveAccessibleName(/^Runs on, OpenCode\b/);
     await picture(page, "runs-on-row");

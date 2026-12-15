@@ -389,3 +389,17 @@ export const MoonIcon = (props: IconProps) => (
     <path d="M13.75 9.6A6 6 0 1 1 6.4 2.25a4.75 4.75 0 0 0 7.35 7.35Z" />
   </Icon>
 );
+
+/** A saved theme's mark. */
+export const BookmarkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.25 2.75h7.5v10.5L8 10.75l-3.75 2.5Z" />
+  </Icon>
+);
+
+/** Bring a file in: an arrow up out of a tray. */
+export const UploadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 10.25v-7.5M4.75 6 8 2.75 11.25 6M3 13.25h10" />
+  </Icon>
+);

@@ -412,7 +412,7 @@ test.describe("the full view on the desktop", () => {
     await controlBar(page).getByRole("button", { name: "Give back control and answer" }).click();
     await expect(controlBar(page)).toContainText("Giving control back…");
     await fullView(page).getByRole("button", { name: "Close the full view (Esc)" }).click();
-    const files = page.getByRole("tab", { name: "Files" });
+    const files = page.getByRole("tab", { name: "Library" });
     await files.click();
     await expect(files).toBeFocused();
     // The release is confirmed after the person left.
@@ -622,7 +622,7 @@ test.describe("the full view on the desktop", () => {
     await openFixture(page, `${COMPUTER}&computer=control`, "light");
     await control(page);
     await fullView(page).getByRole("button", { name: "Close the full view (Esc)" }).click();
-    await page.getByRole("tab", { name: "Files" }).click();
+    await page.getByRole("tab", { name: "Library" }).click();
     await expect.poll(async () => (await pane(page))?.control.status).toBe("none");
     expect((await pane(page))?.view).toBeNull();
     expect(await sentOf(page, "computerLeave")).not.toHaveLength(0);
@@ -645,7 +645,7 @@ test.describe("the full view on the desktop", () => {
   }) => {
     await openFixture(page, `${COMPUTER}&computer=watching`, "light");
     await expect(computerPanel(page).locator(".screen[data-state=live]")).toBeVisible();
-    await page.getByRole("tab", { name: "Files" }).click();
+    await page.getByRole("tab", { name: "Library" }).click();
     await expect.poll(async () => (await pane(page))?.view ?? null).toBeNull();
     await page.waitForTimeout(800);
     expect(await sentOf(page, "computerWatch")).toHaveLength(1);
@@ -771,7 +771,10 @@ test.describe("the computer button, recovery and the machine", () => {
       `${COMPUTER.replace("tab=computer", "tab=files")}&computer=watching`,
       "light",
     );
-    await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await page.waitForTimeout(500);
     for (const type of ["readMachine", "computerShow", "computerTabs", "computerWatch"])
       expect(await sentOf(page, type), type).toEqual([]);
@@ -1434,7 +1437,7 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     await page.keyboard.press("Escape");
     await expect(full).toHaveCount(0);
     await expect(row.getByRole("button", { name: /awake/ })).toBeFocused();
-    await page.getByRole("tab", { name: /^Settings/ }).click();
+    await page.getByRole("button", { name: "Bot settings" }).click();
     await expect(row).toBeHidden();
     await expect.poll(async () => (await sentOf(page, "computerLeave")).length).toBeGreaterThan(0);
   });

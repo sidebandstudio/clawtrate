@@ -29,7 +29,7 @@ async function openBot(page: Page, name: string): Promise<void> {
 async function openDelete(page: Page, name: string) {
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Bot settings" }).click();
   await page.getByRole("button", { name: "Delete bot…" }).click();
   const dialog = page.getByTestId("delete-bot");
   await expect(dialog.getByRole("heading", { name: `Delete ${name}?` })).toBeVisible();

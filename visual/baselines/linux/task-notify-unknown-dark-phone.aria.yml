@@ -79,14 +79,15 @@
   - status
 - button "Close work panel"
 - dialog "Work":
+  - button "Bot settings"
   - button "Close work panel"
   - heading "Otto" [level=2]
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details" [selected]
-    - tab "Files"
+    - tab "Library"
+    - tab "Instructions"
     - tab "Computer"
-    - tab "Settings"
   - tabpanel "Details":
     - paragraph: Disk almost full on the media box
     - term: Model

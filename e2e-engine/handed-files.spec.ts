@@ -242,7 +242,7 @@ test("F-635: Sent in chat lists the files the bot handed over as the engine list
   // Sent in chat, in the Files tab, names what the engine listed, in its order.
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Files" }).click();
+  await pane.getByRole("tab", { name: "Library" }).click();
   const group = page.getByTestId("sent-in-chat");
   await expect(group.locator(".file-name")).toHaveText(listed.files.map((file) => file.name));
 
@@ -373,7 +373,7 @@ test("F-065 F-115 a bot publishes one React page in chat, saved and restored fro
   ]);
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: "Files" }).click();
+  await pane.getByRole("tab", { name: "Library" }).click();
   await pane
     .getByTestId("sent-in-chat")
     .getByRole("button", { name: /^Study session/ })
