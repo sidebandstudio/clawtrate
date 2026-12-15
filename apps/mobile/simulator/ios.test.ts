@@ -54,6 +54,7 @@ import {
 } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
+import { THREAD_STATE_WORDS } from "../../../packages/ui/src/thread-links.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocketServer } from "ws";
@@ -2478,11 +2479,12 @@ describe("the iOS app", () => {
           still,
         ]);
         // Tern's task deleted on the engine while it shows: the phone goes back to Bunting's task,
-        // the card still open, saying only that the task isn't listed here: no line that points to
-        // it and no Open in.
+        // the card still open, saying only that the task is no longer there, as the engine says of
+        // a task that is gone (#2742): no line that points to it and no Open in.
+        const gone = { id: "messaged-note", text: lit(THREAD_STATE_WORDS.gone) };
         await engineCommand(url, credential, "task.delete", { taskId: sent.there });
         await steps("engine-messaged-gone", [
-          waitFor({ id: "messaged-not-listed" }, 60_000),
+          waitFor(gone, 60_000),
           see(card),
           notSee(received),
           notSee(line),
@@ -2490,15 +2492,13 @@ describe("the iOS app", () => {
           notSee({ id: "messaged-open" }),
         ]);
         await shoot("engine-messaged-gone", "dark");
-        // The same at the largest text size, in place: a relaunch folds the task again, and the
-        // fold draws no Messaged card for a task no longer listed (#2473).
-        const notListed = { id: "messaged-not-listed" };
+        // The same at the largest text size, in place.
         textSize("accessibility-extra-extra-extra-large");
         await steps("engine-messaged-gone-ax5-still", [still]);
         // Larger in place, the card moves down the chat.
         await intoChat(
           "engine-messaged-gone-ax5",
-          (shown) => shown.get(notListed.id)?.[0],
+          (shown) => shown.get(gone.id)?.find(({ text }) => text === THREAD_STATE_WORDS.gone),
           "below",
         );
         await steps("engine-messaged-gone-ax5", [notSee(line), notSee({ id: "messaged-open" })]);
