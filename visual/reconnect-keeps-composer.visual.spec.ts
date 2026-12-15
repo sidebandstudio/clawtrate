@@ -176,6 +176,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(deny).toBeDisabled();
       await expect(page.getByText(AWAY, { exact: true }).filter({ visible: true })).toHaveCount(1);
       await picture(page, `reconnect-approval-dark-${size.name}.png`);
+      // ⌘J still brings the person to the request, which waits with its decisions held.
+      await page.locator("body").focus();
+      await page.keyboard.press("ControlOrMeta+j");
+      expect(await card.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await card.press("ControlOrMeta+Enter");
       await welcomeBack(page);
       await caughtUp(page);
