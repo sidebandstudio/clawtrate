@@ -248,6 +248,86 @@
       - paragraph: "Check 40: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
       - button "More"
+    - group "You":
+      - paragraph: "Check 41: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 42: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 43: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 44: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 45: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 46: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 47: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 48: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 49: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 50: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 51: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 52: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 53: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 54: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 55: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 56: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 57: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 58: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
+    - group "You":
+      - paragraph: "Check 59: the cache folder is still in order."
+    - toolbar "Actions for your message":
+      - button "More"
+    - group "Otto":
+      - paragraph: "Check 60: the cache folder is still in order."
+    - toolbar "Actions for Otto's message":
+      - button "More"
     - status
   - button "Jump to latest"
   - region "Access":

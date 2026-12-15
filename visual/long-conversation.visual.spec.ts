@@ -4,7 +4,7 @@ import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
-const COUNT = 40;
+const COUNT = 60;
 const FOUND = 20;
 const FOUND_TEXT = "Drive two's spare sectors are holding steady at forty.";
 
@@ -84,6 +84,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       const box = (await bubble.boundingBox())!;
       expect(box.y).toBeGreaterThanOrEqual(header.y + header.height + 4);
       expect(box.y + box.height).toBeLessThanOrEqual(view.y + view.height - 4);
+      // Twenty and more messages from the end, the way back to the newest shows.
+      await expect(jump(page)).toHaveText("Jump to latest");
       await picture(page, `long-conversation-found-${size.name}.png`);
     });
 
