@@ -67,7 +67,13 @@ import {
   UnreadIcon,
 } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
-import { DEFAULT_THEME, type BubbleChoice, type ThemeChoice } from "./preferences.ts";
+import {
+  BUBBLE_CHOICES,
+  DEFAULT_THEME,
+  THEME_CHOICES,
+  type BubbleChoice,
+  type ThemeChoice,
+} from "./preferences.ts";
 import {
   ArchivedGroup,
   RailDialog,
@@ -1704,13 +1710,7 @@ export function Rail({
       : []),
     { kind: "rule" },
     { kind: "label", text: "Theme" },
-    ...(
-      [
-        ["system", "Match the system"],
-        ["light", "Light"],
-        ["dark", "Dark"],
-      ] as const
-    ).map(([choice, label]): MenuEntry => ({
+    ...THEME_CHOICES.map(([choice, label]): MenuEntry => ({
       kind: "radio",
       label,
       checked: theme === choice,
@@ -1722,12 +1722,7 @@ export function Rail({
     })),
     { kind: "rule" },
     { kind: "label", text: "Your messages" },
-    ...(
-      [
-        ["accent", "Accent"],
-        ["neutral", "Neutral"],
-      ] as const
-    ).map(([choice, label]): MenuEntry => ({
+    ...BUBBLE_CHOICES.map(([choice, label]): MenuEntry => ({
       kind: "radio",
       label,
       checked: bubbles === choice,
