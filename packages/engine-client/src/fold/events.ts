@@ -108,14 +108,25 @@ function answersOf(value: unknown): Pick<Message, "answers"> {
     : {};
 }
 
-/** A turn for the message; a message that could not steer the turn it was sent to has its own. */
+/** A steer or answer the running turn couldn't take gets a turn of its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
+  const { forwardedAnswer, ordinal } = event.payload;
+  const forwarded = typeof forwardedAnswer === "string";
   const messages = change(
     record.messages,
-    (message) => message.id === messageId && message.status === "steered",
-    ({ callsBefore: _, ...message }) => ({ ...message, status: "sent", turnId: null }),
+    (message) => message.id === messageId && (forwarded || message.status === "steered"),
+    ({ callsBefore: _, ...message }) => ({
+      ...message,
+      status: "sent",
+      turnId: null,
+      ...(forwarded && { text: forwardedAnswer, ordinal: Number(ordinal) }),
+    }),
   );
-  return { ...record, messages, turns: [...record.turns, queuedTurn(event, turnId, messageId)] };
+  return {
+    ...record,
+    messages: forwarded ? [...messages].sort(byOrdinal) : messages,
+    turns: [...record.turns, queuedTurn(event, turnId, messageId)],
+  };
 }
 
 const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): TaskRecord => ({
@@ -201,11 +212,7 @@ export const PROJECT: Record<string, Projector> = {
       message.status === "steered" && message.turnId !== null
         ? begin(record, message.id, message.turnId)
         : record;
-    const kept =
-      typeof payload.replacesAnswer === "string"
-        ? at.messages.filter((each) => each.id !== payload.replacesAnswer)
-        : at.messages;
-    const next = { ...at, messages: [...kept, message].sort(byOrdinal) };
+    const next = { ...at, messages: [...at.messages, message].sort(byOrdinal) };
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },

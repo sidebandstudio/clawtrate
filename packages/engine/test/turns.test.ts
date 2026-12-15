@@ -694,10 +694,29 @@ describe("turns", () => {
       const turnId = turnOf(send(before.record, taskId));
       await waiting;
       answer(before.record, turnId, "r1");
+      const messageId = before.record
+        .snapshot(taskId)
+        .messages.find((message) => message.answers)?.id;
+      if (kind === "question") {
+        command(before.record, "message.react", { messageId, emoji: "\u{1f44d}" });
+      }
       before.record.close();
       const after = engine(thanks(), path);
       await after.worker.drain();
-      return after.record.snapshot(taskId);
+      const shown = after.record.snapshot(taskId);
+      if (kind === "question") {
+        expect
+          .soft(shown.messages.find((message) => message.answers)?.reactions)
+          .toEqual(["\u{1f44d}"]);
+        expect.soft(shown.turns.at(-1)?.messageId).toBe(messageId);
+        const reply = command(after.record, "message.send", {
+          taskId,
+          text: "More",
+          replyTo: messageId,
+        });
+        expect(reply.events[0]?.payload.replyTo).toMatchObject({ messageId });
+      }
+      return shown;
     };
 
     let shown = await answerThenRestart("approval");
