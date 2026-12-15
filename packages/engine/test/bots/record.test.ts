@@ -1009,6 +1009,21 @@ describe("bots in the record", () => {
     finish();
   });
 
+  it("F-761: a read reports a missing folder while a bot change is queued", async () => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    commit(record, "bot.update", { botId, model: "m-1" });
+    expect(record.view((state) => state.botWorkWaiting(botId))).toBe(true);
+
+    const read = botReaders({ record, botsRoot })["bot.file"]!;
+    const answer = await read({ botId, name: "AGENTS.md" }, new AbortController().signal);
+    expect(answer).toEqual({
+      refused: `Bot's folder is missing. Put it back at ${join(botsRoot, botId)}, or remove Bot.`,
+    });
+    expect(record.view((state) => state.bot(botId)?.status)).toBe("ready");
+  });
+
   it("writes a bot's file by a call held to the hash read, never through the record", async () => {
     const e = await engine();
     await e.ready();

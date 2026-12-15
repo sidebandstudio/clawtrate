@@ -11,6 +11,7 @@ import type { Payload, StateView } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
 import {
   isOffered,
+  missingFolderWords,
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
   type BotCommand,
@@ -49,7 +50,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
-import { heldBot, missingFolderLine, pictureInput, sentence, type BotWork } from "./record.ts";
+import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
@@ -443,10 +444,15 @@ export function botReaders(options: {
       if (typeof botId !== "string") return { refused: BAD_READ };
       const row = record.view((state) => state.bot(botId));
       if (row?.status !== "ready" && row?.failure !== "missing") return { refused: NO_SUCH_BOT };
+      // Queued file work can defer the change to the record, but the read already knows the path.
+      const missing = () => {
+        const { title, reason } = missingFolderWords(row.name, join(botsRoot, botId));
+        return { refused: `${title} ${reason}` };
+      };
       try {
         // A folder put back under the same name must still belong to this bot.
         if (row.failure === "missing" && readBot(botsRoot, botId).createdAt !== row.createdAt) {
-          return { refused: missingFolderLine(row) ?? NO_SUCH_BOT };
+          return missing();
         }
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"));
         if (row.failure === "missing") folderChanged(record, botId, false);
@@ -454,8 +460,7 @@ export function botReaders(options: {
       } catch (error) {
         if (error instanceof BotError && error.code === "not-found") {
           if (row.status === "ready") folderChanged(record, botId, true);
-          const line = record.view((state) => missingFolderLine(state.bot(botId)));
-          return { refused: line ?? NO_SUCH_BOT };
+          return missing();
         }
         return refusalOf(error);
       }
