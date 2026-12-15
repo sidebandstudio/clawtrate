@@ -34,6 +34,8 @@ for (const size of SHOWN) {
 
     test("F-048: Duplicate asks only for the copy's name", async ({ page }) => {
       const dialog = await openCopy(page, "");
+      await expect(dialog.getByTestId("copy-send")).toHaveAttribute("data-variant", "primary");
+      if (size.phone) expect((await dialog.boundingBox())!.height).toBeLessThan(size.height / 2);
       await expect(dialog.getByTestId("copy-name")).toBeFocused();
       await expect(dialog.getByTestId("copy-name")).toHaveValue("Pip copy");
       await expect(dialog.getByRole("checkbox")).toHaveCount(0);
@@ -41,6 +43,30 @@ for (const size of SHOWN) {
       await settle(page);
       await expect(page).toHaveScreenshot(`copy-bot-form-${size.name}.png`);
     });
+
+    // onEngine folds both answers into not-sent before the dialog sees them.
+    for (const [result, reason] of [
+      ["refused", 'agent "pip-copy" already exists'],
+      ["account-changed", "The accounts on the gateway changed since this was read."],
+    ] as const) {
+      test(`F-048: after ${result}, Duplicate shows the reason and Close works`, async ({
+        page,
+      }) => {
+        await openFixture(page, `${PIP}&access=admin&copyresult=${result}`, "dark");
+        await page.getByRole("button", { name: "Duplicate…" }).click();
+        const dialog = page.getByTestId("duplicate-bot");
+        await dialog.getByTestId("copy-send").click();
+        await expect(dialog.getByTestId("copy-note")).toContainText(reason);
+        await expect(dialog.getByTestId("copy-name")).toHaveValue("Pip copy");
+        await expect(dialog.getByTestId("copy-name")).toBeEditable();
+        await expect(dialog.getByTestId("copy-send")).toBeEnabled();
+        await settle(page);
+        await expect(dialog).toHaveScreenshot(`copy-bot-${result}-${size.name}.png`);
+        await dialog.getByRole("button", { name: "Close" }).click();
+        await expect(dialog).toHaveCount(0);
+        expect(await sentCopies(page)).toHaveLength(1);
+      });
+    }
 
     test("F-048: a create whose answer didn't come writes nothing more and offers Open", async ({
       page,
