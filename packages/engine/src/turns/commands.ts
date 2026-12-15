@@ -1,4 +1,4 @@
-import { cleanText } from "@clawtrate/agents";
+import { cleanText, COPILOT, ownCommandIn } from "@clawtrate/agents";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
@@ -58,6 +58,7 @@ import {
   CHOICE_NEEDED_LINE,
   CHOICE_REQUIRED,
   isOffered,
+  SLASH_COMMAND_LINES,
   NOT_OFFERED_LINE,
   type StopReason,
 } from "../wire/frames.ts";
@@ -259,9 +260,27 @@ function answerAsMessage(
   answer: Answer,
   newId: () => string,
 ): Decided {
-  const said = answerWords(request, answer);
-  // The person's answer, which only a client's `request.answer` gives: a message a client sent.
-  return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId, {
+  const body = `Answer to "${request.prompt}": ${answerWords(request, answer)}`;
+  // A running turn may have stopped waiting after we recorded the answer in it.
+  const inTurn = state
+    .messages(request.taskId)
+    .find(
+      (message) => message.turnId === request.turnId && message.answers?.requestId === request.id,
+    );
+  if (inTurn) {
+    // A thread or reaction can already name the answer. Queue that same message.
+    const queued = queueTurn(request.taskId, inTurn.id, newId);
+    const ordinal = nextOrdinal(state, request.taskId);
+    const events = queued.events.map((event) => ({
+      ...event,
+      payload: { ...event.payload, forwardedAnswer: body, ordinal },
+    }));
+    return {
+      events: [...cancelRetriesForMessage(state, request.taskId), ...events],
+      effects: queued.effects,
+    };
+  }
+  return sendToTask(state, request.taskId, body, newId, {
     byClient: true,
     ...answering(request),
   });
@@ -580,7 +599,7 @@ function repliedBack(state: StateView, turn: Turn, status: string, newId: () => 
   if (source === undefined || source.archivedAt !== null) return none;
   if (whyNotRunnable(state, source) !== undefined) return none;
   const reply = replyWords(state, turn);
-  if (reply === "") return none;
+  if (reply === "" || whyCommandRefused(state, source.botId, reply) !== undefined) return none;
   return sendToTask(state, source.id, reply, newId, {
     fromBot: handoff.botId,
     fromTask: turn.taskId,
@@ -659,7 +678,8 @@ const PERSON: Record<string, Decider> = {
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
     // Refused before anything is kept, so the person's words stay where they wrote them.
-    const unsendable = whyNotRunnable(state, task);
+    const unsendable =
+      whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
     const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
@@ -942,6 +962,30 @@ export function whyNotRunnable(
   if (!CHOICE_REQUIRED[bot.agent] || task.model !== null) return undefined;
   const chosen = bot.model !== null && bot.modelSubscription === bot.subscription;
   return chosen ? undefined : CHOICE_NEEDED_LINE;
+}
+
+/** The commands of its own each agent in `SLASH_COMMAND_LINES` may run from a message: none yet. */
+const COMMANDS_SENT: Readonly<Partial<Record<BotAgent, readonly string[]>>> = {
+  copilot: COPILOT.commandsInText ?? [],
+};
+
+/**
+ * Why `words` are not sent to the bot, whoever sends them: its agent runs a command of its own
+ * from a message's start, one could turn its asking off, and the first word is such a command that
+ * the agent doesn't name as harmless (`SLASH_COMMAND_LINES`). A message that starts with a path
+ * goes. Undefined when they are sent.
+ */
+export function whyCommandRefused(
+  state: StateView,
+  botId: string,
+  words: unknown,
+): string | undefined {
+  const agent = state.bot(botId)?.agent;
+  const line = agent === undefined ? undefined : SLASH_COMMAND_LINES[agent];
+  if (line === undefined || typeof words !== "string") return undefined;
+  const command = ownCommandIn(words);
+  if (command === undefined || (COMMANDS_SENT[agent!] ?? []).includes(command)) return undefined;
+  return line;
 }
 
 /** `whyNotRunnable` for the task something is in, with that task's own model. */

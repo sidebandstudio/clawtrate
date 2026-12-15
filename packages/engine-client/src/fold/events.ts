@@ -108,14 +108,25 @@ function answersOf(value: unknown): Pick<Message, "answers"> {
     : {};
 }
 
-/** A turn for the message; a message that could not steer the turn it was sent to has its own. */
+/** A steer or answer the running turn couldn't take gets a turn of its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
+  const { forwardedAnswer, ordinal } = event.payload;
+  const forwarded = typeof forwardedAnswer === "string";
   const messages = change(
     record.messages,
-    (message) => message.id === messageId && message.status === "steered",
-    ({ callsBefore: _, ...message }) => ({ ...message, status: "sent", turnId: null }),
+    (message) => message.id === messageId && (forwarded || message.status === "steered"),
+    ({ callsBefore: _, ...message }) => ({
+      ...message,
+      status: "sent",
+      turnId: null,
+      ...(forwarded && { text: forwardedAnswer, ordinal: Number(ordinal) }),
+    }),
   );
-  return { ...record, messages, turns: [...record.turns, queuedTurn(event, turnId, messageId)] };
+  return {
+    ...record,
+    messages: forwarded ? [...messages].sort(byOrdinal) : messages,
+    turns: [...record.turns, queuedTurn(event, turnId, messageId)],
+  };
 }
 
 const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): TaskRecord => ({

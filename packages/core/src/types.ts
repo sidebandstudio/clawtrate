@@ -545,6 +545,8 @@ export type ChatPicture = {
  */
 export type ChatFile = {
   artifactId: string | null;
+  /** The earlier file this one updates, when the engine names it. */
+  updates?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -725,7 +727,7 @@ export type AnsweredQuestion = {
  * the engine offers are listed, offered or run; a record that names another shows its bot as
  * unavailable.
  */
-export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro";
+export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
 /** Every agent kind the engine knows, offered or not yet: the same kinds. */
 export type KnownEngineAgentKind = EngineAgentKind;

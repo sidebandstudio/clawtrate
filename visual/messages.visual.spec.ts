@@ -11,6 +11,7 @@ import {
   openFixture,
   OTTO_DISK,
   settle,
+  showList,
   SIZES,
   THEMES,
 } from "./fixture.ts";
@@ -1182,8 +1183,9 @@ test.describe("message actions on a phone", () => {
     const turn = await holdReady(page);
     const text = turn.locator(".msg > .bubble").last();
     const finger = await fingerOn(turn);
-    // Away and back: the message is where it started by the time the long press would open.
-    for (const dy of [-40, 40])
+    // Away and back: the message is where it started by the time the long press would open. Down
+    // first: below the header, the message can sit at the transcript's top, with no room above.
+    for (const dy of [40, -40])
       await page.getByTestId("transcript").evaluate(
         (el, by) =>
           new Promise((scrolled) => {
@@ -1322,6 +1324,9 @@ for (const width of [320, 390]) {
   test.describe(`touch areas on a ${width}px phone`, () => {
     test.use(contextFor({ ...PHONE, width }, "light"));
     const longText = Array.from({ length: 24 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
+    // After a message held at the foot: room to scroll by, short of the screen back where Jump to
+    // latest shows with nothing new (F-752).
+    const footText = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
 
     test("F-066: touch and hold on a message shows its actions, each with a 44 px hit area of its own", async ({
       page,
@@ -1454,7 +1459,7 @@ for (const width of [320, 390]) {
           {
             id: "row-long",
             role: role === "user" ? "assistant" : "user",
-            text: longText,
+            text: footText,
           },
         ]);
 
@@ -1726,7 +1731,7 @@ for (const width of [320, 390]) {
       await addMessages(page, [
         { id: "row-held", role: "user", text: "Done." },
         { id: "row-next", role: "assistant", text: "Noted." },
-        { id: "row-long", role: "assistant", text: longText },
+        { id: "row-long", role: "assistant", text: footText },
       ]);
       await react(page, { "row-next": [{ emoji: "👀", count: 1, mine: false }] });
       const message = page.locator('[data-message="row-held"]');
@@ -1837,7 +1842,7 @@ for (const width of [320, 390]) {
           {
             id: "row-long",
             role: "assistant",
-            text: longText,
+            text: footText,
           },
         ]);
         const message = page.locator('[data-message="row-held"]');
@@ -1989,6 +1994,44 @@ for (const width of [320, 390]) {
         expect(errors).toEqual([]);
       });
     }
+  });
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`thread drafts ${size.name} dark`, () => {
+    test.use(contextFor(size));
+
+    test("F-073 F-067: a reply survives switching tasks until it is sent or cleared", async ({
+      page,
+    }) => {
+      await open(page, "message-actions&gatewayName=Studio", "dark");
+      const quote = page.getByTestId("reply-quote").first();
+      const input = page.getByTestId("thread-input");
+      const close = page.getByRole("button", { name: "Close the thread" });
+      const words = "Can I send you the log?";
+      await quote.click();
+      await input.fill(words);
+      await close.click();
+      await showList(page);
+      await page.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
+      await showList(page);
+      await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
+      await quote.click();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`messages-thread-draft-dark-${size.name}.png`);
+      await expect(input).toHaveValue(words);
+      await page.getByRole("button", { name: "Send reply" }).click();
+      await expect(page.getByTestId("thread").getByTestId("outgoing")).toContainText(words);
+      await close.click();
+      await quote.click();
+      await expect(input).toHaveValue("");
+      await input.fill(words);
+      await input.clear();
+      await close.click();
+      await quote.click();
+      await expect(input).toHaveValue("");
+    });
   });
 }
 

@@ -105,7 +105,10 @@ export function createReplyFiles(options: {
         try {
           // A file the bot already handed in this task, by its bytes: that one, with no second card.
           const handed = record.view((state) => state.handedFile(taskId, hash));
-          if (handed !== undefined) return handed;
+          if (handed !== undefined) {
+            commit("file.link", { taskId, fileId: handed, path });
+            return handed;
+          }
           if (!ready) {
             before();
             ready = true;
@@ -113,6 +116,8 @@ export function createReplyFiles(options: {
           const name = path.split("/").at(-1)!;
           const result = commit("file.send", {
             taskId,
+            path,
+            linked: true,
             name,
             type: typeOf(bytes, name),
             size: bytes.byteLength,

@@ -42,6 +42,30 @@ export interface AcpAgent {
    */
   readonly permissionModes?: readonly PermissionMode[];
   /**
+   * For an agent held to a permission mode by how it starts rather than by a binding: for each mode
+   * it offers, the arguments after `args` and the variables over the session's that start it so.
+   */
+  readonly modeLaunch?: Partial<
+    Record<
+      PermissionMode,
+      { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }
+    >
+  >;
+  /**
+   * For a program that runs one of its own commands from a prompt whose text starts with "/" and
+   * the command's name, whatever its case and the space before it, where one can change what it
+   * does without asking: the commands a turn may run so, in lower case. A turn whose text starts
+   * with any other is not sent, so a command a later version adds is refused until it is named
+   * here. Not given: a turn goes as written.
+   */
+  readonly commandsInText?: readonly string[];
+  /**
+   * How a look reads the sign-in of a program with no command for it: by loading a conversation
+   * that can't exist (`NO_CONVERSATION`). Refused with the protocol's auth-required code, it is
+   * signed out; not found, signed in. Nothing is opened or kept.
+   */
+  readonly signInByLoad?: boolean;
+  /**
    * A setup of the program's own, outside the person's settings, that it reads after the binding
    * and that can change where a call goes: its path, found by its name alone and never read; or
    * undefined when there is none.
@@ -90,6 +114,12 @@ export interface AcpAgent {
     values: readonly string[],
     current: string | undefined,
   ) => readonly AgentModel[] | undefined;
+  /**
+   * How long a session that opened with no model setting waits for one in a later
+   * `config_option_update`: an agent that can answer before its model list has loaded. Not given:
+   * a session opens with the settings its answer gives.
+   */
+  readonly modelSettingWaitMs?: number;
   /**
    * The ids the agent gives its settings by, read when it gives one with no category. Not given:
    * only a category names a setting.

@@ -1,6 +1,11 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
-import { needsSubscription, sendToTask, whyNotRunnable } from "../turns/commands.ts";
+import {
+  needsSubscription,
+  sendToTask,
+  whyCommandRefused,
+  whyNotRunnable,
+} from "../turns/commands.ts";
 import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type {
@@ -50,7 +55,10 @@ function whyNotRun(state: StateView, checkIn: CheckIn): string | undefined {
       ? state.task(checkIn.taskId)
       : undefined;
   const open = kept !== undefined && kept.archivedAt === null ? kept : undefined;
-  return whyNotRunnable(state, { botId: checkIn.botId, model: open?.model ?? null });
+  return (
+    whyNotRunnable(state, { botId: checkIn.botId, model: open?.model ?? null }) ??
+    whyCommandRefused(state, checkIn.botId, checkIn.text)
+  );
 }
 
 const NOTHING: Decision = { events: [], effects: [] };

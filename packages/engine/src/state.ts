@@ -86,6 +86,13 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   return rows.map((row) => toMessage(row, states));
 }
 
+/** The path history is only for the engine's next hand-off. */
+function handedFile(json: unknown): TaskFile | null {
+  if (json == null) return null;
+  const { paths: _, ...file } = JSON.parse(String(json)) as TaskFile & { paths?: unknown };
+  return file;
+}
+
 const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message => ({
   id: String(row.id),
   taskId: String(row.task_id),
@@ -95,7 +102,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   turnId: row.turn_id === null ? null : String(row.turn_id),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
-  file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
+  file: handedFile(row.file_json),
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
   links: keptLinks(row).map((link) => ({
     taskId: link.taskId,

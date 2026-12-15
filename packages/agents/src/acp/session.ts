@@ -72,6 +72,17 @@ export const shownId = (id: string): string =>
 
 const INSTRUCTIONS = mark("bot-instructions");
 
+/** A conversation id no program gives: loaded only to learn whether the program is signed in. */
+export const NO_CONVERSATION = "00000000-0000-4000-8000-000000000000";
+
+/**
+ * The command a turn's text would run in a program that reads its own commands from a prompt
+ * (`commandsInText`): the word after a "/" it starts with, space before it allowed, in lower case.
+ * A path, with a "/" of its own in that word, is not one.
+ */
+export const ownCommandIn = (words: string): string | undefined =>
+  /^\s*\/([^\s/]+)(?=\s|$)/u.exec(words)?.[1]?.toLowerCase();
+
 interface Turn {
   readonly id: string;
   readonly updates: TurnUpdates;
@@ -132,6 +143,8 @@ export class AcpSession implements AgentSession {
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #settings: SessionSettings = {};
+  /** Told once a model setting is heard, while a conversation that opened without one waits. */
+  #modelHeard: (() => void) | null = null;
   /** The bot's instructions, still to go with this process's first prompt. */
   #instructions: string | undefined;
   #turn: Turn | null = null;
@@ -212,6 +225,8 @@ export class AcpSession implements AgentSession {
       const { setup, gone } = await this.#startConversation();
       this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
       this.#settled(setup, updatesBefore);
+      await this.#lateModel();
+      if (this.#isClosed()) throw new Error("the session was closed");
       const model = this.#settings.model?.current;
       this.#emit({
         type: "session",
@@ -223,6 +238,28 @@ export class AcpSession implements AgentSession {
     } catch (error) {
       await this.close();
       throw this.#error(error);
+    }
+  }
+
+  /**
+   * Whether the program is signed in, as its answer to loading a conversation that can't exist
+   * says (`signInByLoad`): refused for want of a sign-in, it is not; not found, it is. Nothing is
+   * opened, sent or kept, and the process ends after. Undefined for any other answer.
+   */
+  async signedIn(version: string): Promise<boolean | undefined> {
+    this.#version = version;
+    try {
+      await this.#handshake();
+      if (this.#capabilities.loadSession !== true) return undefined;
+      const params = { sessionId: NO_CONVERSATION, cwd: this.#input.cwd, mcpServers: [] };
+      await this.#rpc.request<unknown>("session/load", params);
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof AcpRpcError)) return undefined;
+      if (error.code === ACP_ERRORS.authRequired) return false;
+      return error.code === ACP_ERRORS.resourceNotFound ? true : undefined;
+    } finally {
+      await this.close();
     }
   }
 
@@ -325,6 +362,8 @@ export class AcpSession implements AgentSession {
       // Only what the new process says counts: its answer, else its updates while it opened,
       // else nothing; never what the old one reported.
       this.#settled(setup, updatesBefore);
+      await this.#lateModel();
+      if (this.#isClosed()) throw new Error("the session was closed");
       const model = this.#settings.model?.current;
       this.#emit({
         type: "session",
@@ -368,6 +407,21 @@ export class AcpSession implements AgentSession {
     const carries = isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
     if (carries) this.#settings = readSettings(setup, this.#agent.settingIds);
     else if (this.#configUpdates === updatesBefore) this.#settings = {};
+  }
+
+  /**
+   * For an agent whose model setting can come after its conversation opens
+   * (`modelSettingWaitMs`): waits that long at most for a `config_option_update` that gives one,
+   * once the conversation opened without it.
+   */
+  async #lateModel(): Promise<void> {
+    const wait = this.#agent.modelSettingWaitMs;
+    if (wait === undefined || this.#settings.model !== undefined) return;
+    await Promise.race([
+      new Promise<void>((resolve) => (this.#modelHeard = resolve)),
+      this.#clock.sleep(wait),
+    ]);
+    this.#modelHeard = null;
   }
 
   /** A retired process's session event: what is known now, and nothing of the old process. */
@@ -472,6 +526,15 @@ export class AcpSession implements AgentSession {
     const turn = newTurn(input.turnId);
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
+    // A command of the program's own could change what it does without asking: only one it names
+    // as harmless is sent.
+    const words = turnText(forConversation(input, this.#resumed), input.files);
+    const allowed = this.#agent.commandsInText;
+    const command = allowed === undefined ? undefined : ownCommandIn(words);
+    if (command !== undefined && !allowed!.includes(command)) {
+      const message = `${this.#agent.name} would run ${shownId(`/${command}`)} as one of its own commands, which a bot here doesn't run. Nothing was sent.`;
+      return this.#end(turn, { failure: { kind: "other", message } });
+    }
     const plan = this.#wanted(input);
     if ("refused" in plan) return this.#end(turn, { failure: plan.refused });
     // A set left unanswered retires the process before this turn ends; the next turn waits for
@@ -501,10 +564,7 @@ export class AcpSession implements AgentSession {
       this.#instructions = undefined;
     }
     // Every file is named by its path, for the agent to read with its own tools.
-    prompt.push({
-      type: "text",
-      text: turnText(forConversation(input, this.#resumed), input.files),
-    });
+    prompt.push({ type: "text", text: words });
     turn.dispatched = true;
     this.#rpc.request<unknown>("session/prompt", { sessionId: this.#sessionId, prompt }).then(
       (answer) => this.#end(turn, this.#ending(answer)),
@@ -556,6 +616,17 @@ export class AcpSession implements AgentSession {
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
     this.#emit(event);
     if (reply) this.#rpc.respond(reply.id, reply.result);
+  }
+
+  /**
+   * Deletes the conversation from the agent's own list, where the agent offers that
+   * (`sessionCapabilities.delete`); does nothing otherwise. For a conversation opened only to
+   * read what it offers, before it is closed.
+   */
+  async remove(): Promise<void> {
+    const id = this.#sessionId;
+    if (id === null || this.#capabilities.sessionCapabilities?.delete == null) return;
+    await this.#rpc.request("session/delete", { sessionId: id });
   }
 
   async close(): Promise<void> {
@@ -861,6 +932,7 @@ export class AcpSession implements AgentSession {
     if (update.sessionUpdate === "config_option_update") {
       this.#configUpdates += 1;
       this.#take(readSettings(update, this.#agent.settingIds));
+      if (this.#settings.model !== undefined) this.#modelHeard?.();
     }
     const turn = this.#turn;
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the

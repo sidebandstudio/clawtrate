@@ -1,5 +1,5 @@
-// An agent that speaks ACP, driven through its own program. The engine has one for OpenCode and
-// one for Kiro, and starts either only for a bot on an agent it offers.
+// An agent that speaks ACP, driven through its own program. The engine has one for OpenCode, one
+// for Kiro and one for GitHub Copilot, and starts each only for a bot on an agent it offers.
 
 import {
   COULD_NOT_LOOK,
@@ -90,7 +90,10 @@ export class AcpAdapter implements AgentAdapter {
     const heldTo = agent.bind === undefined ? undefined : (input.model ?? null);
     if (heldTo === null && input.resumeSessionId !== undefined)
       throw new Error(`${agent.name} cannot open a conversation with no model chosen`);
-    const env = { ...input.env, ...this.#binding(input, host) };
+    // An agent held to the mode by how it starts: its arguments and variables for that mode.
+    const held =
+      input.permissionMode === undefined ? undefined : agent.modeLaunch?.[input.permissionMode];
+    const env = { ...input.env, ...this.#binding(input, host), ...held?.env };
     const scripted = this.#options.start !== undefined;
     const program = scripted
       ? (this.#options.programPath ?? agent.program)
@@ -99,7 +102,8 @@ export class AcpAdapter implements AgentAdapter {
       throw new ProgramNotFoundError(
         `${agent.name} is not installed: there is no \`${agent.program}\` on the PATH`,
       );
-    const launch = acpLaunch(agent, program, { ...input, env }, host);
+    const started = held === undefined ? agent : { ...agent, args: [...agent.args, ...held.args] };
+    const launch = acpLaunch(started, program, { ...input, env }, host);
     return this.#oneAtATime(() => this.#open(launch, input, host, heldTo)).catch(
       (error: unknown) => {
         if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
@@ -166,7 +170,11 @@ export class AcpAdapter implements AgentAdapter {
     const run = async (): Promise<AgentLook> => {
       try {
         const said = agent.signInList && (await runOf(agent.signInList.args));
-        let signedIn = said === undefined ? undefined : agent.signInList?.read(said);
+        let signedIn = agent.signInByLoad
+          ? await this.#signedInByLoad(program, input, host)
+          : said === undefined
+            ? undefined
+            : agent.signInList?.read(said);
         if (agent.sessionModels !== undefined)
           return await this.#lookInSession(program, input, host, signedIn);
         const listing = agent.modelList;
@@ -216,6 +224,7 @@ export class AcpAdapter implements AgentAdapter {
     said: boolean | undefined,
   ): Promise<AgentLook> {
     let listed: readonly AgentModel[] | "signed-out" | undefined;
+    if (said === false) return { found: true, signedIn: false };
     if (said === undefined) {
       listed = await this.#sessionModels(program, input, host);
       if (listed === undefined) return COULD_NOT_LOOK;
@@ -229,10 +238,32 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   /**
+   * Whether the program is signed in, as its answer to loading a conversation that can't exist
+   * says (`signInByLoad`); undefined when it could not be started or said neither.
+   */
+  async #signedInByLoad(
+    program: string,
+    input: LookInput,
+    host: LaunchHost,
+  ): Promise<boolean | undefined> {
+    if (input.signal.aborted) return undefined;
+    const asked: OpenSessionInput = { cwd: input.cwd, instructions: "", env: { ...input.env } };
+    const launch = acpLaunch(this.#options.agent, program, asked, host);
+    let process: CodexProcess;
+    try {
+      process = (this.#options.start ?? spawnStdio)(launch);
+    } catch {
+      return undefined;
+    }
+    const session = new AcpSession(this.#options.agent, process, asked, this.#options.clock);
+    return session.signedIn(this.#options.version);
+  }
+
+  /**
    * The models a session lists, read by the agent's `sessionModels`: one opened with no model,
-   * given no instructions or tools, sent no prompt and closed at once. `signed-out` when the
-   * agent refused it for want of a sign-in, by the protocol's own code; undefined when it could
-   * not open, or listed nothing usable.
+   * given no instructions or tools, sent no prompt, then deleted where the agent offers that and
+   * closed. `signed-out` when the agent refused it for want of a sign-in, by the protocol's own
+   * code; undefined when it could not open, or listed nothing usable.
    */
   async #sessionModels(
     program: string,
@@ -254,6 +285,8 @@ export class AcpAdapter implements AgentAdapter {
       const setting = session.settings.model;
       return setting === undefined ? undefined : read(setting.values, setting.current);
     } finally {
+      // Out of the person's list of conversations, where the agent offers that.
+      await session.remove().catch(() => undefined);
       await session.close();
     }
   }
