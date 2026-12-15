@@ -1,0 +1,16 @@
+- status
+- region "Usage":
+  - button "Back to settings"
+  - heading "Usage" [level=3]
+  - heading "Limits as of 5:38 PM" [level=4]
+  - text: OpenAI · Weekly 92% used Resets Nov 19.
+  - 'meter "OpenAI''s weekly limit: 92% used, as of 5:38 PM"'
+  - text: OpenAI · 5-hour 91% used Resets Nov 16.
+  - 'meter "OpenAI''s 5-hour limit: 91% used, as of 5:38 PM"'
+  - text: Claude · Weekly 40% used Resets Nov 21.
+  - 'meter "Claude''s weekly limit: 40% used, as of 5:38 PM"'
+  - text: Claude · Opus 93% used Resets Nov 21.
+  - 'meter "Claude''s Opus limit: 93% used, as of 5:38 PM"'
+  - text: xAI No limits reported
+  - status
+- status

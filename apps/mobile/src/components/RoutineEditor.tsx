@@ -345,7 +345,7 @@ export function RoutineEditor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, on);
+  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt);
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = redact(bot?.name ?? draft.botId);
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
@@ -408,7 +408,7 @@ export function RoutineEditor({
     dismissKeyboard();
     const submittedAt = nowMs();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt, on);
+    const found = problems(draft, submittedAt);
     if (Object.keys(found).length > 0) {
       focusError(found);
       return;

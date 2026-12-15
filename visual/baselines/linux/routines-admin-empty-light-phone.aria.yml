@@ -1,0 +1,23 @@
+- status
+- main "Routines":
+  - button "Back to bots"
+  - heading "Routines" [level=1]
+  - radiogroup "Show":
+    - radio "List" [checked]
+    - radio "Day"
+  - button "New routine"
+  - combobox "Bots":
+    - option "All bots" [selected]
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto"
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - text: 0 routines
+  - paragraph: No routines yet
+  - paragraph: "A routine runs one of your bots on a schedule: a morning summary, a weekly check."
+  - button "New routine"
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - status
+- status

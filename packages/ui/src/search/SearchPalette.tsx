@@ -48,6 +48,7 @@ import {
   linkRefusedLine,
   linkRowName,
   messageRowName,
+  messageSender,
   messagesGroup as messagesGroupOf,
   newestFirst,
   openedSaid,
@@ -1001,7 +1002,7 @@ export function SearchPalette({
       return newestFirst(hits).map((hit) => {
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
-        const who = hit.role === "user" ? "User" : botName(hit.botId);
+        const who = messageSender(hit.role, botName(hit.botId));
         const when = rowTime(hit.timestamp);
         const snippet = snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;

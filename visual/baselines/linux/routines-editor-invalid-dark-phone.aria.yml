@@ -28,7 +28,7 @@
         - button "Morning digest, Marlow, Weekdays at 8:00 AM, New York, next run tomorrow 8:00 AM, last today, done": Morning digest Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, done
         - switch "Morning digest runs on schedule" [checked]
       - listitem:
-        - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026 at 2:00 PM, UTC, next run Wed 2:00 PM, no runs yet": Send the draft to Sam Once, Nov 18, 2026 at 2:00 PM, UTC · Next Wed 2:00 PM · No runs yet
+        - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026 at 9:00 AM, New York, next run Wed 9:00 AM, no runs yet": Send the draft to Sam Once, Nov 18, 2026 at 9:00 AM, New York · Next Wed 9:00 AM · No runs yet
         - switch "Send the draft to Sam runs on schedule" [checked]
   - region "Otto":
     - heading "Otto" [level=2]

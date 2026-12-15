@@ -196,7 +196,7 @@ describe("the rows", () => {
     const messages = view({ messages: done({ hits }) }).groups.find((g) => g.id === "messages")!;
     expect(rows(messages).map((row) => [row.first, row.sender, row.time, row.second])).toEqual([
       ["Disk almost full on the media box", "Otto", ago(1), "disk 1"],
-      ["Disk almost full on the media box", "User", ago(2), "<em>Borrow</em> this"],
+      ["Disk almost full on the media box", "You to Otto", ago(2), "<em>Borrow</em> this"],
       ["Disk almost full on the media box", "Otto", ago(3), "disk 3"],
     ]);
   });
@@ -212,7 +212,7 @@ describe("the rows", () => {
       "Bot Otto, Operations",
       `Task Disk almost full on the media box, Otto, ${ago(1)}`,
       `Task Disk plan for Pip, Pip, ${ago(1)}`,
-      `Message in Disk almost full on the media box, from a user, ${dayAndTime(NOW - 60_000)}: Clear the cache`,
+      `Message in Disk almost full on the media box, from you to Otto, ${dayAndTime(NOW - 60_000)}: Clear the cache`,
     ]);
   });
 

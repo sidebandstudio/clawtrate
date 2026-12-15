@@ -1020,7 +1020,7 @@ export function ReplyBar({
       target: ReplyTarget;
       answer?: never;
     }
-  | { answer: { title: string; text: string }; target?: never }
+  | { answer: { title: string; text?: string | undefined }; target?: never }
 ) & { onClear: () => void; disabled?: boolean }) {
   const shape = useContext(VerticalBarHost)?.shape;
   const folded = shape?.hasHinge && shape.sizeClass === "compact";
@@ -1039,7 +1039,7 @@ export function ReplyBar({
       <View
         accessible
         testID={answer ? "answer-bar" : undefined}
-        accessibilityLabel={`${title}: ${text}`}
+        accessibilityLabel={text === undefined ? title : `${title}: ${text}`}
         style={{
           flex: 1,
           borderLeftWidth: answer ? 0 : 2,
@@ -1050,14 +1050,16 @@ export function ReplyBar({
         <Txt size={S["text-sm"]} weight="medium" color={answer ? "text" : "text-muted"}>
           {title}
         </Txt>
-        <Txt
-          testID="reply-bar-text"
-          size={S["text-sm"]}
-          color={answer ? "text-muted" : "text-faint"}
-          numberOfLines={answer && folded ? 1 : 2}
-        >
-          {text}
-        </Txt>
+        {text !== undefined && (
+          <Txt
+            testID="reply-bar-text"
+            size={S["text-sm"]}
+            color={answer ? "text-muted" : "text-faint"}
+            numberOfLines={answer && folded ? 1 : 2}
+          >
+            {text}
+          </Txt>
+        )}
       </View>
       <Pressable
         testID={answer ? "answer-clear" : "reply-clear"}
