@@ -77,5 +77,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: Take the ridge trail The ridge adds 20 minutes and avoids both closed footbridges. code"
 - status

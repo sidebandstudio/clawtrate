@@ -1,4 +1,4 @@
-// Settings and a bot's Settings tab on the engine against approved baselines, dark, at 1440 and
+// Settings and a bot's Settings tab on the engine against approved baselines, at 1440 and
 // at phone width: what only a gateway answers is gone, a row the engine doesn't answer yet is one
 // grey line, and nothing empty is left. The fixture's state is made the engine's by its one flag;
 // the accounts are made up, as the engine's client folds them (packages/engine-client/src/fold).
@@ -10,6 +10,7 @@ import {
 } from "../packages/core/src/index.ts";
 import {
   contextFor,
+  escapeSettings,
   expect,
   openFixture,
   OTTO_DISK,
@@ -166,18 +167,42 @@ async function inSettings(page: Page, theme: Theme, ...path: string[]) {
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of THEMES) {
+    test.describe(`General on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("General: no gateway rows; the turn limit set here; no check-ins row", async ({
+        page,
+      }) => {
+        const settings = await inSettings(page, theme, "General");
+        await expect(settings.getByTestId("turn-limit")).toBeVisible();
+        await expect(settings.getByText(/check-ins/i)).toHaveCount(0);
+        for (const gone of ["Other chats", "Bot voice", "Skills"])
+          await expect(settings.getByRole("button", { name: new RegExp(`^${gone}`) })).toHaveCount(
+            0,
+          );
+        await picture(page, `settings-engine-general-${theme}-${size.name}.png`);
+      });
+    });
+  }
+
   test.describe(`Settings on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("General: no gateway rows; the turn limit set here; no check-ins row", async ({
-      page,
-    }) => {
+    test("F-228: General and the machine menu share Theme and Your messages", async ({ page }) => {
       const settings = await openSettings(page, "General");
-      await expect(settings.getByTestId("turn-limit")).toBeVisible();
-      await expect(settings.getByText(/check-ins/i)).toHaveCount(0);
-      for (const gone of ["Other chats", "Bot voice", "Skills"])
-        await expect(settings.getByRole("button", { name: new RegExp(`^${gone}`) })).toHaveCount(0);
-      await picture(page, `settings-engine-general-dark-${size.name}.png`);
+      const light = settings.getByRole("radio", { name: "Light" });
+      await expect(light).toBeVisible();
+      await light.check();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await escapeSettings(page);
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "This Mac, running." }).click();
+      await expect(page.getByRole("menuitemradio", { name: "Light" })).toBeChecked();
+      await page.getByRole("menuitemradio", { name: "Neutral" }).click();
+      await page.keyboard.press("ControlOrMeta+,");
+      await settings.getByRole("button", { name: "General", exact: true }).click();
+      await expect(settings.getByRole("radio", { name: "Neutral" })).toBeChecked();
     });
 
     // Machines itself (This Mac where the bots live, Add a machine, the phone) is drawn by

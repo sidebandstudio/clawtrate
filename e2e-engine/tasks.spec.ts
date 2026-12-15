@@ -59,7 +59,7 @@ test("F-054 F-095: a new task takes a message, and its reply appears whole, once
 }) => {
   await newTask(page, "Ada");
   await send(page, "Say hello");
-  await expect(page.getByRole("status").filter({ hasText: "Ada finished" })).toBeVisible();
+  await expect(page.getByTestId("announcer")).toHaveText(`Ada: ${HELLO}`);
   await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1);
   await expect(transcript(page).getByText(/Hello from/)).toHaveCount(1);
   await expect(
@@ -95,10 +95,10 @@ test("F-112: a question card answered from the screen, and the turn goes on", as
     .locator('[data-testid="transcript-turn"][data-role="user"]')
     .filter({ has: page.getByText("North bed", { exact: true }) });
   await expect(answer.getByTestId("question-quote")).toHaveText("Which bed should I water?");
-  await expect(page.getByRole("status").filter({ hasText: "Basil finished" })).toBeVisible();
   await expect(
     transcript(page).getByText("Watered the bed you chose.", { exact: true }),
   ).toHaveCount(1);
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   // The reply stayed in the main task, which the rail does not list.
   await expect(tasksOf(page, "Basil").getByTestId("task")).toHaveCount(0);
 });

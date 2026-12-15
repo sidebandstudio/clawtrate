@@ -453,6 +453,22 @@ async function found(text: string, hits: unknown[], more: Parameters<typeof phon
 }
 const MESSAGE = `message:${DISK}:b1`;
 
+describe("a message row", () => {
+  it("F-732: gives way at the task's title, and keeps who sent it and when whole", async () => {
+    const { renderer } = await found("disk", [
+      hit({ messageId: "u1", role: "user", timestamp: AT, snippet: "Is the disk full?" }),
+    ]);
+    const sender = one(renderer, `search-sender-message:${DISK}:u1`);
+    expect(textOf(sender)).toMatch(/^ · You to Otto · .+/);
+    expect(sender.props.numberOfLines).toBe(1);
+    expect(sender.props.style.flat(Infinity)).toContainEqual({ flexShrink: 0, maxWidth: "100%" });
+    const title = sender.parent!.parent!.findAll((node) => String(node.type) === "Text")[0]!;
+    expect(textOf(title)).toBe("Disk almost full");
+    expect(title.props.numberOfLines).toBe(1);
+    expect(title.props.style.flat(Infinity)).toContainEqual({ flexShrink: 1 });
+  });
+});
+
 describe("the connection a row was drawn for", () => {
   it("a row drawn before core's connection changed to another gateway opens nothing", async () => {
     const { client, renderer, commands, opened, ahead } = await found("ott", [hit()]);

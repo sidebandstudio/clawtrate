@@ -41,7 +41,14 @@ import {
   UpdatesWithOpenClaw,
 } from "./bots/UpdateOpenClaw.tsx";
 import { machineName } from "./format.ts";
-import { useShowCommands, useShowThinking } from "./preferences.ts";
+import {
+  BUBBLE_CHOICES,
+  THEME_CHOICES,
+  useShowCommands,
+  useShowThinking,
+  type BubbleChoice,
+  type ThemeChoice,
+} from "./preferences.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
@@ -232,6 +239,38 @@ function OpenRow({
   );
 }
 
+function AppearanceRow<T extends string>({
+  label,
+  choices,
+  value,
+  onChange,
+}: {
+  label: string;
+  choices: readonly (readonly [T, string])[];
+  value: T;
+  onChange: (choice: T) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="b-row">
+      <span id={id}>{label}</span>
+      <fieldset role="radiogroup" aria-labelledby={id}>
+        {choices.map(([choice, name]) => (
+          <label key={choice}>
+            <input
+              type="radio"
+              name={id}
+              checked={choice === value}
+              onChange={() => onChange(choice)}
+            />
+            {name}
+          </label>
+        ))}
+      </fieldset>
+    </div>
+  );
+}
+
 /**
  * A row with a switch kept on this device, off by default, that changes what the conversation or
  * the lists show (conversation.md, 7.11). It applies at once; its explanation is behind its "i".
@@ -407,6 +446,10 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
 }
 
 export function Settings({
+  theme,
+  onTheme,
+  bubbles,
+  onBubbles,
   connection,
   info,
   accounts,
@@ -420,6 +463,10 @@ export function Settings({
   onClose,
   onOpenBot = null,
 }: {
+  theme: ThemeChoice;
+  onTheme: (choice: ThemeChoice) => void;
+  bubbles: BubbleChoice;
+  onBubbles: (choice: BubbleChoice) => void;
   connection: ConnectionState;
   info: HostInfo;
   accounts: AccountsState;
@@ -776,10 +823,23 @@ export function Settings({
         return {
           title: "General",
           back: toNav,
-          // General's first level as cards under their labels: what the conversation shows, then
-          // what the bots do, then this device's quiet hours.
           body: (
             <div className="settings-cards settings-general">
+              <h4 className="b-group">Appearance</h4>
+              <div className="facts settings-card settings-appearance">
+                <AppearanceRow
+                  label="Theme"
+                  choices={THEME_CHOICES}
+                  value={theme}
+                  onChange={onTheme}
+                />
+                <AppearanceRow
+                  label="Your messages"
+                  choices={BUBBLE_CHOICES}
+                  value={bubbles}
+                  onChange={onBubbles}
+                />
+              </div>
               <h4 className="b-group">Conversation</h4>
               <div className="facts settings-card">
                 <ShownSwitches announce={announce} />

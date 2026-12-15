@@ -602,6 +602,17 @@
       "shipsIn": ["desktop"]
     },
     {
+      "id": "simple-icons-opencode-agent",
+      "name": "OpenCode logo, from Simple Icons",
+      "sourceUrl": "https://simpleicons.org",
+      "sourceDetail": "simple-icons 16.38.1 (icons/opencode.svg), the same path Providers draws",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["OpenCode"],
+      "license": "CC0 1.0",
+      "note": "Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
       "id": "openclaw-mark",
       "name": "OpenClaw logo",
       "sourceUrl": "https://github.com/openclaw/openclaw",
@@ -623,7 +634,7 @@
     },
     {
       "name": "libatomic, the GCC runtime library",
-      "sourceUrl": "https://gcc.gnu.org/",
+      "sourceUrl": "https://launchpad.net/ubuntu/+source/gcc-12/12-20220319-1ubuntu1",
       "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
       "shipsIn": ["desktop"],
       "text": "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3."

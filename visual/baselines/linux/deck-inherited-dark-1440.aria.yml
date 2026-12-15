@@ -115,7 +115,7 @@
     - textbox "Go to slide": "1"
     - text: of 3
     - button "Find in this file"
-    - button "Download rota-briefing.pptx"
+    - button "Save rota-briefing.pptx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

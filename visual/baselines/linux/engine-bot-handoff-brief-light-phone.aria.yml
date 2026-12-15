@@ -27,5 +27,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB."
 - status

@@ -16,6 +16,7 @@ import {
   type ConnectionState,
   type HostInfo,
 } from "@clawtrate/core";
+import { appearance } from "./settings-fixtures.ts";
 
 type Instance = {
   props: Record<string, unknown> & { children?: unknown };
@@ -127,6 +128,7 @@ const view = (connection: ConnectionState) => {
   return createElement(BridgeProvider, {
     bridge,
     children: createElement(Settings, {
+      ...appearance,
       connection,
       info,
       accounts: { ...initialAccountsState, status: "ready" },

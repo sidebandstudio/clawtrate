@@ -6,6 +6,7 @@
 //   &files=loaded|loading|empty|error|stale|writing|commands|many|repo|tools|kinds
 //                        (tools: a script, notes and a long report too, for the reader's tools)
 //                        (kinds: a `data` folder in the workspace of tables, JSON, a drawing, a page)
+//                        (save: an `out` folder in the workspace with a file no view draws, sent whole)
 //                        (error: the first fetch fails; stale: every fetch after the first)
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
@@ -44,10 +45,14 @@ export const FILE_STATES = [
   "repo",
   "tools",
   "kinds",
+  "save",
 ] as const;
 export type FileState = (typeof FILE_STATES)[number];
 
 const MINUTE = 60_000;
+
+/** The bytes of `out/archive.bin` in the save scene: not text, so no view draws them. */
+const ARCHIVE = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01, 0xfe, 0xff, 0x00, 0x2a]);
 
 export type FileParams = { state: FileState | null; checkout: boolean; failFirstOpen: boolean };
 
@@ -582,8 +587,28 @@ export function fileAnswers(now: number, params: FileParams) {
             size: size ?? utf8Bytes(text).length,
           })),
         }
-      : WORKSPACE;
+      : params.state === "save"
+        ? {
+            ...WORKSPACE,
+            "": [{ name: "out", kind: "directory", ago: 2 }, ...WORKSPACE[""]!],
+            out: [{ name: "archive.bin", kind: "file", ago: 2, size: ARCHIVE.length }],
+          }
+        : WORKSPACE;
   const read = (path: string, workspace: boolean): FileRead => {
+    // As the engine answers a file no view draws: its facts, its limit and its whole bytes.
+    if (params.state === "save" && workspace && path === "out/archive.bin")
+      return {
+        status: "cannot-show",
+        facts: {
+          name: "archive.bin",
+          path,
+          size: ARCHIVE.length,
+          updatedAt: now - 2 * MINUTE,
+          mimeType: "application/octet-stream",
+        },
+        limit: { code: "not-text-or-media", mimeType: null },
+        file: { bytes: ARCHIVE.length, transfer: { id: null, chunks: 1, data: toBase64(ARCHIVE) } },
+      };
     const file =
       files.find((each) => each.path === path) ??
       (workspace ? kinds.find((each) => each.path === path) : undefined) ??

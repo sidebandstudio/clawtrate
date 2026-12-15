@@ -708,7 +708,11 @@ export function ActionScope({
   const feeds = useMemo(() => {
     const index = stepIndex(transcript.runs);
     const t3 = codingCalls(selected);
-    const taken = new Set<string>();
+    // On the engine a card goes where it arrived among the rows (`placeCards`), one a call names
+    // too: its call doesn't draw it again.
+    const taken = new Set<string>(
+      onEngine ? [...placement.afterItem.values()].flatMap((refs) => refs.map(refKey)) : [],
+    );
     const cards: CardsFor = {
       taken,
       arrivedAt: (ref) =>

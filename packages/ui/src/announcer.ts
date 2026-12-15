@@ -1,4 +1,21 @@
 import { useCallback, useState } from "react";
+import { plainPreview, type Run, type TranscriptItem } from "@clawtrate/core";
+import { itemText } from "./message-words.ts";
+
+const REPLY_LIMIT = 200;
+
+export function spokenReply(run: Run, items: TranscriptItem[]): string | null {
+  // A turn with several messages keeps its final words in history alone.
+  const last = items.findLast((item) => item.role === "assistant" && item.runId === run.id);
+  const text = run.text || (last && itemText(last));
+  if (!text) return null;
+  const words = plainPreview(text.replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)/gu, " code "));
+  if (!words || words.length <= REPLY_LIMIT) return words;
+  const sentence = words.match(/^.*?(?:[.!?](?=\s)|[。！？])/u)?.[0];
+  if (sentence && sentence.length <= REPLY_LIMIT) return sentence;
+  const space = words.lastIndexOf(" ", REPLY_LIMIT);
+  return words.slice(0, space > 0 ? space : REPLY_LIMIT);
+}
 
 /** The live region's words, and the bot whose run status they are, when they are one. */
 type Said = { text: string; botId: string | null };
@@ -6,9 +23,8 @@ type Said = { text: string; botId: string | null };
 const NOTHING: Said = { text: "", botId: null };
 
 /**
- * The conversation's live region. `say` speaks the result of what the person did, again when it
- * repeats; `status` speaks a run's lifecycle (`botId`: whose run, when it is a bot's) or the
- * connection's; `clear` empties it. A removed bot's status, while it is still the line, is not
+ * The conversation's live region. A repeated message needs a text change to be heard again.
+ * A removed bot's status, while it is still the line, is not
  * left to be read: emptied as the render happens, saying nothing new, as the delete is said once
  * in its own place. Anything said after it is kept, and another bot's status is never touched.
  * `bots`: the bots read now, or null while they aren't, when nothing counts as removed. `shown`:
@@ -27,15 +43,9 @@ export function useAnnouncer(
   else if (owner !== null && bots !== null && !bots.some((bot) => bot.id === owner)) {
     setSaid(NOTHING);
   }
-  const say = useCallback((text: string) => {
-    setSaid((current) => ({
-      text: current.text === text ? `${text}\u00a0` : text,
-      botId: null,
-    }));
-  }, []);
-  const status = useCallback((text: string, botId: string | null) => {
-    setSaid({ text, botId });
+  const say = useCallback((text: string, botId: string | null = null) => {
+    setSaid((current) => ({ text: current.text === text ? `${text}\u00a0` : text, botId }));
   }, []);
   const clear = useCallback(() => setSaid(NOTHING), []);
-  return { text: said.text, say, status, clear };
+  return { text: said.text, say, clear };
 }

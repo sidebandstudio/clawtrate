@@ -65,7 +65,7 @@ export function App({
   onUnreadCount,
 }: {
   info: HostInfo;
-  /** The host's dock or taskbar badge: called with the number of unread tasks. */
+  /** The host's dock or taskbar badge: called with the number of waiting or unread tasks. */
   onUnreadCount?: ((count: number) => void) | undefined;
 }) {
   const state = useClawtrateState();
@@ -79,7 +79,6 @@ export function App({
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
-  // The theme applies on every screen; the gateway menu in the shell changes it.
   const [theme, setTheme] = useTheme();
   const [bubbles, setBubbles] = useBubbles();
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
@@ -212,6 +211,10 @@ export function App({
   const settings = settingsOpen && (
     <Settings
       key={settingsOpened}
+      theme={theme}
+      onTheme={setTheme}
+      bubbles={bubbles}
+      onBubbles={setBubbles}
       connection={state.connection}
       info={info}
       accounts={state.accounts}

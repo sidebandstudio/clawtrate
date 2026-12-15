@@ -95,7 +95,7 @@
     - button "Back to this task's files"
     - heading "loop-stops.csv" [level=3]
     - button "About loop-stops.csv"
-    - button "Download loop-stops.csv"
+    - button "Save loop-stops.csv"
     - button "Copy the text of loop-stops.csv"
     - button "Show in the whole window"
     - paragraph:

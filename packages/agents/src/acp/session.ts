@@ -193,6 +193,11 @@ export class AcpSession implements AgentSession {
     );
   }
 
+  /** The conversation's own id, once one is open. */
+  get conversationId(): string | undefined {
+    return this.#sessionId ?? undefined;
+  }
+
   /** What the agent offers to set, as it last said. */
   get settings(): SessionSettings {
     return this.#settings;

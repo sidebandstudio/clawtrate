@@ -124,7 +124,7 @@ test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, mak
       added[name] = named()!.id;
     }
     const url = await engine.openAsOwner(page);
-    // A bot already there: New bot is the one with an Account step.
+    // A bot already there: New bot is the one with a Runs on step.
     await makeBot(url, "Pell", "codex");
 
     // ⌘N is the shell's once it can write, as the rail's New button is: pressed before, it's lost.
@@ -135,7 +135,7 @@ test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, mak
     await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
     await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Plans the week.");
     await dialog.getByRole("button", { name: "Next" }).click();
-    const choices = dialog.getByRole("radiogroup", { name: "Accounts" });
+    const choices = dialog.getByRole("radiogroup", { name: "Subscriptions" });
     const home = choices.locator(`[data-value="claude:${added.Home}"]`);
     const work = choices.locator(`[data-value="claude:${added.Work}"]`);
     // Told apart by their names, each through Claude Code on the engine's computer.
@@ -403,7 +403,7 @@ test("F-676: the first New bot with Sol and Keeper ticked makes three bots, each
     const dialog = page.getByTestId("new-bot");
     await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
     await dialog
-      .getByRole("radiogroup", { name: "Account" })
+      .getByRole("radiogroup", { name: "Subscription" })
       .locator('[data-value="claude:claude"]')
       .click();
     await dialog.getByRole("textbox", { name: "Name" }).fill("Odalys");

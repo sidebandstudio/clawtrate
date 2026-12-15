@@ -53,7 +53,6 @@ import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons
 import {
   composerFor,
   couldNotStart,
-  questionPending,
   sendName,
   shelfMessages,
   unconfirmedNewTask,
@@ -191,11 +190,42 @@ function missingFileNote(names: string[]): string {
 }
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
+export type AttachFiles = (files: FileList) => void;
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
+
+/** Whether the composer holds a message: words, or a file, chip, quote or task with none. */
+export const holdsContent = (draft: {
+  text: string;
+  files: readonly unknown[];
+  tokens: readonly unknown[];
+  quotes: readonly unknown[];
+  linked: readonly unknown[];
+}) =>
+  draft.text.trim().length > 0 ||
+  draft.files.length > 0 ||
+  draft.tokens.length > 0 ||
+  draft.quotes.length > 0 ||
+  draft.linked.length > 0;
+
+/**
+ * What Escape in the message field does while a run can be stopped. A menu left open as focus came
+ * back to the field (⌘I) takes it first: the composer's own closes, and with another open the run
+ * goes on. Then it stops the run, as ⌘. does, but only from an empty field: Escape also dismisses
+ * a mistake, and a draft, files included, keeps the run. A held key's repeats stop nothing, nor
+ * does an Escape an input method took (229, as for Enter).
+ */
+export function fieldEscape(
+  event: { repeat: boolean; isComposing: boolean; keyCode: number },
+  field: { menu: boolean; otherMenu: boolean; draft: boolean },
+): "menu" | "stop" | null {
+  if (event.repeat || event.isComposing || event.keyCode === 229) return null;
+  if (field.menu) return "menu";
+  return field.otherMenu || field.draft ? null : "stop";
+}
 
 export type Notice = {
   id: string;
@@ -320,6 +350,7 @@ export function Composer({
   onAnnounce,
   focusRef,
   addDraft,
+  attachFiles,
   limits,
   holding = null,
 }: {
@@ -341,6 +372,8 @@ export function Composer({
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Adds words and linked tasks to the draft, after what it holds: nothing is sent. */
   addDraft?: React.RefObject<AddDraft | null>;
+  /** Attaches files through the same checks as "+" and paste: nothing is sent. */
+  attachFiles?: React.RefObject<AttachFiles | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -499,6 +532,7 @@ export function Composer({
     [text, setText, setTaskKeys, focusRef],
   );
   const threadLinks = useContext(ThreadLinksContext);
+  const engine = threadLinks?.engine === true;
   const gatewayNow = threadLinks?.gatewayId ?? null;
   const listedTask = useCallback(
     (key: string) =>
@@ -549,6 +583,7 @@ export function Composer({
     bot: bot.name,
     connected,
     holding: holding !== null,
+    engine,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -606,12 +641,7 @@ export function Composer({
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
-  const hasContent =
-    text.trim().length > 0 ||
-    files.length > 0 ||
-    tokens.length > 0 ||
-    quotes.length > 0 ||
-    linked.length > 0;
+  const hasContent = holdsContent({ text, files, tokens, quotes, linked });
   const canSend = hasContent && !refused && !uploading && !attaching && holding === null;
   const refusalReason =
     holding ??
@@ -743,7 +773,6 @@ export function Composer({
       // what the message links is exactly what its text shows. On the engine every chip goes, or
       // the message waits: a chip whose task the list no longer holds says why on itself.
       const keysNow = readDraftTasks(draftKey);
-      const engine = threadLinks?.engine === true;
       let sent: LinkedThread[] | null | undefined = [];
       if (keysNow.length > 0) {
         const read = { type: "linkTasks", keys: keysNow } as const;
@@ -856,8 +885,7 @@ export function Composer({
           readingSent(taskKey);
           asking.onSent();
         }
-        // A pending question holds every message, however it was sent.
-        if (view.mode === "hold") onAnnounce("Held until you answer");
+        if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
         // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
@@ -897,7 +925,7 @@ export function Composer({
       missingFiles,
       tokens,
       linked,
-      threadLinks,
+      engine,
       setTaskKeys,
       quotes,
       place,
@@ -1278,22 +1306,20 @@ export function Composer({
         return;
       }
     }
-    // Escape in the field stops the task's run, as ⌘. does. An open picker takes it first (above),
-    // and so does a menu left open as focus came back to the field (⌘I): the composer's own
-    // closes, and with another open the run goes on. A held key's repeats stop nothing, nor does
-    // an Escape an input method took (229, as for Enter below).
-    if (
+    // An open picker took Escape first (above).
+    const escape =
       event.key === "Escape" &&
-      !event.repeat &&
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229 &&
       view.stoppable &&
-      (menu || !document.querySelector('[role="menu"]'))
-    ) {
+      fieldEscape(event.nativeEvent, {
+        menu: menu !== null,
+        otherMenu: document.querySelector('[role="menu"]') !== null,
+        draft: hasContent,
+      });
+    if (escape) {
       event.preventDefault();
       event.stopPropagation();
-      if (menu) setMenuState(null);
-      else stop(view.stoppable);
+      if (escape === "menu") setMenuState(null);
+      else stop(view.stoppable!);
       return;
     }
     // Up in an empty field brings back the person's latest message in this task, to edit and send
@@ -1367,6 +1393,7 @@ export function Composer({
     }));
     setFiles((current) => [...current, ...added]);
   }, []);
+  useImperativeHandle(attachFiles, () => addFiles, [addFiles]);
 
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
   // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
@@ -1453,11 +1480,8 @@ export function Composer({
       void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
         if (title) onAnnounce(`${title} added`);
       });
-      return;
     }
-    if (event.dataTransfer.files.length === 0) return;
-    event.preventDefault();
-    addFiles(event.dataTransfer.files);
+    // A file goes on to the conversation, which takes it anywhere over it (`attachFiles`).
   };
 
   /**
@@ -1472,9 +1496,10 @@ export function Composer({
 
   // Rows on the shelf, oldest first, newest at the bottom.
   const rows: ReactNode[] = [];
-  const run = transcript?.runs.find((each) => each.id === runId) ?? null;
-  const asking = transcript ? questionPending(transcript, run ?? undefined) : false;
-  for (const message of shelfMessages(transcript)) {
+  const asking = view.mode === "hold";
+  const sendLabel = engine && asking ? "Hold" : sendName(view.mode);
+  const shelf = shelfMessages(transcript);
+  for (const message of shelf) {
     rows.push(
       <ShelfRow
         key={message.id}
@@ -1483,13 +1508,12 @@ export function Composer({
         stopping={view.stopping}
         asking={asking}
         act={act}
-        engine={threadLinks?.engine === true}
+        engine={engine}
         offline={!connected}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
           bringBack(place, taken.quotes);
-          const engine = threadLinks?.engine === true;
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
           setTextState((current) => {
@@ -1531,14 +1555,27 @@ export function Composer({
     );
   }
   if (needsYou) {
+    let notice = needsYou.text;
+    if (needsYou.kind === "question" && asking) {
+      if (
+        engine &&
+        (hasContent ||
+          shelf.some((message) => message.status === "queued" || message.status === "held"))
+      )
+        notice = `${bot.name} asked a question. Queued messages still run if you stop.`;
+      else if (!engine && text.trim())
+        notice = `${bot.name} asked a question. A message sent now is held until you answer.`;
+    }
     rows.push(
-      <div className="shelf-row" data-tone="warn" key="needs-you" data-testid="needs-you">
+      <div
+        className="shelf-row"
+        data-tone="warn"
+        data-wrap={engine && asking ? "" : undefined}
+        key="needs-you"
+        data-testid="needs-you"
+      >
         <span className="glyph" data-state="waiting" aria-hidden="true" />
-        <span className="shelf-text">
-          {needsYou.kind === "question" && text.trim()
-            ? `${bot.name} asked a question. A message sent now is held until you answer.`
-            : needsYou.text}
-        </span>
+        <span className="shelf-text">{notice}</span>
         <button type="button" className="button" data-size="sm" onClick={onReview}>
           Review
         </button>
@@ -1659,7 +1696,7 @@ export function Composer({
           view.menu === "hold"
             ? {
                 kind: "radio",
-                label: "Hold until you answer",
+                label: sendLabel,
                 hint: "↵",
                 checked: true,
                 onSelect: () => pick("hold"),
@@ -1793,9 +1830,7 @@ export function Composer({
                   data-testid="token-chip"
                   aria-busy={token.attach ? true : undefined}
                 >
-                  <span className="chip-tag">
-                    {chipTag(token.kind, threadLinks?.engine === true)}
-                  </span>
+                  <span className="chip-tag">{chipTag(token.kind, engine)}</span>
                   <b>{shown(token)}</b>
                   <button
                     type="button"
@@ -1827,9 +1862,7 @@ export function Composer({
                   // On the engine, a thread the list no longer holds keeps the title it was last
                   // listed with, on its face and its Remove alike. A gateway's chip is as it was.
                   const title =
-                    threadLinks?.engine && chip.state !== "open"
-                      ? (titlesSeen[key] ?? chip.title)
-                      : chip.title;
+                    engine && chip.state !== "open" ? (titlesSeen[key] ?? chip.title) : chip.title;
                   return (
                     <li
                       key={key}
@@ -2028,9 +2061,9 @@ export function Composer({
               ref={sendRef}
               type="button"
               className="icon-button send-button"
-              aria-label={sendName(view.mode)}
+              aria-label={sendLabel}
               aria-description={refusalReason ?? undefined}
-              title={refusalReason ?? sendName(view.mode)}
+              title={refusalReason ?? sendLabel}
               disabled={!canSend}
               data-testid="send"
               onClick={() => {
@@ -2219,8 +2252,15 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
-  // The engine hasn't got it yet: Edit and Cancel would name a message it has never seen.
+  // Until the engine's row arrives, Edit and Cancel would name a local id it has never seen.
   const going = message.onItsWay === true;
+  const label = going
+    ? message.unanswered
+      ? "Send unconfirmed"
+      : "Sending"
+    : held
+      ? "Held until you answer"
+      : "Queued";
   const edit = (
     <button
       type="button"
@@ -2249,7 +2289,7 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
-        <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
+        <b>{label}</b> <span>{message.text}</span>
       </span>
       {!going && (engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (

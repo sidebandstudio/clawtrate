@@ -122,7 +122,7 @@
     - button "About trail-notes.md"
     - button "Find in this file"
     - button "Compare trail-notes.md with another file"
-    - button "Download trail-notes.md"
+    - button "Save trail-notes.md"
     - button "Copy the text of trail-notes.md"
     - button "Show in the whole window"
     - paragraph:

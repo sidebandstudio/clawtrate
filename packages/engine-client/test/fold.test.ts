@@ -2224,11 +2224,15 @@ describe("a bot's questions and the person's answers", () => {
 
   it("an answer an older engine kept no message for is the person's, at the time it was asked", () => {
     // Asked after s1 and before b2; that engine kept no time for the answer.
-    const record = applyEvents(empty, [
+    const held = applyEvents(empty, [
       ...started,
-      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
       bot("b2", "Roses it is.", 4),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
     ]);
+    const record = {
+      ...held,
+      requests: held.requests.map(({ answeredAt: _, ...request }) => request),
+    };
     const transcript = transcriptOf("t1", record, 5);
     expect(rows(transcript)).toEqual([
       ["m1", "user", "Plan the garden", null],
@@ -2236,6 +2240,38 @@ describe("a bot's questions and the person's answers", () => {
       ["s1", "user", "Only the back yard", null],
       ["answer:u1:q1", "user", "Roses", { id: "u1:q1", question: ROSES }],
       ["b2", "assistant", "Roses it is.", null],
+    ]);
+  });
+
+  it("F-113: an answer an engine kept the time of, and no message for, is at the time it was given", () => {
+    const record = applyEvents(empty, [
+      ...started,
+      bot("b2", "Which do you like?", 4),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
+    ]);
+    expect(rows(transcriptOf("t1", record, 5)).slice(-2)).toEqual([
+      ["b2", "assistant", "Which do you like?", null],
+      ["answer:u1:q1", "user", "Roses", { id: "u1:q1", question: ROSES }],
+    ]);
+  });
+
+  it("F-113: an answer cancelled before its turn began leaves its question open, with no answer", () => {
+    const record = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+      event("turn.cancelled", { turnId: "u2", messageId: "a1" }),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(rows(transcript).map(([id]) => id)).toEqual(["m1", "b1", "s1"]);
+    expect(transcript.outbox).toEqual([]);
+    expect(transcript.questions.map((card) => [card.status, card.answers])).toEqual([
+      ["pending", null],
     ]);
   });
 

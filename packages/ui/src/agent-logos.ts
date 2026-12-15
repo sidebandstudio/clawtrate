@@ -1,11 +1,14 @@
 // The programs' own logos, as data: no React, so the desktop and the phone draw the same shapes.
-// Each is its maker's mark, taken from Rune Icons (Runeicons/runeicons, `public/brand-logos/`) and,
-// for OpenClaw, from OpenClaw's own repository (`ui/public/favicon.svg`, at rest). Only the shapes
+// Each is its maker's mark, taken from Rune Icons (Runeicons/runeicons, `public/brand-logos/`),
+// for OpenClaw from OpenClaw's own repository (`ui/public/favicon.svg`, at rest), and for OpenCode
+// from Simple Icons (`icons/opencode.svg`), as Providers draws it. Only the shapes
 // are kept: paths and circles with their fill and stroke, and the viewBox. Where each came from,
 // and its licence, is in `tools/credits/manual.json`.
 
+import type { EngineAgentKind } from "@clawtrate/core";
+
 export type AgentLogoKey =
-  "claude-code" | "codex" | "openclaw" | "hermes" | "tailscale" | "anthropic";
+  "claude-code" | "codex" | "opencode" | "openclaw" | "hermes" | "tailscale" | "anthropic";
 
 /** How a shape is painted: the SVG attributes of the same names, and nothing else. */
 export type LogoPaint = {
@@ -38,9 +41,10 @@ export const shapeFill = (logo: AgentLogo, shape: LogoShape): string =>
   logo.oneColour && shape.fill !== "none" ? "currentColor" : shape.fill;
 
 /** The logo of each of the engine's agents. */
-export const ENGINE_AGENT_LOGOS: Readonly<Record<"claude" | "codex", AgentLogoKey>> = {
+export const ENGINE_AGENT_LOGOS: Readonly<Record<EngineAgentKind, AgentLogoKey>> = {
   claude: "claude-code",
   codex: "codex",
+  opencode: "opencode",
 };
 
 /** The logo of the engine's agent a record names (a bot's agent, an account's provider); else null. */
@@ -77,6 +81,11 @@ export const AGENT_LOGOS: Readonly<Record<AgentLogoKey, AgentLogo>> = {
         fillRule: "evenodd",
       },
     ],
+  },
+  opencode: {
+    viewBox: "0 0 24 24",
+    oneColour: true,
+    shapes: [{ type: "path", d: "M22 24H2V0h20zM17 4.8H7v14.4h10z", fill: "currentColor" }],
   },
   openclaw: {
     viewBox: "0 0 120 120",

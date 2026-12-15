@@ -82,7 +82,7 @@
   - tabpanel "Files":
     - button "Back to data"
     - heading "usage.svg" [level=3]
-    - button "Download usage.svg"
+    - button "Save usage.svg"
     - button "Copy the text of usage.svg"
     - paragraph: data · 907 B · Today 5:30 PM
     - tablist "View":

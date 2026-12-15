@@ -67,7 +67,13 @@ import {
   UnreadIcon,
 } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
-import { DEFAULT_THEME, type BubbleChoice, type ThemeChoice } from "./preferences.ts";
+import {
+  BUBBLE_CHOICES,
+  DEFAULT_THEME,
+  THEME_CHOICES,
+  type BubbleChoice,
+  type ThemeChoice,
+} from "./preferences.ts";
 import {
   ArchivedGroup,
   RailDialog,
@@ -439,6 +445,7 @@ function TaskRows({
             <button
               type="button"
               className="task"
+              aria-haspopup="menu"
               data-testid="task"
               data-key={task.key}
               data-pinned={task.pinned || undefined}
@@ -640,6 +647,7 @@ export function Rail({
   paletteKeys = "⌘K",
   updating = null,
   settingsSlot = null,
+  onCloseSettings,
 }: {
   id?: string;
   /**
@@ -720,6 +728,7 @@ export function Rail({
    * list, step aside.
    */
   settingsSlot?: ((element: HTMLDivElement | null) => void) | null;
+  onCloseSettings?: (() => void) | undefined;
 }) {
   const send = useCommand();
   const bridge = useBridge();
@@ -1331,10 +1340,12 @@ export function Rail({
   const openSearch = useCallback(() => {
     // The rail of pictures has no room for a search field: search opens there instead.
     if (pictures && onOpenPalette) return onOpenPalette();
+    // The bots it searches are under Settings' list: Settings closes so they show.
+    if (settings) onCloseSettings?.();
     focusAfter.current = "search";
     setQuery((current) => current ?? "");
     onShowList();
-  }, [onShowList, pictures, onOpenPalette]);
+  }, [onShowList, pictures, onOpenPalette, settings, onCloseSettings]);
 
   const closeSearch = (refocus: boolean) => {
     if (refocus) focusAfter.current = "search-button";
@@ -1703,13 +1714,7 @@ export function Rail({
       : []),
     { kind: "rule" },
     { kind: "label", text: "Theme" },
-    ...(
-      [
-        ["system", "Match the system"],
-        ["light", "Light"],
-        ["dark", "Dark"],
-      ] as const
-    ).map(([choice, label]): MenuEntry => ({
+    ...THEME_CHOICES.map(([choice, label]): MenuEntry => ({
       kind: "radio",
       label,
       checked: theme === choice,
@@ -1721,12 +1726,7 @@ export function Rail({
     })),
     { kind: "rule" },
     { kind: "label", text: "Your messages" },
-    ...(
-      [
-        ["accent", "Accent"],
-        ["neutral", "Neutral"],
-      ] as const
-    ).map(([choice, label]): MenuEntry => ({
+    ...BUBBLE_CHOICES.map(([choice, label]): MenuEntry => ({
       kind: "radio",
       label,
       checked: bubbles === choice,
@@ -2340,6 +2340,7 @@ export function Rail({
           <button
             type="button"
             className="bot"
+            aria-haspopup="menu"
             data-testid="bot"
             data-bot={bot.id}
             data-state={summary.state ?? undefined}
@@ -2430,6 +2431,7 @@ export function Rail({
         <button
           type="button"
           className="pin"
+          aria-haspopup="menu"
           data-draggable={draggable ? "true" : undefined}
           onPointerDown={draggable ? (event) => onDragDown(event, bot.id, "pinned") : undefined}
           data-testid="bot"

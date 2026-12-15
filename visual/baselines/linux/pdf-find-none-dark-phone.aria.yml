@@ -66,7 +66,7 @@
     - heading "loop-sketch.pdf" [level=3]
     - button "About loop-sketch.pdf"
     - button "Find in this file"
-    - button "Download loop-sketch.pdf"
+    - button "Save loop-sketch.pdf"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

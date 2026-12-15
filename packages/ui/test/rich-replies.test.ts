@@ -45,6 +45,20 @@ describe("Files named in a bot's words", () => {
     expect(html).not.toMatch(/javascript:|<img|outside\.example/);
     expect(draw("[Draft](file:///docs/draft.docx)", false)).not.toMatch(/href=/);
   });
+
+  it("F-065: an email link is words to copy, with its address, and a web link stays a link", () => {
+    for (const reply of [true, false]) {
+      const html = draw(
+        "Write [to the team](mailto:team@example.com), ada@example.com, [Pip](xmpp:pip@example.com) or [the guide](https://example.org/guide).",
+        reply,
+      );
+      expect(html).toContain(
+        "Write to the team (team@example.com), ada@example.com, Pip (xmpp:pip@example.com) or ",
+      );
+      expect(html).toContain('<a href="https://example.org/guide"');
+      expect(html.match(/<a /g)).toHaveLength(1);
+    }
+  });
 });
 
 describe("Visuals in a reply", () => {

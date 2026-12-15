@@ -454,11 +454,8 @@ export function WorkPanel({
             tabIndex={0}
             hidden={tab !== "computer"}
           >
-            {mac ? (
-              tab === "computer" &&
-              task &&
-              online &&
-              connection.gatewayId && (
+            {mac && task && online && connection.gatewayId ? (
+              tab === "computer" && (
                 <MacComputer
                   key={`${connection.gatewayId}:${connection.hello}:${task.key}`}
                   taskKey={task.key}
@@ -469,7 +466,16 @@ export function WorkPanel({
                   }}
                 />
               )
-            ) : task && bot ? (
+            ) : mac && task ? (
+              <p className="work-note">
+                {/* Connected with no hello yet is still on its way back. */}
+                {connection.status === "idle" ||
+                connection.status === "disconnected" ||
+                connection.status === "error"
+                  ? "Not connected. This Mac shows here once Clawtrate connects again."
+                  : "Reconnecting… This Mac shows here once Clawtrate is back."}
+              </p>
+            ) : task && bot && !mac ? (
               <ComputerTab
                 key={task.key}
                 bridge={bridge}

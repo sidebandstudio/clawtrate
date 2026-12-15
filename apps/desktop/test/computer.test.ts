@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { EventEmitter } from "node:events";
@@ -204,6 +204,25 @@ process.stdin.on("data",()=>{
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "F-143 the driver refuses a link in place of its socket",
+  async () => {
+    const binary = join(tempDir("test-driver-"), "driver");
+    writeFileSync(
+      binary,
+      `#!${process.execPath}
+const socket = process.argv[process.argv.indexOf("--socket") + 1];
+require("node:fs").symlinkSync("missing", socket);
+process.stdin.resume();
+`,
+      { mode: 0o700 },
+    );
+    await expect(startDriver(binary, new AbortController().signal)).rejects.toThrow(
+      "Computer socket is not private.",
+    );
+  },
+);
+
 // Exercise both child lifetimes without ever launching a program that can see the real desktop.
 it.skipIf(process.platform === "win32")(
   "F-143 a private daemon and proxy share just one session",
@@ -221,10 +240,16 @@ const socket = args[args.indexOf("--socket") + 1];
 if (!args.includes("--embedded") || dirname(socket) !== process.env.HOME) process.exit(1);
 if (args[0] === "serve") {
   if (!args.includes("--parent-liveness-stdio") || !args.includes("--host-bundle-id")) process.exit(1);
-  const server = net.createServer(connection => connection.end());
-  server.listen(socket, () => fs.chmodSync(socket, 0o600));
+  // Leave enough time for several readiness checks between bind and chmod.
+  process.umask(0o022);
+  const server = net.createServer(connection => {
+    if ((fs.lstatSync(socket).mode & 0o777) !== 0o600) process.exit(1);
+    connection.end();
+  });
+  server.listen(socket, () => setTimeout(() => fs.chmodSync(socket, 0o600), 160));
   process.stdin.resume().once("end", () => server.close());
 } else if (args[0] === "mcp") {
+  if ((fs.lstatSync(socket).mode & 0o777) !== 0o600) process.exit(1);
   let session;
   require("node:readline").createInterface({input:process.stdin}).on("line", line => {
     const {id, method, params} = JSON.parse(line);
@@ -247,7 +272,7 @@ if (args[0] === "serve") {
     try {
       const { details } = await driver.call("get_screen_size", {}, signal);
       const socket = String(details.socket);
-      expect(existsSync(socket)).toBe(true);
+      expect(lstatSync(socket).mode & 0o777).toBe(0o600);
       driver.close();
       await vi.waitFor(() => expect(existsSync(dirname(socket))).toBe(false), { timeout: 5000 });
     } finally {

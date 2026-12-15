@@ -117,7 +117,7 @@
     - button "Back to this task's files"
     - heading "free_space.py" [level=3]
     - button "Find in this file"
-    - button "Download free_space.py"
+    - button "Save free_space.py"
     - button "Copy the text of free_space.py"
     - paragraph: 529 B · Today 5:35 PM
     - paragraph: No source in this task

@@ -340,6 +340,85 @@ test("F-190 F-193: a run opens its conversation as the run sent it, from the rou
   ).toHaveCount(1);
 });
 
+for (const kind of ["question", "approval"]) {
+  test(`F-190: a run with a pending ${kind} opens the chat where it can be answered`, async ({
+    page,
+  }) => {
+    const botId = await seedBot(url(), kind === "question" ? "Aster" : "Fennel");
+    const name = `Garden ${kind}`;
+    const text = kind === "question" ? "Ask a question" : "Ask for approval";
+    const made = await seedRoutine(url(), { botId, name, text, schedule: HOURLY });
+    await runNow(made.id);
+    await openRoutines(page);
+    await openPage(page, name);
+    await view(page).getByTestId("run-row").first().click();
+    const run = view(page).getByTestId("run-view");
+    await expect(run.getByTestId("scheduled-message")).toContainText(text);
+    await expect(run).not.toContainText("can't be answered");
+    await expect(run).toContainText("Waiting for you");
+    await run.getByRole("button", { name: "Open chat" }).click();
+    await expect(page.getByTestId(`${kind}-card`)).toBeVisible();
+  });
+}
+
+test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
+  const botId = await seedBot(url(), "Sorrel");
+  const name = "Morning greeting";
+  const made = await seedRoutine(url(), { botId, name, schedule: HOURLY });
+  await runNow(made.id);
+  await page.goto(url());
+  await botRow(page, "Sorrel").click();
+  await tasksOf(page, "Sorrel").getByTestId("task").filter({ hasText: name }).click();
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Ask a question");
+  await composer.press("Enter");
+  await page.getByRole("radio", { name: /North bed/ }).click();
+  const later = "Watered the bed you chose.";
+  await expect(page.getByTestId("transcript")).toContainText(later);
+  await composer.fill("hand over AGENTS.md");
+  await composer.press("Enter");
+  await expect(page.getByTestId("transcript").getByTestId("bot-file")).toBeVisible();
+  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await openPage(page, name);
+  await view(page).getByTestId("run-row").first().click();
+  const run = view(page).getByTestId("run-view");
+  await expect(run).toContainText("Hello from the scripted bot.");
+  await expect(run).not.toContainText(later);
+  await expect(run.getByTestId("bot-file")).toHaveCount(0);
+  await expect(run).toContainText("Done");
+});
+
+test("F-190: a run shows the handed file and its reply without an empty bubble", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Clover");
+  const name = "Daily file";
+  const made = await seedRoutine(url(), {
+    botId,
+    name,
+    text: "hand over AGENTS.md",
+    schedule: HOURLY,
+  });
+  await runNow(made.id);
+  await expect.poll(async () => (await runsOf(made.id)).runs[0]?.turn).toBe("done");
+  await openRoutines(page);
+  await openPage(page, name);
+  await view(page).getByTestId("run-row").first().click();
+  const run = view(page).getByTestId("run-view");
+  await expect(run).toContainText("That's everything I made.");
+  await expect(run.locator(".bubble").filter({ hasText: /^\s*$/ })).toHaveCount(0);
+  const file = run.getByTestId("bot-file");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    file.getByRole("button", { name: "Save AGENTS.md" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("AGENTS.md");
+  await file.getByText("Preview").click();
+  const reader = page.getByTestId("artifact-reader");
+  await expect(reader).toContainText("AGENTS.md");
+  await expect(reader).toHaveAttribute("data-body", "markdown");
+});
+
 test("F-190: a routine that runs in one task keeps each run there, and its page opens that task", async ({
   page,
 }) => {

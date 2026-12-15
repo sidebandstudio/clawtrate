@@ -869,6 +869,66 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it(
+    'on the engine: F-732: on iPhone, a message found in a task with a long title keeps "You to" its bot and the time whole',
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Hyssop"]));
+      const [hyssop] = await engineBots(url, credential, ["Hyssop"]);
+      await engineTask(
+        url,
+        credential,
+        hyssop!,
+        "Yes, clear the transcode cache.",
+        "Disk almost full in the potting shed",
+      );
+      if (await shoot()) {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        onTestFinished(() => {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        });
+      }
+      launch({ fresh: true, engine: true });
+      const row = {
+        id: "search-option-message:.*",
+        text: "Message in Disk almost full in the potting shed, from you to Hyssop, .*",
+      };
+      await steps("search-long-title-sender", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${hyssop}` }, 60_000),
+        tap({ id: "search-button", text: "Search" }),
+        waitFor({ id: "search-field" }, 20_000),
+        still,
+        {
+          runFlow: {
+            when: { visible: { text: "Continue" } },
+            commands: [tap({ text: "Continue" })],
+          },
+        },
+        { inputText: "transcode" },
+        waitFor(row, 30_000),
+        still,
+      ]);
+      const boxes = await layout();
+      const found = [...boxes].filter(
+        ([id, [box]]) =>
+          id.startsWith("search-option-message:") && box!.text.includes("from you to Hyssop"),
+      );
+      expect(found).toHaveLength(1);
+      const [rowId, [rowBox]] = found[0]!;
+      const sender = boxes.get(rowId.replace("search-option-", "search-sender-"))?.[0];
+      // The title gives way: the sender and the time are drawn whole, inside the row.
+      expect(sender?.text).toMatch(/· You to Hyssop · \S/);
+      expect(sender!.x1).toBeGreaterThan(rowBox!.x1);
+      expect(sender!.x2).toBeLessThanOrEqual(rowBox!.x2);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      await shoot(`search-long-title-sender-${form}`, "dark");
+    },
+  );
+
   /**
    * A proxy to the check's engine, which the check cuts and restores, and the app launched on the
    * engine through it: `launch` reads the engine's address from the check's environment.
@@ -9199,10 +9259,23 @@ describe("the iOS app", () => {
           typeInto("composer-field", "Friday\nSaturday\nSunday"),
           see({ id: "answer-bar", text: lit("Answering Flint") }),
           see(jump),
-          tap(jump),
-          waitGone(jump),
         ]);
+        // The draft gives way: the button sits whole below the header and above the answer bar.
+        await until("Jump to latest between the header and the composer", async () => {
+          const boxes = await layout();
+          const pill = boxes.get("jump-to-latest")?.[0];
+          const transcript = boxes.get("transcript")?.[0];
+          const header = boxes.get("chat-header-overlay")?.[0];
+          const bar = boxes.get("answer-bar")?.[0];
+          const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
+          return top !== undefined && pill && bar && pill.y1 >= top - 1 && pill.y2 <= bar.y1 + 1;
+        });
+        await shoot("engine-chat-ax5-jump-with-draft");
+        await steps("engine-ax5-jump-tap", [tap(jump), waitGone(jump)]);
         await steps("engine-ax5-focus-answer", [
+          // The field keeps the focus and its caret after the draft. A tap on a field of several
+          // lines puts the caret where it lands, so the draft is erased from its end first.
+          { eraseText: 80 },
           typeInto("composer-field", "Weekend by the coast"),
           see({ id: "answer-bar", text: lit("Answering Flint") }),
         ]);

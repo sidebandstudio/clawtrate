@@ -214,7 +214,7 @@ describe("a presentation, bounded", () => {
     expect(deck.slides).toHaveLength(MAX_PPTX_SLIDES);
     expect(deck.totalSlides).toBe(MAX_PPTX_SLIDES + 10);
     expect(PPTX_WORDS.slidesCut(200, 210)).toBe(
-      "This preview shows the first 200 of 210 slides; Download gives the whole file.",
+      "This preview shows the first 200 of 210 slides; Save gives the whole file.",
     );
   }, 60_000);
 

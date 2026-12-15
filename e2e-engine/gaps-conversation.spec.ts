@@ -1286,7 +1286,7 @@ test("F-115 F-650: a Word draft the reply links is handed as a file at once; its
   await expect(reader.getByRole("note")).toContainText("Check the west bridge first.");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    reader.getByRole("button", { name: "Download report.docx" }).click(),
+    reader.getByRole("button", { name: "Save report.docx" }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("report.docx");
   expect(readFileSync(await download.path())).toEqual(Buffer.from(first));
@@ -1681,6 +1681,7 @@ test.describe("on an agent that steers", () => {
     await botRow(page, "Gadwall").click();
     await taskRow(page, "Gadwall", "Steer unanswered").click();
     await expect(line).toHaveText("Gadwall finished without replying.");
+    await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveCount(0);
   });
 });

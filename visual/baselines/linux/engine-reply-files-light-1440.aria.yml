@@ -76,5 +76,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto finished
+  - status: "Otto: I compared the two drafts. The ridge section is shorter now, and the crew's notes are in. The before and after · The Word file · The crew's notes"
 - status

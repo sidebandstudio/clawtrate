@@ -102,7 +102,7 @@
     - textbox "Go to page": "1"
     - text: of 1
     - button "Find in this file"
-    - button "Download loop-sketch.pdf"
+    - button "Save loop-sketch.pdf"
     - group "Zoom":
       - button "Zoom out"
       - 'button "Zoom: fit width"': Fit

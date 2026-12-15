@@ -48,7 +48,8 @@ export interface InstallerSpec {
   readonly starts: string;
 }
 
-export const INSTALLERS: Readonly<Record<BotAgent, InstallerSpec>> = {
+/** The installers the engine runs: only a kind whose line is the engine's (`installedBy`) has one. */
+export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
   claude: {
     url: "https://claude.ai/install.sh",
     hosts: ["claude.ai", "downloads.claude.ai"],

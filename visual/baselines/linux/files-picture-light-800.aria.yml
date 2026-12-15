@@ -116,7 +116,7 @@
   - tabpanel "Files":
     - button "Back to this task's files"
     - heading "usage.png" [level=3]
-    - button "Download usage.png"
+    - button "Save usage.png"
     - paragraph: charts · 169 KB · Today 5:37 PM
     - paragraph: No source in this task
     - img "usage.png"

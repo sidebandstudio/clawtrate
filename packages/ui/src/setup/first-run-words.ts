@@ -21,6 +21,12 @@ export const AGENT_FACTS: Readonly<
     plan: "Your ChatGPT plan",
     account: "ChatGPT account",
   },
+  opencode: {
+    name: "OpenCode",
+    maker: "OpenCode",
+    plan: "OpenCode",
+    account: "OpenCode sign-in",
+  },
 };
 
 /** How an install that didn't finish ended, first in its sentence. */

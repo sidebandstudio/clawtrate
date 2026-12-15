@@ -3,16 +3,17 @@
 // with admin rights, connected, on a host that isn't read-only. Nothing is asked and sending isn't
 // held. It goes once a job is saved, or when it is closed, for as long as the app runs.
 // Once a first job is saved in Settings, the same place offers to ask the bot to set itself up
-// (#1743), whatever the conversation already holds, until the person asks or says not now.
+// (#1743), whatever the conversation already holds, until the person asks or says not now. It is
+// the offer's one place: Settings saves the job and shows no offer of its own.
 
 import type { Bot, ConnectionState, GatewayStamp } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { recall, remember } from "./memory.ts";
-import { SetupOffer } from "./JobRow.tsx";
 import { requestBotSettings } from "./settings-request.ts";
 import {
+  askWords,
   canAsk,
   canChangeJob,
   jobLineShows,
@@ -24,7 +25,14 @@ import {
   setupAskFor,
   useSavedJob,
 } from "./setup-ask.ts";
-import { declineSetup, notSentWords, offerScope, useSetupOffer } from "./setup-offers.ts";
+import {
+  declineSetup,
+  NOT_NOW,
+  notSentWords,
+  offerScope,
+  useSetupOffer,
+  type OfferState,
+} from "./setup-offers.ts";
 
 /** The bots whose line was closed, the latest last: a few, until the app quits. */
 const CLOSED = "job-lines-closed";
@@ -34,11 +42,14 @@ export function JobLine({
   bot,
   connection,
   readOnly,
+  firstConversation,
 }: {
   bot: Bot;
   connection: ConnectionState;
   /** The host shows the gateway without changing it. */
   readOnly: boolean | undefined;
+  /** The first bot, just made: no line says it has no job, but the offer still shows. */
+  firstConversation: boolean;
 }) {
   const bridge = useBridge();
   const online = connection.status === "connected";
@@ -82,7 +93,6 @@ export function JobLine({
             <SetupOffer
               bot={bot}
               state={offer}
-              noted={false}
               canAsk={canAsk(connection, readOnly)}
               onAsk={() => {
                 const made = setupAskFor(bot.id, current, shown.stamp);
@@ -95,7 +105,7 @@ export function JobLine({
       </div>
     );
   }
-  if (closed.includes(bot.id)) return null;
+  if (firstConversation || closed.includes(bot.id)) return null;
   if (!jobLineShows(job, savedJob)) return null;
   return (
     <div className="c-composer-notes">
@@ -134,5 +144,50 @@ export function JobLine({
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * The offer's controls: Ask where it can be sent, and a quiet "Not now". While the ask goes,
+ * neither. A refusal titles the line they sit in, so they don't say it again (rule 16).
+ */
+export function SetupOffer({
+  bot,
+  state,
+  canAsk,
+  onAsk,
+  onDecline,
+}: {
+  bot: Pick<Bot, "name">;
+  state: OfferState;
+  canAsk: boolean;
+  onAsk: () => void;
+  onDecline: () => void;
+}) {
+  return (
+    <span className="b-job-offer" data-testid="setup-offer">
+      {canAsk && (
+        <button
+          type="button"
+          className="button b-job-ask"
+          data-size="sm"
+          disabled={state === "sending"}
+          onClick={onAsk}
+        >
+          {askWords(bot.name)}
+        </button>
+      )}
+      {state !== "sending" && (
+        <button
+          type="button"
+          className="button b-job-not-now"
+          data-size="sm"
+          data-variant="quiet"
+          onClick={onDecline}
+        >
+          {NOT_NOW}
+        </button>
+      )}
+    </span>
   );
 }

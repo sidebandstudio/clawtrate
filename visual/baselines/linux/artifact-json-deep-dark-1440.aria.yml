@@ -130,7 +130,7 @@
     - heading "nested.json" [level=3]
     - button "About nested.json"
     - button "Find in this file"
-    - button "Download nested.json"
+    - button "Save nested.json"
     - button "Copy the text of nested.json"
     - button "Show in the whole window"
     - paragraph:

@@ -96,7 +96,7 @@
     - button "Back to this task's files"
     - heading "crew-rota.csv" [level=3]
     - button "About crew-rota.csv"
-    - button "Download crew-rota.csv"
+    - button "Save crew-rota.csv"
     - button "Copy the text of crew-rota.csv"
     - button "Show in the whole window"
     - paragraph:

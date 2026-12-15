@@ -37,6 +37,7 @@ import { newerCopy, packagedManifest } from "../apps/desktop/packaging/newer-cop
 import { parseVersion } from "../apps/desktop/src/main/update/version.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
+import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
 import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
@@ -244,7 +245,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   }));
   expect(page_.require).toBe("undefined");
   expect(page_.process).toBe("undefined");
-  // The whole bridge: ten functions, the platform name and `notifications`. `attach` hands a
+  // The whole bridge: `attach` hands a
   // file's bytes to the main process for a later message, `save` hands it the bytes of a file
   // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
   // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
@@ -252,7 +253,9 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
-  // validated, never the raw link, and `notifications` keeps each bot's switch and hears the
+  // validated, never the raw link, `onMenuShortcut` hears a menu choice,
+  // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
+  // `notifications` keeps each bot's switch and hears the
   // notification the person chose; anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
@@ -262,6 +265,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "hello",
     "notifications",
     "onChatLink",
+    "onMenuShortcut",
     "onState",
     "openPicture",
     "pasteSetupLink",
@@ -270,6 +274,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "saveHanded",
     "send",
     "setBadge",
+    "zoomFactor",
   ]);
   expect(page_.csp).toContain("default-src 'self'");
   expect(page_.csp).toContain("script-src 'self'");
@@ -384,7 +389,8 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   await transcript
     .getByRole("button", { name: /^reviews-draft\.pdf, .*Open in the Work pane\.$/ })
     .click();
-  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  const work = page.getByTestId("work-panel");
+  const reader = work.getByTestId("artifact-reader");
   await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
   await expect(reader.locator(".pdf-page")).toHaveCount(2);
   await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
@@ -405,6 +411,46 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
     });
   expect(ink).toBeGreaterThan(50);
   await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
+  // In a narrow window Work is a modal drawer that blocks the sidebar's New Task shortcut.
+  await work.getByRole("button", { name: "Close work panel" }).click();
+  await expect(work).toBeHidden();
+});
+
+test("F-735: Settings and New Task do the same thing once by menu or keyboard", async () => {
+  // CDP reaches the window, not the native menu. Take each click's shortcut into the window.
+  const shortcuts: MenuShortcut[] = [];
+  const menu = applicationMenu(
+    process.platform,
+    true,
+    (shortcut) => shortcuts.push(shortcut),
+    () => {},
+  );
+  const choose = async (label: string) => {
+    const item = menu
+      .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+      .find((entry) => entry.label === label)!;
+    (item.click as () => void)();
+    expect(shortcuts).toHaveLength(1);
+    await page.evaluate((shortcut) => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, cancelable: true }));
+    }, shortcuts.pop()!);
+  };
+  const bot = (await hello()).state.bots.find((each) => each.name === "Juniper")!;
+  const tasks = async () => (await hello()).state.tasksByBot[bot.id]!.length;
+  const settings = page.getByRole("navigation", { name: "Settings" });
+  for (const keyboard of [false, true]) {
+    if (keyboard) await page.keyboard.press("ControlOrMeta+,");
+    else await choose("Settings…");
+    await expect(settings).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+    const before = await tasks();
+    if (keyboard) await page.keyboard.press("ControlOrMeta+t");
+    else await choose("New Task");
+    await expect.poll(tasks).toBe(before + 1);
+    await expect(page.getByTestId("composer-input")).toBeFocused();
+    expect(await tasks()).toBe(before + 1);
+  }
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {
@@ -448,10 +494,10 @@ test("names its window Clawtrate, as Windows sees it", async () => {
   await expect.poll(() => mainWindowTitle(APP_PID), { timeout: 20_000 }).toBe("Clawtrate");
 });
 
-test("shows unread tasks as an overlay on its taskbar button, and clears it at zero", async () => {
+test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {
   test.skip(!WINDOWS, "the macOS dock badge is not read from outside yet");
   // The page reports the count through the bridge, as the renderer does for
-  // unread tasks; the main process sets the overlay icon, whose description
+  // waiting or unread tasks; the main process sets the overlay icon, whose description
   // Windows gives as the taskbar button's help text. The button is the one
   // with the app's own id, the bundle id its installer gives its shortcuts,
   // from the first launch on: not the executable's path.
@@ -478,7 +524,7 @@ test("shows unread tasks as an overlay on its taskbar button, and clears it at z
       .toBe(expected);
   };
   try {
-    await phase("set", 3, "3 unread");
+    await phase("set", 3, "3 tasks need attention");
     await phase("clear", 0, "");
   } catch (error) {
     // A report CI keeps, in this test's output folder; the test fails with its own error.

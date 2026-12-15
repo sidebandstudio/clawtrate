@@ -73,6 +73,7 @@ import {
   run,
   Stop,
   type Run,
+  type RunResult,
   type Secrets,
   type Signing,
 } from "./release-beta.ts";
@@ -598,7 +599,7 @@ function sourceEpoch(deps: Deps): number {
  * requires of the Node.js it unpacks; unsigned, no team. Then checks that the built file says
  * both: the team, or null exactly for an unsigned build.
  */
-function buildEngine(deps: Deps, version: string, team: string | null): Buffer {
+function buildEngine(deps: Deps, work: string, version: string, team: string | null): Buffer {
   const env: NodeJS.ProcessEnv = { ...deps.env, CLAWTRATE_ENGINE_VERSION: version };
   delete env.CLAWTRATE_ENGINE_TEAM_ID;
   if (team) env.CLAWTRATE_ENGINE_TEAM_ID = team;
@@ -606,7 +607,11 @@ function buildEngine(deps: Deps, version: string, team: string | null): Buffer {
   const built = deps.runner("pnpm", ["engine:build"], { cwd: deps.root, env, inherit: true });
   const file = join(deps.root, ENGINE_BUILT);
   if (built.status !== 0 || !existsSync(file)) stop("pnpm engine:build failed.");
-  const said = deps.runner(process.execPath, [file, "--version", "--json"], { cwd: deps.root });
+  // Another run can rebuild the checkout's file while this one checks its version.
+  const engine = readFileSync(file);
+  const copy = join(work, "engine.mjs");
+  writeFileSync(copy, engine);
+  const said = deps.runner(process.execPath, [copy, "--version", "--json"], { cwd: deps.root });
   let reported: { version?: unknown; team?: unknown } = {};
   try {
     reported = JSON.parse(said.stdout) as typeof reported;
@@ -616,7 +621,7 @@ function buildEngine(deps: Deps, version: string, team: string | null): Buffer {
   if (said.status !== 0 || reported.version !== version)
     stop(`The built engine does not say it is ${version}.`);
   if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
-  return readFileSync(file);
+  return engine;
 }
 
 /** A work folder's name; each records the pid of the run that made it. */
@@ -668,6 +673,8 @@ function moveIntoPlace(staged: string, out: string): void {
 export interface EngineSession {
   signing: Signing;
   folder: string;
+  stopping: Stopping;
+  submit: (args: string[], timeout: number) => Promise<RunResult>;
 }
 
 /** The whole run. Returns the files it wrote to `options.out`, by name. */
@@ -678,7 +685,7 @@ export async function packageEngine(
 ): Promise<string[]> {
   const { version, targets, out, unsigned } = options;
   const macTargets = targets.filter((target) => target.startsWith("darwin-"));
-  const stopping = new Stopping(deps.exit);
+  const stopping = session?.stopping ?? new Stopping(deps.exit);
   if (existsSync(out) && (!statSync(out).isDirectory() || readdirSync(out).length))
     stop(`${out} already holds files. Remove it, or pass another --out.`);
 
@@ -724,7 +731,7 @@ export async function packageEngine(
   const uninstall = stopping.install();
   try {
     writeFileSync(join(work, "pid"), String(process.pid), { mode: 0o600, flag: "wx" });
-    const engine = buildEngine(deps, version, team);
+    const engine = buildEngine(deps, work, version, team);
     await stopping.checkpoint();
     // One target at a time, through the work folder, so no more than one Node.js is in memory.
     const nodeFile = (target: EngineTarget, name: string) => join(work, "node", target, name);
@@ -755,7 +762,15 @@ export async function packageEngine(
     const macNodes = macTargets.map((target) => ({ target, file: nodeFile(target, "node") }));
     if (team && session) {
       await codesignNodes(deps.runner, session.signing, macNodes, team, stopping);
-      await notarizeNodes(deps.runner, session.signing, session.folder, macNodes, team, stopping);
+      await notarizeNodes(
+        deps.runner,
+        session.signing,
+        session.folder,
+        macNodes,
+        team,
+        stopping,
+        session.submit,
+      );
     } else if (team) {
       await signMacNodes(deps.runner, secrets!, deps.state, macNodes, team, stopping);
     }

@@ -75,7 +75,7 @@
     - heading "reviews-draft.pdf" [level=3]
     - button "About reviews-draft.pdf"
     - button "Find in this file"
-    - button "Download reviews-draft.pdf"
+    - button "Save reviews-draft.pdf"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

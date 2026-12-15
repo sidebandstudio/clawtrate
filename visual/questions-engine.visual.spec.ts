@@ -25,6 +25,9 @@ const SAID = {
   backups: "The backups folder holds copies from last year.",
   moved: "Moved 9 GB of backups to the archive disk. The data disk now has 62 GB free.",
 };
+// One unbroken run of characters, wider than any column: opened, it wraps anywhere.
+const LONG =
+  "Should I move backups_2025_nightly_artifacts_linux_x86_64_release_candidates_from_the_old_build_server.tar.gz first?";
 const STEERS = { logs: "Leave this week's logs.", backups: "Also look at the backups folder." };
 const ANSWERS = { first: "Build cache", second: "Move them to the archive disk" };
 
@@ -88,8 +91,10 @@ const answered = (requestId: string, answer: object, messageId: string, words: s
   }),
 ];
 
+type Scene = "asking" | "answered" | "path" | "messaged" | "queued" | "stopped";
+
 /** Otto's long turn as the engine client folds it: up to the second question, or past it. */
-function folded(scene: "asking" | "answered"): Transcript {
+function folded(scene: Scene): Transcript {
   // The same times in every scene, whichever ran before it in this worker.
   sequence = 0;
   ordinal = 0;
@@ -104,10 +109,24 @@ function folded(scene: "asking" | "answered"): Transcript {
     requests: [],
     earlier: false,
   });
-  const asking = [
+  const events = [
     person("m1", ASKED, { startsTurn: "u1" }),
     event("turn.began", { turnId: "u1", canSteer: true }),
     said("b1", SAID.start),
+    // Otto asks Pip before the person steers and answers: its card stays above both.
+    ...(scene === "messaged"
+      ? ["running", "completed"].map((status) =>
+          event("item.changed", {
+            turnId: "u1",
+            itemId: "i1",
+            kind: "tool_call",
+            status,
+            title: "clawtrate: message_bot",
+            startedTaskId: "p2",
+            messagedBotId: "pip",
+          }),
+        )
+      : []),
     steer("s1", STEERS.logs),
     asked("q1", FIRST, [
       { id: "cache", label: ANSWERS.first },
@@ -117,22 +136,30 @@ function folded(scene: "asking" | "answered"): Transcript {
     said("b2", SAID.clearing),
     steer("s2", STEERS.backups),
     said("b3", SAID.backups),
-    asked("q2", SECOND, []),
+    asked("q2", scene === "path" ? LONG : SECOND, []),
   ];
-  const events =
-    scene === "asking"
-      ? asking
-      : [
-          ...asking,
-          ...answered("q2", { text: ANSWERS.second }, "a2", ANSWERS.second),
-          said("b4", SAID.moved),
-          event("turn.ended", { turnId: "u1", status: "finished" }),
-        ];
-  const bots = [{ id: "otto", name: "Otto" }];
+  if (scene === "answered" || scene === "path") {
+    events.push(
+      ...answered("q2", { text: ANSWERS.second }, "a2", ANSWERS.second),
+      said("b4", SAID.moved),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+    );
+  } else if (scene === "queued") {
+    events.push(person("m2", "Send the plan", { startsTurn: "u2" }));
+  } else if (scene === "stopped") {
+    events.push(
+      event("turn.stopping", { turnId: "u1" }),
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+    );
+  }
+  const bots = [
+    { id: "otto", name: "Otto" },
+    { id: "pip", name: "Pip" },
+  ];
   return transcriptOf(TASK, applyEvents(empty, events), NOW.getTime(), undefined, bots, {});
 }
 
-async function onScene(page: Page, scene: "asking" | "answered", theme: "dark" | "light") {
+async function onScene(page: Page, scene: Scene, theme: "dark" | "light") {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   await page.evaluate(
@@ -152,14 +179,18 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 /** The bubbles, the questions' lines and the open question's card, in the order drawn. */
 const rows = (page: Page) =>
   transcript(page)
-    .locator('.bubble, [data-testid="question-quote"], [data-testid="question-card"]')
+    .locator(
+      '.bubble, [data-testid="question-quote"], [data-testid="question-card"], [data-testid="messaged-card"]',
+    )
     .evaluateAll((nodes) =>
       nodes.map((node) =>
         node.matches('[data-testid="question-card"]')
           ? `[card] ${node.querySelector(".request-title")!.textContent!.trim()}`
           : node.matches('[data-testid="question-quote"]')
             ? `[quote] ${node.textContent!.trim()}`
-            : node.textContent!.trim(),
+            : node.matches('[data-testid="messaged-card"]')
+              ? "[messaged]"
+              : node.textContent!.trim(),
       ),
     );
 
@@ -212,6 +243,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await shoot(page, `engine-questions-asking-dark-${size.name}.png`);
     });
 
+    for (const scene of ["asking", "queued", "stopped"] as const) {
+      test(`F-468: the composer with an open question, ${scene}`, async ({ page }) => {
+        await onScene(page, scene, "dark");
+        await expect(page.getByTestId("question-card")).toBeVisible();
+        if (scene === "queued") await expect(page.getByTestId("shelf-row")).toContainText("Queued");
+        else await page.getByTestId("composer-input").fill("Send the plan");
+        const notice = page.getByTestId("needs-you").locator(".shelf-text");
+        expect(await notice.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await shoot(page, `engine-question-${scene}-composer-dark-${size.name}.png`);
+        if (scene === "asking") {
+          await page.getByRole("button", { name: "How to send: Hold" }).click();
+          await expect(page.getByRole("menu", { name: "How to send" })).toBeVisible();
+          await shoot(page, `engine-question-menu-dark-${size.name}.png`);
+        }
+      });
+    }
+
     test("F-113 F-303: answered: no card, each answer the person's message under its question, which opens whole", async ({
       page,
     }) => {
@@ -239,6 +287,34 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await quote.click();
       await expect(quote).toHaveAttribute("aria-expanded", "false");
       expect(await height()).toBe(one);
+    });
+
+    test("F-119: while the turn works, a Messaged card stays where its call was made, above the answer given after it", async ({
+      page,
+    }) => {
+      await onScene(page, "messaged", "dark");
+      await expect
+        .poll(() => rows(page))
+        .toEqual([ASKED, SAID.start, "[messaged]", ...IN_ORDER.slice(2), `[card] ${SECOND}`]);
+      await shoot(page, `engine-questions-messaged-dark-${size.name}.png`);
+    });
+
+    test("F-113: an opened question with a long path wraps inside its column", async ({ page }) => {
+      await onScene(page, "path", "dark");
+      const quote = transcript(page).getByTestId("question-quote").last();
+      await expect(quote).toHaveAccessibleName(`Answer to: ${LONG}`);
+      await quote.click();
+      await expect(quote).toHaveAttribute("aria-expanded", "true");
+      const line = quote.locator("span");
+      expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const right = async (node: {
+        boundingBox(): Promise<{ x: number; width: number } | null>;
+      }) => {
+        const box = (await node.boundingBox())!;
+        return box.x + box.width;
+      };
+      expect(await right(line)).toBeLessThanOrEqual(await right(quote));
+      await shoot(page, `engine-questions-long-path-open-dark-${size.name}.png`);
     });
   });
 }

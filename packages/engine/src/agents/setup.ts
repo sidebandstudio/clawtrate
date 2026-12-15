@@ -71,7 +71,7 @@ import {
   type InstallerGet,
   type Reservation,
 } from "./install.ts";
-import { installedBy, installLine, signInCommand } from "./installers.ts";
+import { installedBy, installLine, signedInBy, signInCommand } from "./installers.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -95,6 +95,11 @@ export const SIGN_IN_LOOK_MS = 5_000;
 export const SIGN_IN_LIMIT_MS = 10 * 60_000;
 /** How long a program asked to stop has before it is killed, and again before it is let go. */
 export const STOP_GRACE_MS = 2_000;
+/**
+ * How long a sign-in ended for its subscription's removal is waited for: past both of its program's
+ * grace periods. Then the removal goes on without looking at its folder.
+ */
+export const SIGN_IN_END_WAIT_MS = 3 * STOP_GRACE_MS;
 /** When a sign-in is ended for its time: early enough that its program's end is over by the limit. */
 export const SIGN_IN_DEADLINE_MS = SIGN_IN_LIMIT_MS - 2 * STOP_GRACE_MS;
 /** An away sign-in's own limit, from its program's start: then its program is ended (`expired`). */
@@ -425,10 +430,11 @@ export interface AgentWork {
    */
   close(): Promise<void>;
   /**
-   * Ends the sign-in the engine started for subscription `id`, if one runs, and resolves once its
-   * program has ended; nothing is looked at after. For a subscription being removed.
+   * Ends the sign-in the engine started for subscription `id`, if one runs, and waits up to
+   * `SIGN_IN_END_WAIT_MS` for its program to end: true once it has, or when none ran; false when it
+   * had not by then. Nothing is looked at after. For a subscription being removed.
    */
-  endSignInOf(id: string): Promise<void>;
+  endSignInOf(id: string): Promise<boolean>;
 }
 
 /** What is looked at: a subscription's program, on its home when it has one. */
@@ -722,8 +728,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /** The start records of `agent`'s installs, beside the lock every copy shares; none without installs. */
   const startRecordOf = (agent: BotAgent) => {
-    if (!canInstallHere) return undefined;
     const spec = INSTALLERS[agent];
+    if (!canInstallHere || spec === undefined) return undefined;
     return startRecord(dirname(installLockFile(setUp!.home, spec)), spec.starts);
   };
 
@@ -750,7 +756,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
       const line = installLine(agent, platform) ?? null;
-      const canSignIn = agents.get(agent)?.signInLaunch !== undefined;
+      const canSignIn =
+        signedInBy(agent) === "engine" && agents.get(agent)?.signInLaunch !== undefined;
       const looking = seen === undefined || showing.has(agent);
       // Unchecked, the engine does not know enough to offer an install or a sign-in.
       const known = looking || seen.state !== "unchecked";
@@ -768,7 +775,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn: canSignInHere && canSignIn && known,
         installCommand: line,
-        signInCommand: canSignIn ? signInCommand(agent) : null,
+        // A sign-in the person runs is shown for them to copy.
+        signInCommand: canSignIn || signedInBy(agent) === "person" ? signInCommand(agent) : null,
         installing: installersRunning.has(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
@@ -1023,10 +1031,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const install = async (agent: BotAgent): Promise<InstallAnswer> => {
     const { home, lang = "en_US.UTF-8", fetch, canRun: runnable = canRun } = setUp!;
     const spec = INSTALLERS[agent];
-    const lockFile = installLockFile(home, spec);
-    const record = startRecord(dirname(lockFile), spec.starts);
     const failed = (reason: Extract<InstallAnswer, { result: "failed" }>["reason"]) =>
       ({ result: "failed", reason }) as const;
+    // A kind the person installs has no installer here: nothing is fetched or started.
+    if (spec === undefined) return failed("cannot-start");
+    const lockFile = installLockFile(home, spec);
+    const record = startRecord(dirname(lockFile), spec.starts);
     if (!lockUsable(lockFile, runnable)) return failed("cannot-start");
     const first = await look(defaultTarget(agent));
     if (!first.finished) return failed("cannot-start");
@@ -1442,9 +1452,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     signInOf,
     async endSignInOf(id) {
       const going = signIns.get(id);
-      if (going === undefined) return;
+      if (going === undefined) return true;
       endSignIn(going.target, going, "not-finished", true);
-      await going.child?.exited;
+      if (going.child === undefined) return true;
+      let cancel = (): void => {};
+      const late = new Promise<false>((resolve) => {
+        cancel = clock.after(SIGN_IN_END_WAIT_MS, () => resolve(false));
+      });
+      const ended = await Promise.race([going.child.exited.then(() => true), late]);
+      cancel();
+      return ended;
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -1529,6 +1546,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (payload.away !== undefined) return AWAY_ELSEWHERE;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
+        // A sign-in the person runs in a terminal of their own is never started here.
+        if (signedInBy(target.agent) !== "engine")
+          return { value: { result: "failed", reason: "not-supported" } };
         if (agents.get(target.agent)?.signInLaunch === undefined) return notAvailable;
         if (!canSignInHere) return { value: { result: "failed", reason: "not-supported" } };
         const answer = await signIn(target);
@@ -1551,6 +1571,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (setUp === undefined) return notAvailable;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
+        if (signedInBy(target.agent) !== "engine")
+          return { value: { result: "failed", reason: "not-supported" } };
         const adapter = agents.get(target.agent);
         const way = adapter?.deviceSignIn ?? SIGN_INS[target.agent].away;
         if (adapter?.signInLaunch === undefined || way === undefined) return notAvailable;

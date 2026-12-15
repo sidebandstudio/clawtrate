@@ -76,7 +76,7 @@ test("F-627: New bot with a job keeps it as the bot's SOUL.md, and its first con
   await job.fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
-    .getByRole("radiogroup", { name: "Accounts" })
+    .getByRole("radiogroup", { name: "Subscriptions" })
     .getByRole("radio", { name: /^Your ChatGPT plan/ })
     .click();
   await dialog.getByRole("button", { name: "Create and set up" }).click();
@@ -140,8 +140,12 @@ test("F-627: a bot whose Personality was cleared has no job, and its Settings ro
   await field.press("Enter");
   await expect(jobRow).toContainText(JOB);
   await expect.poll(() => botFile(botId, "SOUL.md")).toBe(`${JOB}\n`);
-  // A first job: the row offers to ask, and saving sent nothing.
-  await expect(jobRow.getByRole("button", { name: "Ask Medlar to set up" })).toBeVisible();
+  // A first job: the line above the composer offers to ask, the row doesn't, and saving sent
+  // nothing.
+  await expect(
+    page.getByTestId("setup-line").getByRole("button", { name: "Ask Medlar to set up" }),
+  ).toBeVisible();
+  await expect(jobRow.getByRole("button", { name: "Ask Medlar to set up" })).toHaveCount(0);
   await expect(mine(page)).toHaveCount(0);
 });
 
