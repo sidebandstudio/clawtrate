@@ -1,6 +1,8 @@
 import type { MenuItemConstructorOptions as Item } from "electron";
+import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
 import { applicationMenu, isMenuShortcut } from "../src/main/application-menu.ts";
+import type { DesktopHostApi } from "../src/preload/index.ts";
 
 function menu(platform = "darwin", packaged = true) {
   const run = vi.fn();
@@ -82,6 +84,21 @@ it("F-735: a key handled by the window skips its menu accelerator, leaving nativ
   expect(isMenuShortcut({ ...command, key: "f", shift: true })).toBe(false);
   expect(isMenuShortcut({ ...command, key: "c" })).toBe(false);
   expect(isMenuShortcut({ ...command, key: "t", meta: false })).toBe(false);
+});
+
+it("F-735: the preload delivers one shortcut per menu choice and no Electron event", async () => {
+  const ipcRenderer = new EventEmitter();
+  const exposeInMainWorld = vi.fn();
+  vi.doMock("electron", () => ({ ipcRenderer, contextBridge: { exposeInMainWorld } }));
+  await import("../src/preload/index.ts");
+  const api: DesktopHostApi = exposeInMainWorld.mock.calls[0]![1];
+  const listener = vi.fn();
+  const stop = api.onMenuShortcut(listener);
+  const shortcut = { key: "t", code: "KeyT", metaKey: true, ctrlKey: false };
+  ipcRenderer.emit("clawtrate:shortcut", {}, shortcut);
+  stop();
+  ipcRenderer.emit("clawtrate:shortcut", {}, shortcut);
+  expect(listener.mock.calls).toEqual([[shortcut]]);
 });
 
 it.each(["darwin", "win32", "linux"])(

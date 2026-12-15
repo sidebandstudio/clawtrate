@@ -54,6 +54,7 @@ import { join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
@@ -315,6 +316,10 @@ function createWindow(): BrowserWindow {
     },
   });
 
+  // The window already handles these keys. Only a menu click should send them over IPC.
+  win.webContents.on("before-input-event", (_event, input) => {
+    win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
+  });
   win.on("closed", () => {
     if (window === win) window = null;
   });
@@ -569,6 +574,15 @@ async function startOnEngine(): Promise<boolean> {
 async function main(): Promise<void> {
   await app.whenReady();
   lockDownSession();
+  const menu = applicationMenu(
+    process.platform,
+    app.isPackaged,
+    (shortcut) => {
+      if (window && !window.isDestroyed()) window.webContents.send("clawtrate:shortcut", shortcut);
+    },
+    openExternally,
+  );
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
   if (process.platform === "darwin" && !app.isPackaged) {
     app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
   }
