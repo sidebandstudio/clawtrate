@@ -46,8 +46,8 @@ for (const size of SHOWN) {
 
     // onEngine folds both answers into not-sent before the dialog sees them.
     for (const [result, reason] of [
-      ["refused", 'agent "pip-copy" already exists'],
-      ["account-changed", "The accounts on the gateway changed since this was read."],
+      ["refused", "That name is already in use. Choose another name."],
+      ["account-changed", "The accounts changed. Close this dialog and open Duplicate again."],
     ] as const) {
       test(`F-048: after ${result}, Duplicate shows the reason and Close works`, async ({
         page,
