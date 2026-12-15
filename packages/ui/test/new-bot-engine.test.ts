@@ -372,6 +372,30 @@ describe("first-bot setup on the engine", () => {
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
   });
 
+  it("F-627: asks what the bot is for in New bot's field, which may be left empty", () => {
+    const html = draw({ engine: true, first: true });
+    const field = /<label class="b-field">([^<]*)<textarea([^>]*)>([^<]*)<\/textarea>/.exec(html);
+    expect(field?.[1]).toBe("What is it for?");
+    expect(field?.[2]).toContain('class="input b-job"');
+    expect(field?.[2]).toContain(
+      'placeholder="For example: keeps my reading list and tells me what to read next"',
+    );
+    expect(field?.[3]).toBe("");
+    expect(create(html)).not.toContain("disabled");
+    // What was typed is kept with the name until a bot is made.
+    remember("first-bot", {
+      target: READ.target,
+      url: "ws://127.0.0.1:1/ws",
+      gatewayId: READ.gatewayId,
+      name: "Juniper",
+      job: "Plans my week.",
+      account: null,
+    });
+    expect(draw({ engine: true, first: true })).toMatch(
+      /<textarea[^>]*>Plans my week\.<\/textarea>/,
+    );
+  });
+
   it("keeps the person's choice when it stops answering: the other agent never takes its place", () => {
     const ready = { ...CLAUDE, status: "ok" };
     const both = draw({ engine: true, first: true, chosen: "claude:claude" }, [CODEX, ready]);

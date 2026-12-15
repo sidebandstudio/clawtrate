@@ -19,7 +19,7 @@ const madeAndAsked = (page: Page) =>
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { sent: BridgeCommand[] };
     };
-    return clawtrateFixture.sent.flatMap((command) =>
+    return clawtrateFixture.sent.flatMap((command): Record<string, string | null>[] =>
       command.type === "createBot"
         ? [{ made: command.name, job: command.job ?? null }]
         : command.type === "sendSetupMessage"

@@ -25,7 +25,14 @@ import {
   setupAskFor,
   useSavedJob,
 } from "./setup-ask.ts";
-import { declineSetup, NOT_NOW, notSentWords, offerScope, useSetupOffer } from "./setup-offers.ts";
+import {
+  declineSetup,
+  NOT_NOW,
+  notSentWords,
+  offerScope,
+  useSetupOffer,
+  type OfferState,
+} from "./setup-offers.ts";
 
 /** The bots whose line was closed, the latest last: a few, until the app quits. */
 const CLOSED = "job-lines-closed";
@@ -82,35 +89,17 @@ export function JobLine({
           <p className="name-line-words" role={offer === "failed" ? "status" : undefined}>
             {offer === "failed" ? notSentWords(bot.name) : notAskedWords(bot.name)}
           </p>
-          {/* Ask where it can be sent, and a quiet "Not now"; while the ask goes, neither. */}
           <div className="name-line-actions">
-            <span className="b-job-offer">
-              {canAsk(connection, readOnly) && (
-                <button
-                  type="button"
-                  className="button"
-                  data-size="sm"
-                  disabled={offer === "sending"}
-                  onClick={() => {
-                    const made = setupAskFor(bot.id, current, shown.stamp);
-                    if (made) requestSetupAsk({ ...made, offer: { scope, job: current } });
-                  }}
-                >
-                  {askWords(bot.name)}
-                </button>
-              )}
-              {offer !== "sending" && (
-                <button
-                  type="button"
-                  className="button"
-                  data-size="sm"
-                  data-variant="quiet"
-                  onClick={() => declineSetup(scope, bot.id)}
-                >
-                  {NOT_NOW}
-                </button>
-              )}
-            </span>
+            <SetupOffer
+              bot={bot}
+              state={offer}
+              canAsk={canAsk(connection, readOnly)}
+              onAsk={() => {
+                const made = setupAskFor(bot.id, current, shown.stamp);
+                if (made) requestSetupAsk({ ...made, offer: { scope, job: current } });
+              }}
+              onDecline={() => declineSetup(scope, bot.id)}
+            />
           </div>
         </section>
       </div>
@@ -155,5 +144,50 @@ export function JobLine({
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * The offer's controls: Ask where it can be sent, and a quiet "Not now". While the ask goes,
+ * neither. A refusal titles the line they sit in, so they don't say it again (rule 16).
+ */
+export function SetupOffer({
+  bot,
+  state,
+  canAsk,
+  onAsk,
+  onDecline,
+}: {
+  bot: Pick<Bot, "name">;
+  state: OfferState;
+  canAsk: boolean;
+  onAsk: () => void;
+  onDecline: () => void;
+}) {
+  return (
+    <span className="b-job-offer" data-testid="setup-offer">
+      {canAsk && (
+        <button
+          type="button"
+          className="button b-job-ask"
+          data-size="sm"
+          disabled={state === "sending"}
+          onClick={onAsk}
+        >
+          {askWords(bot.name)}
+        </button>
+      )}
+      {state !== "sending" && (
+        <button
+          type="button"
+          className="button b-job-not-now"
+          data-size="sm"
+          data-variant="quiet"
+          onClick={onDecline}
+        >
+          {NOT_NOW}
+        </button>
+      )}
+    </span>
   );
 }
