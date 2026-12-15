@@ -47,14 +47,17 @@
     - figure "Otto's brief":
       - text: Otto's brief
       - paragraph: The media box disk is almost full. Find what grew since last week's backup check, clear what is safe to clear, and say what you removed.
-    - paragraph: Old transcode logs grew by 40 GB. I removed them; the disk is now at 61%.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: Old transcode logs grew by 40 GB. I removed them; the disk is now at 61%.
+    - toolbar "Actions for Otto's message":
       - button "More"
-    - paragraph: Thanks. Keep last month's logs next time.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Thanks. Keep last month's logs next time.
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: "Noted: I will keep a month of logs."
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: "Noted: I will keep a month of logs."
+    - toolbar "Actions for Otto's message":
       - button "More"
     - status
   - region "Access":

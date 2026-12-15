@@ -46,12 +46,14 @@
     - heading "Solar system study session" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - paragraph: Help me study Saturn. Quiz me on the rings and moons.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Help me study Saturn. Quiz me on the rings and moons.
+    - toolbar "Actions for your message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - paragraph: Try these four cards. Choose Study again to put a question back in the deck.
+    - group "Otto":
+      - paragraph: Try these four cards. Choose Study again to put a question back in the deck.
     - group "Saturn flashcards":
       - text: Saturn flashcards
       - status
@@ -59,7 +61,7 @@
       - button "Restart page"
       - button "Expand page"
       - iframe
-    - toolbar "Message actions":
+    - toolbar "Actions for Otto's message":
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"

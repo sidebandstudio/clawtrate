@@ -27,17 +27,21 @@
   - region "Transcript":
     - heading "New bot" [level=1]
     - text: Today 5:35 PM
-    - paragraph: can i name u
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: can i name u
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Yes. What would you like to call me?
-    - toolbar "Message actions":
+    - group "New bot":
+      - paragraph: Yes. What would you like to call me?
+    - toolbar "Actions for New bot's message":
       - button "More"
-    - paragraph: Johnny
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Johnny
+    - toolbar "Actions for your message":
       - button "More"
-    - paragraph: Johnny it is.
-    - toolbar "Message actions":
+    - group "New bot":
+      - paragraph: Johnny it is.
+    - toolbar "Actions for New bot's message":
       - button "More"
     - group: Worked 2 actions
     - status

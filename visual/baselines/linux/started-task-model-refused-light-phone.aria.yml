@@ -7,15 +7,17 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:30 PM
-    - paragraph: Put the log rotation in a task of its own.
-    - toolbar "Message actions":
+    - group "You":
+      - paragraph: Put the log rotation in a task of its own.
+    - toolbar "Actions for your message":
       - button "More"
     - 'group "Couldn''t start a task: Rotate the media logs"':
       - text: Couldn't start a task Otto Rotate the media logs Couldn't start
       - paragraph: Rotate the transcode logs and keep the last month. Ask before deleting anything older.
       - paragraph: This gateway doesn't allow tasks on OpenAI's gpt-5.5.
-    - paragraph: The gateway wouldn't start that task.
-    - toolbar "Message actions":
+    - group "Otto":
+      - paragraph: The gateway wouldn't start that task.
+    - toolbar "Actions for Otto's message":
       - button "More"
     - group: Worked 1 action 1 failed
     - status
