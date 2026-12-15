@@ -241,9 +241,13 @@ for (const size of [WIDE, PHONE])
       const to = settings.getByLabel("To", { exact: true });
       await expect(to).toHaveValue("08:00");
       const [a, b] = [await from.boundingBox(), await to.boundingBox()];
-      // Side by side wide; one under the other, level at their left, at phone width.
+      // Side by side wide; at phone width one under the other, level at their left, each beside
+      // its name.
       if (size.phone) expect(b!.x).toBe(a!.x);
       else expect(b!.y).toBe(a!.y);
+      const name = await settings.getByText("From", { exact: true }).boundingBox();
+      expect(name!.y).toBeLessThan(a!.y + a!.height / 2);
+      expect(name!.y + name!.height).toBeGreaterThan(a!.y + a!.height / 2);
       await picture(page, `settings-quiet-hours-system-off-dark-${size.name}.png`);
     });
   });

@@ -3000,9 +3000,10 @@ button.b-open > .icon {
 
 /* At phone width the two times stack: their fields line up, one under the other. */
 @media (max-width: 687px) {
-  .quiet-hours-times {
+  .b-settings .settings-card > .quiet-hours-times {
     display: grid;
     grid-template-columns: max-content max-content;
+    justify-content: start;
   }
 
   .quiet-hours-time {
