@@ -1,0 +1,12 @@
+- status
+- main "Routines":
+  - button "Back to Morning digest, all runs"
+  - heading "Morning digest" [level=1]
+  - paragraph: Marlow · Today 8:00 AM
+  - status:
+    - strong: Waiting for you
+    - button "Open chat"
+  - text: The routine's message, as it was sent
+  - paragraph: Ask which notes to include.
+  - status
+- status
