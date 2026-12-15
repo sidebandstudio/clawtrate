@@ -255,6 +255,8 @@ describe("the text a bot's session starts with", () => {
       computer: { host: "h".repeat(255), os: `${"o".repeat(60)} 99.99.99`, arch: "arm64" },
       timeZone: "America/Argentina/ComodRivadavia",
       title: longest,
+      // The longer of the two lines.
+      main: false,
       startedBy: { by: "check-in", name: checkInName },
       others: Array.from({ length: 500 }, () => ({ name: botName, job: longest })),
       rules: ENGINE_RULES,

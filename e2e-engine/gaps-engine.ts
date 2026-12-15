@@ -109,6 +109,12 @@ export function gapScript(text: string): ScriptStep[] {
       },
       say("Mapped the trail you chose."),
     ];
+  // Asked outside the bot's main conversation, where the engine refuses it.
+  if (/\bnew bot from this task\b/i.test(text))
+    return [
+      tool("make-here", "make_bot", { name: "Bittern", job: MADE_JOB }),
+      say("I can make a new bot only from my main chat."),
+    ];
   if (/\bmake a bot\b/i.test(text))
     return [
       tool("ask-name", "ask_question", {

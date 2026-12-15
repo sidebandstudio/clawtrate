@@ -11,6 +11,8 @@ import {
   foldLineOf,
   isOpenOutcome,
   lineOf,
+  MAKE_BOT_MAIN_CHAT_WORDS,
+  makeBotMainChat,
   readableOf,
   screenControlRefusal,
   tookOf,
@@ -45,8 +47,8 @@ import {
 } from "../cards/parts.tsx";
 import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
-import { useStepHandover } from "../cards/context.tsx";
-import { useEngineMachine } from "../bridge.tsx";
+import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { useNow } from "../StatusLine.tsx";
@@ -220,8 +222,24 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
   const refused = screenControlRefusal(call);
   const botId = refused ? botIdFromSessionKey(env.sessionKey) : null;
+  const openTask = useContext(OpenTaskContext);
+  const state = useBridgeIfAny()?.getState?.();
+  const mainChat = state ? makeBotMainChat(env.stepOf(call.id)?.step, env.taskKey, state) : null;
   return (
     <>
+      {mainChat && openTask && (
+        <div className="action-help" data-testid="make-bot-main-chat">
+          <p className="action-note">{MAKE_BOT_MAIN_CHAT_WORDS.only(mainChat.bot.name)}</p>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => openTask(mainChat.bot.id, mainChat.key)}
+          >
+            {MAKE_BOT_MAIN_CHAT_WORDS.open(mainChat.bot.name)}
+          </button>
+        </div>
+      )}
       {botId && (
         <p className="action-help">
           <GetHelpButton

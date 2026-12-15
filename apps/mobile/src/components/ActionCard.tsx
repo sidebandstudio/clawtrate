@@ -18,6 +18,7 @@
 import {
   gatewayStamp,
   isOpenStep,
+  MAKE_BOT_MAIN_CHAT_WORDS,
   MAX_FULL_READS,
   type ActionCall,
   type ConnectionState,
@@ -488,6 +489,7 @@ export function ActionCard({
   cards,
   held,
   column,
+  mainChat,
   onDisclosureChange,
 }: {
   row: ActionRow;
@@ -495,6 +497,8 @@ export function ActionCard({
   /** What the chat's messages are held in: the sheet and the conversation's scrolls. */
   held: MessageEnv | null | undefined;
   column: Column;
+  /** A `make_bot` call that failed outside its bot's main chat: that bot, and opening the chat. */
+  mainChat: { name: string; open: () => void } | null;
   /** The card or one of its rows opened or closed. */
   onDisclosureChange: (open: boolean) => void;
 }) {
@@ -627,7 +631,7 @@ export function ActionCard({
           style={{ paddingHorizontal: 14, paddingBottom: S["space-3"], gap: S["space-2"] }}
         >
           {single ? (
-            <ActionDetail call={calls[0]!} cards={cards} />
+            <ActionDetail call={calls[0]!} cards={cards} mainChat={mainChat} />
           ) : (
             calls.map((call) => (
               <FoldRow
@@ -721,7 +725,15 @@ function FoldRow({
 }
 
 /** The Readable and Raw tabs of one call, and the view chosen (8.6). */
-function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards }) {
+function ActionDetail({
+  call,
+  cards,
+  mainChat = null,
+}: {
+  call: ActionCall;
+  cards: ActionCards;
+  mainChat?: { name: string; open: () => void } | null;
+}) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const on = useMachine();
@@ -784,9 +796,27 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
       {view === "raw" ? (
         <RawPanel raw={rawShown(raw.content, redact, on)} />
       ) : (
-        <ReadablePanel
-          view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
-        />
+        <>
+          {mainChat && (
+            <View
+              testID="make-bot-main-chat"
+              style={{ gap: S["space-2"], alignItems: "flex-start" }}
+            >
+              <Txt size={S["text-base"]} color="text-muted">
+                {MAKE_BOT_MAIN_CHAT_WORDS.only(mainChat.name)}
+              </Txt>
+              <Button
+                label={MAKE_BOT_MAIN_CHAT_WORDS.open(mainChat.name)}
+                small
+                testID="open-main-chat"
+                onPress={mainChat.open}
+              />
+            </View>
+          )}
+          <ReadablePanel
+            view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
+          />
+        </>
       )}
     </View>
   );
