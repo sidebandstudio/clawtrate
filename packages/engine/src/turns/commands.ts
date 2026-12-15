@@ -203,6 +203,7 @@ export function sendToTask(
     links?: TaskLink[];
     byClient?: true;
     replyTo?: MessageReply;
+    replacesAnswer?: string;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -260,10 +261,17 @@ function answerAsMessage(
   newId: () => string,
 ): Decided {
   const said = answerWords(request, answer);
+  // A running turn may have stopped waiting after we recorded the answer in it.
+  const inTurn = state
+    .messages(request.taskId)
+    .find(
+      (message) => message.turnId === request.turnId && message.answers?.requestId === request.id,
+    );
   // The person's answer, which only a client's `request.answer` gives: a message a client sent.
   return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId, {
     byClient: true,
     ...answering(request),
+    ...(inTurn && { replacesAnswer: inTurn.id }),
   });
 }
 

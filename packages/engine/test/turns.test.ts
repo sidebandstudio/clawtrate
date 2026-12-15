@@ -673,6 +673,7 @@ describe("turns", () => {
 
     // The person answered the question, so their answer is sent, though the turn is gone.
     shown = await answerThenRestart("question");
+    expect(shown.messages.filter((message) => message.answers)).toHaveLength(1);
     expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
     expect(shown.messages.slice(-2)).toMatchObject([
       { role: "person", text: 'Answer to "Delete the database?": Yes' },

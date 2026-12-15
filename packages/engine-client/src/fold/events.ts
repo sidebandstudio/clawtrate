@@ -201,7 +201,11 @@ export const PROJECT: Record<string, Projector> = {
       message.status === "steered" && message.turnId !== null
         ? begin(record, message.id, message.turnId)
         : record;
-    const next = { ...at, messages: [...at.messages, message].sort(byOrdinal) };
+    const kept =
+      typeof payload.replacesAnswer === "string"
+        ? at.messages.filter((each) => each.id !== payload.replacesAnswer)
+        : at.messages;
+    const next = { ...at, messages: [...kept, message].sort(byOrdinal) };
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },

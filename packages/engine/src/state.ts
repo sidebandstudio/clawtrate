@@ -288,6 +288,12 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
+    if (typeof event.payload.replacesAnswer === "string") {
+      db.prepare("DELETE FROM messages WHERE task_id = ? AND id = ?").run(
+        event.taskId,
+        event.payload.replacesAnswer,
+      );
+    }
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
     const links = Array.isArray(event.payload.links)
