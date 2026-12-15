@@ -934,8 +934,8 @@ export function Shell({
     setAgentsPage(false);
     gatewaySeen();
     if (back) onOpenSettings("accounts");
-    else if (toNewBot) setNewBot("regular");
-  }, [agentsPage, gatewaySeen, onOpenSettings]);
+    else if (toNewBot) openNewBot();
+  }, [agentsPage, gatewaySeen, onOpenSettings, openNewBot]);
   // Opened from Providers, it closed by itself once the record showed its agent signed in: back
   // there, once for each such close.
   const shownBack = useRef(0);

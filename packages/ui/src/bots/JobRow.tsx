@@ -23,6 +23,7 @@ import {
   askWords,
   canAsk,
   canChangeJob,
+  JOB_EXAMPLE,
   JOB_ROW,
   noteJobSaved,
   NOT_SET_YET,
@@ -115,6 +116,8 @@ export function JobRow({
               label={`What ${bot.name} is for`}
               maxLength={MAX_BOT_JOB_CHARS}
               emptyWords={NEEDS_A_JOB}
+              placeholder={JOB_EXAMPLE}
+              multiline
               className="b-job-field"
               testId="bot-job-field"
               onSave={async (text) => {

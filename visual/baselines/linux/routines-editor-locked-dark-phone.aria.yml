@@ -14,7 +14,7 @@
     - code: 0 9 1 * *
     - text: in cron format
   - term: Time zone
-  - definition: New York America/New_York
+  - definition: New York
   - term: Next run
   - definition: Tue Dec 1, 3:00 AM New York time
   - region "Runs":

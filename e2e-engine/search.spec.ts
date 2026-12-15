@@ -29,7 +29,7 @@ const options = (page: Page, id: string) =>
 /** The message's row: in its task, named by the message, from the person who sent it. */
 const sent = (page: Page) =>
   options(page, "messages").and(
-    page.getByRole("option", { name: new RegExp(`^Message in ${MESSAGE}, from a user\\b`) }),
+    page.getByRole("option", { name: new RegExp(`^Message in ${MESSAGE}, from you to Pip\\b`) }),
   );
 
 async function search(page: Page, text: string) {

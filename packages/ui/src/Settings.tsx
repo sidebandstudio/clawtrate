@@ -379,6 +379,12 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
             onBlur={commit}
             onKeyDown={(event) => {
               if (event.key === "Enter") commit();
+              // An edit Escape drops puts the saved value back, and Settings stays open.
+              if (event.key === "Escape" && draft !== null) {
+                event.preventDefault();
+                setDraft(null);
+                setError(null);
+              }
             }}
           />
           <span aria-hidden="true" id="turn-limit-unit">
@@ -586,27 +592,26 @@ export function Settings({
   });
 
   // Escape goes back to the chats, unless something in Settings took it first (a menu, an "i"'s
-  // card, a confirmation over it), or an input method or a held key sent it. Where a section
-  // stands alone (narrow), it does what the Back on screen does: a section's Back, one level at a
-  // time, and from the list, back to the chats.
+  // card, a confirmation over it, a field putting its saved value back), or an input method or a
+  // held key sent it. Otherwise it does what the Back on screen does: a page's Back, one level at
+  // a time, at every width; where a section stands alone (narrow), its Back to the list too; and
+  // from the list, back to the chats.
   const closeRef = useRef(onClose);
   const backRef = useRef<(() => boolean) | null>(null);
   useEffect(() => {
     closeRef.current = onClose;
-    backRef.current =
-      narrow && pane === "section"
-        ? () => {
-            const back = sectionRef.current?.querySelector<HTMLElement>(
-              ".b-section-head > .b-back",
-            );
-            if (back) back.click();
-            else {
-              setPane("nav");
-              requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
-            }
-            return true;
-          }
-        : null;
+    backRef.current = sectionShown
+      ? () => {
+          const back = sectionRef.current?.querySelector<HTMLElement>(".b-section-head > .b-back");
+          // Wide, the section's own Back to the list is hidden: the list is beside it.
+          if (back && (narrow || back.dataset.b !== "to-nav")) back.click();
+          else if (narrow) {
+            setPane("nav");
+            requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
+          } else return false;
+          return true;
+        }
+      : null;
   });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

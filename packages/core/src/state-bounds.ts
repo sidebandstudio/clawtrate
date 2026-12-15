@@ -1124,6 +1124,7 @@ const bot = flagged<Bot>()({
   renameId: ID,
   permissions: ENUM,
   canUseMac: FLAG,
+  archivedTasks: NUMBER,
 });
 const nameLine = object<NameLine>()({
   botId: ID,

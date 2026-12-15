@@ -13,7 +13,15 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import {
   changedLine,
   confirmLabel,
@@ -32,7 +40,7 @@ import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { FastModeRow } from "./FastModeRow.tsx";
 import { useSheetAnimation } from "./motion.ts";
-import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, useScreenInsets } from "./ScreenFrame.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
 type Phase =
@@ -59,12 +67,15 @@ export function DeleteBotSheet({
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
   const stack = stacked(useWindowDimensions().fontScale);
+  const insets = useScreenInsets();
   const { send, redact } = useRuntime();
   const machine = engineMachine(state.connection);
   const on = machine === undefined ? undefined : redact(machine);
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
   const [removeFolder, setRemoveFolder] = useState(false);
   const [typed, setTyped] = useState("");
+  // The result opens once the confirmation's sheet is gone: iOS presents one sheet at a time.
+  const [sheetGone, setSheetGone] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -129,7 +140,6 @@ export function DeleteBotSheet({
   };
   const read = phase.at === "confirm" || phase.at === "deleting" ? phase.read : null;
   const view = phase.at === "result" ? resultView(name, phase.outcome, on) : null;
-  const title = view?.title ?? `Delete ${name}?`;
   const offer = deleteOffer(bot, state.connection, { readOnly: false });
   const offered = read !== null && read.listed && (busy || offer === "ready");
   const option = read && folderOption(name, read, on);
@@ -143,7 +153,7 @@ export function DeleteBotSheet({
 
   const heading = (
     <Txt accessibilityRole="header" size={22} weight="strong" testID="bot-delete-title">
-      {title}
+      {view?.title ?? `Delete ${name}?`}
     </Txt>
   );
   const list = (id: string, heading: string, items: string[]) => (
@@ -171,127 +181,157 @@ export function DeleteBotSheet({
     </View>
   );
 
-  return (
+  const result = view && (
     <Modal
       supportedOrientations={SHEET_TURNS}
-      visible
-      presentationStyle="pageSheet"
+      visible={sheetGone}
+      transparent
       animationType={sheet}
-      onRequestClose={close}
+      onRequestClose={onClose}
     >
-      <ScreenFrame
-        testID="bot-delete-sheet"
-        top={false}
-        accessibilityViewIsModal
-        style={{ flex: 1, backgroundColor: c.bg }}
+      <ScreenFrame bottom={false} style={{ flex: 1, justifyContent: "flex-end" }}>
+        <Pressable
+          accessible={false}
+          onPress={() => onClose()}
+          style={[StyleSheet.absoluteFill, { backgroundColor: c["bg-scrim"] }]}
+        />
+        {/* As tall as what it says, so the result isn't one line on an empty screen. */}
+        <View
+          testID="bot-delete-result"
+          accessibilityViewIsModal
+          onAccessibilityEscape={onClose}
+          style={{
+            backgroundColor: c.bg,
+            borderTopLeftRadius: S["radius-lg"],
+            borderTopRightRadius: S["radius-lg"],
+            padding: S["space-4"],
+            paddingBottom: S["space-4"] + insets.bottom,
+            gap: S["space-4"],
+          }}
+        >
+          <ClockRow style={{ gap: S["space-2"] }}>
+            {heading}
+            {view.lines.map((line) => (
+              <Txt key={line.text} color={line.tone ?? "text"}>
+                {line.text}
+              </Txt>
+            ))}
+          </ClockRow>
+          <Button testID="bot-delete-cancel" label="Close" large onPress={onClose} />
+        </View>
+      </ScreenFrame>
+    </Modal>
+  );
+
+  return (
+    <>
+      <Modal
+        supportedOrientations={SHEET_TURNS}
+        visible={phase.at !== "result"}
+        presentationStyle="pageSheet"
+        animationType={sheet}
+        onRequestClose={close}
+        onDismiss={() => setSheetGone(true)}
       >
-        {(sideIndicators) => (
-          <>
-            {sideIndicators && (
-              <ScreenScrollHeader bodyID="bot-delete-scroll">
-                <ClockRow style={{ padding: S["space-4"], paddingBottom: S["space-3"] }}>
-                  {heading}
-                </ClockRow>
-              </ScreenScrollHeader>
-            )}
-            <ScrollView
-              testID="bot-delete-scroll"
-              automaticallyAdjustKeyboardInsets
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{
-                padding: S["space-4"],
-                paddingTop: sideIndicators ? 0 : S["space-4"],
-                gap: S["space-3"],
-              }}
-              onAccessibilityEscape={close}
-            >
-              {!sideIndicators && <ClockRow>{heading}</ClockRow>}
-              {phase.at === "reading" && (
-                <Txt color="text-muted">
-                  Reading what {name} has on {on}…
-                </Txt>
-              )}
-              {phase.at === "read-failed" &&
-                note(
-                  `Couldn't read what ${name} has. ${phase.message} Clawtrate doesn't delete a bot without saying what goes.`,
-                  "danger",
-                  "bot-delete-read-failed",
+        <ScreenFrame
+          testID="bot-delete-sheet"
+          top={false}
+          accessibilityViewIsModal
+          style={{ flex: 1, backgroundColor: c.bg }}
+        >
+          {/* On the Duo the clock and connection mark keep a column of their own down the side. */}
+          {phase.at !== "result" && (
+            <ClockRow style={{ flex: 1 }}>
+              {/* As tall as what it holds, and shorter when that doesn't fit, so Delete and Cancel
+                  stay in sight below it. */}
+              <ScrollView
+                testID="bot-delete-scroll"
+                style={{ flexGrow: 0 }}
+                automaticallyAdjustKeyboardInsets
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
+                onAccessibilityEscape={close}
+              >
+                {heading}
+                {phase.at === "reading" && (
+                  <Txt color="text-muted">
+                    Reading what {name} has on {on}…
+                  </Txt>
                 )}
-              {view && (
-                <View testID="bot-delete-result" style={{ gap: S["space-2"] }}>
-                  {view.lines.map((line) => (
-                    <Txt key={line.text} color={line.tone ?? "text"}>
-                      {line.text}
-                    </Txt>
-                  ))}
-                </View>
-              )}
-              {read && <Txt testID="bot-delete-lead">Deleting {name} can&apos;t be undone.</Txt>}
-              {phase.at === "confirm" &&
-                phase.note &&
-                note(phase.note, phase.tone, "bot-delete-note")}
-              {read?.listed && lines && option && (
-                <>
-                  {list("bot-delete-goes", removesHeading(on), lines.goes)}
-                  {option.shown && (
-                    <FastModeRow
-                      id="bot-delete-folder"
-                      label={folderLabel(on)}
-                      line={option.line}
-                      on={ticked}
-                      disabled={!option.enabled || busy}
-                      onSwitch={setRemoveFolder}
-                    />
+                {phase.at === "read-failed" &&
+                  note(
+                    `Couldn't read what ${name} has. ${phase.message} Clawtrate doesn't delete a bot without saying what goes.`,
+                    "danger",
+                    "bot-delete-read-failed",
                   )}
-                  {!option.shown && option.line && <Txt color="text-muted">{option.line}</Txt>}
-                  {list("bot-delete-stays", keepsHeading(on), lines.stays)}
-                </>
-              )}
-              {read?.listed &&
-                offer === "offline" &&
-                !busy &&
-                note(
-                  `Not connected to ${on}. Deleting ${name} needs the connection.`,
-                  "warn",
-                  "bot-delete-offline",
+                {read && <Txt testID="bot-delete-lead">Deleting {name} can&apos;t be undone.</Txt>}
+                {phase.at === "confirm" &&
+                  phase.note &&
+                  note(phase.note, phase.tone, "bot-delete-note")}
+                {read?.listed && lines && option && (
+                  <>
+                    {list("bot-delete-goes", removesHeading(on), lines.goes)}
+                    {option.shown && (
+                      <FastModeRow
+                        id="bot-delete-folder"
+                        label={folderLabel(on)}
+                        line={option.line}
+                        on={ticked}
+                        disabled={!option.enabled || busy}
+                        onSwitch={setRemoveFolder}
+                      />
+                    )}
+                    {!option.shown && option.line && <Txt color="text-muted">{option.line}</Txt>}
+                    {list("bot-delete-stays", keepsHeading(on), lines.stays)}
+                  </>
                 )}
-              {offered && (
-                <View style={{ gap: S["space-2"] }}>
-                  <Txt testID="bot-delete-final">{finalLine(name, ticked, on)}</Txt>
-                  <Txt testID="bot-delete-stops" color="text-muted">
-                    {STOPS_WORK}
-                  </Txt>
-                  <Txt weight="medium" accessibilityElementsHidden>
-                    {confirmLabel(read.confirm)}
-                  </Txt>
-                  <TextInput
-                    testID="bot-delete-type"
-                    accessibilityLabel={confirmLabel(read.confirm)}
-                    value={typed}
-                    onChangeText={setTyped}
-                    editable={!busy}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    spellCheck={false}
-                    keyboardAppearance={scheme}
-                    style={{
-                      minHeight: S["tap-min"],
-                      paddingHorizontal: S["space-3"],
-                      backgroundColor: c["bg-inset"],
-                      borderRadius: S["radius-sm"],
-                      color: c.text,
-                      fontFamily: FONTS.regular,
-                      fontSize: TOUCH.bodyText,
-                    }}
-                  />
-                </View>
-              )}
+                {read?.listed &&
+                  offer === "offline" &&
+                  !busy &&
+                  note(
+                    `Not connected to ${on}. Deleting ${name} needs the connection.`,
+                    "warn",
+                    "bot-delete-offline",
+                  )}
+                {offered && (
+                  <View style={{ gap: S["space-2"] }}>
+                    <Txt testID="bot-delete-final">{finalLine(name, ticked, on)}</Txt>
+                    <Txt testID="bot-delete-stops" color="text-muted">
+                      {STOPS_WORK}
+                    </Txt>
+                    <Txt weight="medium" accessibilityElementsHidden>
+                      {confirmLabel(read.confirm)}
+                    </Txt>
+                    <TextInput
+                      testID="bot-delete-type"
+                      accessibilityLabel={confirmLabel(read.confirm)}
+                      value={typed}
+                      onChangeText={setTyped}
+                      editable={!busy}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      spellCheck={false}
+                      keyboardAppearance={scheme}
+                      style={{
+                        minHeight: S["tap-min"],
+                        paddingHorizontal: S["space-3"],
+                        backgroundColor: c["bg-inset"],
+                        borderRadius: S["radius-sm"],
+                        color: c.text,
+                        fontFamily: FONTS.regular,
+                        fontSize: TOUCH.bodyText,
+                      }}
+                    />
+                  </View>
+                )}
+              </ScrollView>
               <View
                 style={{
                   flexDirection: stack ? "column" : "row",
                   justifyContent: "flex-end",
                   gap: S["space-2"],
-                  paddingTop: S["space-2"],
+                  paddingHorizontal: S["space-4"],
+                  paddingBottom: S["space-4"],
                 }}
               >
                 <Button
@@ -330,10 +370,11 @@ export function DeleteBotSheet({
                   />
                 )}
               </View>
-            </ScrollView>
-          </>
-        )}
-      </ScreenFrame>
-    </Modal>
+            </ClockRow>
+          )}
+        </ScreenFrame>
+      </Modal>
+      {result}
+    </>
   );
 }

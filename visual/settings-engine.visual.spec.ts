@@ -405,9 +405,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await moves()).not.toContain("Close");
     });
 
-    // Escape and Back are one at phone width: a page goes back to its section, a section to the
-    // list, the list to the chats. Wide, Escape goes straight back to the chats (#2849).
-    test("Escape from a page one level down: at phone width one level at a time, wide straight to the chats (#2849)", async ({
+    // Escape and Back are one: a page goes back to its section, at every width (#2921); at phone
+    // width a section to the list, and the list to the chats; wide, the section to the chats (#2849).
+    test("Escape from a page one level down goes back one level at a time, at every width (#2849, #2921)", async ({
       page,
     }) => {
       await openFixture(page, ADMIN);
@@ -419,11 +419,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.getByRole("button", { name: /^Credits and licenses/ }).click();
       await expect(heading).toHaveText("Credits and licenses");
       await page.keyboard.press("Escape");
+      await expect(heading).toHaveText("Updates");
+      // As Back does: the keyboard on the row that opened the page.
+      await expect(settings.getByRole("button", { name: /^Credits and licenses/ })).toBeFocused();
+      await page.keyboard.press("Escape");
       if (size.phone) {
-        await expect(heading).toHaveText("Updates");
-        // As Back does: the keyboard on the row that opened the page.
-        await expect(settings.getByRole("button", { name: /^Credits and licenses/ })).toBeFocused();
-        await page.keyboard.press("Escape");
         await expect(heading).toBeHidden();
         const updates = settings.locator(".b-nav-item[aria-current]").first();
         await expect(updates).toHaveText("Updates");

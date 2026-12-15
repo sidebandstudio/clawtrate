@@ -36,6 +36,7 @@ import {
   GATEWAY_CUT_NOTE,
   gatewayStamp,
   LIVE_UPDATES_NOT_STARTED,
+  makeBotMainChat,
   type ActionCall,
   type Bot,
   type ClawtrateState,
@@ -469,6 +470,7 @@ function RowView({
   ring,
   ending,
   messaged,
+  mainChat,
   first = false,
 }: {
   row: ShownRow;
@@ -500,6 +502,8 @@ function RowView({
   ending?: { env: EndingEnv; effort: string | null };
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
   messaged?: { view: MessagedView | null; onOpen: ((target: OpenTarget) => void) | null };
+  /** A `make_bot` call that failed outside its bot's main chat: that bot, and opening the chat. */
+  mainChat?: { name: string; open: () => void } | null;
   /** The row starts the transcript. */
   first?: boolean;
 }) {
@@ -691,6 +695,7 @@ function RowView({
           cards={cards}
           held={actions}
           column={column}
+          mainChat={mainChat ?? null}
           // Opened, it holds the reader's place: nothing scrolls, and the end isn't followed.
           onDisclosureChange={toggled}
         />
@@ -1765,6 +1770,10 @@ export function Chat({
                 : [];
           const made = viewOf(row);
           const view = made && sameView(rowKey(row), made);
+          const mainChat =
+            row.kind === "action" && row.calls.length === 1
+              ? makeBotMainChat(cards?.stepOf(row.calls[0]!.id)?.step, task.key, state)
+              : null;
           // 16 points when the sender changes or a card comes or ends, 4 within one sender.
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
@@ -1901,6 +1910,8 @@ export function Chat({
                     reduce,
                     row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
                     view,
+                    mainChat?.bot.name,
+                    mainChat?.key,
                     index === 0,
                   ],
                   () => (
@@ -1922,6 +1933,13 @@ export function Chat({
                       ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
                       ending={ending}
                       messaged={{ view, onOpen }}
+                      mainChat={
+                        mainChat && {
+                          name: mainChat.bot.name,
+                          open: () =>
+                            onOpen({ botId: mainChat.bot.id, key: mainChat.key, runId: null }),
+                        }
+                      }
                       first={index === 0}
                     />
                   ),
@@ -2344,12 +2362,12 @@ export function Chat({
             replyPreview={
               previewId ? (
                 <ReplyBar
-                  answer={{
-                    title: answering ? redact(`Answering ${bot.name}`) : "Unsent answer",
-                    text: answering
-                      ? redact(answering.questions[0]!.question)
-                      : "This question is unavailable.",
-                  }}
+                  answer={
+                    // The card shows the question: the bar only says what Send answers.
+                    answering
+                      ? { title: redact(`Answering ${bot.name}`) }
+                      : { title: "Unsent answer", text: "This question is unavailable." }
+                  }
                   disabled={sendingAnswer}
                   onClear={() => switchAnswer(previewId, false)}
                 />

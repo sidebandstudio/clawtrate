@@ -2414,6 +2414,15 @@ button.thread-link:hover {
   margin: 0;
 }
 
+.engine-details > summary {
+  margin-inline: auto;
+}
+
+.engine-details p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .b-disclosure.connect-ids {
   display: grid;
   justify-items: center;
@@ -3619,9 +3628,10 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* As an "i"'s card in a card is inset. */
 .settings-general .settings-card > .form-error {
   display: block;
-  padding: 0;
+  padding: 10px 12px;
 }
 
 .settings-general .settings-card > .quiet-hours-times {

@@ -237,6 +237,8 @@ import {
   ENGINE_INSTRUCTIONS,
   ENGINE_LOOKED,
   ENGINE_LOOKER,
+  ENGINE_MAIN_ONLY,
+  ENGINE_MAKER,
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
   ENGINE_WORKER,
@@ -817,7 +819,7 @@ describe("the iOS app", () => {
     // The person's message in the disk task, as VoiceOver reads its row.
     const message = {
       id: "search-option-message:.*",
-      text: `Message in ${lit(title)}, from a user, .*: ${lit(asked)}`,
+      text: `Message in ${lit(title)}, from you to Marram, .*: ${lit(asked)}`,
     };
     const before = searches().length;
     await steps("search-find", [
@@ -8140,7 +8142,8 @@ describe("the iOS app", () => {
 
   it(
     "on the engine: F-002: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
-    { tags: ["engine"] },
+    // Both text sizes on the folded Duo run past the default 45 minutes.
+    { tags: ["engine"], timeout: 60 * 60_000 },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
@@ -8247,7 +8250,8 @@ describe("the iOS app", () => {
           await steps(`engine-join-settings-facts-${tag}`, [
             scrollTo({ id: "gateway-address", text: lit(host) }, "DOWN"),
             scrollTo({ id: "gateway-version-label", text: lit(SETTINGS_WORDS.version) }, "DOWN"),
-            scrollTo({ id: "gateway-device", text: "iPhone 17" }, "DOWN"),
+            // The Duo's model identifier isn't in engine-link.ts's MODELS, so it joins as "iPhone".
+            scrollTo({ id: "gateway-device", text: isDuo ? "iPhone" : "iPhone 17" }, "DOWN"),
             scrollTo({ id: "engine-access", text: "Everything" }, "DOWN"),
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
             notSee({ id: "granted-scopes" }),
@@ -9011,7 +9015,7 @@ describe("the iOS app", () => {
       await shoot("engine-question-quote-open");
       await steps("engine-questions-quote-close", [tap(route), still]);
 
-      const bar = { id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_TRIP_NAME}`) };
+      const bar = { id: "answer-bar", text: lit("Answering Sage") };
       const draft = { id: "composer-field", text: "Coast weekend" };
       await steps("engine-questions-typed-ask", [
         ...ask("And a name for it?"),
@@ -9193,14 +9197,14 @@ describe("the iOS app", () => {
         expect(resting).toBeDefined();
         await steps("engine-ax5-jump-to-question", [
           typeInto("composer-field", "Friday\nSaturday\nSunday"),
-          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
+          see({ id: "answer-bar", text: lit("Answering Flint") }),
           see(jump),
           tap(jump),
           waitGone(jump),
         ]);
         await steps("engine-ax5-focus-answer", [
           typeInto("composer-field", "Weekend by the coast"),
-          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
+          see({ id: "answer-bar", text: lit("Answering Flint") }),
         ]);
         await until("the question and composer above the keyboard", async () => {
           const boxes = await layout();
@@ -9303,6 +9307,56 @@ describe("the iOS app", () => {
         waitFor({ id: "question-quote", text: lit(`Answer to: ${ENGINE_BED}`) }, 60_000),
         waitGone({ id: "running" }, 120_000),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: F-726: on iPhone, a bot asked for a new bot in another of its tasks makes none, and the failed card opens its main chat",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_MAKER);
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      const key = await engineTask(
+        url,
+        credential,
+        otto!,
+        "Make me a bot for the flights",
+        "Flights",
+      );
+      const reply = { text: lit(ENGINE_MAIN_ONLY) };
+      const line = { id: "run-line" };
+      const open = { id: "open-main-chat", text: lit("Open chat with Otto") };
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("make-bot-elsewhere", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${otto}` }, 60_000),
+        ...openBotTasks(otto!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor(reply, 120_000),
+        scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+        tap(line),
+        waitFor({ id: "action-line" }),
+        tap({ id: "action-line" }),
+        waitFor(open),
+      ]);
+      await shoot("make-bot-main-chat", "dark");
+      await steps("make-bot-main-chat-open", [
+        tap(open),
+        // Its main chat, where nothing has been said yet.
+        waitFor(lit("Ask Otto anything, or to put work in a task."), 60_000),
+        notSee({ id: "open-main-chat" }),
+        notSee(reply),
+      ]);
+      await shoot("make-bot-main-chat-opened", "dark");
     },
   );
 

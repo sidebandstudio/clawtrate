@@ -153,7 +153,7 @@ test("F-188 F-353: a routine's page shows its instruction, when it runs in words
   const facts = view(page).getByTestId("routine-facts");
   await expect(facts).toContainText("Weekdays at 8:00 AM");
   await expect(facts).toContainText("New York");
-  await expect(facts).toContainText(NY);
+  await expect(facts).not.toContainText(NY);
   // The engine's own next run, in the routine's zone, written out here rather than by the product.
   await expect(view(page).getByTestId("routine-next")).toContainText(spelled(made.nextRunAt!, NY));
   // On the engine a run goes to its task and nowhere else: no delivery and no webhooks to name.
@@ -186,7 +186,9 @@ test.describe(() => {
     expect(made.schedule).toMatchObject({ kind: "cron", expr: "0 9 * * *", tz: HERE });
     await openRoutines(page);
     await openPage(page, made.name);
-    await expect(view(page).getByTestId("routine-facts")).toContainText(HERE);
+    await expect(view(page).getByTestId("routine-facts")).toContainText(
+      HERE.split("/").at(-1)!.replaceAll("_", " "),
+    );
     await expect(view(page).getByTestId("routine-facts")).not.toContainText(
       "The gateway's own time zone",
     );

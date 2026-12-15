@@ -609,6 +609,32 @@ describe("where new bots start, and where a removed one's bots move", () => {
     );
   });
 
+  it("says it only where its agent has another subscription to start on", () => {
+    const state = folded();
+    const accounts = {
+      ...state.accounts,
+      accounts: state.accounts.accounts.filter(
+        (each) => each.id === "claude:claude" || each.id === "codex:codex",
+      ),
+    };
+    const html = draw(
+      { ...state, accounts },
+      createElement(Settings, {
+        connection,
+        info,
+        accounts,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    expect(accounts.accounts.find((each) => each.id === "claude:claude")?.startsHere).toBe(true);
+    expect(html).toContain('aria-label="Claude Code\u00a0·\u00a0Max, 1 bot. Open."');
+    expect(html).not.toContain(RUNS_ON_WORDS.startsHere);
+  });
+
   it("moves them to the one new bots start on, named in its words", () => {
     const state = folded();
     const work = byId(state, "claude:work");

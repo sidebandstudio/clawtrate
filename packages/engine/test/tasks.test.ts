@@ -139,8 +139,12 @@ describe("the task list", () => {
     expect(tasks.find((task) => task.id === newer)?.unread).toBe(true);
     tasks = await act(peer, "task.archive", { taskId: newer });
     expect(tasks.map((task) => task.id)).toEqual([older]);
+    expect(record.shell().bots.find((bot) => bot.id === "bot-1")?.archivedTasks).toBe(1);
     tasks = await act(peer, "task.restore", { taskId: newer });
     expect(tasks.find((task) => task.id === newer)).toMatchObject({ archivedAt: null });
+    expect(record.shell().bots.find((bot) => bot.id === "bot-1")).not.toHaveProperty(
+      "archivedTasks",
+    );
   });
 
   it("marks a task unread on a bot's message only when no socket follows it", async () => {

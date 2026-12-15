@@ -43,7 +43,7 @@
   - button "Show work panel"
   - heading "Pip" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Pip anything, or to put work in a task.
+  - paragraph: Ask Pip anything. Bigger work can go in its own task.
   - region "Access":
     - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
     - button "Request access"

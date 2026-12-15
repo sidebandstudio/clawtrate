@@ -46,7 +46,7 @@
   - button "Show work panel"
   - heading "Otto" [level=1]
   - heading "Nothing here yet" [level=2]
-  - paragraph: Ask Otto anything, or to put work in a task.
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]

@@ -9,7 +9,9 @@ export const makeBot = defineTool({
     "and permissions, on the subscription the person chose for new bots or else your own, and " +
     "has its own main conversation. Use it only when the person has asked you for a new bot " +
     "and has given or agreed what its job is. It works only in your main conversation, in " +
-    "answer to the person's own message, once a turn; a bot made " +
+    "answer to the person's own message, once a turn. Asked anywhere else, don't call it: tell " +
+    "the person you can make a bot only from your main chat, which they open by choosing your " +
+    "name in the sidebar or your row on Home on the iPhone. A bot made " +
     `by bots goes at most ${MAX_MADE_CHAIN} deep. The task shows a line saying you made it, and ` +
     "the person can undo it until someone uses the new bot. Returns the new bot's name and id " +
     "once it is made, or why it was refused.",

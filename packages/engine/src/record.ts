@@ -14,7 +14,7 @@ import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
-import { shellTasks } from "./tasks/state.ts";
+import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import type {
   Command,
   CommitResult,
@@ -163,12 +163,15 @@ export class EngineRecord {
       () => ({
         sequence: log.headSequence(this.#db),
         tasks: shellTasks(this.#db),
-        bots: withCheckIns(
+        bots: withArchivedTasks(
           this.#db,
-          listBotRows(this.#db).map((bot) => ({
-            ...toShellBot(bot),
-            ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
-          })),
+          withCheckIns(
+            this.#db,
+            listBotRows(this.#db).map((bot) => ({
+              ...toShellBot(bot),
+              ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
+            })),
+          ),
         ),
         ...shellImport(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),

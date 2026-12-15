@@ -825,6 +825,17 @@ test("removing a bot's last listed task leaves its main conversation open and fo
   await expect(page.locator(".title-pill")).toHaveAccessibleName("Marlow. Show details.");
   await expect(bot(page, "Marlow")).toBeFocused();
   expect(await sent(page, "newMainTask")).toHaveLength(0);
+
+  // #2907: Archived stays under Marlow (closed by default) and restores the task.
+  const marlowList = page.getByRole("list", { name: "Marlow's tasks" });
+  const archivedBtn = marlowList.getByRole("button", { name: "Archived" });
+  await expect(archivedBtn).toHaveAttribute("aria-expanded", "false");
+  await archivedBtn.click();
+  const archived = marlowList.getByRole("list", { name: "Marlow's archived tasks" });
+  await expect(archived.getByTestId("archived-task")).toHaveCount(1);
+  await archived.getByTestId("archived-task").filter({ hasText: "Extra notes" }).click();
+  await page.getByRole("menuitem", { name: "Restore" }).click();
+  await expect(taskRow(page, "Extra notes")).toBeVisible();
 });
 
 test("a message sent from a main conversation the gateway has no session for yet lands there", async ({

@@ -10,6 +10,7 @@ import {
   wallMinutes,
   when,
   zonedTime,
+  zoneCity,
   zoneWords,
 } from "../src/routines/schedule.ts";
 
@@ -71,12 +72,11 @@ describe("F-191: a schedule in words", () => {
     expect(scheduleWords(schedule({ kind: "every", everyMs: 7_200_000 })).text).toBe(
       "Every 2 hours",
     );
-    expect(scheduleWords(schedule({ kind: "at", at: "2035-01-01T09:00:00Z" })).text).toBe(
-      "Once, Jan 1, 2035 at 9:00 AM",
-    );
+    const once = schedule({ kind: "at", at: new Date(2035, 0, 1, 9).toISOString() });
+    expect(scheduleWords(once).text).toBe("Once, Jan 1, 2035 at 9:00 AM");
     expect(zoneWords(schedule({ expr: "0 8 * * *", tz: NY }))).toBe("New York");
     expect(zoneWords(schedule({ expr: "0 8 * * *" }))).toBe("gateway's time");
-    expect(zoneWords(schedule({ kind: "at", at: "2035-01-01T09:00:00Z" }))).toBe("UTC");
+    expect(zoneWords(once)).toBe(zoneCity(Intl.DateTimeFormat().resolvedOptions().timeZone));
     expect(zoneWords(schedule({ kind: "every", everyMs: 60_000 }))).toBe("");
   });
 });

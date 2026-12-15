@@ -363,7 +363,7 @@ export function ArchivedGroup({
     return () => {
       live = false;
     };
-  }, [open, bridge, bot.id, keys, goneKeys, shownKinds, target]);
+  }, [open, bridge, bot.id, bot.archivedTasks, keys, goneKeys, shownKinds, target]);
   // Hidden only while the gateway still lists that same archive of the task.
   const shown = list && {
     ...list,

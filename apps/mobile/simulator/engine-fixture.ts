@@ -231,6 +231,13 @@ export const ENGINE_BED = "Which bed should I water first?";
 export const ENGINE_APPROVER = "Asks before it clears anything away.";
 export const ENGINE_TO_APPROVE = "rm -rf build";
 
+/**
+ * The job of a bot whose turn calls the engine's `make_bot` with `ENGINE_MADE`, refused in any task
+ * but its main one, then says `ENGINE_MAIN_ONLY`.
+ */
+export const ENGINE_MAKER = "Makes new bots when asked.";
+export const ENGINE_MAIN_ONLY = "I can make a new bot only from my main chat.";
+
 /** Each job's turns, for a bot whose own job it is. */
 const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
   [
@@ -244,6 +251,15 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_MAKER,
+    [
+      [
+        { type: "tool", id: "make-here", tool: "make_bot", input: ENGINE_MADE },
+        say(ENGINE_MAIN_ONLY),
+      ],
+    ],
+  ],
   [
     ENGINE_WORK_ASKER,
     [

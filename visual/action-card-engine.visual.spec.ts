@@ -5,10 +5,11 @@
 // and its list opens under it. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
 // of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
-// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts).
+// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
+// make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
-import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
+import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
@@ -143,7 +144,9 @@ async function turnIs(page: Page, held: TaskRecord) {
   );
 }
 
-const REFUSED = "You can make a bot only from your main conversation.";
+const REFUSED =
+  "Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, " +
+  "above its tasks, or Otto's row on Home on the iPhone, then ask there.";
 
 /** Otto's turn with one refused `make_bot` call, failed with the reason the adapter kept, if any. */
 function refused(detail: string | null): TaskRecord {
@@ -188,6 +191,45 @@ async function gapToReply(page: Page, card: Locator) {
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`An action card on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    for (const [action, title] of [
+      [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change a file"],
+      [{ kind: "command", command: COMMAND }, "Otto wants to run a command"],
+      [undefined, "Otto asks for approval"],
+    ] satisfies [RequestAction | undefined, string][]) {
+      test(`F-721 the approval line above the composer for ${action?.kind ?? "an unknown action"}`, async ({
+        page,
+      }) => {
+        const held = record(false);
+        held.items = [];
+        held.messages = [message({ id: "asked", role: "person", text: "Update the plan." })];
+        held.requests = [
+          {
+            id: "approval",
+            taskId: TASK,
+            turnId: "turn-1",
+            kind: "approval",
+            status: "open",
+            createdAt: AT,
+            prompt: "Update the plan",
+            answer: null,
+            ...(action && { action }),
+            options: [
+              { id: "accept", label: "Allow" },
+              { id: "decline", label: "Deny" },
+            ],
+          },
+        ];
+        await openFixture(page, OPEN);
+        await onEngine(page);
+        await turnIs(page, held);
+        const card = transcript(page).getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText(title);
+        await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+          action ? title : "Otto needs your approval",
+        );
+      });
+    }
 
     test("F-721 the Mac asks once in the chat and offers the missing permission", async ({
       page,
@@ -238,7 +280,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(card.getByRole("button")).toHaveText(
           consent ? ["Allow for this task", "Always allow"] : ["Open System Settings"],
         );
-        await expect(page.getByText("Otto needs your approval to run a command")).toHaveCount(0);
+        await expect(page.getByTestId("needs-you")).toHaveCount(0);
         await settle(page);
         await expect(page).toHaveScreenshot(`mac-${computer}-dark-${size.name}.png`);
         await card.getByRole("button").first().press("Enter");
@@ -389,6 +431,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           `engine-action-card-failed-${name}-dark-${size.name}.png`,
         );
       }
+    });
+
+    test("F-726: a make_bot call refused outside Otto's main chat offers to open it, and opens it", async ({
+      page,
+    }) => {
+      await onTurn(page, refused(REFUSED), "hide");
+      await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
+      const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-bot"]');
+      await card.locator(":scope > summary").click();
+      const open = card.getByRole("button", { name: "Open chat with Otto" });
+      await expect(open).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-action-card-main-chat-dark-${size.name}.png`);
+      const current = page.locator('[data-testid="task"][aria-current="true"]');
+      await expect(current).toHaveCount(1);
+      await open.click();
+      await expect(current).toHaveCount(0);
+      await expect(page.getByTestId("open-main-chat")).toHaveCount(0);
     });
 
     test("its Raw names the command's arguments, as Readable does", async ({ page }) => {

@@ -11,6 +11,8 @@ import {
   foldLineOf,
   isOpenOutcome,
   lineOf,
+  makeBotMainChat,
+  openChatWith,
   readableOf,
   screenControlRefusal,
   tookOf,
@@ -45,8 +47,8 @@ import {
 } from "../cards/parts.tsx";
 import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
-import { useStepHandover } from "../cards/context.tsx";
-import { useEngineMachine } from "../bridge.tsx";
+import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { useNow } from "../StatusLine.tsx";
@@ -299,6 +301,27 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   );
 }
 
+/** A `make_bot` call that failed outside its bot's main chat: the one way there, under the line. */
+function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const openTask = useContext(OpenTaskContext);
+  const state = useBridgeIfAny()?.getState?.();
+  const mainChat = state ? makeBotMainChat(env.stepOf(call.id)?.step, env.taskKey, state) : null;
+  if (!mainChat || !openTask) return null;
+  return (
+    <p className="action-help">
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        data-testid="open-main-chat"
+        onClick={() => openTask(mainChat.bot.id, mainChat.key)}
+      >
+        {openChatWith(mainChat.bot.name)}
+      </button>
+    </p>
+  );
+}
+
 /** The Readable and Raw tabs of one call (8.6). One tab stop; the arrows move between them. */
 function ActionDetail({ call }: { call: ActionCall }) {
   const env = useActionEnv();
@@ -339,6 +362,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
   if (env.ctx.quiet)
     return (
       <div className="step-body" data-view="readable">
+        <MainChatButton call={call} env={env} />
         <StepFileLinks callId={call.id} />
         <Readable call={call} env={env} />
       </div>
@@ -359,6 +383,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
   );
   return (
     <div className="step-body">
+      <MainChatButton call={call} env={env} />
       <div className="step-tools">
         <div className="seg" role="tablist" aria-label={RAW_WORDS.views} onKeyDown={onKey}>
           {tab("readable", RAW_WORDS.readable)}

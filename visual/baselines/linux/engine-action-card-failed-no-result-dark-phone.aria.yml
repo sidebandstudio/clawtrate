@@ -14,6 +14,8 @@
       - button "More"
     - group:
       - text: "Couldn't use clawtrate: make bot Failed"
+      - paragraph:
+        - button "Open chat with Otto"
       - tablist "Detail view":
         - tab "Readable" [selected]
         - tab "Raw"

@@ -4,6 +4,7 @@
 // to the connection it opened on: once it changes, it offers nothing more.
 
 import {
+  ACCOUNT_CHANGED,
   copyName,
   gatewayStamp,
   nameTaken,
@@ -133,17 +134,24 @@ export function DuplicateBot({
       setPhase({ at: "form", source, note: null });
       setRefused(outcome.message);
       setSaid(`Couldn't duplicate ${source.name}`);
-    } else if (outcome.kind === "not-sent") {
-      setPhase({
-        at: "form",
-        source,
-        note: `Couldn't duplicate ${source.name}. ${outcome.message}`,
-      });
-      setSaid(`Couldn't duplicate ${source.name}`);
     } else if (outcome.kind === "unconfirmed") {
       setPhase({ at: "unconfirmed", source, listed: outcome.listed, botId: outcome.botId });
       setSaid("Couldn't confirm creation");
-    } else if (outcome.kind === "made") onClose(outcome.plan.botId);
+    } else if (outcome.kind === "made") {
+      onClose(outcome.plan.botId);
+    } else {
+      let reason = outcome.message;
+      if (outcome.kind === "refused" && /^agent "[^"]+" already exists$/.test(reason))
+        reason = "That name is already in use. Choose another name.";
+      if (outcome.kind === "account-changed" && reason === ACCOUNT_CHANGED)
+        reason = "The accounts changed. Close this dialog and open Duplicate again.";
+      setPhase({
+        at: "form",
+        source,
+        note: `Couldn't duplicate ${source.name}. ${reason}`,
+      });
+      setSaid(`Couldn't duplicate ${source.name}`);
+    }
   };
 
   // The dialog's one create, once. Nothing here sends it again.
@@ -194,14 +202,8 @@ export function DuplicateBot({
   const close = (open: string | null = null) => {
     if (!busy) onClose(open);
   };
-  const closeButton = (label = "Close", quiet = false) => (
-    <button
-      type="button"
-      className="button"
-      data-variant={quiet ? "quiet" : undefined}
-      disabled={busy}
-      onClick={() => close()}
-    >
+  const closeButton = (label = "Close") => (
+    <button type="button" className="button" disabled={busy} onClick={() => close()}>
       {label}
     </button>
   );
@@ -217,7 +219,7 @@ export function DuplicateBot({
     foot = <div className="b-actions b-delete-actions">{closeButton()}</div>;
   } else if (phase.at === "reading") {
     body = <Wait>{`Reading ${bot.name}…`}</Wait>;
-    foot = <div className="b-actions b-delete-actions">{closeButton("Cancel", true)}</div>;
+    foot = <div className="b-actions b-delete-actions">{closeButton("Cancel")}</div>;
   } else if (phase.at === "read-failed") {
     body = (
       <Note tone="danger">
@@ -228,7 +230,7 @@ export function DuplicateBot({
     );
     foot = (
       <div className="b-actions b-delete-actions">
-        {closeButton("Cancel", true)}
+        {closeButton("Cancel")}
         <button
           type="button"
           className="button"
@@ -246,7 +248,7 @@ export function DuplicateBot({
     );
     foot = (
       <div className="b-actions b-delete-actions">
-        {closeButton("Close", phase.listed !== true)}
+        {closeButton()}
         {phase.listed === true && phase.botId ? (
           <button type="button" className="button" onClick={() => close(phase.botId)}>
             Open
@@ -326,10 +328,11 @@ export function DuplicateBot({
           </Note>
         )}
         <div className="b-actions b-delete-actions">
-          {closeButton("Cancel", true)}
+          {closeButton("Cancel")}
           <button
             type="button"
             className="button"
+            data-variant="primary"
             disabled={!canSend}
             onClick={() => send(source)}
             data-testid="copy-send"

@@ -462,6 +462,34 @@ test("F-628: a bot makes a bot with the person in its main conversation: two que
   }
 });
 
+test("F-726: a bot asked for a new bot in another of its tasks makes none, and the failed card opens its main chat", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Chiffchaff");
+  await openMain(page, "Chiffchaff");
+  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New task for Chiffchaff" }).click();
+  const current = page
+    .getByRole("list", { name: "Chiffchaff's tasks" })
+    .locator('[data-testid="task"][aria-current="true"]');
+  await expect(current).toHaveCount(1);
+  await send(page, "Please make a new bot from this task");
+  await expect(said(page, "I can make a new bot only from my main chat.")).toHaveCount(1);
+  await expect(botRow(page, "Bittern")).toHaveCount(0);
+
+  // Commands are hidden by default: the call is listed under its run's line.
+  const line = transcript(page).getByTestId("run-line").last();
+  await line.locator(":scope > summary").click();
+  const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-here"]');
+  await expect(card).toHaveAttribute("data-status", "failed");
+  await card.locator(":scope > summary").click();
+  await card.getByRole("button", { name: "Open chat with Chiffchaff" }).click();
+  await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Chiffchaff\b/);
+  await expect(current).toHaveCount(0);
+  // Its main chat offers nothing of the kind.
+  await expect(page.getByTestId("open-main-chat")).toHaveCount(0);
+});
+
 test.describe("calls of another tool server's tools", () => {
   const steps = (page: Page) => transcript(page).getByTestId("tool-call");
   const step = (page: Page, call: string) =>

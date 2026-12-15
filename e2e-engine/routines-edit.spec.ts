@@ -387,6 +387,10 @@ test("F-189: Once writes the chosen time in this device's zone as an instant", a
   await editor(page).getByLabel("At", { exact: true }).fill("09:00");
   await save(page).click();
   await expect(editor(page)).toHaveCount(0);
+  await expect(view(page).getByTestId("routine-facts")).toContainText(
+    "Once, Jan 1, 2035 at 9:00 AM",
+  );
+  await expect(view(page).getByTestId("no-runs")).toContainText("Jan 1, 2035 9:00 AM");
   expect((await readBack(made.id))?.schedule).toMatchObject({
     kind: "at",
     at: "2035-01-01T14:00:00.000Z",

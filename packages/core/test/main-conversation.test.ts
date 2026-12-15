@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   botMainConversation,
   botMainConversationKey,
+  makeBotMainChat,
   mapSessionRow,
   tasksUnderBot,
+  type Bot,
   type Task,
 } from "../src/index.ts";
 
@@ -56,5 +58,38 @@ describe("a bot's main conversation (docs/design/bot-opens-main.md)", () => {
       "agent:marlow:dashboard:0001",
     ]);
     expect(tasksUnderBot([task("agent:marlow:main")])).toEqual([]);
+  });
+});
+
+describe("F-726: a make_bot call that failed outside its bot's main chat", () => {
+  const otto: Bot = {
+    id: "otto",
+    name: "Otto",
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    model: null,
+    isDefault: false,
+  };
+  const main: Task = { ...task("main-1", { agentId: "otto" }), botId: "otto", isMain: true };
+  const other: Task = { ...task("task-2", { agentId: "otto" }), botId: "otto" };
+  const state = { bots: [otto], tasksByBot: { otto: [main, other] } };
+  const failed = { toolName: "clawtrate: make_bot", status: "failed" as const };
+
+  it("points to the bot's main chat, whichever program named the call", () => {
+    expect(makeBotMainChat(failed, "task-2", state)).toEqual({ bot: otto, key: "main-1" });
+    const claude = { ...failed, toolName: "mcp__clawtrate__make_bot" };
+    expect(makeBotMainChat(claude, "task-2", state)).toEqual({ bot: otto, key: "main-1" });
+  });
+
+  it("points nowhere from the main chat, for another tool or outcome, or once the bot is gone", () => {
+    expect(makeBotMainChat(failed, "main-1", state)).toBeNull();
+    expect(makeBotMainChat({ ...failed, status: "done" }, "task-2", state)).toBeNull();
+    expect(
+      makeBotMainChat({ ...failed, toolName: "clawtrate: start_task" }, "task-2", state),
+    ).toBeNull();
+    expect(makeBotMainChat({ ...failed, toolName: "other: make_bot" }, "task-2", state)).toBeNull();
+    expect(makeBotMainChat(undefined, "task-2", state)).toBeNull();
+    expect(makeBotMainChat(failed, "task-2", { ...state, bots: [] })).toBeNull();
   });
 });

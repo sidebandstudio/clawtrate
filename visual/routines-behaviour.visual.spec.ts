@@ -212,7 +212,8 @@ test.describe("1440", () => {
     );
     const facts = view(page).getByTestId("routine-facts");
     await expect(facts).toContainText("ScheduleWeekdays at 8:00 AM");
-    await expect(facts).toContainText("Time zoneNew YorkAmerica/New_York");
+    await expect(facts.getByText("New York", { exact: true })).toBeVisible();
+    await expect(facts).not.toContainText("America/New_York");
     await expect(view(page).getByTestId("routine-next")).toHaveText(
       "Tomorrow, Tue Nov 17, 8:00 AMNew York time",
     );
@@ -225,9 +226,7 @@ test.describe("1440", () => {
     // A cron schedule given no zone is kept in this computer's.
     await view(page).getByRole("button", { name: "Back to routines" }).click();
     await view(page).getByTestId("routine-row").filter({ hasText: "Certificate renewal" }).click();
-    await expect(view(page).getByTestId("routine-facts")).toContainText(
-      "Time zoneNew YorkAmerica/New_York",
-    );
+    await expect(facts.getByText("New York", { exact: true })).toBeVisible();
   });
 
   test("F-190: runs say how each ended, with usage, and open their conversation or say why there is none", async ({
