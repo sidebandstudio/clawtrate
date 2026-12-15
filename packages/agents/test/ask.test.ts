@@ -143,17 +143,20 @@ describe("a question from the Codex program", () => {
     ]) {
       expect(args).toContain(setting);
     }
-    // And its own tools: shell, patch, images, web, other agents.
+    // And its own tools: shell, patch, web, other agents.
     expect(args.join("\n")).toContain(CODEX_NO_TOOLS.join("\n"));
     expect(CODEX_NO_TOOLS).toEqual(
       expect.arrayContaining([
         "features.shell_tool=false",
         "features.unified_exec=false",
-        "include_apply_patch_tool=false",
+        "features.apply_patch_freeform=false",
         'web_search="disabled"',
-        "tools.view_image=false",
       ]),
     );
+    // Settings a released Codex rejects, which would end every question before it is asked.
+    for (const rejected of ["include_apply_patch_tool", "view_image"]) {
+      expect(CODEX_NO_TOOLS.join(" ")).not.toContain(rejected);
+    }
     expect(call?.stdin).toBe(askPrompt("A warm theme?"));
     expect(stops).toEqual(calls.map((_call, index) => index));
   });
