@@ -12,7 +12,12 @@ import { compilePage } from "../src/tools/page.ts";
 // - context: the command answers "Cannot find context with specified id";
 // - throw: the preview's own function fails in the browser, so its report is empty.
 type Fault = "exit" | "crash" | "context" | "throw";
-const browsers = vi.hoisted(() => ({ started: 0, faults: [] as (Fault | undefined)[] }));
+// What each browser said back, other than plain answers, printed when a check fails.
+const browsers = vi.hoisted(() => ({
+  started: 0,
+  faults: [] as (Fault | undefined)[],
+  heard: [] as string[][],
+}));
 vi.mock("node:child_process", async (importOriginal) => {
   const original = await importOriginal<typeof ChildProcess>();
   return {
@@ -20,6 +25,22 @@ vi.mock("node:child_process", async (importOriginal) => {
     spawn: (path: string, args: string[], options: ChildProcess.SpawnOptions) => {
       const child = original.spawn(path, args, options);
       const fault = browsers.faults[browsers.started++];
+      const heard: string[] = [];
+      browsers.heard.push(heard);
+      const begun = Date.now();
+      const note = (line: string) => heard.push(`${Date.now() - begun} ms ${line}`);
+      let buffer = "";
+      child.stdio[4]!.on("data", (chunk) => {
+        buffer += String(chunk);
+        let at;
+        while ((at = buffer.indexOf("\0")) !== -1) {
+          const { id, method, params, error } = JSON.parse(buffer.slice(0, at));
+          buffer = buffer.slice(at + 1);
+          if (method) note(`${method} ${JSON.stringify(params).slice(0, 160)}`);
+          else if (error) note(`answer ${id}: ${JSON.stringify(error)}`);
+        }
+      });
+      child.on("exit", (code, signal) => note(`exit ${code ?? signal}`));
       const pipe = child.stdio[3] as Writable;
       const write = pipe.write.bind(pipe);
       pipe.write = ((chunk: string) => {
@@ -32,6 +53,7 @@ vi.mock("node:child_process", async (importOriginal) => {
         if (fault === "throw")
           command.params.functionDeclaration = "async () => { throw new Error('Lost.'); }";
         const written = write(JSON.stringify(command) + "\0");
+        note(`fault ${fault}`);
         if (fault === "exit") child.kill("SIGTRAP");
         if (fault === "crash")
           write(
@@ -44,9 +66,14 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-beforeEach(() => {
+beforeEach(({ onTestFailed }) => {
   browsers.started = 0;
   browsers.faults = [];
+  browsers.heard = [];
+  onTestFailed(() => {
+    const lines = browsers.heard.map((heard, index) => [`Browser ${index + 1}:`, ...heard]);
+    console.log(lines.flat().join("\n"));
+  });
 });
 
 async function preview(html: string, skip: () => never) {

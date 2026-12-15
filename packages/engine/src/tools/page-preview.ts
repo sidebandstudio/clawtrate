@@ -139,6 +139,10 @@ async function capture(
   const write = child.stdio[3]!;
   const read = child.stdio[4]!;
   if (!("write" in write) || !("setEncoding" in read)) throw Error();
+  interface Message {
+    method?: string;
+    params?: { targetId?: string; sessionId?: string };
+  }
   interface Reply {
     targetId: string;
     sessionId: string;
@@ -169,6 +173,19 @@ async function capture(
   child.on("exit", crashed);
   read.on("error", crashed);
   write.on("error", crashed);
+  let targetId: string | undefined;
+  let sessionId: string | undefined;
+  // A crashed tab answers nothing more, so the command waiting on it would wait out the limit.
+  // Chrome says the page is gone in several ways, and a build need not send each of them.
+  const gone = ({ method, params }: Message) =>
+    method === "Inspector.targetCrashed" ||
+    method === "Inspector.detached" ||
+    (targetId !== undefined &&
+      (method === "Target.targetCrashed" || method === "Target.targetDestroyed") &&
+      params?.targetId === targetId) ||
+    (sessionId !== undefined &&
+      method === "Target.detachedFromTarget" &&
+      params?.sessionId === sessionId);
   let buffer = "";
   read.setEncoding("utf8");
   read.on("data", (chunk: string) => {
@@ -178,8 +195,7 @@ async function capture(
     while ((at = buffer.indexOf("\0")) !== -1) {
       try {
         const message = JSON.parse(buffer.slice(0, at));
-        // A crashed tab answers nothing more: the command waiting on it would wait out the limit.
-        if (message.method === "Inspector.targetCrashed") crashed();
+        if (gone(message)) crashed();
         else if (message.id === seq && pending) {
           // An error answer is the browser losing its page ("Cannot find context with specified
           // id"). A page's own errors arrive inside the report, never as one.
@@ -193,7 +209,6 @@ async function capture(
       buffer = buffer.slice(at + 1);
     }
   });
-  let sessionId: string | undefined;
   function call(method: string, params: object) {
     if (stopped || signal.aborted) throw ended ?? Error();
     pending = Promise.withResolvers<Reply>();
@@ -201,13 +216,17 @@ async function capture(
     return pending.promise;
   }
   try {
+    // Chrome's own word on the tab: a crash or its end, as the browser sees it.
+    await call("Target.setDiscoverTargets", { discover: true });
     // No scrollbar on the top document, so a tall page is measured and captured at one width.
-    const { targetId } = await call("Target.createTarget", {
+    ({ targetId } = await call("Target.createTarget", {
       url: 'data:text/html,<!doctype html><html style="overflow:hidden"><body>',
-    });
+    }));
     clearTimeout(timer);
     timer = later(14000);
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+    // And the tab's own word, which Chrome sends once its domain is on.
+    await call("Inspector.enable", {});
     const { width } = input;
     await call("Emulation.setDeviceMetricsOverride", {
       width,
