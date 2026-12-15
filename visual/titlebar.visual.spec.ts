@@ -5,6 +5,7 @@ import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
+  escapeSettings,
   expect,
   openFixture,
   OTTO_DISK,
@@ -203,7 +204,7 @@ for (const size of [DESKTOP, PHONE])
             await expect(button).toHaveAccessibleName(/\. Open Updates$/);
             await button.click();
             await expect(page.locator(".updates-section")).toBeVisible();
-            await page.keyboard.press("Escape");
+            await escapeSettings(page);
             await expect(button).toBeFocused();
           } else {
             // The update's panel under the button, with one action; Escape gives focus back.

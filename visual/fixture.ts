@@ -343,6 +343,19 @@ export const settingsPage = (page: Page): Locator =>
   page.getByRole("navigation", { name: "Settings" }).or(page.getByTestId("settings"));
 
 /**
+ * Leaves Settings by Escape, as a person would: wide, one press; at phone width, where Escape does
+ * what Back does, one press a level, each drawn before the next, until the chats are back (#2849).
+ */
+export async function escapeSettings(page: Page): Promise<void> {
+  const settings = settingsPage(page);
+  for (let presses = 0; presses < 4 && (await settings.count()) > 0; presses += 1) {
+    await page.keyboard.press("Escape");
+    await settle(page);
+  }
+  await expect(settings).toHaveCount(0);
+}
+
+/**
  * Let layout, ResizeObservers and the follow-to-end logic settle: wait until the browser has
  * drawn two more frames. `page.clock` swaps the page's requestAnimationFrame for a timer that
  * fires whether or not anything was drawn, so a busy runner could reach the screenshot with

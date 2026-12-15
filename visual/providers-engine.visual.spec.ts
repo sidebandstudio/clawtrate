@@ -9,6 +9,7 @@ import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/cor
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
 import {
   contextFor,
+  escapeSettings,
   expect,
   NOW,
   openFixture,
@@ -1161,8 +1162,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect.poll(kinds).toEqual(settingsOwn);
 
       // Closed, focus comes back to the button that opened it, a frame later.
-      await page.keyboard.press("Escape");
-      await expect(settings).toHaveCount(0);
+      await escapeSettings(page);
       await frames(page);
       await expect(view).toBeFocused();
     });
@@ -1473,8 +1473,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await frames(page);
         await expect(settings.locator("#b-section-title")).toBeFocused();
         expect(await movesNow(page)).toEqual(["H3#b-section-title|Providers"]);
-        await page.keyboard.press("Escape");
-        await expect(settings).toHaveCount(0);
+        await escapeSettings(page);
         await expect(opener(page)).toBeFocused();
       });
 
@@ -2062,8 +2061,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(kept).toHaveText(general!);
           await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
         } else {
-          await page.keyboard.press("Escape");
-          await expect(settings).toHaveCount(0);
+          await escapeSettings(page);
           // Closed Settings hands focus back on the next frame: only then is the person's own
           // focus theirs to keep, before the late answer comes.
           await frames(page);
