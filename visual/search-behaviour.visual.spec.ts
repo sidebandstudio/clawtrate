@@ -421,6 +421,34 @@ test("F-033: a message opens in its conversation, scrolled into view and ringed,
   );
 });
 
+test("F-033: from Settings, a message in the task under it and a routine while Routines is under it close Settings", async ({
+  page,
+}) => {
+  await openFixture(page, BASE, "light");
+  await expect(page.locator(".title-pill-task")).toHaveText("Disk almost full on the media box");
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(settingsPage(page).first()).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.type("clear the transcode");
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(settingsPage(page)).toHaveCount(0);
+  const turn = page.locator(".turn[data-search-focus]");
+  await expect(turn).toBeFocused();
+  await expect(turn).toContainText("Yes, clear the transcode cache.");
+
+  await page.locator(".rail-top").getByRole("button", { name: "Routines" }).click();
+  await expect(page.getByTestId("routines-view")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(settingsPage(page).first()).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+K");
+  await page.keyboard.type("tidy");
+  await options(page, "routines").first().click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(settingsPage(page)).toHaveCount(0);
+  await expect(page.getByTestId("routines-view")).toContainText("Inbox tidy-up");
+});
+
 test("F-033: a message whose conversation is replaced while its history loads stays in search and says so", async ({
   page,
 }) => {

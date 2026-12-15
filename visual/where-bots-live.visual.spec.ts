@@ -980,4 +980,21 @@ test.describe("Where your bots live, with Settings opened over it, dark, at 1440
     await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
     await expect(page.locator("dialog[open]")).toHaveCount(dialogs);
   });
+
+  test("F-033: Cmd/Ctrl+K opens search over Settings while the first run waits behind it", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(page.getByTestId("search-palette")).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+K");
+    const field = page.getByTestId("search-palette").getByRole("combobox", { name: "Search" });
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("search-palette")).toHaveCount(0);
+    await expect(settingsPage(page).first()).toBeVisible();
+  });
 });
