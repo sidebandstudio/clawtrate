@@ -260,7 +260,7 @@ describe("a bot's questions in a long turn on the engine", () => {
     const html = render(asking());
     const bots = [
       ...html.matchAll(
-        /<div class="msg" data-role="assistant" role="group" aria-label="Ada"><div class="(bubble)"/g,
+        /<div class="msg" data-role="assistant" role="group" aria-label="Ada" tabindex="-1"><div class="(bubble)"/g,
       ),
     ];
     expect(bots).toHaveLength(2);
