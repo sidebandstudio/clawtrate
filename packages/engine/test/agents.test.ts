@@ -44,6 +44,7 @@ import {
 import {
   createAgentWork,
   setUpStarter,
+  SIGN_IN_END_WAIT_MS,
   type SetUpChild,
   type SetUpEnd,
 } from "../src/agents/setup.ts";
@@ -1314,6 +1315,37 @@ describe("a sign-in", () => {
     await until(() => expect(entry("codex").signingIn).toBe(false));
     expect(entry("codex").lastSignIn).toBe("not-finished");
     expect(stand.children[2]!.ends).toBe(1);
+  });
+
+  it("ended for a removal, is waited for only so long: a program that won't end is said not to have", async () => {
+    const { folder, stand, clock, call, work, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    expect(await work.endSignInOf("none-running")).toBe(true);
+
+    // A program that ends when asked: the wait is over once it has.
+    const ends = addSubscription("codex");
+    await call("agent.sign-in", { subscription: ends.id });
+    expect(await work.endSignInOf(ends.id)).toBe(true);
+    expect(stand.children[0]!.ends).toBe(1);
+
+    // A program that won't end: the wait ends at its bound all the same, and says so.
+    const stuck = addSubscription("claude");
+    await call("agent.sign-in", { subscription: stuck.id });
+    const child = stand.children[1]!;
+    child.end = async () => void (child.ends += 1);
+    let answer: boolean | undefined;
+    const waiting = work.endSignInOf(stuck.id).then((ended) => (answer = ended));
+    await settle();
+    expect(child.ends).toBe(1);
+    clock.advance(SIGN_IN_END_WAIT_MS - 1);
+    await settle();
+    expect(answer).toBeUndefined();
+    clock.advance(1);
+    await waiting;
+    expect(answer).toBe(false);
+    // The sign-in is over for the engine, and nothing waits on it any more.
+    expect(await work.endSignInOf(stuck.id)).toBe(true);
   });
 });
 

@@ -95,6 +95,11 @@ export const SIGN_IN_LOOK_MS = 5_000;
 export const SIGN_IN_LIMIT_MS = 10 * 60_000;
 /** How long a program asked to stop has before it is killed, and again before it is let go. */
 export const STOP_GRACE_MS = 2_000;
+/**
+ * How long a sign-in ended for its subscription's removal is waited for: past both of its program's
+ * grace periods. Then the removal goes on without looking at its folder.
+ */
+export const SIGN_IN_END_WAIT_MS = 3 * STOP_GRACE_MS;
 /** When a sign-in is ended for its time: early enough that its program's end is over by the limit. */
 export const SIGN_IN_DEADLINE_MS = SIGN_IN_LIMIT_MS - 2 * STOP_GRACE_MS;
 /** An away sign-in's own limit, from its program's start: then its program is ended (`expired`). */
@@ -425,10 +430,11 @@ export interface AgentWork {
    */
   close(): Promise<void>;
   /**
-   * Ends the sign-in the engine started for subscription `id`, if one runs, and resolves once its
-   * program has ended; nothing is looked at after. For a subscription being removed.
+   * Ends the sign-in the engine started for subscription `id`, if one runs, and waits up to
+   * `SIGN_IN_END_WAIT_MS` for its program to end: true once it has, or when none ran; false when it
+   * had not by then. Nothing is looked at after. For a subscription being removed.
    */
-  endSignInOf(id: string): Promise<void>;
+  endSignInOf(id: string): Promise<boolean>;
 }
 
 /** What is looked at: a subscription's program, on its home when it has one. */
@@ -1442,9 +1448,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     signInOf,
     async endSignInOf(id) {
       const going = signIns.get(id);
-      if (going === undefined) return;
+      if (going === undefined) return true;
       endSignIn(going.target, going, "not-finished", true);
-      await going.child?.exited;
+      if (going.child === undefined) return true;
+      let cancel = (): void => {};
+      const late = new Promise<false>((resolve) => {
+        cancel = clock.after(SIGN_IN_END_WAIT_MS, () => resolve(false));
+      });
+      const ended = await Promise.race([going.child.exited.then(() => true), late]);
+      cancel();
+      return ended;
     },
     subscribe(listener) {
       listeners.add(listener);

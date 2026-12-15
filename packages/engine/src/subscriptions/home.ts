@@ -69,7 +69,8 @@ export type MadeHomeEnd = "deleted" | "gone" | "kept" | "unchecked";
 /**
  * Why it was left: `holds-files`, something is in it; `not-the-folder`, what is at its path is not
  * beyond doubt the folder the engine made (another folder, a link, a parent that is a link, or a
- * folder confirmed in its place); `unreachable`, it or its parent can't be reached.
+ * folder confirmed in its place); `unreachable`, it or its parent can't be reached, or a sign-in on
+ * it would not end, so it was not looked at.
  */
 export type MadeHomeReason = "holds-files" | "not-the-folder" | "unreachable";
 
@@ -140,14 +141,18 @@ function sameFolder(kept: string, found: BigIntStats): boolean {
 }
 
 export interface SubscriptionEffectOptions {
-  /** Ends the sign-in the engine started for a subscription, and waits for its program to end. */
-  readonly endSignIn?: (subscriptionId: string) => Promise<void>;
+  /**
+   * Ends the sign-in the engine started for a subscription, and waits a while for its program to
+   * end: true once it has, or when none ran; false when it had not by the end of that wait.
+   */
+  readonly endSignIn?: (subscriptionId: string) => Promise<boolean>;
 }
 
 /**
  * The effect a removal of a subscription whose folder the engine made queues: a sign-in the engine
- * started for it ended first, then that folder removed when it is empty, once. How it ended is
- * reported, so the record says so after the subscription is gone; it is never tried again.
+ * started for it ended first, then that folder removed when it is empty, once. A sign-in whose
+ * program would not end leaves the folder unlooked at, `unchecked`. How it ended is reported, so
+ * the record says so after the subscription is gone; it is never tried again.
  */
 export function subscriptionEffectHandlers(
   engineHome: string,
@@ -159,13 +164,10 @@ export function subscriptionEffectHandlers(
       const id = String(subscriptionId);
       let result: MadeHomeResult;
       try {
-        await options.endSignIn?.(id);
-        result = removeMadeHome(
-          engineHome,
-          id,
-          String(home),
-          typeof made === "string" ? made : null,
-        );
+        const ended = (await options.endSignIn?.(id)) ?? true;
+        result = ended
+          ? removeMadeHome(engineHome, id, String(home), typeof made === "string" ? made : null)
+          : KEPT("unreachable");
       } catch {
         result = KEPT("unreachable");
       }

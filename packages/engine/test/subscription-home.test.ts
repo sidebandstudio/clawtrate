@@ -34,9 +34,10 @@ const madeId = (result: ReturnType<typeof commit>) => result.receipt.made[0] as 
 
 /**
  * A record whose subscriptions live in an engine home of their own, and its worker, which runs a
- * removal's cleanup; `beforeCheck` runs where a sign-in under way would be ended.
+ * removal's cleanup; `beforeCheck` runs where a sign-in under way would be ended, and answers
+ * false for one whose program would not end.
  */
-function engine(beforeCheck: (id: string) => void = () => {}) {
+function engine(beforeCheck: (id: string) => boolean | void = () => {}) {
   const engineHome = realpathSync(tempDir("engine-home-"));
   const path = recordPath();
   const record = testRecord(path, {
@@ -48,7 +49,7 @@ function engine(beforeCheck: (id: string) => void = () => {}) {
     handlers: subscriptionEffectHandlers(engineHome, {
       endSignIn: async (id) => {
         ended.push(id);
-        beforeCheck(id);
+        return beforeCheck(id) !== false;
       },
     }),
   });
@@ -255,6 +256,15 @@ describe("removing a subscription whose folder the engine made", () => {
       expect(existsSync(home)).toBe(true);
     },
   );
+
+  it("says it didn't check the folder when a sign-in's program won't end, and leaves it", async () => {
+    const e = engine(() => false);
+    const { id, home } = e.add();
+    await e.remove(id);
+    expect(e.ended).toEqual([id]);
+    expect(e.removal(id)).toMatchObject({ outcome: "unchecked", reason: "unreachable" });
+    expect(existsSync(home)).toBe(true);
+  });
 
   it("ends a sign-in under way first; a file it leaves keeps the folder", async () => {
     let home = "";
