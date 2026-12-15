@@ -40,11 +40,10 @@
 - main "Routines":
   - button "Back to conversation"
   - heading "Routines" [level=1]
-  - radiogroup "Show":
-    - radio "List"
-    - radio "Day"
-    - radio "3 days"
-    - radio "Week" [checked]
+  - group "Routine views":
+    - button "Schedule"
+    - button "Calendar" [pressed]
+    - button "History"
   - combobox "Bots":
     - option "All bots" [selected]
     - option "main"
@@ -53,71 +52,196 @@
     - option "Otto"
     - option "Pip"
     - option "Quartermaster of the Family Calendar and Errands"
-  - text: 8 routines
+  - status: November 2026
+  - radiogroup "Show":
+    - radio "Day"
+    - radio "3 days"
+    - radio "Week" [checked]
   - button "Previous 7 days"
-  - button "Next 7 days"
   - button "Today"
-  - status: Today Nov 16 to Sun Nov 22
-  - text: Your time, New York
+  - button "Next 7 days"
+  - button "Monday, November 16, 2026, 8 routines":
+    - text: Mon
+    - strong: "16"
+  - button "Tuesday, November 17, 2026, 4 routines":
+    - text: Tue
+    - strong: "17"
+  - button "Wednesday, November 18, 2026, 5 routines":
+    - text: Wed
+    - strong: "18"
+  - button "Thursday, November 19, 2026, 4 routines":
+    - text: Thu
+    - strong: "19"
+  - button "Friday, November 20, 2026, 4 routines":
+    - text: Fri
+    - strong: "20"
+  - button "Saturday, November 21, 2026, 3 routines":
+    - text: Sat
+    - strong: "21"
+  - button "Sunday, November 22, 2026, 4 routines":
+    - text: Sun
+    - strong: "22"
   - group "Routines by day":
-    - text: Today Nov 16 Tue Nov 17 Wed Nov 18 Thu Nov 19 Fri Nov 20 Sat Nov 21 Sun Nov 22
-    - button "Every 30 minutes · Disk space watch, Mon Nov 16": Every 30 minutes · Disk space watch
-    - button "Every 2 hours · Stretch break, Mon Nov 16": Every 2 hours · Stretch break
-    - button "Every 30 minutes · Disk space watch, Tue Nov 17": Every 30 minutes · Disk space watch
-    - button "Every 2 hours · Stretch break, Tue Nov 17": Every 2 hours · Stretch break
-    - button "Every 30 minutes · Disk space watch, Wed Nov 18": Every 30 minutes · Disk space watch
-    - button "Every 2 hours · Stretch break, Wed Nov 18": Every 2 hours · Stretch break
-    - button "Every 30 minutes · Disk space watch, Thu Nov 19": Every 30 minutes · Disk space watch
-    - button "Every 2 hours · Stretch break, Thu Nov 19": Every 2 hours · Stretch break
-    - button "Every 30 minutes · Disk space watch, Fri Nov 20": Every 30 minutes · Disk space watch
-    - button "Every 2 hours · Stretch break, Fri Nov 20": Every 2 hours · Stretch break
-    - button "Every 30 minutes · Disk space watch, Sat Nov 21": Every 30 minutes · Disk space watch
-    - button "Every 2 hours · Stretch break, Sat Nov 21": Every 2 hours · Stretch break
-    - button "Every 30 minutes · Disk space watch, Sun Nov 22": Every 30 minutes · Disk space watch
-    - button "Every 2 hours · Stretch break, Sun Nov 22": Every 2 hours · Stretch break
+    - heading "Today Nov 16" [level=3]
     - list "Today Nov 16":
       - listitem:
-        - button "Nightly backup check, Otto, Mon Nov 16 3:30 AM, failed": Nightly backup check
+        - button "Every 30 minutes · Disk space watch, Mon Nov 16":
+          - strong: Disk space watch
+          - text: Every 30 minutes · Otto
       - listitem:
-        - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, ran": Morning digest
+        - button "Every 2 hours · Stretch break, Mon Nov 16":
+          - strong: Stretch break
+          - text: Every 2 hours · Juniper
       - listitem:
-        - button "Stretch break, Juniper, Mon Nov 16 4:20 PM, ran": Stretch break
+        - button "Nightly backup check, Otto, Mon Nov 16 3:30 AM, failed":
+          - time: 3:30 AM
+          - strong: Nightly backup check
+          - text: Failed
       - listitem:
-        - button "Disk space watch, Otto, Mon Nov 16 4:22 PM, ran": Disk space watch
+        - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, ran":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Ran
       - listitem:
-        - button "Disk space watch, Otto, Mon Nov 16 4:52 PM, ran": Disk space watch
+        - button "Stretch break, Juniper, Mon Nov 16 4:20 PM, ran":
+          - time: 4:20 PM
+          - strong: Stretch break
+          - text: Ran
       - listitem:
-        - button "Disk space watch, Otto, Mon Nov 16 5:22 PM, ran": Disk space watch
-    - list "Tue Nov 17":
+        - button "Disk space watch, Otto, Mon Nov 16 4:22 PM, ran":
+          - time: 4:22 PM
+          - strong: Disk space watch
+          - text: Ran
       - listitem:
-        - button "Nightly backup check, Otto, Tue Nov 17 3:30 AM": Nightly backup check
+        - button "Disk space watch, Otto, Mon Nov 16 4:52 PM, ran":
+          - time: 4:52 PM
+          - strong: Disk space watch
+          - text: Ran
       - listitem:
-        - button "Morning digest, Marlow, Tue Nov 17 8:00 AM": Morning digest
-    - list "Wed Nov 18":
+        - button "Disk space watch, Otto, Mon Nov 16 5:22 PM, ran":
+          - time: 5:22 PM
+          - strong: Disk space watch
+          - text: Ran
+    - heading "Tuesday Nov 17" [level=3]
+    - list "Tuesday Nov 17":
       - listitem:
-        - button "Nightly backup check, Otto, Wed Nov 18 3:30 AM": Nightly backup check
+        - button "Every 30 minutes · Disk space watch, Tue Nov 17":
+          - strong: Disk space watch
+          - text: Every 30 minutes · Otto
       - listitem:
-        - button "Morning digest, Marlow, Wed Nov 18 8:00 AM": Morning digest
+        - button "Every 2 hours · Stretch break, Tue Nov 17":
+          - strong: Stretch break
+          - text: Every 2 hours · Juniper
       - listitem:
-        - button "Send the draft to Sam, Marlow, Wed Nov 18 9:00 AM": Send the draft to Sam
-    - list "Thu Nov 19":
+        - button "Nightly backup check, Otto, Tue Nov 17 3:30 AM":
+          - time: 3:30 AM
+          - strong: Nightly backup check
+          - text: Otto
       - listitem:
-        - button "Nightly backup check, Otto, Thu Nov 19 3:30 AM": Nightly backup check
+        - button "Morning digest, Marlow, Tue Nov 17 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Marlow
+    - heading "Wednesday Nov 18" [level=3]
+    - list "Wednesday Nov 18":
       - listitem:
-        - button "Morning digest, Marlow, Thu Nov 19 8:00 AM": Morning digest
-    - list "Fri Nov 20":
+        - button "Every 30 minutes · Disk space watch, Wed Nov 18":
+          - strong: Disk space watch
+          - text: Every 30 minutes · Otto
       - listitem:
-        - button "Nightly backup check, Otto, Fri Nov 20 3:30 AM": Nightly backup check
+        - button "Every 2 hours · Stretch break, Wed Nov 18":
+          - strong: Stretch break
+          - text: Every 2 hours · Juniper
       - listitem:
-        - button "Morning digest, Marlow, Fri Nov 20 8:00 AM": Morning digest
-    - list "Sat Nov 21":
+        - button "Nightly backup check, Otto, Wed Nov 18 3:30 AM":
+          - time: 3:30 AM
+          - strong: Nightly backup check
+          - text: Otto
       - listitem:
-        - button "Nightly backup check, Otto, Sat Nov 21 3:30 AM": Nightly backup check
-    - list "Sun Nov 22":
+        - button "Morning digest, Marlow, Wed Nov 18 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Marlow
       - listitem:
-        - button "Nightly backup check, Otto, Sun Nov 22 3:30 AM": Nightly backup check
+        - button "Send the draft to Sam, Marlow, Wed Nov 18 9:00 AM":
+          - time: 9:00 AM
+          - strong: Send the draft to Sam
+          - text: Marlow
+    - heading "Thursday Nov 19" [level=3]
+    - list "Thursday Nov 19":
       - listitem:
-        - button "Plan the week, Pip, Sun Nov 22 12:00 PM": Plan the week
+        - button "Every 30 minutes · Disk space watch, Thu Nov 19":
+          - strong: Disk space watch
+          - text: Every 30 minutes · Otto
+      - listitem:
+        - button "Every 2 hours · Stretch break, Thu Nov 19":
+          - strong: Stretch break
+          - text: Every 2 hours · Juniper
+      - listitem:
+        - button "Nightly backup check, Otto, Thu Nov 19 3:30 AM":
+          - time: 3:30 AM
+          - strong: Nightly backup check
+          - text: Otto
+      - listitem:
+        - button "Morning digest, Marlow, Thu Nov 19 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Marlow
+    - heading "Friday Nov 20" [level=3]
+    - list "Friday Nov 20":
+      - listitem:
+        - button "Every 30 minutes · Disk space watch, Fri Nov 20":
+          - strong: Disk space watch
+          - text: Every 30 minutes · Otto
+      - listitem:
+        - button "Every 2 hours · Stretch break, Fri Nov 20":
+          - strong: Stretch break
+          - text: Every 2 hours · Juniper
+      - listitem:
+        - button "Nightly backup check, Otto, Fri Nov 20 3:30 AM":
+          - time: 3:30 AM
+          - strong: Nightly backup check
+          - text: Otto
+      - listitem:
+        - button "Morning digest, Marlow, Fri Nov 20 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Marlow
+    - heading "Saturday Nov 21" [level=3]
+    - list "Saturday Nov 21":
+      - listitem:
+        - button "Every 30 minutes · Disk space watch, Sat Nov 21":
+          - strong: Disk space watch
+          - text: Every 30 minutes · Otto
+      - listitem:
+        - button "Every 2 hours · Stretch break, Sat Nov 21":
+          - strong: Stretch break
+          - text: Every 2 hours · Juniper
+      - listitem:
+        - button "Nightly backup check, Otto, Sat Nov 21 3:30 AM":
+          - time: 3:30 AM
+          - strong: Nightly backup check
+          - text: Otto
+    - heading "Sunday Nov 22" [level=3]
+    - list "Sunday Nov 22":
+      - listitem:
+        - button "Every 30 minutes · Disk space watch, Sun Nov 22":
+          - strong: Disk space watch
+          - text: Every 30 minutes · Otto
+      - listitem:
+        - button "Every 2 hours · Stretch break, Sun Nov 22":
+          - strong: Stretch break
+          - text: Every 2 hours · Juniper
+      - listitem:
+        - button "Nightly backup check, Otto, Sun Nov 22 3:30 AM":
+          - time: 3:30 AM
+          - strong: Nightly backup check
+          - text: Otto
+      - listitem:
+        - button "Plan the week, Pip, Sun Nov 22 12:00 PM":
+          - time: 12:00 PM
+          - strong: Plan the week
+          - text: Pip
   - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

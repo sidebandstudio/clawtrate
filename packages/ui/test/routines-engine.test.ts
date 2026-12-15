@@ -310,7 +310,7 @@ describe("the Routines page on the engine", () => {
     const made = { ...LISTED[0]!, madeBy: "bot" as const };
     const list = view(stateOf([made, LISTED[1]!]));
     expect(list).toMatch(/aria-label="Morning check, Otto, [^"]*, made by Otto"/);
-    expect(list.match(/ · Made by Otto/g)).toHaveLength(1);
+    expect(list.match(/>Made by Otto · /g)).toHaveLength(1);
     expect(view(stateOf([made]), { routine: "r1" })).toMatch(/>Made by Otto<\/p>/);
     const person = view(stateOf(LISTED), { routine: "r1" });
     expect(person).toMatch(/>Otto<\/p>/);
