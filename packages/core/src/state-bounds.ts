@@ -2087,11 +2087,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     expiresAt: NUMBER,
   }),
   turnLimitMinutes: NUMBER,
+  // One row for each agent kind the engine knows, with room for the ones still to come.
   engineAgents: list(
-    3,
+    8,
     object<EngineAgent>()({
       agent: ENUM,
       state: ENUM,
+      canAskFirst: FLAG,
       canInstall: FLAG,
       canSignIn: FLAG,
       installCommand: text(512),

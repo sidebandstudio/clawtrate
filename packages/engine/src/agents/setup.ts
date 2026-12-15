@@ -776,6 +776,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
+        // A stand-in with no capabilities says nothing of its own asks.
+        canAskFirst: agents.get(agent)?.capabilities?.().ownPermissions !== true,
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
         canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn: canSignInHere && canSignIn && known,

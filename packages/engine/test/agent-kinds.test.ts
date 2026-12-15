@@ -72,9 +72,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const UNOFFERED = KNOWN_AGENTS.filter((kind) => !isOffered(kind));
 
 describe("the agents an engine knows and the ones it offers", () => {
-  it("offers Claude Code, Codex and OpenCode, and knows Kiro and GitHub Copilot besides", () => {
-    expect([...AGENTS].sort()).toEqual(["claude", "codex", "opencode"]);
-    expect(UNOFFERED).toEqual(["kiro", "copilot"]);
+  it("offers Claude Code, Codex, OpenCode and Kiro, and knows GitHub Copilot besides", () => {
+    expect([...AGENTS].sort()).toEqual(["claude", "codex", "kiro", "opencode"]);
+    expect(UNOFFERED).toEqual(["copilot"]);
     for (const kind of UNOFFERED)
       expect(AGENTS.some((each) => each === (kind as string))).toBe(false);
   });
@@ -150,6 +150,7 @@ describe("the agents an engine knows and the ones it offers", () => {
     expect(shell.subscriptions.map((each) => each.agent).sort()).toEqual([
       "claude",
       "codex",
+      "kiro",
       "opencode",
     ]);
     expect(shell.bots.map((each) => [each.id, each.agent])).toEqual([["bot-1", "codex"]]);
@@ -205,23 +206,23 @@ const codexLooking = (look: () => Promise<AgentLook>): AgentAdapter => ({
   signInLaunch: async () => undefined,
 });
 
-/** A Kiro stand-in that would say it is ready, if anything asked. */
-const kiroReady: AgentAdapter = {
+/** A Copilot stand-in that would say it is ready, if anything asked. */
+const copilotReady: AgentAdapter = {
   ...codexLooking(async () => ({ found: true, signedIn: true })),
-  kind: "kiro",
+  kind: "copilot",
 };
 
 describe("an agent the engine knows and doesn't offer, at its own work", () => {
   it("lists no row for it, looks at nothing of it, and refuses its install and sign-in", async () => {
     let looked = 0;
     const counting: AgentAdapter = {
-      ...kiroReady,
+      ...copilotReady,
       look: async () => (looked++, { found: true, signedIn: true }),
     };
     const { work, launches, call, row } = agentWork(
       new Map([
         ["codex", codexLooking(async () => ({ found: true, signedIn: true }))],
-        ["kiro", counting],
+        ["copilot", counting],
       ]),
     );
     await work.lookAll();
@@ -247,12 +248,39 @@ describe("an agent the engine knows and doesn't offer, at its own work", () => {
     const db = new DatabaseSync(path);
     onTestFinished(() => db.close());
     db.prepare(
-      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('oc', 'kiro', 'Work', ?, 1)",
-    ).run(realpathSync(tempDir("kiro-home-")));
+      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('oc', 'copilot', 'Work', ?, 1)",
+    ).run(realpathSync(tempDir("copilot-home-")));
     for (const kind of ["agents.look", "agent.sign-in"]) {
       expect(await call(kind, { subscription: "oc" }), kind).toEqual({ refused: NOT_OFFERED_LINE });
     }
     expect(launches).toEqual([]);
+  });
+});
+
+describe("asks first, on an agent's row", () => {
+  it("tells the app which agents can be held to ask first", async () => {
+    const { work, row } = agentWork(
+      new Map([
+        ["codex", codexLooking(async () => ({ found: true, signedIn: true }))],
+        [
+          "kiro",
+          {
+            ...codexLooking(async () => ({ found: true, signedIn: true })),
+            kind: "kiro",
+            capabilities: () => ({
+              canSteer: false,
+              canResumeAfterRestart: true,
+              permissionModes: [],
+              hasSpeedOption: false,
+              ownPermissions: true,
+            }),
+          },
+        ],
+      ]),
+    );
+    await work.lookAll();
+    expect(row("codex")).toMatchObject({ canAskFirst: true });
+    expect(row("kiro")).toMatchObject({ canAskFirst: false });
   });
 });
 
@@ -423,11 +451,11 @@ describe("a record a newer build wrote, naming a kind this engine doesn't offer"
     onTestFinished(() => db.close());
     db.prepare(
       `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
-       VALUES ('oc-bot', 'Otto', 'null', 'kiro', 'full', 1, 'ready', 'kiro')`,
+       VALUES ('oc-bot', 'Otto', 'null', 'copilot', 'full', 1, 'ready', 'copilot')`,
     ).run();
     const taskId = madeId(commit(record, "task.create", { botId: "oc-bot", title: "Plan" }));
     expect(record.shell().bots.find((each) => each.id === "oc-bot")).toMatchObject({
-      agent: "kiro",
+      agent: "copilot",
       status: "ready",
     });
     const sent = commit(record, "message.send", { taskId, text: "Hello" });
@@ -560,7 +588,7 @@ describe("migration 35", () => {
 });
 
 describe("every write that would start a turn for a bot this engine can't run", () => {
-  /** A record with Codex's `bot-1`, a ready Kiro bot a newer build wrote, and a task of each. */
+  /** A record with Codex's `bot-1`, a ready Copilot bot a newer build wrote, and a task of each. */
   function record() {
     const path = recordPath();
     const made = testRecord(path, { newId: randomUUID });
@@ -568,7 +596,7 @@ describe("every write that would start a turn for a bot this engine can't run", 
     onTestFinished(() => db.close());
     db.prepare(
       `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
-       VALUES ('oc', 'Otto', 'null', 'kiro', 'full', 1, 'ready', 'kiro')`,
+       VALUES ('oc', 'Otto', 'null', 'copilot', 'full', 1, 'ready', 'copilot')`,
     ).run();
     const codexTask = madeId(commit(made, "task.create", { botId: "bot-1", title: "Codex" }));
     const otto = madeId(commit(made, "task.create", { botId: "oc", title: "Otto" }));
@@ -716,7 +744,9 @@ describe("work already queued for a bot that can't run now", () => {
     // A newer build's record names another agent for it before the turn starts.
     const db = new DatabaseSync(e.path);
     onTestFinished(() => db.close());
-    db.prepare("UPDATE bots SET agent = 'kiro', subscription = 'kiro' WHERE id = ?").run(botId);
+    db.prepare("UPDATE bots SET agent = 'copilot', subscription = 'copilot' WHERE id = ?").run(
+      botId,
+    );
     await e.worker.drain();
     expect(e.record.snapshot(taskId).turns).toMatchObject([
       { status: "failed", failureKind: "other", failureMessage: NOT_OFFERED_LINE },
@@ -735,7 +765,7 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
     db.prepare(
       `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription,
          model, model_subscription)
-       VALUES ('oc', 'Otto', 'null', 'kiro', 'full', 1, 'ready', 'kiro', 'm', 'kiro')`,
+       VALUES ('oc', 'Otto', 'null', 'copilot', 'full', 1, 'ready', 'copilot', 'm', 'copilot')`,
     ).run();
     const rowOf = (id: string) => ({ ...db.prepare("SELECT * FROM bots WHERE id = ?").get(id) });
     return { record: made, db, rowOf };
@@ -824,14 +854,14 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
        VALUES ('m1', ?, 'person', 'Plan the garden', 'whole', 1, 1)`,
     ).run(taskId);
     let asked = 0;
-    const kiro = {
-      ...kiroReady,
+    const copilot = {
+      ...copilotReady,
       nameTask: async () => (asked++, "A name"),
     };
     const namer = createNamer({
       record: r,
-      agents: new Map([["kiro", kiro]]),
-      resolveBot: async () => ({ folder: "/nowhere", agent: "kiro", instructions: "" }),
+      agents: new Map([["copilot", copilot]]),
+      resolveBot: async () => ({ folder: "/nowhere", agent: "copilot", instructions: "" }),
     });
     onTestFinished(() => namer.close());
     const answer = await namer.callers["task.name.again"]!(
@@ -955,7 +985,7 @@ describe("a bot's permissions changed as its turn is about to start", () => {
 describe("a newer build's bot, on a build that knows its agent and doesn't offer it", () => {
   /**
    * Codex's `bot-1` with a folder, and that bot `oc`, with a folder of its own whose `bot.json` names
-   * Kiro, an instruction file, a skill and a field this build doesn't know, as a newer build
+   * Copilot, an instruction file, a skill and a field this build doesn't know, as a newer build
    * leaves them; both rows ready, each with a task.
    */
   function newer() {
@@ -971,7 +1001,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     const file = JSON.parse(readFileSync(json, "utf8")) as Record<string, unknown>;
     writeFileSync(
       json,
-      `${JSON.stringify({ ...file, agent: "kiro", newer: { kept: true } }, null, 2)}\n`,
+      `${JSON.stringify({ ...file, agent: "copilot", newer: { kept: true } }, null, 2)}\n`,
     );
     mkdirSync(join(root, "oc", "skills", "notes"), { recursive: true });
     writeFileSync(join(root, "oc", "skills", "notes", "SKILL.md"), "Take notes.");
@@ -980,7 +1010,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     onTestFinished(() => db.close());
     db.prepare(
       `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
-       VALUES ('oc', 'Otto', 'null', 'kiro', 'full', 1, 'ready', 'kiro')`,
+       VALUES ('oc', 'Otto', 'null', 'copilot', 'full', 1, 'ready', 'copilot')`,
     ).run();
     const folder = () => snapshotFolder(join(root, "oc"));
     const row = () => ({ ...db.prepare("SELECT * FROM bots WHERE id = 'oc'").get() });
@@ -999,7 +1029,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
 
   it("is read as any ready bot is: its settings, files, skills and folder", async () => {
     const { root } = newer();
-    expect(readBot(root, "oc")).toMatchObject({ id: "oc", name: "Otto", agent: "kiro" });
+    expect(readBot(root, "oc")).toMatchObject({ id: "oc", name: "Otto", agent: "copilot" });
     expect(readBotFile(root, "oc", "AGENTS.md")).toMatchObject({ text: expect.any(String) });
     expect(listBotFiles(root, "oc").map((each) => each.name)).toContain("AGENTS.md");
     expect(readBotSkill(root, "oc", "notes")).toBe("Take notes.");
@@ -1037,7 +1067,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
   it("is never moved to another subscription, of its own agent or to its agent's default", () => {
     const { record: r, db, row } = newer();
     db.prepare(
-      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('w', 'kiro', 'W', ?, 1), ('w2', 'kiro', 'W2', ?, 1)",
+      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('w', 'copilot', 'W', ?, 1), ('w2', 'copilot', 'W2', ?, 1)",
     ).run(realpathSync(tempDir("w-")), realpathSync(tempDir("w2-")));
     db.prepare(
       `UPDATE bots SET subscription = 'w', commands_json = '[{"name":"plan"}]',
@@ -1085,7 +1115,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     const ocJson = join(root, "oc", "bot.json");
     writeFileSync(
       ocJson,
-      readFileSync(ocJson, "utf8").replace('"agent": "codex"', '"agent": "kiro"'),
+      readFileSync(ocJson, "utf8").replace('"agent": "codex"', '"agent": "copilot"'),
     );
     const folders = () => [snapshotFolder(join(root, "oc")), snapshotFolder(join(root, "gone"))];
     const before = folders();
@@ -1149,7 +1179,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
   it("refuses a change to a subscription a newer build added for that agent", () => {
     const { record: r, db } = newer();
     db.prepare(
-      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('w', 'kiro', 'W', ?, 1)",
+      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('w', 'copilot', 'W', ?, 1)",
     ).run(realpathSync(tempDir("w-")));
     for (const [kind, payload] of [
       ["subscription.rename", { subscriptionId: "w", name: "X" }],
@@ -1162,7 +1192,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
 
   it("is never the agent a bring-over starts with", () => {
     const { record: r } = newer();
-    const start = { home: "hermes-0123456789abcdef", bots: ["x"], agent: "kiro" };
+    const start = { home: "hermes-0123456789abcdef", bots: ["x"], agent: "copilot" };
     expect(refusal(commit(r, "import.start", start))).toBe(NOT_OFFERED_LINE);
     expect(refusal(commit(r, "import.start", { ...start, agent: "x" }))).toBe(
       "Choose an agent for the bots.",
@@ -1171,10 +1201,10 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
 
   it("says why in one sentence with one full stop", () => {
     const { record: r } = newer();
-    expect(refusal(commit(r, "bot.create", { name: "Bo", job: "J", agent: "kiro" }))).toBe(
+    expect(refusal(commit(r, "bot.create", { name: "Bo", job: "J", agent: "copilot" }))).toBe(
       NOT_OFFERED_LINE,
     );
-    expect(refusal(commit(r, "bot.update", { botId: "bot-1", agent: "kiro" }))).toBe(
+    expect(refusal(commit(r, "bot.update", { botId: "bot-1", agent: "copilot" }))).toBe(
       NOT_OFFERED_LINE,
     );
   });

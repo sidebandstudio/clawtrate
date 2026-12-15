@@ -40,7 +40,7 @@
         - radio "Work, Through Codex on this Mac, Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
   - contentinfo:
     - button "Create bot" [disabled]
-    - status: Neither Claude Code nor Codex is ready on this Mac yet.
+    - status: No agent is ready on this Mac yet.
     - button "Set up an agent"
   - status
 - status

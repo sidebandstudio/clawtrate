@@ -136,6 +136,7 @@ function keep<T extends object>(held: readonly T[] | undefined, next: T[], id: (
 const agentOf = (agent: ShellAgent): EngineAgent => ({
   agent: agent.agent,
   state: agent.state,
+  ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
   installCommand: agent.installCommand,
