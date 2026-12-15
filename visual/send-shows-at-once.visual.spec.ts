@@ -5,6 +5,7 @@
 // sent from, dark, at 1440 and at phone width.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { onEngine } from "./link-chips-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const KEY = "agent:otto:disk-space";
@@ -116,6 +117,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       await openFixture(page, `scene=run-question&${OTTO_DISK}&panel=closed`);
+      await onEngine(page);
       const row = page.getByTestId("shelf-row");
       await expect(row.getByRole("button", { name: "Edit" })).toHaveCount(1);
       // The scene's held message as the engine-client draws it before the engine has it.
@@ -135,7 +137,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
       }, KEY);
       await expect(row).toHaveCount(1);
-      await expect(row).toContainText("Held until you answer");
+      await expect(row).toContainText("Sending");
       await expect(row.getByRole("button")).toHaveCount(0);
       await picture(page, `send-held-question-dark-${size.name}.png`);
     });

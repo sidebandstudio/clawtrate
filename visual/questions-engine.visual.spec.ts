@@ -88,9 +88,9 @@ const answered = (requestId: string, answer: object, messageId: string, words: s
   }),
 ];
 
-/** Otto's long turn as the engine client folds it: up to the second question, or past it. */
 type Scene = "asking" | "answered" | "queued" | "stopped";
 
+/** Otto's long turn as the engine client folds it: up to the second question, or past it. */
 function folded(scene: Scene): Transcript {
   // The same times in every scene, whichever ran before it in this worker.
   sequence = 0;
@@ -130,7 +130,10 @@ function folded(scene: Scene): Transcript {
   } else if (scene === "queued") {
     events.push(person("m2", "Send the plan", { startsTurn: "u2" }));
   } else if (scene === "stopped") {
-    events.push(event("turn.ended", { turnId: "u1", status: "stopped" }));
+    events.push(
+      event("turn.stopping", { turnId: "u1" }),
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+    );
   }
   const bots = [{ id: "otto", name: "Otto" }];
   return transcriptOf(TASK, applyEvents(empty, events), NOW.getTime(), undefined, bots, {});
@@ -216,15 +219,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await shoot(page, `engine-questions-asking-dark-${size.name}.png`);
     });
 
-    test("F-468: a draft during a question, the queue and a draft after Stop", async ({ page }) => {
-      for (const scene of ["asking", "queued", "stopped"] as const) {
+    for (const scene of ["asking", "queued", "stopped"] as const) {
+      test(`F-468: the composer with an open question, ${scene}`, async ({ page }) => {
         await onScene(page, scene, "dark");
         await expect(page.getByTestId("question-card")).toBeVisible();
         if (scene === "queued") await expect(page.getByTestId("shelf-row")).toContainText("Queued");
         else await page.getByTestId("composer-input").fill("Send the plan");
-        await shoot(page, `engine-question-${scene}-draft-dark-${size.name}.png`);
-      }
-    });
+        const notice = page.getByTestId("needs-you").locator(".shelf-text");
+        expect(await notice.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await shoot(page, `engine-question-${scene}-composer-dark-${size.name}.png`);
+        if (scene === "asking") {
+          await page.getByRole("button", { name: "How to send: Hold" }).click();
+          await expect(page.getByRole("menu", { name: "How to send" })).toBeVisible();
+          await shoot(page, `engine-question-menu-dark-${size.name}.png`);
+        }
+      });
+    }
 
     test("F-113 F-303: answered: no card, each answer the person's message under its question, which opens whole", async ({
       page,

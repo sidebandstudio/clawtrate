@@ -232,7 +232,7 @@ test("F-468: a question holds a message typed while it is pending, and answering
   await expect(page.getByRole("button", { name: "How to send: Hold" })).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
-  await expect(page.getByTestId("announcer")).toHaveText("Queued");
+  await expect(page.getByTestId("announcer")).toHaveText("Message accepted");
   // On the engine it waits as a turn queued behind the question's, which can't be sent now.
   const row = shelf(page).filter({ hasText: "Also keep the seedlings warm." });
   await expect(row).toBeVisible();
@@ -258,7 +258,9 @@ test("F-468: Send works at once after Stop and the question still takes an answe
   await page.getByRole("button", { name: "Stop Thyme" }).click();
   await expect(transcript(page).getByText(/^Stopped after/)).toBeVisible();
   await field(page).fill("Send the plan");
-  await expect(page.getByTestId("needs-you")).toHaveText("Thyme asked you a questionReview");
+  await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+    "Thyme asked you a question",
+  );
   await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
   await page.getByTestId("send").click();
   await expect(said(page, "Send the plan")).toHaveCount(1);

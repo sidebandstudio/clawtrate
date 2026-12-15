@@ -79,11 +79,11 @@
       - button "Send this answer" [disabled]
     - group "Otto, waiting for you.": Waiting for you
     - status
-  - text: Held until you answer Also keep anything from this month. Otto asked you a question
+  - text: Sending Also keep anything from this month. Otto asked a question. Queued messages still run if you stop.
   - button "Review"
   - button "Attach files"
   - textbox "Answer above, or message Otto"
   - button "Stop Otto"
-  - button "Hold until you answer" [disabled]
+  - button "Hold" [disabled]
   - status
 - status
