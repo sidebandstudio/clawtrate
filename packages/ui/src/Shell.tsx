@@ -13,7 +13,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { canWrite } from "./access.ts";
-import { OpenTaskContext } from "./cards/index.ts";
+import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
   useCallback,
@@ -1489,8 +1489,10 @@ export function Shell({
           if (fromDrawer) focusOpener();
           return;
         }
-        card.scrollIntoView({ block: "center" });
-        (card.querySelector<HTMLElement>("button, input") ?? card).focus({ preventScroll: true });
+        focusPending({
+          kind: "question",
+          id: questionId ?? card.id.slice("card-question-".length),
+        });
       };
       if (drawerOpen) {
         keepFocus.current = true;
