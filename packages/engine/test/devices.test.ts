@@ -184,6 +184,16 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
+  it("F-721 a paired device gets the same refusal when Mac access is unavailable", async () => {
+    const { port, me } = await setUp();
+    const { peer } = await pair(port, (await makeCode(me)).code);
+    for (const kind of ["computer.set", "computer.settings"]) {
+      expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
+      expect(await ask(me, "call", kind)).toEqual({ refused: "unknown call" });
+    }
+    expect(await ask(peer, "call", "no.such.call")).toEqual({ refused: "unknown call" });
+  });
+
   it("F-721 a paired device cannot give Mac access or open its settings", async () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record));

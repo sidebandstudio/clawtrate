@@ -480,6 +480,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     const [needs, table] =
       frame.t === "read" ? [readScope(kind), readTable] : [callScope(kind), callers];
+    // A session without the scope must get the same refusal with or without the feature.
+    if (needs !== undefined && !scopes.includes(needs))
+      return { t: "answer", id, ok: false, reason: "not allowed" };
     const answer =
       frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
         ? (given: Payload) => deviceCallTable[kind]!(given, caller)
@@ -489,7 +492,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
-    if (!scopes.includes(needs)) return { t: "answer", id, ok: false, reason: "not allowed" };
     const failed = (error: unknown): ServerFrame => {
       lastError = error;
       return { t: "answer", id, ok: false, reason: "failed" };
