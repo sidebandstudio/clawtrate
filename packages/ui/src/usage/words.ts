@@ -104,7 +104,7 @@ export const LIMITS_ERROR = "Couldn't read the providers' limits from the gatewa
 /** On the engine, the machine its limits are read from named. */
 export const limitsErrorOn = (on: string) => `Couldn't read the limits from ${on}.`;
 /** The engine's agents that never report their limits: one line names them all, with no bar. */
-export const NO_LIMITS: readonly string[] = ["opencode", "kiro"];
+export const NO_LIMITS: readonly string[] = ["opencode", "kiro", "copilot"];
 
 /**
  * Of the agents that never report their limits, those installed on the engine's computer, each

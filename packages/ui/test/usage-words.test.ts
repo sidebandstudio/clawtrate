@@ -355,13 +355,14 @@ describe("a provider's limit, in the app's words", () => {
 });
 
 describe("an agent that never reports its limits", () => {
-  it("has one line naming them, and is OpenCode and Kiro", () => {
-    expect(NO_LIMITS).toEqual(["opencode", "kiro"]);
+  it("has one line naming them, and is OpenCode, Kiro and GitHub Copilot", () => {
+    expect(NO_LIMITS).toEqual(["opencode", "kiro", "copilot"]);
     expect(noLimitsLine(["opencode"])).toBe("OpenCode doesn't report its limits.");
     expect(noLimitsLine(["opencode", "kiro"])).toBe("OpenCode and Kiro don't report their limits.");
     expect(noLimitsLine(["opencode", "kiro", "newer"])).toBe(
       "OpenCode, Kiro and newer don't report their limits.",
     );
+    expect(noLimitsLine(["copilot"])).toBe("GitHub Copilot doesn't report its limits.");
   });
 
   it("names one only once it is installed on the engine's computer", () => {
