@@ -1,5 +1,6 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
@@ -83,9 +84,12 @@ function howOften(schedule: Schedule): string {
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
+const hashPath = (taskId: string, path: string) =>
+  createHash("sha256").update(taskId).update("\0").update(path).digest("hex");
+
 export function toolView(
   db: DatabaseSync,
-): Pick<StateView, "taskFileBytes" | "handedFile" | "canUseMac"> {
+): Pick<StateView, "taskFileBytes" | "handedFile" | "handedAtPath" | "canUseMac"> {
   return {
     canUseMac(botId, taskId) {
       return (
@@ -112,6 +116,17 @@ export function toolView(
            ORDER BY files.created_at LIMIT 1`,
         )
         .get(taskId, hash);
+      return row === undefined ? undefined : String(row.id);
+    },
+    handedAtPath(taskId, pathHash) {
+      // Linking an older delivery again makes it the latest for this path, regardless of its age.
+      const row = db
+        .prepare(
+          `SELECT json_extract(file_json, '$.id') AS id, json_extract(file_json, ?) AS linked
+           FROM messages WHERE task_id = ? AND file_json IS NOT NULL AND linked IS NOT NULL
+           ORDER BY linked DESC LIMIT 1`,
+        )
+        .get(`$.paths.${pathHash}`, taskId);
       return row === undefined ? undefined : String(row.id);
     },
   };
@@ -356,23 +371,48 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     return { events, effects: [] };
   },
 
+  "file.link"(state, command) {
+    const { taskId, fileId, path } = command.payload;
+    if (typeof taskId !== "string" || typeof fileId !== "string" || typeof path !== "string") {
+      return { refused: "Bad file." };
+    }
+    const pathHash = hashPath(taskId, path);
+    if (state.handedAtPath(taskId, pathHash) === fileId) return { events: [], effects: [] };
+    return {
+      events: [{ kind: "file.linked", taskId, payload: { fileId, pathHash } }],
+      effects: [],
+    };
+  },
+
   /** A file the endpoint has stored, handed over in the task as a bot's message. */
   "file.send"(state, command, newId) {
-    const { taskId, name, type, size, hash, caption } = command.payload;
+    const { taskId, name, type, size, hash, caption, path, linked } = command.payload;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (task === undefined) return { refused: "That task does not exist." };
     if (typeof size !== "number" || typeof hash !== "string") return { refused: "Bad file." };
     if (state.taskFileBytes(task.id) + size > MAX_TASK_FILE_BYTES) {
       return { refused: "This task has no room for more files." };
     }
-    const file = { id: newId(), name: String(name), type: String(type), size };
+    const messages = state.messages(task.id);
+    // A task can hold two files with the same name. Keep the full path out of the hand-off.
+    const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
+    const previous =
+      linked === true && pathHash !== undefined ? state.handedAtPath(task.id, pathHash) : undefined;
+    const file = {
+      id: newId(),
+      name: String(name),
+      type: String(type),
+      size,
+      ...(previous && { updates: previous }),
+    };
     const payload = {
       messageId: newId(),
       turnId: state.runningTurn(task.id)?.id ?? null,
       text: typeof caption === "string" ? caption : "",
-      ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+      ordinal: (messages.at(-1)?.ordinal ?? 0) + 1,
       file,
       hash,
+      ...(pathHash && { pathHash }),
     };
     return { events: [{ kind: "file.sent", taskId: task.id, payload }], effects: [] };
   },
@@ -424,6 +464,13 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       replyBack === true ? 1 : 0,
     );
   },
+  "file.linked"(db, event) {
+    const { fileId, pathHash } = event.payload;
+    db.prepare(
+      `UPDATE messages SET file_json = json_set(file_json, ?, ?)
+       WHERE task_id = ? AND id = (SELECT message_id FROM files WHERE id = ?)`,
+    ).run(`$.paths.${pathHash}`, event.sequence, event.taskId, String(fileId));
+  },
   "file.sent"(db, event) {
     const { messageId, turnId, text, ordinal, file, hash } = event.payload as {
       messageId: string;
@@ -441,7 +488,11 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       event.taskId,
       text,
       turnId ?? null,
-      JSON.stringify(file),
+      JSON.stringify(
+        typeof event.payload.pathHash === "string"
+          ? { ...file, paths: { [event.payload.pathHash]: event.sequence } }
+          : file,
+      ),
       event.occurredAt,
       ordinal,
     );

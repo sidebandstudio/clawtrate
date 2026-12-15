@@ -32,6 +32,7 @@ export const ACP_DEADLINES_MS: Readonly<Record<string, number>> = {
   "session/resume": 60_000,
   "session/set_config_option": 30_000,
   "session/set_model": 30_000,
+  "session/delete": 10_000,
 };
 
 /** The agent did not answer `step` within its deadline. */

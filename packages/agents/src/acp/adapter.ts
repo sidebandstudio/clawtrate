@@ -230,9 +230,9 @@ export class AcpAdapter implements AgentAdapter {
 
   /**
    * The models a session lists, read by the agent's `sessionModels`: one opened with no model,
-   * given no instructions or tools, sent no prompt and closed at once. `signed-out` when the
-   * agent refused it for want of a sign-in, by the protocol's own code; undefined when it could
-   * not open, or listed nothing usable.
+   * given no instructions or tools, sent no prompt, then deleted where the agent offers that and
+   * closed. `signed-out` when the agent refused it for want of a sign-in, by the protocol's own
+   * code; undefined when it could not open, or listed nothing usable.
    */
   async #sessionModels(
     program: string,
@@ -254,6 +254,8 @@ export class AcpAdapter implements AgentAdapter {
       const setting = session.settings.model;
       return setting === undefined ? undefined : read(setting.values, setting.current);
     } finally {
+      // Out of the person's list of conversations, where the agent offers that.
+      await session.remove().catch(() => undefined);
       await session.close();
     }
   }

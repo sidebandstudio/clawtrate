@@ -49,6 +49,8 @@ export interface AgentCapabilitiesV1 {
   readonly sessionCapabilities?: {
     readonly resume?: unknown;
     readonly close?: unknown;
+    /** Present when the agent deletes a conversation from its own list (`session/delete`). */
+    readonly delete?: unknown;
     /** Present when the agent takes the client's instructions with a session. */
     readonly systemPrompt?: unknown;
   };

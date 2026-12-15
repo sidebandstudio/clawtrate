@@ -91,6 +91,12 @@ export interface AcpAgent {
     current: string | undefined,
   ) => readonly AgentModel[] | undefined;
   /**
+   * How long a session that opened with no model setting waits for one in a later
+   * `config_option_update`: an agent that can answer before its model list has loaded. Not given:
+   * a session opens with the settings its answer gives.
+   */
+  readonly modelSettingWaitMs?: number;
+  /**
    * The ids the agent gives its settings by, read when it gives one with no category. Not given:
    * only a category names a setting.
    */
