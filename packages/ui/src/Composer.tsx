@@ -336,7 +336,7 @@ const isTypedStop = (text: string) => isStopNow(text) || /^\/stop$/i.test(text.t
 
 export const SHORT_WINDOW = "(max-height: 540px)";
 
-function NoticeShelf({ children }: { children: ReactNode }) {
+function NoticeShelf({ notesHost, children }: { notesHost: HTMLElement; children: ReactNode }) {
   const stack = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const [more, setMore] = useState(0);
@@ -345,44 +345,50 @@ function NoticeShelf({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const root = stack.current;
     if (!root) return;
+    root.prepend(notesHost);
     const short = window.matchMedia(SHORT_WINDOW);
-    // The job, usage and setup lines decide independently whether to render, sometimes after a read.
+    // A restored draft or a late job read can redraw an old reminder after a new notice.
+    // Keep the other rows in arrival order across groups.
+    const live = new Set<Element>();
+    let newest: Element | undefined;
     const count = () => {
-      const rows = root.querySelectorAll(".c-composer-note, .saved-wait, .shelf-row");
-      const others = Math.max(0, rows.length - 1);
+      const rows = [...root.querySelectorAll(".c-composer-note, .saved-wait, .shelf-row")];
+      for (const row of live) if (!root.contains(row)) live.delete(row);
+      for (const row of rows) if (!row.matches("[data-standing], .old-drafts")) live.add(row);
+      newest?.removeAttribute("data-newest");
+      newest = [...live].at(-1) ?? rows.at(-1);
+      newest?.setAttribute("data-newest", "");
+      const others = short.matches ? Math.max(0, rows.length - 1) : 0;
       setMore(others);
       if (!others) setExpanded(false);
     };
     const observer = new MutationObserver(count);
-    const resize = () => {
-      observer.disconnect();
-      if (short.matches) {
-        count();
-        observer.observe(root, { childList: true, subtree: true });
-      } else {
-        setMore(0);
-        setExpanded(false);
-      }
-    };
-    resize();
-    short.addEventListener("change", resize);
+    count();
+    observer.observe(root, { childList: true, subtree: true });
+    short.addEventListener("change", count);
     return () => {
-      short.removeEventListener("change", resize);
+      short.removeEventListener("change", count);
       observer.disconnect();
+      newest?.removeAttribute("data-newest");
+      notesHost.remove();
     };
-  }, []);
+  }, [notesHost]);
+
+  useEffect(() => {
+    const shelf = stack.current?.parentElement;
+    if (!shelf || !expanded) return;
+    const close = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setExpanded(false);
+      toggle.current?.focus();
+    };
+    shelf.addEventListener("keydown", close);
+    return () => shelf.removeEventListener("keydown", close);
+  }, [expanded]);
 
   return (
-    <div
-      className="notice-shelf"
-      data-folded={more > 0 ? !expanded : undefined}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !expanded) return;
-        event.stopPropagation();
-        setExpanded(false);
-        toggle.current?.focus();
-      }}
-    >
+    <div className="notice-shelf" data-folded={more > 0 ? !expanded : undefined}>
       <div className="notice-stack" ref={stack}>
         {children}
       </div>
@@ -410,7 +416,7 @@ export function Composer({
   taskKey,
   transcript,
   connected,
-  notes,
+  notesHost,
   notices,
   needsYou,
   onReview,
@@ -432,7 +438,7 @@ export function Composer({
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
-  notes: ReactNode;
+  notesHost: HTMLElement;
   notices: Notice[];
   needsYou: NeedsYou;
   onReview: () => void;
@@ -1820,12 +1826,11 @@ export function Composer({
   return (
     <footer className="composer" data-testid="composer">
       <div className="composer-inner">
-        <NoticeShelf>
-          {notes}
+        <NoticeShelf notesHost={notesHost}>
           <div className="composer-shelf" aria-label="Waiting to send">
             {rows}
             {missingFiles.length > 0 && (
-              <div className="shelf-row" data-wrap="" role="status" id={missingId}>
+              <div className="shelf-row" data-standing="" data-wrap="" role="status" id={missingId}>
                 <span className="shelf-text">{missingFileNote(missingFiles)}</span>
               </div>
             )}

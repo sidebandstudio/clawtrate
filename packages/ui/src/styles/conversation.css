@@ -684,14 +684,8 @@ div.status-line:hover {
 }
 
 .notice-shelf[data-folded="true"] {
-  :is(.c-composer-notes, .saved-wait):has(
-    ~ .c-composer-notes,
-    ~ .saved-wait,
-    ~ .composer-shelf:not(:empty)
-  ),
-  .c-composer-note:not(:last-child),
-  .composer-shelf > :not(:last-child),
-  .shelf-notices > .shelf-row:has(~ .shelf-row),
+  :is(.c-composer-notes, .composer-shelf, .shelf-notices):not(:has([data-newest])),
+  :is(.c-composer-note, .saved-wait, .shelf-row):not([data-newest]),
   .shelf-clear {
     display: none;
   }

@@ -1718,6 +1718,8 @@ export function Conversation({
     host.className = "composer-host";
     return host;
   });
+  // Bot notices keep their dismissals and pending actions when the task's composer is replaced.
+  const [notesHost] = useState(() => document.createElement("div"));
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
@@ -2318,6 +2320,19 @@ export function Conversation({
       )}
       {task.isMain === true && <NewBotLines bot={bot} />}
       {saved && <SavedWait connection={connection} />}
+      {hasComposer &&
+        connection.engine === true &&
+        draftScope !== null &&
+        connection.otherComputer?.current !== true &&
+        connection.machine?.kept?.current !== true && (
+          <OldDrafts
+            key={`${draftScope}:${task.key}`}
+            scope={draftScope}
+            taskKey={task.key}
+            addDraft={addDraft}
+            onAnnounce={onAnnounce}
+          />
+        )}
     </>
   );
 
@@ -2413,7 +2428,7 @@ export function Conversation({
       >
         {body}
       </SentLinkActionsContext.Provider>
-      {!hasComposer && notes}
+      {hasComposer ? createPortal(notes, notesHost) : notes}
       {task && bot && hasComposer && (
         <>
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
@@ -2422,23 +2437,7 @@ export function Conversation({
             <Composer
               key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
-              notes={
-                <>
-                  {notes}
-                  {connection.engine === true &&
-                    draftScope !== null &&
-                    connection.otherComputer?.current !== true &&
-                    connection.machine?.kept?.current !== true && (
-                      <OldDrafts
-                        key={`${draftScope}:${task.key}`}
-                        scope={draftScope}
-                        taskKey={task.key}
-                        addDraft={addDraft}
-                        onAnnounce={onAnnounce}
-                      />
-                    )}
-                </>
-              }
+              notesHost={notesHost}
               gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
