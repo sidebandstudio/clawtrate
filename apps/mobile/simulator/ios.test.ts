@@ -6335,8 +6335,11 @@ describe("the iOS app", () => {
           see({ text: "This Mac removes" }),
           // The folder switch starts off; on, the folder moves to what goes.
           see({ ...folder, checked: false, enabled: true }),
-          tap(folder),
-          waitFor({ ...folder, checked: true }, 10_000),
+        ]);
+        await shoot(`2970-delete-sheet-kept-${form}`, "dark");
+        await steps("engine-delete-bot-folder", [
+          // The flow's first touch, after the shot: a tap the Simulator drops is tapped again.
+          ...tapUntilShown(folder, { ...folder, checked: true }, "Turn on the folder switch"),
           scrollTo({ id: "bot-delete-type" }, "DOWN"),
         ]);
         await shoot(`2818-delete-sheet-folder-${form}`, "dark");
@@ -9259,10 +9262,23 @@ describe("the iOS app", () => {
           typeInto("composer-field", "Friday\nSaturday\nSunday"),
           see({ id: "answer-bar", text: lit("Answering Flint") }),
           see(jump),
-          tap(jump),
-          waitGone(jump),
         ]);
+        // The draft gives way: the button sits whole below the header and above the answer bar.
+        await until("Jump to latest between the header and the composer", async () => {
+          const boxes = await layout();
+          const pill = boxes.get("jump-to-latest")?.[0];
+          const transcript = boxes.get("transcript")?.[0];
+          const header = boxes.get("chat-header-overlay")?.[0];
+          const bar = boxes.get("answer-bar")?.[0];
+          const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
+          return top !== undefined && pill && bar && pill.y1 >= top - 1 && pill.y2 <= bar.y1 + 1;
+        });
+        await shoot("engine-chat-ax5-jump-with-draft");
+        await steps("engine-ax5-jump-tap", [tap(jump), waitGone(jump)]);
         await steps("engine-ax5-focus-answer", [
+          // The field keeps the focus and its caret after the draft. A tap on a field of several
+          // lines puts the caret where it lands, so the draft is erased from its end first.
+          { eraseText: 80 },
           typeInto("composer-field", "Weekend by the coast"),
           see({ id: "answer-bar", text: lit("Answering Flint") }),
         ]);

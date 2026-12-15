@@ -508,4 +508,41 @@ describe("a handoff's budget", () => {
     expect(handed).toContain("are left out here");
     expect(handed).not.toContain("What is this task for?");
   });
+
+  it("F-723: hands the opening request over once when it is also the first message read", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    let at = 2000;
+    const commit = (kind: string, payload: Record<string, unknown>) =>
+      record.commit({ id: `c-${++at}`, kind, payload, at });
+    const exchange = (text: string, reply: string) => {
+      const sent = commit("message.send", { taskId, text });
+      const turnId = String(
+        sent.events.find((event) => event.kind === "message.sent")?.payload.startsTurn,
+      );
+      commit("turn.begin", { turnId });
+      commit("turn.hand", { turnId, told: [] });
+      commit("turn.message", { turnId, messageId: `b-${at}`, text: reply, whole: true });
+      commit("turn.end", { turnId, status: "finished" });
+    };
+    // A chat brought over from another app, then its line, just before the messages read.
+    const brought = commit("import.messages", {
+      taskId,
+      entries: [{ type: "message", source: "s1", role: "person", text: "Old chat", at: 1000 }],
+      line: { importId: "i1", product: "openclaw" },
+    });
+    expect(brought.receipt.status).toBe("accepted");
+    exchange("Plan the bakery's Saturday orders", "On it.");
+    for (let index = 0; index < HANDOFF_READ_MESSAGES / 2 - 1; index++) {
+      exchange(`Update ${index}`, `Noted ${index}.`);
+    }
+    const last = commit("message.send", { taskId, text: "What is this task for?" });
+    const before = String(
+      last.events.find((event) => event.kind === "message.sent")?.payload.messageId,
+    );
+    const handed = taskHandoff(record, { taskId, before, timeZone: "UTC", readTask: true })!;
+    expect(handed.split("Plan the bakery's Saturday orders")).toHaveLength(2);
+    expect(handed).toContain("Noted 98.");
+    expect(handed).not.toContain("Old chat");
+  });
 });

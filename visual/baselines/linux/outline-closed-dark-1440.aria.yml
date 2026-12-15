@@ -114,7 +114,7 @@
     - button "Outline"
     - button "Find in this file"
     - button "Compare garden-plan.md with another file"
-    - button "Download garden-plan.md"
+    - button "Save garden-plan.md"
     - button "Copy the text of garden-plan.md"
     - button "Show in the whole window"
     - paragraph:

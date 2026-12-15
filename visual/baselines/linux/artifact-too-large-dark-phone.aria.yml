@@ -74,7 +74,6 @@
     - button "Back to this task's files"
     - heading "trail-photos.zip" [level=3]
     - button "About trail-photos.zip"
-    - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - term: Name
@@ -85,6 +84,6 @@
     - definition: 6 MB
     - term: Sent
     - definition: Today 5:20 PM
-    - paragraph: trail-photos.zip is 6 MB. Clawtrate opens and saves files a bot hands over up to 5 MB, Clawtrate's limit, so it can't be shown or downloaded here.
+    - paragraph: trail-photos.zip is 6 MB. Clawtrate opens and saves files a bot hands over up to 5 MB, Clawtrate's limit, so it can't be shown or saved here.
   - status
 - status

@@ -26,6 +26,8 @@ import { BudgetForm, type BudgetTarget } from "./Budget.tsx";
 import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
   asOf,
+  NO_LIMITS,
+  noLimitsLine,
   botBars,
   figureAge,
   botsLeftOut,
@@ -163,9 +165,14 @@ function Limits() {
         </p>
       </>
     );
-  const reporting = limits.providers.filter((each) => each.windows.length > 0);
+  // An agent that never reports its limits has a row of its own that says so, with no bar.
+  const never = state.connection.engine
+    ? limits.providers.filter((each) => NO_LIMITS.includes(each.provider))
+    : [];
+  const others = limits.providers.filter((each) => !never.includes(each));
+  const reporting = others.filter((each) => each.windows.length > 0);
   // With nothing reported, one line says so; a provider that failed to say keeps its row.
-  const silent = limits.providers.filter(
+  const silent = others.filter(
     (each) => each.windows.length === 0 && (reporting.length > 0 || each.error),
   );
   return (
@@ -176,26 +183,25 @@ function Limits() {
         info={note}
       />
       <div data-testid="limits">
-        {/* Nothing reported: one card row, the state and when it was read (rule 12). */}
-        {reporting.length === 0 && (
+        {
           <div className="facts settings-card c-limits">
-            <div
-              className="c-limit"
-              role="status"
-              aria-label={limitsNone(limits.updatedAt)}
-              data-testid="limits-none"
-            >
-              <span className="c-limit-which settings-card-title c-limit-none">
-                No limits reported
-              </span>
-              {limits.updatedAt !== null && (
-                <span className="c-limit-figures">{asOf(limits.updatedAt)}</span>
-              )}
-            </div>
-          </div>
-        )}
-        {reporting.length + silent.length > 0 && (
-          <div className="facts settings-card c-limits">
+            {/* Nothing reported: one card row, the state and when it was read (rule 12). */}
+            {/* Unless the only rows are agents that never report. */}
+            {reporting.length === 0 && (others.length > 0 || never.length === 0) && (
+              <div
+                className="c-limit"
+                role="status"
+                aria-label={limitsNone(limits.updatedAt)}
+                data-testid="limits-none"
+              >
+                <span className="c-limit-which settings-card-title c-limit-none">
+                  No limits reported
+                </span>
+                {limits.updatedAt !== null && (
+                  <span className="c-limit-figures">{asOf(limits.updatedAt)}</span>
+                )}
+              </div>
+            )}
             {reporting.flatMap((provider) =>
               provider.windows.map((window) => (
                 <Limit
@@ -217,8 +223,16 @@ function Limits() {
                 </span>
               </div>
             ))}
+            {never.map((each) => (
+              <div className="c-limit c-limit-line" key={each.provider} data-testid="limit-never">
+                <span className="c-limit-which settings-card-title">
+                  <Named agent={agentOf(each.provider)}>{each.displayName}</Named>
+                </span>
+                <span className="c-limit-note">{noLimitsLine(each.provider)}</span>
+              </div>
+            ))}
           </div>
-        )}
+        }
       </div>
     </>
   );

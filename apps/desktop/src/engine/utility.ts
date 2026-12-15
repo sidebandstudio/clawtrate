@@ -20,6 +20,7 @@ import {
 } from "@clawtrate/engine";
 import { computerOnPort, type ComputerRequest } from "./computer.ts";
 import { withLoginPath } from "./login-path.ts";
+import { offerUnreleased } from "@clawtrate/engine/wire";
 import { agentsFor, type EngineAgents } from "./mode.ts";
 import { scriptedAgents } from "./scripted-agents.ts";
 
@@ -253,9 +254,15 @@ export function serveEngine(
   });
 }
 
+/** A development run's switch (electron.vite.config.ts); a build fixes it off, a test has none. */
+declare const __CLAWTRATE_OFFER_UNRELEASED__: boolean | undefined;
+
 // Only in the utility process Electron started; a test calls `serveEngine` itself.
 const parentPort = (process as { parentPort?: ParentPort }).parentPort;
 if (parentPort !== undefined) {
+  // Before the agents are made: they are the offered ones.
+  if (typeof __CLAWTRATE_OFFER_UNRELEASED__ === "boolean" && __CLAWTRATE_OFFER_UNRELEASED__)
+    offerUnreleased(true);
   serveEngine(
     parentPort,
     (choice) => agentsFor(choice, realAgents, scriptedAgents),

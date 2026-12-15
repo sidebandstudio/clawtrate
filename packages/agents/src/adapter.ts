@@ -11,6 +11,16 @@ export interface AgentCapabilities {
   readonly canResumeAfterRestart: boolean;
   readonly permissionModes: readonly PermissionMode[];
   readonly hasSpeedOption: boolean;
+  /**
+   * A session runs on the model it was opened with and no other: a turn on another model needs
+   * the session opened anew, carrying on its conversation. Not given: a turn can change it.
+   */
+  readonly modelPerSession?: boolean;
+  /**
+   * The agent asks as its own settings say: a session takes no permission mode, and one given a
+   * mode is refused. Not given: `permissionModes` says which it takes.
+   */
+  readonly ownPermissions?: boolean;
 }
 
 export interface ToolServer {
@@ -153,7 +163,8 @@ export interface LookInput {
 export interface ProgramSeen {
   /** What the program says its version is, as it printed it. */
   readonly version?: string;
-  readonly signedIn: boolean;
+  /** Left out when nothing the program gave says. */
+  readonly signedIn?: boolean;
   /** The plan's short name, as the look shows it. */
   readonly plan?: string;
 }
@@ -169,10 +180,11 @@ export type AgentLook =
    * `plan` is the plan's short name, only when the program reports a known one. `models` is the
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
+   * `signedIn` is left out when nothing the program gave says whether it is signed in.
    */
   | {
       readonly found: true;
-      readonly signedIn: boolean;
+      readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
       readonly plan?: string;
       readonly models?: readonly AgentModel[];

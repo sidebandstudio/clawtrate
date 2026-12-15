@@ -115,7 +115,7 @@
     - textbox "Go to slide": "1"
     - text: of 2
     - button "Find in this file"
-    - button "Download repairs-report.pptx"
+    - button "Save repairs-report.pptx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

@@ -15,7 +15,7 @@ import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { olderEvent, olderTurns } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
-import { isSettleId, isStartId, LINK_NOT_YOURS, settleIdOf } from "./wire/frames.ts";
+import { AGENTS, isSettleId, isStartId, LINK_NOT_YOURS, settleIdOf } from "./wire/frames.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -368,6 +368,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...programs?.signInOf(each),
       })),
       ...(programs === undefined ? {} : { agents: programs.list() }),
+      offered: [...AGENTS],
       runsOnItsOwn: options.runsOnItsOwn === true,
       sharing: devices.sharing(),
       ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),

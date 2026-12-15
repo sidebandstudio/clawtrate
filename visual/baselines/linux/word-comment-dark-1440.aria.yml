@@ -122,7 +122,7 @@
     - button "About site-notes.docx"
     - button "Outline"
     - button "Find in this file"
-    - button "Download site-notes.docx"
+    - button "Save site-notes.docx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"

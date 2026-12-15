@@ -131,7 +131,7 @@
     - textbox "Go to page": "1"
     - text: of 2
     - button "Find in this file"
-    - button "Download reviews-draft.pdf"
+    - button "Save reviews-draft.pdf"
     - group "Zoom":
       - button "Zoom out"
       - 'button "Zoom: fit width"': Fit

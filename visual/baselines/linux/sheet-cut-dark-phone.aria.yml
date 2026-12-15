@@ -68,14 +68,14 @@
     - button "Back to this task's files"
     - heading "gauge-log.xlsx" [level=3]
     - button "About gauge-log.xlsx"
-    - button "Download gauge-log.xlsx"
+    - button "Save gauge-log.xlsx"
     - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"
     - text: File 6 of 7
     - button "Next file"
-    - paragraph: This preview shows the first 499 of 639 rows, the most it shows; Download gives the whole file.
+    - paragraph: This preview shows the first 499 of 639 rows, the most it shows; Save gives the whole file.
     - textbox "Filter rows"
     - tablist "See as":
       - tab "Table" [selected]

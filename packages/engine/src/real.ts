@@ -1,7 +1,14 @@
 // What an engine that runs a person's own agent programs is started with. Tests never call this:
 // they pass a scripted agent and a made-up environment to `startEngine` themselves.
 import { arch, homedir, hostname, release, type } from "node:os";
-import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
+import {
+  AcpAdapter,
+  ClaudeAdapter,
+  CodexAdapter,
+  KIRO,
+  OPENCODE,
+  type AgentAdapter,
+} from "@clawtrate/agents";
 import { withInstallerFolders } from "./agents/installers.ts";
 import { pushUrlFrom } from "./devices/push.ts";
 import type { ImportFrom } from "./import/work.ts";
@@ -9,11 +16,16 @@ import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { ENGINE_VERSION } from "./version.ts";
 
-/** The adapter for each agent kind a bot can run on: the only way to the agents' real programs. */
+/**
+ * The adapter for each agent kind a bot can run on: the only way to the agents' real programs.
+ * One known and not offered has its adapter too; the engine starts nothing for it (`isOffered`).
+ */
 export const realAgents = (): Map<string, AgentAdapter> =>
   new Map<string, AgentAdapter>([
     ["codex", new CodexAdapter({ version: ENGINE_VERSION })],
     ["claude", new ClaudeAdapter()],
+    ["opencode", new AcpAdapter({ agent: OPENCODE, version: ENGINE_VERSION })],
+    ["kiro", new AcpAdapter({ agent: KIRO, version: ENGINE_VERSION })],
   ]);
 
 /**

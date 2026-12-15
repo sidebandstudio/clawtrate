@@ -82,7 +82,7 @@
   - tabpanel "Files":
     - button "Back to data"
     - heading "status.html" [level=3]
-    - button "Download status.html"
+    - button "Save status.html"
     - button "Copy the text of status.html"
     - paragraph: data · 502 B · Today 5:29 PM
     - tablist "View":

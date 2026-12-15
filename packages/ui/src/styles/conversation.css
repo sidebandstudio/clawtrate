@@ -1704,8 +1704,10 @@ button.reaction {
 }
 
 .reply-quote[data-open] > span {
+  min-width: 0;
   overflow: visible;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .reply-quote .icon {

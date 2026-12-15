@@ -321,7 +321,7 @@ test.describe("workspace kinds behaviour", () => {
     await openData(page);
     await show(page, "readings.csv", '[data-testid="artifact-table"]');
     await expect(reader(page).getByTestId("artifact-cut")).toHaveText(
-      "This preview shows the first 499 of 599 rows and 50 of 56 columns, the most it shows; Download and Copy give the whole file.",
+      "This preview shows the first 499 of 599 rows and 50 of 56 columns, the most it shows; Save and Copy give the whole file.",
     );
     await expect(reader(page).locator("tr")).toHaveCount(500);
     await views(page).getByRole("tab", { name: "Source" }).click();
@@ -356,7 +356,7 @@ test.describe("workspace kinds behaviour", () => {
     await page.getByRole("button", { name: "Back to data" }).click();
     await filesPanel(page).locator(".file-row", { hasText: "export.csv" }).click();
     await expect(reader(page).getByTestId("reader-cannot")).toContainText(
-      "export.csv is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or downloaded here.",
+      "export.csv is 3.4 MB. The gateway's file readers send text up to 256 KB, so it can't be shown or saved here.",
     );
     await expect(views(page)).toHaveCount(0);
     await expect(reader(page).locator(".reader-body")).toHaveCount(0);

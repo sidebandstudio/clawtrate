@@ -74,7 +74,6 @@
     - button "Back to this task's files"
     - heading "lending-faq.pdf" [level=3]
     - button "About lending-faq.pdf"
-    - button "Show in the whole window"
     - paragraph:
       - button "Show in chat"
     - button "Previous file"

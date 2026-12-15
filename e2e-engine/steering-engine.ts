@@ -51,7 +51,7 @@ export async function startSteeringEngine(): Promise<SteeringEngine> {
   const steers: string[] = [];
   const waiting = new Map<string, () => void>();
   let hold: Promise<void> | null = null;
-  const scripted = scriptedAgents({ canSteer: true }).get(AGENTS[0])!;
+  const scripted = scriptedAgents({ canSteer: true }).get(AGENTS[0]!)!;
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => scripted.capabilities(),
