@@ -6,6 +6,7 @@
 // what the conversation doesn't hold yet, older than all of it, with no time.
 
 import {
+  cleanFileName,
   MAX_HANDED_FILES,
   type ChatFile,
   type HandedFileList,
@@ -36,8 +37,13 @@ export function sentList(
 ): SentList {
   if (!transcript) return { rows: [], total: 0 };
   const held: SentRow[] = [];
-  for (const item of [...transcript.items].reverse())
+  for (const item of [...transcript.items].reverse()) {
     for (const file of item.files ?? []) held.push(row(file, item.timestamp));
+    for (const picture of item.pictures ?? []) {
+      if (picture.lookedAt) continue;
+      held.push(row({ ...picture, name: cleanFileName(picture.alt) }, item.timestamp));
+    }
+  }
   const older: SentRow[] = [];
   let olderTotal = 0;
   if (listed && transcript.hasMore) {

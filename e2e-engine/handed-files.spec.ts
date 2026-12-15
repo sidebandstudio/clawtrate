@@ -4,7 +4,7 @@
 // token, as an agent's program calls it. The conversation shows each call, and each file as a
 // message of its own, read back from the engine's store: a picture drawn, any other file a row
 // that saves it or opens it in the Work pane, a page or code also drawn under its message (#1370),
-// and the Files tab's "Sent in chat" lists all but the pictures.
+// and the Files tab's "Sent in chat" lists them all.
 
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -215,7 +215,7 @@ test("F-115: a PDF or a text file the bot handed over opens in the Work pane, Sa
   expect(outside).toEqual([]);
 });
 
-test("F-635: Sent in chat lists the files the bot handed over as the engine lists them, without its pictures, and opens each in the reader", async ({
+test("F-635: Sent in chat lists pictures and other files in engine order and opens them in the reader", async ({
   page,
 }) => {
   const botId = await seedBot(HOST, "Wormwood");
@@ -231,10 +231,10 @@ test("F-635: Sent in chat lists the files the bot handed over as the engine list
   await expect(page.getByTestId("transcript").getByTestId("bot-file")).toHaveCount(2);
   await expect(page.getByTestId("transcript").getByRole("img", { name: PICTURE })).toBeVisible();
 
-  // The engine's own list of the task's handed files: the picture opens from the conversation.
   const listed = await handedList(HOST, key);
-  expect(listed.total).toBe(2);
+  expect(listed.total).toBe(3);
   expect(listed.files.map(({ name, mimeType }) => [name, mimeType]).sort()).toEqual([
+    ["meadow.png", "image/png"],
     ["reviews-draft.pdf", "application/pdf"],
     ["reviews.txt", "text/plain"],
   ]);
@@ -253,6 +253,10 @@ test("F-635: Sent in chat lists the files the bot handed over as the engine list
   await expect(reader.locator(".code-line .lc")).toHaveText(NOTE.trimEnd().split("\n"));
   await reader.getByRole("button", { name: "Back to this task's files" }).click();
   await expect(group.getByRole("button", { name: /^reviews\.txt, / })).toBeFocused();
+
+  await group.getByRole("button", { name: /^meadow\.png, / }).click();
+  await expect(reader).toHaveAttribute("data-body", "picture");
+  await expect(reader.getByRole("img", { name: "meadow.png" })).toBeVisible();
 });
 
 test("#1370: a page, JSON and a table the bot hands over: the page drawn in its fence under its message with its script never run, the JSON coloured, each opening in its viewer in the pane", async ({
