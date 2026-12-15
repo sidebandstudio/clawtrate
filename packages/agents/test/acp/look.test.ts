@@ -121,6 +121,8 @@ describe("a look at OpenCode", () => {
     expect(calls).toEqual([
       { command: program, args: ["auth", "list"], cwd, env, stdin: "" },
       { command: program, args: ["models"], cwd, env, stdin: "" },
+      // The session it opened for that is removed, so the person's list doesn't keep it.
+      { command: program, args: ["session", "delete", "ses_look"], cwd, env, stdin: "" },
     ]);
     // The session told no instructions, given no tool and no prompt, and closed.
     expect(programs).toHaveLength(1);
@@ -132,13 +134,27 @@ describe("a look at OpenCode", () => {
   });
 
   it("reads no models, and opens no session, when the engine keeps the list it has", async () => {
-    const { adapter, calls, programs } = looking({ auth: { code: 0, stdout: SIGNED_OUT } });
+    const { adapter, calls, programs } = looking({
+      auth: { code: 0, stdout: SIGNED_OUT },
+      models: { code: 0, stdout: "" },
+    });
     const asked: unknown[] = [];
     const look = await adapter.look(lookOf({ readModels: (seen) => (asked.push(seen), false) }));
     expect(look).toEqual({ found: true, signedIn: false });
     expect(asked).toEqual([{ signedIn: false }]);
-    expect(calls.map((call) => call.args)).toEqual([["auth", "list"]]);
+    // Signed out, and no model it could run: it is listed once, to tell.
+    expect(calls.map((call) => call.args)).toEqual([["auth", "list"], ["models"]]);
     expect(programs).toEqual([]);
+  });
+
+  it("with no sign-in listed but models it can run, says nothing of its sign-in: it is usable", async () => {
+    const { adapter, calls } = looking({ auth: { code: 0, stdout: SIGNED_OUT } });
+    const look = await adapter.look(lookOf({ readModels: () => false }));
+    expect(look).toEqual({ found: true });
+    expect(calls.map((call) => call.args)).toEqual([["auth", "list"], ["models"]]);
+    const read = await looking({ auth: { code: 0, stdout: SIGNED_OUT } }).adapter.look(lookOf());
+    expect(read).toMatchObject({ found: true, models: expect.any(Array) });
+    expect("signedIn" in read).toBe(false);
   });
 
   it("says nothing of its sign-in when that list can't be read, and still lists its models", async () => {

@@ -4,6 +4,7 @@
 import {
   COULD_NOT_LOOK,
   type AgentAdapter,
+  type AgentModel,
   type AgentCapabilities,
   type AgentLook,
   type AgentSession,
@@ -153,15 +154,25 @@ export class AcpAdapter implements AgentAdapter {
     const run = async (): Promise<AgentLook> => {
       try {
         const said = agent.signInList && (await runOf(agent.signInList.args));
-        const signedIn = said === undefined ? undefined : agent.signInList?.read(said);
-        const known = signedIn === undefined ? {} : { signedIn };
+        let signedIn = said === undefined ? undefined : agent.signInList?.read(said);
         const listing = agent.modelList;
+        /** Its models, listed once a look needs them. */
+        let models: readonly AgentModel[] | undefined;
+        const listModels = async () => {
+          const listed = await runOf(listing!.args);
+          return listed === undefined ? undefined : listing!.read(listed);
+        };
+        // No sign-in listed, and models it can run all the same: usable, not signed out.
+        if (signedIn === false && listing !== undefined) {
+          models = await listModels();
+          if (models !== undefined && models.length > 0) signedIn = undefined;
+        }
+        const known = signedIn === undefined ? {} : { signedIn };
         if (listing === undefined || input.readModels?.(known) === false)
           return { found: true, ...known };
-        const listed = await runOf(listing.args);
-        const models = listed === undefined ? undefined : listing.read(listed);
+        models ??= await listModels();
         if (models === undefined) return COULD_NOT_LOOK;
-        const own = await this.#ownModel(program, input, host).catch(() => undefined);
+        const own = await this.#ownModel(program, input, host, runOf).catch(() => undefined);
         return {
           found: true,
           ...known,
@@ -181,21 +192,28 @@ export class AcpAdapter implements AgentAdapter {
   /**
    * The model the program runs on when none is chosen, as a session it opens with no model names
    * it; undefined when it names none. That session is given no instructions or tools, sends no
-   * prompt and is closed at once.
+   * prompt and is closed at once, then removed with the program's own command where it has one
+   * (`removeConversation`), so the person's list of conversations doesn't keep it.
    */
   async #ownModel(
     program: string,
     input: LookInput,
     host: LaunchHost,
+    runOf: (args: readonly string[]) => Promise<string | undefined>,
   ): Promise<string | undefined> {
     if (input.signal.aborted) return undefined;
+    const { agent } = this.#options;
     const asked: OpenSessionInput = { cwd: input.cwd, instructions: "", env: { ...input.env } };
-    const launch = acpLaunch(this.#options.agent, program, asked, host);
+    const launch = acpLaunch(agent, program, asked, host);
     const session = await this.#open(launch, asked, host, null);
+    const conversation = session.conversationId;
     try {
       return session.settings.model?.current;
     } finally {
       await session.close();
+      const remove =
+        conversation === undefined ? undefined : agent.removeConversation?.(conversation);
+      if (remove !== undefined) await runOf(remove).catch(() => undefined);
     }
   }
 

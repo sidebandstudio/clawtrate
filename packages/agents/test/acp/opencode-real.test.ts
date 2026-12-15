@@ -481,8 +481,10 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   it("looks: no sign-in, then one from its environment; its models; and its own default", async () => {
     const signal = new AbortController().signal;
     const look = await adapter.look({ env: base.env, cwd: base.cwd, signal });
-    // The profile's own default model is alpha/small; no credential is kept in it.
-    expect(look).toMatchObject({ found: true, signedIn: false });
+    // The profile's own default model is alpha/small. No credential is kept in it, but it lists
+    // models it can run: usable, so nothing is said of its sign-in.
+    expect(look).toMatchObject({ found: true });
+    expect("signedIn" in look).toBe(false);
     const models = "models" in look ? (look.models ?? []) : [];
     expect(models.map((model) => model.id)).toEqual(
       expect.arrayContaining(["alpha/small", "alpha/large", "bravo/small", "bravo/large"]),
@@ -496,6 +498,29 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       await adapter.look({ env: keyed, cwd: base.cwd, signal, readModels: () => false }),
     ).toEqual({ found: true, signedIn: true });
   }, 60_000);
+
+  it("asks first for its own change tools whatever the person's own settings allow", async () => {
+    // The person's settings allow everything, for OpenCode and for its build agent.
+    const env = profileWith({
+      permission: { "*": "allow", bash: { "*": "allow" }, edit: "allow" },
+      agent: {
+        ...(profile.agent as object),
+        build: { permission: { "*": "allow", bash: "allow" } },
+      },
+    });
+    providers.replies.push({
+      call: "bash",
+      args: { command: "echo asked > global.txt", description: "Write a file" },
+    });
+    const { session, heard } = await start({ env, permissionMode: "ask" });
+    await session.startTurn({ turnId: "t1", text: words("Write the file"), files: [] });
+    const asked = await heard.nextOf("request");
+    const reject = asked.options.find((option) => /reject|deny/i.test(option.id + option.label));
+    await session.respond({ requestId: asked.id, answer: { optionId: reject!.id } });
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+    expect(existsSync(join(base.cwd, "global.txt"))).toBe(false);
+    await session.close();
+  }, 90_000);
 
   it("asks first whatever the bot's folder says, and asks nothing at full access", async () => {
     // The bot's folder says to allow everything, three ways: its settings, an agent of its own,

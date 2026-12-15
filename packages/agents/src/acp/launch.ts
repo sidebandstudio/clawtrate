@@ -71,6 +71,11 @@ export interface AcpAgent {
    * what its standard output says, read; undefined when it says nothing usable. Not given: a look
    * only finds the program.
    */
+  /**
+   * The arguments of one short run of the program that removes the conversation `id`, which a
+   * look opened only to learn its default model; undefined for an id it won't pass on.
+   */
+  readonly removeConversation?: (id: string) => readonly string[] | undefined;
   readonly modelList?: {
     readonly args: readonly string[];
     readonly read: (stdout: string) => readonly AgentModel[] | undefined;
