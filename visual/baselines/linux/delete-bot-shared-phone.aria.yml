@@ -61,7 +61,7 @@
     - listitem: Its own folder and its tasks' transcripts
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
-    - paragraph: This can't be undone. Pip and its tasks won't come back.
+    - paragraph: Pip and its tasks won't come back.
     - text: "To confirm, type the bot's name: Pip"
     - 'textbox "To confirm, type the bot''s name: Pip"'
     - button "Cancel"

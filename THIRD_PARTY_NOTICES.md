@@ -6,7 +6,7 @@ Code and assets brought into this repository from other projects, and the notice
 
 ### OpenClaw
 
-Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13. Licence: MIT.
+Source: https://github.com/openclaw/openclaw, versions 2026.10.6, 2026.11.13 and 2026.12.2. Licence: MIT.
 
 | File in this repository                                            | Ported from                                                                                                                                                        |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -27,11 +27,49 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13.
 | `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                                                     |
 | `packages/import/src/hermes/homes.ts`                              | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                 |
 | `packages/import/src/hermes/home.ts`                               | `extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)`                                                                                    |
+| `packages/engine/src/tools/computer.ts`                            | `extensions/cua-computer/src/actions.ts (v2026.12.2)`                                                                                                              |
+| `apps/desktop/src/main/computer/driver.ts`                         | `CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)`                                                                 |
+| `apps/desktop/src/main/computer/mac.ts`                            | `extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)`                                                                                    |
+| `apps/desktop/packaging/mac/console.m`                             | `MacDesktopAvailabilityPlatform.swift (v2026.12.2)`                                                                                                                |
+| `apps/desktop/packaging/computer.ts`                               | `scripts/stage-cua-driver-macos.sh (v2026.12.2)`                                                                                                                   |
 
 ```text
 MIT License
 
 Copyright (c) 2026 OpenClaw Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Cua Driver
+
+Source: https://github.com/trycua/cua, 0.37.0. Licence: MIT.
+
+| File in this repository                | Ported from                                                                                     |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `apps/desktop/packaging/computer.ts`   | `cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz`                                           |
+| `apps/desktop/packaging/mac/preview.m` | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)` |
+
+```text
+MIT License
+
+Copyright (c) 2025 Cua AI, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

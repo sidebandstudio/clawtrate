@@ -18,6 +18,7 @@ import {
   type LanSetUp,
   type StartEngineOptions,
 } from "@clawtrate/engine";
+import { computerOnPort, type ComputerRequest } from "./computer.ts";
 import { withLoginPath } from "./login-path.ts";
 import { agentsFor, type EngineAgents } from "./mode.ts";
 import { scriptedAgents } from "./scripted-agents.ts";
@@ -32,6 +33,7 @@ export interface EngineStart {
   agents: EngineAgents;
   /** Whether it reaches the person's own home, as the main process decided (`engineReachesHome`). */
   reachesHome: boolean;
+  useComputer?: true;
 }
 
 /** Where it listens, sent back once the engine has started. */
@@ -63,7 +65,9 @@ export interface EngineFileNotRemoved {
 export interface MainPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
   on(event: "close", listener: () => void): unknown;
-  postMessage(message: EngineReady | EnginePortTaken | EngineFileNotRemoved): void;
+  postMessage(
+    message: EngineReady | EnginePortTaken | EngineFileNotRemoved | ComputerRequest,
+  ): void;
   start(): void;
 }
 
@@ -88,7 +92,7 @@ function readAgents(agents: unknown): EngineAgents {
 }
 
 function readStart(data: unknown): EngineStart | null {
-  const { home, secret, port, agents, reachesHome } = (data ?? {}) as Partial<
+  const { home, secret, port, agents, reachesHome, useComputer } = (data ?? {}) as Partial<
     Record<keyof EngineStart, unknown>
   >;
   if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
@@ -98,6 +102,7 @@ function readStart(data: unknown): EngineStart | null {
     secret,
     ...(port === undefined ? {} : { port: port as number }),
     agents: readAgents(agents),
+    ...(useComputer === true && { useComputer: true as const }),
     reachesHome: reachesHome === true,
   };
 }
@@ -105,7 +110,7 @@ function readStart(data: unknown): EngineStart | null {
 /** What the engine gets of this computer besides its agents and their environment. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
-  "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash"
+  "computerHost" | "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash"
 >;
 
 /**
@@ -154,7 +159,7 @@ function takenPort(error: unknown): number | undefined {
  * other line. A port that throws, as a closed one may, drops it, so the sweep that told it goes on.
  */
 export const fileNotRemovedTo =
-  (main: Pick<MainPort, "postMessage">) =>
+  (main: { postMessage(message: EngineFileNotRemoved): void }) =>
   (line: string): void => {
     if (line !== FILE_NOT_REMOVED_LINE) return;
     try {
@@ -211,7 +216,10 @@ export function serveEngine(
         start,
         agents(start.agents),
         programs,
-        machine(start.reachesHome, programs),
+        {
+          ...machine(start.reachesHome, programs),
+          ...(start.useComputer && { computerHost: computerOnPort(main) }),
+        },
         fileNotRemovedTo(main),
       );
       // A stop during start-up waits for the start, then closes what it started.

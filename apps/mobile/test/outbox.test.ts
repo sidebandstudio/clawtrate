@@ -104,7 +104,8 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(online("awaiting-access")).toBe("waiting | Sending");
     expect(online("sent")).toBe("yours");
     expect(online("sent", { mode: "steer" })).toBe("yours | Steer requested");
-    expect(online("sent", { mode: "steer", steer: "joined" })).toBe("yours | Steer");
+    // Once it joined the run it is your message like any other, with no caption.
+    expect(online("sent", { mode: "steer", steer: "joined" })).toBe("yours");
     expect(online("checking")).toBe(
       "waiting | No answer from the gateway yet. Checking whether it was sent…",
     );

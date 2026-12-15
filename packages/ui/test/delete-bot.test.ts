@@ -475,13 +475,14 @@ describe("Delete bot…: typing the name to confirm", () => {
     }
   });
 
-  it("F-050: by the button, it says plainly what can't be undone, true to the folder choice", () => {
-    expect(finalLine("Pip", false)).toBe(
-      "This can't be undone. Pip and its tasks won't come back.",
-    );
+  it("F-050: by the button, it says what won't come back, true to the folder choice, and leaves can't be undone to the lead", () => {
+    expect(finalLine("Pip", false)).toBe("Pip and its tasks won't come back.");
     expect(finalLine("Pip", true)).toBe(
-      "This can't be undone. Pip and its tasks won't come back; folders the gateway removes go to the Trash on its machine.",
+      "Pip and its tasks won't come back; folders the gateway removes go to the Trash on its machine.",
     );
+    for (const on of [undefined, "this Mac"])
+      for (const ticked of [false, true])
+        expect(finalLine("Pip", ticked, on)).not.toMatch(/undone/);
   });
 });
 

@@ -3,8 +3,10 @@
 // brings into view. A card goes where the desktop draws it: in place of the ask-user call's line
 // when history shows that call, so the question shows once; otherwise after the message that
 // started its run (`placeCards`), or, while its run isn't placed, at the end, before what the run
-// writes and the line that says what it does. The words and the rules for an answer are the
-// desktop's (packages/ui/src/cards/model.ts, question-draft.ts). A connection the gateway sends no
+// writes and the line that says what it does. On the engine a card goes where it arrived among its
+// run's rows, one waiting for the person at the end, and only an open question is a card. The
+// words and the rules for an answer are the desktop's (packages/ui/src/cards/model.ts,
+// question-draft.ts). A connection the gateway sends no
 // questions (it lacks `operator.questions`, as a read-only one does) sees only the run's ask-user
 // call: while it is open, its line takes the card's place, with the question from the call's
 // arguments and why it can't be answered here (conversation.md 7.10). Pure, so the unit tests
@@ -40,7 +42,7 @@ import {
   placeCards,
 } from "../../../../packages/ui/src/cards/placement.ts";
 import { itemTitle } from "../../../../packages/ui/src/cards/question-draft.ts";
-import { shelfMessages } from "../../../../packages/ui/src/live.ts";
+import { shelfMessages, withOpenQuestions } from "../../../../packages/ui/src/live.ts";
 import { elsewhere } from "./composer.ts";
 import type { ShownRow } from "./outbox.ts";
 
@@ -124,9 +126,12 @@ export function askedRows(
 /** The chat's rows with the task's question cards, and the calls no card answers, in place. */
 export function withQuestions(
   rows: readonly ShownRow[],
-  transcript: Transcript,
+  given: Transcript,
   connection: Pick<ConnectionState, "canAnswer" | "engine">,
 ): ChatShownRow[] {
+  // On the engine a question is a card only while it is open: answered, the answer is the
+  // person's own row under the question; skipped or closed, it leaves nothing.
+  const transcript = withOpenQuestions(given, connection.engine === true);
   const approvals = connection.engine ? transcript.approvals : [];
   const lateQuestions = selectLateQuestions(transcript);
   const pending = transcript.questions.filter((card) => card.status === "pending");
@@ -176,6 +181,7 @@ export function withQuestions(
     NO_CALLS,
     [],
     lateRest,
+    { inTime: connection.engine === true },
   );
   const byId = new Map<string, RequestRow>([
     ...approvals.map((card) => [card.id, { kind: "approval-card", id: card.id, card }] as const),
@@ -188,7 +194,8 @@ export function withQuestions(
       return request ? [request] : [];
     });
 
-  // After the message that started the run: its bubble, or the note under it.
+  // After the row it follows (on the engine, the last that came before it; otherwise the message
+  // that started the run): its bubble and the files under it, or the note under it.
   const after = new Map<number, RequestRow[]>();
   const trailing: RequestRow[] = [];
   for (const [itemId, refs] of placement.afterItem) {
@@ -197,7 +204,8 @@ export function withQuestions(
       if (
         each.id === itemId ||
         each.id === `shortened:${itemId}` ||
-        (each.kind === "bot" && each.id.startsWith(`${itemId}:`))
+        (each.kind === "bot" && each.id.startsWith(`${itemId}:`)) ||
+        (each.kind === "files" && each.id.startsWith(`files:${itemId}:`))
       )
         at = index;
     });

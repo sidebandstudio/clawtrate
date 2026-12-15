@@ -57,6 +57,7 @@ import {
   type Counts,
   type ImportedBot,
   type ImportProgress,
+  type LeftItem,
   type Product,
 } from "./record.ts";
 
@@ -78,6 +79,10 @@ export { SKILL_MAX_BYTES };
 export const RESULT_MAX_CHARS = 2000;
 /** A work item's title and a task's title are cut to this many characters. */
 const TITLE_MAX_CHARS = 80;
+/** What stayed behind is listed item by item up to this many in a run; past it, only counted. */
+export const LEFT_ITEMS_MAX = 500;
+/** An item's place is cut to this many characters. */
+const WHERE_MAX_CHARS = 300;
 /** The running import's counts are written at most this often. */
 export const PROGRESS_EVERY_MS = 1000;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -284,14 +289,14 @@ function schedulesOf(
   now: number,
 ): {
   made: { source: string; checkIn: Exclude<ReturnType<typeof checkInFrom>, string> }[];
-  left: Counts;
+  left: LeftItem[];
 } {
   const made = [];
-  const left: Counts = {};
+  const left: LeftItem[] = [];
   for (const schedule of home.schedules) {
     if ((schedule.agentId ?? home.defaultBot) !== bot.id) continue;
     const checkIn = checkInFrom(schedule, now);
-    if (typeof checkIn === "string") add(left, checkIn);
+    if (typeof checkIn === "string") left.push({ code: checkIn, where: schedule.name });
     else made.push({ source: scheduleSource(product, home, schedule), checkIn });
   }
   return { made, left };
@@ -378,7 +383,7 @@ export function importReaders(options: {
         // What an import makes of the schedules: check-ins, and the reasons the rest stay.
         const schedules = schedulesOf(found.product, home, bot, now);
         const left: Counts = { ...read };
-        for (const [reason, count] of Object.entries(schedules.left)) add(left, reason, count);
+        for (const { code } of schedules.left) add(left, code);
         const removed = record.view(
           (state) =>
             schedules.made.filter((each) => state.checkInSourceRemoved(each.source)).length,
@@ -484,30 +489,36 @@ async function readSource(path: string, max: number): Promise<Read> {
 const notRead = (what: string, read: Exclude<Read, Uint8Array>): string =>
   read === "missing" || read === "unreadable" ? `${what}Vanished` : `${what}${upper(read)}`;
 
-/** A skill folder's plain files, by their parts under the folder; what is not copied is counted. */
-function skillFiles(dir: string, left: Counts): { parts: string[]; path: string; size: number }[] {
+/** A skill folder's plain files, by their parts under the folder; what is not copied is left. */
+function skillFiles(
+  dir: string,
+  leave: (code: string, where: string) => void,
+): { parts: string[]; path: string; size: number }[] {
   const files: { parts: string[]; path: string; size: number }[] = [];
   const visit = (parts: string[]) => {
     for (const entry of readdirSync(join(dir, ...parts), { withFileTypes: true })) {
       const path = join(dir, ...parts, entry.name);
-      if (SECRET_FILE.test(entry.name)) add(left, "skillSecretFiles");
-      else if (entry.isSymbolicLink()) add(left, "skillLinks");
-      else if (!SEGMENT.test(entry.name)) add(left, "skillOtherFiles");
+      if (SECRET_FILE.test(entry.name)) leave("skillSecretFiles", path);
+      else if (entry.isSymbolicLink()) leave("skillLinks", path);
+      else if (!SEGMENT.test(entry.name)) leave("skillOtherFiles", path);
       else if (entry.isDirectory()) visit([...parts, entry.name]);
       else if (entry.isFile()) {
         files.push({ parts: [...parts, entry.name], path, size: lstatSync(path).size });
-      } else add(left, "skillOtherFiles");
+      } else leave("skillOtherFiles", path);
     }
   };
   visit([]);
   return files;
 }
 
-/** A reader's message as what it brings to a task; pictures and files in it are counted as left. */
-function entriesOf(message: OpenClawMessage, left: Counts): ChatEntry[] {
+/** A reader's message as what it brings to a task; pictures and files in it are left. */
+function entriesOf(
+  message: OpenClawMessage,
+  leave: (code: string, count: number) => void,
+): ChatEntry[] {
   for (const part of message.skipped) {
-    if (part.what === "picture") add(left, "messagePictures", part.count);
-    if (part.what === "file") add(left, "messageFiles", part.count);
+    if (part.what === "picture") leave("messagePictures", part.count);
+    if (part.what === "file") leave("messageFiles", part.count);
   }
   const source = messageSource(message);
   const { at } = message;
@@ -563,6 +574,24 @@ export function importEffectHandlers(options: {
         messages: { done: 0 },
       };
       const results: ImportedBot[] = [];
+      // The home read, for each item's place under it.
+      let homeDir = "";
+      let listedItems = 0;
+      /**
+       * Counts `by` of `code` as left behind, and lists the item while the run has room: `where` is
+       * a name as it is, or a path as `inHome` gives it.
+       */
+      const leave = (result: ImportedBot, code: string, where: string, by = 1): void => {
+        if (by === 0) return;
+        add(result.left, code, by);
+        if (listedItems >= LEFT_ITEMS_MAX) return;
+        listedItems += 1;
+        const place = cut(where, WHERE_MAX_CHARS);
+        (result.items ??= []).push({ code, where: place, ...(by === 1 ? {} : { count: by }) });
+      };
+      /** A path under the home read, relative to it; any other path as it is. */
+      const inHome = (path: string): string =>
+        homeDir !== "" && path.startsWith(homeDir + sep) ? path.slice(homeDir.length + 1) : path;
       let commits = 0;
       let reported = now();
 
@@ -605,37 +634,37 @@ export function importEffectHandlers(options: {
           if (look()) stop();
         });
 
-      const pictureOf = async (bot: OpenClawBot, left: Counts): Promise<Payload | null> => {
+      const pictureOf = async (bot: OpenClawBot, result: ImportedBot): Promise<Payload | null> => {
         if (bot.picture === undefined) return null;
-        if (bot.picture.kind !== "file") return (add(left, "pictureAddress"), null);
-        const read = await readSource(bot.picture.path, PICTURE_MAX_BYTES);
-        if (typeof read === "string") return (add(left, `picture${upper(read)}`), null);
+        if (bot.picture.kind !== "file") return (leave(result, "pictureAddress", bot.name), null);
+        const { path } = bot.picture;
+        const read = await readSource(path, PICTURE_MAX_BYTES);
+        if (typeof read === "string")
+          return (leave(result, `picture${upper(read)}`, inHome(path)), null);
         try {
           checkPicture({ bytes: read });
         } catch {
-          return (add(left, "pictureNotImage"), null);
+          return (leave(result, "pictureNotImage", inHome(path)), null);
         }
         return { bytes: Buffer.from(read).toString("base64") };
       };
 
       /** The bot's files, under this project's names: new ones copied, untouched ones updated. */
       const copyFiles = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
-        const { came, left } = result;
+        const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
         const hashes: Record<string, string> = {};
         for (const file of bot.files) {
+          const left = (code: string) => leave(result, code, inHome(file.path));
           if (file.size > BOT_FILE_MAX_BYTES) {
-            add(left, "filesTooLarge");
+            left("filesTooLarge");
             continue;
           }
           let here: { bytes: Uint8Array | null; hash: string | null };
           try {
             here = readBotFileBytes(botsRoot, botId, file.name);
           } catch (error) {
-            add(
-              left,
-              error instanceof BotError && error.code === "invalid" ? "fileNames" : "filesKept",
-            );
+            left(error instanceof BotError && error.code === "invalid" ? "fileNames" : "filesKept");
             continue;
           }
           const before = copied[file.name];
@@ -649,19 +678,18 @@ export function importEffectHandlers(options: {
           const untouched =
             before === undefined ? (here.bytes?.length ?? 0) === 0 : bytesHere === before;
           if (!untouched) {
-            add(left, "filesKept");
+            left("filesKept");
             continue;
           }
           const read = await readSource(file.path, BOT_FILE_MAX_BYTES);
           if (typeof read === "string") {
-            add(left, notRead("files", read));
+            left(notRead("files", read));
             continue;
           }
           try {
             writeBotFile(botsRoot, botId, file.name, read, here.hash);
           } catch (error) {
-            add(
-              left,
+            left(
               error instanceof BotError && error.code === "changed"
                 ? "filesKept"
                 : "filesUnwritten",
@@ -681,13 +709,14 @@ export function importEffectHandlers(options: {
 
       /** Each skill not brought over before, copied whole: plain files only. */
       const copySkills = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
-        const { came, left } = result;
+        const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
         const added: Record<string, string> = {};
+        const left = (code: string, path: string) => leave(result, code, inHome(path));
         for (const skill of bot.skills) {
           const name = skillName(skill);
           if (name === undefined) {
-            add(left, "skillNames");
+            left("skillNames", skill.dir);
             continue;
           }
           if (copied[`skills/${name}`] !== undefined) continue;
@@ -695,18 +724,18 @@ export function importEffectHandlers(options: {
           try {
             files = skillFiles(skill.dir, left);
           } catch {
-            add(left, "skillsUnreadable");
+            left("skillsUnreadable", skill.dir);
             continue;
           }
           if (files.reduce((total, file) => total + file.size, 0) > SKILL_MAX_BYTES) {
-            add(left, "skillsTooLarge");
+            left("skillsTooLarge", skill.dir);
             continue;
           }
           let whole = true;
           for (const file of files) {
             const read = await readSource(file.path, SKILL_MAX_BYTES);
             if (typeof read === "string") {
-              add(left, notRead("skillFiles", read));
+              left(notRead("skillFiles", read), file.path);
               whole = false;
               continue;
             }
@@ -714,13 +743,13 @@ export function importEffectHandlers(options: {
               addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read);
             } catch (error) {
               if (!(error instanceof BotError)) throw error;
-              add(left, "skillFilesUnwritten");
+              left("skillFilesUnwritten", file.path);
               whole = false;
             }
           }
           // A skill with a file not written is not recorded, so the next import tries it again.
           if (!whole) {
-            add(left, "skillsIncomplete");
+            left("skillsIncomplete", skill.dir);
             continue;
           }
           added[`skills/${name}`] = "skill";
@@ -747,7 +776,9 @@ export function importEffectHandlers(options: {
         product: Product,
         main: boolean,
       ) => {
-        const { came, left } = result;
+        const { came } = result;
+        // A chat is named by its title, else by the key it is kept under.
+        const named = chat.title?.trim() || chat.key;
         const task = commit("import.task", `task:${hash(source)}`, {
           botId,
           source,
@@ -756,7 +787,7 @@ export function importEffectHandlers(options: {
           ...(main ? { main: true } : {}),
         });
         const taskId = task.receipt.made[0];
-        if (taskId === undefined) return add(left, "chatsFailed");
+        if (taskId === undefined) return leave(result, "chatsFailed", named);
         if (task.events.length > 0) add(came, "chats");
         // A task made here for a bot already here is its Undo's, up to the last message it wrote.
         const added =
@@ -815,12 +846,12 @@ export function importEffectHandlers(options: {
           try {
             next = await messages.next();
           } catch {
-            add(left, "chatsCutShort");
+            leave(result, "chatsCutShort", named);
             whole = false;
             break;
           }
           if (next.done) break;
-          const entries = entriesOf(next.value, left);
+          const entries = entriesOf(next.value, (code, by) => leave(result, code, named, by));
           if (entries.length === 0) continue;
           if (page.length === 0) first = messageSource(next.value);
           page.push(...entries);
@@ -843,12 +874,12 @@ export function importEffectHandlers(options: {
       ) => {
         for (const { source, checkIn } of made) {
           if (record.view((state) => state.checkInSourceRemoved(source))) {
-            add(result.left, "schedulesRemoved");
+            leave(result, "schedulesRemoved", checkIn.name);
             continue;
           }
           const payload = { botId, ...checkIn, target: "new-task", source };
           const created = commit("checkin.create", `schedule:${hash(source)}`, payload);
-          if (created.receipt.status === "refused") add(result.left, "schedulesRefused");
+          if (created.receipt.status === "refused") leave(result, "schedulesRefused", checkIn.name);
           else if (created.events.length > 0) add(result.came, "schedules");
         }
       };
@@ -865,7 +896,8 @@ export function importEffectHandlers(options: {
         // Brought over before by a newer build, on an agent this one doesn't offer: nothing more is
         // written for it, not its files, skills, schedules or chats.
         const offered = (id: string) => record.view((state) => isOffered(state.bot(id)?.agent));
-        if (botId !== undefined && !offered(botId)) return add(result.left, "botNotOffered");
+        const gone = (code: string) => leave(result, code, bot.name);
+        if (botId !== undefined && !offered(botId)) return gone("botNotOffered");
         // A bot still being removed or put back is waited for: one that left has freed its source.
         if (botId !== undefined && (await settled(botId))?.status !== "ready") botId = holder();
         if (botId === undefined) {
@@ -875,21 +907,20 @@ export function importEffectHandlers(options: {
             label: labelOf(bot.theme),
             agent,
             picture:
-              (await pictureOf(bot, result.left)) ??
+              (await pictureOf(bot, result)) ??
               (Object.hasOwn(listed, source) ? { bytes: listed[source] } : null),
           });
           botId = made.receipt.made[0];
-          if (botId === undefined) return add(result.left, "botsRefused");
+          if (botId === undefined) return gone("botsRefused");
           // Made by this run, so its Undo removes it; a bot found here is left out of that.
           if (made.events.some((event) => event.kind === "import.bot")) result.made = true;
         }
         const row = await settled(botId);
         // Given even when it is not ready, so a bot this run made can still be undone.
         result.botId = botId;
-        if (row?.status !== "ready")
-          return add(result.left, `bot${upper(row?.status ?? "missing")}`);
+        if (row?.status !== "ready") return gone(`bot${upper(row?.status ?? "missing")}`);
         // Checked again as it is now, after the waits: nothing is copied into such a bot.
-        if (!offered(botId)) return add(result.left, "botNotOffered");
+        if (!offered(botId)) return gone("botNotOffered");
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
         copySchedules(schedules.made, botId, result);
@@ -916,6 +947,7 @@ export function importEffectHandlers(options: {
       } catch {
         return end("failed", "homeUnreadable");
       }
+      homeDir = home.dir;
       const bots = home.bots.filter((bot) => chosen.has(botSource(found.product, home, bot)));
       progress.bots.total = bots.length;
       progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
@@ -931,14 +963,17 @@ export function importEffectHandlers(options: {
           } catch (error) {
             // A bot that cannot be made or written is counted, and the import goes on.
             if (!(error instanceof BotError)) throw error;
-            add(result.left, "botsFailed");
+            leave(result, "botsFailed", bot.name);
           } finally {
-            // What the reader left behind, counted once its chats have been read.
-            const counts = summarize(home).each.find((each) => each.id === bot.id);
-            for (const [reason, count] of Object.entries(counts?.left ?? {}))
-              add(result.left, reason, count);
-            for (const [reason, count] of Object.entries(schedules.left))
-              add(result.left, reason, count);
+            // What the reader left behind, once its chats have been read: what `summarize` counts.
+            const owner = (agent: string | undefined) => (agent ?? home.defaultBot) === bot.id;
+            const read = [
+              ...home.skipped.filter((entry) => owner(entry.bot)),
+              ...bot.chats.flatMap((chat) => chat.skipped),
+            ];
+            for (const entry of read)
+              if (entry.left) leave(result, entry.left, inHome(entry.where), entry.count ?? 1);
+            for (const { code, where } of schedules.left) leave(result, code, where);
           }
           progress.bots.done += 1;
           report();

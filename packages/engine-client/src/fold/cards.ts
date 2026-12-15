@@ -92,6 +92,7 @@ const decisionOf = (optionId: string): ApprovalDecision | undefined =>
  * knows and one of which denies. Any other is drawn as a question with the agent's own labels.
  */
 export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
+  if (request.kind === "approval" && request.action?.computer) return "approval";
   const known = request.options.every(
     (option) => decisionOf(option.id) !== undefined || STOPS.has(option.id),
   );

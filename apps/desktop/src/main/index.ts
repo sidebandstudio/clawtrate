@@ -24,6 +24,8 @@ import {
   type WebFrameMain,
   nativeImage,
   safeStorage,
+  systemPreferences,
+  powerMonitor,
   session,
   shell,
   Tray,
@@ -31,6 +33,8 @@ import {
   type WebContents,
 } from "electron";
 import { fileTooLarge, NotAvailable, type EngineSocket } from "@clawtrate/engine-client";
+import { COMPUTER_USE } from "@clawtrate/engine";
+import { appComputer } from "./computer/mac.ts";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -479,11 +483,25 @@ async function saveHanded(
 async function startOnEngine(): Promise<boolean> {
   // A person's own launch, their real agents; any other the scripted one, or the one kind a run names.
   const agents = engineAgents(SETUP.kind, process.env);
+  const computerHost =
+    COMPUTER_USE && process.platform === "darwin" && SETUP.kind === "production" && app.isPackaged
+      ? appComputer(
+          join(process.resourcesPath, "..", "Helpers"),
+          () => systemPreferences.isTrustedAccessibilityClient(false),
+          (url) => shell.openExternal(url),
+        )
+      : undefined;
+  if (computerHost) {
+    powerMonitor.on("lock-screen", computerHost.close);
+    powerMonitor.on("suspend", computerHost.close);
+    app.on("before-quit", computerHost.close);
+  }
   // Which, in the app's log: never a path or a secret.
   console.warn(`[engine agents] ${typeof agents === "string" ? agents : `only:${agents.only}`}`);
   const start = () => {
     engineProcess = startDesktopEngine({
       version: app.getVersion(),
+      ...(computerHost && { computerHost }),
       // An automated launch's own data folder, never a person's (`engineHome`).
       home: engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
       agents,

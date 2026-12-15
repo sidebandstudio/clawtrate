@@ -536,12 +536,15 @@ describe("web host listen choice", () => {
     "setup-look": false,
   };
 
+  it("listens on loopback with the token off, unless an address is named", () => {
+    const tokenOff = { ...flags, "no-access-token": true, "dev-gateway": true };
+    expect(listenChoice(tokenOff)).toEqual({ host: "127.0.0.1", publicOrigin: null });
+    expect(listenChoice({ ...tokenOff, host: "0.0.0.0" }).host).toBe("0.0.0.0");
+    expect(listenChoice({ ...tokenOff, host: "203.0.113.20" }).host).toBe("203.0.113.20");
+  });
+
   it("keeps the disposable mode: every interface, a token per start, no sign-in", async () => {
     expect(listenChoice(flags)).toEqual({ host: "0.0.0.0", publicOrigin: null });
-    expect(listenChoice({ ...flags, "no-access-token": true, "dev-gateway": true })).toEqual({
-      host: "0.0.0.0",
-      publicOrigin: null,
-    });
     const { base } = await start(tempDir("clawtrate-token-"), { token: "a-token" });
     const denied = await page(base);
     expect(denied.status).toBe(401);

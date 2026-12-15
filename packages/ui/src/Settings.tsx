@@ -586,10 +586,27 @@ export function Settings({
   });
 
   // Escape goes back to the chats, unless something in Settings took it first (a menu, an "i"'s
-  // card, a confirmation over it), or an input method or a held key sent it.
+  // card, a confirmation over it), or an input method or a held key sent it. Where a section
+  // stands alone (narrow), it does what the Back on screen does: a section's Back, one level at a
+  // time, and from the list, back to the chats.
   const closeRef = useRef(onClose);
+  const backRef = useRef<(() => boolean) | null>(null);
   useEffect(() => {
     closeRef.current = onClose;
+    backRef.current =
+      narrow && pane === "section"
+        ? () => {
+            const back = sectionRef.current?.querySelector<HTMLElement>(
+              ".b-section-head > .b-back",
+            );
+            if (back) back.click();
+            else {
+              setPane("nav");
+              requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
+            }
+            return true;
+          }
+        : null;
   });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -597,7 +614,7 @@ export function Settings({
       if (event.isComposing || event.keyCode === 229 || event.repeat) return;
       if (document.querySelector("dialog[open]")) return;
       event.preventDefault();
-      closeRef.current();
+      if (!backRef.current?.()) closeRef.current();
     };
     globalThis.addEventListener?.("keydown", onKey);
     return () => globalThis.removeEventListener?.("keydown", onKey);

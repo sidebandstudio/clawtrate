@@ -314,7 +314,7 @@ function PendingQuestion({
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;
-      if (target instanceof HTMLInputElement && id && draftFor(id).own !== "") {
+      if (target instanceof HTMLTextAreaElement && id && draftFor(id).own !== "") {
         type(
           items.find((item) => item.id === id)!,
           "",
@@ -406,8 +406,8 @@ function PendingQuestion({
             {item.allowsOther && !readOnly && (
               <label className="own-answer">
                 <span className="visually-hidden">{ownAnswerName(several, number)}</span>
-                <input
-                  type="text"
+                <textarea
+                  rows={1}
                   placeholder={QUESTION_WORDS.ownAnswer}
                   value={draft.own}
                   readOnly={busy}

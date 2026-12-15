@@ -138,8 +138,9 @@ describe("one copy of a turn's reply at every update on the engine, from its fir
     const stopped = ended(updates, "stopped");
     expect(stopped.length).toBeGreaterThanOrEqual(1);
     for (const update of stopped) {
-      // Its stop's note alone says the reply was cut off (#2430).
-      expect(kinds(update)).toEqual(["stamp", "user", "question", "bot", "ending"]);
+      // Its stop's note alone says the reply was cut off (#2430). The question, still open to a
+      // late answer, waits at the end, after what was said before it.
+      expect(kinds(update)).toEqual(["stamp", "user", "bot", "question", "ending"]);
       expect(update.rows[4]).toMatchObject({ text: expect.stringMatching(/^Stopped after /) });
     }
   });
@@ -175,20 +176,18 @@ describe("what is around a reply keeps its place as the turn ends on the engine"
       },
     );
     const seen = replyAt(updates, ANSWER);
-    // After the person's answer, which is their own message too, where it was given.
-    expect(seen).toEqual(seen.map(() => ({ copies: 1, at: 4 })));
+    // After the person's answer, their own message where it was given.
+    expect(seen).toEqual(seen.map(() => ({ copies: 1, at: 3 })));
     const from = updates.findIndex((update) => kinds(update).includes("question"));
     expect(from).toBeGreaterThanOrEqual(0);
+    // The card while it is open, then the answer in its place.
     for (const update of updates.slice(from)) {
-      expect(kinds(update).slice(0, 3)).toEqual(["stamp", "user", "question"]);
+      const open = kinds(update).includes("question");
+      expect(kinds(update).slice(0, 3)).toEqual(["stamp", "user", open ? "question" : "user"]);
     }
-    expect(kinds(ended(updates, "completed").at(-1)!)).toEqual([
-      "stamp",
-      "user",
-      "question",
-      "user",
-      "bot",
-    ]);
+    const last = ended(updates, "completed").at(-1)!;
+    expect(kinds(last)).toEqual(["stamp", "user", "user", "bot"]);
+    expect(last.rows[2]).toMatchObject({ text: "The first", question: "Which disk first?" });
   });
   it("a steer sent while the turn works, before its reply: the steer stays before the reply, which is drawn once in one place", async () => {
     // The turn waits at its pause until the steer is in; the agent takes a steer into the turn.

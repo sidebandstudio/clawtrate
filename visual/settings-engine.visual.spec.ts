@@ -393,10 +393,44 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const title = (await heading.textContent())!.trim();
         expect(await moves()).toEqual([`H3 ${title}`]);
       }
+      if (size.phone) {
+        // At phone width Escape does what Back does: to the list first, with the keyboard on the
+        // section it came from (#2849).
+        await page.keyboard.press("Escape");
+        await expect(settings.locator(".b-nav-item[aria-current]").first()).toBeFocused();
+      }
       await page.keyboard.press("Escape");
       await expect(settings).toHaveCount(0);
       await expect(opener).toBeFocused();
       expect(await moves()).not.toContain("Close");
+    });
+
+    // Escape and Back are one at phone width: a page goes back to its section, a section to the
+    // list, the list to the chats. Wide, Escape goes straight back to the chats (#2849).
+    test("Escape from a page one level down: at phone width one level at a time, wide straight to the chats (#2849)", async ({
+      page,
+    }) => {
+      await openFixture(page, ADMIN);
+      await onEngine(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(page);
+      const heading = settings.locator("#b-section-title");
+      await settings.getByRole("button", { name: "Updates", exact: true }).click();
+      await settings.getByRole("button", { name: /^Credits and licenses/ }).click();
+      await expect(heading).toHaveText("Credits and licenses");
+      await page.keyboard.press("Escape");
+      if (size.phone) {
+        await expect(heading).toHaveText("Updates");
+        // As Back does: the keyboard on the row that opened the page.
+        await expect(settings.getByRole("button", { name: /^Credits and licenses/ })).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(heading).toBeHidden();
+        const updates = settings.locator(".b-nav-item[aria-current]").first();
+        await expect(updates).toHaveText("Updates");
+        await expect(updates).toBeFocused();
+        await page.keyboard.press("Escape");
+      }
+      await expect(settings).toHaveCount(0);
     });
 
     test("a bot's Settings tab: no binding waited for, no Runs on or Usage", async ({ page }) => {
@@ -540,6 +574,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   for (const theme of THEMES) {
+    if (theme === "dark")
+      test.describe(`Mac access at ${size.name}`, () => {
+        test.use(contextFor(size, theme));
+        test("F-721 only a Mac with computer use offers a switch on the bot page", async ({
+          page,
+        }) => {
+          await openFixture(page, PANE, theme);
+          await onEngine(page, true);
+          const tab = page.getByTestId("bot-settings");
+          const toggle = tab.getByRole("switch", { name: "Can use this Mac" });
+          await expect(toggle).toHaveCount(0);
+          await page.evaluate(() => {
+            const { clawtrateFixture: fixture } = window as unknown as {
+              clawtrateFixture: { setState(change: (s: ClawtrateState) => ClawtrateState): void };
+            };
+            fixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+              bots: state.bots.map((bot) =>
+                bot.id === "otto" ? { ...bot, canUseMac: true } : bot,
+              ),
+            }));
+          });
+          await expect(toggle).toBeChecked();
+          await toggle.scrollIntoViewIfNeeded();
+          await picture(page, `mac-switch-dark-${size.name}.png`);
+          await toggle.press("Space");
+          await expect
+            .poll(() =>
+              page.evaluate(
+                () =>
+                  (window as unknown as { clawtrateFixture: { sent: unknown[] } }).clawtrateFixture
+                    .sent,
+              ),
+            )
+            .toContainEqual(
+              expect.objectContaining({ type: "setBotComputer", botId: "otto", on: false }),
+            );
+        });
+      });
+
     test.describe(`Ask before changes on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
 

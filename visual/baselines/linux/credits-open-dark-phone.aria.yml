@@ -102,6 +102,7 @@
     - heading "Third-party notices and licenses" [level=4]
     - searchbox "Filter notices and packages"
     - group: OpenClaw (ported code) MIT
+    - group: Cua Driver (ported code) MIT
     - group: T3 Code (ported code) MIT
     - group: "Rune Icons: server, laptop and plus (ported code) Apache-2.0"
     - group: T3 Code logo (T3 Code) MIT

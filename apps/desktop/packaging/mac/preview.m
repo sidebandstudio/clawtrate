@@ -1,0 +1,90 @@
+// The owner's view is a separate stream. Resizing it never changes the bot's pixel coordinates.
+#import <CoreImage/CoreImage.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <unistd.h>
+
+extern const char *unavailable(CGDirectDisplayID display);
+
+API_AVAILABLE(macos(13.0))
+@interface Preview : NSObject <SCStreamOutput, SCStreamDelegate>
+@property(nonatomic, strong) CIContext *context;
+@property(nonatomic, strong) dispatch_semaphore_t ready;
+@property(nonatomic) BOOL started;
+@property(atomic, copy) NSString *frame;
+@end
+
+@implementation Preview
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+    exit(1);
+}
+
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
+        ofType:(SCStreamOutputType)type {
+    @autoreleasepool {
+        NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+        NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
+        if (status && status.integerValue == SCFrameStatusIdle) return;
+        CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
+        if (!buffer || !status || status.integerValue != SCFrameStatusComplete) {
+            self.frame = nil;
+            return;
+        }
+        CIImage *image = [CIImage imageWithCVPixelBuffer:buffer];
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        NSData *jpeg = [self.context JPEGRepresentationOfImage:image colorSpace:space options:@{}];
+        CGColorSpaceRelease(space);
+        if (!jpeg.length || jpeg.length > 2 * 1024 * 1024) exit(1);
+        self.frame = [jpeg base64EncodedStringWithOptions:0];
+        if (!self.started) {
+            self.started = YES;
+            dispatch_semaphore_signal(self.ready);
+        }
+    }
+}
+@end
+
+// One byte from the app asks for the latest frame. Closing its pipe ends capture.
+API_AVAILABLE(macos(13.0))
+int watchDisplay(CGDirectDisplayID display, BOOL full) {
+    pid_t parent = getppid();
+    Preview *output = [Preview new];
+    output.ready = dispatch_semaphore_create(0);
+    output.context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
+    __block SCStream *stream = nil;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+        SCDisplay *screen = nil;
+        for (SCDisplay *item in content.displays) if (item.displayID == display) screen = item;
+        if (!screen || !screen.width || !screen.height || unavailable(display)) exit(1);
+        // Keep the viewer out of its own picture, even when it opens over the desktop.
+        NSMutableArray *excluded = [NSMutableArray array];
+        for (SCRunningApplication *app in content.applications)
+            if (app.processID == parent) [excluded addObject:app];
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:screen
+            excludingApplications:excluded exceptingWindows:@[]];
+        SCStreamConfiguration *config = [SCStreamConfiguration new];
+        double scale = MIN(1.0, (full ? 1440.0 : 480.0) / MAX(screen.width, screen.height));
+        config.width = round(screen.width * scale);
+        config.height = round(screen.height * scale);
+        config.minimumFrameInterval = CMTimeMake(1, full ? 6 : 2);
+        config.showsCursor = YES;
+        config.queueDepth = 3;
+        stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:output];
+        dispatch_queue_t queue = dispatch_queue_create("preview", DISPATCH_QUEUE_SERIAL);
+        if (![stream addStreamOutput:output type:SCStreamOutputTypeScreen
+                 sampleHandlerQueue:queue error:nil]) exit(1);
+        [stream startCaptureWithCompletionHandler:^(NSError *failure) { if (failure) exit(1); }];
+    }];
+    if (dispatch_semaphore_wait(output.ready, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) return 1;
+    while (getchar() != EOF) {
+        @autoreleasepool {
+            NSString *frame = output.frame;
+            const char *blocked = unavailable(display);
+            puts(blocked ?: (frame.UTF8String ?: "failed"));
+            fflush(stdout);
+            if (blocked || !frame) break;
+        }
+    }
+    [stream stopCaptureWithCompletionHandler:nil];
+    return 0;
+}

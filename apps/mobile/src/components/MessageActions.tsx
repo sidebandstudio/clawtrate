@@ -56,6 +56,7 @@ import {
   reactionName,
   reactionRefused,
   reactionSaid,
+  questionQuoteWords,
   replyQuoteWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
@@ -939,14 +940,46 @@ export function OutboxQuote({
   );
 }
 
-function QuoteLine({ words, onPress }: { words: string; onPress: () => void }) {
+/**
+ * Above the person's answer to a bot's question: the question, as one muted line in a reply's
+ * place. Pressed, it shows the whole question; pressed again, one line.
+ */
+export function QuestionQuote({
+  question,
+  onToggle,
+}: {
+  question: string;
+  /** Told as it opens or closes, so the chat holds the reader's place (`toggled`). */
+  onToggle?: (open: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const toggle = () => {
+    setOpen(!open);
+    onToggle?.(!open);
+  };
+  return <QuoteLine words={question} open={open} onPress={toggle} />;
+}
+
+/** A reply's line, opening its thread; or, with `open`, a question's, unfolding in place. */
+function QuoteLine({
+  words,
+  open,
+  onPress,
+}: {
+  words: string;
+  open?: boolean;
+  onPress: () => void;
+}) {
   const { c } = useTheme();
+  const unfolds = open !== undefined;
   return (
     <Pressable
-      testID="reply-quote"
+      testID={unfolds ? "question-quote" : "reply-quote"}
       accessibilityRole="button"
-      accessibilityLabel={`Replying to ${words}`}
-      accessibilityHint="Opens the thread"
+      accessibilityLabel={unfolds ? questionQuoteWords(words) : `Replying to ${words}`}
+      {...(unfolds
+        ? { accessibilityState: { expanded: open } }
+        : { accessibilityHint: "Opens the thread" })}
       onPress={() => onPress()}
       style={{
         alignSelf: "flex-end",
@@ -965,11 +998,13 @@ function QuoteLine({ words, onPress }: { words: string; onPress: () => void }) {
           paddingLeft: S["space-2"],
         }}
       >
-        <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
+        <Txt size={S["text-sm"]} color="text-muted" numberOfLines={unfolds ? (open ? 0 : 1) : 2}>
           {words}
         </Txt>
       </View>
-      <ChevronIcon size={14} color={c["text-muted"]} />
+      <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+        <ChevronIcon size={14} color={c["text-muted"]} />
+      </View>
     </Pressable>
   );
 }

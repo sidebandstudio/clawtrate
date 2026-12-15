@@ -84,7 +84,6 @@ export const OUTBOX_WORDS = {
   answerElsewhere: "Answer it in Clawtrate on your computer.",
   /** A question this phone can answer is drawn above (`answersHere`). */
   answerAbove: "Answer the question above.",
-  steer: "Steer",
   steerAsked: "Steer requested",
   checkingTask: "No answer from the gateway yet. Checking whether the task was created…",
   unknownTask: "Not known whether the task was created",
@@ -171,9 +170,10 @@ function drawnRow(
     };
   switch (message.status) {
     case "sent":
-      // "Steer" only once the gateway's record shows it joined the run.
-      return message.mode === "steer"
-        ? { ...row, caption: message.steer === "joined" ? W.steer : W.steerAsked }
+      // Until the gateway's record shows it joined the run; once it did, it is the person's message
+      // like any other, with no caption.
+      return message.mode === "steer" && message.steer !== "joined"
+        ? { ...row, caption: W.steerAsked }
         : row;
     case "awaiting-access":
     case "sending":

@@ -319,6 +319,8 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * once its target is in view, so a passing check takes no longer.
  */
 const TRANSCRIPT_SCROLL_MS = 180_000;
+/** A message whose words include these, as Maestro reads the bubble. */
+const said = (words: string) => `(?s).*${lit(words)}.*`;
 
 /** Maestro can see an element behind the floating header. Bring it down before pressing it. */
 const scrollToChat = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000): Step[] => [
@@ -342,6 +344,9 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
  */
 const SETTINGS_SCROLL_MS = 120_000;
+
+/** The welcome's line for someone with only the phone, as VoiceOver reads it, its link inside. */
+const getMacLine = `${SETUP_CODE_WORDS.getMac}${SETUP_CODE_WORDS.macSite}.`;
 
 const openSettings = [tap({ id: "settings-button" }), waitFor({ id: "settings" }, 20_000)];
 
@@ -530,6 +535,7 @@ describe("the iOS app", () => {
           see({ id: "scan-setup-code", text: lit(SETUP_CODE_WORDS.scan) }),
           see({ id: "paste-setup-code", text: lit(SETUP_CODE_WORDS.paste) }),
           see(lit(SETUP_CODE_WORDS.hint)),
+          see({ id: "get-mac", text: lit(getMacLine) }),
           see({ id: "try-sample-bots", text: "Try sample bots" }),
           see({ id: "connect-foot", text: lit(`${PRODUCT_NAME} ${version}`) }),
           // Nothing saved to reconnect to.
@@ -2696,6 +2702,7 @@ describe("the iOS app", () => {
         if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
         await open("welcome", [
           waitFor(welcome, 120_000),
+          see({ id: "get-mac", text: lit(getMacLine) }),
           see(footer),
           see({ id: "try-sample-bots" }),
         ]);
@@ -3765,6 +3772,35 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-on");
+    },
+  );
+
+  // Only a build made with notifications' briefs offers the switch (config/with-briefs.mjs): the
+  // iOS workflow makes one for a run started by hand for this check.
+  it.skipIf(process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS !== "1")(
+    "on the engine: F-724: on iPhone, Settings offers Show what bots say under Notifications, off until turned on",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const push = await standInSender();
+      reinstall();
+      launch({ fresh: true, engine: true, push });
+      await steps("notifications-words-off", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "notifications" }),
+        waitFor(ASKING, 30_000),
+        tap({ text: "Allow" }),
+        waitGone(ASKING, 10_000),
+        waitFor(lit("Notifications, On"), 20_000),
+        scrollTo({ id: "notifications-words" }, "DOWN", SETTINGS_SCROLL_MS),
+        see(lit("Shows the first words of a bot's reply. Only this phone can read them.")),
+        still,
+      ]);
+      await shoot("notifications-words-off");
+      await steps("notifications-words-on", [tap({ id: "notifications-words" }), still]);
+      await shoot("notifications-words-on");
     },
   );
 
@@ -6258,6 +6294,11 @@ describe("the iOS app", () => {
           "hideKeyboard",
           scrollTo({ id: "bot-delete-confirm", text: "Delete Pip", enabled: true }, "DOWN"),
           tap({ id: "bot-delete-confirm" }),
+          waitFor({ id: "bot-delete-title", text: lit("Pip is deleted, with its folder") }, 60_000),
+        ]);
+        await shoot(`2889-delete-result-${form}`, "dark");
+        await steps("engine-delete-bot-home", [
+          tap({ id: "bot-delete-cancel", text: "Close" }),
           waitFor({ id: "home" }, 60_000),
           waitGone({ id: `bot-${pip}` }, 30_000),
           notSee({ id: `recent-preview-${roses}` }),
@@ -8911,17 +8952,26 @@ describe("the iOS app", () => {
       // Only a paired phone keeps drafts across launches.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
       launch({ fresh: true, engine: "joined" });
+      await steps("engine-questions-paste", [
+        waitFor({ id: "welcome" }, 120_000),
+        scrollTo({ id: "paste-setup-code" }, "DOWN"),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      // A code lasts five minutes, and the engine refuses an expired one as it does a used one:
+      // made before the welcome on a slow Duo, it ran out before Connect (#2852).
       const link = await engineLink(url, credential);
       await withSetupCode("engine-questions-join", link, () =>
         steps("engine-questions-join", [
-          waitFor({ id: "welcome" }, 120_000),
-          scrollTo({ id: "paste-setup-code" }, "DOWN"),
-          tap({ id: "paste-setup-code" }),
           typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
           { pressKey: "Enter" },
           waitFor({ id: "setup-code-review" }),
           scrollTo({ id: "connect-setup-code" }, "DOWN"),
           tap({ id: "connect-setup-code" }),
+          // A refused code goes back to the paste page, which says why.
+          waitGone({ id: "setup-code-connecting" }),
+          notSee({ id: "setup-code-problem" }),
+          waitFor({ id: "home" }, 120_000),
         ]),
       );
       await steps("engine-questions-open", open);
@@ -8945,17 +8995,23 @@ describe("the iOS app", () => {
         await shootPostures("engine-question-pending");
       }
 
-      // A tap answers it: the card folds to the letter and the answer, and the turn goes on.
-      const route = `${lit(ENGINE_ROUTE)} Answered A, Lake loop\\.`;
+      // A tap answers it: the card leaves, the answer is your message under the question's one
+      // muted line, and the turn goes on. Pressed, the line shows the whole question.
+      const route = { id: "question-quote", text: lit(`Answer to: ${ENGINE_ROUTE}`) };
       await steps("engine-questions-answer", [
         ...scrollToChat({ id: "question-option-A" }, "UP"),
         tap({ id: "question-option-A" }),
-        waitFor({ id: "question-folded", text: route }, 60_000),
+        waitFor(route, 60_000),
+        waitFor({ id: "turn-user", text: said("Lake loop") }, 60_000),
         notSee({ id: "question-card" }),
+        notSee({ id: "question-folded" }),
         waitGone({ id: "running" }, 180_000),
-        scrollTo({ id: "question-folded", text: route }, "UP"),
+        scrollTo(route, "UP"),
       ]);
       await shoot("engine-question-answered");
+      await steps("engine-questions-quote-open", [tap(route), still]);
+      await shoot("engine-question-quote-open");
+      await steps("engine-questions-quote-close", [tap(route), still]);
 
       const bar = { id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_TRIP_NAME}`) };
       const draft = { id: "composer-field", text: "Coast weekend" };
@@ -9022,14 +9078,13 @@ describe("the iOS app", () => {
       await shootPostures("engine-question-restored");
       await steps("engine-questions-typed-send", [
         tap({ id: "send" }),
-        waitFor(
-          { id: "question-folded", text: `${lit(ENGINE_TRIP_NAME)} Answered Coast weekend\\.` },
-          60_000,
-        ),
+        waitFor({ id: "question-quote", text: lit(`Answer to: ${ENGINE_TRIP_NAME}`) }, 60_000),
+        waitFor({ id: "turn-user", text: said("Coast weekend") }, 60_000),
+        notSee({ id: "question-folded" }),
         waitGone({ id: "running" }, 180_000),
       ]);
 
-      // Dismissed: no answer is sent, the card folds to Dismissed, and the turn goes on.
+      // Dismissed: no answer is sent, the card leaves nothing in its place, and the turn goes on.
       await steps("engine-questions-dismiss", [
         ...ask("Plan it once more"),
         // Centering the card's × can scroll it behind the answer bar's × on the cover.
@@ -9037,8 +9092,9 @@ describe("the iOS app", () => {
         waitGone({ id: "jump-to-latest" }, 20_000),
         still,
         tap({ id: "question-dismiss" }),
-        waitFor({ id: "question-folded", text: `${lit(ENGINE_ROUTE)} Dismissed\\.` }, 60_000),
+        waitGone({ id: "question-card" }, 60_000),
         waitGone({ id: "running" }, 180_000),
+        notSee({ id: "question-folded" }),
       ]);
       await shoot("engine-question-dismissed");
 
@@ -9246,7 +9302,7 @@ describe("the iOS app", () => {
       await steps("engine-activity-question-answered", [
         ...scrollToChat({ id: "question-option-A" }, "DOWN"),
         tap({ id: "question-option-A" }),
-        waitFor({ id: "question-folded" }, 60_000),
+        waitFor({ id: "question-quote", text: lit(`Answer to: ${ENGINE_BED}`) }, 60_000),
         waitGone({ id: "running" }, 120_000),
       ]);
     },
@@ -9717,26 +9773,26 @@ describe("the iOS app", () => {
       ]);
       await shootPostures("engine-late-question-open");
 
-      // The answer goes as a message of its own, which the bot's next turn answers.
-      const folded = {
-        id: "question-folded",
-        text: `${lit(ENGINE_ROUTE)} Answered A, Lake loop\\.`,
-      };
+      // The answer goes as a message of its own, under the question, which the bot's next turn
+      // answers.
+      const answered = { id: "question-quote", text: lit(`Answer to: ${ENGINE_ROUTE}`) };
       await steps("engine-late-question-answer", [
         toEnd,
         ...scrollToChat(option, "UP", TRANSCRIPT_SCROLL_MS),
         tap(option),
-        waitFor(folded, 120_000),
+        waitFor(answered, 120_000),
+        waitFor({ id: "turn-user", text: said("Lake loop") }, 120_000),
         notSee(card),
         toEnd,
         waitFor({ text: lit(engineLateReply("Lake loop")) }, 120_000),
       ]);
+      // The answer's message reads as the answer alone; it names its question apart.
       expect((await engineSent(url, credential, key)).map((sent) => sent.text)).toEqual([
         "Plan Saturday",
-        `Answer to "${ENGINE_ROUTE}": Lake loop`,
+        "Lake loop",
       ]);
-      await steps("engine-late-question-folded-in-view", [
-        ...scrollToChat(folded, "UP", TRANSCRIPT_SCROLL_MS),
+      await steps("engine-late-question-answer-in-view", [
+        ...scrollToChat(answered, "UP", TRANSCRIPT_SCROLL_MS),
       ]);
       await shoot("engine-late-question-answered");
       await steps("engine-late-question-answered-task", [

@@ -566,6 +566,10 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     await settle(() => sent() !== undefined);
     expect(sent()!.status).toBe("steered");
     expect(queued(task)).toEqual([]);
+    // Taken into the run, it is your message like any other: no "Steer" under it.
+    await settle(() => texts(drawn, "turn-user").includes("Check the logs"));
+    expect(all(drawn, "turn-steer")).toHaveLength(0);
+    expect(texts(drawn, "outgoing-caption")).toEqual([]);
   });
 
   it("during a run whose turn takes no message, reads Queue, and its sheet offers Queue after this turn marked and no steer: each message waits, Queued, with Edit and Cancel; the next turn takes the first, and is Queue again", async () => {

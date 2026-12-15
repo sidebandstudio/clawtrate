@@ -175,6 +175,7 @@ export interface StateView
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
+  canUseMac(botId: string, taskId: string): boolean;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
   /** The first file the task's bot handed over in it with these bytes, by their hash. */

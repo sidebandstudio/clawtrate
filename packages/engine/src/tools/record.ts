@@ -83,8 +83,21 @@ function howOften(schedule: Schedule): string {
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
-export function toolView(db: DatabaseSync): Pick<StateView, "taskFileBytes" | "handedFile"> {
+export function toolView(
+  db: DatabaseSync,
+): Pick<StateView, "taskFileBytes" | "handedFile" | "canUseMac"> {
   return {
+    canUseMac(botId, taskId) {
+      return (
+        db
+          .prepare(
+            `SELECT 1 FROM bots JOIN tasks ON tasks.bot_id = bots.id
+        WHERE bots.id = ? AND tasks.id = ? AND bots.works_on IS NULL AND bots.status = 'ready'
+        AND (bots.can_use_mac = 1 OR tasks.can_use_mac = 1)`,
+          )
+          .get(botId, taskId) !== undefined
+      );
+    },
     taskFileBytes(taskId) {
       const row = db
         .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE task_id = ?")
@@ -149,6 +162,18 @@ const CHAIN_FULL =
 const NONE = { events: [], effects: [] };
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
+  "computer.permission"(state, { payload }) {
+    const { botId, taskId, on } = payload;
+    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    if (bot?.status !== "ready" || bot.worksOn !== null || typeof on !== "boolean")
+      return { refused: "This bot can't use this Mac." };
+    if (
+      taskId !== undefined &&
+      (typeof taskId !== "string" || state.task(taskId)?.botId !== bot.id)
+    )
+      return { refused: "That task is not this bot's." };
+    return { events: [{ kind: "computer.changed", payload }], effects: [] };
+  },
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
    * task the call was made in when it comes, with no turn of its own. One that came already, its
@@ -353,6 +378,15 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
 };
 
 export const TOOL_PROJECTORS: Record<string, Projector> = {
+  "computer.changed"(db, { payload }) {
+    const { botId, taskId, on } = payload;
+    if (typeof taskId === "string") {
+      db.prepare("UPDATE tasks SET can_use_mac = ? WHERE id = ?").run(Number(on), taskId);
+      return;
+    }
+    db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
+    if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
+  },
   "handoff.late"(db, event) {
     db.prepare("UPDATE handoffs SET reply_back = 2 WHERE task_id = ? AND reply_back = 0").run(
       String(event.payload.taskId),

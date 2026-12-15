@@ -103,14 +103,15 @@ export function confirmLabel(target: ConfirmTarget): string {
 }
 
 /**
- * Said by the Delete button: what doesn't come back, true to the choice as it is. The gateway
- * moves folders it removes to its Trash; the bot and its tasks don't return.
+ * Said by the Delete button: what doesn't come back, true to the choice as it is. The lead under
+ * the title already says it can't be undone, so this line doesn't say it again. The gateway moves
+ * folders it removes to its Trash; the bot and its tasks don't return.
  */
 export const finalLine = (name: string, removeFolder: boolean, on?: string): string =>
   // On the engine nothing goes to a Trash: the line says only what doesn't come back.
   removeFolder && on === undefined
-    ? `This can't be undone. ${name} and its tasks won't come back; folders the gateway removes go to the Trash on its machine.`
-    : `This can't be undone. ${name} and its tasks won't come back.`;
+    ? `${name} and its tasks won't come back; folders the gateway removes go to the Trash on its machine.`
+    : `${name} and its tasks won't come back.`;
 
 /**
  * On the engine, beside what doesn't come back: what happens to the bot's work when it is deleted

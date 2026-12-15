@@ -93,6 +93,8 @@ export type ChatRow =
       messageId?: string;
       /** The message it replies to, as the gateway's history says. */
       replyTo?: ReplyReference;
+      /** On the engine, the bot's question this message answers (`TranscriptItem.answers`). */
+      question?: string;
     }
   | {
       kind: "bot";
@@ -526,6 +528,7 @@ function rowsOf(
         ...(steered ? { steered: true as const } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
+        ...(item.answers ? { question: item.answers.question } : {}),
       });
     rows.push(...noteRow(item));
     return rows;

@@ -333,6 +333,7 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  canUseMac?: boolean;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -808,8 +809,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
- * many of its routines are paused because they came over (`pausedReason: "imported"`), and for a
- * bot already here, `added`: how many chats the run made for it, which its Undo removes.
+ * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
+ * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
+ * already here, `added`: how many chats the run made for it, which its Undo removes.
  */
 export type ImportResult = {
   id: string;
@@ -819,10 +821,15 @@ export type ImportResult = {
     botId: string | null;
     came: ImportCounts;
     left: ImportCounts;
-    paused: number;
+    /** What stayed behind, item by item, as the engine lists it; absent from an older engine. */
+    items?: ImportLeftItem[];
+    paused?: number;
     added?: number;
   }[];
 };
+
+/** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
+export type ImportLeftItem = { code: string; where: string; count?: number };
 
 /** How `installAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =

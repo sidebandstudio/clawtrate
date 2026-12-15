@@ -88,7 +88,7 @@
     - listitem: Its folder, with its job, instructions, memory, skills and files
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
-    - paragraph: This can't be undone. Pip and its tasks won't come back.
+    - paragraph: Pip and its tasks won't come back.
     - paragraph: Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.
     - text: "To confirm, type the bot's name: Pip"
     - 'textbox "To confirm, type the bot''s name: Pip"'

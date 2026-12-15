@@ -65,7 +65,7 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
-import { unescapedSpaces } from "../src/import/work.ts";
+import { LEFT_ITEMS_MAX, unescapedSpaces } from "../src/import/work.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
@@ -779,6 +779,61 @@ describe("bringing bots over", () => {
     expect(row.bots[0]?.left).toMatchObject({ workspacesNotFound: 1 });
     expect(row.bots[0]?.came).toMatchObject({ chats: 2 });
     expect(row.bots[0]?.came.files).toBeUndefined();
+  });
+
+  it("lists each thing that stayed behind, where it was and why, as the counts count it", async () => {
+    const made = makeHome();
+    write(join(made.mainWorkspace, "skills/brew/.env"), `KEY=${DECOY}\n`);
+    rmSync(made.researchWorkspace, { recursive: true });
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(treeHash(made.root)).toEqual(before);
+    // Every count is its items', item by item: under the home by its path there, else as it is.
+    for (const bot of row.bots) {
+      const listed: Record<string, number> = {};
+      for (const item of bot.items ?? [])
+        listed[item.code] = (listed[item.code] ?? 0) + (item.count ?? 1);
+      expect(listed).toEqual(bot.left);
+    }
+    expect(row.bots[0]?.items).toEqual(
+      expect.arrayContaining([
+        { code: "skillSecretFiles", where: join("workspace", "skills", "brew", ".env") },
+        { code: "linkedFiles", where: join("workspace", "secret.md") },
+        { code: "messagePictures", where: "Morning plans" },
+        { code: "scheduleKinds", where: join("state", "openclaw.sqlite (Nudge)") },
+      ]),
+    );
+    expect(row.bots[1]?.items).toContainEqual({
+      code: "workspacesNotFound",
+      where: made.researchWorkspace,
+    });
+    const served = (await ask(e.peer, "read", "import.result", { importId: row.id })) as ImportRow;
+    expect(served.bots.map((bot) => bot.items)).toEqual(row.bots.map((bot) => bot.items));
+  });
+
+  it("lists a chat by its title as it is, even one that reads as a path in the home", async () => {
+    const made = makeHome();
+    const title = join(made.dir, "project");
+    const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"));
+    db.prepare("UPDATE session_nodes SET entry_json = ? WHERE session_key = ?").run(
+      JSON.stringify({ sessionId: "s-a", label: title, updatedAt: 5 }),
+      "agent:main:main",
+    );
+    db.close();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.bots[0]?.items).toContainEqual({ code: "messagePictures", where: title });
+  });
+
+  it("lists at most LEFT_ITEMS_MAX things a run left behind, and counts every one", async () => {
+    const made = makeHome();
+    for (let n = 0; n <= LEFT_ITEMS_MAX; n += 1)
+      write(join(made.mainWorkspace, `skills/brew/k${n}.key`), "made up\n");
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.bots[0]?.left.skillSecretFiles).toBe(LEFT_ITEMS_MAX + 1);
+    expect(row.bots.flatMap((bot) => bot.items ?? [])).toHaveLength(LEFT_ITEMS_MAX);
   });
 
   it("takes the default bot's workspace from OPENCLAW_WORKSPACE_DIR in the engine's environment", async () => {

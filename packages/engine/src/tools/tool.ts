@@ -28,6 +28,7 @@ export interface ToolContext {
     turnId: string,
     requestId: string,
     open: () => boolean,
+    until?: AbortSignal,
   ): Promise<RequestAnswer | undefined>;
   /**
    * A place among the calls waiting on another task's turn, and what gives it back; undefined

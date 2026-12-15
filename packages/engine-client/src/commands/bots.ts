@@ -210,6 +210,10 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("bot.update", { botId: command.botId, effort: command.effort });
   },
+  async setBotComputer(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.call("computer.set", { botId: command.botId, on: command.on });
+  },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, permissions } = command;

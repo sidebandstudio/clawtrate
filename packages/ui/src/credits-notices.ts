@@ -169,8 +169,24 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     packages: [
       "packages/core/src/desktop.ts (src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6))",
       "packages/core/src/computer-node.ts (src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6))",
+      "packages/engine/src/tools/computer.ts (extensions/cua-computer/src/actions.ts (v2026.12.2))",
+      "apps/desktop/src/main/computer/driver.ts (CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2))",
+      "apps/desktop/src/main/computer/mac.ts (extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2))",
+      "apps/desktop/packaging/mac/console.m (MacDesktopAvailabilityPlatform.swift (v2026.12.2))",
+      "apps/desktop/packaging/computer.ts (scripts/stage-cua-driver-macos.sh (v2026.12.2))",
     ],
     text: 'MIT License\n\nCopyright (c) 2026 OpenClaw Foundation\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
+  },
+  {
+    name: "Cua Driver (ported code)",
+    category: "ported",
+    license: "MIT",
+    sourceUrl: "https://github.com/trycua/cua",
+    packages: [
+      "apps/desktop/packaging/computer.ts (cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz)",
+      "apps/desktop/packaging/mac/preview.m (libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing))",
+    ],
+    text: 'MIT License\n\nCopyright (c) 2025 Cua AI, Inc.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   },
   {
     name: "T3 Code (ported code)",

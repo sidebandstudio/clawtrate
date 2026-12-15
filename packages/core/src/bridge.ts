@@ -222,6 +222,11 @@ import {
   type CopyRowStatus,
 } from "./bot-copy.ts";
 
+export type MacView = {
+  working: boolean;
+  control: boolean;
+} & ({ status: "frame"; jpeg: string } | { status: "locked" | "display" | "recording" | "failed" });
+
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
   /** Connect to the local development gateway. The host supplies its token. */
@@ -901,6 +906,7 @@ export type BridgeCommand =
       effort: string;
       stamp: GatewayStamp;
     }
+  | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
@@ -1023,6 +1029,8 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
+  | { type: "viewMac"; key: string; full: boolean; stamp: HelloStamp }
+  | { type: "controlMac"; take: boolean; stamp: HelloStamp }
   /**
    * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
    * about one of its open tasks and answers the pane's id in
@@ -1416,6 +1424,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   settleGatewaySetting: void;
   putBackModel: void;
   setBotEffort: void;
+  setBotComputer: void;
   setBotFastMode: void;
   setBotPermissions: void;
   allowBotModel: void;
@@ -1453,6 +1462,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
+  viewMac: MacView;
+  controlMac: boolean;
   computerShow: { viewer: string };
   computerLeave: void;
   computerTabs: void;
@@ -2796,10 +2807,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         effort: id(command.effort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotComputer":
     case "setBotFastMode":
-      if (typeof command.on !== "boolean") throw new Error("invalid fast mode");
+      if (typeof command.on !== "boolean")
+        throw new Error(
+          command.type === "setBotComputer" ? "invalid Mac access" : "invalid fast mode",
+        );
       return {
-        type: "setBotFastMode",
+        type: command.type,
         botId: botId(command.botId),
         on: command.on,
         stamp: gatewayStampOf(command.stamp),
@@ -3700,6 +3715,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
+    case "viewMac":
+      if (typeof command.full !== "boolean") throw new Error("invalid view");
+      return {
+        type: "viewMac",
+        key: sessionKey(command.key),
+        full: command.full,
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "controlMac":
+      if (typeof command.take !== "boolean") throw new Error("invalid control");
+      return { type: "controlMac", take: command.take, stamp: phoneStampOf(command.stamp) };
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
@@ -4532,8 +4558,11 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotFastMode":
         return client.setBotFastMode(command.botId, command.on, command.stamp);
+      case "viewMac":
+      case "controlMac":
+      case "setBotComputer":
       case "setBotPermissions":
-        // Only the engine keeps whether a bot asks first.
+        // Only the engine keeps these permissions.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
         return client.allowBotModel(
