@@ -29,15 +29,38 @@ const DAY = 24 * HOUR;
 export const MIN_GAP_MINUTES = 5;
 export const MAX_NAME_CHARS = 80;
 
-export type WhenKind = "daily" | "weekdays" | "days" | "every" | "once";
+export type WhenKind = "daily" | "weekdays" | "weekly" | "days" | "every" | "once";
 
+/** How the form says a schedule repeats: Weekly is one day of the week, Choose days any of them. */
 export const SCHEDULE_KINDS: Array<[WhenKind, string]> = [
   ["daily", "Every day"],
   ["weekdays", "Weekdays"],
-  ["days", "Some days of the week"],
+  ["weekly", "Weekly"],
+  ["days", "Choose days"],
   ["every", "Every few hours or minutes"],
   ["once", "Once"],
 ];
+
+/** The kinds that run at one time of day, on some days. */
+export const AT_A_TIME: ReadonlySet<WhenKind> = new Set(["daily", "weekdays", "weekly", "days"]);
+
+/**
+ * The draft moved to another kind: Weekly keeps one of its days, the first of the week; Choose days
+ * starts from the days the kind before it ran on.
+ */
+export function withKind(draft: Draft, when: WhenKind): Draft {
+  const week = [1, 2, 3, 4, 5, 6, 0];
+  const first = week.find((day) => draft.days.includes(day)) ?? 1;
+  const days =
+    when === "weekly"
+      ? [first]
+      : when === "days" && draft.when === "weekdays"
+        ? [1, 2, 3, 4, 5]
+        : when === "days" && draft.when === "daily"
+          ? week
+          : draft.days;
+  return { ...draft, when, days, cron: "" };
+}
 
 export const WEEK_DAYS: Array<[number, string]> = [
   [1, "Mon"],
@@ -242,8 +265,10 @@ function readDraft(routine: Routine, now: number): Draft {
           ? "daily"
           : days.join() === "1,2,3,4,5"
             ? "weekdays"
-            : "days";
-      return { ...base, when, time, days: when === "days" ? days : base.days };
+            : days.length === 1
+              ? "weekly"
+              : "days";
+      return { ...base, when, time, days: when === "days" || when === "weekly" ? days : base.days };
     }
   }
   return { ...base, locked: schedule };
@@ -314,7 +339,11 @@ export function scheduleOf(draft: Draft): RoutineSchedule {
   if (draft.when === "once") return schedule({ kind: "at", at: isoAt(draft.date, draft.time, tz) });
   const [hour, minute] = draft.time.split(":").map(Number);
   const days =
-    draft.when === "daily" ? "*" : draft.when === "weekdays" ? "1-5" : sorted(draft.days).join(",");
+    draft.when === "daily"
+      ? "*"
+      : draft.when === "weekdays"
+        ? "1-5"
+        : sorted(draft.when === "weekly" ? draft.days.slice(0, 1) : draft.days).join(",");
   return schedule({ expr: `${minute ?? 0} ${hour ?? 0} * * ${days}`, tz });
 }
 
@@ -437,7 +466,8 @@ export function problems(draft: Draft, now: number): Problems {
       out.when = "Enter a whole number.";
     else if (minutes < MIN_GAP_MINUTES) out.when = FLOOR;
   }
-  if (draft.when === "days" && draft.days.length === 0) out.when = "Choose at least one day.";
+  if ((draft.when === "days" || draft.when === "weekly") && draft.days.length === 0)
+    out.when = draft.when === "weekly" ? "Choose a day." : "Choose at least one day.";
   if (draft.when === "once") {
     if (!validDate(draft.date)) out.when = "Choose a date.";
     else if (!VALID_TIME.test(draft.time)) out.when = "Choose a time.";

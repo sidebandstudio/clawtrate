@@ -10,6 +10,7 @@ import {
   type CheckIn,
   type CheckInRun,
   type EngineRecord,
+  type HistoryRun,
   type ListedCheckIn,
   type ShownCheckIn,
   type Message,
@@ -523,9 +524,11 @@ describe("check-ins", () => {
       }
     ).value.runs.map((run) => [run.status, run.turn]);
     const started = (n: number) => T0 + n * MINUTE;
+    // Each turn the scripted agent answered keeps the opening of its reply.
+    const reply = "Done.";
     expect(turns).toEqual([
       ["sent", null],
-      ["sent", { state: "stopped", startedAt: started(3), endedAt: started(3) + 9 }],
+      ["sent", { state: "stopped", startedAt: started(3), endedAt: started(3) + 9, reply }],
       [
         "sent",
         {
@@ -534,11 +537,12 @@ describe("check-ins", () => {
           failureMessage: "The usage limit was reached.",
           startedAt: started(2),
           endedAt: started(2) + 5,
+          reply,
         },
       ],
-      ["sent", { state: "running", startedAt: started(1), endedAt: null }],
+      ["sent", { state: "running", startedAt: started(1), endedAt: null, reply }],
       ["skipped-busy", null],
-      ["sent", { state: "done", startedAt: T0 + 1, endedAt: T0 + 1 }],
+      ["sent", { state: "done", startedAt: T0 + 1, endedAt: T0 + 1, reply }],
     ]);
     expect(done?.turnId).not.toBeNull();
   });
@@ -997,5 +1001,101 @@ describe("check-ins a bot made, and cron's fields", () => {
       at: T0,
     });
     expect(runs(again.record, id)).toEqual([]);
+  });
+});
+
+describe("every routine's runs", () => {
+  type History = { runs: HistoryRun[]; next: { at: number; id: string } | null };
+  /** Every run of every check-in, or one bot's, newest first, page after page. */
+  function history(record: EngineRecord, limit: number, botId?: string): HistoryRun[][] {
+    const pages: HistoryRun[][] = [];
+    let after = null;
+    do {
+      const one: History = page(record, "checkins.runs", {
+        limit,
+        ...(botId === undefined ? {} : { botId }),
+        ...(after === null ? {} : { after }),
+      });
+      pages.push(one.runs);
+      after = one.next;
+    } while (after !== null);
+    return pages;
+  }
+
+  it("pages every check-in's runs newest first, each with its name, bot and turn", async () => {
+    const e = engine();
+    const morning = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    const evening = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { name: "Evening" });
+    const quiet = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { name: "Quiet" });
+    for (const [minute, id] of [
+      [1, morning],
+      [2, evening],
+      [3, morning],
+      [4, evening],
+      [5, morning],
+    ] as const) {
+      e.clock.set(T0 + minute * MINUTE);
+      e.command("checkin.run", { checkInId: id });
+      await e.worker.drain();
+    }
+    const pages = history(e.record, 2);
+    expect(pages.map((runs) => runs.length)).toEqual([2, 2, 1]);
+    const all = pages.flat();
+    expect(all.map((run) => [run.name, run.firedAt])).toEqual([
+      ["Morning", T0 + 5 * MINUTE],
+      ["Evening", T0 + 4 * MINUTE],
+      ["Morning", T0 + 3 * MINUTE],
+      ["Evening", T0 + 2 * MINUTE],
+      ["Morning", T0 + MINUTE],
+    ]);
+    // A check-in with no runs has nothing in it.
+    expect(all.some((run) => run.checkInId === quiet)).toBe(false);
+    expect(all[0]).toMatchObject({
+      checkInId: morning,
+      botId: "bot-1",
+      status: "sent",
+      turn: { state: "done", reply: "Done." },
+    });
+    // The same as one check-in's own read gives.
+    const { botId: _bot, name: _name, ...own } = all[0]!;
+    expect(runs(e.record, morning)[0]).toEqual(own);
+  });
+
+  it("reads one bot's, none for a bot with none, and nothing of a removed bot's", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    e.command("checkin.run", { checkInId: id });
+    await e.worker.drain();
+    expect(history(e.record, 10, "bot-1").flat()).toHaveLength(1);
+    expect(history(e.record, 10, "bot-2")).toEqual([[]]);
+    e.bot("remove");
+    expect(history(e.record, 10)).toEqual([[]]);
+    e.bot("restore");
+    expect(history(e.record, 10).flat()).toHaveLength(1);
+  });
+
+  it("is empty with no check-ins and refuses a bad page or bot", () => {
+    const e = engine();
+    expect(read(e.record, "checkins.runs", {})).toEqual({ value: { runs: [], next: null } });
+    for (const payload of [{ limit: 0 }, { after: { at: 1 } }, { botId: "" }, { botId: 7 }])
+      expect(read(e.record, "checkins.runs", payload)).toEqual({ refused: "Bad read." });
+  });
+
+  it("cuts a long reply at a word, on one line", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    e.command("checkin.run", { checkInId: id });
+    await e.worker.drain();
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE messages SET text = ? WHERE role = 'bot'").run(
+      `First line\n\n${"word ".repeat(200)}`,
+    );
+    db.close();
+    const [run] = history(e.record, 1).flat();
+    const reply = run?.turn?.reply ?? "";
+    expect(reply.startsWith("First line word word")).toBe(true);
+    expect(reply.endsWith("…")).toBe(true);
+    expect([...reply].length).toBeLessThanOrEqual(120);
   });
 });

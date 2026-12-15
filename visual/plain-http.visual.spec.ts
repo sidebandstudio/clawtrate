@@ -36,7 +36,7 @@ test("F-189: without crypto.randomUUID, as over plain HTTP, New routine opens an
   await editor.getByLabel("Bot").selectOption({ label: "Pip" });
   await editor.getByLabel("Name").fill("Weekly reading list");
   await editor.getByLabel("Instruction").fill("List the three articles worth reading first.");
-  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await editor.getByRole("button", { name: "Create routine", exact: true }).click();
   await expect(editor).toHaveCount(0);
   await expect(page.getByTestId("b-announcer")).toHaveText("Routine created");
 });

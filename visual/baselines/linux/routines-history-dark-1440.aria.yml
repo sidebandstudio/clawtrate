@@ -1,0 +1,174 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Disk space watch, routine run": Disk space watch
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Nightly backup check, routine run, failed": Nightly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Show all 16"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+      - list "Marlow's tasks":
+        - listitem:
+          - button "Morning digest, routine run": Morning digest
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Routines":
+  - button "Back to conversation"
+  - heading "Routines" [level=1]
+  - group "Routine views":
+    - button "Schedule"
+    - button "Calendar"
+    - button "History" [pressed]
+  - combobox "Bots":
+    - option "All bots" [selected]
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto"
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - region "Today":
+    - heading "Today" [level=2]
+    - list "Runs, Today":
+      - listitem:
+        - 'button "Disk space watch, Otto, Today 5:22 PM, Skipped: Its last run has not finished."':
+          - text: "Disk space watch Otto · Skipped: Its last run has not finished."
+          - time: 5:22 PM
+      - listitem:
+        - 'button "Disk space watch, Otto, Today 4:52 PM, Disk space watch: all done, nothing needs you."':
+          - text: "Disk space watch Otto · Disk space watch: all done, nothing needs you."
+          - time: 4:52 PM
+      - listitem:
+        - 'button "Disk space watch, Otto, Today 4:22 PM, Disk space watch: all done, nothing needs you."':
+          - text: "Disk space watch Otto · Disk space watch: all done, nothing needs you."
+          - time: 4:22 PM
+      - listitem:
+        - 'button "Stretch break, Juniper, Today 4:20 PM, Stretch break: all done, nothing needs you."':
+          - text: "Stretch break Juniper · Stretch break: all done, nothing needs you."
+          - time: 4:20 PM
+      - listitem:
+        - 'button "Morning digest, Marlow, Today 8:00 AM, Morning digest: all done, nothing needs you."':
+          - text: "Morning digest Marlow · Morning digest: all done, nothing needs you."
+          - time: 8:00 AM
+      - listitem:
+        - 'button "Nightly backup check, Otto, Today 3:30 AM, Failed: That bot is not ready."':
+          - text: "Nightly backup check Otto · Failed: That bot is not ready."
+          - time: 3:30 AM
+  - region "Yesterday":
+    - heading "Yesterday" [level=2]
+    - list "Runs, Yesterday":
+      - listitem:
+        - 'button "Morning digest, Marlow, Yesterday 4:40 AM, Morning digest: all done, nothing needs you."':
+          - text: "Morning digest Marlow · Morning digest: all done, nothing needs you."
+          - time: 4:40 AM
+      - listitem:
+        - 'button "Nightly backup check, Otto, Yesterday 3:30 AM, Nightly backup check: all done, nothing needs you."':
+          - text: "Nightly backup check Otto · Nightly backup check: all done, nothing needs you."
+          - time: 3:30 AM
+  - region "Sat, Nov 14":
+    - heading "Sat, Nov 14" [level=2]
+    - list "Runs, Sat, Nov 14":
+      - listitem:
+        - 'button "Morning digest, Marlow, Sat, Nov 14 8:00 AM, Failed: That bot is not ready."':
+          - text: "Morning digest Marlow · Failed: That bot is not ready."
+          - time: 8:00 AM
+      - listitem:
+        - 'button "Nightly backup check, Otto, Sat, Nov 14 3:30 AM, Nightly backup check: all done, nothing needs you."':
+          - text: "Nightly backup check Otto · Nightly backup check: all done, nothing needs you."
+          - time: 3:30 AM
+  - region "Fri, Nov 13":
+    - heading "Fri, Nov 13" [level=2]
+    - list "Runs, Fri, Nov 13":
+      - listitem:
+        - 'button "Plan the week, Pip, Fri, Nov 13 5:40 PM, Plan the week: all done, nothing needs you."':
+          - text: "Plan the week Pip · Plan the week: all done, nothing needs you."
+          - time: 5:40 PM
+      - listitem:
+        - 'button "Morning digest, Marlow, Fri, Nov 13 8:00 AM, Skipped: Its last run has not finished."':
+          - text: "Morning digest Marlow · Skipped: Its last run has not finished."
+          - time: 8:00 AM
+  - region "Thu, Nov 12":
+    - heading "Thu, Nov 12" [level=2]
+    - list "Runs, Thu, Nov 12":
+      - listitem:
+        - 'button "Morning digest, Marlow, Thu, Nov 12 8:00 AM, Morning digest: all done, nothing needs you."':
+          - text: "Morning digest Marlow · Morning digest: all done, nothing needs you."
+          - time: 8:00 AM
+  - region "Wed, Nov 11":
+    - heading "Wed, Nov 11" [level=2]
+    - list "Runs, Wed, Nov 11":
+      - listitem:
+        - 'button "Morning digest, Marlow, Wed, Nov 11 8:00 AM, Morning digest: all done, nothing needs you."':
+          - text: "Morning digest Marlow · Morning digest: all done, nothing needs you."
+          - time: 8:00 AM
+  - region "Tue, Nov 10":
+    - heading "Tue, Nov 10" [level=2]
+    - list "Runs, Tue, Nov 10":
+      - listitem:
+        - 'button "Inbox tidy-up, Pip, Tue, Nov 10 5:40 PM, Inbox tidy-up: all done, nothing needs you."':
+          - text: "Inbox tidy-up Pip · Inbox tidy-up: all done, nothing needs you."
+          - time: 5:40 PM
+  - region "Fri, Nov 6":
+    - heading "Fri, Nov 6" [level=2]
+    - list "Runs, Fri, Nov 6":
+      - listitem:
+        - 'button "Plan the week, Pip, Fri, Nov 6 5:40 PM, Plan the week: all done, nothing needs you."':
+          - text: "Plan the week Pip · Plan the week: all done, nothing needs you."
+          - time: 5:40 PM
+  - region "Tue, Nov 3":
+    - heading "Tue, Nov 3" [level=2]
+    - list "Runs, Tue, Nov 3":
+      - listitem:
+        - 'button "Inbox tidy-up, Pip, Tue, Nov 3 5:40 PM, Inbox tidy-up: all done, nothing needs you."':
+          - text: "Inbox tidy-up Pip · Inbox tidy-up: all done, nothing needs you."
+          - time: 5:40 PM
+  - region "Fri, Oct 30":
+    - heading "Fri, Oct 30" [level=2]
+    - list "Runs, Fri, Oct 30":
+      - listitem:
+        - 'button "Plan the week, Pip, Fri, Oct 30 6:40 PM, Plan the week: all done, nothing needs you."':
+          - text: "Plan the week Pip · Plan the week: all done, nothing needs you."
+          - time: 6:40 PM
+  - region "Thu, Oct 29":
+    - heading "Thu, Oct 29" [level=2]
+    - list "Runs, Thu, Oct 29":
+      - listitem:
+        - 'button "Certificate renewal, Otto, Thu, Oct 29 6:40 PM, Certificate renewal: all done, nothing needs you."':
+          - text: "Certificate renewal Otto · Certificate renewal: all done, nothing needs you."
+          - time: 6:40 PM
+  - region "Wed, Oct 28":
+    - heading "Wed, Oct 28" [level=2]
+    - list "Runs, Wed, Oct 28":
+      - listitem:
+        - 'button "Certificate renewal, Otto, Wed, Oct 28 6:40 PM, Certificate renewal: all done, nothing needs you."':
+          - text: "Certificate renewal Otto · Certificate renewal: all done, nothing needs you."
+          - time: 6:40 PM
+  - button "Load older runs"
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - status
+- status

@@ -16,6 +16,7 @@ import {
   type GatewayStamp,
   type Routine,
   type RoutineFields,
+  type RoutineHistoryRun,
   type RoutineRun,
   type RoutineSchedule,
 } from "@clawtrate/core";
@@ -74,6 +75,8 @@ type Turn = {
   state: "running" | "done" | "failed" | "stopped";
   failureMessage?: string;
   waiting?: true;
+  /** The opening of the bot's last reply in the turn; absent from an engine before it kept one. */
+  reply?: string;
 } | null;
 interface CheckInRun {
   id: string;
@@ -84,6 +87,8 @@ interface CheckInRun {
   reason: string | null;
   turn: Turn;
 }
+/** A run as `checkins.runs` gives it: with its check-in's bot and name. */
+type HistoryRun = CheckInRun & { botId: string; name: string };
 type Cursor = { at: number; id: string };
 type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
 
@@ -164,7 +169,7 @@ function runOf(run: CheckInRun): RoutineRun {
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
     completion: null,
     error: failedTurn ? (run.turn?.failureMessage ?? null) : run.reason,
-    summary: null,
+    summary: run.turn?.reply ?? null,
     durationMs: null,
     model: null,
     provider: null,
@@ -439,6 +444,14 @@ function recordOf(client: EngineClient, taskId: string, signal: AbortSignal): Pr
 
 /** A run page's cursor by where it starts, per client and routine, for `readRoutineRuns`. */
 const cursors = new WeakMap<EngineClient, Map<string, Cursor>>();
+/** A History page's cursor by where it starts, per client and bot, for `readRoutineHistory`. */
+const historyCursors = new WeakMap<EngineClient, Map<string, Cursor>>();
+
+const historyRunOf = (run: HistoryRun): RoutineHistoryRun => ({
+  ...runOf(run),
+  name: run.name,
+  botId: run.botId,
+});
 
 export const ROUTINE_COMMANDS = {
   async refreshRoutines(_command, { client }) {
@@ -462,6 +475,24 @@ export const ROUTINE_COMMANDS = {
     if (byStart.size >= 64) byStart.clear();
     byStart.set(`${command.id}\n${nextOffset}`, page.next);
     return { runs: page.runs.map(runOf), nextOffset };
+  },
+  async readRoutineHistory(command, { client }) {
+    const byStart = historyCursors.get(client) ?? new Map<string, Cursor>();
+    historyCursors.set(client, byStart);
+    const key = (offset: number) => `${command.botId ?? ""}\n${offset}`;
+    const after = command.offset === 0 ? null : byStart.get(key(command.offset));
+    if (after === undefined) throw new EngineRefusal("Read the newest runs first.");
+    const page = (await client.read("checkins.runs", {
+      ...(command.botId === null ? {} : { botId: command.botId }),
+      limit: MAX_ROUTINE_RUNS,
+      ...(after === null ? {} : { after }),
+    })) as Page<"runs", HistoryRun>;
+    const runs = page.runs.map(historyRunOf);
+    if (page.next === null) return { runs, nextOffset: null };
+    const nextOffset = command.offset + page.runs.length;
+    if (byStart.size >= 64) byStart.clear();
+    byStart.set(key(nextOffset), page.next);
+    return { runs, nextOffset };
   },
   // The engine reads runs a check-in at a time: each listed routine's, newest first, back to `from`.
   async readCalendarRuns(command, { client }) {
