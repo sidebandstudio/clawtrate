@@ -6335,6 +6335,9 @@ describe("the iOS app", () => {
           see({ text: "This Mac removes" }),
           // The folder switch starts off; on, the folder moves to what goes.
           see({ ...folder, checked: false, enabled: true }),
+        ]);
+        await shoot(`2970-delete-sheet-kept-${form}`, "dark");
+        await steps("engine-delete-bot-folder", [
           tap(folder),
           waitFor({ ...folder, checked: true }, 10_000),
           scrollTo({ id: "bot-delete-type" }, "DOWN"),
