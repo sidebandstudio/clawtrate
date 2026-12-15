@@ -602,6 +602,17 @@
       "shipsIn": ["desktop"]
     },
     {
+      "id": "simple-icons-opencode-agent",
+      "name": "OpenCode logo, from Simple Icons",
+      "sourceUrl": "https://simpleicons.org",
+      "sourceDetail": "simple-icons 16.38.1 (icons/opencode.svg), the same path Providers draws",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["OpenCode"],
+      "license": "CC0 1.0",
+      "note": "Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
       "id": "openclaw-mark",
       "name": "OpenClaw logo",
       "sourceUrl": "https://github.com/openclaw/openclaw",

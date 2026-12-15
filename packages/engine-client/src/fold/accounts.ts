@@ -25,6 +25,7 @@ import { shownBots } from "./shell.ts";
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
   claude: "Claude Code",
+  opencode: "OpenCode",
 };
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
@@ -41,6 +42,8 @@ export const accountIdOf = (subscription: Pick<ShellSubscription, "agent" | "id"
 const PLAN_TITLES: Readonly<Record<BotAgent, (max: boolean) => string>> = {
   claude: (max) => (max ? "Your Claude Max plan" : "Your Claude plan"),
   codex: () => "Your ChatGPT plan",
+  // Its program names no plan: the subscription is the agent's.
+  opencode: () => "OpenCode",
 };
 
 /**

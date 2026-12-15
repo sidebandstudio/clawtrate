@@ -13,6 +13,7 @@ import { madeHomePath, makeHome, type MadeHomeEnd, type MadeHomeReason } from ".
 import { readMeta, writeMeta } from "../schema.ts";
 import type { Command, Decider, Decision, Payload, Projector, Reader } from "../types.ts";
 import {
+  AGENT_NAMES,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -133,17 +134,19 @@ export const SUBSCRIPTION_READERS: Record<string, Reader> = {
 
 type Row = Record<string, unknown>;
 
-const DEFAULTS: Subscription[] = AGENTS.map((agent) => ({
-  id: agent,
-  agent,
-  name: DEFAULT_SUBSCRIPTION_NAME,
-  home: null,
-  homeIdentity: null,
-  homeChanged: false,
-  homeMade: false,
-  madeIdentity: null,
-  isDefault: true,
-}));
+/** Each offered agent's default subscription, on its program's own home. */
+const defaults = (): Subscription[] =>
+  AGENTS.map((agent) => ({
+    id: agent,
+    agent,
+    name: DEFAULT_SUBSCRIPTION_NAME,
+    home: null,
+    homeIdentity: null,
+    homeChanged: false,
+    homeMade: false,
+    madeIdentity: null,
+    isDefault: true,
+  }));
 
 const toSubscription = (row: Row): Subscription => ({
   id: String(row.id),
@@ -165,13 +168,13 @@ const newBotSubscription = (db: DatabaseSync, agent: BotAgent): string | null =>
 
 function listSubscriptions(db: DatabaseSync): Subscription[] {
   const rows = db.prepare("SELECT * FROM subscriptions ORDER BY created_at, id").all();
-  return [...DEFAULTS, ...rows.map(toSubscription)];
+  return [...defaults(), ...rows.map(toSubscription)];
 }
 
 export function subscriptionView(db: DatabaseSync): SubscriptionView {
   return {
     subscription(id) {
-      const found = DEFAULTS.find((each) => each.id === id);
+      const found = defaults().find((each) => each.id === id);
       if (found !== undefined) return found;
       const row = db.prepare("SELECT * FROM subscriptions WHERE id = ?").get(id);
       return row === undefined ? undefined : toSubscription(row);
@@ -407,6 +410,12 @@ export interface SubscriptionOptions {
   engineHome?: string;
 }
 
+/**
+ * The agents whose program takes a folder of its own for its settings and sign-in, so a second
+ * subscription can be added for it. Any other runs only on its default subscription.
+ */
+const OWN_HOMES: readonly BotAgent[] = ["claude", "codex"];
+
 /** Refuses an agent this engine doesn't offer; one it knows and doesn't offer yet says so. */
 function checkAgent(agent: unknown): asserts agent is BotAgent {
   if (AGENTS.includes(agent as BotAgent)) return;
@@ -427,6 +436,8 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       decide(() => {
         const { agent, home } = command.payload;
         checkAgent(agent);
+        if (!OWN_HOMES.includes(agent))
+          throw new Refusal(`${AGENT_NAMES[agent]} has one subscription on each computer.`);
         const name = nameOf(command.payload.name);
         const all = state.subscriptions();
         checkFreeName(all, agent as BotAgent, name);

@@ -110,7 +110,7 @@ export function importModel(client: EngineClient, model: string | null, effort: 
   const named = AGENTS.find((each) => each === provider);
   // The first subscription of an agent this app offers; one a newer engine has of another never.
   const first = client.subscriptions()?.find((each) => isOffered(each.agent))?.agent;
-  const agent: BotAgent = named ?? (isOffered(first) ? first : AGENTS[0]);
+  const agent: BotAgent = named ?? (isOffered(first) ? first : "codex");
   const row =
     named === undefined
       ? undefined

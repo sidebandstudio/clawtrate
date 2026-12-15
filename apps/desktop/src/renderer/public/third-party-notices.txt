@@ -206,6 +206,12 @@ https://github.com/Runeicons/runeicons
 Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
 
 ================================================================================
+OpenCode logo, from Simple Icons (OpenCode)
+https://simpleicons.org
+
+Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.
+
+================================================================================
 OpenClaw logo (OpenClaw)
 https://github.com/openclaw/openclaw
 

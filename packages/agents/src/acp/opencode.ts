@@ -7,7 +7,7 @@
 
 import { userInfo } from "node:os";
 import { posix, win32 } from "node:path";
-import type { RequestAnswer, RequestOption } from "../adapter.ts";
+import type { AgentModel, RequestAnswer, RequestOption } from "../adapter.ts";
 import type { LaunchHost } from "../codex/launch.ts";
 import { cleanText, NOT_ONE_LINE } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
@@ -199,6 +199,30 @@ export function openCodeOverride(
   return files.find((file) => host.exists(file));
 }
 
+/** The most lines of `opencode models` read; a list past it is cut there. */
+const MODEL_LINES_MAX = 500;
+
+/**
+ * `opencode models`, read: one model a line, as "provider/model". Every line must be one, and
+ * only a model the binding can hold OpenCode to is kept; none is OpenCode's own default, which a
+ * bot never runs on unchosen. Undefined when a line is anything else.
+ */
+export function openCodeModels(stdout: string): readonly AgentModel[] | undefined {
+  const lines = stdout
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const models: AgentModel[] = [];
+  const seen = new Set<string>();
+  for (const id of lines.slice(0, MODEL_LINES_MAX)) {
+    if (!/^[^\s/]+\/\S+$/u.test(id)) return undefined;
+    if (openCodeBinding(id) === undefined || seen.has(id)) continue;
+    seen.add(id);
+    models.push({ id, name: id, isDefault: false, efforts: [], fast: false });
+  }
+  return models;
+}
+
 export const OPENCODE: AcpAgent = {
   kind: "opencode",
   name: "OpenCode",
@@ -210,4 +234,5 @@ export const OPENCODE: AcpAgent = {
   bind: openCodeBinding,
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
+  modelList: { args: ["models"], read: openCodeModels },
 };

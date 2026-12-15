@@ -648,26 +648,43 @@ export interface AgentRequest {
 }
 
 /**
- * The agents this engine offers: the only ones it lists, gives a default subscription, makes a
- * bot, a subscription, an install or a sign-in for, and runs.
+ * Every agent kind this engine knows: the ones a released build offers, then those it is built
+ * for and offers only where a check or a development build turns them on (`offerUnreleased`). A
+ * kind known and not offered has its own install line and sign-in command, so no other program's
+ * can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists, makes or runs
+ * it.
  */
-export const AGENTS = ["codex", "claude"] as const;
-/** An agent this engine offers. */
-export type BotAgent = (typeof AGENTS)[number];
-
-/**
- * Every agent kind this engine knows: the offered ones, then those it knows but does not offer
- * yet. A kind known and not offered has its own install line and sign-in command, so no other
- * program's can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists,
- * makes or runs it.
- */
-export const KNOWN_AGENTS = [...AGENTS, "opencode"] as const;
+export const KNOWN_AGENTS = ["codex", "claude", "opencode"] as const;
 /** An agent kind this engine knows, offered or not. */
 export type KnownAgent = (typeof KNOWN_AGENTS)[number];
+/** An agent a bot can run on: one this engine knows. Whether it is offered is `isOffered`'s. */
+export type BotAgent = KnownAgent;
+
+/** The agents a released build offers. Adding a kind here offers it everywhere. */
+const RELEASED: readonly BotAgent[] = ["codex", "claude"];
+
+/** The agents offered now, in `KNOWN_AGENTS`' order; changed only by `offerUnreleased`. */
+const offered: BotAgent[] = [...RELEASED];
+
+/**
+ * The agents this engine offers: the only ones it lists, gives a default subscription, makes a
+ * bot, a subscription, an install or a sign-in for, and runs. Read when it is needed: an engine
+ * reads it as it starts.
+ */
+export const AGENTS: readonly BotAgent[] = offered;
+
+/**
+ * Offers every known agent in this process (`true`), or only the released ones again (`false`).
+ * For the checks and a development build alone: a released build never calls it. Called before
+ * an engine starts, which reads the offered agents then.
+ */
+export function offerUnreleased(on: boolean): void {
+  offered.splice(0, offered.length, ...(on ? KNOWN_AGENTS : RELEASED));
+}
 
 /** Whether `value` names an agent this engine offers. */
 export const isOffered = (value: unknown): value is BotAgent =>
-  typeof value === "string" && (AGENTS as readonly string[]).includes(value);
+  typeof value === "string" && (offered as readonly string[]).includes(value);
 
 /** Whether `value` names an agent kind this engine knows, offered or not. */
 export const isKnown = (value: unknown): value is KnownAgent =>
@@ -699,6 +716,7 @@ export const CHOICE_NEEDED_LINE = "Choose a model for this bot first.";
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
   claude: "Claude Code",
+  opencode: "OpenCode",
 };
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;

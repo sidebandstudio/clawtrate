@@ -720,14 +720,15 @@ export type AnsweredQuestion = {
   question: string;
 };
 
-/** An agent a bot can run on, as the engine names it: one this app offers. */
-export type EngineAgentKind = "claude" | "codex";
-
 /**
- * Every agent kind the engine knows, offered or not yet. One known and not offered is never
- * listed, offered or run here; a record that names it shows its bot as unavailable.
+ * An agent a bot can run on, as the engine names it: every kind the engine knows. Only the ones
+ * the engine offers are listed, offered or run; a record that names another shows its bot as
+ * unavailable.
  */
-export type KnownEngineAgentKind = EngineAgentKind | "opencode";
+export type EngineAgentKind = "claude" | "codex" | "opencode";
+
+/** Every agent kind the engine knows, offered or not yet: the same kinds. */
+export type KnownEngineAgentKind = EngineAgentKind;
 
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a

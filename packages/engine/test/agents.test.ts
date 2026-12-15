@@ -360,9 +360,9 @@ function setUpWork(
     });
     return { id: receipt.made[0] as string, home };
   };
-  const lockFile = (agent: "claude" | "codex") => installLockFile(home, INSTALLERS[agent]);
+  const lockFile = (agent: "claude" | "codex") => installLockFile(home, INSTALLERS[agent]!);
   const records = (agent: "claude" | "codex") =>
-    startRecord(dirname(lockFile(agent)), INSTALLERS[agent].starts);
+    startRecord(dirname(lockFile(agent)), INSTALLERS[agent]!.starts);
   const attempts = () => {
     const root = join(cwd, "installs");
     return existsSync(root) ? readdirSync(root) : [];
@@ -1007,7 +1007,7 @@ describe("an install", () => {
       expect(await call("agent.install", { agent })).toEqual({
         value: { result: "failed", reason: "download-failed" },
       });
-      expect(fetcher.asked).toEqual([INSTALLERS[agent].url]);
+      expect(fetcher.asked).toEqual([INSTALLERS[agent]!.url]);
     }
     expect(stand.launches).toEqual([]);
   });
@@ -1158,7 +1158,7 @@ describe("an install", () => {
       cwd: `${root}/attempt-AbC123`,
       env: fixed("/people/someone"),
     };
-    const check = installCheck(INSTALLERS.claude, lock, root, "/people/someone");
+    const check = installCheck(INSTALLERS.claude!, lock, root, "/people/someone");
     expect(() => check(built)).not.toThrow();
     for (const changed of [
       { ...built, command: "/bin/sh" },
@@ -1177,7 +1177,7 @@ describe("an install", () => {
     ])
       expect(() => check(changed)).toThrow(/refusing/u);
     expect(() =>
-      installCheck(INSTALLERS.codex, lock, root, "/people/someone")({ ...built, env: built.env }),
+      installCheck(INSTALLERS.codex!, lock, root, "/people/someone")({ ...built, env: built.env }),
     ).toThrow(/refusing/u);
   });
 

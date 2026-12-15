@@ -1015,7 +1015,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
     const home = confirmedHome(bot);
     const kept = sessions.get(task.id);
-    if (kept?.key === key && kept.home === home && !drops(kept.choice, choice)) {
+    // An agent held to one model a session opens anew for another, carrying on the conversation.
+    const remodel =
+      adapter.capabilities().modelPerSession === true && kept?.choice.model !== choice.model;
+    if (kept?.key === key && kept.home === home && !drops(kept.choice, choice) && !remodel) {
       kept.closeIdle?.();
       kept.closeIdle = undefined;
       return kept;
@@ -1041,7 +1044,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     linkFor(turn, task.botId);
-    const start = situation?.start(task, messages, bot);
+    // An agent that asks as its own settings say is given no mode, and its start text names none.
+    const ownPermissions = adapter.capabilities().ownPermissions === true;
+    const { permissions: _permissions, ...unmoded } = bot;
+    const start = situation?.start(task, messages, ownPermissions ? unmoded : bot);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session.
     const granted = tools?.grant(task.botId, task.id);
@@ -1061,7 +1067,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.home === undefined ? {} : { home: bot.home }),
       ...(resume ? { resumeSessionId: resume } : {}),
       ...choice,
-      ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
+      ...(bot.permissions === undefined || ownPermissions
+        ? {}
+        : { permissionMode: bot.permissions }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(granted?.card === undefined ? {} : { engineToolCard: granted.card }),
