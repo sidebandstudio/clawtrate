@@ -389,9 +389,11 @@ describe.runIf(isWindows)("a home's files on Windows", () => {
     const credentials = join(made.dir, "credentials");
     write(join(credentials, "SOUL.md"), `${DECOY} credentials\n`);
     const spellings = [
-      codex.toUpperCase(),
+      codex,
+      ...caseAliases(codex),
       shortOf(codex),
-      credentials.toUpperCase(),
+      credentials,
+      ...caseAliases(credentials),
       `${shortOf(credentials)}\\`,
     ];
     for (const workspace of spellings) {
@@ -434,20 +436,23 @@ describe.runIf(isWindows)("where homes are on Windows", () => {
     mkdirSync(coder, { recursive: true });
     const find = (value: string) =>
       findHermesHomes({ home: root, env: { HERMES_HOME: value }, platform: "win32" });
-    for (const [value, at] of [
-      [join(dir, "PROFILES", "CODER"), dir],
-      [join(root, ".HERMES", "Profiles", "coder"), join(root, ".HERMES")],
-    ] as const) {
+    const upper = join(dir, "PROFILES", "CODER");
+    const other = join(root, ".HERMES");
+    const paths: [string, string][] = [[coder, dir]];
+    const rootAlias = !caseCounts(root);
+    const profilesAlias = !caseCounts(dir);
+    if (profilesAlias && !caseCounts(dirname(coder))) paths.push([upper, dir]);
+    if (rootAlias && profilesAlias) paths.push([join(other, "Profiles", "coder"), other]);
+    for (const [value, at] of paths) {
       const found = find(value);
       expect(found, value).toEqual([{ dir: at, from: "hermes-home", profile: "coder" }]);
       const home = readHermesHome(at, { activeProfile: found[0]?.profile ?? "missing" });
       expect(home.bots.filter((bot) => bot.active).map((bot) => bot.id)).toEqual(["coder"]);
     }
-    expect(find(join(root, ".HERMES"))).toEqual([
-      { dir: join(root, ".HERMES"), from: "hermes-home" },
-    ]);
+    expect(find(dir)).toEqual([{ dir, from: "hermes-home" }]);
+    if (rootAlias) expect(find(other)).toEqual([{ dir: other, from: "hermes-home" }]);
     // Where letter case counts, `PROFILES` is another folder, and `PROFILES\CODER` a home of its own.
-    const upper = join(dir, "PROFILES", "CODER");
+    mkdirSync(upper, { recursive: true });
     fake.realpaths.set(join(dir, "PROFILES"), join(dir, "PROFILES"));
     fake.realpaths.set(upper, upper);
     fake.inos.set(join(dir, "PROFILES"), () => 1n);
@@ -460,9 +465,23 @@ describe.runIf(isWindows)("where homes are on Windows", () => {
   it("takes `HERMES_HOME` as a profile of its root when the folder that holds it is spelled `Profiles` on the disk", () => {
     const root = realpathSync.native(tempDir("oc-find-"));
     const dir = join(root, ".hermes");
-    mkdirSync(join(dir, "Profiles", "coder"), { recursive: true });
-    for (const value of [join(dir, "PROFILES", "CODER"), join(dir, "profiles", "coder")]) {
-      const found = findHermesHomes({ home: root, env: { HERMES_HOME: value }, platform: "win32" });
+    const coder = join(dir, "Profiles", "coder");
+    mkdirSync(coder, { recursive: true });
+    const find = (value: string) =>
+      findHermesHomes({ home: root, env: { HERMES_HOME: value }, platform: "win32" });
+    if (caseCounts(dir)) {
+      // Only a folder called `profiles` holds profiles here.
+      expect(find(coder)).toEqual([
+        { dir: coder, from: "hermes-home" },
+        { dir, from: "default" },
+      ]);
+      expect(find(join(dir, "profiles", "coder"))).toEqual([{ dir, from: "default" }]);
+      return;
+    }
+    const paths = [coder, join(dir, "profiles", "coder")];
+    if (!caseCounts(dirname(coder))) paths.push(join(dir, "PROFILES", "CODER"));
+    for (const value of paths) {
+      const found = find(value);
       expect(found, value).toEqual([{ dir, from: "hermes-home", profile: "coder" }]);
       const home = readHermesHome(dir, { activeProfile: found[0]?.profile ?? "missing" });
       expect(home.bots.map((bot) => [bot.id, bot.active])).toEqual([
@@ -477,12 +496,13 @@ describe.runIf(isWindows)("where homes are on Windows", () => {
     const dir = join(root, ".openclaw-synthetic");
     mkdirSync(dir);
     const upper = join(root, ".OPENCLAW-SYNTHETIC");
-    for (const value of [upper, shortOf(dir)]) {
+    for (const value of [dir, shortOf(dir), ...(caseCounts(root) ? [] : [upper])]) {
       expect(findOpenClawHomes({ home: root, env: { OPENCLAW_STATE_DIR: value } }), value).toEqual([
         { dir: value, from: "state-dir" },
       ]);
     }
     // Where letter case counts, the two spellings are two folders, and each is a home.
+    mkdirSync(upper, { recursive: true });
     fake.realpaths.set(upper, upper);
     expect(findOpenClawHomes({ home: root, env: { OPENCLAW_STATE_DIR: upper } })).toEqual([
       { dir: upper, from: "state-dir" },
@@ -497,7 +517,7 @@ describe.runIf(isWindows)("where homes are on Windows", () => {
     write(join(inside, "openclaw.json"), "{}");
     write(join(root, "elsewhere", "openclaw.json"), "{}");
     expect(chosenHomeKind(join(root, "elsewhere"), [engine])).toBe("openclaw");
-    for (const path of [inside, inside.toUpperCase(), join(shortOf(engine), "bots", "a-bot")]) {
+    for (const path of [inside, ...caseAliases(inside), join(shortOf(engine), "bots", "a-bot")]) {
       expect(chosenHomeKind(path, [engine]), path).toBeUndefined();
     }
   });
@@ -530,12 +550,7 @@ describe.runIf(isWindows)("where homes are on Windows", () => {
       expect(fake.calls, path).toEqual([]);
     }
     // A local folder in any spelling the system takes is still a home.
-    for (const path of [
-      claw,
-      claw.toUpperCase(),
-      claw.toLowerCase(),
-      join(shortOf(root), "claw"),
-    ]) {
+    for (const path of [claw, ...caseAliases(claw), join(shortOf(root), "claw")]) {
       expect(chosenHomeKind(path, []), path).toBe("openclaw");
     }
   });
@@ -1369,7 +1384,7 @@ describe("a Hermes profile that is a link", () => {
     const find = (value: string) =>
       findHermesHomes({ home: root, env: { HERMES_HOME: value }, platform: process.platform });
     // In another letter case too on Windows, where case does not count in the folder.
-    const cased = isWindows && !caseCounts(root);
+    const cased = isWindows && !caseCounts(dir) && !caseCounts(elsewhere);
     const upper = join(dir, "PROFILES", "CODER");
     for (const value of [join(dir, "profiles", "coder"), ...(cased ? [upper] : [])]) {
       expect(find(value), value).toEqual([{ dir, from: "hermes-home", profile: "coder" }]);
@@ -1419,7 +1434,7 @@ describe("a folder `profiles` is a link to", () => {
     // out with `profiles`, as a link.
     for (const value of [
       join(dir, "profiles", "coder"),
-      ...(cased ? [join(dir, "PROFILES", "CODER")] : []),
+      ...(cased && !caseCounts(relocated) ? [join(dir, "PROFILES", "CODER")] : []),
     ]) {
       expect(find(value), value).toEqual([{ dir, from: "hermes-home", profile: "coder" }]);
       const home = readHermesHome(dir, { activeProfile: "coder" });
@@ -1888,6 +1903,15 @@ function caseCounts(folder: string): boolean {
   } finally {
     rmSync(probe);
   }
+}
+
+/** A parent can count case even when the folder containing the last entry does not. */
+function caseAliases(path: string): string[] {
+  if (caseCounts(dirname(path))) return [];
+  const real = realpathSync.native(path);
+  return [path.toUpperCase(), path.toLowerCase()].filter(
+    (alias) => existsSync(alias) && realpathSync.native(alias) === real,
+  );
 }
 
 describe("a folder the reader leaves out, named in another letter case", () => {
