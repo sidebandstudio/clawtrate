@@ -755,8 +755,9 @@ function TaskLevel({
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
       : null;
 
+  // Held at the Library's foot: the lists scroll above it.
   const workspaceRow = (
-    <>
+    <div className="files-foot">
       <h3>Workspace</h3>
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
         <li>
@@ -777,7 +778,7 @@ function TaskLevel({
           </button>
         </li>
       </ul>
-    </>
+    </div>
   );
 
   const form = taskListForm(files);

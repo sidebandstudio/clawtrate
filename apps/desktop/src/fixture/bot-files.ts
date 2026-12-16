@@ -84,6 +84,8 @@ import { chartPicture } from "./files.ts";
 // units (`bot-turned.ts`), for a page's text laid over the page as it is drawn.
 // `artifact-picture` instead adds an answer with a screenshot whose text is too small to read at
 // fit, for zoom and pan (F-117; `bot-screenshot.ts`).
+// `artifact-earlier` sends the first files two days ago and those of `artifact-kinds` today, so the
+// Library shows "Today" over the earlier files folded under "N earlier files".
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
@@ -102,6 +104,7 @@ export const BOT_FILE_SCENES = [
   "artifact-turned",
   "artifact-compare",
   "artifact-compare-long",
+  "artifact-earlier",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -979,12 +982,12 @@ export function botFileScene(
 ): ClawtrateState {
   const start = now - 20 * 60 * SECOND;
   const history = [
-    ...rows(start),
+    ...rows(scene === "artifact-earlier" ? now - 2 * 24 * 60 * 60 * SECOND : start),
     ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
     ...(scene === "artifact-chart" ? rotaRows(start, attachment) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
-    ...(scene === "artifact-kinds" ? kindRows(start) : []),
+    ...(scene === "artifact-kinds" || scene === "artifact-earlier" ? kindRows(start) : []),
     ...(scene === "artifact-guide" ? guideRows(start) : []),
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),

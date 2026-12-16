@@ -6,7 +6,7 @@ import { readPreference, writePreference } from "./preferences.ts";
 import { CONVERSATION_MIN } from "./rail-width.ts";
 
 /** The default width, and the narrowest (tokens.css `--panel-width`). */
-export const PANEL_DEFAULT = 360;
+export const PANEL_DEFAULT = 392;
 /** What a drawer leaves of the conversation at its left (app.css: `calc(100% - 56px)`). */
 export const DRAWER_GAP = 56;
 /** The widest width kept, whatever the window: a width is shown fitted to the window anyway. */
