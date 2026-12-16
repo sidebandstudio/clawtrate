@@ -1,6 +1,8 @@
 import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  artworkSchema,
+  readArtwork,
   COLOUR_KEYS,
   extendedThemeSchema,
   readExtendedTheme,
@@ -319,6 +321,44 @@ describe("Drawing layers", () => {
       expect(layer(path + " 1")).toBeUndefined();
       expect(layer(path.replace("-3200", "-3200.1"))).toBeUndefined();
       expect(layer(path.replace(" 3200", " 3200.1"))).toBeUndefined();
+    }
+  });
+});
+
+describe("a design for an illustration", () => {
+  const { art: _drawing, ...base } = design;
+  const answer = { ...base, imageBrief: "Dusk over the ridge" };
+  it("replaces the drawing grammar with a bounded brief and keeps the checked theme fields", () => {
+    expect(readArtwork(answer, "paint")).toMatchObject({
+      name: "Dusk",
+      imageBrief: answer.imageBrief,
+      scene: "cape",
+      look: style,
+    });
+    expect(readArtwork({ ...answer, imageBrief: "a".repeat(4800) }, "paint")).toBeDefined();
+    for (const patch of [
+      { imageBrief: "a".repeat(4801) },
+      { imageBrief: " " },
+      { imageBrief: 3 },
+      { art },
+      { scene: "unknown" },
+      { layout: {} },
+      { extra: "海".repeat(8192) },
+    ]) {
+      expect(readArtwork({ ...answer, ...patch }, "paint")).toBeUndefined();
+    }
+    for (const kind of ["paint", "revise", "preserve"] as const) {
+      const schema = artworkSchema(kind);
+      expect(schema.properties).not.toHaveProperty("art");
+      expect(JSON.stringify(schema).length).toBeLessThan(ASK_AGENT_SCHEMA_MAX_CHARS);
+    }
+  });
+  it("a new picture requires both, an edit may use either, and preserving never needs a brief", () => {
+    for (const change of ["art", "ui", "both"]) {
+      const value = { ...answer, change, imageBrief: change === "ui" ? "" : answer.imageBrief };
+      expect(Boolean(readArtwork(value, "paint"))).toBe(change === "both");
+      expect(Boolean(readArtwork(value, "preserve"))).toBe(change === "ui");
+      expect(readArtwork(value, "revise")?.change).toBe(change);
     }
   });
 });

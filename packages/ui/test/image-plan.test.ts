@@ -1,3 +1,4 @@
+import { painterFor } from "../src/appearance/designer/illustration.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ImageChoice } from "../src/appearance/designer/ImageChoice.tsx";
@@ -5,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   imagePlan,
   imagePreference,
+  rememberGeneration,
+  wasGenerated,
   rememberImages,
 } from "../src/appearance/designer/image-plan.ts";
 
@@ -99,4 +102,49 @@ it("names the Yes and No buttons, shows the actual decision and locks both durin
   expect(no).toContain('aria-pressed="true">No</button>');
   expect(no).toContain('aria-pressed="false">Yes</button>');
   expect(no.match(/disabled=/g)).toHaveLength(2);
+});
+
+it("does not transfer the right to edit to an imported theme or replacement picture", () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: storage.get.bind(storage),
+    setItem: storage.set.bind(storage),
+  });
+  try {
+    rememberGeneration("original", "blue");
+    expect(wasGenerated("original", "blue")).toBe(true);
+    expect(wasGenerated("import", "blue")).toBe(false);
+    expect(wasGenerated("original", "red")).toBe(false);
+    storage.set("clawtrate.studio.generated", "invalid");
+    expect(wasGenerated("original", "blue")).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("chooses only an offered plan and never falls back from a selected subscription", () => {
+  const codex = {
+    name: "Codex",
+    recipient: "Codex",
+    models: [{ id: "alpha", name: "Alpha" }],
+    subscription: "codex",
+    illustration: true,
+  } as const;
+  const work = { ...codex, subscription: "work", models: [...codex.models] };
+  const other = {
+    name: "Claude Code",
+    subscription: "claude",
+    models: [{ id: "one", name: "One" }],
+  };
+  const offered = { ...codex, models: [...codex.models] };
+  expect(painterFor([other, work], { subscription: "claude", model: "one" })).toBeUndefined();
+  expect(painterFor([other, offered, work], { subscription: "claude", model: "one" })).toEqual({
+    subscription: "codex",
+    model: "alpha",
+  });
+  expect(
+    painterFor([offered, work], { subscription: "work", model: "alpha", effort: "low" }),
+  ).toEqual({ subscription: "work", model: "alpha", effort: "low" });
+  const { illustration: _flag, ...old } = work;
+  expect(painterFor([offered, old], { subscription: "work", model: "alpha" })).toBeUndefined();
 });

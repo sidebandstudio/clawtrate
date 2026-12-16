@@ -2568,3 +2568,107 @@ describe("Undo a prompt copied over New", () => {
     });
   }
 });
+
+describe("Studio waits for artwork", () => {
+  const source = {
+    ...MIDNIGHT,
+    name: "First light",
+    scene: "cape",
+    inspiration: "Gold on navy.",
+    change: "both",
+    imageBrief: "Paint the coast at dawn.",
+    style: {
+      font: "sans",
+      density: "regular",
+      shape: "soft",
+      composer: "framed",
+      rail: "stripe",
+      finish: "solid",
+      depth: "balanced",
+    },
+    layout: {
+      frame: "full",
+      shot: "wide",
+      effect: "none",
+      aura: "none",
+      motion: "still",
+      emblem: "none",
+      heading: "sans",
+      trim: "quiet",
+      composer: "plain",
+      leftFocus: 16,
+      rightFocus: 84,
+      heightFocus: 40,
+    },
+  };
+  const artwork = { subscription: "codex", model: "paint", references: false };
+  const withImages = { ...CHOICE, artwork, recipient: "Claude Code" };
+  function start() {
+    const { host, did } = fakeHost();
+    host.extended = () => true;
+    host.prepareArtwork = vi.fn(async () => ({ wallpaper: "id" }));
+    const { bridge, answer, sent } = heldBridge();
+    const session = createDesignerSession(bridge);
+    session.type("First light");
+    return { host, did, answer, sent, session };
+  }
+
+  it("sends just the brief and chosen previews to the plan, and saves nothing when it refuses", async () => {
+    const { host, did, answer, sent, session } = start();
+    const pictures = [
+      { preview: "one", wire: "a" },
+      { preview: "two", wire: "b" },
+    ];
+    session.attach(pictures);
+    const job = session.ask(host, { ...withImages, artwork: { ...artwork, references: true } });
+    answer({ answer: source });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({
+      type: "askAgent",
+      subscription: "codex",
+      model: "paint",
+      illustration: true,
+      prompt: source.imageBrief,
+      images: ["a", "b"],
+      wait: "long",
+    });
+    expect(session.get().artwork?.line).toBe("Editing artwork");
+    answer({ kind: "image-limit", refused: "Limit" });
+    await job;
+    expect(session.get()).toMatchObject({
+      asking: false,
+      question: "First light",
+      references: pictures,
+      turns: [],
+      failure: "Your ChatGPT image allowance is used up. Try later or set Use GPT Image Gen to No.",
+    });
+    expect(did).toEqual([]);
+  });
+
+  it("Stop ends the second question and a late answer cannot paint, save or add history", async () => {
+    const { host, did, answer, sent, session } = start();
+    const job = session.ask(host, withImages);
+    answer({ answer: source });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    session.stop();
+    expect(await job).toEqual({ stopped: true });
+    expect(sent[2]).toEqual({ type: "stopAskingAgent" });
+    answer({ answer: { route: "chatgpt", model: "gpt-image", photo: "ignored" } });
+    expect(host.prepareArtwork).not.toHaveBeenCalled();
+    expect(session.get()).toMatchObject({ turns: [], question: "First light", asking: false });
+    expect(did).toEqual([]);
+  });
+
+  it("an invalid plan or an unsupported image choice cannot turn into a normal question", async () => {
+    const { host, did, answer, sent, session } = start();
+    const job = session.ask(host, withImages);
+    answer({ answer: { ...source, imageBrief: " " } });
+    expect(await job).toEqual({
+      failure: "The layout didn’t pass validation. Your current theme is unchanged.",
+    });
+    host.extended = () => false;
+    await session.ask(host, withImages);
+    expect(sent).toHaveLength(1);
+    expect(did).toEqual([]);
+  });
+});
