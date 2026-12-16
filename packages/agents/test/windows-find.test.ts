@@ -1425,16 +1425,13 @@ describe("the first program on the PATH, on Windows, with the platform passed in
 });
 
 describe("Codex on Windows, with the platform passed in", () => {
-  it("is the program its npm launcher's script starts, from the package for this processor", async () => {
+  it("is the program its npm launcher's script starts, from the package for this processor as Codex declares it, never one an earlier or interrupted install left", async () => {
     expect(await findCodex(pathOf(NPM), undefined, windowsHost(npmCodex()))).toBe(
       `${CODEX_PLATFORMS}\\codex-win32-x64\\${CODEX_X64}`,
     );
     expect(await findCodex(pathOf(NPM), undefined, windowsHost(npmCodex(), {}, "arm64"))).toBe(
       `${CODEX_PLATFORMS}\\codex-win32-arm64\\vendor\\aarch64-pc-windows-msvc\\bin\\codex.exe`,
     );
-  });
-
-  it("takes npm's package for this processor only as Codex declares it, never one an earlier or interrupted install left", async () => {
     const own = `${NPM}\\node_modules\\@openai\\codex\\package.json`;
     const platform = `${CODEX_PLATFORMS}\\codex-win32-x64\\package.json`;
     const program = `${CODEX_PLATFORMS}\\codex-win32-x64\\${CODEX_X64}`;
