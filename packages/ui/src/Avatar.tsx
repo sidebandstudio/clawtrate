@@ -23,7 +23,14 @@ import "./styles/avatars.css";
 
 /** The states a creature can show (conversation.md, section 4). */
 export type FaceState =
-  "idle" | "thinking" | "working" | "waiting" | "blocked" | "done" | "failed" | "stopped";
+  | "idle"
+  | "thinking"
+  | "working"
+  | "waiting"
+  | "blocked"
+  | "done"
+  | "failed"
+  | "stopped";
 
 const easing = ([a, b, c, d]: [number, number, number, number]) =>
   `cubic-bezier(${a}, ${b}, ${c}, ${d})`;

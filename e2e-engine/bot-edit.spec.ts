@@ -12,7 +12,7 @@ import { seedBot, seedCommand } from "./seed.ts";
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 const hero = (page: Page) => page.locator(".work-hero");
 
 /** A new bot's page, with its Work pane open. */

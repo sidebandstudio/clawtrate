@@ -1042,7 +1042,13 @@ export function routineMessage(item: TranscriptItem): InterSessionMessage {
 
 /** The receiving card's states: the recipient's own run. */
 export type ReceivedState =
-  "queued" | "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
+  | "queued"
+  | "working"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "stopped"
+  | "unknown";
 
 /** [mark, word, tone] for each receiving state. */
 export const RECEIVED_STATES: Record<

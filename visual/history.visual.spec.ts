@@ -12,7 +12,7 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 const PIP_WEEK = "bot=pip&task=agent:pip:week";
 
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 const shown = (page: Page) => page.locator(".title-pill");
 
 test.describe("back and forward, desktop", () => {

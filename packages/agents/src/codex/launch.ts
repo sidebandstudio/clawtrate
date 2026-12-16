@@ -274,7 +274,7 @@ export const CODEX_NO_TOOLS: readonly string[] = [
 /**
  * One `codex exec` that answers a question, as `codexNameCall` asks for a name, on the model the
  * person chose at the requested effort or its own default. Each tool is off (`CODEX_NO_TOOLS`)
- * on top of the read-only sandbox: it answers from the prompt alone.
+ * on top of the read-only sandbox: it answers from the prompt and any attached previews.
  */
 export function codexAskCall(
   input: AskOnceInput,
@@ -282,9 +282,22 @@ export function codexAskCall(
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): ProgramCall {
-  const args = codexExecArgs(toolServers, input, CODEX_NO_TOOLS);
-  return codexCall(args, input, askPrompt(input.prompt, input.schema), codexPath, host);
+  const args = codexExecArgs(toolServers, input, [
+    "--json",
+    ...CODEX_NO_TOOLS,
+    ...(input.images ?? []).flatMap((_, index) => ["--image", previewName(index)]),
+  ]);
+  return codexCall(
+    args,
+    input,
+    askPrompt(input.prompt, input.schema, input.images),
+    codexPath,
+    host,
+  );
 }
+
+/** Relative to the engine's private, temporary question folder. */
+export const previewName = (index: number) => "preview-" + (index + 1) + ".png";
 
 /** `codex exec`'s arguments for one call, with `extra` settings ahead of the prompt's `-`. */
 function codexExecArgs(

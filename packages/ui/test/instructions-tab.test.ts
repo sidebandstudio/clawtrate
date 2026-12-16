@@ -6,6 +6,7 @@
 import { GUIDES_SECTION, type ClawtrateBridge, type InstructionRead } from "@clawtrate/core";
 import type { MarkdownPreview } from "../src/work/markdown-preview.ts";
 import { parseMarkdownTree } from "../src/work/markdown-tree.ts";
+import { PART_ART } from "../src/work/art/PartArt.tsx";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -470,5 +471,40 @@ describe("F-772: the sheet's status line", () => {
     expect(sheetStatus({ ...base, saved: true })).toBe("Saved");
     expect(sheetStatus({ ...base, preview: true })).toBe("Preview");
     expect(sheetStatus(base)).toBe("Type to edit");
+  });
+});
+
+describe("the Instructions tab's pictures", () => {
+  const pictures = () => all((node) => node.type === "img");
+
+  it("a clipboard beside AGENTS.md, masks beside Personality and a book beside Memory, none spoken", async () => {
+    await open();
+    const sheet = all((node) => node.props["data-testid"] === "instructions-AGENTS.md")[0]!;
+    const header = sheet.findAll((node) => node.type === "header")[0]!;
+    expect(header.findAll((node) => node.type === "img").map((node) => node.props.src)).toEqual([
+      PART_ART["AGENTS.md"],
+    ]);
+    for (const part of ["SOUL.md", "memory"] as const) {
+      const link = all((node) => node.props["data-open"] === part)[0]!;
+      const img = link.findAll((node) => node.type === "img");
+      expect(img.map((node) => node.props.src)).toEqual([PART_ART[part]]);
+    }
+    expect(new Set(pictures().map((node) => node.props.src)).size).toBe(3);
+    for (const img of pictures()) expect(img.props.alt).toBe("");
+    expect(pictures().map((node) => [node.props.width, node.props.height])).toEqual([
+      [33, 33],
+      [31, 31],
+      [31, 31],
+    ]);
+  });
+
+  it("Personality's own sheet carries the masks beside SOUL.md", async () => {
+    await open();
+    await act(async () =>
+      (all((node) => node.props["data-open"] === "SOUL.md")[0]!.props.onClick as () => void)(),
+    );
+    expect(pictures().map((node) => [node.props.src, node.props.alt])).toEqual([
+      [PART_ART["SOUL.md"], ""],
+    ]);
   });
 });

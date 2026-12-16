@@ -6,28 +6,36 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats"
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
         - listitem:
+          - button "Marlow's chats" [expanded]
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+          - list "Marlow's tasks":
+            - listitem:
+              - button "Main"
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Marlow's tasks":
-        - listitem:
-          - button "Main"
   - status
   - button "Routines"
   - button "This Mac, running."

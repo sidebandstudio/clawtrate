@@ -12,7 +12,7 @@ const PHONE = SIZES.find((size) => size.phone)!;
 
 /** A bot's row in the rail, by its name ("Otto, working, 14 tasks, unread"). */
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 test.describe("the title pill", () => {
   test.use(contextFor(WIDE, "light"));
@@ -28,7 +28,7 @@ test.describe("the title pill", () => {
 test.describe("the rail", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("the open bot's tasks show under the bot list: six, then all fifteen, Main among them", async ({
+  test("F-792: Show N more lists older tasks and the open task stays visible when folded", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -39,29 +39,46 @@ test.describe("the rail", () => {
       "Otto, working, 14 tasks, unread, home server operations",
     );
     const list = page.getByRole("list", { name: "Otto's tasks" });
-    await expect(list.locator("xpath=ancestor::li[1]")).toHaveClass("rail-tasks");
+    await expect(list.locator("xpath=ancestor::li[1]")).toHaveClass("bot-group");
     const rows = list.locator('[data-testid="task"], [data-testid="main-task"]');
-    await expect(rows).toHaveCount(6);
-    await page.getByRole("button", { name: "Show all 15" }).click();
+    await expect(rows).toHaveCount(4);
+    await page.getByRole("button", { name: "Show 11 more" }).click();
     await expect(rows).toHaveCount(15);
     await expect(list.getByTestId("main-task")).toHaveAccessibleName("Main");
-    await page.getByRole("button", { name: "Show fewer" }).click();
-    await expect(rows).toHaveCount(6);
+    const oldest = rows.last();
+    const key = await oldest.getAttribute("data-key");
+    await oldest.click();
+    await list.getByRole("button", { name: "Show less" }).click();
+    await expect(rows).toHaveCount(4);
+    await expect(rows.first()).toHaveAccessibleName("Main");
+    await expect(rows.last()).toHaveAttribute("data-key", key!);
+    await page.getByRole("button", { name: "Otto's chats" }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAttribute("data-key", key!);
+    await expect(rows).toHaveAttribute("aria-current", "true");
+    await otto.click();
+    await expect(rows).toHaveCount(4);
   });
 
-  test("a bot never unfolds in place: its row has no fold, and the tasks below follow the open bot", async ({
+  test("F-796: unfolding another bot leaves the conversation alone and survives opening other bots and reloading", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
-    await bot(page, "Otto").hover();
-    await expect(page.getByRole("button", { name: "Hide Otto's tasks" })).toHaveCount(0);
-    await expect(page.getByTestId("bot-list").locator(".bot-group .task-list")).toHaveCount(0);
-    await bot(page, "Pip").click();
-    await expect(page.getByRole("list", { name: "Pip's tasks" })).toBeVisible();
+    const toggle = page.getByRole("button", { name: "Pip's chats" });
+    await expect(toggle).toHaveAttribute("title", "Show Pip's chats");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Hide Pip's chats");
+    await expect(bot(page, "Otto")).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("task-list")).toHaveCount(2);
+    await bot(page, "Marlow").click();
     await expect(page.getByRole("list", { name: "Otto's tasks" })).toHaveCount(0);
-    await expect(bot(page, "Pip")).not.toHaveAttribute("aria-expanded");
-    // The open bot's summary stays on its row.
-    await expect(bot(page, "Otto").locator(".presence[data-state='working']")).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await page.reload();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("button", { name: "Fold all bots" }).click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await page.getByRole("button", { name: "Show all chats" }).click();
+    await expect(page.getByTestId("task-list")).toHaveCount(5);
   });
 
   test("a task chosen in the rail stays open when a newer task of its bot appears", async ({
@@ -123,7 +140,7 @@ test.describe("the rail", () => {
     await expect(pill).toHaveAccessibleName("Pip. Show details.");
   });
 
-  test("F-767: from the keyboard, Left goes from a task to the open bot and Right back to its open task", async ({
+  test("F-767: from the keyboard, Left goes from a task to its bot and Right to Main without switching tasks", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -132,11 +149,11 @@ test.describe("the rail", () => {
       "Otto, Disk almost full on the media box. Show details.",
     );
     const tasks = page.getByRole("list", { name: "Otto's tasks" });
-    await tasks.getByTestId("task").nth(3).focus();
+    await tasks.getByTestId("task").nth(2).focus();
     await page.keyboard.press("ArrowLeft");
     await expect(bot(page, "Otto")).toBeFocused();
     await page.keyboard.press("ArrowRight");
-    await expect(tasks.locator('[aria-current="true"]')).toBeFocused();
+    await expect(tasks.getByTestId("main-task")).toBeFocused();
     await expect(tasks.locator('[aria-current="true"]')).toHaveText(
       /Disk almost full on the media box/,
     );
@@ -257,11 +274,14 @@ test.describe("the rail", () => {
     await bot(page, "Juniper").focus();
     await page.keyboard.press("ArrowRight");
     const juniper = page.getByRole("list", { name: "Juniper's tasks" });
-    // Juniper had nothing open: its main conversation, focused in its tasks.
+    await expect(bot(page, "Juniper")).toBeFocused();
+    await expect(bot(page, "Otto")).toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("ArrowRight");
     await expect(juniper.getByTestId("main-task")).toBeFocused();
     await page.keyboard.press("ArrowLeft");
     await expect(bot(page, "Juniper")).toBeFocused();
-    await expect(bot(page, "Juniper")).toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("ArrowLeft");
+    await expect(juniper).toHaveCount(0);
     await page.keyboard.press("ArrowDown");
     await expect(bot(page, "Marlow")).toBeFocused();
     // Recent activity first: Otto's run is the newest.
@@ -281,6 +301,7 @@ test.describe("the rail", () => {
     await expect(page.getByTestId("rail-tooltip")).toHaveText(
       "Rotate the logs on every machine in the rack before the disks fill up again",
     );
+    await page.locator(".show-all").click();
     await page.getByTestId("task").filter({ hasText: "Router firmware" }).focus();
     await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
   });
@@ -944,6 +965,7 @@ test.describe("a failed history", () => {
     ]);
     await unload(page, [BACKUP, CERT]);
     await otto(page, "Weekly backup check");
+    await page.locator(".show-all").click();
     await otto(page, "Certificate renewal warning");
     await expect(page.locator(".title-pill-task")).toHaveText("Certificate renewal warning");
     await expect(page.getByText(SLOTS)).toBeVisible();
@@ -1189,7 +1211,7 @@ test.describe("a failed history", () => {
 test.describe("the phone", () => {
   test.use(contextFor(PHONE, "light"));
 
-  test("F-767: tapping a bot shows its tasks under the list; a task, or the open bot again, opens; Back returns", async ({
+  test("F-767: tapping a bot shows its tasks under its name; a task, or the open bot again, opens; Back returns", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -1356,30 +1378,31 @@ test.describe("a task row's time", () => {
   test("each row shows its latest activity, aligned, without growing the row", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     const rows = page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task");
-    await expect(rows).toHaveCount(6);
+    await page.locator(".show-all").click();
+    await expect(rows).toHaveCount(14);
     const measured = await rows.evaluateAll((buttons) =>
-      buttons.map((button) => ({
-        height: button.getBoundingClientRect().height,
-        time: button.querySelector(".task-time")?.textContent ?? "",
-        size: getComputedStyle(button.querySelector(".task-time")!).fontSize,
-        right: button.querySelector(".task-time")!.getBoundingClientRect().right,
-        description: button.getAttribute("aria-description") ?? "",
-      })),
+      buttons
+        .filter((row) => row.querySelector(".task-time"))
+        .map((button) => ({
+          height: button.getBoundingClientRect().height,
+          time: button.querySelector(".task-time")?.textContent ?? "",
+          size: getComputedStyle(button.querySelector(".task-time")!).fontSize,
+          right: button.querySelector(".task-time")!.getBoundingClientRect().right,
+          description: button.getAttribute("aria-description") ?? "",
+        })),
     );
-    expect(measured.map((row) => row.time)).toEqual([
-      "now",
-      "5:36 PM",
-      "2:34 PM",
-      "Yesterday",
-      "Sat",
-      "Fri",
+    expect(measured.slice(0, 4).map((row) => row.time)).toEqual(["4m", "1d", "2d", "3d"]);
+    expect(measured.slice(0, 4).map((row) => row.description)).toEqual([
+      "Last activity 5:36 PM",
+      "Last activity Yesterday",
+      "Last activity Sat",
+      "Last activity Fri",
     ]);
     for (const row of measured) {
-      expect(row.height).toBeCloseTo(39, 1);
+      expect(row.height).toBeCloseTo(32, 1);
       expect(row.size).toBe("12px");
-      // Rows with a mark (running, unread) and without one share the time's edge.
       expect(Math.abs(row.right - measured[0]!.right)).toBeLessThan(0.5);
-      expect(row.description).toBe(`Last activity ${row.time}`);
+      expect(row.description).toMatch(/^Last activity .+/);
     }
   });
 });

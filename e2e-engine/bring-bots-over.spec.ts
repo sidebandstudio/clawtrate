@@ -109,8 +109,8 @@ async function bringsBoth(
     await expect(page.getByTestId("first-run")).toHaveCount(0);
 
     const rail = page.getByTestId("bot-list");
-    await expect(rail.getByRole("button", { name: /^Pebble\b/ })).toBeVisible();
-    await expect(rail.getByRole("button", { name: /^Scout\b/ })).toBeVisible();
+    await expect(rail.getByRole("button", { name: /^Pebble(,|$)/ })).toBeVisible();
+    await expect(rail.getByRole("button", { name: /^Scout(,|$)/ })).toBeVisible();
     const transcript = page.getByTestId("transcript");
     await expect(transcript.getByText("Standup at ten.")).toBeVisible();
     const line = transcript.getByTestId("fresh-start");

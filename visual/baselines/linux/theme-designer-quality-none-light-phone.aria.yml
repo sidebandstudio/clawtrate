@@ -1,0 +1,20 @@
+- region "Studio":
+  - status: Current theme
+  - strong: Midnight Gold
+  - heading "Studio" [level=4]
+  - button "Undo"
+  - group "Theme action":
+    - button "Refine" [pressed]
+    - button "New"
+  - log "Theme conversation":
+    - paragraph: midnight blue with soft gold accents
+    - paragraph:
+      - text: Created and saved Midnight Gold.
+      - button "View in chat"
+  - textbox "Describe a theme":
+    - /placeholder: Refine Midnight Gold colors…
+  - button "Attach image"
+  - 'button "Choose theme model: Codex, Luna"': Luna
+  - button "Surprise me"
+  - button "Apply and save theme" [disabled]
+  - paragraph: Uses your plan, like any message.

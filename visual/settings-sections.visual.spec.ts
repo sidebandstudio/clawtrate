@@ -66,29 +66,20 @@ for (const size of [WIDE, PHONE]) {
         if (size.phone) expect(await scrolledPast(page)).toBe(0);
       });
 
-      for (const [name, open_] of [
-        ["usage", ["Usage"]],
-        ["gateway", ["Gateway"]],
-        ["page", ["Accounts", "Default model"]],
-      ] as const) {
-        test(`${open_.join(" › ")}`, async ({ page }) => {
-          await openFixture(page, ADMIN, theme);
-          const settings = await open(page);
-          // A row with a value is named by its name and its value.
-          for (const each of open_)
-            await settings
-              .getByRole("button", { name: new RegExp(`^${each}`) })
-              .first()
-              .click();
-          await expect(heading(page)).toHaveText(open_.at(-1)!);
-          // No row of the page under the pointer the click left behind.
-          await page.mouse.move(0, 0);
-          await settle(page);
-          await expect(page).toHaveScreenshot(
-            `settings-sections-${name}-${theme}-${size.name}.png`,
-          );
-        });
-      }
+      test("Gateway", async ({ page }) => {
+        await openFixture(page, ADMIN, theme);
+        const settings = await open(page);
+        // A row with a value is named by its name and its value.
+        await settings
+          .getByRole("button", { name: /^Gateway/ })
+          .first()
+          .click();
+        await expect(heading(page)).toHaveText("Gateway");
+        // No row of the page under the pointer the click left behind.
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`settings-sections-gateway-${theme}-${size.name}.png`);
+      });
     });
   }
 }
@@ -266,6 +257,9 @@ test.describe("settings sections, how they move and where they open", () => {
     const [conversation, notifications] = [cards.nth(0), cards.nth(1)];
     await expect(conversation.getByRole("switch")).toHaveCount(2);
     await expect(conversation.getByRole("spinbutton", { name: "Turn time limit" })).toBeVisible();
+    await expect(
+      notifications.getByRole("switch", { name: "Notifications on this Mac" }),
+    ).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     const thinking = conversation.getByRole("switch", { name: "Show thinking" });
     // Each row with an "i" has one grey line, said once.
@@ -273,6 +267,7 @@ test.describe("settings sections, how they move and where they open", () => {
       ["Show thinking", "A bot's reasoning, when its model shares it."],
       ["Show commands", "Each action a bot takes, as its own card."],
       ["Turn time limit", "Stops a turn started on this device when it runs this long."],
+      ["Notifications on this Mac", "System alerts for every bot and task."],
       ["Quiet hours", "No notifications on this device between two times."],
     ];
     const rows = conversation

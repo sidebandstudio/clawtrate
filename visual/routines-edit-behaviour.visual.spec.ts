@@ -225,7 +225,7 @@ test.describe("1440", () => {
     await openFixture(page, ADMIN, "light");
     await onEngine(page);
     const bot = (name: string) =>
-      page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+      page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
     for (const name of ["Marlow", "Pip"]) {
       await bot(name).click();
       await page.getByRole("button", { name: "Routines", exact: true }).click();

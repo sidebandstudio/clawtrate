@@ -45,7 +45,13 @@ const planName = (value: unknown): ClaudePlanName | null =>
  * `unavailable`: no desktop host (the phone, the web), or a page or a connection that changed.
  */
 export type ClaudeCodeStatus =
-  "plan" | "other" | "signed-out" | "not-found" | "unknown" | "elsewhere" | "unavailable";
+  | "plan"
+  | "other"
+  | "signed-out"
+  | "not-found"
+  | "unknown"
+  | "elsewhere"
+  | "unavailable";
 
 /**
  * What a press of the plan's card showed (F-681): the card's mode, checked on this Mac (`local`)

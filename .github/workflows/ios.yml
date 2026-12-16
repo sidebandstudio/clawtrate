@@ -2,19 +2,14 @@ name: iOS
 
 # What runs when:
 # - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
-#   within 120 minutes. They start no development gateway, so the job installs no OpenClaw. It runs
-#   when a pull request changes the iPhone app, this workflow, the engine packages the phone runs
-#   on, or a file the checks import from elsewhere (test/ci-ios-gate.test.ts checks that list).
-# - The 09:00 nightly, the 06:00 nightly and a run started by hand run every check: six "engine-"
-#   jobs and "duo", each within 180 minutes. A run by hand can name one check instead.
+#   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow, the
+#   engine packages the phone runs on, or a file the checks import from elsewhere
+#   (test/ci-ios-gate.test.ts checks that list).
+# - The 09:00 nightly and a run started by hand run every check: six "engine-" jobs and "duo",
+#   each within 180 minutes. A run by hand can name one check instead.
 #
-# The 09:00 nightly tests the OpenClaw version docs/decisions.md pins, the 06:00 one npm's newest
-# OpenClaw, the version Update OpenClaw moves a person's gateway to, and a run started by hand the
-# version or dist-tag it names, the pinned one by default. The checks start a development gateway,
-# which runs only the versions tools/dev-gateway/src/versions.ts lists (pinned.ts refuses the
-# rest), so another version fails when that gateway starts. On the newest-version nightly that
-# failure is the signal that the tool needs bringing up for a new OpenClaw. Neither nightly gates anything: each keeps its failures in an issue of its
-# own. Shared code under packages/ other than the engine's is checked by the nightlies on main.
+# Every check runs on Clawtrate's own engine, so no Simulator job installs OpenClaw. The nightly
+# does not gate merges: it keeps its failures in one open issue until a later run passes.
 on:
   pull_request:
     paths:
@@ -27,18 +22,9 @@ on:
       - "apps/desktop/src/host/runtime.ts"
       - "apps/desktop/src/host/engine-runtime.ts"
   schedule:
-    # The pinned OpenClaw. The resolve and report jobs tell this run from the one below by
-    # github.event.schedule.
     - cron: "0 9 * * *"
-    # npm's newest OpenClaw, ending before the run above starts. The resolve and report jobs find
-    # this run by this string, so keep them equal to it (test/ci-ios-gate.test.ts checks it).
-    - cron: "0 6 * * *"
   workflow_dispatch:
     inputs:
-      openclaw:
-        description: OpenClaw version or npm dist-tag to test. The development gateway runs only the versions tools/dev-gateway/src/versions.ts lists; another fails when it starts.
-        type: string
-        default: "2026.10.6"
       shots:
         description: Save each check's screenshots in light and dark, and upload them for 3 days.
         type: boolean
@@ -62,43 +48,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # One OpenClaw version for every Simulator job of the run, even if a dist-tag moves while it
-  # runs. A pull request's job installs none, so it resolves none. The 09:00 nightly and a
-  # hand-started run that names none get the pinned version, the 06:00 nightly npm's newest, and
-  # a hand-started run the version or dist-tag it names. npm never reads the input as a spec: it
-  # must be, by exact match, one of the package's dist-tags or one of its published versions, so
-  # no range, alias, URL or file gets through.
-  # The check input is checked here too, before any macOS runner starts, and only this job's
-  # output passes it on.
+  # Validate the optional check input before any macOS runner starts, and pass it on as output.
   resolve:
-    name: OpenClaw version
+    name: Validate check input
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      version: ${{ steps.resolve.outputs.version }}
       check: ${{ steps.check.outputs.check }}
     steps:
-      - id: resolve
-        if: github.event_name != 'pull_request'
-        env:
-          SPEC: ${{ inputs.openclaw || (github.event.schedule == '0 6 * * *' && 'latest') || '2026.10.6' }}
-        run: |
-          if [[ ! "$SPEC" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
-            echo "::error::The openclaw input must be 1 to 64 letters, digits, periods, hyphens or underscores."
-            exit 1
-          fi
-          meta=$(npm view openclaw --json dist-tags versions)
-          version=$(jq -r --arg spec "$SPEC" '
-            .versions as $all
-            | (.["dist-tags"][$spec] // ($all | map(select(. == $spec)) | first)) as $v
-            | select($v != null and ($all | any(. == $v))) | $v' <<< "$meta")
-          exact='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
-          if [[ ! "$version" =~ $exact ]] || [[ "$version" =~ \.(tgz|tar\.gz|tar)$ ]]; then
-            echo "::error::The openclaw input is not a dist-tag or published version of OpenClaw on npm."
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Testing OpenClaw $version (openclaw@$SPEC)" | tee -a "$GITHUB_STEP_SUMMARY"
       # The characters the checks' titles use, and no line break, so the start can't add a line of
       # its own to the output. Whether it starts exactly one title is jobs.ts's question, below.
       - id: check
@@ -172,14 +129,6 @@ jobs:
             exit 1
           fi
           echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
-      # The engine checks, a pull request's and an engine job's, start no development gateway.
-      - if: matrix.job != 'pr' && !startsWith(matrix.job, 'engine-')
-        env:
-          OPENCLAW_UNDER_TEST: ${{ needs.resolve.outputs.version }}
-        run: npm install --global "openclaw@$OPENCLAW_UNDER_TEST"
-      # The development gateway runs this runner's copy, the version resolve chose.
-      - if: matrix.job != 'pr' && !startsWith(matrix.job, 'engine-')
-        run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       - name: Install Maestro
         working-directory: ${{ runner.temp }}
         run: |
@@ -262,7 +211,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ios-report-${{ github.event.schedule == '0 6 * * *' && 'newest' || 'pinned' }}
+      group: ios-report
       cancel-in-progress: false
     permissions:
       issues: write
@@ -271,8 +220,6 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RESOLVE: ${{ needs.resolve.result }}
       RESULT: ${{ needs.simulator.result }}
-      VERSION: ${{ needs.resolve.outputs.version }}
-      NEWEST: ${{ github.event.schedule == '0 6 * * *' }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       LABEL: "ci: daily ios"
     steps:
@@ -281,21 +228,16 @@ jobs:
           [ "$RESULT" = skipped ] && exit 0
           title="The daily iPhone Simulator check is failing"
           about="The daily iPhone Simulator check on main is failing"
-          if [ "$NEWEST" = true ]; then
-            LABEL="ci: ios openclaw latest"
-            title="The iPhone Simulator check against the newest OpenClaw is failing"
-            about="The nightly iPhone Simulator check against npm's newest OpenClaw is failing on main"
-          fi
           open=$(gh issue list --state open --label "$LABEL" --json number --jq '.[0].number // empty')
           if [ "$RESULT" = success ]; then
             if [ -n "$open" ]; then
-              gh issue close "$open" --comment "The scheduled run $RUN_URL passed with OpenClaw $VERSION on main at $GITHUB_SHA."
+              gh issue close "$open" --comment "The scheduled run $RUN_URL passed on main at $GITHUB_SHA."
             fi
             exit 0
           fi
           ended=failed
           [ "$RESULT" = cancelled ] && ended="did not finish in its time limit"
-          message="The scheduled run $RUN_URL $ended with OpenClaw ${VERSION:-(not resolved)} on main at $GITHUB_SHA."
+          message="The scheduled run $RUN_URL $ended on main at $GITHUB_SHA."
           if [ -n "$open" ]; then
             gh issue comment "$open" --body "$message"
           else

@@ -163,7 +163,6 @@ export type ListenFlags = {
   "rotate-access-secret": boolean;
   "no-access-token": boolean;
   "dev-gateway": boolean;
-  "setup-look": boolean;
 };
 
 /**
@@ -184,7 +183,7 @@ export function listenChoice(
     const host = flags.host ?? (flags["no-access-token"] ? "127.0.0.1" : "0.0.0.0");
     return { host, publicOrigin: null };
   }
-  for (const flag of ["no-access-token", "dev-gateway", "setup-look"] as const) {
+  for (const flag of ["no-access-token", "dev-gateway"] as const) {
     if (flags[flag]) throw new Error(`--private cannot be used with --${flag}.`);
   }
   // Node makes up a Windows file's group and other bits, so the owner-only checks on the

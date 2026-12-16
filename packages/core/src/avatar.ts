@@ -621,7 +621,9 @@ function choiceText(chunk: PngChunk, keyword: number[]): string | null {
 
 /** What a PNG data URL from the gateway is: someone's own picture, a creature, or not a picture to show. */
 export type PictureRead =
-  { kind: "plain" } | { kind: "creature"; choice: AvatarChoice } | { kind: "invalid" };
+  | { kind: "plain" }
+  | { kind: "creature"; choice: AvatarChoice }
+  | { kind: "invalid" };
 
 /** A well-formed PNG data URL within the limit as its bytes and chunks, whatever tags it carries; or null. */
 function pngOf(url: string): { bytes: Uint8Array; chunks: PngChunk[] } | null {
@@ -709,7 +711,8 @@ export function pictureWithChoice(url: string, choice: AvatarChoice): string | n
 
 /** What a bot's avatar is: its chosen or default creature, or its own picture. */
 export type BotAvatar =
-  { kind: "creature"; choice: AvatarChoice; chosen: boolean } | { kind: "image"; url: string };
+  | { kind: "creature"; choice: AvatarChoice; chosen: boolean }
+  | { kind: "image"; url: string };
 
 const read = new Map<string, PictureRead>();
 
@@ -1220,7 +1223,13 @@ export type AvatarScene = {
  * before the eyes, inside each eye, after the mouth, or in a Shellfolk's neck.
  */
 export type AvatarLayer =
-  "after-body" | "before-opening" | "on-top" | "before-eyes" | "in-eye" | "after-mouth" | "in-neck";
+  | "after-body"
+  | "before-opening"
+  | "on-top"
+  | "before-eyes"
+  | "in-eye"
+  | "after-mouth"
+  | "in-neck";
 
 /** Where an accessory's own origin goes, its size, its turn in degrees, and its layer. */
 export type AvatarSocket = {

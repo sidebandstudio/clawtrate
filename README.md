@@ -50,7 +50,7 @@ In **Settings** → **Updates**, choose **Check for Updates**, **Download** and 
 - Join the iPhone app, still in development, to a machine with a code from **Settings** → **Machines**.
 - Run the same interface from a checkout on macOS, or in a browser through the web preview host.
 
-The plan lives in [docs/roadmap.md](docs/roadmap.md), and every part of it has an issue.
+Open work is tracked in GitHub issues.
 
 ## Run from a checkout
 
@@ -75,8 +75,6 @@ For using the app, read the [Clawtrate docs](https://clawtrate.dev/docs/). For c
 | ---------------------------------------------- | -------------------------------------------------------- |
 | [docs/development](docs/development/README.md) | Running, testing and packaging Clawtrate from a checkout |
 | [docs/engine-v2.md](docs/engine-v2.md)         | The engine, and how the pieces fit together              |
-| [docs/roadmap.md](docs/roadmap.md)             | What is left to build, and who has each part             |
-| [docs/parity.md](docs/parity.md)               | The definition of done, one checked behavior per row     |
 | [docs/decisions.md](docs/decisions.md)         | Why things are the way they are                          |
 | [docs/README.md](docs/README.md)               | Every document in the repository                         |
 

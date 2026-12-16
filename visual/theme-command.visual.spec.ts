@@ -13,6 +13,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { endThemeQuestion, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -56,6 +57,7 @@ for (const [size, theme] of [
       await field.press("Enter");
       await expect(composer.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
       await expect(field).toHaveAttribute("readonly", "");
+      await expect(composer.getByAltText("Clawtrate")).toHaveCount(0);
       await picture(composer, `theme-command-asking-${theme}-${size.name}.png`);
       await answer(page, MIDNIGHT);
       await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
@@ -74,7 +76,7 @@ for (const [size, theme] of [
   [PHONE, "dark"],
   [WIDE, "light"],
 ] as const) {
-  test.describe(`theme command where its subscription is gone ${size.name} ${theme}`, () => {
+  test.describe(`F-776: theme command where its subscription is gone ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
 
     test("Appearance opens with the words and why; the chat's box is cleared", async ({ page }) => {
@@ -92,13 +94,13 @@ for (const [size, theme] of [
       await field.press("Enter");
       const settings = settingsPage(page);
       await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
-      const card = page.getByRole("region", { name: "Theme designer" });
+      const card = page.getByRole("region", { name: "Studio", exact: true });
       const line = "Claude Code · Work isn't available now, so choose where to design this.";
       await expect(card.getByRole("status")).toHaveText(line);
       await expect(card.getByRole("alert")).toHaveCount(0);
       const box = card.getByRole("textbox", { name: "Describe a theme" });
       await expect(box).toHaveValue(words);
-      await expect(box).toHaveAttribute("placeholder", "Describe a new theme…");
+      await expect(box).toHaveAttribute("placeholder", "Describe a color palette…");
       // The picker shows what it fell back to; nothing was asked.
       await expect(card.getByRole("button", { name: /^Choose theme model/ })).toHaveAttribute(
         "aria-label",
@@ -122,7 +124,7 @@ for (const [size, theme] of [
   });
 }
 
-test.describe("theme command where its subscription is gone and nothing names it 1440 dark", () => {
+test.describe("F-776: theme command where its subscription is gone and nothing names it 1440 dark", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("Appearance still says to choose, with the words in the box", async ({ page }) => {
@@ -137,7 +139,7 @@ test.describe("theme command where its subscription is gone and nothing names it
     const field = page.getByTestId("composer-input");
     await field.fill("/theme midnight blue");
     await field.press("Enter");
-    const card = page.getByRole("region", { name: "Theme designer" });
+    const card = page.getByRole("region", { name: "Studio", exact: true });
     await expect(card.getByRole("status")).toHaveText("Choose where to design this.");
     await expect(card.getByRole("textbox", { name: "Describe a theme" })).toHaveValue(
       "midnight blue",
@@ -145,3 +147,30 @@ test.describe("theme command where its subscription is gone and nothing names it
     await expect(card.getByRole("button", { name: "Stop creating theme" })).toHaveCount(0);
   });
 });
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [PHONE, "dark"],
+  [WIDE, "light"],
+] as const) {
+  test.describe(`theme command endings ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    for (const [kind, line] of Object.entries(THEME_ENDINGS)) {
+      test(`${kind} keeps the prompt and theme`, async ({ page }) => {
+        await openFixture(page, SCENE, theme);
+        await endThemeQuestion(page, kind);
+        const composer = page.getByTestId("composer");
+        const box = page.getByTestId("composer-input");
+        const before = await themeInUse(page);
+        const words = "/theme midnight blue with soft gold accents";
+        await box.fill(words);
+        await box.press("Enter");
+        await expect(composer.getByRole("alert")).toHaveText(line);
+        await expect(box).toHaveValue(words);
+        expect(await themeInUse(page)).toEqual(before);
+        await picture(composer, `theme-command-${kind}-${theme}-${size.name}.png`);
+      });
+    }
+  });
+}

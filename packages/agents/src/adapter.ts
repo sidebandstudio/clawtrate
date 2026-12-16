@@ -94,6 +94,8 @@ export interface NameTaskInput {
 
 /** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
 export interface AskOnceInput {
+  /** Ordered base64 PNG previews checked by the engine, without file names. */
+  readonly images?: readonly string[];
   /** What is asked, as the person or the app wrote it: given to the program as words to answer. */
   readonly prompt: string;
   /** A JSON schema the answer must fit: the program is told it, and the caller checks the answer. */
@@ -108,6 +110,10 @@ export interface AskOnceInput {
   readonly home?: string;
   /** The folder the program runs in: an empty one of the caller's, with nothing to read. */
   readonly cwd: string;
+  /** The engine owns the first-reply clock. Preparation before launch does not count. */
+  readonly firstReplyMs?: number;
+  readonly onProgramStart?: () => void;
+  readonly onFirstOutput?: () => void;
   /** How long the program has to answer; `ASK_DEADLINE_MS` when not given. */
   readonly deadlineMs?: number;
   /** Ends the program the call started and rejects. */
@@ -123,7 +129,7 @@ export type AskOnceAnswer =
   | {
       readonly failure:
         | TurnFailure
-        | { readonly kind: "program_limit" | "output_cut" | "effort_refused" }
+        | { readonly kind: "program_limit" | "output_cut" | "answer_too_long" | "effort_refused" }
         // Keep only the trimmed length of text previously treated as an answer. The engine
         // uses it to keep the same refusal sentence and subscription marks for older clients.
         | { readonly kind: "declined" | "incomplete"; readonly answerChars?: number };
@@ -131,6 +137,10 @@ export type AskOnceAnswer =
 
 export interface AgentAdapter {
   readonly kind: string;
+  /** Only programs that can report when a reply starts can use the long wait. */
+  readonly reportsFirstOutput?: boolean;
+  /** This question call takes previews without enabling any tools. */
+  readonly acceptsAskImages?: boolean;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
@@ -379,7 +389,12 @@ export interface MessageEvent {
 }
 
 export type WorkItemKind =
-  "command" | "file_change" | "search" | "tool_call" | "thinking" | "other";
+  | "command"
+  | "file_change"
+  | "search"
+  | "tool_call"
+  | "thinking"
+  | "other";
 /** `interrupted`: the turn ended while the item was still running. */
 export type WorkItemStatus = "running" | "completed" | "failed" | "interrupted";
 

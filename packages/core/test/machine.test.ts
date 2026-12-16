@@ -1,18 +1,14 @@
 // Where a task's work runs and what it did there (`machine.ts`): three facts
-// kept apart, each node's record read now, and the task's recent actions and
-// commands from its steps (docs/design/work-pane.md, sections 16 and 19).
+// kept apart, each node's record read now, and the task's browser use from its
+// steps (docs/design/work-pane.md, sections 16 and 19).
 
 import { describe, expect, it } from "vitest";
 import {
   approvalTarget,
   browserFailure,
   browserUse,
-  commandRows,
-  commandsRanOn,
   computerWorking,
-  foldFailures,
   readMachine,
-  recentActions,
 } from "../src/machine.ts";
 import { newRun, type Run, type Step } from "../src/runs.ts";
 import type { ApprovalCard } from "../src/approvals.ts";
@@ -81,20 +77,6 @@ describe("the machine (F-147, section 16)", () => {
       requestedAt: 200,
       status: "allowed",
     });
-  });
-
-  it("F-147: Commands ran on only from a command's own result that names its node and an exit code", () => {
-    const none = transcript("agent:otto:t", [
-      run("r1", [
-        step("a", "exec", 100, { details: { exitCode: 0 } }),
-        step("b", "exec", 200, { details: { nodeId: "media-box" } }),
-      ]),
-    ]);
-    expect(commandsRanOn(none)).toBeNull();
-    const ran = transcript("agent:otto:t", [
-      run("r1", [step("c", "exec", 300, { details: { exitCode: 1, nodeId: "media-box" } })]),
-    ]);
-    expect(commandsRanOn(ran)).toEqual({ nodeId: "media-box", at: 1300 });
   });
 
   it("F-147: the bot's setting as the gateway reads it: its own over every bot's; unset and auto are kept as not resolved, never as the gateway's machine", async () => {
@@ -296,96 +278,7 @@ describe("the machine (F-147, section 16)", () => {
   });
 });
 
-describe("recent actions and commands (F-153, F-154, F-139)", () => {
-  const steps = [
-    step("w1", "browser", 1_000),
-    step("x1", "exec", 2_000, {
-      args: { command: "du -sh /var/lib/*\nmore" },
-      details: { exitCode: 0, durationMs: 6200 },
-    }),
-    step("x2", "exec", 3_000, { args: { command: "sleep 100" }, status: "running", endedAt: null }),
-    step("x3", "exec", 4_000, {
-      args: { command: "make" },
-      failureKind: "overall-timeout",
-      details: { exitCode: 124 },
-    }),
-    step("r1", "read", 5_000),
-  ];
-
-  it("F-153: lists each command the bot ran in the task, one line, how it ended and how long it took, newest first", () => {
-    expect(commandRows(transcript("agent:otto:t", [run("r", steps)]))).toEqual([
-      {
-        stepId: "tool:x3",
-        command: "make",
-        end: { kind: "timed-out" },
-        durationMs: 1000,
-        running: false,
-      },
-      { stepId: "tool:x2", command: "sleep 100", end: null, durationMs: null, running: true },
-      {
-        stepId: "tool:x1",
-        command: "du -sh /var/lib/*",
-        end: { kind: "exit", code: 0 },
-        durationMs: 6200,
-        running: false,
-      },
-    ]);
-  });
-
-  it("F-154: lists the task's browser and command actions newest first, a routine's run marked by its key, the person's own run unlabelled", () => {
-    const title = (s: Step) => s.toolName ?? "";
-    const own = recentActions(transcript("agent:otto:t", [run("r", steps)]), title);
-    expect(own.map((a) => a.stepId)).toEqual(["tool:x3", "tool:x2", "tool:x1", "tool:w1"]);
-    expect(own.every((a) => a.trigger === null)).toBe(true);
-    expect(own[1]!.running).toBe(true);
-    const routine = recentActions(
-      transcript("agent:otto:cron:job-1:run:abc", [run("r", steps)]),
-      title,
-    );
-    expect(routine.every((a) => a.trigger?.kind === "routine")).toBe(true);
-  });
-
-  it("F-154: a run carries another bot only through the message it belongs under; with nothing tying them, the trigger is blank", () => {
-    const marlow = {
-      itemId: "item-1",
-      text: "plan it",
-      sourceSessionKey: "agent:marlow:main",
-      sourceTool: "sessions_send",
-      senderLabel: "Marlow",
-      senderAgentId: "marlow",
-      timestamp: 1_400,
-    };
-    const items = [
-      { id: "item-1", role: "user" as const, timestamp: 1_400, blocks: [], model: null },
-    ];
-    // Tied: the run belongs under Marlow's message (the gateway's `${runId}:user` key named it).
-    const tied = run("r", [step("w2", "browser", 2_000)], 1_500);
-    tied.anchorItemId = "item-1";
-    expect(
-      recentActions(
-        transcript("agent:pip:main", [tied], { items, interSession: [marlow] }),
-        () => "x",
-      )[0]!.trigger,
-    ).toEqual({ kind: "bot", name: "Marlow" });
-    // Not tied: a retry, or a run started another way, after Marlow's message is not Marlow's.
-    const after = run("r2", [step("w3", "browser", 2_000)], 1_500);
-    expect(
-      recentActions(
-        transcript("agent:pip:main", [after], { items, interSession: [marlow] }),
-        () => "x",
-      )[0]!.trigger,
-    ).toBeNull();
-    // Tied to the person's own message: no trigger.
-    const own = run("r3", [step("w4", "browser", 2_000)], 1_500);
-    own.anchorItemId = "item-2";
-    expect(
-      recentActions(
-        transcript("agent:pip:main", [own], { items, interSession: [marlow] }),
-        () => "x",
-      )[0]!.trigger,
-    ).toBeNull();
-  });
-
+describe("the computer button (F-139)", () => {
   it("F-139: the computer button shows once the task used the browser tool, and its dot while a browser call runs", () => {
     expect(browserUse(undefined)).toEqual({ used: false, active: false });
     expect(browserUse(transcript("k", [run("r", [step("e", "exec", 1)])]))).toEqual({
@@ -406,66 +299,9 @@ describe("recent actions and commands (F-153, F-154, F-139)", () => {
   });
 });
 
-describe("without the computer plugin: failures said once (#1243)", () => {
+describe("without the computer plugin: a failed browser call (#1243)", () => {
   const failed = (id: string, at: number) =>
     step(id, "browser", at, { status: "failed", details: { error: "no browser" } });
-  const title = (s: Step) => (s.status === "failed" ? "Couldn't use the browser" : "Opened it");
-
-  it("F-154: failures that read the same, in a row, are one row with how many there were, the newest one's step and time", () => {
-    const actions = recentActions(
-      transcript("agent:juniper:t", [
-        run("r", [
-          step("ok1", "browser", 1_000),
-          failed("f1", 2_000),
-          failed("f2", 3_000),
-          failed("f3", 4_000),
-          step("ok2", "browser", 5_000),
-          failed("f4", 6_000),
-        ]),
-      ]),
-      title,
-    );
-    expect(actions.map((a) => a.failed)).toEqual([true, false, true, true, true, false]);
-    const rows = foldFailures(actions);
-    expect(rows.map((r) => [r.stepId, r.count])).toEqual([
-      ["tool:f4", 1],
-      ["tool:ok2", 1],
-      ["tool:f3", 3],
-      ["tool:ok1", 1],
-    ]);
-    expect(rows[2]!.at).toBe(4_000);
-    // The row's key is its oldest step, so it stays the same row as more arrive.
-    expect(rows.map((r) => r.key)).toEqual(["tool:f4", "tool:ok2", "tool:f1", "tool:ok1"]);
-  });
-
-  it("F-154: a grouped row keeps its key when another failure that reads the same arrives", () => {
-    const three = [failed("f1", 1_000), failed("f2", 2_000), failed("f3", 3_000)];
-    const before = foldFailures(recentActions(transcript("k", [run("r", three)]), title));
-    const after = foldFailures(
-      recentActions(transcript("k", [run("r", [...three, failed("f4", 4_000)])]), title),
-    );
-    expect(before.map((r) => [r.key, r.stepId, r.count])).toEqual([["tool:f1", "tool:f3", 3]]);
-    expect(after.map((r) => [r.key, r.stepId, r.count])).toEqual([["tool:f1", "tool:f4", 4]]);
-  });
-
-  it("F-154: rows that only look alike stay apart: done ones, and failures with other words", () => {
-    const actions = recentActions(
-      transcript("agent:juniper:t", [
-        run("r", [
-          step("ok1", "browser", 1_000),
-          step("ok2", "browser", 2_000),
-          failed("f1", 3_000),
-        ]),
-      ]),
-      (s) => (s.id === "tool:f1" ? "Couldn't read the page" : "Opened it"),
-    );
-    expect(foldFailures(actions).map((r) => r.count)).toEqual([1, 1, 1]);
-    const other = recentActions(
-      transcript("agent:juniper:t", [run("r", [failed("f1", 1_000), failed("f2", 2_000)])]),
-      (s) => (s.id === "tool:f1" ? "Couldn't use the browser" : "Couldn't read the page"),
-    );
-    expect(foldFailures(other).map((r) => r.count)).toEqual([1, 1]);
-  });
 
   it("the task's newest finished browser call, when it failed, with the reason its card reads; none when it succeeded", () => {
     const reason = (s: Step) => String(s.details?.error ?? "");

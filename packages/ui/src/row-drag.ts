@@ -22,24 +22,16 @@ const OUTSIDE_PX = 16;
 /** The place a row is in is held a little longer than another just as near. */
 const STAY_PX = 5;
 
-type Point = { x: number; y: number };
-
-/**
- * The place a dragged row's middle is nearest: across a grid of pinned pictures by both axes, down
- * a list by its height only. `current` is held by a few pixels, so a row between two doesn't flicker.
- */
+/** Keep the current place a few pixels longer so the row doesn't flicker between two. */
 export function nearestPlace(
-  places: readonly Point[],
-  aim: Point,
+  places: readonly { y: number }[],
+  aim: number,
   current: number,
-  axis: "x" | "y",
 ): number {
   let best = current;
   let bestDistance = Infinity;
   places.forEach((place, index) => {
-    const distance =
-      Math.hypot(axis === "x" ? place.x - aim.x : 0, place.y - aim.y) +
-      (index === current ? 0 : STAY_PX);
+    const distance = Math.abs(place.y - aim) + (index === current ? 0 : STAY_PX);
     if (distance < bestDistance) {
       bestDistance = distance;
       best = index;
@@ -66,7 +58,7 @@ export function edgeWords(name: string, first: boolean): string {
 }
 
 /** A row's place in its group when the drag started, and how it is drawn now. */
-type Place = Point & { row: HTMLElement; height: number; drawn: string };
+type Place = { row: HTMLElement; y: number; height: number; span: number; drawn: string };
 
 type Pending = {
   id: string;
@@ -127,7 +119,6 @@ function swallowClick(pointerId: number): void {
 export function useRowDrag(options: {
   enabled: boolean;
   root: RefObject<HTMLElement | null>;
-  axis: (group: DragGroup) => "x" | "y";
   onStart: () => void;
   onDrop: (id: string, group: DragGroup, index: number) => void;
 }) {
@@ -138,7 +129,7 @@ export function useRowDrag(options: {
   });
   const pending = useRef<Pending | null>(null);
   const detach = useRef<(() => void) | null>(null);
-  // Presses Escape put back while their pointer is still down, each waiting for its own release.
+  // Presses put back while their pointer is still down, each waiting for its own release.
   const putBack = useRef(new Set<() => void>());
   useEffect(() => {
     const waiting = putBack.current;
@@ -196,7 +187,7 @@ export function useRowDrag(options: {
       let scroller: HTMLElement = item;
       let view = { top: 0, bottom: 0, left: 0, right: 0 };
       let scrolledFrom = 0;
-      let across = false;
+      let expansion: MutationObserver | undefined;
 
       /** Lift the row: measure every row of its group where it stands now. */
       const lift = (): boolean => {
@@ -216,19 +207,21 @@ export function useRowDrag(options: {
           right: rail.right + OUTSIDE_PX,
         };
         scrolledFrom = scroller.scrollTop;
-        across = latest.current.axis(group) === "x";
         press.places = rows.map((row) => {
-          const at = row.getBoundingClientRect();
+          const at = row.querySelector(".bot-head")!.getBoundingClientRect();
           return {
             row,
-            x: at.left + at.width / 2,
             y: at.top + at.height / 2,
             height: at.height,
+            span: row.getBoundingClientRect().height + parseFloat(getComputedStyle(row).marginTop),
             drawn: "",
           };
         });
         press.from = press.to = rows.indexOf(item);
         if (press.from === -1) return false;
+        // Opening chats can shift the measured places without changing the order of the rows.
+        expansion = new MutationObserver(cancelDrag);
+        expansion.observe(scroller, { subtree: true, attributeFilter: ["aria-expanded"] });
         press.active = true;
         item.setAttribute("data-dragged", "");
         root.setAttribute("data-sorting", "");
@@ -250,10 +243,9 @@ export function useRowDrag(options: {
         press.to = to;
         press.places.forEach((place, index) => {
           if (index === press.from) return;
-          const stand = press.places[standsAt(index, press.from, to)]!;
-          const dx = stand.x - place.x;
-          const dy = stand.y - place.y;
-          draw(place, dx || dy ? `translate3d(${dx}px, ${dy}px, 0)` : "");
+          // The gap follows the group in hand, including all of its unfolded tasks.
+          const dy = (standsAt(index, press.from, to) - index) * press.places[press.from]!.span;
+          draw(place, dy ? `translate3d(0, ${dy}px, 0)` : "");
         });
       };
 
@@ -294,24 +286,13 @@ export function useRowDrag(options: {
         // Measured as the list was when the drag started: scrolling since moves every place by it.
         const scrolled = scroll - scrolledFrom;
         const half = own.height * 0.43;
-        const aim = {
-          x: across
-            ? Math.min(
-                Math.max(own.x + x - press.x, Math.min(...press.places.map((p) => p.x))),
-                Math.max(...press.places.map((p) => p.x)),
-              )
-            : own.x,
-          y: Math.min(
-            Math.max(own.y + y - press.y + scrolled, view.top + scrolled + half),
-            view.bottom + scrolled - half,
-          ),
-        };
-        // Taken outside the rail, it will go back where it was: the others close up.
-        const outside = x < view.left || x > view.right;
-        makeRoom(
-          outside ? press.from : nearestPlace(press.places, aim, press.to, across ? "x" : "y"),
+        const aim = Math.min(
+          Math.max(own.y + y - press.y + scrolled, view.top + scrolled + half),
+          view.bottom + scrolled - half,
         );
-        draw(own, `translate3d(${aim.x - own.x}px, ${aim.y - own.y}px, 0)`);
+        const outside = x < view.left || x > view.right;
+        makeRoom(outside ? press.from : nearestPlace(press.places, aim, press.to));
+        draw(own, `translate3d(0, ${aim - own.y}px, 0)`);
       };
       const schedule = () => {
         if (!frame && press.active) frame = requestAnimationFrame(paint);
@@ -354,11 +335,7 @@ export function useRowDrag(options: {
       const cancel = (event: globalThis.PointerEvent) => {
         if (event.pointerId === press.pointerId) end();
       };
-      const key = (pressed: KeyboardEvent) => {
-        if (pressed.key !== "Escape") return;
-        if (!press.active) return end();
-        pressed.preventDefault();
-        pressed.stopPropagation();
+      const cancelDrag = () => {
         end();
         // The row is back, but the pointer is still down: letting go is no click on the row either.
         // Only this pointer ends the wait, let go, cancelled, or pressed again (the release was
@@ -375,6 +352,13 @@ export function useRowDrag(options: {
         };
         for (const type of RELEASE) window.addEventListener(type, released, true);
         putBack.current.add(stop);
+      };
+      const key = (pressed: KeyboardEvent) => {
+        if (pressed.key !== "Escape") return;
+        if (!press.active) return end();
+        pressed.preventDefault();
+        pressed.stopPropagation();
+        cancelDrag();
       };
       // A held touch that drags doesn't also scroll the list.
       const touchMove = (touched: TouchEvent) => {
@@ -398,6 +382,7 @@ export function useRowDrag(options: {
       window.addEventListener("resize", lost);
       window.addEventListener("scroll", scrolled, true);
       detach.current = () => {
+        expansion?.disconnect();
         cancelAnimationFrame(frame);
         frame = 0;
         window.removeEventListener("pointermove", move);

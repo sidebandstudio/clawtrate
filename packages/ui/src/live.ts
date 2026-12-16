@@ -50,7 +50,14 @@ import { machineName } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
-  "idle" | "thinking" | "working" | "waiting" | "blocked" | "done" | "failed" | "stopped";
+  | "idle"
+  | "thinking"
+  | "working"
+  | "waiting"
+  | "blocked"
+  | "done"
+  | "failed"
+  | "stopped";
 
 /** The task's run that is running, waiting or stopping. */
 export function currentRun(transcript: Transcript | undefined): Run | undefined {
@@ -106,6 +113,41 @@ export function phraseCallOf(run: Run, ctx: ReadingContext = {}): ActionCall | n
   return phraseCall(calls, ctx);
 }
 
+// The two names the agent programs report for calls on the engine's own server.
+// A second "__" belongs to a different server, even if its name starts with ours.
+const OWN_TOOL = /^(?:mcp__clawtrate__|clawtrate: )([a-z][a-z0-9_]{0,72})$/;
+type ToolWords = [action: string, running: string, done: string];
+const TOOL_WORDS = new Map<string, ToolWords>([
+  ["rename_bot", ["rename the bot", "Renaming the bot", "Renamed the bot"]],
+  [
+    "set_bot_picture",
+    ["change the bot's picture", "Changing the bot's picture", "Changed the bot's picture"],
+  ],
+  ["send_file", ["send a file", "Sending a file", "Sent a file"]],
+  ["preview_page", ["preview an HTML page", "Previewing an HTML page", "Previewed an HTML page"]],
+  ["render_page", ["render an HTML page", "Rendering an HTML page", "Rendered an HTML page"]],
+  ["ask_question", ["ask a question", "Asking a question", "Asked a question"]],
+  ["start_task", ["start a task", "Starting a task", "Started a task"]],
+  ["message_bot", ["message a bot", "Messaging a bot", "Messaged a bot"]],
+  ["read_task", ["read a task", "Reading a task", "Read a task"]],
+  ["schedule_check_in", ["schedule a routine", "Scheduling a routine", "Scheduled a routine"]],
+  ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
+  ["computer", ["use the computer", "Using the computer", "Used the computer"]],
+]);
+const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
+
+/** Card and live line read the same name, only on an engine connection. */
+export function ownToolWords(
+  call: ActionCall,
+  ctx: ReadingContext,
+  engine: boolean,
+): ToolWords | undefined {
+  if (!engine) return undefined;
+  const code = OWN_TOOL.exec(call.name)?.[1];
+  if (!code || code.includes("__") || kindOf(call, ctx).kind !== "tool") return undefined;
+  return TOOL_WORDS.get(code) ?? OTHER_TOOL;
+}
+
 /** The status line's words for a running call: its card's running words (section 5). */
 export function actionPhrase(call: ActionCall, ctx: ReadingContext = {}): string {
   const line = lineOf(call, ctx);
@@ -142,6 +184,8 @@ export type StatusLineView = {
   badge: "waiting" | "blocked" | null;
   /** The phrase. Never empty. */
   phrase: string;
+  /** The line names a call of the engine's own tool server. */
+  ownTool?: boolean;
   /** Its accessible name, where it says nothing of the bot (a send on its way); else the bot's. */
   name?: string;
   /** The phrase's colour family: shimmering, warning or plain. */
@@ -185,6 +229,7 @@ export function statusLineFor(
   transcript: Transcript,
   options: {
     connected: boolean;
+    engine?: boolean;
     /**
      * What this task shows is this connection's: false from a reconnect until the open task
      * has reloaded (or failed to). Defaults to true.
@@ -249,10 +294,12 @@ export function statusLineFor(
       callId: null,
     };
   } else if (call) {
+    const words = ownToolWords(call, ctx, options.engine === true);
     view = {
       state: "working",
       badge: null,
-      phrase: options.quiet ? kindPhrase(call, ctx) : actionPhrase(call, ctx),
+      phrase: words?.[1] ?? (options.quiet ? kindPhrase(call, ctx) : actionPhrase(call, ctx)),
+      ...(words ? { ownTool: true } : {}),
       tone: "live",
       startedAt: null,
       // Without commands shown an action has no card in view, but a Messaged or T3 Code card

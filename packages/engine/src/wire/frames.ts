@@ -581,7 +581,14 @@ export interface Turn {
  * subscription's place.
  */
 export type RetryWhy =
-  "message" | "stop" | "moved" | "cancelled" | "not-latest" | "not-runnable" | "gone" | "folder";
+  | "message"
+  | "stop"
+  | "moved"
+  | "cancelled"
+  | "not-latest"
+  | "not-runnable"
+  | "gone"
+  | "folder";
 
 export interface TurnRetry {
   at: number;
@@ -600,7 +607,12 @@ export interface TurnRetry {
  * stopped. Only `stopped` is a confirmed stop.
  */
 export type HandoffStop =
-  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
+  | "pending"
+  | "cancelled"
+  | "finished"
+  | "refused"
+  | "uncertain"
+  | "stopped";
 
 export interface HandoffOutcome {
   /** The task the call started. */
@@ -819,7 +831,12 @@ export interface PictureDescription {
 export type BotPicture = PictureFile | PictureDescription;
 
 export type BotErrorCode =
-  "invalid" | "not-found" | "exists" | "changed" | "too-large" | "unavailable";
+  | "invalid"
+  | "not-found"
+  | "exists"
+  | "changed"
+  | "too-large"
+  | "unavailable";
 export type BotStatus = "creating" | "ready" | "failed" | "removed";
 
 /**
@@ -1064,7 +1081,12 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
  * without one never counts as signed in; `not-found` says only that the program was not found.
  */
 export type AgentState =
-  "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  | "looking"
+  | "ready"
+  | "not-signed-in"
+  | "not-found"
+  | "unchecked"
+  | "unknown";
 
 /**
  * How the last sign-in the engine started ended: signed in, or not by its end (stopped, or
@@ -1081,6 +1103,7 @@ export const ASK_END_KINDS = [
   "engine-busy",
   "closing",
   "timed-out",
+  "timed-out-first-reply",
   "answer-too-long",
   "wrong-shape",
   "declined",
@@ -1119,6 +1142,11 @@ export interface AgentAskStop {
 /** `agent.ask.subscriptions`'s answer: the subscriptions whose agent can answer a question. */
 export interface AgentAskSubscriptions {
   subscriptions: string[];
+  /** By agent, shared by all of its subscriptions. Older engines give only the ids. */
+  asks?: Record<
+    string,
+    { effort: true; images?: true; long?: { firstReplyMs: number; totalMs: number } }
+  >;
 }
 
 /**
@@ -1468,6 +1496,8 @@ export type ServerFrame =
   | {
       t: "welcome";
       replyQuotes?: true;
+      /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
+      pushKinds?: true;
       protocol: number;
       engineId: string;
       startId: string;

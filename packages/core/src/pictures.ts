@@ -72,7 +72,10 @@ export type ChatPictureContext = {
  * gateway said it no longer has it.
  */
 export type SentPictureRead =
-  ChatPictureRead | { status: "not-a-picture" } | { status: "cannot-load" } | { status: "gone" };
+  | ChatPictureRead
+  | { status: "not-a-picture" }
+  | { status: "cannot-load" }
+  | { status: "gone" };
 
 const failed = (message: string): ChatPictureRead => ({ status: "failed", message });
 

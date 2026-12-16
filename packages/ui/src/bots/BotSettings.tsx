@@ -25,7 +25,6 @@ import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
-import { BotInstructions, InstructionsRow } from "./Instructions.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
 import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
@@ -44,7 +43,7 @@ import {
 import { engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
 
-type View = "main" | "account" | "change" | "memory" | "instructions" | "personality";
+type View = "main" | "account" | "change" | "memory";
 
 export function BotSettings({
   bot,
@@ -85,8 +84,8 @@ export function BotSettings({
   /** Unused: the Connect page it opened from was the gateway's. */
   onMessage?: (() => void) | null;
   /**
-   * "View personality" on the job's row, where the host has the personality elsewhere (the Work
-   * pane's Instructions tab); without it, this tab's own Instructions page opens on it.
+   * "View personality" on the job's row: the host's way to the personality (the Work pane's
+   * Instructions tab). Without it, the row offers none.
    */
   onPersonality?: (() => void) | null;
 }) {
@@ -179,16 +178,11 @@ export function BotSettings({
   useLayoutEffect(() => {
     saveAttempt.current = null;
   }, [bot.id]);
-  const focusIn = useCallback((selector: string | string[]) => {
+  const focusIn = useCallback((selector: string) => {
     const forBot = drawnBot.current;
     requestAnimationFrame(() => {
       if (drawnBot.current !== forBot) return;
-      for (const target of typeof selector === "string" ? [selector] : selector) {
-        const control = rootRef.current?.querySelector<HTMLElement>(target);
-        if (!control) continue;
-        control.focus();
-        break;
-      }
+      rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
     });
   }, []);
   // A request's control pressed as a person would press it, in view first: what it opens (a
@@ -220,11 +214,7 @@ export function BotSettings({
     setPickEffort(null);
     setChoicesRead(accounts.readOn ?? shownStamp(connection));
   }
-  const go = (
-    next: View,
-    focus: string | string[] = "[data-bs-focus]",
-    pick: string | null = null,
-  ) => {
+  const go = (next: View, focus = "[data-bs-focus]", pick: string | null = null) => {
     // From an answer, `bot` is the bot it was asked for (#781): once another is drawn, its page stays.
     if (drawnBot.current !== bot.id) return;
     setView(next);
@@ -286,39 +276,6 @@ export function BotSettings({
         {usagePage}
       </div>
     );
-  if (view === "instructions" || view === "personality") {
-    return (
-      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
-        <BotInstructions
-          // Another bot or connection: another page, and no answer of this one's lands on it.
-          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
-          botId={bot.id}
-          name={name}
-          connection={connection}
-          info={info}
-          visible={visible}
-          announce={announce}
-          personalityFirst={view === "personality"}
-          onBack={() => {
-            // The job row may still be waiting on its read. Instructions is
-            // always present, and a late read must never take focus away.
-            const instructions = "[data-bs='instructions']";
-            go("main", view === "personality" ? ["[data-bs-job]", instructions] : instructions);
-          }}
-        />
-      </div>
-    );
-  }
-
-  const instructionsRow = (
-    <InstructionsRow
-      botId={bot.id}
-      connection={connection}
-      visible={visible && view === "main"}
-      onOpen={() => go("instructions")}
-    />
-  );
-
   if (view === "memory") {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
@@ -355,7 +312,6 @@ export function BotSettings({
   if (!binding) {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
-        {instructionsRow}
         <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
@@ -430,10 +386,10 @@ export function BotSettings({
     const row = rowFor(accounts, provider, model);
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
-        {instructionsRow}
+        <h3 className="b-tabgroup">About</h3>
         <JobRow
           bot={bot}
-          onPersonality={onPersonality ?? (() => go("personality"))}
+          {...(onPersonality && { onPersonality })}
           connection={connection}
           info={info}
           visible={onScreen}

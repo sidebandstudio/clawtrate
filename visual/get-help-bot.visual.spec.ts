@@ -177,7 +177,7 @@ test.describe("from a failed routine run", () => {
       // Another bot selected, then Routines, the routine and its failed run.
       await page
         .getByTestId("bot-list")
-        .getByRole("button", { name: /^Pip\b/ })
+        .getByRole("button", { name: /^Pip(,|$)/ })
         .click();
       await page.getByRole("button", { name: "Routines", exact: true }).click();
       const view = page.getByTestId("routines-view");

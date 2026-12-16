@@ -97,10 +97,10 @@
   - listbox "Results":
     - group "Tasks · 1":
       - paragraph: Tasks · 1
-      - option "Task Router firmware, Otto, Sat" [selected]: Router firmware Otto · Sat
+      - option "Task Router firmware, Otto, Sat" [selected]: Router firmware Otto · 2d
     - group "Messages · 2":
       - paragraph: Messages · 2
-      - 'option "Message in Router firmware, from Otto, Nov 14: The router is two releases behind. Neither is urgent."': Router firmware · Otto · Sat The router is two releases behind. Neither is urgent.
-      - 'option "Message in Router firmware, from you to Otto, Nov 14: Is the router''s firmware current?"': Router firmware · You to Otto · Sat Is the router's firmware current?
+      - 'option "Message in Router firmware, from Otto, Nov 14: The router is two releases behind. Neither is urgent."': Router firmware · Otto · 2d The router is two releases behind. Neither is urgent.
+      - 'option "Message in Router firmware, from you to Otto, Nov 14: Is the router''s firmware current?"': Router firmware · You to Otto · 2d Is the router's firmware current?
   - status: "3 results: 1 task, 2 messages."
 - status

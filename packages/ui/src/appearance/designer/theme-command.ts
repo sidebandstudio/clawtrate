@@ -1,9 +1,10 @@
 // `/theme` in a chat: the app's own command, never a message. Typed with a description at the very
-// start of the box, it asks the agent the theme designer's picker last used for a new theme and
-// saves and uses it as the designer does, through the designer's own session; nothing reaches the
-// bot and nothing is added to the task. Where that agent can't be asked now, the description moves
-// to the designer, unsent, which says why. Alone, it opens Settings › Appearance. Where the engine
-// can't ask a question (an older one) or on a gateway it is not special at all.
+// start of the box, it asks the agent the theme designer's picker last used, at the quality level
+// last chosen there for that model, for a new theme and saves and uses it as the designer does,
+// through the designer's own session; nothing reaches the bot and nothing is added to the task.
+// Where that agent can't be asked now, the description moves to the designer, unsent, which says
+// why. Alone, it opens Settings › Appearance. Where the engine can't ask a question (an older one)
+// or on a gateway it is not special at all.
 
 import type { AskableSubscriptions, ClawtrateBridge, MenuRow } from "@clawtrate/core";
 import { useCallback, useContext, useState, useSyncExternalStore } from "react";
@@ -13,6 +14,7 @@ import {
   askableKey,
   askableOf,
   choiceOf,
+  forgetDroppedLevel,
   readAskableSubscriptions,
   remembered,
   rememberedName,
@@ -112,10 +114,13 @@ export function useThemeCommand() {
         return { opened: true };
       }
       if (session.get().asking) return { failure: ASK_BUSY_LINE };
-      const kept = remembered();
       // An accounts refresh can overtake the lookup. Keep the words for the next attempt.
       if (key !== askableKey(bridge.getState())) return { stopped: true };
-      const choice = choiceOf(askableOf(accounts, listed), kept);
+      const askable = askableOf(accounts, listed);
+      forgetDroppedLevel(askable);
+      // The level last chosen in the designer for this model goes with it; none where none was.
+      const kept = remembered();
+      const choice = choiceOf(askable, kept);
       if (choice === null) return { failure: NO_AGENT_LINE };
       // The picker shows its fallback. Chat cannot silently send the words to another account:
       // they go to the designer's box on New, unsent, with a line saying to choose (naming the one

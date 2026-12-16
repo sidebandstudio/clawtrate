@@ -47,7 +47,7 @@ import {
   type TextBlock,
 } from "./protocol.ts";
 import { AcpNoAnswerError, AcpRpc, AcpRpcError, type RpcId } from "./rpc.ts";
-import { TurnUpdates } from "./updates.ts";
+import { TurnUpdates, type QuestionChunk } from "./updates.ts";
 
 /** How long a stopped turn's agent has to answer its prompt before its program is ended. */
 export const CANCEL_WAIT_MS = 15_000;
@@ -98,12 +98,12 @@ interface Turn {
   readonly settle: () => void;
 }
 
-const newTurn = (id: string): Turn => {
+const newTurn = (id: string, question?: QuestionChunk): Turn => {
   let settle = () => {};
   const ended = new Promise<void>((resolve) => (settle = resolve));
   return {
     id,
-    updates: new TurnUpdates(id),
+    updates: new TurnUpdates(id, question),
     dispatched: false,
     stopping: false,
     stopWanted: false,
@@ -516,14 +516,14 @@ export class AcpSession implements AgentSession {
     return () => this.#listeners.delete(listener);
   }
 
-  async startTurn(input: TurnInput): Promise<void> {
+  async startTurn(input: TurnInput, question?: QuestionChunk): Promise<void> {
     // While a retired process is being replaced, a turn waits for the new one.
     const { status } = this.#state;
     const restoring = status === "starting" && this.#restoring !== null;
     const ready = !this.#notReady && (status === "ready" || restoring);
     if (!ready || !this.#sessionId) throw new Error("the session is not ready");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
-    const turn = newTurn(input.turnId);
+    const turn = newTurn(input.turnId, question);
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
     // A command of the program's own could change what it does without asking: only one it names

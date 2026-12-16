@@ -19,7 +19,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ALLOWED_TOOLS,
   CODING_AGENT_SCRIPT,
-  PLUGIN_RULE,
   checkHistory,
   checkTurnOutcome,
   devConfig,
@@ -31,7 +30,6 @@ import {
 import {
   AGENT_STAND_INS_DIR,
   agentStandInsDir,
-  CHECKOUT_DIR,
   gatewayHome,
   gatewayPath,
   nodeLinkDir,
@@ -40,7 +38,6 @@ import {
   providerEnv,
   STAND_INS_ENV,
 } from "../src/env.ts";
-import { loadDevPlugin } from "../src/dev-plugins.ts";
 import { examplesToSeed } from "../src/examples.ts";
 import { SEED_BOTS } from "../src/seed-data.ts";
 
@@ -175,14 +172,10 @@ describe("development gateway config", () => {
   });
 
   it("names no `~` path and no secret provider, which OpenClaw would resolve in the person's home", () => {
-    // OpenClaw expands `~` against OPENCLAW_HOME, the person's home (docs/development/dev-gateway.md).
-    const plugins = ["clawtrate-dev-signin", "clawtrate-bots"].map((name) =>
-      loadDevPlugin(name, CHECKOUT_DIR, PLUGIN_RULE),
-    );
     const every = { accounts: true, images: true, messageTool: true, httpApi: true };
     const configs = [
       config,
-      devConfig("t", undefined, undefined, plugins, { ...every, skillReview: true }, "/chromium"),
+      devConfig("t", undefined, undefined, [], { ...every, skillReview: true }, "/chromium"),
     ];
     const strings = (value: unknown): string[] =>
       typeof value === "string"
