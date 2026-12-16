@@ -166,6 +166,7 @@ export function database(path: string, tables: string, version: number): Databas
 
 export function makeStateDatabase(path: string, version = 42): void {
   const db = database(path, STATE_TABLES, version);
+  db.exec("BEGIN");
   db.prepare(
     "INSERT INTO config_machine_state VALUES ('cron.defaultStoreKey', '\"default\"', 1)",
   ).run();
@@ -216,6 +217,7 @@ export function makeStateDatabase(path: string, version = 42): void {
       index,
     );
   });
+  db.exec("COMMIT");
   db.close();
 }
 
@@ -480,6 +482,7 @@ export const agentDatabase = (path: string, version = 47) => database(path, AGEN
 
 export function makeAgentDatabase(path: string, version = 47): void {
   const db = agentDatabase(path, version);
+  db.exec("BEGIN");
   db.prepare("INSERT INTO auth_profile_store VALUES ('default', ?, 1)").run(
     JSON.stringify({ profiles: { anthropic: { key: `sk-ant-${DECOY}` } } }),
   );
@@ -545,5 +548,6 @@ export function makeAgentDatabase(path: string, version = 47): void {
     6,
   );
   writeArchive(db, path, "s-b1", older);
+  db.exec("COMMIT");
   db.close();
 }
