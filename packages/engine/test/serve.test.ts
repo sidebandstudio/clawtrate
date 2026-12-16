@@ -66,6 +66,9 @@ import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { SERVICE_ENV } from "../src/service.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
+import { DatabaseSync } from "node:sqlite";
+import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { BEFORE_QUOTES } from "./helpers.ts";
 
 /** The run's owner's secret, looked for afterwards in the home and the output. */
 const RUN_SECRET = "serve-run-secret-7c41-2b9e-4d80-a6f3-1e5d";
@@ -1964,5 +1967,35 @@ describe("on Windows", () => {
     );
     expect(personCommandUnavailable("serve", "darwin")).toBeUndefined();
     expect(personCommandUnavailable("pair", "linux")).toBeUndefined();
+  });
+});
+
+describe("serve on an engine that holds its record closed", () => {
+  it("says it is not open to apps and how to see why, never that it listens or how to pair", async () => {
+    const { personHome, home } = homes();
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const record = join(home, "record.sqlite");
+    writeFileSync(record, "", { mode: 0o600 });
+    openDatabase(record).close();
+    const db = new DatabaseSync(record);
+    db.exec(
+      `${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+    );
+    db.close();
+    // Its port held by another program: each start migrates, fails there, and puts the record back.
+    const port = await freePort();
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => holder.close(() => resolve())));
+    for (let failure = 1; failure <= 3; failure += 1) {
+      await expect(serveIn(personHome, ["--home", home, "--port", String(port)])).rejects.toThrow(
+        PortTakenError,
+      );
+    }
+    const held = await serveIn(personHome, ["--home", home, "--port", String(port)]);
+    expect(held.engine.held).toEqual({ why: "failing" });
+    expect(held.out.text).toBe(
+      `The engine in ${home} is not open to apps. To see why, run: clawtrate-engine status --home ${home}\n`,
+    );
   });
 });

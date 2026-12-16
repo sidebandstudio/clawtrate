@@ -9,6 +9,7 @@ import { startHostRuntime, type EngineHostRuntime } from "../host/runtime.ts";
 import type { EngineAgents } from "./mode.ts";
 import type {
   EngineFileNotRemoved,
+  EngineHeld,
   EnginePortTaken,
   EngineReady,
   EngineStart,
@@ -51,6 +52,11 @@ export interface EngineProcessOptions<Port> {
    * leaves it down for the app to leave. Without it, it stays down.
    */
   portTaken?(port: number): boolean;
+  /**
+   * A restart found the engine holding its record closed (`EngineHeld`): true starts it again at
+   * once, which tries again; false leaves it down for the app to leave. Without it, it stays down.
+   */
+  held?(why: EngineHeld["why"]): boolean;
   clock?: EngineClock;
 }
 
@@ -98,6 +104,34 @@ export class EnginePortTakenError extends Error {
     this.port = port;
   }
 }
+
+/**
+ * The engine didn't start: it holds its record closed, as it was before this version changed it
+ * (`failing`), or unchanged for want of a copy (`no-copy`). Told apart from a start still under
+ * way and from an engine that can't be reached by this code alone.
+ */
+export class EngineHeldError extends Error {
+  readonly code = "HELD";
+  readonly why: EngineHeld["why"];
+  constructor(why: EngineHeld["why"]) {
+    super(
+      why === "failing"
+        ? "The engine failed to start after changing its record, and put it back as it was."
+        : "The engine could not keep a copy of its record before changing it.",
+    );
+    this.name = "EngineHeldError";
+    this.why = why;
+  }
+}
+
+const isHeld = (data: unknown): data is EngineHeld => {
+  const failed = data as Partial<EngineHeld> | null;
+  return (
+    failed?.type === "failed" &&
+    failed.code === "HELD" &&
+    (failed.why === "failing" || failed.why === "no-copy")
+  );
+};
 
 const isPortTaken = (data: unknown): data is EnginePortTaken => {
   const failed = data as Partial<EnginePortTaken> | null;
@@ -179,6 +213,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     child = { process: forked, port: port1, exited };
     /** The port the engine kept, when this start found it taken. */
     let taken: number | undefined;
+    /** Why the engine holds its record closed, when this start found it so. */
+    let heldWhy: EngineHeld["why"] | undefined;
     void exited.then(() => {
       if (child?.process === forked) child = null;
       up = null;
@@ -190,6 +226,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // A restart that found its port taken waits for no timer: the person is asked.
       if (taken !== undefined) {
         if (options.portTaken?.(taken) === true) start();
+        return;
+      }
+      // Nor one that found it held: it would only hold again, so the person is asked.
+      if (heldWhy !== undefined) {
+        if (options.held?.(heldWhy) === true) start();
         return;
       }
       // Unasked: again, in the same home with a secret of its own, after a wait that grows to a
@@ -208,6 +249,12 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // A sweep left a stored file it can't remove: said in the app's log in these words alone,
       // whenever it comes, before the engine listens too.
       if (isFileNotRemoved(data)) return sayFileNotRemoved();
+      if (isHeld(data) && child?.process === forked) {
+        heldWhy = data.why;
+        if (!listened) first.reject(new EngineHeldError(data.why));
+        // Its process waits for this to end, as for a taken port.
+        return port1.postMessage({ type: "stop" });
+      }
       if (isPortTaken(data) && child?.process === forked) {
         taken = data.port;
         if (!listened) first.reject(new EnginePortTakenError(data.port));
@@ -388,6 +435,39 @@ export function tryAgainOnTakenPort(
 }
 
 /**
+ * What the app says when its engine holds its record closed. Placeholder words for Product to
+ * settle: what happened, and what to do.
+ */
+export const HELD_DETAIL: Readonly<Record<EngineHeld["why"], string>> = {
+  failing:
+    "Clawtrate's engine updated its records for this version of the app, then failed to start three times in a row, so it put them back as they were and stopped trying. Fix what stopped it, then try again, or reinstall the version of Clawtrate you had before.",
+  "no-copy":
+    "Clawtrate's engine needs room to keep a copy of its records before updating them for this version of the app, and couldn't make one, so it changed nothing. Free some space, then try again.",
+};
+
+/**
+ * Says the engine holds its record closed, and why. True for "Try again", the default, which
+ * starts it again and so tries again; the other button, which Esc and a close box press too, is
+ * false.
+ */
+export function tryAgainWhenHeld(
+  dialog: StartFailureDialog,
+  why: EngineHeld["why"],
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const choice = dialog.showMessageBoxSync({
+    type: "error",
+    title: START_FAILED,
+    message: START_FAILED,
+    detail: HELD_DETAIL[why],
+    buttons: ["Try again", quitWord(platform)],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return choice === 0;
+}
+
+/**
  * Starts the engine with `start`, and says so when it can't. When another program holds its port,
  * "Try again" starts it again (each start with a secret of its own); the other button, or any
  * other failure after its message, resolves null for the app to leave. Nothing is said once the
@@ -404,6 +484,10 @@ export async function startSayingWhy<T>(
     } catch (error) {
       if (leaving()) return null;
       console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof EngineHeldError) {
+        if (!tryAgainWhenHeld(dialog, error.why) || leaving()) return null;
+        continue;
+      }
       if (!(error instanceof EnginePortTakenError)) {
         dialog.showErrorBox(START_FAILED, "Open Clawtrate again.");
         return null;

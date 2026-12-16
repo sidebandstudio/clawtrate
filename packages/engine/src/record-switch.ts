@@ -131,7 +131,9 @@ export function readAttempt(home: string): Attempt | undefined {
   const said = readJson(join(home, ATTEMPT_FILE));
   if (said === undefined) return undefined;
   const { version, from, to, failures, copy, copyId, reason, held } = said;
-  if (!isVersion(version) || typeof copy !== "string") return undefined;
+  // Any engine's own version word, a build from source's (`source`) included.
+  const named = typeof version === "string" && /^[0-9A-Za-z.+-]{1,64}$/.test(version);
+  if (!named || typeof copy !== "string") return undefined;
   if (![from, to, failures].every((each) => Number.isSafeInteger(each))) return undefined;
   const id = copyId as Partial<FileId> | undefined;
   const identified =

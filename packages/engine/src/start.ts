@@ -197,6 +197,8 @@ export class PortTakenError extends Error {
 export interface Engine {
   port: number;
   engineId: string;
+  /** Set for an engine that holds its record closed: it listens nowhere, and `status` says why. */
+  held?: { why: "failing" | "no-copy" };
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -279,16 +281,39 @@ export const logTo =
  */
 const fileNotRemovedToStderr = (): void => logTo(process.stderr)(FILE_NOT_REMOVED_LINE);
 
-/** A server on `port` that takes each connection and ends it: bound, and closed to every app. */
-async function bindRefusing(host: string, port: number): Promise<NetServer> {
+/**
+ * A server on `port` that takes each connection and ends it: bound, and closed to every app. A port
+ * held to (`kept`) that another program has fails as `PortTakenError`.
+ */
+async function bindRefusing(host: string, port: number, kept: boolean): Promise<NetServer> {
   const server = createNetServer((socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => {
     server.once("error", (error: NodeJS.ErrnoException) =>
-      reject(error.code === "EADDRINUSE" ? new PortTakenError(port) : error),
+      reject(kept && error.code === "EADDRINUSE" ? new PortTakenError(port) : error),
     );
     server.listen(port, host, resolve);
   });
   return server;
+}
+
+/**
+ * The start of an engine with no control socket, as the app's own, that holds its record closed
+ * (`record-switch.ts`): why, by its code, for the app to say and to try again.
+ */
+export class EngineHeldError extends Error {
+  readonly code = "ENGINE_HELD";
+  readonly why: "failing" | "no-copy";
+  readonly failures: number;
+  constructor(why: "failing" | "no-copy", failures: number, detail: string) {
+    super(
+      why === "failing"
+        ? `The engine failed to start ${failures} times in a row after changing its record, and put it back as it was.${detail === "" ? "" : ` The last failure: ${detail}`}`
+        : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, and changed nothing.`,
+    );
+    this.name = "EngineHeldError";
+    this.why = why;
+    this.failures = failures;
+  }
 }
 
 const closeServer = (server: NetServer | undefined): Promise<void> =>
@@ -356,6 +381,7 @@ async function holdClosed(
   return {
     port: 0,
     engineId,
+    held: { why: held.why },
     close: () =>
       (closing ??= (async () => {
         await control?.close();
@@ -398,6 +424,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let stopLooking = (): void => {};
   // The home's lock, held from the start's first look at the record to its close.
   let homeLock: HomeLock | undefined;
+  /** A port only suggested, given way to a free one when a closed start found it taken. */
+  let suggested = options.port;
 
   const shutDown = async (): Promise<void> => {
     running = false;
@@ -455,7 +483,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
     });
     homeLock = opened.lock;
-    if (opened.mode === "held") return await holdClosed(folder, opened, version, options, clock);
+    if (opened.mode === "held") {
+      // Nobody could ask it why without a control socket, as for the app's own engine: the start
+      // fails with what held it, and the next start, the app's Try again, tries again.
+      if (options.control === undefined) {
+        opened.db.close();
+        homeLock = undefined;
+        opened.lock.release();
+        throw new EngineHeldError(opened.why, opened.failures, opened.detail);
+      }
+      return await holdClosed(folder, opened, version, options, clock);
+    }
     record = new EngineHomeRecord(opened.db, { deciders, botsRoot });
     // A start that migrated stays closed until it commits: see `record-switch.ts`.
     const checked = opened.mode === "closed";
@@ -469,8 +507,22 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         checkMainTasks(record, clock.now());
         checkImports({ record, at: clock.now() });
         // Its port bound, refusing every connection: a port another program holds fails here.
-        const port = options.port ?? record.rememberedPort() ?? options.fixedPort?.fallback;
-        if (port !== undefined) probe = await bindRefusing(options.host ?? "127.0.0.1", port);
+        // A port kept or fixed is held to, and one taken fails the start, as the server's own bind
+        // does; one only suggested gives way to a free one, and nothing failed.
+        const keptPort = options.port === undefined ? record.rememberedPort() : undefined;
+        const fixed =
+          keptPort ??
+          (options.fixedPort === undefined
+            ? undefined
+            : (options.port ?? options.fixedPort.fallback));
+        const host = options.host ?? "127.0.0.1";
+        if (fixed !== undefined) probe = await bindRefusing(host, fixed, true);
+        else if (options.port !== undefined) {
+          probe = await bindRefusing(host, options.port, false).catch(() => {
+            suggested = undefined;
+            return bindRefusing(host, 0, false);
+          });
+        }
         if (options.control !== undefined) {
           const closed = { ok: false as const, reason: "settling", version, start };
           closedControl = await startControlSocket(
@@ -551,9 +603,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       ...(setUp === undefined ? {} : { setUp }),
     });
-    const kept = options.port === undefined ? record.rememberedPort() : undefined;
+    const kept = suggested === undefined ? record.rememberedPort() : undefined;
     const { fixedPort } = options;
-    const port = options.port ?? kept ?? fixedPort?.fallback;
+    const port = suggested ?? kept ?? fixedPort?.fallback;
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
       throw new PortTakenError(port);
     }

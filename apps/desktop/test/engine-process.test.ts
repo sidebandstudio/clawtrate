@@ -29,6 +29,9 @@ import {
   STEADY_MS,
   STOP_WAIT_MS,
   tryAgainOnTakenPort,
+  tryAgainWhenHeld,
+  EngineHeldError,
+  HELD_DETAIL,
   type EngineChannelPort,
   type EngineChild,
   type StartFailureDialog,
@@ -107,7 +110,10 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
   }
 }
 
-function supervised(portTaken?: (port: number) => boolean) {
+function supervised(
+  portTaken?: (port: number) => boolean,
+  held?: (why: "failing" | "no-copy") => boolean,
+) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
   const forkArgs: unknown[][] = [];
@@ -131,6 +137,7 @@ function supervised(portTaken?: (port: number) => boolean) {
     listening: (ready) => listened.push(ready),
     down: () => (downs += 1),
     ...(portTaken === undefined ? {} : { portTaken }),
+    ...(held === undefined ? {} : { held }),
     clock,
   });
   return { engine, children, forkArgs, channels, listened, downs: () => downs, move, pending };
@@ -404,6 +411,43 @@ describe("the engine's process, from the main process", () => {
     }
   });
 
+  it("fails its start as held, by its code, when the engine holds its record closed, and stops its process", async () => {
+    for (const why of ["failing", "no-copy"] as const) {
+      const { engine, children, channels } = supervised();
+      channels[0]!.port2.postMessage({ type: "failed", code: "HELD", why });
+      await expect(engine.ready).rejects.toEqual(new EngineHeldError(why));
+      await expect(engine.ready).rejects.toMatchObject({ code: "HELD", why });
+      expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
+      children[0]!.emit("exit", 1);
+      expect(children).toHaveLength(1);
+    }
+  });
+
+  it("asks, and never goes on starting by itself, when a restart finds the engine held", async () => {
+    for (const again of [false, true]) {
+      const asked: string[] = [];
+      const { children, channels, move, pending } = supervised(undefined, (why) => {
+        asked.push(why);
+        return again;
+      });
+      children[0]!.listening(4100);
+      children[0]!.emit("exit", 1);
+      await settle();
+      await move(RETRY_FIRST_MS);
+      expect(children).toHaveLength(2);
+      channels[1]!.port2.postMessage({ type: "failed", code: "HELD", why: "failing" });
+      await settle();
+      children[1]!.emit("exit", 1);
+      await settle();
+      expect(asked).toEqual(["failing"]);
+      // No wait is set: the app never says it is reconnecting to an engine that stopped trying.
+      expect(pending()).toEqual([]);
+      expect(children).toHaveLength(again ? 3 : 2);
+      await move(RETRY_MAX_MS * 2);
+      expect(children).toHaveLength(again ? 3 : 2);
+    }
+  });
+
   it("says a stored file a sweep left in the app's log, in its own words, before and after the engine listens", async () => {
     const said = consoleLines();
     const written = stderrWrites();
@@ -605,6 +649,34 @@ describe("what the app says when its engine can't start", () => {
       expect(tryAgainOnTakenPort(dialog, 4100, platform)).toBe(false);
       expect(tryAgainOnTakenPort(dialog, 4100, platform)).toBe(true);
       expect(boxes[0]).toMatchObject({ buttons: ["Try again", word], defaultId: 0, cancelId: 1 });
+    }
+  });
+
+  it("says the engine is held, with Try again, which starts it again, for each reason", async () => {
+    quietErrors();
+    for (const why of ["failing", "no-copy"] as const) {
+      const { dialog, boxes, errors } = fakeDialog([0]);
+      const start = vi
+        .fn<() => Promise<string>>()
+        .mockRejectedValueOnce(new EngineHeldError(why))
+        .mockResolvedValueOnce("runtime");
+      expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(boxes).toEqual([
+        {
+          type: "error",
+          title: "Clawtrate couldn't start",
+          message: "Clawtrate couldn't start",
+          detail: HELD_DETAIL[why],
+          buttons: ["Try again", quitWord(process.platform)],
+          defaultId: 0,
+          cancelId: 1,
+        },
+      ]);
+      expect(errors).toEqual([]);
+      // Its other button leaves.
+      const leaving = fakeDialog([1]);
+      expect(tryAgainWhenHeld(leaving.dialog, why)).toBe(false);
     }
   });
 

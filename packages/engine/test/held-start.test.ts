@@ -122,6 +122,11 @@ const options = (home: string, more: Partial<StartEngineOptions> = {}): StartEng
   ...more,
 });
 
+/** A port held to, as `serve` holds to its own: another program on it fails the start. */
+const heldTo = (port: number) => ({
+  fixedPort: { fallback: port, free: () => Promise.resolve(true) },
+});
+
 const status = (home: string): Promise<ControlAnswer> =>
   askControl(home, { request: "status" }, platform).catch(() => ({ ok: false, reason: "none" }));
 
@@ -230,9 +235,9 @@ describe("a start that migrates", () => {
     const port = await freePort();
     await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
     for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
-      await expect(startEngine(options(home, { clock: manualClock(), port }))).rejects.toThrow(
-        PortTakenError,
-      );
+      await expect(
+        startEngine(options(home, { clock: manualClock(), ...heldTo(port) })),
+      ).rejects.toThrow(PortTakenError);
       expect(rowsAt(record)).toEqual(before);
       expect(readAttempt(home)).toMatchObject({
         failures: failure,
@@ -241,7 +246,7 @@ describe("a start that migrates", () => {
     }
     await new Promise<void>((resolve) => taken.close(() => resolve()));
     // The fourth start migrates nothing and stays closed, saying why.
-    const held = await startEngine(options(home, { clock: manualClock(), port }));
+    const held = await startEngine(options(home, { clock: manualClock(), ...heldTo(port) }));
     onTestFinished(() => held.close());
     expect(held.port).toBe(0);
     expect(await status(home)).toMatchObject({
@@ -291,7 +296,7 @@ describe("a start that migrates", () => {
     // Its service restarting it, as `service install` does, tries again: the port free now, it
     // migrates, stays closed, and opens.
     const clock = manualClock();
-    const again = startEngine(options(home, { clock, port, runsOnItsOwn: true }));
+    const again = startEngine(options(home, { clock, ...heldTo(port), runsOnItsOwn: true }));
     await until(home, "settling");
     expect((await status(home)).reason).toBe("settling");
     out.length = 0;
@@ -313,11 +318,11 @@ describe("a start that migrates", () => {
     onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
     for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
       await expect(
-        startEngine(options(home, { clock: manualClock(), port, runsOnItsOwn: true })),
+        startEngine(options(home, { clock: manualClock(), ...heldTo(port), runsOnItsOwn: true })),
       ).rejects.toThrow(PortTakenError);
     }
     const held = await startEngine(
-      options(home, { clock: manualClock(), port, runsOnItsOwn: true }),
+      options(home, { clock: manualClock(), ...heldTo(port), runsOnItsOwn: true }),
     );
     onTestFinished(() => held.close());
     const out: string[] = [];
@@ -348,6 +353,27 @@ describe("a start that migrates", () => {
     await engine.close();
     expect(markAt(join(home, "record.sqlite"))).toBe(SCHEMA_VERSION);
     expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
+  });
+});
+
+describe("a port only suggested", () => {
+  it("gives way to a free one when it is taken, and counts no failure", async () => {
+    const { home, record } = oldHome();
+    const taken = createServer();
+    const port = await freePort();
+    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
+    const clock = manualClock();
+    const starting = startEngine(options(home, { clock, port }));
+    await until(home, "settling");
+    expect(readAttempt(home)?.failures).toBe(1);
+    clock.advance(CLOSED_MS);
+    const engine = await starting;
+    onTestFinished(() => engine.close());
+    expect(engine.port).not.toBe(port);
+    expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
+    await engine.close();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
   });
 });
 
