@@ -13,6 +13,7 @@ import {
   lineOf,
   makeBotMainChat,
   openChatWith,
+  outcomeOf,
   readableOf,
   screenControlRefusal,
   tookOf,
@@ -52,6 +53,7 @@ import markUrl from "../assets/logo-mark.png";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
+import { ownToolWords } from "../live.ts";
 import { useNow } from "../StatusLine.tsx";
 import { KindIcon } from "./icons.tsx";
 import { rawContentOf, thoughtRaw } from "./raw-content.ts";
@@ -120,53 +122,43 @@ function seen(call: ActionCall, env: ActionEnv): ActionCall {
 
 // The line --------------------------------------------------------------------------
 
-// The two names the agent programs report for calls on the engine's own server.
-// A second "__" belongs to a different server, even if its name starts with ours.
-const OWN_TOOL = /^(?:mcp__clawtrate__|clawtrate: )([a-z][a-z0-9_]{0,72})$/;
-type ToolWords = [action: string, running: string, done: string];
-const TOOL_WORDS = new Map<string, ToolWords>([
-  ["rename_bot", ["rename the bot", "Renaming the bot", "Renamed the bot"]],
-  [
-    "set_bot_picture",
-    ["change the bot's picture", "Changing the bot's picture", "Changed the bot's picture"],
-  ],
-  ["send_file", ["send a file", "Sending a file", "Sent a file"]],
-  ["preview_page", ["preview an HTML page", "Previewing an HTML page", "Previewed an HTML page"]],
-  ["render_page", ["render an HTML page", "Rendering an HTML page", "Rendered an HTML page"]],
-  ["ask_question", ["ask a question", "Asking a question", "Asked a question"]],
-  ["start_task", ["start a task", "Starting a task", "Started a task"]],
-  ["message_bot", ["message a bot", "Messaging a bot", "Messaged a bot"]],
-  ["read_task", ["read a task", "Reading a task", "Read a task"]],
-  ["schedule_check_in", ["schedule a routine", "Scheduling a routine", "Scheduled a routine"]],
-  ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
-  ["computer", ["use the computer", "Using the computer", "Used the computer"]],
-]);
-const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
+type RowLine = ActionLine & { clawtrate?: boolean; stateInLabel?: boolean };
 
 /** Keep the call's detail, status and duration. Only its name and recorded state give the label. */
-function rowLine(call: ActionCall, env: ActionEnv): ActionLine & { clawtrate?: boolean } {
+function rowLine(call: ActionCall, env: ActionEnv): RowLine {
   const line = lineOf(call, env.ctx);
-  const code = env.on !== undefined && line.kind === "tool" && OWN_TOOL.exec(call.name)?.[1];
-  if (!code || code.includes("__")) return line;
-  const [action, running, done] = TOOL_WORDS.get(code) ?? OTHER_TOOL;
+  const words = ownToolWords(call, env.ctx, env.on !== undefined);
+  if (!words) return line;
+  const [action, running, done] = words;
+  // Read the call's codes alone. The output can look like a refusal, and a later stop
+  // of the whole run cannot turn an earlier failed call into a stopped one.
+  const outcome = outcomeOf({ ...call, text: null, runStopped: false }, env.ctx).outcome;
   let label: string;
-  switch (call.status) {
+  switch (outcome) {
     case "running":
       label = running;
       break;
-    case "returned":
-      label = call.isError ? `Failed to ${action}` : done;
+    case "done":
+    case "made":
+      label = done;
+      break;
+    case "waiting":
+      label = `Waiting to ${action}`;
+      break;
+    case "refused":
+      label = `Declined to ${action}`;
       break;
     case "stopped":
       label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
       break;
-    case "cut-off":
+    case "failed":
       label = `Failed to ${action}`;
       break;
     default:
       // A call with no known result must never claim to have finished.
       return { ...line, clawtrate: true, spoken: `${line.spoken} · Clawtrate` };
   }
+  const stateInLabel = outcome === "failed" || outcome === "stopped";
   const took = tookOf(call);
   const state =
     line.state.type === "word"
@@ -180,10 +172,11 @@ function rowLine(call: ActionCall, env: ActionEnv): ActionLine & { clawtrate?: b
   return {
     ...line,
     clawtrate: true,
+    stateInLabel,
     verb: "",
     object: label,
     title: [name, line.detail].filter(Boolean).join(" · "),
-    spoken: [name, line.detail, state].filter(Boolean).join(", "),
+    spoken: [name, line.detail, stateInLabel ? null : state].filter(Boolean).join(", "),
   };
 }
 
@@ -208,7 +201,8 @@ function Elapsed({ since }: { since: number | null }) {
   return <span className="action-elapsed">{elapsedWords(now - since)}</span>;
 }
 
-function StateOf({ line, call }: { line: ActionLine; call: ActionCall }) {
+function StateOf({ line, call }: { line: RowLine; call: ActionCall }) {
+  if (line.stateInLabel) return null;
   const s = line.state;
   if (s.type === "time") {
     const took = tookOf(call);

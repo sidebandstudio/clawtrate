@@ -510,16 +510,17 @@ function ownCalls(): TaskRecord {
     turns: [first, next],
     items: [
       read,
-      { ...held.items[0]!, ordinal: 2 },
+      { ...read, id: "future", title: "clawtrate: future_tool", ordinal: 2 },
+      { ...held.items[0]!, ordinal: 3 },
       {
         ...read,
         id: "failed",
-        ordinal: 3,
+        ordinal: 4,
         title: "mcp__clawtrate__read_task",
         status: "failed",
         detail: "Task not found.",
       },
-      { ...read, id: "stopped", ordinal: 4, status: "interrupted", detail: null },
+      { ...read, id: "stopped", ordinal: 5, status: "interrupted", detail: null },
       {
         ...read,
         id: "running",
@@ -543,6 +544,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
         for (const [id, label] of [
           ["read", "Read a task"],
+          ["future", "Used a tool"],
           ["failed", "Failed to read a task"],
           ["stopped", "Stopped reading a task"],
           ["running", "Reading a task"],
@@ -550,8 +552,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           const row = summary(id);
           await expect(row.getByAltText("Clawtrate")).toBeVisible();
           await expect(row.locator(".action-object")).toHaveText(label);
-          await expect(row).toHaveAccessibleName(new RegExp(`^${label} · Clawtrate,`));
+          await expect(row).toHaveAccessibleName(new RegExp(`^${label} · Clawtrate(,|$)`));
         }
+        await expect(summary("failed")).toHaveText("Failed to read a task Task not found.");
+        await expect(summary("stopped")).toHaveText("Stopped reading a task");
+        await expect(summary("running").locator(".action-elapsed")).toHaveText("0:07");
+        const live = transcript(page).getByTestId("status-line");
+        await expect(live.getByTestId("status-phrase")).toHaveText("Reading a task");
+        await expect(live.getByTestId("status-actions")).toHaveText("· 1 action");
+        await expect(live.locator(".status-elapsed")).toHaveText("· 0:19");
         const ordinary = summary("read-instructions");
         await expect(ordinary.locator("img")).toHaveCount(0);
         await expect(ordinary).toHaveAccessibleName("Ran cat AGENTS.md, done");

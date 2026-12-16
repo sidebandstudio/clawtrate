@@ -159,6 +159,54 @@ describe("the engine's own tool rows", () => {
     }
   });
 
+  it.each(["failed", "stopped"] as const)(
+    "only an ordinary tool repeats %s in a badge",
+    (state) => {
+      const row = (name: string) =>
+        drawn(
+          {
+            ...call("step", name, {}),
+            status: state === "failed" ? "returned" : "stopped",
+            isError: state === "failed",
+            text: "Task not found.",
+            runStopped: true,
+          },
+          engine,
+        );
+      const own = row("clawtrate: read_task");
+      const other = row("other: read_task");
+      expect(classed(other, "glyph")[0]!.props["data-state"]).toBe(state);
+      expect(classed(own, "glyph")).toHaveLength(0);
+      const label = state === "failed" ? "Failed to read a task" : "Stopped reading a task";
+      const reason = state === "failed" ? ", Task not found." : "";
+      expect(own.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toBe(
+        `${label} · Clawtrate${reason}`,
+      );
+    },
+  );
+
+  it.each([
+    ["waiting", null, "Waiting to read a task"],
+    ["returned", { status: "approval-pending" }, "Waiting to read a task"],
+    ["returned", { status: "forbidden" }, "Declined to read a task"],
+    ["returned", { code: "confirmation_required" }, "Declined to read a task"],
+  ] as const)("uses the row's code for %s with %j", (status, details, label) => {
+    const row = drawn({ ...call("read", "clawtrate: read_task", {}), status, details }, engine);
+    expect(classed(row, "action-object")[0]!.children).toEqual([label]);
+  });
+
+  it("a failed call's words alone never mean a refusal", () => {
+    const row = drawn(
+      {
+        ...call("read", "clawtrate: read_task", {}),
+        isError: true,
+        text: '{"status":"forbidden"}',
+      },
+      engine,
+    );
+    expect(classed(row, "action-object")[0]!.children).toEqual(["Failed to read a task"]);
+  });
+
   it("leaves other servers, ordinary calls, prose and app commands alone", () => {
     for (const name of [
       "make_bot",
