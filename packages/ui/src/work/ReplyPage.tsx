@@ -9,7 +9,9 @@ import { PageFrame, useLiveFrame, useOnScreen, usePreparedPage } from "./PageFra
 
 const drawing = (svg: string) =>
   "<!doctype html><style>:root{color-scheme:light dark}html,body{height:100%;margin:0}body{display:grid;place-items:center}" +
-  "body>svg{display:block;max-width:100%;max-height:100%;background:#fff}</style>" +
+  "body>svg{display:block;max-width:100%;max-height:100%;" +
+  // Half a pixel in, so a fractional box edge never shows white past the drawing's own.
+  "background:linear-gradient(#fff,#fff) center/calc(100% - 1px) calc(100% - 1px) no-repeat}</style>" +
   svg;
 
 export function ReplyPageView({
