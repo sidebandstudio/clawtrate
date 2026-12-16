@@ -501,11 +501,7 @@ function refused(found: ReturnType<typeof again>): Exclude<Read, Uint8Array> {
  * open follows a link, so there the file opened must also be the one `lstat` found at the path
  * just before, not a link.
  */
-async function readSource(
-  root: CopyRoot | undefined,
-  path: string,
-  max: number,
-): Promise<Read> {
+async function readSource(root: CopyRoot | undefined, path: string, max: number): Promise<Read> {
   let handle: FileHandle;
   let found: BigIntStats | undefined;
   try {
