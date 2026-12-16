@@ -1619,10 +1619,19 @@ export function Composer({
   const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setThreadOver(false);
   };
+  // A drag cancelled over the composer ends with no leave here: the highlight ends with the drag.
+  useEffect(() => {
+    if (!threadOver) return;
+    const end = () => setThreadOver(false);
+    window.addEventListener("dragend", end);
+    return () => window.removeEventListener("dragend", end);
+  }, [threadOver]);
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     setThreadOver(false);
     if (carriesThread(event)) {
       event.preventDefault();
+      // The person goes on typing where the task went.
+      focusRef.current?.focus();
       void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
         if (title) onAnnounce(`${title} added`);
       });

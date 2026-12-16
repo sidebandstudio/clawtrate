@@ -15,6 +15,7 @@ import {
   type GapsEngine,
   type RelayedCall,
 } from "./gaps-engine.ts";
+import { dragFromSearch } from "./drag-from-search.ts";
 import { seedBot, seedTask } from "./seed.ts";
 import { openViewer, sendFrom } from "./viewer.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -364,10 +365,8 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
   const answer = `The pond is at ${level}.`;
   const { key } = await botWithTask(page, "Phalarope", "Reader");
   await showCommands(page);
-  // The rail lists the open bot's tasks only: Stilt's task comes as its row's drag carries it,
-  // under the app's own drag type, as from a copied link.
-  const engineId = await recorded(key, (state) => state.connection.gatewayId);
-  await dropThread(page, `[Pond log](clawtrate://thread/${engineId}/${pond})`);
+  // The rail lists the open bot's tasks only: Stilt's task is dragged from its Search result.
+  await dragFromSearch(page, "Pond log");
   await expect(page.getByTestId("thread-chip")).toHaveText("Pond log");
   await send(page, "Please read the linked task. What happened in it?");
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
@@ -407,6 +406,7 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
   await expect(mine.locator(".thread-link")).toHaveText("Pond log");
   await expect(mine).not.toContainText("clawtrate:");
   // A drop for a task the list doesn't hold, under the app's own drag type: no chip, nothing sent.
+  const engineId = await recorded(key, (state) => state.connection.gatewayId);
   const sent = await userRows(page).count();
   const turns = own.turns.length;
   await dropThread(page, `[Not listed](clawtrate://thread/${engineId}/${randomUUID()})`);

@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { annotatedDocx, siteNotesDocx } from "../packages/ui/test/docx-fixtures.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { dragFromSearch } from "./drag-from-search.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { HANDED_OVER } from "./handed.ts";
@@ -1402,10 +1403,8 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   }
   const { key } = await botWithTask(page, "Eider", "Reader");
   await showCommands(page);
-  // The rail lists the open bot's tasks only: Smew's task comes as its row's drag carries it,
-  // under the app's own drag type, as from a copied link.
-  const engineId = await recorded(key, (state) => state.connection.gatewayId);
-  await dropThread(page, `[Pond notes](clawtrate://thread/${engineId}/${pond})`);
+  // The rail lists the open bot's tasks only: Smew's task is dragged from its Search result.
+  await dragFromSearch(page, "Pond notes");
   await expect(page.getByTestId("thread-chip")).toHaveText("Pond notes");
   await send(page, "Please read the linked task. What happened in it?");
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
@@ -1428,6 +1427,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(mine.locator(".thread-link")).toHaveText("Pond notes");
   await expect(mine).not.toContainText("clawtrate:");
   // A drop for a task the list doesn't hold, under the app's own drag type: no chip, nothing sent.
+  const engineId = await recorded(key, (state) => state.connection.gatewayId);
   const sent = await transcript(page)
     .locator('[data-testid="transcript-turn"][data-role="user"]')
     .count();
