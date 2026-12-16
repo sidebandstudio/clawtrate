@@ -197,6 +197,10 @@ describe("a device's push address", () => {
       { quiet: { ...quiet, from: { ...at(22), second: 0 } } },
       { quiet: { ...quiet, to: [8, 0] } },
       { showWords: true },
+      { offKinds: "finished" },
+      { offKinds: ["finished", "finished"] },
+      { offKinds: ["message"] },
+      { offKinds: [null] },
       { off: "bot" },
       { off: [42] },
       { off: ["two words"] },
@@ -219,6 +223,7 @@ describe("a device's push address", () => {
     expect(kept()).toEqual({ push_address: null, push_choices_json: null });
     const choices = {
       quiet: { on: true, ...quiet },
+      offKinds: ["finished", "routine"],
       off: ["bot-1"],
       tasks: [{ taskId: "task-1", on: true }],
     };
@@ -528,19 +533,40 @@ describe("pushAllowed", () => {
   it("reads quiet hours by the device's time zone on each side of a clock change", () => {
     // Paris moves from UTC+1 to UTC+2 at 01:00 UTC on 29 March 2026: 06:30 UTC is 07:30 the
     // day before, inside, and 08:30 the day of, outside.
-    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 2, 28, 6, 30))).toBe(false);
-    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 2, 29, 6, 30))).toBe(true);
+    expect(
+      pushAllowed({ quiet: paris }, "finished", "bot", "task", Date.UTC(2026, 2, 28, 6, 30)),
+    ).toBe(false);
+    expect(
+      pushAllowed({ quiet: paris }, "finished", "bot", "task", Date.UTC(2026, 2, 29, 6, 30)),
+    ).toBe(true);
     // And back at 01:00 UTC on 25 October 2026: 06:30 UTC is 08:30 the day before, outside, and
     // 07:30 the day of, inside.
-    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 9, 24, 6, 30))).toBe(true);
-    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 9, 25, 6, 30))).toBe(false);
+    expect(
+      pushAllowed({ quiet: paris }, "finished", "bot", "task", Date.UTC(2026, 9, 24, 6, 30)),
+    ).toBe(true);
+    expect(
+      pushAllowed({ quiet: paris }, "finished", "bot", "task", Date.UTC(2026, 9, 25, 6, 30)),
+    ).toBe(false);
   });
 
   it("takes quiet hours switched off as none, as the desktop's `inQuietHours` does", () => {
     const night = Date.UTC(2026, 0, 10, 23, 0);
-    expect(pushAllowed({ quiet: paris }, "bot", "task", night)).toBe(false);
-    expect(pushAllowed({ quiet: { on: true, ...paris } }, "bot", "task", night)).toBe(false);
-    expect(pushAllowed({ quiet: { on: false, ...paris } }, "bot", "task", night)).toBe(true);
+    expect(pushAllowed({ quiet: paris }, "finished", "bot", "task", night)).toBe(false);
+    expect(pushAllowed({ quiet: { on: true, ...paris } }, "finished", "bot", "task", night)).toBe(
+      false,
+    );
+    expect(pushAllowed({ quiet: { on: false, ...paris } }, "finished", "bot", "task", night)).toBe(
+      true,
+    );
+  });
+
+  it("drops a kind switched off, over a task switched on, and sends every kind with none", () => {
+    const noon = Date.UTC(2026, 0, 10, 12, 0);
+    const choices = { offKinds: ["finished" as const], tasks: [{ taskId: "task", on: true }] };
+    expect(pushAllowed(choices, "finished", "bot", "task", noon)).toBe(false);
+    expect(pushAllowed(choices, "question", "bot", "task", noon)).toBe(true);
+    expect(pushAllowed({ offKinds: [] }, "routine", "bot", "task", noon)).toBe(true);
+    expect(pushAllowed({ off: ["bot"] }, "approval", "bot", "task", noon)).toBe(false);
   });
 });
 
@@ -959,7 +985,7 @@ describe("notifications to a closed device", () => {
     ]);
   });
 
-  it("skips a device inside its quiet hours, or with the bot or the task switched off, and keeps nothing for later", async () => {
+  it("skips a device inside its quiet hours, or with the kind, the bot or the task switched off, and keeps nothing for later", async () => {
     const sender = await standInSender();
     const { engine, me, clock } = await engineWith([[say("One"), say("Two")]], {
       pushUrl: sender.url,
@@ -979,6 +1005,8 @@ describe("notifications to a closed device", () => {
       ["task-off", { tasks: [{ taskId, on: false }] }],
       ["task-on", { off: [botId], tasks: [{ taskId, on: true }] }],
       ["other-task-on", { off: [botId], tasks: [{ taskId: "another", on: true }] }],
+      ["finished-off", { offKinds: ["finished"] }],
+      ["others-off", { offKinds: ["question", "approval", "failed", "routine"] }],
     ];
     for (const [address, choices] of devices) {
       await closedDevice(engine.port, me, address, choices);
@@ -986,10 +1014,11 @@ describe("notifications to a closed device", () => {
     const sentTo = () => parsed(sender).map((body) => body.address);
 
     await message(me, taskId);
-    await sender.received(5);
+    await sender.received(6);
     await settle();
     expect(sentTo().sort()).toEqual([
       "equal-ends",
+      "others-off",
       "plain",
       "quiet-elsewhere",
       "quiet-switched-off",
@@ -999,11 +1028,12 @@ describe("notifications to a closed device", () => {
     // Quiet hours end at their end's minute; what they silenced is not sent now.
     clock.jump(60 * 60_000);
     await message(me, taskId);
-    await sender.received(13);
+    await sender.received(15);
     await settle();
-    expect(sentTo().slice(5).sort()).toEqual([
+    expect(sentTo().slice(6).sort()).toEqual([
       "across-midnight",
       "equal-ends",
+      "others-off",
       "plain",
       "quiet",
       "quiet-elsewhere",
