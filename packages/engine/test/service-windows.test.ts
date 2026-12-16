@@ -7,7 +7,7 @@
 // check a definition, which registers nothing, and to look at a name nothing uses. With
 // CLAWTRATE_WINDOWS_SERVICE_TESTS set, and on a disposable GitHub-hosted runner alone, tasks of the
 // test's own run the engine, and are removed at the end, pass or fail.
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   copyFileSync,
@@ -24,6 +24,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { join, win32 } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1102,6 +1103,11 @@ describe.runIf(process.platform === "win32")(
       const preloaded = join(dir, "preloaded");
       const preload = join(dir, "preload.cjs");
       writeFileSync(preload, `require("fs").writeFileSync(${JSON.stringify(preloaded)}, "yes");\n`);
+      // The preload runs when Node itself is given it, its path in quotes as it holds a space.
+      const nodeOptions = `--require ${JSON.stringify(preload)}`;
+      spawnSync(process.execPath, ["-e", "0"], { env: { ...process.env, NODE_OPTIONS: nodeOptions } });
+      expect(existsSync(preloaded)).toBe(true);
+      rmSync(preloaded);
       const { file, read, stop } = program(dir);
       const args = [file, "a b", 'q"uote\\', "", "Zoë 東京"];
       const child = launch(
@@ -1114,7 +1120,7 @@ describe.runIf(process.platform === "win32")(
         {
           ...process.env,
           // What the person's environment could hold: a preload, the marker set otherwise, a secret.
-          NODE_OPTIONS: `--require ${preload}`,
+          NODE_OPTIONS: nodeOptions,
           [SERVICE_ENV]: "0",
           CLAWTRATE_ENGINE_SERVICE_ENV: "from the person's environment",
           SECRET_TOKEN: "kept out",
@@ -1808,8 +1814,10 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       const preloaded = join(base, "preloaded");
       const preload = join(base, "preload.cjs");
       writeFileSync(preload, `require("fs").writeFileSync(${JSON.stringify(preloaded)}, "yes");\n`);
+      // In quotes, each backslash written twice, as Node reads a path with spaces in NODE_OPTIONS.
+      const nodeOptions = `--require ${JSON.stringify(preload)}`;
       const was = {
-        NODE_OPTIONS: await setOwnVariable("NODE_OPTIONS", `--require ${preload}`),
+        NODE_OPTIONS: await setOwnVariable("NODE_OPTIONS", nodeOptions),
         [SERVICE_ENV]: await setOwnVariable(SERVICE_ENV, "0"),
       };
       onTestFinished(async () => {
@@ -1839,7 +1847,8 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         ),
       ).toBe("done");
       for (let tries = 0; tries < 120 && !existsSync(saw); tries++) await sleep(250);
-      expect(readFileSync(saw, "utf8")).toBe(`--require ${preload}`);
+      expect(existsSync(saw), "The witness task wrote nothing within 30 seconds.").toBe(true);
+      expect(readFileSync(saw, "utf8")).toBe(nodeOptions);
       expect(existsSync(preloaded)).toBe(true);
       rmSync(preloaded);
       expect(await witness.remove(30_000)).toBe("done");
@@ -1996,23 +2005,39 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       phone.socket.close();
       await phone.closed;
       writeFileSync(join(base, "release"), "");
-      /** The task's snapshot once the reply is in it, as a device that comes back with its token sees it. */
-      const back = async () => {
-        const deadline = Date.now() + 60_000;
-        for (;;) {
-          const again = await connect(port, { host: HOST });
-          again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
-          expect(await again.next()).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
-          again.send({ t: "follow", stream: "task", taskId });
-          const snapshot = JSON.stringify(
-            await until(again, (frame) => frame.t === "task.snapshot"),
-          );
-          again.socket.close();
-          await again.closed;
-          if (snapshot.includes("Hello from the service.") || Date.now() > deadline)
-            return snapshot;
-          await sleep(500);
+      // With no device connected, the engine finishes the turn and keeps its reply in the record,
+      // read here before any device comes back.
+      const record = join(home, "record.sqlite");
+      const replyKept = () => {
+        const db = new DatabaseSync(record, { readOnly: true });
+        try {
+          const reply = db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM messages WHERE task_id = ? AND role = 'bot' AND status = 'whole' AND text LIKE '%Hello from the service.%'",
+            )
+            .get(taskId) as { n: number };
+          const turn = db
+            .prepare("SELECT status FROM turns WHERE task_id = ? ORDER BY created_at DESC")
+            .get(taskId) as { status: string } | undefined;
+          return reply.n === 1 && turn?.status === "finished";
+        } finally {
+          db.close();
         }
+      };
+      for (let tries = 0; tries < 120 && !replyKept(); tries++) await sleep(500);
+      expect(replyKept(), "The reply was not in the record within a minute of the device leaving.").toBe(
+        true,
+      );
+      /** The task's snapshot as a device that comes back with its token sees it. */
+      const back = async () => {
+        const again = await connect(port, { host: HOST });
+        again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+        expect(await again.next()).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
+        again.send({ t: "follow", stream: "task", taskId });
+        const snapshot = JSON.stringify(await until(again, (frame) => frame.t === "task.snapshot"));
+        again.socket.close();
+        await again.closed;
+        return snapshot;
       };
       expect(await back()).toContain("Hello from the service.");
 
@@ -2155,13 +2180,25 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       const system32 = win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
       // An ordinary account of the test's own, in the Users group alone, removed at the end.
       const account = `ctsvc${randomBytes(3).toString("hex")}`;
-      const password = `Ct!${randomBytes(12).toString("base64url")}9a`;
+      // 13 characters: for a password over 14, net user stops to ask whether to go on, and with no
+      // one to answer it fails.
+      const password = `Ct!${randomBytes(6).toString("base64url")}9a`;
+      /** net.exe with `args`: its exit code, and what it said with the password taken out. */
       const net = (args: string[]) =>
-        new Promise<number | null>((resolve) => {
-          const child = spawn(win32.join(system32, "net.exe"), args, { stdio: "ignore" });
-          child.once("close", resolve);
+        new Promise<{ code: number | null; said: string }>((resolve) => {
+          const child = spawn(win32.join(system32, "net.exe"), args, {
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          let said = "";
+          for (const stream of [child.stdout, child.stderr]) {
+            stream.on("data", (chunk: Buffer) => (said += chunk.toString("latin1")));
+          }
+          child.once("close", (code) =>
+            resolve({ code, said: said.replaceAll(password, "<password>").trim() }),
+          );
         });
-      expect(await net(["user", account, password, "/add"])).toBe(0);
+      const added = await net(["user", account, password, "/add"]);
+      expect(added.code, `net user ${account} <password> /add said: ${added.said}`).toBe(0);
       onTestFinished(async () => {
         await net(["user", account, "/delete"]);
       });
@@ -2242,6 +2279,8 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         logonUsers: [sid],
         repeats: ["PT1M"],
       });
+      // Its status, as that account reads it.
+      expect(await asAccount(["status", "--json"])).toMatchObject({ installed: true, unit: name });
       // And removed by it again, with its launcher.
       expect(await asAccount(["uninstall", "--json"])).toEqual({
         installed: false,
