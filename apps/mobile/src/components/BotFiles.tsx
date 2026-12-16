@@ -14,7 +14,12 @@ import { readBotFile, saveBotFile } from "../bot-files.ts";
 import { FileLinksContext, fileReference } from "../file-links.ts";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
-import { BOT_FILE_WORDS as W, botFileView, type BotFilePhase } from "../presentation/bot-files.ts";
+import {
+  BOT_FILE_WORDS as W,
+  botFileView,
+  isInteractivePage,
+  type BotFilePhase,
+} from "../presentation/bot-files.ts";
 import {
   documentThumbnails,
   samePreviewConnection,
@@ -28,6 +33,7 @@ import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { splitBotFiles, type BotAttachment } from "../transcript.ts";
 import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
+import { InteractivePage } from "./InteractivePage.tsx";
 import { LookedAtPictures } from "./LookedAtPictures.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -185,6 +191,19 @@ function BotFile({
     );
   };
 
+  // Under a message a published page runs in place. In a list of files it stays a row.
+  if (!fill && canRead && isInteractivePage(file))
+    return (
+      <InteractivePage
+        taskKey={taskKey}
+        file={file}
+        drawnOn={drawnOn}
+        onScreen={onScreen}
+        onSave={save}
+        saving={view.busy}
+        note={view.note}
+      />
+    );
   const previewNote = previewReading ? W.reading : previewError?.note;
   const note = (canRead ? previewNote : null) ?? view.note;
   return (
