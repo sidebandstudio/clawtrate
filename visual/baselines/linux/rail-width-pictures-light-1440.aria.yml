@@ -1,8 +1,8 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Expand sidebar"
+  - button "Search"
   - list:
     - listitem
     - listitem:
