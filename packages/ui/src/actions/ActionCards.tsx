@@ -49,12 +49,12 @@ import {
 import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
-import markUrl from "../assets/logo-mark.png";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
-import { ownToolWords } from "../live.ts";
+import { clawtrateToolRow, ownToolWords } from "../live.ts";
 import { useNow } from "../StatusLine.tsx";
+import { ClawtrateMark } from "./ClawtrateMark.tsx";
 import { KindIcon } from "./icons.tsx";
 import { rawContentOf, thoughtRaw } from "./raw-content.ts";
 import { readView, useView, viewKeys, writeView } from "./view-state.ts";
@@ -124,12 +124,16 @@ function seen(call: ActionCall, env: ActionEnv): ActionCall {
 
 type RowLine = ActionLine & { clawtrate?: boolean; stateInLabel?: boolean };
 
-/** Keep the call's detail, status and duration. Only its name and recorded state give the label. */
+/**
+ * Keep the call's detail, status and duration. Only its name, its recorded state and, on a
+ * Clawtrate tool row, the title its own arguments or result name give the label.
+ */
 function rowLine(call: ActionCall, env: ActionEnv): RowLine {
   const line = lineOf(call, env.ctx);
   const words = ownToolWords(call, env.ctx, env.on !== undefined);
   if (!words) return line;
-  const [action, running, done] = words;
+  const row = clawtrateToolRow(call, env.ctx, env.on !== undefined);
+  const [action, running, done] = row ? [row.action, row.running, row.done] : words;
   // Read the call's codes alone. The output can look like a refusal, and a later stop
   // of the whole run cannot turn an earlier failed call into a stopped one.
   const outcome = outcomeOf({ ...call, text: null, runStopped: false }, env.ctx).outcome;
@@ -189,8 +193,7 @@ function ActionIcon({
   working: boolean;
   icon: ActionLine["icon"];
 }) {
-  if (clawtrate)
-    return <img className="action-mark" src={markUrl} alt="Clawtrate" width={16} height={16} />;
+  if (clawtrate) return <ClawtrateMark />;
   return working ? <Glyph state="working" /> : <KindIcon icon={icon} />;
 }
 

@@ -606,7 +606,7 @@ test("F-088: narration between a turn's actions is a bubble of its own, and the 
   await expect.poll(parts).toEqual(ended);
 });
 
-test("F-082 F-087 F-091: the status line says the running card and brings it into view without opening it, and the turn ends with a run line counting its actions", async ({
+test("F-082 F-087 F-091: with commands shown the status line says a running command is running commands and brings its card into view without opening it, and the turn ends with a run line counting its actions", async ({
   page,
 }) => {
   await botWithTask(page, "Teal", "Bring it into view");
@@ -615,9 +615,9 @@ test("F-082 F-087 F-091: the status line says the running card and brings it int
   const status = page.getByTestId("status-line");
   const running = transcript(page).locator('details.card.action[data-status="running"]');
   await expect(running).toHaveCount(1);
-  const words = (await running.locator(".action-sentence").textContent())!
-    .replace(/\s+/g, " ")
-    .trim();
+  // The running card is a command: the line names the work, the card the command.
+  await expect(running.locator(".action-sentence")).toHaveText(/^Running /);
+  const words = "Running commands";
   await expect(status.getByTestId("status-phrase")).toHaveText(words);
   await expect(status).toHaveAttribute("title", words);
   await expect(status).toHaveAccessibleName(`Teal, working: ${words}. Show the action.`);
