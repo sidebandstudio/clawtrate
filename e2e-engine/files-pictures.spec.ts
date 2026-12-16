@@ -281,6 +281,8 @@ test("F-320: an unreadable or missing file in the bot's folder uses plain words 
       await back(page).click();
     }
 
+    // The folder lists again after Back; the row has to be shown before the file goes.
+    await expect(row(page, "gone.txt")).toBeVisible();
     unlinkSync(gone);
     await row(page, "gone.txt").click();
     await expect(failed).toHaveText("Couldn't open gone.txt. This file is gone.");
