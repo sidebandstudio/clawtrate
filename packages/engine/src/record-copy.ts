@@ -164,6 +164,12 @@ function removeWritten(home: string, pick: (entry: Written) => boolean): void {
   }
 }
 
+/** Whether `name` is a copy on the list of files written, and there. */
+export function isOwnCopy(home: string, name: string): boolean {
+  const listed = readWritten(home)?.some((entry) => entry.kind === "copy" && entry.name === name);
+  return listed === true && ofForm(name, "copy") && exists(join(home, name));
+}
+
 /** When the copy or record set aside `name` goes; undefined for any other name. */
 export function keptUntil(name: string): number | undefined {
   const said = COPY_NAME.exec(name)?.[1] ?? ASIDE_NAME.exec(name)?.[1];
@@ -280,9 +286,21 @@ export interface Copy {
  * of its own or temporary file, when it can't.
  */
 export function copyRecord(home: string, now: number): Copy {
-  // A copy a run that ended was still writing: this run holds the update's lock.
-  removeWritten(home, (entry) => entry.kind === "temp");
   const db = openStopped(join(home, RECORD));
+  try {
+    return copyWith(db, home, now);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Copies the record `db` holds, the home's own, whole, as `copyRecord` does: through that one
+ * connection, which holds the record's lock, so it reads every page the write-ahead file holds.
+ */
+export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
+  // A copy a start that ended was still writing: this one holds the home's lock.
+  removeWritten(home, (entry) => entry.kind === "temp");
   const tempName = `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`;
   const temp = join(home, tempName);
   const until = now + KEPT_MS;
@@ -318,8 +336,6 @@ export function copyRecord(home: string, now: number): Copy {
       }
     }
     throw error;
-  } finally {
-    db.close();
   }
   const name = copyName(schema, until);
   removeWritten(home, (entry) => entry.kind === "copy" && entry.name !== name);
