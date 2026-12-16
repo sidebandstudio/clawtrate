@@ -491,6 +491,21 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      - name: Check OpenCode discovery and sessions on Windows
+        run: |
+          pnpm exec vitest run ./packages/agents/test/acp/opencode-windows.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\opencode.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\opencode.json" | ConvertFrom-Json
+          $cases = @($ran.testResults | ForEach-Object { $_.assertionResults })
+          $found = @($cases | Where-Object title -Like 'F-753:*')
+          $sessions = @($cases | Where-Object title -Like 'F-754:*')
+          if (!$ran.success -or $ran.numTotalTests -ne 14 -or $ran.numPassedTests -ne 14 -or
+              $ran.numFailedTests -ne 0 -or $ran.numPendingTests -ne 0 -or $ran.numTodoTests -ne 0 -or
+              $found.Count -ne 7 -or $sessions.Count -ne 7 -or
+              @($cases | Where-Object status -NE 'passed').Count -ne 0 -or
+              @($cases.title | Sort-Object -Unique).Count -ne 14) {
+            throw "Expected all 7 F-753 and 7 F-754 OpenCode cases on Windows to pass. Found $($found.Count) and $($sessions.Count), with $($ran.numPassedTests) passed."
+          }
       # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
       # Windows PowerShell open the copies, and PowerShell holds some open while their task is
