@@ -489,7 +489,7 @@ interface Running {
   ended: boolean;
   readonly whenEnded: Promise<void>;
   readonly markEnded: () => void;
-  /** Aborted once the turn goes no further: its Stop reaches it, or it ends. */
+  /** Aborted once the turn goes no further: the record holds its Stop, or it ends. */
   readonly halted: AbortController;
   /** The agent's requests it is waiting on. */
   readonly asking: Set<string>;
@@ -1556,6 +1556,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (event.kind === "bot.purged") {
       // As the engine closes, a program of its steps still running is let go.
       closeBot(String(event.payload.botId)).catch(() => {});
+      return;
+    }
+    if (event.kind === "turn.stopping" && event.taskId !== null) {
+      // A Stop the record holds ends the turn's waits on skill steps at once, while its interrupt
+      // may still wait for a lane: a step of its own still queued is skipped.
+      const turn = active.get(event.taskId);
+      if (turn !== undefined && turn.id === event.payload.turnId) turn.halted.abort();
       return;
     }
     if (event.kind !== "task.deleted" || event.taskId === null) return;

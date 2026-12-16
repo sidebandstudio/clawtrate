@@ -6,6 +6,7 @@ import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup
 import { linkBotSkills, skillLinksEnded } from "./bots/index.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
+  BOT_WORK_POOLS,
   botCallers,
   botEffectHandlers,
   botReaders,
@@ -493,7 +494,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
-      pools: namer.pools,
+      pools: { ...namer.pools, ...BOT_WORK_POOLS },
     });
     // The check-ins that come due from now on.
     scheduler = createCheckInScheduler({ record, clock });

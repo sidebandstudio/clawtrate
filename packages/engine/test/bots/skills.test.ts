@@ -20,11 +20,13 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   addSkillFile,
+  botEffectHandlers,
   BotError,
   createBot,
   createTurnRunner,
   linkBotSkills,
   listBotFiles,
+  MAX_TASKLESS_LANES,
   PLACE_ENTRIES_MAX,
   listBotFolder,
   Live,
@@ -44,6 +46,7 @@ import {
   type SeenId,
 } from "../../src/bots/junctions.ts";
 import { linkSkills } from "../../src/bots/skills.ts";
+import { BOT_WORK_POOLS } from "../../src/bots/work.ts";
 import { SKILL_LINES_A_TURN } from "../../src/wire/frames.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
 import { manualClock } from "../socket.ts";
@@ -979,12 +982,21 @@ type LinkStep = (botId: string, signal?: AbortSignal) => ReturnType<typeof linkB
 /** Long enough for a step on Windows, which starts Windows PowerShell, the first time slowly. */
 const STEP_WAIT = { timeout: 30_000 };
 
+type Handlers = ReturnType<typeof createTurnRunner>["handlers"];
+
 /**
  * A record, a turn runner whose scripted agent holds each turn, and the bot `bot-1`'s folder. Its
  * skill steps are the engine's, or `link`; its tool grants are `tools`, when given; `onHold` runs
- * as the agent takes each turn's message.
+ * as the agent takes each turn's message; the worker runs the runner's handlers, as `wrap` gives
+ * them when given.
  */
-function runnerWith(skills: string[], link?: LinkStep, tools?: ToolGrants, onHold?: () => void) {
+function runnerWith(
+  skills: string[],
+  link?: LinkStep,
+  tools?: ToolGrants,
+  onHold?: () => void,
+  wrap?: (handlers: Handlers) => Handlers,
+) {
   const parent = tempDir("bot-skills-runner-");
   const root = join(parent, "bots");
   mkdirSync(root);
@@ -1023,7 +1035,8 @@ function runnerWith(skills: string[], link?: LinkStep, tools?: ToolGrants, onHol
     ...(tools === undefined ? {} : { tools }),
   });
   onTestFinished(() => runner.close());
-  const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+  const handlers = wrap?.(runner.handlers) ?? runner.handlers;
+  const worker = record.startWorker({ handlers, now: clock.now });
   onTestFinished(() => worker.stop());
   const taskId = taskIdOf(createTask(record));
   let sent = 0;
@@ -1259,7 +1272,7 @@ describe("the turn runner and a bot's skills", () => {
    * A runner whose skill steps each wait until the test ends them, each then the engine's own; its
    * first message's turn holds, and the agent writes a skill in `.claude/skills` meanwhile.
    */
-  async function afterATurn() {
+  async function afterATurn(wrap?: (handlers: Handlers) => Handlers) {
     const steps: { end: () => void }[] = [];
     const at = { root: "", folder: "" };
     const link: LinkStep = (botId, signal) =>
@@ -1271,7 +1284,7 @@ describe("the turn runner and a bot's skills", () => {
     // Whether the agent's skill had its link in the other place as each turn reached the agent.
     const linked: boolean[] = [];
     const made = () => linkAt(at.folder, ".agents/skills/made") === "../../.claude/skills/made";
-    const runner = runnerWith(["alpha"], link, undefined, () => linked.push(made()));
+    const runner = runnerWith(["alpha"], link, undefined, () => linked.push(made()), wrap);
     at.folder = runner.folder;
     at.root = dirname(runner.folder);
     runner.send();
@@ -1377,6 +1390,129 @@ describe("the turn runner and a bot's skills", () => {
     // No step of the stopped turn's own ever started.
     expect(steps).toHaveLength(4);
     expect(held).toHaveLength(0);
+  });
+
+  it("lets a turn go once the record holds its Stop, though its interrupt waits, and starts no step of its own", async () => {
+    // The Stop's interrupt waits for a lane until the test lets it run.
+    const interrupts: (() => void)[] = [];
+    const wrap = (handlers: Handlers): Handlers => ({
+      ...handlers,
+      "turn.interrupt": async (effect) => {
+        await new Promise<void>((resolve) => interrupts.push(resolve));
+        return handlers["turn.interrupt"]?.(effect);
+      },
+    });
+    const { steps, record, held, opened, worker } = await afterATurn(wrap);
+    const turnOf = (taskId: string) => record.snapshot(taskId).turns[0];
+    // Two more tasks' turns wait, one after the other, behind the step after the last turn.
+    const second = taskIdOf(createTask(record, "create-2"));
+    const third = taskIdOf(createTask(record, "create-3"));
+    sendMessage(record, second, "b-1", 2100);
+    await vi.waitFor(() => expect(turnOf(second)?.status).toBe("running"));
+    sendMessage(record, third, "c-1", 2101);
+    await vi.waitFor(() => expect(turnOf(third)?.status).toBe("running"));
+    // That step ends: the second turn's own step runs, and the third's is queued behind it.
+    steps[1]?.end();
+    await vi.waitFor(() => expect(steps).toHaveLength(3), STEP_WAIT);
+    record.commit({
+      id: "stop-3",
+      kind: "turn.stop",
+      payload: { turnId: turnOf(third)?.id },
+      at: 3000,
+    });
+    // It ends at once, while its interrupt and the step ahead of it still wait.
+    await vi.waitFor(() => expect(turnOf(third)?.status).toBe("stopped"));
+    expect(interrupts).toHaveLength(1);
+    // The step ahead ends: the second turn's session opens, and no step of the third's starts.
+    steps[2]?.end();
+    await vi.waitFor(() => expect(held).toHaveLength(1), STEP_WAIT);
+    interrupts[0]?.();
+    held.shift()?.();
+    await worker.drain();
+    expect(steps).toHaveLength(4);
+    expect(opened).toHaveLength(2);
+    expect(held).toHaveLength(0);
+    expect(turnOf(third)).toMatchObject({ status: "stopped", handed: false });
+    expect(turnOf(second)?.status).toBe("finished");
+  });
+
+  it("runs another bot's Stop while removals wait on their bots' skill steps, and removes those once the steps end", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    // As many removals as there are lanes for work with no task.
+    const others = Array.from({ length: MAX_TASKLESS_LANES }, (_, n) => `bot-${n + 2}`);
+    const db = new DatabaseSync(path);
+    for (const id of others) {
+      db.exec(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+         VALUES ('${id}', 'Other ${id}', 'null', 'codex', 'full', 0, 'ready')`,
+      );
+    }
+    db.close();
+    const root = join(tempDir("bot-skills-runner-"), "bots");
+    mkdirSync(root);
+    for (const id of ["bot-1", ...others])
+      createBot(root, { id, name: "Bot", job: "", agent: "codex" });
+    const clock = manualClock();
+    clock.advance(10_000);
+    const held: (() => void)[] = [];
+    const agent = new ScriptedAgent({
+      turns: [HOLD],
+      clock: { sleep: () => new Promise<void>((resolve) => held.push(resolve)) },
+    });
+    // Each other bot has a program of its steps still running until the test lets them end.
+    const running: string[] = [];
+    const endSteps: (() => void)[] = [];
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["codex", agent]]),
+      resolveBot: async (botId) => ({
+        folder: join(root, botId),
+        agent: "codex",
+        instructions: "",
+      }),
+      live: new Live(),
+      clock,
+      skills: {
+        link: async () => [],
+        ended: (botId, signal) =>
+          botId === "bot-1"
+            ? Promise.resolve(true)
+            : new Promise((resolve) => {
+                running.push(botId);
+                endSteps.push(() => resolve(true));
+                signal?.addEventListener("abort", () => resolve(false));
+              }),
+      },
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({
+      handlers: {
+        ...runner.handlers,
+        ...botEffectHandlers(record, root, (botId) => runner.closeBot(botId)),
+      },
+      now: clock.now,
+      pools: BOT_WORK_POOLS,
+    });
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "m-1", 2001);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    others.forEach((botId, n) =>
+      record.commit({ id: `remove-${n}`, kind: "bot.remove", payload: { botId }, at: 3000 }),
+    );
+    await vi.waitFor(() => expect(running).toHaveLength(others.length));
+    const turn = () => record.snapshot(taskId).turns[0];
+    record.commit({ id: "stop-1", kind: "turn.stop", payload: { turnId: turn()?.id }, at: 3100 });
+    await vi.waitFor(() => expect(turn()?.status).toBe("stopped"));
+    // Each removal still waits for its bot's step: its folder is where it was.
+    const statuses = () => record.view((state) => others.map((id) => state.bot(id)?.status));
+    expect(statuses()).toEqual(others.map(() => "ready"));
+    expect(others.filter((id) => existsSync(join(root, id)))).toEqual(others);
+    for (const end of endSteps) end();
+    await worker.drain();
+    expect(statuses()).toEqual(others.map(() => "removed"));
+    expect(others.filter((id) => existsSync(join(root, id)))).toEqual([]);
+    await worker.stop();
   });
 
   it("says at most five things a turn, cleaned, then how many more, and names those later", async () => {

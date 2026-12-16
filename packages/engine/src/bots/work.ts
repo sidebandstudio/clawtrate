@@ -19,7 +19,12 @@ import {
   type FolderFilePiece,
   type TaskChangedFile,
 } from "../wire/frames.ts";
-import { EngineClosingError, type EffectHandler, type EffectReport } from "../worker.ts";
+import {
+  EngineClosingError,
+  MAX_TASKLESS_LANES,
+  type EffectHandler,
+  type EffectReport,
+} from "../worker.ts";
 import type { Bot } from "./index.ts";
 import {
   clearUnfinishedCreate,
@@ -99,6 +104,15 @@ function report(
     }
   };
 }
+
+/**
+ * The worker's pools for the bots' file work. A removal waits for the bot's sessions and skill steps
+ * to end, as long as a step's program runs, so removals wait in a pool of their own, as many at once
+ * as before, and never take the lanes a Stop, an answer or steering needs.
+ */
+export const BOT_WORK_POOLS: Readonly<Record<string, number>> = {
+  "bot.remove": MAX_TASKLESS_LANES,
+};
 
 /** The bot a create left, when the folder already holds it (the engine stopped after making it). */
 function madeBefore(root: string, payload: Payload): Bot | undefined {
