@@ -2,6 +2,7 @@
 // question as the check says: a theme asked for and put in use across the app, refined, undone,
 // a question stopped, one past the time limit, and an engine from before the call, which shows no
 // designer at all.
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -86,6 +87,7 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   const first = await ask(page, "midnight blue with soft gold accents", 1);
   expect(first.agent).toBe("codex");
   expect(engine.questions[0]).toMatchObject({ wait: "long" });
+  expect(engine.questions[0]).not.toHaveProperty("images");
   expect(engine.questions[0]).not.toHaveProperty("effort");
   expect(first.input).toMatchObject({
     model: "gpt-6-luna",
@@ -137,8 +139,10 @@ test("F-787 F-775: an answer that isn't a theme is refused and nothing changes",
       dark: { ...MIDNIGHT.dark, accent: "url(https://example.com/a.png)" },
     }),
   );
-  // The engine checks the shape first; a refused answer and no answer read alike.
-  await expect(designer(page).getByRole("alert")).toHaveText("No theme came back. Try again.");
+  // The engine checks the whole shape before returning a theme.
+  await expect(designer(page).getByRole("alert")).toHaveText(
+    "The theme data was missing or malformed. Your theme is unchanged.",
+  );
   await expect(box(page)).toHaveValue("midnight blue");
   expect(await ground(page)).toBe(before);
 });
@@ -256,11 +260,11 @@ test("the Quality scale shows the levels Claude Code's model lists, and the agen
   await appearance(page);
   const card = designer(page);
   const scale = card.getByRole("slider", { name: "Quality", exact: true });
-  await expect(scale).toHaveAttribute("aria-valuetext", "Medium");
+  await expect(scale).toHaveAttribute("aria-valuetext", "Medium effort");
   await expect(scale).toHaveAttribute("max", "2");
   await scale.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(scale).toHaveAttribute("aria-valuetext", "High");
+  await expect(scale).toHaveAttribute("aria-valuetext", "High effort");
   const first = await ask(page, "midnight blue with soft gold accents", 1);
   expect(first.agent).toBe("claude");
   expect(engine.questions[0]).toMatchObject({ model: "sonnet", effort: "high" });
@@ -288,15 +292,28 @@ test("an engine that doesn't state which questions take a level shows no scale a
   engine.forgetLimits();
   await appearance(page);
   const card = designer(page);
+  await expect(card.getByRole("button", { name: "Attach image" })).toBeVisible();
+  await page.evaluate(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["picture"], "sky.png", { type: "image/png" }));
+    window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer }));
+  });
+  await expect(card.getByRole("alert")).toHaveText("Choose a readable PNG or JPEG image.");
+  await pastePhoto(page);
+  await expect(card.getByText("Your picture stays on this device.")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Apply and save theme" })).toBeDisabled();
+  await card.getByRole("button", { name: "Remove image" }).click();
+  expect(engine.questions).toHaveLength(0);
   await expect(card.getByText("Uses your plan, like any message.", { exact: true })).toBeVisible();
   await expect(card.getByRole("slider", { name: "Quality" })).toHaveCount(0);
   const first = await ask(page, "midnight blue with soft gold accents", 1);
   expect(first.agent).toBe("claude");
   expect(engine.questions[0]).not.toHaveProperty("effort");
   expect(first.input).not.toHaveProperty("effort");
+  expect(engine.questions[0]).not.toHaveProperty("images");
 });
 
-test("F-775: an engine from before the call shows no designer, and Appearance is as it was", async ({
+test("F-775: an older engine still allows a local wallpaper without a question", async ({
   page,
 }) => {
   engine.forgetTheCall();
@@ -305,18 +322,311 @@ test("F-775: an engine from before the call shows no designer, and Appearance is
     settings.getByRole("list", { name: "Themes" }).getByRole("listitem"),
   ).not.toHaveCount(0);
   await expect(designer(page)).toHaveCount(0);
+  await pastePhoto(page);
+  await expect(settings.getByText("Wallpaper preview")).toBeVisible();
+  await settings.getByRole("button", { name: "Set wallpaper locally" }).click();
+  await expect(
+    settings.getByText("Saved My wallpaper on this device. No image was sent."),
+  ).toBeVisible();
+  expect(engine.questions).toHaveLength(0);
+  await settings.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
 });
 
-test("F-775: Surprise me asks for a theme of the agent's choosing, and View in chat goes back", async ({
-  page,
-}) => {
+test("F-775: Surprise me asks for a named theme, and View in chat goes back", async ({ page }) => {
   await appearance(page);
   const card = designer(page);
   await card.getByRole("button", { name: "Surprise me" }).click();
   await expect.poll(() => engine.asked.length).toBe(1);
-  expect(engine.asked[0]!.input.prompt).toContain("of your own choosing");
+  expect(engine.asked[0]!.input.prompt).toContain("called ");
   engine.asked[0]!.answer(JSON.stringify({ ...MIDNIGHT, name: "Tidepool" }));
   await expect(card.getByText("Created and saved Tidepool.")).toBeVisible();
   await card.getByRole("button", { name: "View in chat" }).click();
   await expect(settingsPage(page)).toHaveCount(0);
+});
+
+test("Studio sends only ordered, resized previews to the selected program over the question call", async ({
+  page,
+}) => {
+  await appearance(page);
+  const card = designer(page);
+  await expect(card.getByRole("button", { name: "Attach image" })).toBeVisible();
+  await page.evaluate(() => {
+    const transfer = new DataTransfer();
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 560;
+    const context = canvas.getContext("2d")!;
+    const pixels = context.createImageData(canvas.width, canvas.height);
+    // Repeatable noise pushes the PNGs over the ordinary frame limit.
+    let seed = 42;
+    for (let n = 0; n < 4; n++) {
+      for (let i = 0; i < pixels.data.length; i += 4) {
+        pixels.data[i] = n * 70;
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        pixels.data[i + 1] = n === 1 ? 80 : seed >>> 24;
+        pixels.data[i + 2] = n === 1 ? 90 : (seed >>> 16) & 255;
+        pixels.data[i + 3] = 255;
+      }
+      context.putImageData(pixels, 0, 0);
+      const type = n === 1 ? "image/jpeg" : "image/png";
+      const raw = Uint8Array.from(atob(canvas.toDataURL(type).split(",")[1]!), (c) =>
+        c.charCodeAt(0),
+      );
+      // A JPEG comment must disappear along with the filename.
+      const parts =
+        n === 1
+          ? [raw.slice(0, 2), new Uint8Array([255, 254, 0, 9]), "private", raw.slice(2)]
+          : [raw];
+      transfer.items.add(new File(parts, "private.jpg", { type }));
+    }
+    window.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer }));
+  });
+  await expect(
+    card.getByText("Sending shares previews with the model Claude Code uses."),
+  ).toBeVisible();
+  await box(page).press("Enter");
+  await expect(card.getByText("Sharing previews with the model Claude Code uses.")).toBeVisible();
+  await expect.poll(() => engine.asked.length).toBe(1);
+  const asked = engine.asked[0]!;
+  expect(asked.input.prompt).toContain(
+    "Create a cohesive theme from these references. Match the color palette.",
+  );
+  const images = asked.input.images!;
+  expect(images).toHaveLength(4);
+  expect(images.join("").length).toBeGreaterThan(65536);
+  for (const image of images) {
+    expect(image.length).toBeLessThanOrEqual((960 * 1024 - 512) / 4);
+    const bytes = Buffer.from(image, "base64");
+    expect(bytes.readUInt32BE(16)).toBeLessThanOrEqual(960);
+    expect(bytes.includes("private")).toBe(false);
+  }
+  const reds = await page.evaluate(
+    async (previews) =>
+      Promise.all(
+        previews.map(async (data) => {
+          const img = new Image();
+          img.src = "data:image/png;base64," + data;
+          await img.decode();
+          const ctx = document.createElement("canvas").getContext("2d")!;
+          ctx.drawImage(img, 0, 0, 1, 1);
+          return ctx.getImageData(0, 0, 1, 1).data[0]!;
+        }),
+      ),
+    images,
+  );
+  reds.forEach((red, i) => expect(Math.abs(red - 70 * i)).toBeLessThan(16));
+  asked.answer(JSON.stringify(MIDNIGHT));
+  await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+  await expect(card.locator(".td-reference img")).toHaveCount(0);
+});
+
+async function pastePhoto(page: Page, color = "#224466") {
+  await page.evaluate((color) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 2600;
+    canvas.height = 200;
+    const g = canvas.getContext("2d")!;
+    g.fillStyle = color;
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    const transfer = new DataTransfer();
+    transfer.items.add(
+      new File(
+        [Uint8Array.from(atob(canvas.toDataURL().split(",")[1]!), (c) => c.charCodeAt(0))],
+        "sky.png",
+        { type: "image/png" },
+      ),
+    );
+    window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer }));
+  }, color);
+}
+
+for (const file of ["logo.png", "social-github.png"]) {
+  test(`the Clawtrate ${file} wallpaper keeps its quieter strength after reload`, async ({
+    page,
+  }) => {
+    await appearance(page);
+    const card = designer(page);
+    const choose = page.waitForEvent("filechooser");
+    await card.getByRole("button", { name: "Attach image" }).click();
+    await (await choose).setFiles(`assets/brand/${file}`);
+    await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+    await expect(
+      card.getByText("Saved My wallpaper on this device. No image was sent."),
+    ).toBeVisible();
+    expect(engine.questions).toHaveLength(0);
+    expect(
+      await page.evaluate(
+        () => JSON.parse(localStorage.getItem("clawtrate.saved-themes")!)[0].wallpaperContrast,
+      ),
+    ).toBe("quiet");
+    const wallpaper = page.locator(".conversation-wallpaper");
+    await expect(wallpaper).toHaveAttribute("data-contrast", "quiet");
+    await page.reload();
+    await expect(wallpaper).toHaveAttribute("data-contrast", "quiet");
+    await expect(wallpaper).toHaveCSS("--picture-strength", "0.45");
+  });
+}
+
+test("a saved opaque adjustment keeps the composer solid after reload", async ({ page }) => {
+  await appearance(page);
+  await pastePhoto(page);
+  const card = designer(page);
+  await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+  await expect(
+    card.getByText("Saved My wallpaper on this device. No image was sent."),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    const key = "clawtrate.saved-themes";
+    const saved = JSON.parse(localStorage.getItem(key)!);
+    saved[0].wallpaperContrast = "opaque";
+    localStorage.setItem(key, JSON.stringify(saved));
+  });
+  await page.reload();
+  const wallpaper = page.locator(".conversation-wallpaper");
+  await expect(wallpaper).toHaveAttribute("data-contrast", "opaque");
+  await expect(wallpaper).toHaveCSS("--picture-strength", "0.45");
+  await expect(page.locator(".conversation .composer-box")).toHaveCSS("background-color", /^rgb\(/);
+});
+
+test("a wallpaper stays on the device, travels only in an export and comes back after import and Undo", async ({
+  page,
+}) => {
+  const settings = await appearance(page);
+  const card = designer(page);
+  const install = card.getByRole("button", { name: "Set wallpaper locally" });
+  const message = "Saved My wallpaper on this device. No image was sent.";
+  await pastePhoto(page);
+  await expect(install).toHaveAttribute(
+    "title",
+    "Save a copy of the current theme with this wallpaper. Nothing is sent.",
+  );
+  await install.click();
+  await expect(card.getByText(message)).toBeVisible();
+  await expect(install).toHaveCount(0);
+  expect(engine.questions).toHaveLength(0);
+  const saved = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem("clawtrate.saved-themes") ?? "[]"));
+  const [theme] = await saved();
+  expect(theme.wallpaperContrast).toBe("original");
+  expect(theme.wallpaper).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.stringify(theme)).not.toContain("data:image");
+  await page.reload();
+  const img = page.locator(".conversation-wallpaper img");
+  await expect(img).toHaveAttribute("src", /^data:image\/png;base64,/);
+  expect(
+    await img.evaluate(async (node) => {
+      const picture = node as HTMLImageElement;
+      await picture.decode();
+      return picture.naturalWidth;
+    }),
+  ).toBe(2200);
+  await page.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+  await expect(
+    card.getByText("Your wallpaper stays on this device. Attach an image to share a preview."),
+  ).toBeVisible();
+  await settings.getByRole("button", { name: "Options for My wallpaper", exact: true }).click();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Export JSON" }).click();
+  const text = readFileSync((await (await downloading).path())!, "utf8");
+  const file = JSON.parse(text);
+  expect(file).toMatchObject({
+    version: 1,
+    photo: expect.stringMatching(/^data:image\/png;base64,/),
+  });
+  expect(file).not.toHaveProperty("wallpaper");
+  await settings.getByRole("button", { name: "Add theme" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add theme" });
+  await dialog.getByRole("button", { name: "Import JSON" }).click();
+  const json = dialog.getByRole("textbox", { name: "Theme JSON" });
+  const apply = dialog.getByRole("button", { name: "Import and apply" });
+  await json.fill(JSON.stringify({ ...file, photo: "data:image/png;base64,AAAA" }));
+  await apply.click();
+  await expect(dialog.getByText("Choose a readable PNG or JPEG image.")).toBeVisible();
+  expect(await saved()).toHaveLength(1);
+  await json.fill(text);
+  await apply.click();
+  await expect(settings.getByText("Imported My wallpaper 2.")).toBeVisible();
+  const [copy] = await saved();
+  expect(copy.wallpaper).toBe(theme.wallpaper);
+  expect(copy.wallpaperContrast).toBe("original");
+  await settings.getByRole("button", { name: "Options for My wallpaper 2", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete theme" }).click();
+  await settings
+    .getByRole("status")
+    .filter({ hasText: "Removed My wallpaper 2" })
+    .getByRole("button", { name: "Undo" })
+    .click();
+  expect((await saved())[0].wallpaper).toBe(theme.wallpaper);
+  expect(engine.questions).toHaveLength(0);
+});
+
+test("a removed wallpaper survives Undo and is collected a day after its last use", async ({
+  page,
+}) => {
+  const settings = await appearance(page);
+  const card = designer(page);
+  const day = 24 * 60 * 60 * 1000;
+  const start = Date.now();
+  await page.clock.setFixedTime(new Date(start));
+  await pastePhoto(page);
+  await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+  await expect(
+    card.getByText("Saved My wallpaper on this device. No image was sent."),
+  ).toBeVisible();
+  const assets = () =>
+    page.evaluate(
+      () =>
+        new Promise<number[]>((resolve, reject) => {
+          const open = indexedDB.open("clawtrate.studio.pictures");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction(["pictures", "unused"]);
+            const pictures = tx.objectStore("pictures").count();
+            const unused = tx.objectStore("unused").count();
+            tx.oncomplete = () => resolve([pictures.result, unused.result]);
+            tx.onabort = () => reject(tx.error);
+            open.result.close();
+          };
+        }),
+    );
+  const remove = async () => {
+    await settings.getByRole("button", { name: "Options for My wallpaper", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Delete theme" }).click();
+    await expect.poll(assets).toEqual([1, 1]);
+  };
+  await expect.poll(assets).toEqual([1, 0]);
+  await page.clock.setFixedTime(new Date(start + 2 * day));
+  await remove();
+  await settings
+    .getByRole("status")
+    .filter({ hasText: "Removed My wallpaper" })
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect.poll(assets).toEqual([1, 0]);
+  await remove();
+  await page.clock.setFixedTime(new Date(start + 3 * day - 1));
+  await page.reload();
+  await expect(page.locator(".app")).toBeVisible();
+  await expect.poll(assets).toEqual([1, 1]);
+  await page.clock.setFixedTime(new Date(start + 3 * day));
+  await page.reload();
+  await expect.poll(assets).toEqual([0, 0]);
+});
+
+test("a wallpaper write refused by this device keeps the draft, theme and picture local", async ({
+  page,
+}) => {
+  await appearance(page);
+  const card = designer(page);
+  await pastePhoto(page);
+  await page.evaluate(() => Object.defineProperty(window, "indexedDB", { value: undefined }));
+  await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+  await expect(card.getByRole("alert")).toHaveText(
+    "There’s no space to save this wallpaper. Remove a saved photo or try a smaller image. Your theme is unchanged.",
+  );
+  await expect(card.getByRole("img", { name: "Attached reference" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
+  expect(engine.questions).toHaveLength(0);
 });

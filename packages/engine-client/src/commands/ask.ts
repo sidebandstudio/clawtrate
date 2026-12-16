@@ -11,10 +11,24 @@ import type { Handlers } from "../session.ts";
 export const ASK_COMMANDS = {
   // The engine's refusal is its plain words for the screen: the one other way a question ends.
   async askAgent(
-    { subscription, model, effort, prompt, schema, wait },
-    { client },
+    { subscription, model, effort, prompt, schema, wait, images },
+    { client, imageOffers },
   ): Promise<AgentAskEnd> {
+    if (images) {
+      const offer = imageOffers.get(subscription);
+      if (
+        !offer ||
+        offer.connectedAt !== client.state.connection.connectedAt ||
+        !client.subscriptions()?.some((row) => row.id === subscription && row.agent === offer.agent)
+      )
+        return {
+          kind: "unsupported",
+          refused:
+            "This subscription can’t receive image references. Choose another model or remove the images.",
+        };
+    }
     const payload = {
+      ...(images ? { images } : {}),
       subscription,
       model,
       ...(effort === undefined ? {} : { effort }),
@@ -40,7 +54,8 @@ export const ASK_COMMANDS = {
   async stopAskingAgent(_command, { client }) {
     await client.call("agent.ask.stop", {});
   },
-  async listAskableSubscriptions(_command, { client }) {
+  async listAskableSubscriptions(_command, { client, imageOffers }) {
+    const { connectedAt } = client.state.connection;
     const { subscriptions, asks: offered } = (await client.call(
       "agent.ask.subscriptions",
       {},
@@ -49,8 +64,10 @@ export const ASK_COMMANDS = {
     // Only the designer needs the named subscriptions' own catalogs. Keep them out of shared state.
     const ownModels: Record<string, CatalogModel[]> = {};
     const rows = client.subscriptions();
+    imageOffers.clear();
     for (const { id, agent } of rows ?? []) {
       if (!subscriptions.includes(id)) continue;
+      if (asks?.[agent]?.images === true) imageOffers.set(id, { agent, connectedAt });
       const models = subscriptionModels({ agent, subscription: id }, rows);
       if (models !== null) ownModels[id] = models;
     }

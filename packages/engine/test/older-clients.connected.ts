@@ -573,8 +573,9 @@ async function designer(
       });
     },
   });
-  Object.assign(agent, { reportsFirstOutput: true });
+  Object.assign(agent, { reportsFirstOutput: true, acceptsAskImages: true });
   const asker = createAsker({
+    home: tempDir("question-home-"),
     record,
     agents: new Map(kinds.map((kind) => [kind, agent])),
     ...(deadlineMs === undefined ? {} : { deadlineMs }),
@@ -595,7 +596,7 @@ describe.each(DESIGNERS)(
       const { older } = await designer(tag, commit);
       expect(await older.ask("askable")).toEqual({ subscriptions: ["codex"] });
       expect((await older.ask("sent")).asks).toEqual({
-        codex: { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
+        codex: { effort: true, images: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
       });
     });
 
@@ -630,6 +631,7 @@ describe.each(DESIGNERS)(
         deadlineMs: 120_000,
       });
       expect(inputs[0]).not.toHaveProperty("effort");
+      expect(inputs[0]).not.toHaveProperty("images");
     });
 
     it("accepts the released question fields with or without a schema", async () => {

@@ -6,7 +6,7 @@
 // window) has no start here, and its header shows no timer.
 
 import { seeded } from "./light.ts";
-import type { DesignedTheme, ThemeDesignerHost } from "./host.ts";
+import type { ThemeDesignerHost } from "./host.ts";
 import type { DesignerSession, DesignerState } from "./session.ts";
 
 /** What the question out makes: a new theme, or the theme in use refined. */
@@ -14,7 +14,7 @@ export type Making = "new" | "refine";
 
 /** The header's status for the whole wait. */
 export const statusOf = (making: Making) =>
-  making === "refine" ? "Refining theme" : "Designing colors";
+  making === "refine" ? "Refining theme" : "Designing theme";
 
 /** What the card says, quietly, once the person stops a question. */
 export const STOPPED_LINE = "Stopped designing the theme";
@@ -39,7 +39,7 @@ export type Progress = {
   /** The theme the last answer put in use, while its reveal lasts; null otherwise. */
   arrived: {
     run: number;
-    theme: DesignedTheme;
+    mark: string;
     /** When it came, and how long the question had been out then (ms; 0 when not known). */
     at: number;
     waited: number;
@@ -95,7 +95,7 @@ function createProgress(session: DesignerSession, now: () => number) {
           answered && host !== undefined
             ? {
                 run: progress.run,
-                theme: host.current(),
+                mark: host.mark(),
                 at,
                 waited: progress.since === null ? 0 : at - progress.since,
               }
@@ -103,6 +103,9 @@ function createProgress(session: DesignerSession, now: () => number) {
       });
       return;
     }
+    // New leaves the theme in use. Undo can also restore the same colours.
+    if (progress.arrived && (state.fresh || state.kept.at(-1) !== was.kept.at(-1)))
+      change({ arrived: null });
     if (
       progress.stopped &&
       (state.question !== was.question || state.fresh !== was.fresh || state.turns !== was.turns)
@@ -138,7 +141,13 @@ function createProgress(session: DesignerSession, now: () => number) {
     /** A card shows the header, on `host`; what it returns ends that, and any reveal with the last. */
     show(host: ThemeDesignerHost) {
       shown.push(host);
+      // A gallery pick or a change in another window can replace the answer outside the session.
+      const unsubscribe = host.subscribe?.(() => {
+        if (progress.arrived && shown.at(-1) === host && host.mark() !== progress.arrived.mark)
+          change({ arrived: null });
+      });
       return () => {
+        unsubscribe?.();
         shown.splice(shown.indexOf(host), 1);
         if (shown.length === 0 && progress.arrived !== null) change({ arrived: null });
       };

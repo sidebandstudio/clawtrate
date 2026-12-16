@@ -115,6 +115,9 @@ describe("the connection to the engine", () => {
       mode: "auto",
       attachmentIds: [],
     });
+    // Seen at once: the next engine's start awaits file work, and a rejection left unseen that
+    // long is reported as unhandled. Both checks below still read it.
+    sending.catch(() => {});
     const fresh = await engine([], { port: old.port });
     me.clock.advance(RETRY_FIRST_MS);
     // It never went: not sent, so the composer gives it back.

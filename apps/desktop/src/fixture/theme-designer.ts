@@ -65,7 +65,7 @@ export function withThemeDesigner(
       case "listAskableSubscriptions":
         return answered({
           subscriptions: ["claude", "codex"],
-          asks: { claude: { effort: true }, codex: { effort: true } },
+          asks: { claude: { effort: true, images: true }, codex: { effort: true, images: true } },
         });
       case "askAgent":
         asked = command;

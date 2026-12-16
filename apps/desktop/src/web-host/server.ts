@@ -9,6 +9,8 @@ import {
   type HostInfo,
   type AttachmentReservation,
   MAX_BRIDGE_FRAME_BYTES,
+  bridgeFrameLimit,
+  MAX_IMAGE_FRAME_BYTES,
   MAX_VIEWER_PENDING_COMMANDS,
   type ClawtrateState,
   createBridgeSession,
@@ -639,7 +641,7 @@ export function startWebHost(options: WebHostOptions) {
     }
   };
 
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_BRIDGE_FRAME_BYTES });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_IMAGE_FRAME_BYTES });
   const gate = createSnapshotGate();
 
   const refuseUpgrade = (
@@ -748,8 +750,9 @@ export function startWebHost(options: WebHostOptions) {
       // Between the deadline and the socket's close, a command is not run.
       if (Date.now() >= until) return;
       let id = "";
+      const text = String(data);
       try {
-        const message = JSON.parse(String(data)) as {
+        const message = JSON.parse(text) as {
           type?: unknown;
           id?: unknown;
           command?: unknown;
@@ -763,6 +766,8 @@ export function startWebHost(options: WebHostOptions) {
         }
         id = message.id;
         const command = parseBridgeCommand(message.command);
+        if (Buffer.byteLength(text) > bridgeFrameLimit(command))
+          throw new Error("command too large");
         // Connect a phone (F-506) needs the desktop's own dialog: a browser neither makes a code
         // nor follows one nor removes the device it let in.
         if (
@@ -806,6 +811,10 @@ export function startWebHost(options: WebHostOptions) {
             }),
         );
       } catch (error) {
+        if (Buffer.byteLength(text) > MAX_BRIDGE_FRAME_BYTES) {
+          ws.close(1009);
+          return;
+        }
         channel.send({
           type: "result",
           id,

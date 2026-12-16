@@ -50,6 +50,7 @@ import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server
 import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
+import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
@@ -569,7 +570,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    const questionLog = log ?? logTo(process.stderr);
+    await recoverQuestionFolders(folder, questionLog);
     asker = createAsker({
+      home: folder,
+      log: questionLog,
       ...options.questionTimers,
       record,
       agents,
