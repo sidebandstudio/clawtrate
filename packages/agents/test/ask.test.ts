@@ -117,7 +117,7 @@ describe("a question from the Claude Code program", () => {
     expect(stops).toEqual([0]);
   });
 
-  it("passes the requested effort in print mode and recognises a rejected option", async () => {
+  it("F-787: passes the requested effort in print mode and recognises a rejected option", async () => {
     const { start, calls } = standIn({
       code: 1,
       stdout: "",
@@ -132,7 +132,7 @@ describe("a question from the Claude Code program", () => {
     await expect(adapter.askOnce(input)).rejects.toThrow("gave no answer");
   });
 
-  it("keeps the first launch time and a fresh reader on a flag retry", async () => {
+  it("F-787: keeps the first launch time and a fresh reader on a flag retry", async () => {
     const first = vi.fn();
     const started = vi.fn();
     const agent = ADAPTERS.claude.adapter((call) => {
@@ -178,7 +178,7 @@ describe("a question from the Claude Code program", () => {
     await expect(ask(failed(500))).resolves.toEqual({ failure: { kind: "other" } });
   });
 
-  it("reads the model's stop reason without treating a partial result as an answer", async () => {
+  it("F-787: reads the model's stop reason without treating a partial result as an answer", async () => {
     const ask = (stop_reason: string, result: string) =>
       ADAPTERS.claude
         .adapter(
@@ -200,7 +200,7 @@ describe("a question from the Claude Code program", () => {
     await expect(ask("end_turn", " Amber. ")).resolves.toEqual({ answer: " Amber. " });
   });
 
-  it("distinguishes the program's own limit from an error without an API status", async () => {
+  it("F-787: distinguishes the program's own limit from an error without an API status", async () => {
     const ask = (fields: Record<string, unknown>) =>
       ADAPTERS.claude
         .adapter(
@@ -233,7 +233,7 @@ describe("a question from the Claude Code program", () => {
     ).resolves.toEqual({ failure: { kind: "usage_limit" } });
   });
 
-  it("tells a cut read from a full buffer or a long diagnostic", async () => {
+  it("F-787: tells a cut read from a full buffer or a long diagnostic", async () => {
     const ask = (size: number) =>
       ADAPTERS.claude
         .adapter((call) =>
@@ -316,7 +316,7 @@ describe("a question from the Codex program", () => {
     expect(stops).toEqual(calls.map((_call, index) => index));
   });
 
-  it("sets effort on exec alone and treats a failed exec as a plain failure", async () => {
+  it("F-787: sets effort on exec alone and treats a failed exec as a plain failure", async () => {
     const { start, calls, asked } = standIn({
       code: 1,
       stdout: "",
@@ -329,7 +329,7 @@ describe("a question from the Codex program", () => {
     expect(asked()[0]!.args.join(" ")).toContain('-c model_reasoning_effort="high"');
   });
 
-  it("uses only the last completed message of a completed turn", async () => {
+  it("F-787: uses only the last completed message of a completed turn", async () => {
     const ask = (stdout: string) =>
       ADAPTERS.codex.adapter(standIn({ code: 0, stdout }).start).askOnce(input);
     const partial = codexItem("agent_message", "Early");
@@ -350,7 +350,7 @@ describe("a question from the Codex program", () => {
     });
   });
 
-  it("does not infer a stop reason from the last message or a diagnostic", async () => {
+  it("F-787: does not infer a stop reason from the last message or a diagnostic", async () => {
     const stdout = '{"stop_reason":"refusal","subtype":"error_max_turns"}';
     const { start } = standIn({
       code: 0,
@@ -373,7 +373,7 @@ describe.each(Object.entries(ADAPTERS))(
   (kind, { adapter, answer, setup, thought, words }) => {
     const turn = kind === "codex" ? line({ type: "turn.started" }) : "";
     it.each(turn ? ["turn start"] : ["thought", "words"])(
-      "reports the first %s once, before the final result",
+      "F-787: reports the first %s once, before the final result",
       async (piece) => {
         const started = vi.fn();
         const first = vi.fn();
@@ -401,14 +401,14 @@ describe.each(Object.entries(ADAPTERS))(
       },
     );
 
-    it("refuses an unfinished stream and never cuts a complete overlong answer into a valid one", async () => {
+    it("F-787: refuses an unfinished stream and never cuts a complete overlong answer into a valid one", async () => {
       const ask = (stdout: string) => adapter(standIn({ code: 0, stdout }).start).askOnce(input);
       expect(await ask(setup + thought + words)).toEqual({ failure: { kind: "incomplete" } });
       const text = "x".repeat(32_001);
       expect(await ask(answer(text))).toEqual({ answer: text });
     });
 
-    it("streams the scripted program through the pipe without collecting stdout", async () => {
+    it("F-787: streams the scripted program through the pipe without collecting stdout", async () => {
       const first = vi.fn();
       const results: ProgramResult[] = [];
       const agent = adapter((call) => {
@@ -435,7 +435,7 @@ describe.each(Object.entries(ADAPTERS))(
       expect(results).toEqual([{ code: 0, stdout: "", stderr: "" }]);
     });
 
-    it("drops late output from a program that keeps printing until killed", async () => {
+    it("F-787: drops late output from a program that keeps printing until killed", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       onTestFinished(() => void vi.useRealTimers());
       const signal = new AbortController();

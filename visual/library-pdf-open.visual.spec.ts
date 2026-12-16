@@ -15,7 +15,7 @@ const row = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")},`) });
 const reader = (page: Page) => page.getByTestId("file-reader");
 
-test("F-784 F-629: a PDF the task changed opens in the PDF viewer with its pages drawn", async ({
+test("F-784: a PDF the task changed opens in the PDF viewer with its pages drawn", async ({
   page,
 }) => {
   await openFixture(page, ENGINE);

@@ -67,7 +67,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     expect(Object.values(me.client.state.tasksByBot).flat()).toEqual([]);
   });
 
-  it("gets the engine's plain words when there is no answer", async () => {
+  it("F-787: gets the engine's plain words when there is no answer", async () => {
     const me = await asking(async () => ({ answer: '{"accent":7}' }));
     expect(await me.apply({ ...question, prompt: "As JSON?", schema: SHAPE })).toEqual({
       kind: "wrong-shape",
@@ -79,7 +79,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     });
   });
 
-  it("keeps the program's ending beside the engine's sentence", async () => {
+  it("F-787: keeps the program's ending beside the engine's sentence", async () => {
     const answers: AskOnceAnswer[] = [
       { failure: { kind: "declined", answerChars: 3 } },
       { failure: { kind: "incomplete" } },
@@ -97,7 +97,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     }
   });
 
-  it("reads both new refusal codes on the question's answer frame", async () => {
+  it("F-787: reads both new refusal codes on the question's answer frame", async () => {
     const me = await asking(async () => ({ answer: "Amber" }));
     const ask = (extra: Record<string, unknown>) =>
       me.client.call("agent.ask", {
@@ -116,7 +116,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     });
   });
 
-  it("receives the engine-wide refusal with its sentence on a fourth connection", async () => {
+  it("F-787: receives the engine-wide refusal with its sentence on a fourth connection", async () => {
     const answer = Promise.withResolvers<AskOnceAnswer>();
     let started = 0;
     const { address } = await engine([], {
@@ -146,7 +146,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     }
   });
 
-  it("stops a question it asked", async () => {
+  it("F-787: stops a question it asked", async () => {
     let started = false;
     const me = await asking(
       (input) =>
@@ -161,7 +161,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     expect(await answered).toEqual({ refused: "The question was stopped.", kind: "stopped" });
   });
 
-  it("reads the stated limits and passes only the requested wait over the socket", async () => {
+  it("F-787: reads the stated limits and passes only the requested wait over the socket", async () => {
     const { address, agent } = await engine([], {
       look,
       agent: { askOnce: async () => ({ answer: "Amber" }) },
@@ -182,7 +182,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     });
   });
 
-  it("ignores malformed offers one agent at a time, including invalid or reversed clocks", async () => {
+  it("F-787: ignores malformed offers one agent at a time, including invalid or reversed clocks", async () => {
     const me = await asking(async () => ({ answer: "Amber" }));
     const call = vi.spyOn(me.client, "call");
     const valid = { effort: true, long: { firstReplyMs: 60_000, totalMs: 7_200_000 } };
@@ -221,7 +221,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     call.mockRestore();
   });
 
-  it("identifies a connection lost after the question went out", async () => {
+  it("F-787: identifies a connection lost after the question went out", async () => {
     const me = await asking(() => new Promise<never>(() => {}));
     me.cut.after = (frame) => frame.kind === "agent.ask";
     expect(await me.apply({ ...question, prompt: "Hi?" })).toMatchObject({
