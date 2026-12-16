@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import { asRecord } from "./mapping.ts";
@@ -1769,10 +1770,18 @@ export const START_REF = /^[0-9a-f]{32}$/;
  */
 export const MAX_UNRESOLVED_STARTS = 3;
 
+/**
+ * The query parameter a viewer adds to its bridge socket's URL (`?patches=1`) to take each update
+ * after the hello as a `patch` against the last state it was sent. A viewer without it, as every
+ * release before patches, gets each update as a whole `state`, after a reconnect too.
+ */
+export const BRIDGE_PATCHES_PARAM = "patches";
+
 /** Messages a web host sends over its bridge socket. */
 export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
   | { type: "state"; state: ClawtrateState }
+  | { type: "patch"; patch: StatePatch }
   | { type: "result"; id: string; ok: true; value?: unknown }
   /**
    * `taskId`: the one task the command named that its refusal is for (`refusedTaskId`); with it,

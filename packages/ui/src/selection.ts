@@ -446,24 +446,33 @@ export function useSelection(
   }, []);
 
   // Only an explicit unfold survives leaving the bot.
-  const isOpen = (id: string) => unfolded.has(id) || (id === bot?.id && folded !== id);
-  const toggleFold = (id: string) => {
-    const next = new Set(unfolded);
-    const open = isOpen(id);
-    if (open) next.delete(id);
-    else next.add(id);
-    setHeld({ scope, ids: next });
-    if (id === bot?.id) setFolded(open ? id : null);
-  };
-  const foldAll = (visible: readonly Bot[], fold: boolean) => {
-    const ids = new Set(unfolded);
-    for (const each of visible) {
-      if (fold) ids.delete(each.id);
-      else ids.add(each.id);
-    }
-    setHeld({ scope, ids });
-    if (bot && visible.includes(bot)) setFolded(fold ? bot.id : null);
-  };
+  const isOpen = useCallback(
+    (id: string) => unfolded.has(id) || (id === bot?.id && folded !== id),
+    [unfolded, bot?.id, folded],
+  );
+  const toggleFold = useCallback(
+    (id: string) => {
+      const next = new Set(unfolded);
+      const open = isOpen(id);
+      if (open) next.delete(id);
+      else next.add(id);
+      setHeld({ scope, ids: next });
+      if (id === bot?.id) setFolded(open ? id : null);
+    },
+    [unfolded, isOpen, scope, bot?.id],
+  );
+  const foldAll = useCallback(
+    (visible: readonly Bot[], fold: boolean) => {
+      const ids = new Set(unfolded);
+      for (const each of visible) {
+        if (fold) ids.delete(each.id);
+        else ids.add(each.id);
+      }
+      setHeld({ scope, ids });
+      if (bot && visible.includes(bot)) setFolded(fold ? bot.id : null);
+    },
+    [unfolded, scope, bot],
+  );
 
   /**
    * Open a bot: its main conversation, also for the bot already open on one of its tasks
@@ -553,28 +562,51 @@ export function useSelection(
     });
   }, []);
 
-  return {
-    bot,
-    listed,
-    /** The gateway's own bot the person keeps open, listed until they open another (F-562). */
-    kept,
-    tasks,
-    task,
-    seen,
-    unreadSeen,
-    showAll,
-    isOpen,
-    toggleFold,
-    foldAll,
-    selectBot,
-    selectTask,
-    toggleShowAll,
-    taskFor,
-    keptUnread,
-    markUnreadHere,
-    markReadHere,
-    forgetReadHere,
-  };
+  return useMemo(
+    () => ({
+      bot,
+      listed,
+      /** The gateway's own bot the person keeps open, listed until they open another (F-562). */
+      kept,
+      tasks,
+      task,
+      seen,
+      unreadSeen,
+      showAll,
+      isOpen,
+      toggleFold,
+      foldAll,
+      selectBot,
+      selectTask,
+      toggleShowAll,
+      taskFor,
+      keptUnread,
+      markUnreadHere,
+      markReadHere,
+      forgetReadHere,
+    }),
+    [
+      bot,
+      listed,
+      kept,
+      tasks,
+      task,
+      seen,
+      unreadSeen,
+      showAll,
+      isOpen,
+      toggleFold,
+      foldAll,
+      selectBot,
+      selectTask,
+      toggleShowAll,
+      taskFor,
+      keptUnread,
+      markUnreadHere,
+      markReadHere,
+      forgetReadHere,
+    ],
+  );
 }
 
 export type SelectionModel = ReturnType<typeof useSelection>;

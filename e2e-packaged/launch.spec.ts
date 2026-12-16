@@ -214,7 +214,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
-  // validated, never the raw link, `onMenuShortcut` hears a menu choice,
+  // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
+  // what changed in the state since the last one sent,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
   // On Windows, `windowMenu` asks for the menu at a point, `onWindowMenuKey` hears F10 or Alt
@@ -232,6 +233,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onFullScreen",
     "onMenuShortcut",
     "onState",
+    "onStatePatch",
     "onWindowMenuKey",
     "openPicture",
     "pasteSetupLink",

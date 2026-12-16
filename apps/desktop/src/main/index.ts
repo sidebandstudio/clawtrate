@@ -3,6 +3,7 @@
 import {
   batchSnapshots,
   type BridgeSession,
+  diffState,
   parseBridgeCommand,
   crossedRefusal,
   type ClawtrateState,
@@ -41,7 +42,7 @@ import {
   type EngineSocket,
   type HostClient,
 } from "@clawtrate/engine-client";
-import { COMPUTER_USE } from "@clawtrate/engine";
+import { COMPUTER_USE } from "@clawtrate/engine/computer";
 import { appComputer } from "./computer/mac.ts";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -790,10 +791,12 @@ async function main(): Promise<void> {
     if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
   });
 
-  ipcMain.handle("clawtrate:hello", (): { info: HostInfo; state: ClawtrateState } => ({
-    info,
-    state: client.state,
-  }));
+  const lastSentState = new WeakMap<WebContents, ClawtrateState>();
+  ipcMain.handle("clawtrate:hello", (event): { info: HostInfo; state: ClawtrateState } => {
+    const state = client.state;
+    lastSentState.set(event.sender, state);
+    return { info, state };
+  });
   // One bridge session per window, so a closed window releases its transcripts.
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
@@ -1033,7 +1036,18 @@ async function main(): Promise<void> {
   });
   batchSnapshots(client.store.subscribe, (state) => {
     // A snapshot can fire after the window closed, during quit for one.
-    if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);
+    if (!window || window.isDestroyed()) return;
+    const wc = window.webContents;
+    const prev = lastSentState.get(wc);
+    if (prev === undefined) {
+      lastSentState.set(wc, state);
+      wc.send("clawtrate:state", state);
+      return;
+    }
+    const patch = diffState(prev, state);
+    if (patch === null) return;
+    lastSentState.set(wc, state);
+    wc.send("clawtrate:state-patch", patch);
   });
 
   // The app registers no scheme itself. Only the app's page in the current window takes a
@@ -1046,10 +1060,12 @@ async function main(): Promise<void> {
   if (engine) {
     const refresh = () =>
       showMenuBar(menuBarOf(process.platform, menuState()), notifications.choose);
-    engine.client.store.subscribe(refresh);
-    thisMac?.store.subscribe(() => {
-      if (keepingWork) refresh();
-    });
+    batchSnapshots(engine.client.store.subscribe, () => refresh());
+    if (thisMac) {
+      batchSnapshots(thisMac.store.subscribe, () => {
+        if (keepingWork) refresh();
+      });
+    }
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();

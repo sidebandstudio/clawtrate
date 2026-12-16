@@ -319,6 +319,7 @@ export const NO_VISUAL_PATHS = [
   "tools/lint.ts",
   "tools/typecheck.ts",
   "tools/check-changed.ts",
+  "tools/e2e-engine-shard.ts",
   "tools/dev-gateway/test/**",
   "packages/push-sender/**",
   "apps/desktop/packaging/**",

@@ -315,7 +315,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         // A message's card names the bot it will go to as it is called now; else the adapter's own.
         card(tool, input) {
           const bot = tool === messageBot.name ? input.bot : undefined;
-          const target = typeof bot === "string" ? botNamed(record.shell().bots, bot) : undefined;
+          const target =
+            typeof bot === "string"
+              ? botNamed(
+                  record.view((state) => state.bots()),
+                  bot,
+                )
+              : undefined;
           return target && engineToolPrompt(tool, input, { botName: target.name });
         },
       };
