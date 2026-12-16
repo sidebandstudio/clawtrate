@@ -1,9 +1,12 @@
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
   lstatSync,
   lutimesSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -281,12 +284,27 @@ describe("bot folders", () => {
     const ada = createBot(root, { name: "Ada", job: "", agent: "codex" });
     createBot(root, { name: "Bea", job: "", agent: "codex" });
     createBot(root, { name: "Cid", job: "", agent: "codex" });
-    chmodSync(join(root, "bea"), 0o000);
-    chmodSync(join(root, "cid", "bot.json"), 0o000);
-    onTestFinished(() => {
-      chmodSync(join(root, "bea"), 0o755);
-      chmodSync(join(root, "cid", "bot.json"), 0o644);
-    });
+    const folder = join(root, "bea");
+    const file = join(root, "cid", "bot.json");
+    if (process.platform === "win32") {
+      // chmod cannot deny a read on Windows. Hold the test entries without sharing.
+      // Locking the folder alone still allows opening a file in it by name.
+      for (const path of [folder, join(folder, "bot.json"), file]) {
+        const fd = openSync(path, constants.O_RDONLY | 0x10000000);
+        onTestFinished(() => closeSync(fd));
+      }
+      const busy = expect.objectContaining({ code: "EBUSY" });
+      expect(() => readdirSync(folder)).toThrow(busy);
+      expect(() => readFileSync(join(folder, "bot.json"))).toThrow(busy);
+      expect(() => readFileSync(file)).toThrow(busy);
+    } else {
+      chmodSync(folder, 0o000);
+      chmodSync(file, 0o000);
+      onTestFinished(() => {
+        chmodSync(folder, 0o755);
+        chmodSync(file, 0o644);
+      });
+    }
 
     expect(listBots(root)).toEqual({
       bots: [ada],
