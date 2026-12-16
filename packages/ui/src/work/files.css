@@ -2119,9 +2119,18 @@
 }
 
 /* A picture's row shows the picture itself in its icon's place. */
-.file-icon:has(> .file-thumb) {
+.file-icon:has(> .file-thumb),
+.file-icon:has(> .file-cover > .file-thumb) {
   overflow: hidden;
   padding: 0;
+}
+
+/* A PDF row's box: its icon until its first page is drawn, then the page. */
+.file-cover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
 }
 
 .file-thumb {
