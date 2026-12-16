@@ -702,6 +702,7 @@ function TranscriptView({
   );
   const live = buildLive(bot, task, transcript, {
     ...liveOptions,
+    engine: connection.engine === true,
     reading,
     quiet: !commandsShown,
     thinking: thinkingShown,
@@ -1393,6 +1394,7 @@ type LiveParts = {
 };
 
 type LiveOptions = {
+  engine?: boolean;
   /** What the reading needs beyond each call, as the cards read it. */
   reading?: ReadingContext;
   /** "Show commands" is off (7.11). */

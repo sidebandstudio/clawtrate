@@ -464,17 +464,59 @@ test.describe("the bot list fills the room there is", () => {
       await roster(page).evaluate((list) => (list.scrollTop = 96));
       await settled(page);
       const before = await onScreen(page);
-      // Open, then closed at once.
+      // Each easing made held halfway, neither at its start nor at its end, until let go.
+      const holdHalfway = () =>
+        page.evaluate(() => {
+          const animate = Element.prototype.animate;
+          Element.prototype.animate = function (frames, options) {
+            const animation = animate.call(this, frames, options);
+            if (animation.id === "rail-reveal") {
+              animation.pause();
+              animation.currentTime = Number(animation.effect!.getComputedTiming().duration) / 2;
+            }
+            return animation;
+          };
+          (window as unknown as { letGo: () => void }).letGo = () =>
+            (Element.prototype.animate = animate);
+        });
+      /** The easings held halfway on `selector` now. */
+      const halfway = (selector: string) =>
+        page.evaluate(
+          (selector) =>
+            document.getAnimations().filter((animation) => {
+              const target = (animation.effect as KeyframeEffect).target as Element | null;
+              const at = Number(animation.currentTime);
+              const end = Number(animation.effect!.getComputedTiming().duration);
+              return (
+                animation.id === "rail-reveal" &&
+                target?.matches(selector) &&
+                animation.playState === "paused" &&
+                at > 0 &&
+                at < end
+              );
+            }).length,
+          selector,
+        );
+      const letGo = () => page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+      // Open, then closed while the rows it brings are halfway in.
+      await holdHalfway();
       await allRow(page).click();
+      await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
+      expect(await halfway(".bot-group")).toBeGreaterThan(0);
+      await letGo();
       await back(page).click();
       await expect(page.locator(".rail-tasks")).toBeVisible();
       samePlaces(before, await onScreen(page));
       await railStill(page);
       samePlaces(before, await onScreen(page));
-      // Closed, then open at once.
+      // Closed, then open again while the tasks are halfway back.
       await allRow(page).click();
-      await settled(page);
+      await railStill(page);
+      await holdHalfway();
       await back(page).click();
+      await expect(page.locator(".rail-tasks")).toBeVisible();
+      expect(await halfway(".rail-tasks")).toBe(1);
+      await letGo();
       await allRow(page).click();
       await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
       samePlaces(before, await onScreen(page));
@@ -494,22 +536,28 @@ test.describe("the bot list fills the room there is", () => {
     test("the arrow keys keep the focused bot in view, clear of the fade", async ({ page }) => {
       await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
       await settled(page);
-      const first = roster(page).locator("button[data-bot]").first();
-      await first.focus();
-      for (let step = 0; step < 12; step += 1) {
+      const bots = await roster(page)
+        .locator("button[data-bot]")
+        .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.bot));
+      await roster(page).locator("button[data-bot]").first().focus();
+      for (let step = 1; step <= 12; step += 1) {
         await page.keyboard.press("ArrowDown");
-        const shown = await page.evaluate(() => {
+        // Focus on the next bot in the list, whole in view, clear of the fade.
+        const focused = await page.evaluate(() => {
           const row = document.activeElement as HTMLElement;
-          const list = row.closest<HTMLElement>(".rail-roster");
-          if (!list) return true;
+          const list = row.closest<HTMLElement>("nav.rail:not([aria-hidden]) .rail-roster");
+          if (!list) return { bot: null, shown: false };
           const box = list.getBoundingClientRect();
           const at = row.getBoundingClientRect();
           const fade = list.hasAttribute("data-more-below")
             ? parseFloat(getComputedStyle(list).getPropertyValue("--rail-roster-fade"))
             : 0;
-          return at.top >= box.top - 0.5 && at.bottom <= box.bottom - fade + 0.5;
+          return {
+            bot: row.dataset.bot ?? null,
+            shown: at.top >= box.top - 0.5 && at.bottom <= box.bottom - fade + 0.5,
+          };
         });
-        expect(shown, `step ${step + 1}`).toBe(true);
+        expect(focused, `step ${step}`).toEqual({ bot: bots[step], shown: true });
       }
       expect(await roster(page).evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
     });
@@ -939,6 +987,120 @@ test.describe("the bot list fills the room there is", () => {
           };
         });
       await expect.poll(place).toEqual({ headerUnderHeading: true, firstInView: true });
+    });
+  });
+
+  test.describe("after a resize, Settings, the fold and Hidden bots", () => {
+    test.use(contextFor(WIDE, "dark"));
+
+    test("the last bot, open at the list's end, stays whole in view as the window's room grows and shrinks again", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
+      await settled(page);
+      await roster(page).evaluate((list) => (list.scrollTop = list.scrollHeight));
+      await settled(page);
+      await roster(page).locator("button[data-bot]").last().click();
+      await settled(page);
+      expect((await cutOf(page)).openWhole).toBe(true);
+      // Taller room below 860 px (the tasks keep three rows), then less again: it stays in view.
+      for (const height of [860, 820]) {
+        await page.setViewportSize({ width: 1440, height });
+        await settled(page);
+        const cut = await cutOf(page);
+        expect(cut.openWhole, `${height}`).toBe(true);
+        expect(cut.cutWords, `${height}`).toEqual([]);
+      }
+    });
+
+    test("back from Settings in a window 550 px tall, the bot list is where it was", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 540 });
+      // Juniper, the second bot, is open: in view where the list is left.
+      await openFixture(page, "scene=bots-16&bot=clawtrate-main-bot");
+      await settled(page);
+      await roster(page).evaluate((list) => (list.scrollTop = 48));
+      await settled(page);
+      expect(await roster(page).evaluate((list) => list.scrollTop)).toBe(48);
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(page.getByRole("button", { name: "Back to chats" })).toBeVisible();
+      await page.getByRole("button", { name: "Back to chats" }).click();
+      await expect(roster(page)).toBeVisible();
+      await settled(page);
+      expect(await roster(page).evaluate((list) => list.scrollTop)).toBe(48);
+    });
+
+    test("folded and scrolled, the pictures never fade", async ({ page }) => {
+      await openFixture(page, `scene=bots-100&${OTTO_DISK}`);
+      await settled(page);
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expect(page.getByRole("navigation", { name: "Bots" })).toHaveAttribute(
+        "data-width",
+        "pictures",
+      );
+      await railStill(page);
+      await roster(page).evaluate((list) => (list.scrollTop = 300));
+      await settled(page);
+      expect(
+        await roster(page).evaluate((list) => ({
+          more: list.hasAttribute("data-more-below"),
+          mask: getComputedStyle(list).maskImage,
+          scrolled: list.scrollTop > 0,
+        })),
+      ).toEqual({ more: false, mask: "none", scrolled: true });
+    });
+
+    test("Settled reopened over a list that overflows, its rows already read, comes into view without a move", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+      await page.getByTestId("task-list").getByRole("button", { name: "Show all 15" }).click();
+      await page.locator(".rail-tasks").evaluate((block) => (block.scrollTop = 0));
+      await settled(page);
+      expect((await blockOf(page)).overflows).toBe(true);
+      const toggle = page.getByRole("button", { name: /^Settled/ });
+      await toggle.click();
+      await expect(page.getByTestId("archived-task").first()).toBeVisible();
+      await toggle.click();
+      await expect(page.getByTestId("archived-task")).toHaveCount(0);
+      await page.evaluate(() => {
+        const made: string[] = [];
+        (window as unknown as { made: string[] }).made = made;
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (frames, options) {
+          const animation = animate.call(this, frames, options);
+          made.push(animation.id);
+          return animation;
+        };
+      });
+      await toggle.click();
+      await expect(page.getByTestId("archived-task").first()).toBeInViewport();
+      expect(
+        await page.evaluate(() =>
+          (window as unknown as { made: string[] }).made.filter((id) => id === "settled-move"),
+        ),
+      ).toEqual([]);
+    });
+
+    test("with a bot hidden, All N bots shows when opening Hidden bots makes the list more than fits, and goes when it fits again: 800 by 700", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 800, height: 700 });
+      await openFixture(page, `scene=main&${OTTO_DISK}&hidden=marlow,quartermaster`);
+      await settled(page);
+      await expect(page.locator(".rail-all-bots")).toHaveCount(0);
+      const hidden = page.getByRole("button", { name: /^Hidden bots/ });
+      await hidden.click();
+      await expect(hidden).toHaveAttribute("aria-expanded", "true");
+      await settled(page);
+      await expect(allRow(page)).toHaveAccessibleName("Show all 3 bots");
+      expect((await cutOf(page)).scrolls).toBe(true);
+      await hidden.click();
+      await expect(hidden).toHaveAttribute("aria-expanded", "false");
+      await settled(page);
+      await expect(page.locator(".rail-all-bots")).toHaveCount(0);
+      expect((await cutOf(page)).scrolls).toBe(false);
     });
   });
 

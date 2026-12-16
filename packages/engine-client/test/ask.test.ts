@@ -221,6 +221,25 @@ describe("a question asked of a subscription's agent, from the app", () => {
     call.mockRestore();
   });
 
+  it("passes the quality level chosen over the socket, and only when one was", async () => {
+    const asked: AskOnceInput[] = [];
+    const me = await asking(async (input) => {
+      asked.push(input);
+      return { answer: "Amber" };
+    });
+    await me.apply({ ...question, prompt: "Hi?", effort: "low" });
+    await me.apply({ ...question, prompt: "Hi?" });
+    expect(
+      me.sockets[0]!.sent.filter((frame) => frame.kind === "agent.ask").map(
+        (frame) => frame.payload,
+      ),
+    ).toEqual([
+      { subscription: "codex", model: "gpt-a", effort: "low", prompt: "Hi?" },
+      { subscription: "codex", model: "gpt-a", prompt: "Hi?" },
+    ]);
+    expect(asked.map((input) => input.effort)).toEqual(["low", undefined]);
+  });
+
   it("F-787: identifies a connection lost after the question went out", async () => {
     const me = await asking(() => new Promise<never>(() => {}));
     me.cut.after = (frame) => frame.kind === "agent.ask";
@@ -252,6 +271,9 @@ describe("a question asked of a subscription's agent, from the app", () => {
       "invalid question",
     );
     expect(() => parseBridgeCommand({ ...valid, model: "" })).toThrow("invalid model");
+    expect(parseBridgeCommand({ ...valid, effort: "high" })).toEqual({ ...valid, effort: "high" });
+    for (const effort of ["", 7, "a".repeat(513), "hi\n"])
+      expect(() => parseBridgeCommand({ ...valid, effort })).toThrow("invalid effort");
     expect(parseBridgeCommand({ type: "stopAskingAgent", extra: 1 })).toEqual({
       type: "stopAskingAgent",
     });

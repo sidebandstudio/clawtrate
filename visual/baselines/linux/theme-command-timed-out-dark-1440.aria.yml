@@ -1,0 +1,7 @@
+- group "Notifications":
+  - alert:
+    - text: Studio stopped after one hour. Your prompt and theme are unchanged.
+    - button "Dismiss"
+- button "Attach files"
+- textbox "Message Otto": /theme midnight blue with soft gold accents
+- button "Send"

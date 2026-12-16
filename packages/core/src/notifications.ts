@@ -33,13 +33,16 @@ export const MAX_NOTIFY_TASK_ID_CHARS = 256;
 const TASK_CHOICE_BYTES = 49;
 /** Quiet hours in the file, at their longest: `,"quiet":{"on":false,"from":{"hour":23,"minute":59},"to":{"hour":23,"minute":59}}`. */
 const QUIET_BYTES = 84;
+/** The device-wide switch in the file, at its longest: `"enabled":false,`. */
+const ENABLED_BYTES = 16;
 /**
- * The largest file of switches, in bytes after encoding, read or written: `MAX_NOTIFICATIONS_OFF`
- * ids of `MAX_NOTIFY_BOT_ID_CHARS` with their quotes and commas, quiet hours, and
- * `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain characters
- * only, so nothing in an id is escaped), and the brackets and names around them.
+ * The largest file of switches, in bytes after encoding, read or written: the device-wide switch,
+ * `MAX_NOTIFICATIONS_OFF` ids of `MAX_NOTIFY_BOT_ID_CHARS` with their quotes and commas, quiet
+ * hours, and `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain
+ * characters only, so nothing in an id is escaped), and the brackets and names around them.
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
+  ENABLED_BYTES +
   MAX_NOTIFICATIONS_OFF * (MAX_NOTIFY_BOT_ID_CHARS + 3) +
   QUIET_BYTES +
   MAX_TASK_NOTIFY_CHOICES *
@@ -94,6 +97,8 @@ export type TaskNotifyChoice = NotifyTask & { on: boolean };
 
 /** What the person is looking at, and what they switched off. */
 export type NoticeView = {
+  /** Notifications on this device as a whole: on by default; false silences every event here. */
+  enabled?: boolean;
   /** The bot whose conversation is on screen, or null. */
   onScreenBot: string | null;
   /** The app's window has the keyboard. */
@@ -110,6 +115,8 @@ export type NoticeView = {
 export type SystemNotifications = "unknown" | "on" | "off";
 
 export type NotificationsSnapshot = {
+  /** Notifications on this device as a whole: on by default; false silences every event here. */
+  enabled: boolean;
   off: string[];
   system: SystemNotifications;
   /** Where the system's own switch is: the words differ (`NotificationsRow`). */
@@ -125,6 +132,7 @@ export type NotificationsSnapshot = {
  */
 export type DesktopNotifications = {
   get(): Promise<NotificationsSnapshot>;
+  setEnabled(on: boolean): Promise<NotificationsSnapshot>;
   setBot(botId: string, on: boolean): Promise<NotificationsSnapshot>;
   setQuiet(quiet: QuietHours): Promise<NotificationsSnapshot>;
   /** A task's own setting; the host takes it only for a task it lists on the connection now. */
@@ -259,6 +267,7 @@ export function noticesBetween(
   after: NoticeState,
   view: NoticeView,
 ): TaskNotice[] {
+  if (view.enabled === false) return [];
   const gatewayId = rowsReadOn(after);
   const read = after.discovery.tasksRead;
   const readBefore = before.discovery.tasksRead;
@@ -358,14 +367,15 @@ export function createNotifier(options: NotifierOptions) {
     if (entry.timer !== null) options.clearTimer(entry.timer);
     held.delete(key);
   };
-  // Looked at again when its wait ends: the task switched off or its bot brought on screen
-  // meanwhile, quiet hours begun, or the app on another gateway or not connected, and it isn't
-  // shown.
+  // Looked at again when its wait ends: notifications turned off on this device, the task switched
+  // off or its bot brought on screen meanwhile, quiet hours begun, or the app on another gateway or
+  // not connected, and it isn't shown.
   const stillDue = (notice: TaskNotice): boolean => {
     const view = options.view();
     return (
       before !== null &&
       rowsReadOn(before) === notice.gatewayId &&
+      view.enabled !== false &&
       !view.quiet &&
       taskNotifies(view, notice.gatewayId, notice.botId, {
         key: notice.taskKey,
@@ -412,9 +422,9 @@ export function createNotifier(options: NotifierOptions) {
       }
       let notices: TaskNotice[] = [];
       if (before && live) {
-        // During quiet hours nothing is shown, and nothing is kept to show later (F-368).
+        // Off on this device or during quiet hours: nothing is shown, and nothing is kept to show later.
         const view = options.view();
-        if (!view.quiet) notices = noticesBetween(before, state, view);
+        if (view.enabled !== false && !view.quiet) notices = noticesBetween(before, state, view);
       }
       before = state;
       for (const notice of settled) if (stillDue(notice)) notices.push(notice);

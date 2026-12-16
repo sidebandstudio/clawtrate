@@ -839,9 +839,6 @@ export function Rail({
   // The bot list's scroll, kept while Settings stands in its place: hidden, it would lose it.
   const listScroll = useRef(0);
   const settings = settingsSlot !== null;
-  useLayoutEffect(() => {
-    if (!settings && rosterRef.current) rosterRef.current.scrollTop = listScroll.current;
-  }, [settings]);
   const navRef = useRef<HTMLElement>(null);
   useNamesFirst(navRef);
   // One observer for every presence in the list: only those in view move. Presences register
@@ -996,6 +993,11 @@ export function Rail({
       allBots.needle,
     ].join(":"),
   });
+  // Back from Settings, the list's scroll as it was: once its room is measured again (a short
+  // window's cap among it), before the open bot is brought into view.
+  useLayoutEffect(() => {
+    if (!settings && rosterRef.current) rosterRef.current.scrollTop = listScroll.current;
+  }, [settings]);
   const { away, reveal } = useOpenBotInView(
     rosterRef,
     openBot?.id ?? null,

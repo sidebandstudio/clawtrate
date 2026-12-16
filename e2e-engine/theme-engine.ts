@@ -76,7 +76,12 @@ export type ThemeEngine = {
 const ASK_KINDS = ["agent.ask", "agent.ask.stop", "agent.ask.subscriptions"];
 
 export async function startThemeEngine(
-  options: { copilot?: boolean; limits?: { firstReplyMs: number; longTotalMs: number } } = {},
+  options: {
+    copilot?: boolean;
+    limits?: { firstReplyMs: number; longTotalMs: number };
+    /** The quality levels Claude Code's model lists, and its own default among them. */
+    claudeLevels?: { efforts: string[]; defaultEffort: string };
+  } = {},
 ): Promise<ThemeEngine> {
   const asked: Asked[] = [];
   const questions: Record<string, unknown>[] = [];
@@ -96,7 +101,10 @@ export async function startThemeEngine(
   ];
   const adapterFor = (kind: string): AgentAdapter => {
     const scripted = new ScriptedAgent({ turns: [] });
-    const listed = MODELS[kind];
+    const listed =
+      kind === "claude" && options.claudeLevels
+        ? { ...MODELS.claude!, ...options.claudeLevels }
+        : MODELS[kind];
     const shown = listed ?? (kind === "copilot" ? COPILOT_MODEL : undefined);
     return {
       kind: "scripted",

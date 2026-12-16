@@ -2997,6 +2997,22 @@ button.b-open > .icon {
   color: var(--warn);
 }
 
+.b-row[data-inactive="true"] .b-row-main > span,
+.b-notify[data-inactive="true"] .b-row-main > span,
+.b-pair[data-inactive="true"] .b-select:disabled {
+  color: var(--text-muted);
+}
+
+.b-select:disabled:hover {
+  background-color: var(--bg-bubble);
+}
+
+.quiet-hours-times[data-inactive="true"] .quiet-hours-time,
+.quiet-hours-times[data-inactive="true"] .input:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
 /* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
 .b-fast {
   margin-top: 8px;
@@ -3055,23 +3071,8 @@ button.b-open > .icon {
   }
 }
 
-/* A bot's instructions (bots.md section 25): each file in a mono field of its own, its text drawn
-   as text. A file shown, not edited (too long, or below admin), keeps its line breaks and scrolls
-   inside its block. */
-.instructions-file {
-  display: grid;
-  gap: 6px;
-  margin-top: 14px;
-}
-
-.instructions-file + .b-actions {
-  margin-top: var(--space-4);
-}
-
-.instructions-file > label.b-group {
-  display: block;
-}
-
+/* A bot's instructions as the gateway now has them, in the note of a file changed elsewhere
+   (bots.md section 25): mono, keeping its line breaks, scrolling inside its block. */
 .instructions-text {
   width: 100%;
   margin: 0;
@@ -3080,14 +3081,6 @@ button.b-open > .icon {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-textarea.instructions-text {
-  height: auto;
-  min-height: 96px;
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  resize: vertical;
 }
 
 pre.instructions-text {
@@ -3217,30 +3210,4 @@ pre.instructions-text {
   display: grid;
   justify-items: start;
   gap: var(--space-2);
-}
-
-.instructions-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.instructions-preview-head .b-group {
-  margin: 0;
-}
-
-.instructions-preview {
-  min-width: 0;
-  max-height: 50dvh;
-  padding: 14px;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  border-radius: var(--radius-md);
-  background: var(--bg-inset);
-  line-height: 1.55;
-}
-
-.instructions-preview .md > :is(h1, h2) {
-  font-size: var(--text-lg);
 }
