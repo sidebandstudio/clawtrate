@@ -1,7 +1,9 @@
 // One question from each adapter's own program. Stand-ins only, including a script that prints
 // a result through the real bounded reader.
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CODEX_NO_TOOLS } from "../src/codex/launch.ts";
 import {
   askPrompt,
@@ -11,7 +13,8 @@ import {
   type ProgramResult,
   type StartProgram,
 } from "../src/index.ts";
-import { spawnProgram } from "../src/name.ts";
+import { questionLines } from "../src/ask.ts";
+import { programStarter, spawnProgram } from "../src/name.ts";
 import { claude } from "./claude/harness.ts";
 
 afterAll(() => claude.remove());
@@ -27,6 +30,7 @@ function standIn(outcome: Outcome, list: Outcome = { code: 0, stdout: "[]" }) {
   const start: StartProgram = (call) => {
     const index = calls.push(call) - 1;
     const played = isList(call) ? list : outcome;
+    if (played !== "never ends") call.onStdout?.(played.stdout);
     const ended = played === "never ends" ? new Promise<never>(() => {}) : Promise.resolve(played);
     return { ended, stop: () => void stops.push(index) };
   };
@@ -36,6 +40,23 @@ function standIn(outcome: Outcome, list: Outcome = { code: 0, stdout: "[]" }) {
 const claudeResult = (fields: Record<string, unknown>) =>
   JSON.stringify({ type: "result", subtype: "success", is_error: false, ...fields });
 
+const line = (event: unknown) => JSON.stringify(event) + "\n";
+const codexItem = (type: string, text: string, event = "item.completed") =>
+  line({ type: event, item: { id: "item_0", type, text } });
+const completed = line({
+  type: "turn.completed",
+  usage: { input_tokens: 5, cached_input_tokens: 0, output_tokens: 3 },
+});
+const delta = (change: object) =>
+  line({
+    type: "stream_event",
+    event: {
+      type: "content_block_delta",
+      index: 0,
+      delta: change,
+    },
+  });
+
 const ADAPTERS = {
   claude: {
     adapter: (start: StartProgram) =>
@@ -44,11 +65,17 @@ const ADAPTERS = {
         claudePath: claude.path,
         managedToolServersPath: join(claude.dir, "managed-mcp.json"),
       }),
+    setup: line({ type: "system", subtype: "init" }) + delta({ type: "text_delta", text: "" }),
+    thought: delta({ type: "thinking_delta", thinking: "Hmm." }),
+    words: delta({ type: "text_delta", text: "Amber" }),
     answer: (text: string) => claudeResult({ result: text }),
   },
   codex: {
     adapter: (start: StartProgram) => new CodexAdapter({ version: "1.0.0", startProgram: start }),
-    answer: (text: string) => `${text}\n`,
+    setup: line({ type: "thread.started", thread_id: "t" }) + codexItem("error", "Setup").repeat(4),
+    thought: codexItem("reasoning", "Hmm."),
+    words: codexItem("agent_message", "Amber", "item.updated"),
+    answer: (text: string) => codexItem("agent_message", text) + completed,
   },
 };
 
@@ -70,7 +97,9 @@ describe("a question from the Claude Code program", () => {
     expect(calls[0]?.args).toEqual([
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
       "--model",
       "chosen-model",
       // Every built-in tool off: no files, commands or web.
@@ -101,6 +130,34 @@ describe("a question from the Claude Code program", () => {
     const args = calls[0]!.args;
     expect(args[args.indexOf("--effort") + 1]).toBe("high");
     await expect(adapter.askOnce(input)).rejects.toThrow("gave no answer");
+  });
+
+  it("keeps the first launch time and a fresh reader on a flag retry", async () => {
+    const first = vi.fn();
+    const started = vi.fn();
+    const agent = ADAPTERS.claude.adapter((call) => {
+      const refused = call.args.includes("--no-session-persistence");
+      return standIn(
+        refused
+          ? {
+              code: 1,
+              stdout: "partial",
+              stderr: "error: unknown option '--no-session-persistence'",
+            }
+          : {
+              code: 0,
+              stdout:
+                claudeResult({ result: "Amber." }) +
+                "\n" +
+                line({ type: "system", subtype: "status" }),
+            },
+      ).start(call);
+    });
+    expect(
+      await agent.askOnce({ ...input, onProgramStart: started, onFirstOutput: first }),
+    ).toEqual({ answer: "Amber." });
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledTimes(1);
   });
 
   it("tells the program the shape asked for", async () => {
@@ -179,8 +236,9 @@ describe("a question from the Claude Code program", () => {
   it("tells a cut read from a full buffer or a long diagnostic", async () => {
     const ask = (size: number) =>
       ADAPTERS.claude
-        .adapter(() =>
+        .adapter((call) =>
           spawnProgram({
+            ...call,
             command: process.execPath,
             args: [
               "-e",
@@ -208,7 +266,7 @@ describe("a question from the Codex program", () => {
   it("is one ephemeral exec, read-only, on the chosen model, with each of its tools off", async () => {
     const listed = JSON.stringify([{ name: "github", enabled: true }]);
     const { start, calls, asked, stops } = standIn(
-      { code: 0, stdout: "Amber.\n" },
+      { code: 0, stdout: ADAPTERS.codex.answer("Amber.\n") },
       { code: 0, stdout: listed },
     );
     await expect(ADAPTERS.codex.adapter(start).askOnce(input)).resolves.toEqual({
@@ -219,7 +277,8 @@ describe("a question from the Codex program", () => {
     const args = call!.args;
     expect(args[0]).toBe("exec");
     expect(args.at(-1)).toBe("-");
-    for (const flag of ["--ephemeral", "--skip-git-repo-check"]) expect(args).toContain(flag);
+    for (const flag of ["--json", "--ephemeral", "--skip-git-repo-check"])
+      expect(args).toContain(flag);
     expect(args.join(" ")).toContain("-s read-only");
     expect(args.join(" ")).toContain('-c model="chosen-model"');
     expect(args.join(" ")).not.toContain("model_reasoning_effort");
@@ -257,59 +316,47 @@ describe("a question from the Codex program", () => {
     expect(stops).toEqual(calls.map((_call, index) => index));
   });
 
-  it("sets effort on exec alone and recognises a rejected setting only on failure", async () => {
-    const stderr = "Unsupported value: 'reasoning.effort' does not support 'high' with this model.";
-    const { start, calls, asked } = standIn({ code: 1, stdout: "", stderr });
-    const chosen = { ...input, effort: "high" };
-    await expect(ADAPTERS.codex.adapter(start).askOnce(chosen)).resolves.toEqual({
-      failure: { kind: "effort_refused" },
-    });
-    expect(calls[0]!.args.join(" ")).not.toContain("model_reasoning_effort");
-    expect(asked()[0]!.args.join(" ")).toContain('-c model_reasoning_effort="high"');
-    const ok = standIn({ code: 0, stdout: "Amber", stderr });
-    await expect(ADAPTERS.codex.adapter(ok.start).askOnce(chosen)).resolves.toEqual({
-      answer: "Amber",
-    });
-    const other = standIn({
+  it("sets effort on exec alone and treats a failed exec as a plain failure", async () => {
+    const { start, calls, asked } = standIn({
       code: 1,
       stdout: "",
-      stderr: "reasoning effort: high\nInvalid value for model",
+      stderr: "Unsupported value for reasoning.effort",
     });
-    await expect(ADAPTERS.codex.adapter(other.start).askOnce(chosen)).rejects.toThrow(
-      "ended with code 1",
-    );
-  });
-
-  it.each([
-    "Unsupported value: 'reasoning.effort'",
-    "Error loading config: unknown variant 'high', expected 'low' or 'medium'\nin `model_reasoning_effort`",
-    "Invalid value for\n  reasoning.effort",
-    "reasoning.effort\n  is not supported by this model",
-    "model_reasoning_effort:\r\n  invalid value 'high'",
-  ])("recognises an effort refusal within a diagnostic (%s)", async (stderr) => {
-    const { start } = standIn({ code: 1, stdout: "", stderr });
-    const adapter = ADAPTERS.codex.adapter(start);
-    await expect(adapter.askOnce({ ...input, effort: "high" })).resolves.toEqual({
-      failure: { kind: "effort_refused" },
-    });
-    await expect(adapter.askOnce(input)).rejects.toThrow("ended with code 1");
-  });
-
-  it.each([
-    "Invalid value for model\nreasoning effort: high",
-    "Unsupported model\n  model_reasoning_effort: high",
-    "reasoning.effort\nInvalid value for model",
-    "Unknown variant 'high'\n\nin `model_reasoning_effort`",
-  ])("does not join unrelated diagnostics (%s)", async (stderr) => {
-    const { start } = standIn({ code: 1, stdout: "", stderr });
     await expect(
       ADAPTERS.codex.adapter(start).askOnce({ ...input, effort: "high" }),
     ).rejects.toThrow("ended with code 1");
+    expect(calls[0]!.args.join(" ")).not.toContain("model_reasoning_effort");
+    expect(asked()[0]!.args.join(" ")).toContain('-c model_reasoning_effort="high"');
+  });
+
+  it("uses only the last completed message of a completed turn", async () => {
+    const ask = (stdout: string) =>
+      ADAPTERS.codex.adapter(standIn({ code: 0, stdout }).start).askOnce(input);
+    const partial = codexItem("agent_message", "Early");
+    for (const phase of ["commentary", "partial_answer"]) {
+      const progress = line({
+        type: "item.completed",
+        item: { type: "agent_message", id: "i", text: "Working", phase },
+      });
+      expect(await ask(progress + completed)).toEqual({ failure: { kind: "incomplete" } });
+    }
+    expect(await ask(partial)).toEqual({ failure: { kind: "incomplete" } });
+    expect(
+      await ask(partial + line({ type: "turn.failed", error: { message: "failed" } })),
+    ).toEqual({ failure: { kind: "other" } });
+    expect(await ask(partial + ADAPTERS.codex.answer("Final"))).toEqual({ answer: "Final" });
+    expect(await ask(partial + ADAPTERS.codex.answer("a".repeat(300_000)))).toEqual({
+      failure: { kind: "answer_too_long" },
+    });
   });
 
   it("does not infer a stop reason from the last message or a diagnostic", async () => {
     const stdout = '{"stop_reason":"refusal","subtype":"error_max_turns"}';
-    const { start } = standIn({ code: 0, stdout, stderr: "max_tokens" });
+    const { start } = standIn({
+      code: 0,
+      stdout: ADAPTERS.codex.answer(stdout),
+      stderr: "max_tokens",
+    });
     await expect(ADAPTERS.codex.adapter(start).askOnce(input)).resolves.toEqual({ answer: stdout });
   });
 
@@ -321,29 +368,149 @@ describe("a question from the Codex program", () => {
   });
 });
 
-describe.each(Object.entries(ADAPTERS))("a question from %s", (_kind, { adapter, answer }) => {
-  it("runs under the subscription's home when one is given", async () => {
-    const { start, calls } = standIn({ code: 0, stdout: answer("Amber.") });
-    await adapter(start).askOnce({ ...input, home: "/tmp/ask-home" });
-    for (const call of calls) expect(Object.values(call.env)).toContain("/tmp/ask-home");
-  });
+describe.each(Object.entries(ADAPTERS))(
+  "a question from %s",
+  (kind, { adapter, answer, setup, thought, words }) => {
+    const turn = kind === "codex" ? line({ type: "turn.started" }) : "";
+    it.each(turn ? ["turn start"] : ["thought", "words"])(
+      "reports the first %s once, before the final result",
+      async (piece) => {
+        const started = vi.fn();
+        const first = vi.fn();
+        const end = Promise.withResolvers<ProgramResult>();
+        const ready = Promise.withResolvers<ProgramCall>();
+        const agent = adapter((call) => {
+          if (isList(call)) return standIn("never ends").start(call);
+          ready.resolve(call);
+          return { ended: end.promise, stop() {} };
+        });
+        expect(agent.reportsFirstOutput).toBe(true);
+        const asked = agent.askOnce({ ...input, onProgramStart: started, onFirstOutput: first });
+        const { onStdout: write } = await ready.promise;
+        expect(started).toHaveBeenCalledTimes(1);
+        const output = turn || (piece === "thought" ? thought : words);
+        write!(setup + output.slice(0, -2));
+        expect(first).not.toHaveBeenCalled();
+        write!(output.slice(-2));
+        expect(first).toHaveBeenCalledTimes(1);
+        write!(turn + thought.repeat(3000) + words + answer("Amber.") + "\n");
+        end.resolve({ code: 0, stdout: "" });
+        expect(await asked).toEqual({ answer: "Amber." });
+        write!(words);
+        expect(first).toHaveBeenCalledTimes(1);
+      },
+    );
 
-  it("fails once the deadline passes and ends the program", async () => {
-    const { start, calls, stops } = standIn("never ends");
-    await expect(adapter(start).askOnce({ ...input, deadlineMs: 5 })).rejects.toThrow("in time");
-    expect(stops).toEqual(calls.map((_call, index) => index));
-  });
+    it("refuses an unfinished stream and never cuts a complete overlong answer into a valid one", async () => {
+      const ask = (stdout: string) => adapter(standIn({ code: 0, stdout }).start).askOnce(input);
+      expect(await ask(setup + thought + words)).toEqual({ failure: { kind: "incomplete" } });
+      const text = "x".repeat(32_001);
+      expect(await ask(answer(text))).toEqual({ answer: text });
+    });
 
-  it("is ended by its signal, and ends the program it started", async () => {
-    const { start, calls, stops, asked } = standIn("never ends");
-    const stop = new AbortController();
-    const asking = adapter(start).askOnce({ ...input, signal: stop.signal });
-    await expect.poll(() => asked()).toHaveLength(1);
-    stop.abort();
-    await expect(asking).rejects.toThrow("was stopped");
-    expect(stops).toEqual(calls.map((_call, index) => index));
-  });
-});
+    it("streams the scripted program through the pipe without collecting stdout", async () => {
+      const first = vi.fn();
+      const results: ProgramResult[] = [];
+      const agent = adapter((call) => {
+        if (isList(call)) return standIn("never ends").start(call);
+        const program = spawnProgram({
+          ...call,
+          command: process.execPath,
+          cwd: claude.dir,
+          args: [
+            "-e",
+            `process.stdout.write(${JSON.stringify(turn)} + ${JSON.stringify(thought)}.repeat(3000) + ${JSON.stringify(answer("Amber."))})`,
+          ],
+        });
+        return {
+          ...program,
+          ended: program.ended.then((result) => {
+            results.push(result);
+            return result;
+          }),
+        };
+      });
+      expect(await agent.askOnce({ ...input, onFirstOutput: first })).toEqual({ answer: "Amber." });
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(results).toEqual([{ code: 0, stdout: "", stderr: "" }]);
+    });
+
+    it("drops late output from a program that keeps printing until killed", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      const signal = new AbortController();
+      const first = vi.fn();
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exitCode: null,
+        signalCode: null,
+        kill: vi.fn((name = "SIGTERM") => {
+          child.stdout.write(words);
+          if (name === "SIGKILL") child.emit("close", null);
+          return true;
+        }),
+      });
+      const start = programStarter(
+        (() => child) as unknown as Parameters<typeof programStarter>[0],
+      );
+      const started = Promise.withResolvers<void>();
+      const agent = adapter((call) =>
+        isList(call) ? standIn("never ends").start(call) : start(call),
+      );
+      const asked = agent.askOnce({
+        ...input,
+        signal: signal.signal,
+        onProgramStart: started.resolve,
+        onFirstOutput: first,
+      });
+      await started.promise;
+      child.stdout.write(setup);
+      signal.abort();
+      child.stdout.write(words);
+      await expect(asked).rejects.toThrow("was stopped");
+      vi.advanceTimersByTime(1999);
+      expect(child.kill.mock.calls).toEqual([[]]);
+      child.stdout.write(words);
+      vi.advanceTimersByTime(1);
+      expect(child.kill.mock.calls).toEqual([[], ["SIGKILL"]]);
+      expect(first).not.toHaveBeenCalled();
+    });
+
+    it("runs under the subscription's home when one is given", async () => {
+      const { start, calls } = standIn({ code: 0, stdout: answer("Amber.") });
+      await adapter(start).askOnce({ ...input, home: "/tmp/ask-home" });
+      for (const call of calls) expect(Object.values(call.env)).toContain("/tmp/ask-home");
+    });
+
+    it("fails once the deadline passes and ends the program", async () => {
+      const { start, calls, stops } = standIn("never ends");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      const started = Promise.withResolvers<void>();
+      const asked = adapter(start).askOnce({
+        ...input,
+        deadlineMs: 5,
+        onProgramStart: started.resolve,
+      });
+      await started.promise;
+      vi.advanceTimersByTime(5);
+      await expect(asked).rejects.toThrow("in time");
+      expect(stops).toEqual(calls.map((_call, index) => index));
+    });
+
+    it("is ended by its signal, and ends the program it started", async () => {
+      const { start, calls, stops, asked } = standIn("never ends");
+      const stop = new AbortController();
+      const asking = adapter(start).askOnce({ ...input, signal: stop.signal });
+      await expect.poll(() => asked()).toHaveLength(1);
+      stop.abort();
+      await expect(asking).rejects.toThrow("was stopped");
+      expect(stops).toEqual(calls.map((_call, index) => index));
+    });
+  },
+);
 
 describe("what a question's program is given", () => {
   it("holds the question between marks it can't close, as words to answer", () => {
@@ -352,4 +519,23 @@ describe("what a question's program is given", () => {
     expect(prompt.endsWith("</question>")).toBe(true);
     expect(prompt).toContain("You have no tools");
   });
+});
+
+it("keeps only an unfinished line, counts bytes and recovers after a giant item", () => {
+  const cut = vi.fn();
+  let count = 0;
+  const lines = questionLines(new AbortController().signal, () => count++, cut);
+  const item = codexItem("reasoning", "…".repeat(1000));
+  for (let i = 0; i < 5000; i++) lines.onStdout(item);
+  expect(count).toBe(5000);
+  expect(lines.bytes).toBe(5000 * Buffer.byteLength(item));
+  expect(lines.pendingChars).toBe(0);
+  lines.onStdout("x".repeat(300_000));
+  expect(lines.pendingChars).toBe(0);
+  lines.onStdout(item + item + "{}");
+  expect(cut).toHaveBeenCalledTimes(1);
+  expect(lines.pendingChars).toBe(2);
+  lines.finish();
+  expect(count).toBe(5002);
+  expect(lines.pendingChars).toBe(0);
 });

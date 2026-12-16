@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import {
   initialState,
   type AccountsState,
+  type AgentAskEnd,
   type BridgeCommand,
   type ClawtrateBridge,
 } from "@clawtrate/core";
@@ -83,6 +84,7 @@ export async function mountTheme(
 ) {
   const listeners = new Set<() => void>();
   const asked: BridgeCommand[] = [];
+  const question: { asks?: unknown; end?: AgentAskEnd } = {};
   const remember = (id: string, name?: string) =>
     vi.stubGlobal("localStorage", {
       getItem: (key: string) =>
@@ -108,13 +110,14 @@ export async function mountTheme(
       if (command.type === "listAskableSubscriptions")
         return {
           subscriptions: ["claude", "work"],
+          asks: question.asks,
           ownModels: {
             claude: [model],
             work: models.map((id) => ({ ...model, id, name: id })),
           },
         };
       asked.push(command);
-      return { refused: "Stopped.", kind: "stopped" };
+      return question.end ?? { refused: "Stopped.", kind: "stopped" };
     },
   } as unknown as ClawtrateBridge;
   let tree!: ReturnType<typeof create>;
@@ -125,6 +128,7 @@ export async function mountTheme(
     tree,
     bridge,
     asked,
+    question,
     remember,
     rememberNamed: (name: string) => remember("old", name),
     picker: () => tree.root.findByProps({ className: "td-model" }).props["aria-label"],

@@ -3,7 +3,9 @@
 // chosen is remembered on this device as `clawtrate.themeDesigner`: a subscription and a model,
 // with the subscription's name as the picker showed it then.
 
+import { readAskCapabilities } from "@clawtrate/core";
 import type {
+  LongWait,
   AccountsState,
   AskableSubscriptions,
   ClawtrateBridge,
@@ -19,8 +21,9 @@ export type Askable = {
   /** How the person knows it: its agent, and a named subscription's own name after it. */
   name: string;
   models: AskableModel[];
+  long?: LongWait;
 };
-export type Choice = { subscription: string; model: string };
+export type Choice = { subscription: string; model: string; long?: LongWait };
 /** A choice as remembered: with its subscription's name as the picker showed it, when kept. */
 export type Remembered = Choice & { name?: string };
 
@@ -99,8 +102,9 @@ function pickerName(account: GatewayAccount): string {
 /** The subscriptions `askable` names that the accounts list, with their own models or their agent's. */
 export function askableOf(
   accounts: AccountsState,
-  { subscriptions, ownModels }: AskableSubscriptions,
+  { subscriptions, ownModels, asks }: AskableSubscriptions,
 ): Askable[] {
+  const offers = readAskCapabilities(asks);
   return accounts.accounts
     .filter(
       (account) =>
@@ -117,7 +121,15 @@ export function askableOf(
         .filter((model) => model.provider === account.provider && model.id !== DEFAULT_MODEL)
         .map((model) => ({ id: model.id, name: model.name ?? model.id }));
       if (models.length === 0) return [];
-      return [{ subscription: account.subscription!, name: pickerName(account), models }];
+      const long = offers?.[account.provider]?.long;
+      return [
+        {
+          subscription: account.subscription!,
+          name: pickerName(account),
+          models,
+          ...(long ? { long } : {}),
+        },
+      ];
     });
 }
 
@@ -155,10 +167,14 @@ export function choiceOf(
   kept: Choice | null = remembered(),
 ): Choice | null {
   const subscription = askable.find((each) => each.subscription === kept?.subscription);
-  if (kept && subscription?.models.some((model) => model.id === kept.model))
-    return { subscription: kept.subscription, model: kept.model };
-  const first = askable[0];
-  return first ? { subscription: first.subscription, model: first.models[0]!.id } : null;
+  const chosen = kept && subscription?.models.some((model) => model.id === kept.model);
+  const current = chosen ? subscription : askable[0];
+  if (!current) return null;
+  return {
+    subscription: current.subscription,
+    model: chosen ? kept.model : current.models[0]!.id,
+    ...(current.long ? { long: current.long } : {}),
+  };
 }
 
 export function rememberChoice(choice: Remembered): void {

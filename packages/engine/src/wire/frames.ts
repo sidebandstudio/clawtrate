@@ -1081,6 +1081,7 @@ export const ASK_END_KINDS = [
   "engine-busy",
   "closing",
   "timed-out",
+  "timed-out-first-reply",
   "answer-too-long",
   "wrong-shape",
   "declined",
@@ -1119,6 +1120,8 @@ export interface AgentAskStop {
 /** `agent.ask.subscriptions`'s answer: the subscriptions whose agent can answer a question. */
 export interface AgentAskSubscriptions {
   subscriptions: string[];
+  /** By agent, shared by all of its subscriptions. Older engines give only the ids. */
+  asks?: Record<string, { effort: true; long?: { firstReplyMs: number; totalMs: number } }>;
 }
 
 /**

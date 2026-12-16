@@ -31,7 +31,7 @@ import {
   themeQuestion,
   UNNAMED_THEME,
 } from "../src/appearance/designer/answer.ts";
-import { askableOf } from "../src/appearance/designer/choices.ts";
+import { askableOf, choiceOf } from "../src/appearance/designer/choices.ts";
 import type {
   DesignedTheme,
   ThemeColours,
@@ -400,12 +400,174 @@ describe("F-775: the conversation", () => {
     expect(session.get()).toMatchObject({ asking: false, failure: "", question: "midnight blue" });
   });
 
+  const long = { firstReplyMs: 600_000, totalMs: 3_600_000 };
+  const chosen = { ...CHOICE, long };
+
+  it("takes the chosen provider's current offer, never the remembered limits or a different provider's", () => {
+    const listed = {
+      subscriptions: ["codex", "claude", "work"],
+      asks: { claude: { effort: true as const, long } },
+    };
+    const rows = askableOf(askableAccounts(), listed);
+    expect(
+      choiceOf(rows, {
+        subscription: "work",
+        model: rows.find((row) => row.subscription === "work")!.models[0]!.id,
+      })?.long,
+    ).toEqual(long);
+    const codex = rows.find((row) => row.subscription === "codex")!;
+    expect(
+      choiceOf(rows, { subscription: "codex", model: codex.models[0]!.id, long }),
+    ).not.toHaveProperty("long");
+    expect(
+      choiceOf(
+        askableOf(askableAccounts(), {
+          ...listed,
+          asks: { claude: { effort: true, long: { ...long, totalMs: 59_999 } } },
+        }),
+        null,
+      ),
+    ).not.toHaveProperty("long");
+  });
+
+  it("uses the stated total plus a minute even if the bridge never settles, and drops a late answer", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { clock, advance } = manualClock();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge, clock);
+    session.type("midnight blue");
+    const asking = session.ask(host, {
+      ...CHOICE,
+      long: { firstReplyMs: 60_000, totalMs: 120_000 },
+    });
+    expect(sent[0]).toMatchObject({ type: "askAgent", wait: "long" });
+    expect(sent[0]).not.toHaveProperty("effort");
+    advance(179_999);
+    expect(session.get().asking).toBe(true);
+    expect(sent).toHaveLength(1);
+    advance(1);
+    expect(sent.at(-1)).toEqual({ type: "stopAskingAgent" });
+    expect(await asking).toEqual({
+      failure: "Studio stopped after 2 minutes. Your prompt and theme are unchanged.",
+    });
+    answer({ answer: MIDNIGHT });
+    await flush();
+    expect(did).toEqual([]);
+    expect(session.get()).toMatchObject({
+      asking: false,
+      question: "midnight blue",
+      kept: [],
+      turns: [],
+    });
+  });
+
+  it("keeps the previous theme and its Undo when a stopped refinement answers late", async () => {
+    const { bridge, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const first = session.ask(host, chosen);
+    answer({ answer: MIDNIGHT });
+    await first;
+    session.type("warmer");
+    const before = session.get();
+    const mark = host.mark();
+    const refinement = session.ask(host, chosen);
+    session.stop();
+    expect(await refinement).toEqual({ stopped: true });
+    answer({ answer: { ...MIDNIGHT, name: "Late" } });
+    await flush();
+    expect(host.mark()).toBe(mark);
+    expect(did).toEqual(["keep Midnight Gold"]);
+    expect(session.get()).toEqual(before);
+  });
+
+  it("uses the ending code and the chosen limits, preserving the prompt and theme", async () => {
+    const { bridge, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const generic = "No theme came back. Try again.";
+    const lines: Record<AskEndKind | "connection-lost", string> = {
+      stopped: "",
+      "timed-out-first-reply":
+        "The model didn't start a reply within 10 minutes. Your prompt and theme are unchanged.",
+      "timed-out": "Studio stopped after one hour. Your prompt and theme are unchanged.",
+      "connection-lost": "The connection timed out. Your theme is unchanged.",
+      declined:
+        "The model declined this request. Your theme is unchanged. Try describing the scene or colors directly.",
+      incomplete: "Studio didn't receive a complete reply. Your theme is unchanged.",
+      "answer-too-long":
+        "The reply was too large to open. Your theme is unchanged. Try a simpler scene.",
+      "program-limit": "The model stopped before completing the request. Your theme is unchanged.",
+      "wrong-shape": generic,
+      "no-answer": generic,
+      failed: generic,
+      "engine-busy": "The engine is busy with 3 other requests. Try again when one finishes.",
+      "effort-not-offered": "That model doesn't offer this quality level. Choose another level.",
+      unsupported: "Update the engine to use this.",
+      busy: "A question is already being answered here. Wait for it, or stop it.",
+      closing: "The engine is closing.",
+      "signed-out": "Codex is signed out. Sign in under Providers.",
+      "usage-limit": "Codex has reached its usage limit. Try again once it resets.",
+      "model-not-offered": "Codex doesn't offer that model.",
+      "no-models": "Codex has no models listed yet. Look again under Providers.",
+      "no-subscription": "That subscription does not exist.",
+      "cannot-answer": "Claude Code can't answer a question here yet.",
+      "home-changed": "Work's folder has moved or changed. Confirm it under Providers.",
+      "question-too-long": "That question is too long.",
+      "bad-request": "Write a question to ask.",
+    };
+    for (const kind of Object.keys(lines) as (keyof typeof lines)[]) {
+      const asking = session.ask(host, chosen);
+      const own = [
+        "stopped",
+        "timed-out-first-reply",
+        "timed-out",
+        "connection-lost",
+        "declined",
+        "incomplete",
+        "answer-too-long",
+        "program-limit",
+        "wrong-shape",
+        "no-answer",
+        "failed",
+      ].includes(kind);
+      answer({ kind, refused: own ? "The question was stopped." : lines[kind] });
+      expect(await asking).toEqual(
+        kind === "stopped" ? { stopped: true } : { failure: lines[kind] },
+      );
+      expect(session.get()).toMatchObject({
+        asking: false,
+        question: "midnight blue",
+        failure: lines[kind],
+        turns: [],
+        kept: [],
+      });
+    }
+    const injected = session.ask(host, {
+      ...CHOICE,
+      long: { firstReplyMs: 120_000, totalMs: 180_000 },
+    });
+    answer({ kind: "timed-out-first-reply", refused: "failed" });
+    expect(await injected).toEqual({
+      failure:
+        "The model didn't start a reply within 2 minutes. Your prompt and theme are unchanged.",
+    });
+    const unknown = session.ask(host, chosen);
+    answer({ refused: "The question was stopped." });
+    expect(await unknown).toEqual({ failure: generic });
+    expect(did).toEqual([]);
+  });
+
   it("says it took too long at the time limit, keeps the words, and stops the question", async () => {
     const { bridge, sent, answer } = heldBridge();
     const { clock, advance } = manualClock();
     const session = createDesignerSession(bridge, clock);
     session.type("midnight blue");
     const asking = session.ask(fakeHost().host, CHOICE);
+    expect(ASK_TIME_LIMIT_MS).toBe(90_000);
+    expect(sent[0]).not.toHaveProperty("wait");
     advance(ASK_TIME_LIMIT_MS);
     expect(sent.at(-1)).toEqual({ type: "stopAskingAgent" });
     answer({ refused: "The question was stopped." });
@@ -454,7 +616,10 @@ describe("F-775: the conversation", () => {
   ];
 
   it("keeps the same line for each ending with a code or just the older engine's sentence", async () => {
-    const lines: Record<Exclude<AskEndKind, "effort-not-offered" | "unsupported">, string> = {
+    const lines: Record<
+      Exclude<AskEndKind, "effort-not-offered" | "unsupported" | "timed-out-first-reply">,
+      string
+    > = {
       stopped: "The question was stopped.",
       busy: "A question is already being answered here. Wait for it, or stop it.",
       "engine-busy": "The engine is busy with 3 other requests. Try again when one finishes.",
@@ -507,7 +672,7 @@ describe("F-775: the conversation", () => {
     for (const kind of missing) {
       expect(await ask(kind, "The question was stopped.")).toEqual({ failure: NO_THEME });
     }
-    for (const kind of ["effort-not-offered", "unsupported"] as const) {
+    for (const kind of ["effort-not-offered", "unsupported", "timed-out-first-reply"] as const) {
       expect(await ask(kind, "A new refusal.")).toEqual({ failure: NO_THEME });
     }
     expect(await ask("signed-out", "Codex gave no answer.")).toEqual({

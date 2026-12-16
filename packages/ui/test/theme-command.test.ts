@@ -261,6 +261,37 @@ describe("/theme when the remembered subscription can't be asked now", () => {
   });
 });
 
+it("uses the limits of the remembered subscription's agent for /theme and keeps its words on failure", async () => {
+  const { view, send } = await chatAndCard(["old"]);
+  const offer = { effort: true, long: { firstReplyMs: 120_000, totalMs: 7_200_000 } };
+  try {
+    view.question.end = { kind: "timed-out", refused: "The engine stopped." };
+    view.question.asks = { codex: offer };
+    await view.refresh(["old"]);
+    expect(await send("/theme amber")).toEqual({ failure: "The engine stopped." });
+    expect(view.asked.at(-1)).not.toHaveProperty("wait");
+    view.question.asks = { claude: offer };
+    await view.refresh(["old"]);
+    expect(await send("/theme amber")).toEqual({
+      failure: "Studio stopped after 2 hours. Your prompt and theme are unchanged.",
+    });
+    expect(view.asked.at(-1)).toMatchObject({ subscription: "work", wait: "long" });
+    expect(view.asked.at(-1)).not.toHaveProperty("effort");
+    view.question.end = { kind: "connection-lost", refused: "Disconnected." };
+    expect(await send("/theme amber")).toEqual({
+      failure: "The connection timed out. Your theme is unchanged.",
+    });
+    view.question.asks = {
+      claude: { effort: true, long: { firstReplyMs: 120_000, totalMs: 60_000 } },
+    };
+    await view.refresh(["old"]);
+    await send("/theme amber");
+    expect(view.asked.at(-1)).not.toHaveProperty("wait");
+  } finally {
+    await view.close();
+  }
+});
+
 describe("F-776: what the box takes as /theme", () => {
   it("is /theme alone, or /theme and white space and words, at the very start", () => {
     expect(themeCommandOf("/theme")).toEqual({ words: "" });

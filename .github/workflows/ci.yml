@@ -172,8 +172,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 20 || ran.numPassedTests !== 20) {
-              console.error(`Expected 20 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
+            if (ran.numTotalTests !== 23 || ran.numPassedTests !== 23) {
+              console.error(`Expected 23 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"

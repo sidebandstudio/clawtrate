@@ -674,6 +674,7 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      wait?: "short" | "long";
       subscription: string;
       model: string;
       prompt: string;
@@ -2804,7 +2805,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "updateEngine":
       return command.now === true ? { type: command.type, now: true } : { type: command.type };
     case "askAgent": {
-      const schema = command.schema;
+      const { schema, wait } = command;
+      if (wait !== undefined && wait !== "short" && wait !== "long")
+        throw new Error("invalid wait");
       if (
         schema !== undefined &&
         (schema === null ||
@@ -2815,6 +2818,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
         model: id(command.model, "model"),
         prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),
