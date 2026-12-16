@@ -871,7 +871,9 @@ export type AgentInstallEnd =
         | "unfinished"
         | "not-supported"
         | "download-failed"
-        | "cannot-start";
+        | "cannot-start"
+        /** Windows refused to run the saved installer under the computer's policy. Nothing ran. */
+        | "blocked-by-policy";
     };
 
 /** The longest question `askAgent` takes, as the engine bounds it. */

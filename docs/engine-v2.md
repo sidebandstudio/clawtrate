@@ -882,7 +882,7 @@ A task's saved conversation belongs to the folder too. Its agent session id is k
 
 ### Installs
 
-`agent.install` `{ agent }` (`manage`) installs an agent's program with its maker's own installer (`agents/install.ts`). An engine started without `setUp` refuses it. It runs on macOS, and on Windows for Claude Code and Codex (see [Installing Claude Code and Codex on Windows](decisions.md#installing-claude-code-and-codex-on-windows)). On another system, or for another agent on Windows, it answers `failed` with `not-supported` and starts nothing. The agent's row shows the line it runs as `installCommand`.
+`agent.install` `{ agent }` (`manage`) installs an agent's program with its maker's own installer (`agents/install.ts`). An engine started without `setUp` refuses it. It runs on macOS, and on Windows for Claude Code and Codex (see [Installing Claude Code and Codex on Windows](decisions.md#installing-claude-code-and-codex-on-windows)). On another system, or for another agent on Windows, it answers `failed` with `not-supported` and starts nothing. When the computer's PowerShell policy refuses the saved installer on Windows, it answers `failed` with `blocked-by-policy` and runs nothing. The agent's row shows the line it runs as `installCommand`.
 
 A turn OpenCode refuses for want of a sign-in fails `auth-required` with the engine's line, `signInNeededLine`: "OpenCode isn't signed in for this model. Run opencode auth login in Terminal, then try again." So does a turn on Kiro, whether Kiro refuses its prompt or the session itself (`SignInNeededError`): "Kiro isn't signed in for this model. Run kiro-cli login in Terminal, then try again."
 

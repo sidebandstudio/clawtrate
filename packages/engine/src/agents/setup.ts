@@ -350,7 +350,8 @@ export type InstallAnswer =
       /**
        * `busy`: an install of it started less than `INSTALL_HOLD_MS` ago elsewhere (another copy of
        * the app or another engine) or here in a way that can't be told; `unfinished`: one on record
-       * that is older, which did not finish; `cannot-start`: nothing ran.
+       * that is older, which did not finish; `cannot-start`: nothing ran; `blocked-by-policy`:
+       * Windows refused to run the saved installer under the computer's policy, and nothing ran.
        */
       reason:
         | "timed-out"
@@ -360,7 +361,8 @@ export type InstallAnswer =
         | "unfinished"
         | "not-supported"
         | "download-failed"
-        | "cannot-start";
+        | "cannot-start"
+        | "blocked-by-policy";
     };
 
 export type SignInAnswer =

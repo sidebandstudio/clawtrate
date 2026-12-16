@@ -160,9 +160,8 @@ export async function installWindows(
       { CLAWTRATE_PROGRAM: program, CLAWTRATE_ATTEMPT: win32.basename(attempt) },
       limit,
     );
-    // A policy refusal answers as a start that failed until the protocol can name it.
-    if (stopped.aborted || ended === REFUSED || ended === UNHELD || ended === null)
-      return failed("cannot-start");
+    if (stopped.aborted || ended === UNHELD || ended === null) return failed("cannot-start");
+    if (ended === REFUSED) return failed("blocked-by-policy");
     if (ended === "late") return failed("timed-out");
     if (ended === LOCK_BUSY) return failed("busy");
     if (ended !== 0 && ended !== ALREADY) return failed("installer-failed");

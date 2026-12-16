@@ -349,7 +349,7 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     for (const policy of ["Restricted", "AllSigned", "RemoteSigned"]) {
       const refused = real(pc, { keepMark: true, policy });
       pc.fetch.mockResolvedValueOnce(script(RAN));
-      expect(await pc.install(), policy).toEqual(failure("cannot-start"));
+      expect(await pc.install(), policy).toEqual(failure("blocked-by-policy"));
       expect(refused.exits, policy).toEqual([REFUSED]);
       expect(existsSync(ran), policy).toBe(false);
     }
@@ -370,7 +370,7 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
       code: (code) => "$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'\n" + code,
     });
     pc.fetch.mockResolvedValueOnce(script(RAN));
-    expect(await pc.install()).toEqual(failure("cannot-start"));
+    expect(await pc.install()).toEqual(failure("blocked-by-policy"));
     expect(limited.exits).toEqual([REFUSED]);
     expect(existsSync(ran)).toBe(false);
     // The same exception as Windows' refusal, thrown by the script itself, is the installer failing.
@@ -748,7 +748,7 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     const pc = computer("claude");
     const folders = new Set<string>();
     for (const [code, reason] of [
-      [REFUSED, "cannot-start"],
+      [REFUSED, "blocked-by-policy"],
       [UNHELD, "cannot-start"],
       [1, "installer-failed"],
       [0, "still-not-found"],
