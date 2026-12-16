@@ -104,6 +104,30 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
 }
 
 describe("a machine's state row", () => {
+  it("F-716: a new Add check never replaces the current machine's controls", () => {
+    const kept = { name: "homelab", current: true, revoked: true, removal: null };
+    for (const state of ["waiting", "ended"] as const) {
+      const html = page(
+        onBox({
+          ...ENDED,
+          machine: {
+            kept,
+            run: {
+              name: "studio",
+              status: state === "waiting" ? "running" : "stopped",
+              step: "connect",
+              results: {},
+            },
+            check: { name: "studio", key: 1, state },
+          },
+        }),
+      );
+      expect(html).toContain("This Mac is no longer connected to homelab");
+      expect(html).toContain(">Connect again<");
+      expect(html).not.toMatch(/studio|Try again|Verify/);
+    }
+  });
+
   it("this Mac: where its bots work, and no Remove", () => {
     const html = page(base);
     expect(html).toContain("Bots work while this Mac is on.");

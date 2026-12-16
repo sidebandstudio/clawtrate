@@ -9,6 +9,7 @@ import {
   type AvatarVariation,
   type ConnectionState,
   type DiscoveryState,
+  type MachineCheck,
   type MachineWait,
   type OtherComputer,
   type OtherComputerAnswer,
@@ -371,16 +372,19 @@ export function useWait(connection: ConnectionState) {
 }
 
 /** Opens Tailscale's check prompt, and asks for a fresh check once one ended. */
-const CheckPrompt = createContext<{ show: () => void; again: () => void }>({
+const CheckPrompt = createContext<{
+  open: boolean;
+  show: () => void;
+  again: (check: MachineCheck) => void;
+}>({
+  open: false,
   show: () => {},
   again: () => {},
 });
 
 /**
- * Holds Tailscale's check prompt for the window. It opens by itself once for each of the check's
- * keys: once in a wait for the machine, so a retry's check is only in the status line, which opens
- * it; once for each Add or Connect again. It closes once no check is there: connected, a new try,
- * or another machine.
+ * Open once per wait for the machine, even if another automatic try gets its own check key.
+ * Add and Connect again each get their own prompt. A switch or a new try retires the old one.
  */
 export function TailscaleCheckProvider({
   connection,
@@ -392,23 +396,28 @@ export function TailscaleCheckProvider({
   const bridge = useBridge();
   const check = connection.machine?.check;
   const [open, setOpen] = useState(false);
-  const [opened, setOpened] = useState<number | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  const group =
+    connection.wait && connection.machine?.run?.status !== "running"
+      ? `wait:${check?.name}:${connection.wait.since}`
+      : `check:${check?.key}`;
   // Set while drawing, as state that follows the connection is.
   if (check === undefined && open) setOpen(false);
-  if (check?.state === "waiting" && opened !== check.key) {
-    setOpened(check.key);
+  if (check?.state === "waiting" && opened !== group) {
+    setOpened(group);
     setOpen(true);
   }
   const prompt = useMemo(
     () => ({
+      open,
       show: () => setOpen(true),
       // A try Try again starts may open the prompt again for its own check.
-      again: () => {
+      again: ({ name, key }: MachineCheck) => {
         setOpened(null);
-        void bridge.send({ type: "retry" });
+        void bridge.send({ type: "machineRetryCheck", name, key });
       },
     }),
-    [bridge],
+    [bridge, open],
   );
   return (
     <CheckPrompt.Provider value={prompt}>
@@ -421,7 +430,7 @@ export function TailscaleCheckProvider({
             void bridge.send({ type: "machineVerify" });
             setOpen(false);
           }}
-          onAgain={prompt.again}
+          onAgain={() => prompt.again(check)}
           onClose={() => setOpen(false)}
         />
       )}
@@ -478,22 +487,27 @@ export function TailscaleCheckSheet({
 }
 
 /** The machine's status line and its button while Tailscale's check holds its try; else null. */
-type CheckLine = { line: string; label: string; press: () => void };
+type CheckLine = { open: boolean; line: string; label: string; press: () => void };
 
-function useCheckLine(connection: ConnectionState | undefined): CheckLine | null {
-  const { show, again } = useContext(CheckPrompt);
+export function useCheckLine(
+  connection: ConnectionState | undefined,
+  name = connection?.otherComputer?.name,
+): CheckLine | null {
+  const { open, show, again } = useContext(CheckPrompt);
   const check = connection?.machine?.check;
-  if (check === undefined) return null;
+  if (check === undefined || check.name !== name) return null;
   return check.state === "waiting"
     ? {
+        open,
         line: MACHINES_WORDS.checkWaiting(check.name),
         label: MACHINES_WORDS.verifyShow,
         press: show,
       }
     : {
+        open,
         line: MACHINES_WORDS.checkEnded(check.name),
         label: MACHINES_WORDS.checkAgain,
-        press: again,
+        press: () => again(check),
       };
 }
 
@@ -1017,15 +1031,24 @@ export function EndedCard({
   const main = useFocusOnShow(cover);
   const bridge = useBridge();
   const open = useOpenOtherComputer();
-  const checked = useCheckLine(connection);
+  const checked = useCheckLine(ssh ? connection : undefined, other.name);
+  const run = connection?.machine?.run;
+  const running = ssh && run?.name === other.name && run.status === "running";
+  const pending = running && !checked;
   return (
     <div className="facts settings-card" data-testid="other-ended">
       <div className="settings-card-row">
-        <span className="settings-card-text">
+        <span className="settings-card-text" aria-live="polite" aria-atomic="true">
           <span className="settings-card-title other-wrap">
-            {OTHER_WORDS.ended(other.here, other.name)}
+            {running
+              ? OTHER_WORDS.connecting(other.name)
+              : OTHER_WORDS.ended(other.here, other.name)}
           </span>
-          <small>{checked?.line ?? (ssh ? MACHINES_WORDS.endedLine : OTHER_WORDS.endedLine)}</small>
+          {!pending && (
+            <small>
+              {checked?.line ?? (ssh ? MACHINES_WORDS.endedLine : OTHER_WORDS.endedLine)}
+            </small>
+          )}
         </span>
       </div>
       {(again || checked !== null) && (
@@ -1035,12 +1058,17 @@ export function EndedCard({
             className="button"
             data-variant="primary"
             ref={main}
+            aria-disabled={pending || undefined}
             onClick={
-              checked?.press ??
-              (() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open()))
+              pending
+                ? undefined
+                : (checked?.press ??
+                  (() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open())))
             }
           >
-            {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}
+            {pending
+              ? OTHER_WORDS.connectingWord
+              : (checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode))}
           </button>
         </div>
       )}

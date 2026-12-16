@@ -5,15 +5,16 @@
 // Once a run is done the app is on that machine, and the first run goes on there (`FirstRun`).
 import type { FoundMachine, GatewayBefore, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { isTailscaleHost, Line, useOpenOtherComputer } from "../OtherComputer.tsx";
+import { isTailscaleHost, Line, useCheckLine, useOpenOtherComputer } from "../OtherComputer.tsx";
 import { Code } from "./FirstRun.tsx";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import {
   MACHINE_STEPS,
+  MACHINES_WORDS,
   MACHINE_WORDS as W,
   stoppedAt,
   stopWords,
@@ -501,17 +502,21 @@ export function WhereBotsLive({
     void bridge.send({ type: "machineAdd", name: given });
   };
   const mine = view.at === "run" && run?.name === view.name ? run : null;
+  const { connection } = useClawtrateState();
+  const checked = useCheckLine(connection, mine?.name);
   const done = adding && mine?.status === "done";
   useEffect(() => {
     if (done) onClose();
   }, [done, onClose]);
   const stop = mine?.status === "stopped" ? stoppedAt(mine) : null;
-  const words =
+  const words: StopWords | null =
     mine?.status !== "stopped"
       ? null
-      : stop
-        ? stopWords(mine, stop, here, tailscaleName(mine.name, found))
-        : unknownStop(mine.name);
+      : checked
+        ? { title: checked.line, line: [MACHINES_WORDS.checkEndedLine], button: "tryAgain" }
+        : stop
+          ? stopWords(mine, stop, here, tailscaleName(mine.name, found))
+          : unknownStop(mine.name);
   // A name ssh can't use, or a Windows machine: said under the field, where another can be typed.
   const field = view.at === "add" ? { name: view.name, said: null } : null;
   const refused =
@@ -520,6 +525,17 @@ export function WhereBotsLive({
       : field;
   // Add a machine is a sheet over the machines; a run takes the page.
   const running = view.at === "run" && !refused;
+  // The focused retry button or progress heading may have just left the dialog.
+  const stopped = words !== null;
+  useEffect(() => {
+    if (!running || checked?.open) return;
+    const title = document.getElementById("machine-run-title");
+    if (
+      document.activeElement === document.body ||
+      document.activeElement === title?.closest("dialog")
+    )
+      title?.focus();
+  }, [running, stopped, checked?.open]);
   const shown: MachineRun = mine ?? {
     name: view.at === "list" ? "" : view.name,
     step: "connected",
@@ -564,7 +580,7 @@ export function WhereBotsLive({
                 <RunStopped
                   words={words}
                   titleId="machine-run-title"
-                  onAgain={() => add(shown.name)}
+                  onAgain={checked?.press ?? (() => add(shown.name))}
                 />
               </>
             ) : (
@@ -575,6 +591,14 @@ export function WhereBotsLive({
                   </h2>
                 </div>
                 <RunSteps run={shown} here={here} />
+                {mine && checked && (
+                  <div className="fr-acts">
+                    <span role="status">{checked.line}</span>
+                    <Button primary onClick={checked.press}>
+                      {checked.label}
+                    </Button>
+                  </div>
+                )}
                 <p className="fr-line wbl-fine">{W.leave}</p>
               </>
             )}
