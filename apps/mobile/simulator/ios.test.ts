@@ -6303,6 +6303,34 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-005: on iPhone, a bot on Kiro, which can't be held to ask first, shows no Ask before changes on its profile",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Fern"]));
+      const [fern] = await engineBots(engine.url, engine.credential, ["Fern"], undefined, "kiro");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-kiro-profile", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${fern}` }),
+          ...openBotTasks(fern!),
+          waitFor({ id: `bot-tasks-${fern}` }, 20_000),
+          tap({ id: "bot-name", text: "Fern" }),
+          waitFor({ id: "bot-profile" }, 20_000),
+          scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
+          scrollTo({ text: "Instructions" }, "DOWN", SETTINGS_SCROLL_MS),
+        ]);
+        await shoot("engine-kiro-profile", "dark");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: a bot's picture: Change picture saves a creature to the engine, the profile shows it, and the editor opens on it again after a relaunch",
     { tags: ["engine"] },
     async () => {
@@ -6557,9 +6585,11 @@ describe("the iOS app", () => {
           waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
           // The engine has no gateway to choose an account.
           notSee({ id: "new-bot-gateway-choice" }),
+          scrollTo({ id: "new-bot-account", text: ".*Kiro.*" }, "DOWN"),
         ]);
         await shoot("engine-new-bot-account-default", "dark");
         await steps("engine-new-bot-create", [
+          scrollTo({ id: "new-bot-account", text: ".*Codex.*" }, "UP"),
           tap(".*Codex.*"),
           tap({ id: "new-bot-create", text: "Create and set up" }),
           waitGone({ id: "new-bot" }, 120_000),
@@ -6647,7 +6677,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-providers", "dark");
       await steps("engine-providers-sign-in", [
-        scrollTo({ id: "provider-opencode:opencode" }, "DOWN"),
+        scrollTo({ id: "provider-kiro:kiro" }, "DOWN"),
         scrollTo({ id: "providers-sign-in" }, "DOWN"),
       ]);
       await shoot("engine-providers-sign-in", "dark");
