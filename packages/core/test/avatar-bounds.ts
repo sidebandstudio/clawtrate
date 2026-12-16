@@ -21,7 +21,7 @@ const mul = (p: M, q: M): M => [
   p[1] * q[4] + p[3] * q[5] + p[5],
 ];
 const translate = (x: number, y: number): M => [1, 0, 0, 1, x, y];
-const scale = (k: number): M => [k, 0, 0, k, 0, 0];
+const scale = (k: number, l = k): M => [k, 0, 0, l, 0, 0];
 const rotate = (deg: number): M => {
   const r = (deg * Math.PI) / 180;
   return [Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0];
@@ -50,7 +50,7 @@ function parseTransform(text: string): M {
       .split(/[\s,]+/)
       .map(Number);
     if (name === "translate") m = mul(m, translate(n[0]!, n[1] ?? 0));
-    else if (name === "scale") m = mul(m, scale(n[0]!));
+    else if (name === "scale") m = mul(m, scale(n[0]!, n[1] ?? n[0]!));
     else if (name === "rotate")
       m = mul(m, n.length === 3 ? about(n[1]!, n[2]!, rotate(n[0]!)) : rotate(n[0]!));
     else throw new Error(`transform ${name}`);
@@ -138,6 +138,30 @@ function outline(shape: AvatarShape): { points: Array<[number, number]>; pad: nu
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
+type Values = { r: number; sx: number; sy: number; tx: number; ty: number; opacity: number };
+
+/** Each value at `t` from the keyframes either side that give it, as CSS runs one a keyframe leaves out. */
+function valuesAt(frames: AvatarKeyframe[], t: number): Values {
+  const at = (get: (f: AvatarKeyframe) => number | undefined, rest: number) => {
+    const given = frames.filter((f) => get(f) !== undefined);
+    const before = given.findLast((f) => f.at <= t);
+    const after = given.find((f) => f.at > t);
+    if (!before) return after ? get(after)! : rest;
+    if (!after) return get(before)!;
+    return lerp(get(before)!, get(after)!, (t - before.at) / (after.at - before.at));
+  };
+  const sx = (f: AvatarKeyframe) => (typeof f.scale === "number" ? f.scale : f.scale?.[0]);
+  const sy = (f: AvatarKeyframe) => (typeof f.scale === "number" ? f.scale : f.scale?.[1]);
+  return {
+    r: at((f) => f.rotate, 0),
+    sx: at(sx, 1),
+    sy: at(sy, 1),
+    tx: at((f) => f.translate?.[0], 0),
+    ty: at((f) => f.translate?.[1], 0),
+    opacity: at((f) => f.opacity, 1),
+  };
+}
+
 /** The poses a motion passes through, sampled between its keyframes, each with its opacity. */
 const posesCache = new Map<string, Array<{ m: M; opacity: number }>>();
 function poses(name: keyof typeof AVATAR_MOTIONS, origin: [number, number]) {
@@ -146,16 +170,16 @@ function poses(name: keyof typeof AVATAR_MOTIONS, origin: [number, number]) {
   if (cached) return cached;
   const frames = AVATAR_MOTIONS[name].frames;
   const out: Array<{ m: M; opacity: number }> = [];
-  const at = (f: AvatarKeyframe, g: AvatarKeyframe, t: number) => {
-    const r = lerp(f.rotate ?? 0, g.rotate ?? 0, t);
-    const k = lerp(f.scale ?? 1, g.scale ?? 1, t);
-    const tx = lerp(f.translate?.[0] ?? 0, g.translate?.[0] ?? 0, t);
-    const ty = lerp(f.translate?.[1] ?? 0, g.translate?.[1] ?? 0, t);
-    const opacity = lerp(f.opacity ?? 1, g.opacity ?? 1, t);
+  const pose = (t: number) => {
+    const v = valuesAt(frames, t);
     // CSS order: translate, rotate, scale, all about the origin.
     return {
-      m: about(origin[0], origin[1], mul(translate(tx, ty), mul(rotate(r), scale(k)))),
-      opacity,
+      m: about(
+        origin[0],
+        origin[1],
+        mul(translate(v.tx, v.ty), mul(rotate(v.r), scale(v.sx, v.sy))),
+      ),
+      opacity: v.opacity,
     };
   };
   // A long motion's keyframes are close together: its ends and middles are enough, and keep
@@ -164,16 +188,20 @@ function poses(name: keyof typeof AVATAR_MOTIONS, origin: [number, number]) {
   const seen = new Set<string>();
   for (let n = 0; n + 1 < frames.length; n++)
     for (let s = 0; s <= steps; s++) {
-      const pose = at(frames[n]!, frames[n + 1]!, s / steps);
+      const t = lerp(frames[n]!.at, frames[n + 1]!.at, s / steps);
+      const here = pose(t);
       // A pose takes the opacity of the stretch just before it too: a ring fading to nothing as
       // it grows is still faintly there right up to its widest.
-      const before = s > 0 ? at(frames[n]!, frames[n + 1]!, (s - 1) / steps).opacity : pose.opacity;
-      const opacity = Math.max(pose.opacity, before);
+      const before =
+        s > 0
+          ? pose(lerp(frames[n]!.at, frames[n + 1]!.at, (s - 1) / steps)).opacity
+          : here.opacity;
+      const opacity = Math.max(here.opacity, before);
       // A motion that only changes a dash, such as a snapping claw, has one pose.
-      const key = `${pose.m.map((v) => v.toFixed(4))}:${opacity}`;
+      const key = `${here.m.map((v) => v.toFixed(4))}:${opacity}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ m: pose.m, opacity });
+      out.push({ m: here.m, opacity });
     }
   posesCache.set(key, out);
   return out;
@@ -189,7 +217,7 @@ const ownOpacity = (shape: AvatarShape) =>
     ? 1
     : (shape.opacity ?? 1);
 
-/** The poses a shape's own placement takes: its pose rotation, or its motion, or its still pose. */
+/** The poses a shape's own placement takes: its pose rotation, or its motion. */
 function placements(shape: AvatarShape): Array<{ m: M; opacity: number }> {
   const origin = shape.origin ?? [0, 0];
   const base = shape.transform ? parseTransform(shape.transform) : I;
@@ -203,9 +231,15 @@ function placements(shape: AvatarShape): Array<{ m: M; opacity: number }> {
       m: own(shape.rotate ? about(origin[0], origin[1], rotate(shape.rotate)) : I),
       opacity: 1,
     });
-  if (shape.still !== undefined)
-    list.push({ m: own(about(origin[0], origin[1], rotate(shape.still))), opacity: 1 });
   return list;
+}
+
+/**
+ * The scene without what the creature has beside it on the grid (its laptop, a
+ * question, sparks), which is drawn at its own size and may cross the circle.
+ */
+function creatureOf(scene: AvatarScene): AvatarShape {
+  return { ...scene.root, children: scene.root.children.filter((c) => c.part === "creature") };
 }
 
 /**
@@ -242,7 +276,7 @@ export function scenePoints(scene: AvatarScene, fitted = true): Array<[number, n
       }
     }
   };
-  walk(scene.root, [{ m: mul(shift, fit), opacity: 1 }]);
+  walk(creatureOf(scene), [{ m: mul(shift, fit), opacity: 1 }]);
   return out;
 }
 
@@ -299,6 +333,10 @@ const movedHullsCache = new Map<string, Map<number, Array<[number, number]>>>();
 function applyPlacements(
   own: Map<number, Array<[number, number]>>,
   shape: AvatarShape,
+  poses: Array<{ m: M; opacity: number }> = placements(shape).map(({ m, opacity }) => ({
+    m,
+    opacity: opacity * ownOpacity(shape),
+  })),
 ): Map<number, Array<[number, number]>> {
   const out = new Map<number, Array<[number, number]>>();
   const add = (pad: number, points: Array<[number, number]>) => {
@@ -306,9 +344,9 @@ function applyPlacements(
     if (list) list.push(...points);
     else out.set(pad, [...points]);
   };
-  for (const { m, opacity } of placements(shape)) {
+  for (const { m, opacity } of poses) {
     // As in `scenePoints`: a shape's own opacity hides every pose of it, a group's included.
-    if (opacity * ownOpacity(shape) <= 0) continue;
+    if (opacity <= 0) continue;
     const s = stretch(m);
     for (const [pad, points] of own)
       // Rounded up, so poses whose stretch differs only in its last digits share a hull.
@@ -334,16 +372,37 @@ function hulls(shape: AvatarShape, depth = 0): Map<number, Array<[number, number
   // and memoize each `(child, rootPlacement)` hull: affine transforms distribute over convex-hull
   // unions, so sweeping tens of thousands of outfit combinations reuses every part's moved hull.
   if (depth === 0 && shape.kind === "group") {
-    const placementKey = JSON.stringify([
-      shape.motion ?? "",
-      shape.origin ?? null,
-      shape.transform ?? "",
-      shape.rotate ?? 0,
-      shape.still ?? null,
-      shape.opacity ?? 1,
-    ]);
+    // The root and the body and fit groups that each hold one group (`avatarScene`) place the
+    // parts together: their placements, multiplied, are the parts' root placement.
+    const chain = [shape];
+    let inner = shape;
+    while (
+      inner.children.length === 1 &&
+      inner.children[0]!.kind === "group" &&
+      !inner.children[0]!.clip
+    ) {
+      inner = inner.children[0]!;
+      chain.push(inner);
+    }
+    let poses = [{ m: I, opacity: 1 }];
+    for (const link of chain)
+      poses = poses.flatMap((outer) =>
+        placements(link).map(({ m, opacity }) => ({
+          m: mul(outer.m, m),
+          opacity: outer.opacity * opacity * ownOpacity(link),
+        })),
+      );
+    const placementKey = JSON.stringify(
+      chain.map((link) => [
+        link.motion ?? "",
+        link.origin ?? null,
+        link.transform ?? "",
+        link.rotate ?? 0,
+        link.opacity ?? 1,
+      ]),
+    );
     const out = new Map<number, Array<[number, number]>>();
-    for (const child of shape.children) {
+    for (const child of inner.children) {
       if (child.clip) continue;
       const childKey = JSON.stringify(child);
       const movedKey = `${placementKey}|${childKey}`;
@@ -355,7 +414,7 @@ function hulls(shape: AvatarShape, depth = 0): Map<number, Array<[number, number
           if (hullsCache.size >= 50_000) hullsCache.clear();
           hullsCache.set(childKey, base);
         }
-        moved = applyPlacements(base, shape);
+        moved = applyPlacements(base, shape, poses);
         if (movedHullsCache.size >= 50_000) movedHullsCache.clear();
         movedHullsCache.set(movedKey, moved);
       }
@@ -400,7 +459,7 @@ export type Outline = Map<number, Array<[number, number]>>;
 
 /** The scene's outline, with each stroke as the round-capped band it is (`hulls`). */
 export function sceneOutline(scene: AvatarScene): Outline {
-  return hulls(scene.root);
+  return hulls(creatureOf(scene));
 }
 
 /** How far an outline, drawn with this fit and shift, reaches from the grid's centre. */

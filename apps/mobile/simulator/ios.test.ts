@@ -5083,8 +5083,11 @@ describe("the iOS app", () => {
       const look = await moves(still.region, still.wide);
       void annotate(lookWords(look));
       expect(look.answer).toBe("still");
-      // The ball where it is at rest, 2.5 units higher: a working Lantern sits up (avatar.ts).
-      expectPaint(still.at, screen(still.wide), pip!, lantern, [[30.6, 7.7, AVATAR_BALL]]);
+      // The ball where it is at rest, 5 grid units higher: a working Lantern sits up (avatar.ts).
+      const { fit } = avatarScene(lantern, "idle", avatarVariation(pip!));
+      expectPaint(still.at, screen(still.wide), pip!, lantern, [
+        [30.6, 10.2 - 5 / fit, AVATAR_BALL],
+      ]);
     },
   );
 
