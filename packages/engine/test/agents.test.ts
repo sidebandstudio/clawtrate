@@ -1768,19 +1768,48 @@ describe("the close", () => {
   it.runIf(process.platform === "win32")(
     "ends an installer that has started where Windows holds its job, and nothing of the engine watches it",
     async () => {
-      const { work, claude, stand, clock, call, home } = installWork();
+      const { work, claude, stand, clock, call, home, place, attempts } = installWork();
       const installing = call("agent.install", { agent: "claude" });
       await until(() => expect(stand.children).toHaveLength(1));
-      await work.close();
-      expect(await installing).toEqual(CLOSING);
-      expect(clock.armed()).toBe(0);
+      const child = stand.children[0]!;
+      // The stop request can finish after its grace period without observing the exit.
+      const stopping = gate();
+      child.end = () => {
+        child.ends += 1;
+        return stopping.promise;
+      };
+      const exited = vi.fn();
+      void child.exited.then(exited);
+      const look = vi.spyOn(ClaudeAdapter.prototype, "look");
+      onTestFinished(() => look.mockRestore());
       const calls = claude.state.calls.length;
-      stand.children[0]!.exit(0);
-      await settle();
-      expect(stand.children[0]!.ends).toBe(1);
-      expect(claude.state.calls).toHaveLength(calls);
-      // The attempt's folder and the install's hold are gone with it.
+      const answered = vi.fn();
+      const closed = vi.fn();
+      void installing.then(answered);
+      const closing = work.close().then(closed);
+      try {
+        await until(() => expect(child.ends).toBe(1));
+        expect(closed).not.toHaveBeenCalled();
+        expect(answered).not.toHaveBeenCalled();
+        expect(attempts()).toHaveLength(1);
+      } finally {
+        stopping.open();
+      }
+      await closing;
+      expect(await installing).toEqual(CLOSING);
+      expect(exited).not.toHaveBeenCalled();
+      expect(clock.armed()).toBe(0);
       expect(readdirSync(home)).toEqual([]);
+
+      // Even a successful exit after close must not start verification.
+      place("claude");
+      child.exit(0);
+      expect(await child.exited).toMatchObject({ code: 0, signal: null });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(child.ends).toBe(1);
+      expect(look).not.toHaveBeenCalled();
+      expect(claude.state.calls).toHaveLength(calls);
+      expect(clock.armed()).toBe(0);
     },
   );
 
