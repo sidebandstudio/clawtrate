@@ -142,6 +142,7 @@ export function useReadPlace<V extends string | null>(
       // Measured, settle's own scroll would hold back the next resize's settle, and a pane that
       // goes on changing size (opening, closing) would keep the block its new layout put at the top.
       if (scroller.scrollTop === settled) return;
+      settled = -1;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         frame = 0;
