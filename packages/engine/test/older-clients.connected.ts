@@ -566,7 +566,7 @@ async function designer(tag: string, commit: string, answers: AskOnceAnswer[] = 
   const older = await app(release(tag, commit), port, task);
   // The driver starts following before the socket is ready to take a call.
   expect((await holding(older)).bots).toContain("ada");
-  return { older, inputs };
+  return { older, inputs, asker };
 }
 
 describe.each(DESIGNERS)(
@@ -661,6 +661,24 @@ describe.each(DESIGNERS)(
         "usage-limit",
       ]);
       expect((await holding(older)).thrown).toEqual([]);
+    });
+
+    it("settles as the fourth caller with the engine's busy sentence alone", async () => {
+      const { older, inputs, asker } = await designer(tag, commit);
+      const pending = Array.from({ length: 3 }, () =>
+        asker.callers["agent.ask"]!(question, new AbortController().signal),
+      );
+      try {
+        await expect.poll(() => inputs.length).toBe(3);
+        expect(await older.ask(askLine)).toEqual({
+          refused: "The engine is busy with 3 other requests. Try again when one finishes.",
+        });
+        expect((await older.ask("sent")).refusalKinds).toEqual(["engine-busy"]);
+        expect(inputs).toHaveLength(3);
+      } finally {
+        asker.close();
+        await Promise.all(pending);
+      }
     });
 
     it("gets the busy sentence on a second question while the first waits", async () => {

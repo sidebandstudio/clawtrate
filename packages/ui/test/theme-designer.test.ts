@@ -455,6 +455,7 @@ describe("F-775: the conversation", () => {
     const lines: Record<Exclude<AskEndKind, "effort-not-offered" | "unsupported">, string> = {
       stopped: "The question was stopped.",
       busy: "A question is already being answered here. Wait for it, or stop it.",
+      "engine-busy": "The engine is busy with 3 other requests. Try again when one finishes.",
       closing: "The engine is closing.",
       "timed-out": "Codex didn't answer in time.",
       "answer-too-long": "The answer was too long.",

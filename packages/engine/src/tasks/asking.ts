@@ -36,6 +36,8 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 
 export { ASK_DEADLINE_MS };
 
+/** How many questions the engine can answer at once, across all connections. */
+const ASK_CONCURRENCY_LIMIT = 3;
 /** The longest prompt a question may have. */
 export const ASK_PROMPT_MAX_CHARS = 32_000;
 /** The longest answer shape, as JSON. */
@@ -79,6 +81,8 @@ export interface AskerOptions {
   now?: () => number;
   /** How long a question has; `ASK_DEADLINE_MS` when not given. */
   deadlineMs?: number;
+  /** Tests can exercise the engine-wide limit with fewer connections. */
+  concurrencyLimit?: number;
 }
 
 export interface Asker {
@@ -139,7 +143,14 @@ function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | "s
 }
 
 export function createAsker(options: AskerOptions): Asker {
-  const { record, agents, env = {}, now = Date.now, deadlineMs = ASK_DEADLINE_MS } = options;
+  const {
+    record,
+    agents,
+    env = {},
+    now = Date.now,
+    deadlineMs = ASK_DEADLINE_MS,
+    concurrencyLimit = ASK_CONCURRENCY_LIMIT,
+  } = options;
   /**
    * The question each connection has in hand, by the signal its server gives every call of that
    * connection, which aborts when it goes: one question at a time on a connection.
@@ -258,6 +269,13 @@ export function createAsker(options: AskerOptions): Asker {
     if (closed) return { refused: ASK_CLOSING, kind: "closing" };
     if (gone.aborted) return { refused: ASK_STOPPED, kind: "stopped" };
     if (asking.has(gone)) return { refused: ASK_BUSY, kind: "busy" };
+    if (asking.size >= concurrencyLimit) {
+      const requests = concurrencyLimit === 1 ? "request" : "requests";
+      return {
+        refused: `The engine is busy with ${concurrencyLimit} other ${requests}. Try again when one finishes.`,
+        kind: "engine-busy",
+      };
+    }
     if (Object.keys(payload).some((key) => !ASK_FIELDS.has(key)))
       return { refused: ASK_UNSUPPORTED, kind: "unsupported" };
     const { subscription: subscriptionId, model, prompt, schema, effort } = payload;
@@ -299,6 +317,8 @@ export function createAsker(options: AskerOptions): Asker {
     const stop = new AbortController();
     const end = (): void => stop.abort();
     gone.addEventListener("abort", end, { once: true });
+    // Reserve the connection and its place in the engine before the first await. The same
+    // finally releases both, including when the folder or the program could not be started.
     asking.set(gone, stop);
     let late = false;
     const timer = setTimeout(() => {

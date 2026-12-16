@@ -565,6 +565,12 @@ The runner gives the handoff with a session's first turn, or the next one when t
 
 An engine that sends `replyQuotes: true` in its welcome accepts `quotes` on `message.send`, even with empty text. Each of up to five passages names a bot reply in this task. The client gives its `messageId`, the start `at` in UTF-16 units of the rendered reply's visible text, the selected `text` and a `comment` of up to 1,000 characters. The engine checks the passage at that position against the reply's rendered Markdown and refuses quotes on an agent command. It keeps the first 1,000 characters of a long passage, marks it `cut`, and records the bot's name at send time as `from`. The record (`messages.quotes_json`, migration 51), event, snapshot and history keep the passages in order. The agent gets each quoted block and comment before the person's words. Handoffs and `read_task` include them within the same message limits. The app checks the recorded words at that exact place before jumping.
 
+### Questions outside a task
+
+The theme designer uses [`agent.ask`](../packages/engine/src/tasks/asking.ts) to ask a subscription's agent one question without starting a task. Each connection can have one question in progress. A second on that connection gets `busy`, even when the engine is full.
+
+Across all connections the engine accepts up to three questions at once. A fourth gets `engine-busy` immediately. The engine starts no program and queues nothing for that request. The person can try again as soon as any question ends.
+
 ### Answers to a bot's questions
 
 A person's answer to a bot's question (`request.answer`, a request of kind `question`) is their own message in the task, naming the question it answers by its turn and id: `answers` on the message (`messages.answers_json`, migration 48). The request keeps the answer too (`answer_json`).

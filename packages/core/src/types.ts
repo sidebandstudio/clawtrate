@@ -889,6 +889,7 @@ export type AskableSubscriptions = {
 export type AskEndKind =
   | "stopped"
   | "busy"
+  | "engine-busy"
   | "closing"
   | "timed-out"
   | "answer-too-long"

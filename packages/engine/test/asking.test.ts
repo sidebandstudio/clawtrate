@@ -15,7 +15,7 @@ import {
   type AskOnceInput,
   type StartProgram,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CALL_SCOPES, createAsker, type EngineRecord } from "../src/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
@@ -55,15 +55,25 @@ function looked(
 
 /** A question that waits until the test answers it, with what it was given. */
 function held() {
-  const asked: { input: AskOnceInput; answer(ended: AskOnceAnswer): void }[] = [];
+  const asked: {
+    input: AskOnceInput;
+    answer(ended: AskOnceAnswer): void;
+    fail(error: Error): void;
+  }[] = [];
   const askOnce: AskOnce = (input) =>
-    new Promise((resolve) => asked.push({ input, answer: resolve }));
+    new Promise((resolve, reject) => asked.push({ input, answer: resolve, fail: reject }));
   const called = (count = 1) => expect.poll(() => asked.length).toBe(count);
   return { askOnce, asked, called };
 }
 
 /** An engine's record and asker, with Codex on a scripted agent that answers by `askOnce`. */
-function engine(askOnce?: AskOnce, options: { deadlineMs?: number; signedIn?: boolean } = {}) {
+function engine(
+  askOnce?: AskOnce,
+  {
+    signedIn = true,
+    ...limits
+  }: { deadlineMs?: number; concurrencyLimit?: number; signedIn?: boolean } = {},
+) {
   const record = testRecord(recordPath(), { newId: randomUUID });
   const codex = new ScriptedAgent({ turns: [], ...(askOnce === undefined ? {} : { askOnce }) });
   // Claude Code without a way to answer: it is never offered one.
@@ -72,13 +82,13 @@ function engine(askOnce?: AskOnce, options: { deadlineMs?: number; signedIn?: bo
     ["codex", codex],
     ["claude", claude],
   ]);
-  looked(record, options.signedIn ?? true);
+  looked(record, signedIn);
   const asker = createAsker({
     record,
     agents,
     env: ENV,
     now: () => 10_000,
-    ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+    ...limits,
   });
   onTestFinished(() => asker.close());
   /** A connection of its own: its signal aborts when it goes. */
@@ -654,18 +664,107 @@ describe("a question asked of a subscription's agent", () => {
     });
   });
 
-  it("ends every question when the engine closes, and begins none after", async () => {
-    const question = held();
-    const { asker, connection } = engine(question.askOnce);
-    const asking = connection().ask();
-    await question.called();
-    asker.close();
-    expect(await asking).toEqual({ refused: "The engine is closing.", kind: "closing" });
-    expect(question.asked[0]!.input.signal?.aborted).toBe(true);
-    expect(await connection().ask()).toEqual({
-      refused: "The engine is closing.",
-      kind: "closing",
+  describe("the limit across connections", () => {
+    const full = {
+      kind: "engine-busy",
+      refused: "The engine is busy with 3 other requests. Try again when one finishes.",
+    };
+
+    it("counts all three before their folders are ready and refuses a fourth without waiting", async () => {
+      const question = held();
+      const { asker, connection } = engine(question.askOnce);
+      const callers = [connection(), connection(), connection()];
+      const pending = callers.map((caller) => caller.ask());
+      const fourth = connection();
+      // All four calls in the same turn. A refusal must settle without waiting for any I/O.
+      expect(await Promise.race([fourth.ask(), Promise.resolve("waited")])).toEqual(full);
+      expect(await callers[0]!.ask()).toEqual({
+        kind: "busy",
+        refused: "A question is already being answered here. Wait for it, or stop it.",
+      });
+      await question.called(3);
+      expect(await fourth.stop()).toEqual({ value: { result: "none" } });
+      asker.close();
+      for (const result of await Promise.all(pending)) {
+        expect(result).toEqual({ refused: "The engine is closing.", kind: "closing" });
+      }
+      for (const { input } of question.asked) expect(input.signal?.aborted).toBe(true);
+      for (const caller of callers)
+        expect(await caller.stop()).toEqual({ value: { result: "none" } });
+      expect(await fourth.ask()).toEqual({ refused: "The engine is closing.", kind: "closing" });
     });
+
+    it.each([
+      [1, "The engine is busy with 1 other request. Try again when one finishes."],
+      [2, "The engine is busy with 2 other requests. Try again when one finishes."],
+    ] as const)("uses the limit of %i in the refusal", async (concurrencyLimit, refused) => {
+      const question = held();
+      const { connection } = engine(question.askOnce, { concurrencyLimit });
+      const pending = Array.from({ length: concurrencyLimit }, () => connection().ask());
+      await question.called(concurrencyLimit);
+      expect(await connection().ask()).toEqual({ kind: "engine-busy", refused });
+      expect(question.asked).toHaveLength(concurrencyLimit);
+      for (const call of question.asked) call.answer({ answer: "Amber" });
+      await Promise.all(pending);
+    });
+
+    it.each(["answer", "wrong shape", "stop", "timeout", "disconnect", "program failure"])(
+      "releases exactly one place after %s",
+      async (ending) => {
+        if (ending === "timeout") {
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          onTestFinished(() => void vi.useRealTimers());
+        }
+        const question = held();
+        const { connection } = engine(question.askOnce);
+        const first = connection();
+        const endingCall = first.ask(ending === "wrong shape" ? { schema: THEME } : {});
+        await question.called();
+        // Only the first deadline will pass. The two other connections stay busy.
+        if (ending === "timeout") vi.advanceTimersByTime(1);
+        const others = [connection().ask(), connection().ask()];
+        await question.called(3);
+        const next = connection();
+        expect(await next.ask()).toEqual(full);
+        const call = question.asked[0]!;
+        switch (ending) {
+          case "answer":
+            call.answer({ answer: "Amber" });
+            expect(await endingCall).toEqual({ value: { answer: "Amber" } });
+            break;
+          case "wrong shape":
+            call.answer({ answer: "{}" });
+            expect(await endingCall).toHaveProperty("kind", "wrong-shape");
+            break;
+          case "stop":
+            await first.stop();
+            expect(await endingCall).toHaveProperty("kind", "stopped");
+            break;
+          case "timeout":
+            vi.advanceTimersToNextTimer();
+            expect(await endingCall).toHaveProperty("kind", "timed-out");
+            break;
+          case "disconnect":
+            first.gone.abort();
+            expect(await endingCall).toHaveProperty("kind", "stopped");
+            break;
+          case "program failure":
+            call.fail(new Error("program ended"));
+            expect(await endingCall).toHaveProperty("kind", "failed");
+            break;
+        }
+        const replacement = next.ask();
+        await question.called(4);
+        // A late result or a second stop cannot free the replacement's place.
+        call.answer({ answer: "Late" });
+        expect(await first.stop()).toEqual({ value: { result: "none" } });
+        expect(await connection().ask()).toEqual(full);
+        for (const active of question.asked.slice(1)) active.answer({ answer: "Amber" });
+        for (const result of await Promise.all([...others, replacement])) {
+          expect(result).toEqual({ value: { answer: "Amber" } });
+        }
+      },
+    );
   });
 
   it("is a call a person who may send a message may make, over the socket", async () => {
