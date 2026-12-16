@@ -142,7 +142,13 @@ function NewBot({
   const sheet = useSheetAnimation();
   const { fontScale, width, height } = useWindowDimensions();
   const wide = width > height;
-  const keyboard = useKeyboardHeight(wide);
+  const atAccessibilitySize = accessibilitySize(fontScale);
+  const keyboard = useKeyboardHeight(wide || atAccessibilitySize);
+  // With both buttons pinned above the keyboard, the job field can run under the header.
+  const scrollImport = atAccessibilitySize && keyboard > 0;
+  const importButton = onImport && (
+    <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
+  );
   const largeText = stacked(fontScale);
   const { send, client, redact, engine, simulator } = useRuntime();
   const { accounts, bots, connection } = state;
@@ -600,6 +606,7 @@ function NewBot({
                     </Txt>
                   )}
                 </View>
+                {scrollImport && importButton}
               </ClockRow>
             )}
           </ScrollView>
@@ -621,9 +628,7 @@ function NewBot({
                     variant="primary"
                     onPress={() => changeStep("account")}
                   />
-                  {onImport && (
-                    <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
-                  )}
+                  {!scrollImport && importButton}
                 </View>
               </ClockRow>
             ) : !same ? (
@@ -691,7 +696,7 @@ function NewBot({
                   (on === undefined || shared.length > 0) &&
                   // At the accessibility sizes the page's own sentence says to choose: only a
                   // note that adds to it stays.
-                  (on === undefined || answering.length === 0 || !accessibilitySize(fontScale)) && (
+                  (on === undefined || answering.length === 0 || !atAccessibilitySize) && (
                     <Txt size={13} color="text-muted" style={{ textAlign: "center" }}>
                       {on === undefined
                         ? "Choose an account, or let the gateway choose."
