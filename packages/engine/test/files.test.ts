@@ -27,6 +27,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import * as control from "../src/control-windows.ts";
 import * as taskFiles from "../src/turns/files.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { FILE_NOT_HERE } from "../src/tools/put.ts";
@@ -1172,6 +1173,63 @@ describe("the files of an engine serve runs on Windows, where links are refused"
     expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
   });
 
+  it("F-074 a staged file replaced after opening cannot displace a stored file", () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = store.hold(TEXT);
+    const before = lstatSync(store.path(hash), { bigint: true });
+    const staged = join(home, "uploads", "staged");
+    mkdirSync(join(home, "uploads"));
+    writeFileSync(staged, TEXT);
+    const { fstatSync } = fs;
+    let swapped = false;
+    fs.fstatSync = ((...args: Parameters<typeof fstatSync>) => {
+      const checked = fstatSync(...args);
+      if (!swapped) {
+        swapped = true;
+        renameSync(staged, staged + ".old");
+        writeFileSync(staged, Buffer.alloc(TEXT.length, 0x78));
+      }
+      return checked;
+    }) as typeof fstatSync;
+    syncBuiltinESMExports();
+    try {
+      expect(() => store.holdFile(staged, hash)).toThrow("Not a stored file.");
+    } finally {
+      fs.fstatSync = fstatSync;
+      syncBuiltinESMExports();
+    }
+    expect(swapped).toBe(true);
+    expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+    expect(lstatSync(store.path(hash), { bigint: true }).ino).toBe(before.ino);
+    expect(existsSync(staged)).toBe(false);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "F-074 a file that wins the race to the store keeps its name",
+    () => {
+      const home = join(tempDir("engine-files-"), "home");
+      const store = createFileStore(home, { linksRefused: true });
+      const hash = sha256(TEXT);
+      const staged = join(home, "staged");
+      writeFileSync(staged, TEXT);
+      const publish = control.runWindowsPowerShellSync;
+      let winner: bigint | undefined;
+      const spy = vi
+        .spyOn(control, "runWindowsPowerShellSync")
+        .mockImplementationOnce((script, values) => {
+          writeFileSync(store.path(hash), TEXT, { flag: "wx" });
+          winner = lstatSync(store.path(hash), { bigint: true }).ino;
+          publish(script, values);
+        });
+      onTestFinished(() => spy.mockRestore());
+      expect(() => store.holdFile(staged, hash)).toThrow("Not a stored file.");
+      expect(lstatSync(store.path(hash), { bigint: true }).ino).toBe(winner);
+      expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+      expect(existsSync(staged)).toBe(false);
+    },
+  );
+
   it("stores bytes anew in the place of a link of the same size, never through it", () => {
     const home = join(tempDir("engine-files-"), "home");
     const store = createFileStore(home, { linksRefused: true });
@@ -1228,6 +1286,10 @@ describe("the files of an engine serve runs on Windows, where links are refused"
       rmSync(join(home, "files", sha256(later)));
       linkSync(other, join(home, "files", sha256(later)));
     });
+    // The earlier stored file still has another name. No upload may overwrite it.
+    expect(await put(peer, taskId, "notes.txt", TEXT)).toMatchObject({ ok: false });
+    expect(readFileSync(stored)).toEqual(theirs);
+    unlinkSync(stored);
     // The task's folder, or the file's own, a link to a folder elsewhere.
     await refused(TEXT, (own) => {
       mkdirSync(join(home, "task-files"), { recursive: true });
