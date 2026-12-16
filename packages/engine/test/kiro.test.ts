@@ -17,8 +17,10 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import { KIRO_LINES } from "../src/agents/installers.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
+import { ownEnvironment } from "../src/real.ts";
 import { ASKS_FIRST_TEXT } from "../src/situation.ts";
 import {
   AGENTS,
@@ -71,18 +73,18 @@ function setUpStand() {
   };
 }
 
-async function engineWith(adapter: AgentAdapter) {
+async function engineWith(adapter: AgentAdapter, windows?: Record<string, string>) {
   const setUp = setUpStand();
   const fetched: string[] = [];
   const engine = await startEngine({
     home: join(tempDir("engine-kiro-"), "home"),
     ownerSecret: SECRET,
     agents: new Map([["kiro", adapter]]),
-    env: { PATH: tempDir("path-") },
+    env: windows ?? { PATH: tempDir("path-") },
     clock: manualClock(),
     setUp: {
       start: setUp.start,
-      platform: "darwin",
+      platform: windows ? "win32" : "darwin",
       home: tempDir("person-"),
       fetch: async (url) => {
         fetched.push(String(url));
@@ -159,6 +161,69 @@ describe("Kiro, offered", () => {
     });
     const asked = await send(peer, "call", "agent.install", { agent: "kiro" });
     expect(asked).toMatchObject({ ok: true, value: { result: "failed", reason: "not-supported" } });
+    expect(setUp.started).toEqual([]);
+    expect(fetched).toEqual([]);
+  });
+
+  it("F-757: Check again finds a fresh Windows install, then a sign-in, on the same engine", async () => {
+    const env = ownEnvironment(
+      { Path: "D:\\Tools", LocalAppData: "D:\\Local Data" },
+      "win32",
+      "D:\\Home",
+    );
+    const program = "D:\\Local Data\\Kiro-Cli\\kiro-cli.exe";
+    let installed = false;
+    let signedIn = false;
+    const launches: string[][] = [];
+    const adapter = new AcpAdapter({
+      agent: KIRO,
+      version: "1",
+      host: {
+        platform: "win32",
+        exists: (file) => installed && file.toLowerCase() === program.toLowerCase(),
+      },
+      startProgram(call) {
+        launches.push([call.command.toLowerCase(), ...call.args]);
+        return {
+          ended: Promise.resolve(
+            signedIn ? { code: 0, stdout: "Logged in with Builder ID" } : { code: 1, stdout: "" },
+          ),
+          stop() {},
+        };
+      },
+      start(launch) {
+        launches.push([launch.command.toLowerCase(), ...launch.args]);
+        const acp = new ScriptedAcp();
+        if (!signedIn)
+          acp.on("session/new", (call) => call.fail(-32000, "Authentication required"));
+        return acp.process;
+      },
+    });
+    const { peer, setUp, fetched } = await engineWith(adapter, env);
+    expect(rowOf(await shellWith(peer, settled))).toMatchObject({
+      state: "not-found",
+      installCommand: "irm 'https://cli.kiro.dev/install.ps1' | iex",
+      canInstall: false,
+    });
+    expect(launches).toEqual([]);
+    const check = async () => {
+      const answer = await send(peer, "call", "agents.look", { fresh: true });
+      expect(answer.ok).toBe(true);
+      return rowOf(answer.value as Frame);
+    };
+    installed = true;
+    expect(await check()).toMatchObject({
+      state: "not-signed-in",
+      signInCommand: "kiro-cli login",
+      canSignIn: false,
+    });
+    signedIn = true;
+    expect(await check()).toMatchObject({ state: "ready", canAskFirst: false, modelsListed: true });
+    const look = [
+      [program.toLowerCase(), "whoami"],
+      [program.toLowerCase(), "acp", "--agent-engine=v3"],
+    ];
+    expect(launches).toEqual([...look, ...look]);
     expect(setUp.started).toEqual([]);
     expect(fetched).toEqual([]);
   });
