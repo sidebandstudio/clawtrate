@@ -31,6 +31,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
@@ -41,6 +42,7 @@ import { useBridge, useCommand } from "./bridge.tsx";
 import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
 import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
+import { createRailClock, railAge, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
   ArchiveIcon,
@@ -187,14 +189,16 @@ function presenceDot(
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 
-/** Re-render once a minute, so relative times stay true. */
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
+const clock = createRailClock();
+
+function RunTime({ start }: { start: number }) {
+  const read = () => runDuration(start, clock.second());
+  const duration = useSyncExternalStore(clock.seconds, read, read);
+  return (
+    <time className="task-time" aria-hidden="true">
+      {duration}
+    </time>
+  );
 }
 
 /** The creature's pose for a row's state: done with failures is done, a queued task idle. */
@@ -296,9 +300,13 @@ function RoutineRow({
       >
         <ClockIcon className="task-pin" />
         <span className="task-title">{routine.name}</span>
-        <time className="task-time" aria-hidden="true">
-          {routine.runningAt !== null ? "now" : rowTime(at, now)}
-        </time>
+        {routine.runningAt !== null ? (
+          <RunTime start={routine.runningAt} />
+        ) : (
+          <time className="task-time" aria-hidden="true">
+            {railAge(at, now)}
+          </time>
+        )}
         <span className="task-mark" aria-hidden="true">
           {routine.runningAt !== null ? (
             <StateMark state="working" />
@@ -554,13 +562,16 @@ function TaskRows({
               ) : task.pinned ? (
                 <PinIcon className="task-pin" />
               ) : null}
+              {state === "working" && task.runStartedAt !== undefined && (
+                <RunTime start={task.runStartedAt} />
+              )}
               <span className="task-mark" aria-hidden="true">
                 {state ? (
                   <StateMark state={state} />
                 ) : unread ? (
                   <span className="unread-dot" />
                 ) : task.updatedAt !== null ? (
-                  <time className="task-time">{rowTime(task.updatedAt, now)}</time>
+                  <time className="task-time">{railAge(task.updatedAt, now)}</time>
                 ) : null}
               </span>
             </button>
@@ -802,7 +813,7 @@ export function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
-  const now = useMinuteClock();
+  const now = useSyncExternalStore(clock.minutes, clock.minute, clock.minute);
   /**
    * A bot's routine runs listed under it: every recent one with "Show sessions from other tools"
    * on, and otherwise only one whose latest run failed, which the person needs to know about and

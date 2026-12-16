@@ -311,9 +311,7 @@ test("F-015 F-017 F-019 F-031 F-425: the rail lists the engine's bots by recent 
   await botRow(page, "Redshank").click();
   const tasks = tasksOf(page, "Redshank").getByTestId("task");
   await expect(tasks.filter({ hasText: "Redshank's errand" })).toBeVisible();
-  await expect(tasks.locator(".task-time")).toHaveText(
-    Array(await tasks.count()).fill(/^\d{1,2}:\d{2}\s[AP]M$/),
-  );
+  await expect(tasks.locator(".task-time")).toHaveText(Array(await tasks.count()).fill("now"));
   await botRow(page, "Sanderling").press("Enter");
   await expect(tasksOf(page, "Sanderling")).toBeVisible();
   await page.reload();
