@@ -240,8 +240,9 @@ test.describe("rail rows at phone width", () => {
     );
     expect(scrolls).toBe(true);
     await expect(block(page)).toHaveAttribute("data-more-below", "");
+    // Half a row at most: the last row shown is still read, only its lower edge trails off.
     expect(await block(page).evaluate((element) => getComputedStyle(element).maskImage)).toContain(
-      "gradient",
+      "calc(100% - 20px)",
     );
     await block(page).evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
     await expect(block(page)).not.toHaveAttribute("data-more-below");

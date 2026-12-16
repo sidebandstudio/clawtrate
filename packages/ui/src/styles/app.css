@@ -1849,7 +1849,7 @@ button.thread-link:hover {
 /* Work pane -------------------------------------------------------------- */
 
 /* A drawer over the right edge until the main pane is wide enough to dock it
-   and still leave the conversation 600px. */
+   and still leave the conversation 568px. */
 .work-panel {
   position: absolute;
   top: 0;
@@ -4991,9 +4991,10 @@ button.settings-card-open:hover {
 }
 
 /* More rows below than the block shows: its foot fades, so the list plainly goes on instead of
-   cutting a row through its letters. Gone at the end of the list. */
+   cutting a row through its letters. Half a row at most, so the last row shown is still read and
+   only its lower edge trails off. Gone at the end of the list. */
 .rail-tasks[data-more-below] {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
 }
 
 /* The block's rows reach its edges, so their focus ring is drawn just inside them, where the
