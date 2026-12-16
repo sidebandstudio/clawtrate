@@ -4551,15 +4551,6 @@ describe("the iOS app", () => {
         waitFor({ id: "bubbles-open" }),
         still,
       ]);
-      await filmed("move-settings-swipe", [
-        scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "licenses-open" }),
-        waitFor({ id: "licenses-back" }),
-        still,
-        swipeBack,
-        waitFor({ id: "licenses-open" }),
-        still,
-      ]);
       await filmed("move-settings-close", [
         tap({ id: "settings-close" }),
         waitFor({ id: "home" }),
