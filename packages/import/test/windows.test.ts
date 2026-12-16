@@ -30,6 +30,7 @@ import { withDatabase } from "../src/database.ts";
 import {
   WHY,
   fileFacts,
+  findInside,
   openNoFollow,
   readText,
   seeInside,
@@ -48,7 +49,7 @@ import {
   whyCantReadOpenClawHome,
   type OpenClawHome,
 } from "../src/index.ts";
-import { builtRoot, homePolicy } from "../src/roots.ts";
+import { builtRoot, checkRoot, homePolicy } from "../src/roots.ts";
 import { openInside } from "../src/streams.ts";
 import {
   makeHermesHome,
@@ -83,6 +84,8 @@ const fake = vi.hoisted(() => ({
   realpathFails: new Map<string, string>(),
   /** What realpath answers for a path here, as for a folder where letter case counts. */
   realpaths: new Map<string, string>(),
+  /** Where realpath goes on to from a path here, as through a link put there: asked as well. */
+  follows: new Map<string, string>(),
   /** The code readdir throws for a folder here. */
   readdirFails: new Map<string, string>(),
   /**
@@ -114,6 +117,8 @@ vi.mock("node:fs", async (importOriginal) => {
     }
   };
   const failing = (path: unknown) => {
+    const via = fake.follows.get(String(path));
+    if (via !== undefined) asked("realpath", via);
     const code = fake.realpathFails.get(String(path));
     if (code) throw Object.assign(new Error(`realpath of ${String(path)} in a test`), { code });
   };
@@ -227,6 +232,7 @@ beforeEach(() => {
   fake.links.clear();
   fake.realpathFails.clear();
   fake.realpaths.clear();
+  fake.follows.clear();
   fake.readdirFails.clear();
   fake.fstat = undefined;
   fake.calls.length = 0;
@@ -1255,6 +1261,50 @@ describe("an agents folder that is a plain folder", () => {
     expect(home.skipped).toContainEqual(
       expect.objectContaining({ what: "bot workspace", where: work, why: WHY.unsure }),
     );
+  });
+});
+
+describe("a protected folder inside a workspace", () => {
+  /** A workspace holding the Codex home a link in the home's agents folder leads to. */
+  function withCodexInside() {
+    const made = homeWith({});
+    const work = join(made.root, "work");
+    const hidden = join(work, "private");
+    write(join(hidden, "auth.json"), `${DECOY} codex\n`);
+    write(join(work, "notes", "plan.md"), "# Plan\n");
+    mkdirSync(join(made.dir, "agents", "main", "agent"), { recursive: true });
+    symlinkSync(hidden, join(made.dir, "agents", "main", "agent", "codex-home"), "junction");
+    const root = checkRoot(homePolicy(made.dir, seeRoot(made.dir)!), work);
+    if ("why" in root) throw new Error(root.why);
+    return { work, hidden, seen: root.seen };
+  }
+
+  it("is told by each folder's id from its own look, so a folder made a link since is never resolved", () => {
+    const { work, seen } = withCodexInside();
+    const notes = join(work, "notes");
+    // Once looked at, `notes` is taken by a link to a share, which resolving it would follow.
+    fake.lstat = { path: notes, run: () => fake.follows.set(notes, "\\\\server\\share\\notes") };
+    expect(readText(work, seen, "notes/plan.md", 100)).toBe("# Plan\n");
+    expect(fake.lstat).toBeUndefined();
+    expect(
+      fake.calls.filter(([call, path]) => call === "realpath" && path.startsWith(`${work}${sep}`)),
+    ).toEqual([]);
+  });
+
+  it("stays shut by its id, in any spelling the volume takes, and by its place once replaced", () => {
+    const { work, hidden, seen } = withCodexInside();
+    expect(seen.sealed).toEqual([{ path: hidden, id: expect.stringMatching(/^\d+:\d+$/) }]);
+    expect(findInside(work, "private/auth.json", seen)).toEqual({ why: WHY.neverRead });
+    // Where letter case doesn't count, `PRIVATE` is the same folder by its id.
+    const folded = existsSync(join(work, "PRIVATE"));
+    expect(findInside(work, "PRIVATE/auth.json", seen)).toEqual({
+      why: folded ? WHY.neverRead : WHY.missing,
+    });
+    // Moved, it keeps its id; another folder put in its place has another, and keeps its place.
+    renameSync(hidden, join(work, "was-private"));
+    write(join(hidden, "auth.json"), `${DECOY} again\n`);
+    expect(findInside(work, "was-private/auth.json", seen)).toEqual({ why: WHY.neverRead });
+    expect(findInside(work, "private/auth.json", seen)).toEqual({ why: WHY.neverRead });
   });
 });
 

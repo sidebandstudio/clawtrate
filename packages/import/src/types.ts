@@ -207,8 +207,11 @@ export type ChatStore = { path: string; id: string };
 export type RootSeen = {
   real: string;
   id: string;
-  /** Protected folders under this otherwise readable root, as the system names them. */
-  sealed?: string[];
+  /**
+   * Protected folders under this otherwise readable root, as the system names them, each with its
+   * volume and file id when it was a folder as the root was checked.
+   */
+  sealed?: { path: string; id?: string }[];
   /** A folder or file below the root that must also keep its identity on later reads. */
   child?: { path: string; id: string };
 };

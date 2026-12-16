@@ -55,7 +55,8 @@ export function findInside(root: string, rel: string, seen?: RootSeen): Found {
     return { why: WHY.outside };
   let path = root;
   let entry: Entry | undefined;
-  for (const part of clean.split(sep).filter((each) => each && each !== ".")) {
+  const parts = clean.split(sep).filter((each) => each && each !== ".");
+  for (const [index, part] of parts.entries()) {
     path = join(path, part);
     const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!stat) return { why: WHY.missing };
@@ -63,15 +64,15 @@ export function findInside(root: string, rel: string, seen?: RootSeen): Found {
     entry = { path, stat, fileId: `${stat.dev}:${stat.ino}` };
     if (seen?.child?.path === path && (stat.ino === 0n || entry.fileId !== seen.child.id))
       return { why: WHY.outside };
-    // A protected folder can itself point into an approved workspace. Stop at its
-    // boundary, including when a picture names it by a short name or another case.
-    if (seen?.sealed) {
-      try {
-        const real = realPath(path);
-        if (seen.sealed.some((folder) => within(real, folder))) return { why: WHY.neverRead };
-      } catch {
-        return { why: WHY.unsure };
-      }
+    // A protected folder can itself point into an approved workspace. Stop at its boundary, by the
+    // id this look gave, which a short name or another case shares, or by its place below the
+    // root. Nothing is resolved: a link put here since this look could lead to a network share.
+    if (seen?.sealed?.length) {
+      if (stat.ino === 0n) return { why: WHY.unsure };
+      const place = join(seen.real, ...parts.slice(0, index + 1));
+      const fileId = entry.fileId;
+      if (seen.sealed.some((folder) => folder.id === fileId || within(place, folder.path)))
+        return { why: WHY.neverRead };
     }
   }
   return entry ?? { why: WHY.outside };

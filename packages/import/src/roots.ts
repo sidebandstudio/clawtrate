@@ -1,5 +1,5 @@
 // The folders a bot's files are read from, and the folders no setting can lead the reader into.
-import { statSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   WHY,
@@ -85,7 +85,19 @@ function allowed(policy: HomePolicy, path: string, seen: RootSeen): Root {
   if (policy.exact.includes(resolved) || policy.sealed.some((folder) => within(resolved, folder))) {
     return { why: WHY.neverRead };
   }
-  const sealed = policy.sealed.filter((folder) => within(folder, resolved));
+  // Each with its id as it is now, looked at without following a link: a read below the root
+  // compares each folder on its way with these (`findInside`), never resolving one.
+  const sealed = policy.sealed
+    .filter((folder) => within(folder, resolved))
+    .map((path) => {
+      try {
+        const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+        if (stat?.isDirectory() && stat.ino !== 0n) return { path, id: `${stat.dev}:${stat.ino}` };
+      } catch {
+        // Matched by its place alone.
+      }
+      return { path };
+    });
   return {
     path,
     outside: !within(resolved, policy.real),
