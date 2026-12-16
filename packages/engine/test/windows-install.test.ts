@@ -362,6 +362,24 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
     expect(pc.attempts()).toEqual([]);
   }, 240_000);
 
+  it("reports a policy refusal before preparing a private folder in constrained language", async () => {
+    const pc = computer("claude");
+    pc.start.mockImplementationOnce((launch) => {
+      expect(launch.cwd).toBe(pc.home);
+      expect(launch.env.CLAWTRATE_PROGRAM).toBeUndefined();
+      return spawnSetUpProgram({
+        ...launch,
+        args: [
+          ...launch.args.slice(0, 4),
+          "$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'\n" + launch.args[4]!,
+        ],
+      });
+    });
+    expect(await pc.install()).toEqual(failure("blocked-by-policy"));
+    expect(pc.start).toHaveBeenCalledOnce();
+    expect(pc.attempts()).toEqual([]);
+  }, 90_000);
+
   it("tells a session limited by policy from an error in the script and a failed start", async () => {
     const pc = computer("claude");
     const ran = join(pc.home, "ran");

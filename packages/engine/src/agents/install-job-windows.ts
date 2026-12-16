@@ -9,6 +9,8 @@ type Program = keyof typeof WINDOWS_SOURCES;
 export const ALREADY = 76;
 /** Windows refused to run the file: its execution policy, or a session limited by policy. */
 export const REFUSED = 77;
+export const REQUIRE_FULL_LANGUAGE =
+  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit " + REFUSED + "}";
 /** No job could hold the installer's processes. Nothing ran. */
 export const UNHELD = 78;
 /** An earlier attempt's folder that is unchanged this long and in use by nothing is removed. */
@@ -30,7 +32,7 @@ export function holderScript(agent: Program): string {
   const prefix = attemptPrefix(agent);
   return [
     "$ErrorActionPreference='Stop'",
-    "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit " + REFUSED + "}",
+    REQUIRE_FULL_LANGUAGE,
     "$k=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Kernel32','Public, Class')",
     kernel32("CreateJobObjectW", "[IntPtr]", "[IntPtr],[IntPtr]"),
     kernel32("SetInformationJobObject", "[Boolean]", "[IntPtr],[Int32],[IntPtr],[UInt32]"),

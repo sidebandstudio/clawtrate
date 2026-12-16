@@ -7,7 +7,14 @@ import { win32 } from "node:path";
 import { sameProgram, sessionStart, type LaunchHost, type ProgramLaunch } from "@clawtrate/agents";
 import type { TurnClock } from "../turns/runner.ts";
 import { canRun, fetchInstaller, INSTALLERS, LOCK_BUSY } from "./install.ts";
-import { ALREADY, attemptPrefix, holderScript, REFUSED, UNHELD } from "./install-job-windows.ts";
+import {
+  ALREADY,
+  attemptPrefix,
+  holderScript,
+  REFUSED,
+  REQUIRE_FULL_LANGUAGE,
+  UNHELD,
+} from "./install-job-windows.ts";
 import { WINDOWS_SOURCES, windowsDestinations } from "./installers.ts";
 import type { AgentSetUp, InstallAnswer } from "./setup.ts";
 
@@ -20,6 +27,7 @@ export const INTERNET_ZONE = "[ZoneTransfer]\r\nZoneId=3\r\n";
 // what Windows actually made before the engine writes a byte to it.
 const PRIVATE_FOLDER = [
   "$ErrorActionPreference='Stop'",
+  REQUIRE_FULL_LANGUAGE,
   "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
   "$path=$env:CLAWTRATE_ATTEMPT",
   "if ([IO.Directory]::Exists($path) -or [IO.File]::Exists($path)) {exit 1}",
@@ -132,6 +140,7 @@ export async function installWindows(
   let made = false;
   try {
     const prepared = await run(PRIVATE_FOLDER, home, { CLAWTRATE_ATTEMPT: attempt }, PREPARE_MS);
+    if (prepared === REFUSED) return failed("blocked-by-policy");
     if (prepared !== 0) return failed("cannot-start");
     if (
       !lstatSync(attempt).isDirectory() ||
