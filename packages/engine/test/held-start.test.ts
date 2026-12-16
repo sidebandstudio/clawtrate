@@ -5,6 +5,7 @@
 // the copy back only while the record has never been opened to apps.
 import { spawn } from "node:child_process";
 import fs, {
+  copyFileSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -13,6 +14,7 @@ import fs, {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -26,7 +28,14 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
-import { isOwnCopy, restoreSeam, schemaOf, SWITCH_FILE, WRITTEN_FILE } from "../src/record-copy.ts";
+import {
+  isOwnCopy,
+  removeCopies,
+  restoreSeam,
+  schemaOf,
+  SWITCH_FILE,
+  WRITTEN_FILE,
+} from "../src/record-copy.ts";
 import {
   ATTEMPT_FILE,
   backFromNewer,
@@ -654,8 +663,8 @@ describe("an update sending the engine back while the new version retires its sw
   }
 });
 
-describe("a restore that ended just after the copy became the record", () => {
-  it("is finished at the next start, which copies the record afresh, and later restores put it back", async () => {
+describe("a restore that ended just after it replaced the record", () => {
+  it("leaves the copy as it was made, never the record, and later starts and restores put it back", async () => {
     const { home, record, before } = oldHome();
     await killedAt(home, "settling");
     writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
@@ -667,13 +676,12 @@ describe("a restore that ended just after the copy became the record", () => {
     onTestFinished(() => (restoreSeam.afterReplace = undefined));
     expect(() => backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toThrow("ended");
     restoreSeam.afterReplace = undefined;
-    expect(lstatSync(join(home, first.copy)).ino).toBe(lstatSync(record).ino);
+    expect(lstatSync(join(home, first.copy)).ino).not.toBe(lstatSync(record).ino);
     expect(schemaAt(record)).toBe(BEFORE);
-    // 2.0.0 starts again: never on that copy, which is the record, but on a copy of its own.
+    // 2.0.0 starts again, on a copy that is not the record.
     const again = openForStart(home, { version: "2.0.0", now: 2 });
     expect(again.mode).toBe("closed");
     const copy = (again as { attempt: Attempt }).attempt.copy;
-    expect(existsSync(join(home, first.copy))).toBe(copy === first.copy);
     expect(lstatSync(join(home, copy)).ino).not.toBe(lstatSync(record).ino);
     const kept = new DatabaseSync(join(home, copy), { readOnly: true });
     expect(schemaOf(kept)).toBe(BEFORE);
@@ -693,5 +701,126 @@ describe("a restore that ended just after the copy became the record", () => {
     }
     expect(mode).toBe("held");
     expect(rowsAt(record)).toEqual(before);
+  });
+});
+
+/** What the record at `path` keeps under `sample_value` in its meta; undefined for nothing. */
+const sampleAt = (path: string): unknown => {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db.prepare("SELECT value FROM meta WHERE key = 'sample_value'").get()?.value;
+  } finally {
+    db.close();
+  }
+};
+
+/** A home whose 2.0.0 copied and migrated its record, then ended before it committed. */
+function endedBeforeCommit(): { home: string; record: string; attempt: Attempt; lock: () => void } {
+  const { home, record } = oldHome();
+  writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+  const started = openForStart(home, { version: "2.0.0", now: 1 });
+  expect(started.mode).toBe("closed");
+  started.db.close();
+  return {
+    home,
+    record,
+    attempt: (started as { attempt: Attempt }).attempt,
+    lock: () => started.lock.release(),
+  };
+}
+
+describe("a copy written over in its place, or put there with a second name of its own", () => {
+  for (const how of ["written over in place", "replaced with a second name of its own"] as const) {
+    it(`is never put back, and never removed: ${how}`, () => {
+      for (const action of ["restore", "removal"] as const) {
+        const { home, record, attempt, lock } = endedBeforeCommit();
+        lock();
+        const copy = join(home, attempt.copy);
+        const link = join(home, attempt.copyLink!);
+        // Another record of the copy's schema, with data of its own.
+        const other = join(home, "other.sqlite");
+        copyFileSync(copy, other);
+        const db = new DatabaseSync(other);
+        db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('sample_value', 'theirs')");
+        db.close();
+        if (how === "written over in place") {
+          writeFileSync(copy, readFileSync(other));
+          rmSync(other);
+        } else {
+          renameSync(other, copy);
+          rmSync(link);
+          linkSync(copy, link);
+        }
+        const theirs = lstatSync(copy, { bigint: true }).ino;
+        expect(sampleAt(copy)).toBe("theirs");
+        if (action === "restore") {
+          expect(() => backAt(home, { version: "1.0.0", now: 2, reads: BEFORE })).toThrow(
+            RecordTooNewError,
+          );
+          expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+          expect(sampleAt(record)).toBeUndefined();
+        } else {
+          removeCopies(home);
+          expect(lstatSync(copy, { bigint: true }).ino).toBe(theirs);
+          expect(sampleAt(copy)).toBe("theirs");
+        }
+      }
+    });
+  }
+});
+
+describe("a restore stopped after it carried things over, before it replaced the record", () => {
+  it("leaves the copy as it was made, and one tried again puts it back, with no file left that is the record", () => {
+    const { home, record, attempt, lock } = endedBeforeCommit();
+    const copy = join(home, attempt.copy);
+    const made = lstatSync(copy, { bigint: true });
+    // The migrated record gave out events: the restore carries its counter over.
+    const db = new DatabaseSync(record);
+    db.exec(
+      "DELETE FROM sqlite_sequence WHERE name = 'events'; INSERT INTO sqlite_sequence (name, seq) VALUES ('events', 20)",
+    );
+    db.close();
+    restoreSeam.beforeReplace = () => {
+      throw new Error("stopped");
+    };
+    onTestFinished(() => (restoreSeam.beforeReplace = undefined));
+    try {
+      expect(() => restoreOwn(home, attempt, SCHEMA_VERSION, 2)).toThrow("stopped");
+    } finally {
+      restoreSeam.beforeReplace = undefined;
+      lock();
+    }
+    const after = lstatSync(copy, { bigint: true });
+    expect([after.ino, after.mtimeNs, after.size]).toEqual([made.ino, made.mtimeNs, made.size]);
+    expect(backAt(home, { version: "1.0.0", now: 3, reads: BEFORE })).toBe("restored");
+    expect(schemaAt(record)).toBe(BEFORE);
+    const live = lstatSync(record).ino;
+    for (const name of readdirSync(home)) {
+      if (name !== "record.sqlite") expect(lstatSync(join(home, name)).ino).not.toBe(live);
+    }
+  });
+
+  it("leaves a file put in the place of its file of its own when that is removed", () => {
+    const { home, attempt, lock } = endedBeforeCommit();
+    restoreSeam.beforeReplace = () => {
+      throw new Error("stopped");
+    };
+    onTestFinished(() => (restoreSeam.beforeReplace = undefined));
+    try {
+      expect(() => restoreOwn(home, attempt, SCHEMA_VERSION, 2)).toThrow("stopped");
+    } finally {
+      restoreSeam.beforeReplace = undefined;
+      lock();
+    }
+    const written = (
+      JSON.parse(readFileSync(join(home, WRITTEN_FILE), "utf8")) as {
+        written: { name: string; kind: string }[];
+      }
+    ).written;
+    const temp = written.find((entry) => entry.kind === "temp")!;
+    writeFileSync(join(home, "theirs"), "another file");
+    renameSync(join(home, "theirs"), join(home, temp.name));
+    removeCopies(home);
+    expect(readFileSync(join(home, temp.name), "utf8")).toBe("another file");
   });
 });

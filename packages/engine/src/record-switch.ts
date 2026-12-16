@@ -33,7 +33,6 @@ import { DatabaseSync } from "node:sqlite";
 import { openHomeRecord } from "./home.ts";
 import {
   copyWith,
-  finishRestores,
   isCopyOf,
   isOwnCopy,
   RECORD,
@@ -426,8 +425,6 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
-  // A restore that ended after the copy became the record: its names of the record go first.
-  finishRestores(home);
   const found = readAttempt(home);
   let mine = found?.version === version && found.to === reads ? found : undefined;
   // A start after one that held the record closed is a deliberate restart: it tries again.

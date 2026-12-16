@@ -12,6 +12,8 @@ import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   closeSync,
+  constants,
+  copyFileSync,
   fsyncSync,
   linkSync,
   lstatSync,
@@ -71,10 +73,9 @@ const ASIDE_NAME = new RegExp(
  * The files this engine's updates wrote in the home, by their exact names, each with when it goes:
  * copies, records set aside (with the write-ahead and shared-memory files that went with them),
  * and a copy still being written. Every removal goes through it, and removes only a name on it that
- * is also of the form it was written in: a file that merely looks like one is never touched. A
- * copy's entry names its private second name (`link`), and the copy is removed only while the two
- * are one file: a file put in its place is left as it is. With the list missing or unreadable,
- * nothing is removed.
+ * is also of the form it was written in, and still the very file written, by the identity listed
+ * with it: a file that merely looks like one, or is put in the place of one, is never touched. With
+ * the list missing or unreadable, nothing is removed.
  */
 export const WRITTEN_FILE = "record-copies.json";
 
@@ -91,8 +92,9 @@ interface Written {
   /** For a copy: its private second name, listed before it. */
   link?: string;
   /**
-   * For a copy, its private name and a record set aside: the file as it was made (`idOf`). Only a
-   * file still that one is removed; a file put in its place is left as it is.
+   * The file as it was made: for a copy, its private name and a record set aside, never written
+   * again, `idOf`; for a temporary file, which is, `tempIdOf`. Only a file still that one is put
+   * back or removed; a file put in its place, or written over in it, is left as it is.
    */
   id?: string;
 }
@@ -171,6 +173,32 @@ function idOf(home: string, name: string): string | undefined {
   }
 }
 
+/**
+ * A temporary file's identity, whose bytes change as it is written: its device, inode and when it
+ * was made, a file of one name. Undefined where the system does not say when a file was made: one
+ * whose owner can't be told is left alone.
+ */
+function tempIdOf(home: string, name: string): string | undefined {
+  try {
+    const found = lstatSync(join(home, name), { bigint: true });
+    if (!found.isFile() || found.nlink !== 1n || found.birthtimeNs === 0n) return undefined;
+    return `${found.dev}:${found.ino}:${found.birthtimeNs}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The list's entry for the temporary file `name`, with its identity where it has one. */
+function tempEntry(home: string, name: string, until: number): Written {
+  const id = tempIdOf(home, name);
+  return { name, until, kind: "temp", ...(id !== undefined && { id }) };
+}
+
+/** Whether `entry` names a file still the one made, by the identity listed with it. */
+const stillMade = (home: string, entry: Written): boolean =>
+  entry.id !== undefined &&
+  (entry.kind === "temp" ? tempIdOf(home, entry.name) : idOf(home, entry.name)) === entry.id;
+
 /** Whether `a` and `b` in `home` are both names of one file. */
 function oneFile(home: string, a: string, b: string): boolean {
   try {
@@ -185,24 +213,13 @@ function oneFile(home: string, a: string, b: string): boolean {
 
 /**
  * Removes the files on the list that `pick` names, each only if it is of the form it was written
- * in and still the file made: as it was made (`id`), or, for a copy and its private name, while
- * the two are one file. Takes the ones removed, already gone, or no longer this engine's, off the
- * list; a file put in the place of one is left as it is. Nothing with no list.
+ * in and still the file made, by its listed identity (`stillMade`). Takes the ones removed, already
+ * gone, or no longer this engine's, off the list; a file put in the place of one, or written over
+ * in it, is left as it is. Nothing with no list.
  */
 function removeWritten(home: string, pick: (entry: Written) => boolean): void {
   const list = readWritten(home);
   if (list === undefined) return;
-  // Looked at before anything goes: a copy and its private name are removed together.
-  const paired = new Set<string>();
-  for (const entry of list) {
-    const link = entry.link;
-    if (entry.kind !== "copy" || link === undefined || !LINK_NAME.test(link)) continue;
-    if (oneFile(home, entry.name, link)) paired.add(entry.name).add(link);
-  }
-  const made = (entry: Written): boolean =>
-    entry.kind === "temp" ||
-    paired.has(entry.name) ||
-    (entry.id !== undefined && idOf(home, entry.name) === entry.id);
   const kept: Written[] = [];
   for (const entry of list) {
     if (!pick(entry)) {
@@ -211,7 +228,7 @@ function removeWritten(home: string, pick: (entry: Written) => boolean): void {
     }
     if (!ofForm(entry.name, entry.kind)) continue;
     // A file in the place of one made is another's: left as it is.
-    if (!made(entry)) continue;
+    if (!stillMade(home, entry)) continue;
     try {
       rmSync(join(home, entry.name), { force: true });
     } catch {
@@ -243,44 +260,30 @@ export const latestAside = (home: string) => latest(home, "aside");
 /** The copy of the record kept last in `home`. */
 export const latestCopy = (home: string) => latest(home, "copy");
 
-/**
- * Whether the copy `name` is still the very file made: its private second name `link`, on the list,
- * is the same file. The link keeps that file from being freed, so its inode is never another's.
- */
-export function isCopyOf(home: string, name: string, link: string): boolean {
-  const list = readWritten(home) ?? [];
-  const listed =
-    list.some((entry) => entry.kind === "link" && entry.name === link) &&
-    list.some((entry) => entry.kind === "copy" && entry.name === name && entry.link === link);
-  // A copy that is the record itself is a restore's that ended before its names went.
-  return (
-    listed && LINK_NAME.test(link) && oneFile(home, name, link) && !oneFile(home, name, RECORD)
-  );
+/** Whether `name` is on the list as a file of `kind`, and still the one made. */
+function listedMade(home: string, name: string, kind: Kind, list = readWritten(home)): boolean {
+  const entry = list?.find((each) => each.kind === kind && each.name === name);
+  return entry !== undefined && stillMade(home, entry);
 }
 
 /**
- * Finishes a restore that ended after the copy became the record, before its names went: each
- * listed copy or private name that is the record itself goes, a name of the record and nothing
- * more, off the list too. Under the home's lock, before anything else at a start, so no copy that
- * is the record is ever taken for one.
+ * Whether the copy `name` is still the very file made: it and its private second name `link`, both
+ * on the list, are each still the file listed, untouched since, and one file. No restore writes a
+ * copy, so one written over in its place, or put there with a name of its own, is never taken.
  */
-export function finishRestores(home: string): void {
+export function isCopyOf(home: string, name: string, link: string): boolean {
   const list = readWritten(home);
-  if (list === undefined) return;
-  const done = list.filter(
-    (entry) =>
-      (entry.kind === "copy" || entry.kind === "link") &&
-      ofForm(entry.name, entry.kind) &&
-      oneFile(home, entry.name, RECORD),
+  const paired = list?.some(
+    (entry) => entry.kind === "copy" && entry.name === name && entry.link === link,
   );
-  if (done.length === 0) return;
-  for (const entry of done) rmSync(join(home, entry.name), { force: true });
-  noteWritten(
-    home,
-    [],
-    done.map((entry) => entry.name),
+  return (
+    paired === true &&
+    LINK_NAME.test(link) &&
+    listedMade(home, name, "copy", list) &&
+    listedMade(home, link, "link", list) &&
+    oneFile(home, name, link) &&
+    !oneFile(home, name, RECORD)
   );
-  flush(home);
 }
 
 /** Whether `name` is a copy on the list of files written, and there. */
@@ -440,7 +443,7 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file.
     closeSync(openSync(temp, "wx", 0o600));
     made = true;
-    noteWritten(home, [{ name: tempName, until, kind: "temp" }]);
+    noteWritten(home, [tempEntry(home, tempName, until)]);
     db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
     flush(temp);
@@ -523,7 +526,7 @@ export interface Restored {
  */
 export const restoreSeam: {
   beforeReplace?: (() => void) | undefined;
-  /** Just after the copy became the record, before its names go: where a test ends the restore. */
+  /** Just after the record was replaced, before the copy's names go: where a test ends it. */
   afterReplace?: (() => void) | undefined;
 } = {};
 
@@ -531,10 +534,12 @@ export const restoreSeam: {
  * Puts the copy `name` back as the record in `home`, which no engine holds, and which the caller
  * holds the home's lock on (`record-switch.ts`) for all of it. Before anything moves, under the
  * record's exclusive lock: `check` looks at the record in place, and throws to stop it; the copy
- * must still be the very file made, the same file as its private second name `link`
- * (`isCopyOf`). A restore refused leaves both as they were, for a later one. The copy is worked on under a name of this restore's own,
- * a second link to it made fresh, so no write-ahead or shared-memory file by the copy's name is
- * ever opened, read or removed. The record in place, schema `migrated`, is set aside with its
+ * must still be the very file made, untouched, and the same file as its private second name `link`
+ * (`isCopyOf`). A restore refused leaves both as they were, for a later one. The copy itself is
+ * never opened or written: the restore works on a file of its own, a clone of it where the file
+ * system makes one and a whole copy where it does not, so the copy stays as it was made, for a
+ * restore tried again, and no write-ahead or shared-memory file by its name is ever opened, read
+ * or removed. The record in place, schema `migrated`, is set aside with its
  * write-ahead and shared-memory files under `asideName(migrated, <until>)`, kept `KEPT_MS` from
  * `at`. Devices removed and machines ended since the copy stay removed and ended, and the events'
  * counter never goes back, so no sequence is given out twice.
@@ -550,7 +555,7 @@ export function restoreRecord(
   const path = join(home, RECORD);
   const copy = join(home, name);
   if (!isOwnCopy(home, name)) throw new Error("No copy of this home's to put back.");
-  if (link !== undefined && !isCopyOf(home, name, link)) {
+  if (!listedMade(home, name, "copy") || (link !== undefined && !isCopyOf(home, name, link))) {
     throw new Error("The copy is not the one made.");
   }
   {
@@ -574,21 +579,23 @@ export function restoreRecord(
   } catch {
     // Set aside as it is.
   }
-  // A name of this restore's own for the copy, with nothing beside it: its write-ahead file is
-  // this restore's too.
+  // A file of this restore's own, made from the copy, with nothing beside it: its write-ahead file
+  // is this restore's too. Where there is no room for it, nothing has moved, and the copy waits.
   const workName = `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`;
   const work = join(home, workName);
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     if (exists(`${work}${suffix}`)) throw new Error("A name of this restore's is taken.");
   }
-  linkSync(copy, work);
+  copyFileSync(copy, work, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
   const workFiles = () => {
     for (const suffix of ["", "-wal", "-shm", "-journal"])
       rmSync(`${work}${suffix}`, { force: true });
   };
   let lost: number;
   try {
-    noteWritten(home, [{ name: workName, until: at + KEPT_MS, kind: "temp" }]);
+    // Made from the copy as it was made: one written over meanwhile is not put back.
+    if (!listedMade(home, name, "copy")) throw new Error("The copy is not the one made.");
+    noteWritten(home, [tempEntry(home, workName, at + KEPT_MS)]);
     // What carries over is written into it while the migrated record is still in its place.
     const db = openStopped(work);
     try {
@@ -694,15 +701,15 @@ export function restoreRecord(
   }
   flush(home);
   restoreSeam.afterReplace?.();
-  // The copy is the record now: its own name and its private one, second names of it, go; a file
-  // put in the place of either meanwhile is another's, and stays.
+  // The copy is back as the record: its own name and its private one go, each only while it is still
+  // the file made; a file put in the place of either meanwhile is another's, and stays.
   try {
-    for (const each of link === undefined ? [name] : [name, link]) {
-      if (oneFile(home, each, RECORD)) rmSync(join(home, each));
-    }
+    const list = readWritten(home);
+    if (listedMade(home, name, "copy", list)) rmSync(copy);
+    if (link !== undefined && listedMade(home, link, "link", list)) rmSync(join(home, link));
     noteWritten(home, [], [name, workName, ...(link === undefined ? [] : [link])]);
   } catch {
-    // On the list: the next start finishes it (`finishRestores`).
+    // On the list: removed at its date.
   }
   return { aside, until, lost };
 }
