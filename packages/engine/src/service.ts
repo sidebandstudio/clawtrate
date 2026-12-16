@@ -228,7 +228,7 @@ interface System {
 }
 
 /** Loaded and running; loaded and not running; not loaded; or the system did not say. */
-type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
+export type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
 
 /** The exit status `launchctl print` gives for a service that is not loaded: "Could not find service". */
 const LAUNCHCTL_NOT_FOUND = 113;
@@ -619,6 +619,28 @@ export function stableProgram(
   return { node: join(named, "node"), entry: join(named, "engine.mjs"), current: true };
 }
 
+/**
+ * How the service of ours that runs `home` is, as its system says, read only; undefined when no
+ * unit of ours runs that home, or on a system with no service.
+ */
+export async function serviceStateOf(
+  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter">,
+  home: string,
+): Promise<ServiceState | undefined> {
+  const { platform, unitFolder, uid, starter } = options;
+  if (platform !== "darwin" && platform !== "linux") return undefined;
+  const system = platform === "darwin" ? macSystem(unitFolder, uid) : linuxSystem(unitFolder);
+  let found: Found;
+  try {
+    found = readUnit(system);
+  } catch {
+    return undefined;
+  }
+  const runs = found.kind === "ours" ? found.program?.at(-1) : undefined;
+  if (runs === undefined || resolve(runs) !== resolve(home)) return undefined;
+  return system.stateOf(await starter(system.state));
+}
+
 /** The service of a packaged engine: the home it serves, and its restart. */
 export interface PackagedService {
   home: string;
@@ -649,7 +671,8 @@ export function packagedService(
     home: program.at(-1)!,
     restart: async () => {
       const ran = await starter(system.again[0]!);
-      if (ran.code !== 0) return runAll(starter, system, system.restart, stopWaitMs);
+      // Not loaded, so not running: loaded and started, never stopped first.
+      if (ran.code !== 0) return runAll(starter, system, system.start, stopWaitMs);
       await runAll(starter, system, system.again.slice(1), stopWaitMs);
     },
   };

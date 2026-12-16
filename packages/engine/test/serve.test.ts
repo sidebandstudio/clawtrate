@@ -1999,3 +1999,41 @@ describe("serve on an engine that holds its record closed", () => {
     );
   });
 });
+
+describe("status with no engine answering", () => {
+  it("says when the engine's service is installed but not loaded or stopped, and what starts it", async () => {
+    const { personHome, home } = homes();
+    for (const [service, words] of [
+      ["unloaded", "not loaded"],
+      ["stopped", "stopped"],
+    ] as const) {
+      const out = output();
+      const asked = {
+        argv: ["--home", home],
+        personHome,
+        platform: process.platform,
+        stdout: out.stream,
+        serviceState: () => Promise.resolve(service),
+      };
+      expect(await runStatus(asked)).toBe(1);
+      expect(out.text).toBe(
+        `No engine is running in ${home}: its service is installed but ${words}. To start it, run: clawtrate-engine service install --home ${home}\n`,
+      );
+      const json = output();
+      expect(
+        await runStatus({ ...asked, argv: [...asked.argv, "--json"], stdout: json.stream }),
+      ).toBe(1);
+      expect(JSON.parse(json.text)).toEqual({ running: false, home, service });
+    }
+    // With no service of its own, or one running, as before: the refusal that says how to serve.
+    await expect(
+      runStatus({
+        argv: ["--home", home],
+        personHome,
+        platform: process.platform,
+        stdout: output().stream,
+        serviceState: () => Promise.resolve(undefined),
+      }),
+    ).rejects.toMatchObject({ reason: "no-engine" });
+  });
+});

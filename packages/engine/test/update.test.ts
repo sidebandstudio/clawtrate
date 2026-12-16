@@ -49,6 +49,7 @@ import {
   unpackedMatches,
   type TarEntry,
   readableDate,
+  processStartedAt,
   runUpdate,
   swapLink,
   teamRequirement,
@@ -1235,11 +1236,16 @@ describe("update", () => {
       const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
       await new Promise((resolve) => child.once("close", resolve));
       const hour = Date.now() / 1000 - 2 * 3600;
+      const started = processStartedAt(process.pid)!;
+      expect(Number.isFinite(started)).toBe(true);
       const locks: [string, number | undefined, string | undefined][] = [
         ["a pid that is gone", undefined, `${child.pid}\n`],
         ["not a pid", undefined, "garbage"],
         ["older than any run, its pid there", hour, `${process.pid}\n`],
         ["its pid there", undefined, `${process.pid}\n`],
+        // A pid given since to another process, which started at another time: a killed run's.
+        ["its pid another process's now", undefined, `${process.pid} ${started - 3_600_000}\n`],
+        ["its pid and its start there", undefined, `${process.pid} ${started}\n`],
       ];
       for (const [what, mtime, said] of locks) {
         const s = stand();
@@ -1247,7 +1253,7 @@ describe("update", () => {
         const lock = join(s.root, UPDATE_LOCK);
         writeFileSync(lock, said!);
         if (mtime !== undefined) utimesSync(lock, mtime, mtime);
-        const held = what === "its pid there";
+        const held = what === "its pid there" || what === "its pid and its start there";
         expect(await s.update(["--json"]), what).toBe(held ? "busy" : undefined);
         expect(existsSync(lock), what).toBe(held);
         expect(s.fetched.length, what).toBe(held ? 0 : 2);
@@ -2201,5 +2207,60 @@ describe("a late commit with the run killed at its second restart", () => {
     expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
     expect(await s.update(["--back", "--json"], { version: "1.0.0" })).toBe("not-running");
     expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+  });
+});
+
+describe("an update never leaves the engine down", () => {
+  it("restarts in one step, never booting the service out, coming up or going back, on macOS", async () => {
+    for (const comesUp of [true, false]) {
+      const s = stand(["1.0.0"], "darwin");
+      await installService(s, "darwin");
+      launchd(s);
+      s.service.length = 0;
+      s.up = (version) => comesUp || version === "1.0.0";
+      serve(s, systemPackage("2.0.0", "darwin-arm64"));
+      expect(await s.update(["--json"])).toBe(comesUp ? undefined : "rolled-back");
+      expect(s.engine).toBe(comesUp ? "2.0.0" : "1.0.0");
+      const target = "gui/501/dev.clawtrate.engine";
+      const kickstart = ["launchctl", "kickstart", "-k", target];
+      expect(s.service).toEqual(comesUp ? [kickstart] : [kickstart, kickstart]);
+    }
+  });
+
+  it("killed right after the restart of an update that does not migrate: the next run finishes it, or undoes it", async () => {
+    for (const comesUp of [true, false]) {
+      const s = stand();
+      await installService(s);
+      s.up = (version) => comesUp || version === "1.0.0";
+      serve(s, systemPackage("2.0.0"));
+      s.killedAfter = (command) => command.includes("restart");
+      void s.update(["--json"]);
+      await s.killed;
+      s.revive();
+      // The switch is kept for the next run, which is the program `current` names.
+      expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0", migrates: false });
+      serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+      const outcome = await s.update(["--json"], { version: "2.0.0" });
+      expect(outcome).toBe(comesUp ? undefined : "rolled-back");
+      expect(s.engine).toBe(comesUp ? "2.0.0" : "1.0.0");
+      expect(readlinkSync(join(s.root, "current"))).toBe(comesUp ? "2.0.0" : "1.0.0");
+      expect(readSwitch(s.home)).toBeUndefined();
+    }
+  });
+
+  it("ignores a closed terminal and Ctrl-C for the whole switch, from before its first restart to its end", async () => {
+    for (const comesUp of [true, false]) {
+      const s = stand();
+      await installService(s);
+      s.up = (version) => comesUp || version === "1.0.0";
+      serve(s, systemPackage("2.0.0"));
+      const told: [boolean, number][] = [];
+      await s.update(["--json"], { critical: (on) => told.push([on, s.service.length]) });
+      expect(told).toEqual([
+        [true, 0],
+        [false, s.service.length],
+      ]);
+      expect(s.service.length).toBeGreaterThan(0);
+    }
   });
 });

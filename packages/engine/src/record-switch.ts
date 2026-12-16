@@ -170,17 +170,29 @@ export interface PendingSwitch {
   /** The home of the service switched, and the schema `from` reads. */
   home: string;
   schema: number;
+  /**
+   * Whether `to` migrates the record; false for a switch that does not, which only an update run
+   * retires, once `to` has come up or the engine is back on `from`.
+   */
+  migrates?: boolean;
 }
 
 export function readSwitch(home: string): PendingSwitch | undefined {
   const said = readJson(join(home, SWITCH_FILE));
   if (said === undefined) return undefined;
-  const { from, to, kept, home: switched, schema } = said;
+  const { from, to, kept, home: switched, schema, migrates } = said;
   if (!isVersion(from) || !isVersion(to) || (kept !== undefined && !isVersion(kept))) {
     return undefined;
   }
   if (typeof switched !== "string" || !Number.isSafeInteger(schema)) return undefined;
-  return { from, to, kept, home: switched, schema: schema as number };
+  return {
+    from,
+    to,
+    kept,
+    home: switched,
+    schema: schema as number,
+    ...(migrates === false && { migrates: false }),
+  };
 }
 
 export const writeSwitch = (pending: PendingSwitch): void =>
@@ -453,7 +465,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const pending = readSwitch(home);
   if (
     pending !== undefined &&
-    (pending.from === version || pending.to === version) &&
+    (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
     linksAgree(options.root, version)
   ) {
     retireSwitch(home, pending);

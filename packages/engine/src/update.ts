@@ -6,6 +6,7 @@
 // feed before it is unpacked, and the unpacked folder is checked before anything in it runs.
 // The feed's address and the keys are the build's own: `runUpdate` takes them, the fetch and the
 // programs it runs from its caller, and the command (`bin.ts`) gives only the constants.
+import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import {
   chmodSync,
@@ -158,6 +159,11 @@ export interface UpdateOptions {
   waits?: Partial<typeof UPDATE_WAITS>;
   /** The time, and a wait, while an engine comes up; the system's own when none is given. */
   clock?: UpdateClock;
+  /**
+   * Told true as a switch begins and false once it has ended either way: the command ignores a
+   * closed terminal (SIGHUP) and Ctrl-C (SIGINT) in between, so it ends running on one version.
+   */
+  critical?: (on: boolean) => void;
 }
 
 export interface UpdateClock {
@@ -238,8 +244,29 @@ function alive(pid: number): boolean {
 }
 
 /**
+ * When the process `pid` started, to the second, as the system's `ps` says; undefined when it
+ * can't say, or there is no such process. A pid the system has given to another program since
+ * has another start, so a lock names its run by both.
+ */
+export function processStartedAt(pid: number): number | undefined {
+  try {
+    const said = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+      encoding: "utf8",
+      env: { LC_ALL: "C", PATH: "/usr/bin:/bin" },
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
+    }).trim();
+    const at = Date.parse(said);
+    return Number.isFinite(at) ? at : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Moves aside the lock at `lock` when the run that made it is gone: its pid not there, not a pid,
- * or older than `LOCK_STALE_MS`. Gives whether a new lock may be tried.
+ * a pid that is another process's now (another start than the lock says), or older than
+ * `LOCK_STALE_MS`. Gives whether a new lock may be tried.
  */
 function takeOver(root: string, lock: string): boolean {
   let fd: number;
@@ -253,12 +280,16 @@ function takeOver(root: string, lock: string): boolean {
   let said = "";
   try {
     found = fstatSync(fd);
-    if (found.size <= 32) said = readFileSync(fd, "utf8");
+    if (found.size <= 48) said = readFileSync(fd, "utf8");
   } finally {
     closeSync(fd);
   }
-  const pid = /^\d{1,10}\n$/.test(said) ? Number(said) : 0;
-  const gone = Date.now() - found.mtimeMs > LOCK_STALE_MS || pid < 2 || !alive(pid);
+  const named = /^(\d{1,10})(?: (\d{1,16}))?\n$/.exec(said);
+  const pid = named === null ? 0 : Number(named[1]);
+  const startedAt = named?.[2] === undefined ? undefined : Number(named[2]);
+  const now = startedAt === undefined || pid < 2 ? undefined : processStartedAt(pid);
+  const reused = startedAt !== undefined && now !== undefined && Math.abs(now - startedAt) > 2_000;
+  const gone = Date.now() - found.mtimeMs > LOCK_STALE_MS || pid < 2 || !alive(pid) || reused;
   if (!gone) return false;
   const aside = join(root, `.update-lock-${randomBytes(6).toString("hex")}`);
   try {
@@ -287,7 +318,11 @@ function takeOver(root: string, lock: string): boolean {
 function takeLock(root: string): () => void {
   const lock = join(root, UPDATE_LOCK);
   const fresh = join(root, `.update-lock-${randomBytes(6).toString("hex")}`);
-  writeFileSync(fresh, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
+  const startedAt = processStartedAt(process.pid);
+  writeFileSync(fresh, `${process.pid}${startedAt === undefined ? "" : ` ${startedAt}`}\n`, {
+    flag: "wx",
+    mode: 0o600,
+  });
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -1056,10 +1091,49 @@ async function switchTo(
 ): Promise<{ running: boolean }> {
   const service = serviceFor(options, root, home);
   const kept = previousOf(root);
+  // Written for every switch of a service, migrating or not, so a run stopped anywhere after it
+  // is finished or undone by the next.
   const pending: PendingSwitch | undefined =
-    service !== undefined && migrates
-      ? { from, to, kept, home: service.home, schema: options.schema }
-      : undefined;
+    service === undefined
+      ? undefined
+      : {
+          from,
+          to,
+          kept,
+          home: service.home,
+          schema: options.schema,
+          ...(!migrates && { migrates: false }),
+        };
+  // From here to the end, a closed terminal or Ctrl-C does not stop it part-way (`critical`).
+  options.critical?.(true);
+  try {
+    return await switchWith(
+      options,
+      root,
+      from,
+      to,
+      waits,
+      { back, migrates },
+      service,
+      kept,
+      pending,
+    );
+  } finally {
+    options.critical?.(false);
+  }
+}
+
+async function switchWith(
+  options: UpdateOptions,
+  root: string,
+  from: string,
+  to: string,
+  waits: typeof UPDATE_WAITS,
+  { back, migrates }: { back: boolean; migrates: boolean },
+  service: PackagedService | undefined,
+  kept: string | undefined,
+  pending: PendingSwitch | undefined,
+): Promise<{ running: boolean }> {
   if (pending !== undefined) writeSwitch(pending);
   // `previous` first: once `current` moves, the version it leaves is already kept.
   try {
@@ -1079,9 +1153,12 @@ async function switchTo(
     if (pending !== undefined) retireSwitch(pending.home, pending);
     throw refuse("failed");
   }
-  if (service === undefined) return { running: false };
-  if (pending === undefined)
-    return { running: await switchLive(options, root, service, waits, { from, to, kept, back }) };
+  if (service === undefined || pending === undefined) return { running: false };
+  if (!migrates) {
+    return {
+      running: await switchLive(options, root, service, waits, { from, to, kept, back, pending }),
+    };
+  }
   const outcome = await committed(service, to, options, waits, true);
   if (outcome === "committed") {
     retireSwitch(pending.home, pending);
@@ -1100,17 +1177,25 @@ async function switchLive(
   root: string,
   service: PackagedService,
   waits: typeof UPDATE_WAITS,
-  { from, to, kept, back }: { from: string; to: string; kept: string | undefined; back: boolean },
+  {
+    from,
+    to,
+    kept,
+    back,
+    pending,
+  }: { from: string; to: string; kept: string | undefined; back: boolean; pending: PendingSwitch },
 ): Promise<boolean> {
   if (await cameUp(service, to, options, waits)) {
+    retireSwitch(pending.home, pending);
     // A copy kept from an update that migrated goes once one that doesn't has come up.
     removeCopies(service.home);
     return true;
   }
   pointBack(root, from, kept);
   const upAgain = await cameUp(service, from, options, waits);
-  // Until `from` runs again, `to` is kept.
-  if (!upAgain) swapLink(root, PREVIOUS_LINK, to);
+  // Until `from` runs again, `to` is kept, and so is the switch, for the next run.
+  if (upAgain) retireSwitch(pending.home, pending);
+  else swapLink(root, PREVIOUS_LINK, to);
   tidy(root);
   const first = back
     ? `${to}, the version kept from before, did not come up`

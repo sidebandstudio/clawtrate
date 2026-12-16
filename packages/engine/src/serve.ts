@@ -12,7 +12,7 @@ import type { AgentSetUp } from "./agents/setup.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
-import { rootRefused, rotateServiceLog, SERVICE_ENV } from "./service.ts";
+import { rootRefused, rotateServiceLog, SERVICE_ENV, type ServiceState } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
@@ -475,7 +475,12 @@ async function pairHere(
  * none running, `{ running: false, home }` and the exit code 1, as the sentence has. Gives the
  * exit code.
  */
-export async function runStatus(options: ControlCommandOptions): Promise<number> {
+export async function runStatus(
+  options: ControlCommandOptions & {
+    /** How the service that runs a home is, when no engine answers there (`serviceStateOf`). */
+    serviceState?: (home: string) => Promise<ServiceState | undefined>;
+  },
+): Promise<number> {
   const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
   const json = values.json === true;
@@ -496,8 +501,22 @@ export async function runStatus(options: ControlCommandOptions): Promise<number>
       { request: "status" },
     );
   } catch (error) {
-    if (!json || !(error instanceof Refusal) || error.reason !== "no-engine") throw error;
-    options.stdout.write(`${JSON.stringify({ running: false, home })}\n`);
+    if (!(error instanceof Refusal) || error.reason !== "no-engine") throw error;
+    // No engine answers: its service may be installed and not loaded, as one an update from
+    // before stopped and never started again. That is said, with what starts it.
+    const service = await options.serviceState?.(home).catch(() => undefined);
+    const down = service === "unloaded" || service === "stopped" ? service : undefined;
+    if (json) {
+      options.stdout.write(
+        `${JSON.stringify({ running: false, home, ...(down && { service: down }) })}\n`,
+      );
+      return 1;
+    }
+    if (down === undefined) throw error;
+    const homeFlag = values.home === undefined ? "" : ` --home ${values.home}`;
+    options.stdout.write(
+      `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run: clawtrate-engine service install${homeFlag}\n`,
+    );
     return 1;
   }
   if (json) {
