@@ -281,6 +281,10 @@
   font-weight: var(--weight-strong);
 }
 
+.bot-file:has(+ .handed-page .handed-note, + .handed-page[hidden]) .bot-file-view[data-preview] {
+  display: none;
+}
+
 .bot-file .bot-file-save {
   flex: none;
   gap: 6px;

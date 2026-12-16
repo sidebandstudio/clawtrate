@@ -116,6 +116,7 @@ import type { ComputerUseChange } from "./not-run.ts";
 import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "./types.ts";
 import type {
   AgentAskEnd,
+  AskableSubscriptions,
   AgentInstallEnd,
   AgentSignInStart,
   EngineAgentKind,
@@ -665,6 +666,7 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      wait?: "short" | "long";
       subscription: string;
       model: string;
       prompt: string;
@@ -1408,7 +1410,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   sendAgentSignInCode: void;
   askAgent: AgentAskEnd;
   stopAskingAgent: void;
-  listAskableSubscriptions: { subscriptions: string[] };
+  listAskableSubscriptions: AskableSubscriptions;
   importHomes: ImportHome[];
   importPreview: ImportPreview;
   /**
@@ -2787,7 +2789,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, agent, away: true };
     }
     case "askAgent": {
-      const schema = command.schema;
+      const { schema, wait } = command;
+      if (wait !== undefined && wait !== "short" && wait !== "long")
+        throw new Error("invalid wait");
       if (
         schema !== undefined &&
         (schema === null ||
@@ -2798,6 +2802,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
         model: id(command.model, "model"),
         prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),

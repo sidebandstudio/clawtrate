@@ -1,19 +1,29 @@
 // One question asked of a person's own agent outside any bot or task: the engine's `agent.ask`,
 // its stop, and which subscriptions can answer one. The answer goes to the screen that asked, as
 // data: nothing of it is kept in the state.
-import type { AgentAskEnd } from "@clawtrate/core";
+import { readAskCapabilities, type AgentAskEnd, type CatalogModel } from "@clawtrate/core";
 import type { AgentAskAnswer, AgentAskSubscriptions } from "@clawtrate/engine/wire";
+import { subscriptionModels } from "../fold/accounts.ts";
+import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
 export const ASK_COMMANDS = {
   // The engine's refusal is its plain words for the screen: the one other way a question ends.
-  async askAgent({ subscription, model, prompt, schema }, { client }): Promise<AgentAskEnd> {
-    const payload = { subscription, model, prompt, ...(schema === undefined ? {} : { schema }) };
+  async askAgent({ subscription, model, prompt, schema, wait }, { client }): Promise<AgentAskEnd> {
+    const payload = {
+      subscription,
+      model,
+      prompt,
+      ...(wait === undefined ? {} : { wait }),
+      ...(schema === undefined ? {} : { schema }),
+    };
     try {
       const { answer } = (await client.call("agent.ask", payload)) as AgentAskAnswer;
       return { answer };
     } catch (error) {
+      if (error instanceof OutcomeUnknownError)
+        return { kind: "connection-lost", refused: error.message };
       if (error instanceof EngineRefusal) {
         const { reason, kind } = error;
         return kind === undefined || kind === "active-run"
@@ -27,10 +37,23 @@ export const ASK_COMMANDS = {
     await client.call("agent.ask.stop", {});
   },
   async listAskableSubscriptions(_command, { client }) {
-    const { subscriptions } = (await client.call(
+    const { subscriptions, asks: offered } = (await client.call(
       "agent.ask.subscriptions",
       {},
     )) as AgentAskSubscriptions;
-    return { subscriptions: [...subscriptions] };
+    const asks = readAskCapabilities(offered);
+    // Only the designer needs the named subscriptions' own catalogs. Keep them out of shared state.
+    const ownModels: Record<string, CatalogModel[]> = {};
+    const rows = client.subscriptions();
+    for (const { id, agent } of rows ?? []) {
+      if (!subscriptions.includes(id)) continue;
+      const models = subscriptionModels({ agent, subscription: id }, rows);
+      if (models !== null) ownModels[id] = models;
+    }
+    return {
+      subscriptions: [...subscriptions],
+      ...(asks ? { asks } : {}),
+      ...(Object.keys(ownModels).length ? { ownModels } : {}),
+    };
   },
 } satisfies Handlers;

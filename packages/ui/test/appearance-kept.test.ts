@@ -220,7 +220,7 @@ function ask(
   return asking;
 }
 
-describe("a save that storage doesn't keep", () => {
+describe("F-786: a save that storage doesn't keep", () => {
   it("applies a theme in the window for this session, and leaves storage and other windows as they were", () => {
     const here = device();
     const page = here.window();
@@ -462,7 +462,7 @@ describe("a save that storage doesn't keep", () => {
         bridge: full,
         children: createElement(DesignerCard, {
           host: storeHost(device().window().store),
-          askableIds: ["claude"],
+          listed: { subscriptions: ["claude"] },
         }),
       }),
     );
@@ -472,7 +472,7 @@ describe("a save that storage doesn't keep", () => {
   });
 });
 
-describe("two windows on one device", () => {
+describe("F-786: two windows on one device", () => {
   it("paints in the other window a theme kept in one, once, without opening again", () => {
     const here = device();
     const a = here.window();
@@ -779,7 +779,7 @@ describe("two windows on one device", () => {
   });
 });
 
-describe("two windows saving before either has heard the other", () => {
+describe("F-786: two windows saving before either has heard the other", () => {
   /** Delivers every window's held writes, round after round, until none is left. */
   const settle = (...windows: Array<{ deliver(): void }>) => {
     for (let round = 0; round < 6; round += 1) for (const each of windows) each.deliver();
@@ -893,7 +893,7 @@ describe("two windows saving before either has heard the other", () => {
   });
 });
 
-describe("Delete, then Undo", () => {
+describe("F-786: Delete, then Undo", () => {
   /** A theme saved and in use, with System chosen, in a window whose address sets the mode. */
   function deletedThenUndone(search: string) {
     const here = device();

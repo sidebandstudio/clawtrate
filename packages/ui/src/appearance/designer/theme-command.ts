@@ -1,14 +1,22 @@
 // `/theme` in a chat: the app's own command, never a message. Typed with a description at the very
 // start of the box, it asks the agent the theme designer's picker last used for a new theme and
 // saves and uses it as the designer does, through the designer's own session; nothing reaches the
-// bot and nothing is added to the task. Alone, it opens Settings › Appearance. Where the engine
+// bot and nothing is added to the task. Where that agent can't be asked now, the description moves
+// to the designer, unsent, which says why. Alone, it opens Settings › Appearance. Where the engine
 // can't ask a question (an older one) or on a gateway it is not special at all.
 
-import type { ClawtrateBridge, MenuRow } from "@clawtrate/core";
+import type { AskableSubscriptions, ClawtrateBridge, MenuRow } from "@clawtrate/core";
 import { useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { OpenSettings } from "../../settings-close.ts";
-import { askableOf, choiceOf } from "./choices.ts";
+import {
+  askableKey,
+  askableOf,
+  choiceOf,
+  readAskableSubscriptions,
+  remembered,
+  rememberedName,
+} from "./choices.ts";
 import type { ThemeDesignerHost } from "./host.ts";
 import { designerSession, replyFor } from "./session.ts";
 import { storeHost } from "./store-host.ts";
@@ -56,22 +64,16 @@ export type ThemeCommandEnd =
   | { opened: true }
   | { stopped: true };
 
-/** Whether the engine on this connection can ask a question: read once a connection. */
-const reads = new WeakMap<object, { key: string; read: Promise<string[] | null> }>();
+/** Share one wire call until the accounts refresh or the connection changes. */
+const reads = new WeakMap<object, { key: string; read: Promise<AskableSubscriptions | null> }>();
 
-function askableIds(bridge: ClawtrateBridge, key: string): Promise<string[] | null> {
+function askableSubscriptions(
+  bridge: ClawtrateBridge,
+  key: string,
+): Promise<AskableSubscriptions | null> {
   const held = reads.get(bridge);
   if (held?.key === key) return held.read;
-  const read = bridge
-    .invoke({ type: "listAskableSubscriptions" })
-    .then((answer) => {
-      const listed: unknown = answer?.subscriptions;
-      return Array.isArray(listed) && listed.every((id) => typeof id === "string")
-        ? [...(listed as string[])]
-        : null;
-    })
-    // A gateway, or an engine from before the call: the command is not the app's there.
-    .catch(() => null);
+  const read = readAskableSubscriptions(bridge);
   reads.set(bridge, { key, read });
   return read;
 }
@@ -79,38 +81,51 @@ function askableIds(bridge: ClawtrateBridge, key: string): Promise<string[] | nu
 const designerHost: ThemeDesignerHost = storeHost();
 
 /**
- * The command for the box. Nothing is asked of the host until the box needs to know: `check` reads,
- * once a connection, whether the engine can ask a question, and never on a gateway. `on` says what
+ * The command for the box. Nothing is asked of the host until the box needs to know
+ * whether this engine can ask a question. `check` never calls a gateway. `on` says what
  * the last check found; `run` does what the box holds; `stop` ends a question out.
  */
 export function useThemeCommand() {
   const bridge = useBridge();
-  const { connection, accounts } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection, accounts } = state;
   const openSettings = useContext(OpenSettings);
   const session = designerSession(bridge);
   const studio = useSyncExternalStore(session.subscribe, session.get, session.get);
   const engine = bridge.info.engine === true;
   const connected = connection.status === "connected";
-  const key = `${connection.gatewayId ?? ""}:${connected}`;
-  const [known, setKnown] = useState<{ key: string; ids: string[] | null } | null>(null);
+  const key = askableKey(state);
+  const [known, setKnown] = useState<string | null>(null);
 
-  /** Whether `/theme` is the app's own here, read once a connection; false on a gateway. */
-  const check = useCallback(async (): Promise<string[] | null> => {
+  /** Whether `/theme` is the app's own here; false on a gateway. */
+  const check = useCallback(async (): Promise<AskableSubscriptions | null> => {
     if (!engine || !connected) return null;
-    const ids = await askableIds(bridge, key);
-    setKnown((was) => (was?.key === key && was.ids === ids ? was : { key, ids }));
-    return ids;
+    const listed = await askableSubscriptions(bridge, key);
+    if (key === askableKey(bridge.getState())) setKnown(listed === null ? null : key);
+    return listed;
   }, [bridge, connected, engine, key]);
 
   const run = useCallback(
-    async (words: string, ids: readonly string[]): Promise<ThemeCommandEnd> => {
+    async (words: string, listed: AskableSubscriptions): Promise<ThemeCommandEnd> => {
       if (words === "") {
         openSettings?.("appearance");
         return { opened: true };
       }
       if (session.get().asking) return { failure: ASK_BUSY_LINE };
-      const choice = choiceOf(askableOf(accounts, ids));
+      const kept = remembered();
+      // An accounts refresh can overtake the lookup. Keep the words for the next attempt.
+      if (key !== askableKey(bridge.getState())) return { stopped: true };
+      const choice = choiceOf(askableOf(accounts, listed), kept);
       if (choice === null) return { failure: NO_AGENT_LINE };
+      // The picker shows its fallback. Chat cannot silently send the words to another account:
+      // they go to the designer's box on New, unsent, with a line saying to choose (naming the one
+      // remembered where a name is known), and the chat's box is cleared.
+      if (kept && kept.subscription !== choice.subscription) {
+        if (!openSettings) return { stopped: true };
+        session.bring(designerHost, words, rememberedName(accounts, kept));
+        openSettings("appearance");
+        return { opened: true };
+      }
       // Always a new theme: refining happens in Appearance.
       const end = await session.ask(designerHost, choice, { words, fresh: true });
       if ("kept" in end) {
@@ -126,12 +141,12 @@ export function useThemeCommand() {
       if ("busy" in end) return { failure: ASK_BUSY_LINE };
       return { stopped: true };
     },
-    [accounts, openSettings, session],
+    [accounts, bridge, key, openSettings, session],
   );
 
   return {
     /** The last check found the command is the app's own here. */
-    on: known?.key === key && known.ids !== null,
+    on: known === key,
     asking: studio.asking,
     check,
     run,
