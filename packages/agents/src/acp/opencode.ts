@@ -310,6 +310,8 @@ export const OPENCODE: AcpAgent = {
   name: "OpenCode",
   program: "opencode",
   args: ["acp"],
+  // npm's `opencode.cmd` from `npm install -g opencode-ai@1` runs this alone (opencode-ai 1.19.6).
+  npmProgram: ["opencode-ai", "bin", "opencode.exe"],
   canResumeAfterRestart: true,
   // The binding and everything else here were proven on OpenCode 1.x; 2.x shares its name.
   majors: [1],

@@ -1,6 +1,7 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
+import { win32 } from "node:path";
 import type { AgentModel, OpenSessionInput, PermissionMode, ProgramLaunch } from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
@@ -17,6 +18,13 @@ export interface AcpAgent {
   readonly program: string;
   /** What starts the program as an ACP agent on its standard input and output. */
   readonly args: readonly string[];
+  /**
+   * Where a global npm install puts the program itself on Windows, as the parts of its path under
+   * the `node_modules` beside npm's `<program>.cmd`, for a package whose shim only runs that one
+   * program. Found there, it is started directly, not through `cmd.exe`: a stop ends the program
+   * itself, and the end the session hears is the program's own. Not given: the shim runs it.
+   */
+  readonly npmProgram?: readonly string[];
   /**
    * The variable the program reads its settings and sign-in folder from; none when it has no one
    * such folder, and then a session cannot be given a `home`.
@@ -150,7 +158,10 @@ export interface AcpAgent {
   };
 }
 
-/** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
+/**
+ * The agent's program: `programPath`, or the first on the session's PATH; undefined when none. On
+ * Windows, npm's shim for it is followed to the program it runs (`npmProgram`) where that is there.
+ */
 export async function findAcpProgram(
   agent: AcpAgent,
   env: Readonly<Record<string, string>>,
@@ -159,10 +170,22 @@ export async function findAcpProgram(
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
     const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    return host.exists(resolved) ? resolved : undefined;
+    if (!host.exists(resolved)) return undefined;
+    return behindNpmShim(agent, resolved, host) ?? resolved;
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
   return programOnPath(agent.program, env);
+}
+
+/**
+ * The program npm's `<program>.cmd` at `shim` runs, in the `node_modules` beside it, as a global
+ * npm install leaves it on Windows; undefined for any other file, or when it is not there.
+ */
+function behindNpmShim(agent: AcpAgent, shim: string, host: LaunchHost): string | undefined {
+  if (agent.npmProgram === undefined) return undefined;
+  if (win32.basename(shim).toLowerCase() !== `${agent.program}.cmd`) return undefined;
+  const program = win32.join(win32.dirname(shim), "node_modules", ...agent.npmProgram);
+  return host.exists(program) ? program : undefined;
 }
 
 /**
