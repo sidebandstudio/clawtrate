@@ -2,7 +2,12 @@
 // question, Claude Code's and Codex's first, each with the models it offers. What was
 // chosen is remembered on this device as `clawtrate.themeDesigner`: a subscription and a model.
 
-import type { AccountsState, AskableSubscriptions } from "@clawtrate/core";
+import type {
+  AccountsState,
+  AskableSubscriptions,
+  ClawtrateBridge,
+  ClawtrateState,
+} from "@clawtrate/core";
 import { ENGINE_AGENT_NAMES } from "../../bots/words.ts";
 import { readPreference, writePreference } from "../../preferences.ts";
 
@@ -25,6 +30,56 @@ const rank = (agent: string) => {
   return at === -1 ? AGENT_ORDER.length : at;
 };
 
+function plainObject(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function modelList(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (model) =>
+        plainObject(model) &&
+        typeof model.provider === "string" &&
+        typeof model.id === "string" &&
+        (model.name === null || typeof model.name === "string"),
+    )
+  );
+}
+
+/** Snapshots cross the bridge by value. Only a fresh accounts read or connection needs a lookup. */
+export function askableKey({ connection, accounts }: ClawtrateState): string {
+  return JSON.stringify([
+    connection.gatewayId,
+    connection.connectedAt,
+    connection.status,
+    accounts.readAt,
+  ]);
+}
+
+/** A host without the call can return nothing instead of refusing it. Neither enables the designer. */
+export async function readAskableSubscriptions(
+  bridge: ClawtrateBridge,
+): Promise<AskableSubscriptions | null> {
+  try {
+    const answer = await bridge.invoke({ type: "listAskableSubscriptions" });
+    if (!plainObject(answer)) return null;
+    const { subscriptions, ownModels } = answer;
+    if (!Array.isArray(subscriptions) || !subscriptions.every((id) => typeof id === "string"))
+      return null;
+    if (
+      ownModels !== undefined &&
+      (!plainObject(ownModels) || !Object.values(ownModels).every(modelList))
+    )
+      return null;
+    return answer;
+  } catch {
+    return null;
+  }
+}
+
 /** The subscriptions `askable` names that the accounts list, with their own models or their agent's. */
 export function askableOf(
   accounts: AccountsState,
@@ -39,7 +94,11 @@ export function askableOf(
     .sort((a, b) => rank(a.account.provider) - rank(b.account.provider) || a.index - b.index)
     .flatMap(({ account }) => {
       const agent = ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
-      const models = (ownModels?.[account.subscription!] ?? accounts.models)
+      const own =
+        ownModels && Object.hasOwn(ownModels, account.subscription!)
+          ? ownModels[account.subscription!]
+          : undefined;
+      const models = (own ?? accounts.models)
         .filter((model) => model.provider === account.provider && model.id !== DEFAULT_MODEL)
         .map((model) => ({ id: model.id, name: model.name ?? model.id }));
       if (models.length === 0) return [];
@@ -55,7 +114,7 @@ export function askableOf(
     });
 }
 
-function remembered(): Choice | null {
+export function remembered(): Choice | null {
   try {
     const parsed: unknown = JSON.parse(readPreference(PREFERENCE) ?? "null");
     if (typeof parsed !== "object" || parsed === null) return null;
@@ -69,8 +128,7 @@ function remembered(): Choice | null {
 }
 
 /** The choice in force: the one remembered while it can still be asked, else the first there is. */
-export function choiceOf(askable: readonly Askable[]): Choice | null {
-  const kept = remembered();
+export function choiceOf(askable: readonly Askable[], kept = remembered()): Choice | null {
   const subscription = askable.find((each) => each.subscription === kept?.subscription);
   if (kept && subscription?.models.some((model) => model.id === kept.model)) return kept;
   const first = askable[0];

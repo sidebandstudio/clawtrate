@@ -1,7 +1,14 @@
 // `/theme` in a chat: what the box takes as the command (only at the very start, as a whole word),
 // how the "/" menu lists it ahead of an agent command of the same name, and what the designer's
 // conversation tells the box when it ends.
-import type { AgentAskEnd, BridgeCommand, ClawtrateBridge, MenuRow } from "@clawtrate/core";
+import {
+  initialAccountsState,
+  type AgentAskEnd,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type MenuRow,
+} from "@clawtrate/core";
+import { createElement, useEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ThemeDesignerHost } from "../src/appearance/designer/host.ts";
 import { createDesignerSession } from "../src/appearance/designer/session.ts";
@@ -9,8 +16,82 @@ import {
   THEME_COMMAND_DESCRIPTION,
   THEME_ROW,
   themeCommandOf,
+  useThemeCommand,
   withThemeRow,
 } from "../src/appearance/designer/theme-command.ts";
+import { OpenSettings } from "../src/settings-close.ts";
+import { act, mountTheme, shownFor, subscriptionReplies } from "./theme-bridge.ts";
+
+function Command() {
+  const { check, on } = useThemeCommand();
+  useEffect(() => {
+    void check();
+  }, [check]);
+  return on ? "/theme" : null;
+}
+
+it.each(subscriptionReplies)(
+  "offers /theme only for a usable subscription reply ($name)",
+  async ({ reply, enabled }) => {
+    expect(await shownFor(createElement(Command), reply)).toBe(enabled);
+  },
+);
+
+it("checks the remembered model against the current list and never silently switches accounts", async () => {
+  let command!: ReturnType<typeof useThemeCommand>;
+  function Box() {
+    const current = useThemeCommand();
+    useEffect(() => {
+      command = current;
+    }, [current]);
+    return null;
+  }
+  const accounts = {
+    ...initialAccountsState,
+    accounts: ["claude", "work"].map((subscription) => ({
+      id: subscription,
+      provider: "claude",
+      subscription,
+      label: null,
+      status: "ok" as const,
+      kind: "subscription" as const,
+      type: null,
+      expiresAt: null,
+      made: null,
+      keptBy: null,
+      logoutSupported: false,
+    })),
+  };
+  const open = vi.fn();
+  const box = createElement(OpenSettings.Provider, { value: open }, createElement(Box));
+  const view = await mountTheme(box, accounts, ["old"]);
+  const send = () =>
+    act(async () => {
+      const listed = await command.check();
+      if (!listed) throw new Error("Missing /theme");
+      await command.run("Amber", listed);
+    });
+  try {
+    await send();
+    expect(view.asked).toMatchObject([{ subscription: "work", model: "old" }]);
+    await view.refresh(["new", "old"]);
+    await send();
+    expect(view.asked.at(-1)).toMatchObject({ subscription: "work", model: "old" });
+    await view.refresh(["new"]);
+    await send();
+    expect(view.asked).toHaveLength(2);
+    expect(open).toHaveBeenCalledWith("appearance");
+    view.remember("new");
+    await send();
+    expect(view.asked.at(-1)).toMatchObject({ subscription: "work", model: "new" });
+    await view.refresh([]);
+    await send();
+    expect(view.asked).toHaveLength(3);
+    expect(open).toHaveBeenCalledTimes(2);
+  } finally {
+    await view.close();
+  }
+});
 
 describe("F-776: what the box takes as /theme", () => {
   it("is /theme alone, or /theme and white space and words, at the very start", () => {

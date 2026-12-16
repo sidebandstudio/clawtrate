@@ -53,15 +53,32 @@ export interface CodexAdapterOptions {
 
 /** An explicit rejection of the effort setting by exec or the model it called. */
 function refusedEffort(stderr: string): boolean {
-  return stderr
-    .split("\n")
-    .some(
-      (line) =>
-        /\b(?:model_reasoning_effort|reasoning[. _]effort)\b/i.test(line) &&
-        /\b(?:unsupported|not supported|does not support|invalid (?:value|variant)|unknown variant)\b/i.test(
-          line,
-        ),
+  const setting = /\b(?:model_reasoning_effort|reasoning[. _]effort)\b/i;
+  const refusal =
+    /\b(?:unsupported|not supported|does not support|invalid (?:value|variant)|unknown variant)\b/i;
+  const lines = stderr.split("\n");
+  return lines.some((line, index) => {
+    const match = setting.exec(line);
+    if (!match) return false;
+    if (refusal.test(line)) return true;
+
+    // A wrapped setting name or a config error's "in <key>" belongs to the adjacent
+    // diagnostic. A summary like "reasoning effort: high" does not.
+    const before = line.slice(0, match.index).trim();
+    const after = line.slice(match.index + match[0].length).trim();
+    if (!/^['"`]?[:=]?$/.test(after)) return false;
+    const previous = lines[index - 1] ?? "";
+    const continuation =
+      /^(?:in|for)\s+['"`]?$/i.test(before) ||
+      (/^['"`]?$/.test(before) &&
+        /(?:\bfor|\bin|value|variant|:)\s*$|\bunknown variant\b/i.test(previous));
+    if (continuation && refusal.test(previous)) return true;
+    const next = lines[index + 1]?.trim().replace(/^(?:is|was) +/i, "") ?? "";
+    return (
+      refusal.exec(next)?.index === 0 &&
+      !/^(?:invalid value for |unsupported (?!value\b))[a-z]/i.test(next)
     );
+  });
 }
 
 const CAPABILITIES: AgentCapabilities = {

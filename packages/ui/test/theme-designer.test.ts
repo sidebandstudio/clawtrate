@@ -49,8 +49,10 @@ import {
 import {
   COST_LINE,
   DesignerCard,
+  ThemeDesigner,
   NO_AGENT_LINE,
 } from "../src/appearance/designer/ThemeDesigner.tsx";
+import { shownFor, subscriptionReplies, mountTheme } from "./theme-bridge.ts";
 
 const SIX: ThemeColours = {
   background: "#101828",
@@ -634,6 +636,29 @@ describe("F-775: the picker", () => {
       askableOf(askableAccounts(), { subscriptions: ["codex"] }).map((each) => each.subscription),
     ).toEqual(["codex"]);
   });
+});
+
+it.each(subscriptionReplies)(
+  "shows the designer only for a usable subscription reply ($name)",
+  async ({ reply, enabled }) => {
+    const card = createElement(ThemeDesigner, { host: fakeHost().host });
+    expect(await shownFor(card, reply, askableAccounts())).toBe(enabled);
+  },
+);
+
+it("refreshes the open picker when a named subscription loses and gains models", async () => {
+  const card = createElement(ThemeDesigner, { host: fakeHost().host });
+  const view = await mountTheme(card, askableAccounts(), ["old"]);
+  try {
+    expect(view.picker()).toContain("Work, old");
+    view.remember("new");
+    await view.refresh(["new"]);
+    expect(view.picker()).toContain("Work, new");
+    await view.refresh([]);
+    expect(view.picker()).toContain("Claude Code, Sonnet");
+  } finally {
+    await view.close();
+  }
 });
 
 function render(bridge: ClawtrateBridge, askableIds: string[], host = fakeHost().host) {

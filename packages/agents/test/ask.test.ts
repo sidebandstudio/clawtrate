@@ -280,6 +280,33 @@ describe("a question from the Codex program", () => {
     );
   });
 
+  it.each([
+    "Unsupported value: 'reasoning.effort'",
+    "Error loading config: unknown variant 'high', expected 'low' or 'medium'\nin `model_reasoning_effort`",
+    "Invalid value for\n  reasoning.effort",
+    "reasoning.effort\n  is not supported by this model",
+    "model_reasoning_effort:\r\n  invalid value 'high'",
+  ])("recognises an effort refusal within a diagnostic (%s)", async (stderr) => {
+    const { start } = standIn({ code: 1, stdout: "", stderr });
+    const adapter = ADAPTERS.codex.adapter(start);
+    await expect(adapter.askOnce({ ...input, effort: "high" })).resolves.toEqual({
+      failure: { kind: "effort_refused" },
+    });
+    await expect(adapter.askOnce(input)).rejects.toThrow("ended with code 1");
+  });
+
+  it.each([
+    "Invalid value for model\nreasoning effort: high",
+    "Unsupported model\n  model_reasoning_effort: high",
+    "reasoning.effort\nInvalid value for model",
+    "Unknown variant 'high'\n\nin `model_reasoning_effort`",
+  ])("does not join unrelated diagnostics (%s)", async (stderr) => {
+    const { start } = standIn({ code: 1, stdout: "", stderr });
+    await expect(
+      ADAPTERS.codex.adapter(start).askOnce({ ...input, effort: "high" }),
+    ).rejects.toThrow("ended with code 1");
+  });
+
   it("does not infer a stop reason from the last message or a diagnostic", async () => {
     const stdout = '{"stop_reason":"refusal","subtype":"error_max_turns"}';
     const { start } = standIn({ code: 0, stdout, stderr: "max_tokens" });
