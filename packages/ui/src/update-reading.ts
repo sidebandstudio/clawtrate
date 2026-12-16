@@ -261,10 +261,11 @@ export function useDesktopUpdateSnapshot(
   useEffect(() => store.connect(), [store]);
   const engine = engineBehind(connection, reading.snapshot, info);
   const phase = engineUpdate?.phase;
+  const engineUpdating = phase === "waiting" || phase === "updating" || phase === "restarting";
   return {
     ...reading,
     ...(engine && { engine }),
-    engineUpdating: phase === "waiting" || phase === "updating" || phase === "restarting",
+    ...(engineUpdating && { engineUpdating }),
     pending: reading.snapshot?.pendingTrack ?? reading.localChoice,
     retryRead: store.retryRead,
     check: store.check,

@@ -394,11 +394,10 @@ it("F-748: an owner sees the command for a service on this Mac, but not the bund
       subscribe: () => () => {},
     } as unknown as ClawtrateBridge;
     return renderToStaticMarkup(
-      createElement(
-        BridgeProvider,
-        { bridge },
-        createElement(EngineUpdate, { engine: engine ?? undefined }),
-      ),
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(EngineUpdate, { engine: engine ?? undefined }),
+      }),
     ).replace(/<[^>]*>/g, "");
   };
   expect(row(paired)).toContain("Or run clawtrate-engine update on Devbox.");

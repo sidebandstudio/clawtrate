@@ -171,16 +171,10 @@ describe("F-790: the engine's update card", () => {
 describe("F-790: the engine's update, drawn", () => {
   const draw = (state: ClawtrateState, quiet = false) =>
     renderToStaticMarkup(
-      createElement(
-        BridgeProvider,
-        {
-          bridge: {
-            getState: () => state,
-            subscribe: () => () => {},
-          } as unknown as ClawtrateBridge,
-        },
-        createElement(EngineUpdate, { engine: behind, quiet }),
-      ),
+      createElement(BridgeProvider, {
+        bridge: { getState: () => state, subscribe: () => () => {} } as unknown as ClawtrateBridge,
+        children: createElement(EngineUpdate, { engine: behind, quiet }),
+      }),
     );
   const filled = (html: string) => html.match(/data-variant="primary"/g)?.length ?? 0;
 
