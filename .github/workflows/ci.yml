@@ -499,12 +499,12 @@ jobs:
           $cases = @($ran.testResults | ForEach-Object { $_.assertionResults })
           $found = @($cases | Where-Object title -Like 'F-753:*')
           $sessions = @($cases | Where-Object title -Like 'F-754:*')
-          if (!$ran.success -or $ran.numTotalTests -ne 14 -or $ran.numPassedTests -ne 14 -or
+          if (!$ran.success -or $ran.numTotalTests -ne 16 -or $ran.numPassedTests -ne 16 -or
               $ran.numFailedTests -ne 0 -or $ran.numPendingTests -ne 0 -or $ran.numTodoTests -ne 0 -or
-              $found.Count -ne 7 -or $sessions.Count -ne 7 -or
+              $cases.Count -ne 16 -or $found.Count -ne 8 -or $sessions.Count -ne 8 -or
               @($cases | Where-Object status -NE 'passed').Count -ne 0 -or
-              @($cases.title | Sort-Object -Unique).Count -ne 14) {
-            throw "Expected all 7 F-753 and 7 F-754 OpenCode cases on Windows to pass. Found $($found.Count) and $($sessions.Count), with $($ran.numPassedTests) passed."
+              @($cases.title | Sort-Object -Unique).Count -ne 16) {
+            throw "Expected all 8 F-753 and 8 F-754 OpenCode cases on Windows to pass. Found $($found.Count) and $($sessions.Count), with $($ran.numPassedTests) passed."
           }
       # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and

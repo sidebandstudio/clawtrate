@@ -33,7 +33,7 @@ import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { COPILOT } from "../../src/acp/copilot.ts";
 import { acpLaunch, findAcpProgram } from "../../src/acp/launch.ts";
 import { OPENCODE, openCodeSignedIn } from "../../src/acp/opencode.ts";
-import { CANCEL_WAIT_MS } from "../../src/acp/session.ts";
+import { CANCEL_WAIT_MS, RETIRED_EXIT_MS } from "../../src/acp/session.ts";
 import { flush, Heard, ManualClock, ScriptedAcp } from "./scripted.ts";
 
 /** npm 11's shim for a package bin that is a program, as its cmd-shim 8 writes it. */
@@ -118,6 +118,25 @@ describe("F-753: OpenCode installed with npm on Windows, found", () => {
       cwd: "D:\\work",
       env: ENV,
     });
+  });
+
+  it("F-753: follows PATH and PATHEXT order before replacing the selected npm launcher", async () => {
+    const folder = "D:\\Standalone";
+    const exe = `${folder}\\opencode.exe`;
+    const host = windows(SHIM, PROGRAM, exe);
+    const find = async (Path: string, PATHEXT = ".exe;.cmd") =>
+      findAcpProgram(OPENCODE, { Path, PATHEXT }, undefined, host);
+    expect(await find(folder)).toBe(exe);
+    expect(await find(`${folder};${PREFIX}`)).toBe(exe);
+    expect(await find(`${PREFIX};${folder}`)).toBe(PROGRAM);
+    expect(await findAcpProgram(OPENCODE, ENV, exe, host)).toBe(exe);
+    const both = windows(SHIM, PROGRAM, `${PREFIX}\\opencode.exe`);
+    for (const [PATHEXT, expected] of [
+      [".exe;.cmd", `${PREFIX}\\opencode.exe`],
+      [".cmd;.exe", PROGRAM],
+    ] as const) {
+      expect(await findAcpProgram(OPENCODE, { ...ENV, PATHEXT }, undefined, both)).toBe(expected);
+    }
   });
 
   it("F-753: keeps npm's shim, run through cmd.exe, when the program it runs is not beside it", async () => {
@@ -396,6 +415,30 @@ describe.runIf(process.platform === "win32")(
         { type: "turn_ended", turnId: "waiting", outcome: "stopped" },
       ]);
       expect(heard.of("message")).toEqual([]);
+    });
+
+    it("F-754: close releases all callers at the deadline if exit never arrives", async () => {
+      const acp = new ScriptedAcp();
+      acp.exitsOnStop = false;
+      const clock = new ManualClock();
+      const adapter = new AcpAdapter({
+        agent: OPENCODE,
+        version: "1",
+        start: () => acp.process,
+        clock,
+      });
+      const session = await adapter.openSession({ cwd: work, instructions: "", env });
+      const heard = new Heard(session);
+      let closed = 0;
+      const close = () => session.close().then(() => closed++);
+      const both = Promise.all([close(), close()]);
+      await flush();
+      expect(closed).toBe(0);
+      expect(acp.stops).toBe(1);
+      clock.pass(RETIRED_EXIT_MS);
+      await both;
+      expect(closed).toBe(2);
+      expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
     });
 
     it("F-754: drops a late reply in the same read as the cancellation answer", async () => {
