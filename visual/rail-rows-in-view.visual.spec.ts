@@ -26,6 +26,18 @@ test.describe("rail rows at 1440", () => {
     ),
   );
 
+  test("back from Settings, the bot list is where it was", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 640 });
+    await openFixture(page, "scene=bots-16&bot=otto&task=agent:otto:disk-space");
+    const roster = page.locator(".rail-roster");
+    await roster.evaluate((list) => (list.scrollTop = 48));
+    await expect(roster).toHaveJSProperty("scrollTop", 48);
+    await page.keyboard.press("ControlOrMeta+,");
+    await page.getByRole("button", { name: "Back to chats" }).click();
+    await expect(roster).toBeVisible();
+    await expect(roster).toHaveJSProperty("scrollTop", 48);
+  });
+
   test("the last bot has room for its open task once its list unfolds", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 640 });
     await openFixture(page, "scene=bots-16&bot=otto&task=agent:otto:disk-space");
