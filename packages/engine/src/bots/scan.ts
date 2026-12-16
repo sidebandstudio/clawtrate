@@ -35,8 +35,8 @@ export type PlaceRead =
  * A link in a place: its name and reparse tag, its target as Windows holds it (null when it is
  * not a junction or a symbolic link), the parts inside the bot's folder the script took the target
  * to name (null for none), and what it found at each part it walked: `dir`, `file`, `none` (nothing
- * there), `link`, or `bad` (not opened, or a name Windows would take as another). Undefined
- * (`unread`) for an entry that was a link when listed but could not be opened or read.
+ * there), `link`, or `bad` (not opened, or a name Windows would take as another). An entry that was
+ * a link when listed but could not be opened or read leaves its place unread instead (`readScan`).
  */
 export interface LinkRead {
   name: string;
