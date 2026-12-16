@@ -40,6 +40,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     picks: () => of().picks(),
     backTo: () => of().backTo(),
     undoPick: () => (of().undoPick() ? undefined : { line: SESSION_LINE }),
+    mode: () => of().shownMode(),
     inUse: () => of().shownTheme().id,
     has: (id) =>
       of()

@@ -6,7 +6,9 @@
   position: relative;
   /* Above the gallery after it, so the model menu opens over the theme cards. */
   z-index: 2;
-  padding: 17px 18px 18px;
+  /* The header runs edge to edge across it, so it knows the card's side padding. */
+  --td-pad-x: 18px;
+  padding: 17px var(--td-pad-x) 18px;
   border-radius: 21px;
   background-color: color-mix(in srgb, var(--bg) 45%, var(--bg-raised));
   border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
@@ -60,6 +62,99 @@
   height: 22px;
   flex: none;
   fill: var(--accent);
+}
+
+/* The header: the card's subject over a light that runs edge to edge. The canvases are decoration;
+   the words over them are always white, on a ground that is always dark. */
+.td-header {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  height: clamp(147px, 22cqi, 186px);
+  margin: 0 calc(-1 * var(--td-pad-x)) 13px;
+  background: #0b0c14;
+  color: #fff;
+  contain: paint;
+}
+
+.td-still,
+.td-moving {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The moving light sets its own opacity as it fades in and out. */
+.td-moving {
+  opacity: 0;
+}
+
+.td-header::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, #0a0916d6, #100e1fa1 33%, transparent 62%);
+}
+
+.td-header-words {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 53%;
+  padding-left: clamp(22px, 4.3cqi, 39px);
+}
+
+.td-scope,
+.td-hint {
+  font-size: 13px;
+  font-weight: 450;
+  opacity: 0.83;
+}
+
+.td-duration {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.td-duration::before {
+  content: " · ";
+  padding-left: 2px;
+}
+
+.td-header-words strong {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: clamp(26px, 4.4cqi, 38px);
+  font-weight: 550;
+  line-height: 1.15;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 2px #0001;
+}
+
+.td-swatches {
+  display: flex;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.td-swatches > span {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px #ffffff47;
 }
 
 .td-tools {
@@ -321,9 +416,26 @@
     }
   }
 
+  @keyframes td-swatch-in {
+    from {
+      opacity: 0;
+      transform: translateY(3px) scale(0.86);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
   .td-turn,
   .td-error {
     animation: td-in 0.18s ease-out;
+  }
+
+  /* The answer's swatches come in one after another as the light turns to their colours. */
+  .td-swatches > span {
+    animation: td-swatch-in 0.46s ease-out backwards;
+    animation-delay: calc(var(--i) * 40ms);
   }
 
   .td-card[data-asking] .td-spark {
@@ -344,12 +456,14 @@
 /* The card itself follows the page it is on; what is in it follows the card. */
 @container ap (width < 600px) {
   .td-card {
+    --td-pad-x: 14px;
     padding: 14px;
   }
 }
 
 @container ap (width < 440px) {
   .td-card {
+    --td-pad-x: 12px;
     padding: 12px;
     border-radius: 18px;
   }
