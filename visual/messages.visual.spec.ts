@@ -1464,6 +1464,8 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
           .last()
           .hover({ position: { x: 8, y: 8 } });
         await expect.poll(() => shown(message.getByTestId("message-actions"))).toBe(true);
+        if (words.startsWith("Done") && size.name !== "1100")
+          await expect(page).toHaveScreenshot(`messages-reply-actions-dark-${size.name}.png`);
         expect(await barCovers(message)).toEqual([]);
         const bar = (await message.getByTestId("message-actions").boundingBox())!;
         const reply = (await message.locator(".msg > .bubble").last().boundingBox())!;
