@@ -30,7 +30,7 @@ import {
   type ProgramLaunch,
   type StartProgram,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi, type TestContext } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { npmScriptLauncher, PROGRAM, windowsHost } from "../../agents/test/windows-host.ts";
 import {
@@ -925,15 +925,24 @@ describe("the look at the agents' programs", () => {
   );
 });
 
+/**
+ * Skips a case of the macOS install on Windows: a home there holds a drive's colon, which an
+ * installer's PATH can't take, and the install's lock has no POSIX owner or mode. The Windows
+ * install has its own cases in windows-install.test.ts.
+ */
+const macInstall = ({ skip }: TestContext) =>
+  skip(process.platform === "win32", "The macOS install needs a POSIX home and lock.");
+
 describe("an install", () => {
   /** An installer's variables: the system's folders, then the person's own `~/.local/bin`, last. */
   const fixed = (home: string) => ({
     HOME: home,
     LANG: "en_US.UTF-8",
-    PATH: `/usr/bin:/bin:/usr/sbin:/sbin:${home}/.local/bin`,
+    PATH: `/usr/bin:/bin:/usr/sbin:/sbin:${join(home, ".local", "bin")}`,
   });
 
-  it("fetches the maker's installer into a private folder and starts it under the shared lock", async () => {
+  it("fetches the maker's installer into a private folder and starts it under the shared lock", async (context) => {
+    macInstall(context);
     const { folder, home, stand, fetcher, call, entry, lockFile, records, attempts } = setUpWork();
     const installing = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(1));
@@ -961,7 +970,8 @@ describe("an install", () => {
     expect(records("claude").names()).toEqual([]);
   });
 
-  it("gives Codex's installer its own address, lock and one variable", async () => {
+  it("gives Codex's installer its own address, lock and one variable", async (context) => {
+    macInstall(context);
     const { home, stand, fetcher, call, lockFile } = setUpWork();
     void call("agent.install", { agent: "codex" });
     await until(() => expect(stand.children).toHaveLength(1));
@@ -974,7 +984,8 @@ describe("an install", () => {
     stand.children[0]!.exit(0);
   });
 
-  it("follows Codex's address to the host that serves its installer", async () => {
+  it("follows Codex's address to the host that serves its installer", async (context) => {
+    macInstall(context);
     const { stand, fetcher, call } = setUpWork();
     fetcher.answer = (url) =>
       url.hostname === "chatgpt.com"
@@ -989,7 +1000,8 @@ describe("an install", () => {
     stand.children[0]!.exit(0);
   });
 
-  it("follows a redirect only to the maker's own hosts, and runs nothing after a refused one", async () => {
+  it("follows a redirect only to the maker's own hosts, and runs nothing after a refused one", async (context) => {
+    macInstall(context);
     const { stand, fetcher, call, attempts } = setUpWork();
     fetcher.answer = (url) =>
       url.hostname === "claude.ai"
@@ -1019,7 +1031,8 @@ describe("an install", () => {
     }
   });
 
-  it("refuses for Claude Code the host Codex's installer is served from, and a host with a trailing dot", async () => {
+  it("refuses for Claude Code the host Codex's installer is served from, and a host with a trailing dot", async (context) => {
+    macInstall(context);
     const { stand, fetcher, call } = setUpWork();
     fetcher.answer = (url) =>
       url.hostname === "claude.ai"
@@ -1045,7 +1058,8 @@ describe("an install", () => {
     expect(stand.launches).toEqual([]);
   });
 
-  it("takes an installer of 256 KiB, a good way past the largest seen", async () => {
+  it("takes an installer of 256 KiB, a good way past the largest seen", async (context) => {
+    macInstall(context);
     expect(INSTALLER_MAX_BYTES).toBe(256 * 1024);
     const { stand, fetcher, call } = setUpWork();
     fetcher.answer = () => answer(200, [new Uint8Array(INSTALLER_MAX_BYTES)]);
@@ -1054,7 +1068,8 @@ describe("an install", () => {
     stand.children[0]!.exit(0);
   });
 
-  it("refuses an installer larger than the cap, and one that does not come in time", async () => {
+  it("refuses an installer larger than the cap, and one that does not come in time", async (context) => {
+    macInstall(context);
     const { stand, fetcher, clock, call } = setUpWork();
     fetcher.answer = () => answer(200, [new Uint8Array(INSTALLER_MAX_BYTES), new Uint8Array(1)]);
     expect(await call("agent.install", { agent: "claude" })).toEqual({
@@ -1068,7 +1083,8 @@ describe("an install", () => {
     expect(stand.launches).toEqual([]);
   });
 
-  it("starts nothing for a program that is there", async () => {
+  it("starts nothing for a program that is there", async (context) => {
+    macInstall(context);
     const { folder, stand, fetcher, call } = setUpWork();
     placeProgram(folder, "codex");
     expect(await call("agent.install", { agent: "codex" })).toEqual({
@@ -1078,7 +1094,8 @@ describe("an install", () => {
     expect(stand.launches).toEqual([]);
   });
 
-  it("gives a second call the first one's answer and starts nothing more", async () => {
+  it("gives a second call the first one's answer and starts nothing more", async (context) => {
+    macInstall(context);
     const { folder, stand, call } = setUpWork();
     const first = call("agent.install", { agent: "codex" });
     await until(() => expect(stand.children).toHaveLength(1));
@@ -1090,7 +1107,8 @@ describe("an install", () => {
     expect(stand.launches).toHaveLength(1);
   });
 
-  it("is busy, and starts nothing, while another copy's start is on record", async () => {
+  it("is busy, and starts nothing, while another copy's start is on record", async (context) => {
+    macInstall(context);
     const work = setUpWork();
     const { stand, fetcher, call, records } = work;
     const { clock } = work;
@@ -1112,7 +1130,8 @@ describe("an install", () => {
     expect(records("codex").names()).toEqual([]);
   });
 
-  it("is busy when the lock is held elsewhere, and keeps its record as the desktop does", async () => {
+  it("is busy when the lock is held elsewhere, and keeps its record as the desktop does", async (context) => {
+    macInstall(context);
     const { stand, call, records } = setUpWork();
     const held = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(1));
@@ -1126,7 +1145,8 @@ describe("an install", () => {
     expect(stand.launches).toHaveLength(1);
   });
 
-  it("says why it failed, with nothing the installer printed", async () => {
+  it("says why it failed, with nothing the installer printed", async (context) => {
+    macInstall(context);
     const { stand, clock, call, attempts } = setUpWork();
     const errored = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(1));
@@ -1147,7 +1167,8 @@ describe("an install", () => {
     expect(stand.children.map((child) => child.ends)).toEqual([0, 0, 0]);
   });
 
-  it("starts nothing without a usable lock tool", async () => {
+  it("starts nothing without a usable lock tool", async (context) => {
+    macInstall(context);
     const work = setUpWork();
     const refused = createAgentWork({
       record: testRecord(recordPath()),
@@ -1421,7 +1442,8 @@ describe("the calls' scopes", () => {
 });
 
 describe("the shell's agents", () => {
-  it("carries the list after the first follow's look and after an install ends", async () => {
+  it("carries the list after the first follow's look and after an install ends", async (context) => {
+    macInstall(context);
     const folder = tempDir("agents-path-");
     const stand = setUpStand();
     const claude = claudeChecks();
@@ -1618,7 +1640,8 @@ describe("the close", () => {
     expect(claude.state.calls).toHaveLength(calls);
   });
 
-  it("stops a fetch in flight: nothing is written or run", async () => {
+  it("stops a fetch in flight: nothing is written or run", async (context) => {
+    macInstall(context);
     const { work, stand, fetcher, clock, call, attempts } = setUpWork();
     const { signals } = fetcher;
     fetcher.answer = () => "slow";
@@ -1632,7 +1655,8 @@ describe("the close", () => {
     expect(clock.armed()).toBe(0);
   });
 
-  it("leaves an installer that has started to finish, and nothing of the engine watches it", async () => {
+  it("leaves an installer that has started to finish, and nothing of the engine watches it", async (context) => {
+    macInstall(context);
     const { work, claude, stand, clock, call, records, attempts } = setUpWork();
     const installing = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(1));
@@ -1788,7 +1812,8 @@ describe("a look cut short", () => {
     expect(records("claude").names()).toHaveLength(1);
   });
 
-  it("is not taken by an install for a program that is there", async () => {
+  it("is not taken by an install for a program that is there", async (context) => {
+    macInstall(context);
     const { folder, claude, stand, fetcher, clock, call } = setUpWork();
     placeProgram(folder, "claude");
     claude.state.signed = "slow";
@@ -1844,7 +1869,8 @@ describe("what a row shows", () => {
     expect(told).toBe(after);
   });
 
-  it("never shows installing or signing in for one that answers at once or fails before it starts", async () => {
+  it("never shows installing or signing in for one that answers at once or fails before it starts", async (context) => {
+    macInstall(context);
     const { work, folder, claude, fetcher, call } = setUpWork();
     const seen: ShellAgent[][] = [];
     work.subscribe(() => seen.push(work.list()));
@@ -1866,7 +1892,8 @@ describe("what a row shows", () => {
 });
 
 describe("an install's start on record", () => {
-  it("is busy while young, unfinished once older, and gone when the program is found", async () => {
+  it("is busy while young, unfinished once older, and gone when the program is found", async (context) => {
+    macInstall(context);
     const { work, folder, stand, clock, call, entry, records } = setUpWork();
     records("claude").reserve(clock.now());
     expect(await call("agent.install", { agent: "claude" })).toEqual({
@@ -1888,7 +1915,8 @@ describe("an install's start on record", () => {
     expect(stand.launches).toEqual([]);
   });
 
-  it("is left in place, with its script, when the engine stops waiting at the limit", async () => {
+  it("is left in place, with its script, when the engine stops waiting at the limit", async (context) => {
+    macInstall(context);
     const { stand, clock, call, records, attempts } = setUpWork();
     const late = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(1));
