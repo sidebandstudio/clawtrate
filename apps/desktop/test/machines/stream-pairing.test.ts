@@ -24,6 +24,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { throughStream } from "../../src/host/machine-socket.ts";
 import { PAIR_SEND_MARGIN_MS, withMachines, type KeptMachine } from "../../src/host/machines.ts";
+import { answerMachineCommand } from "../../src/main/machine-commands.ts";
 import type { OtherComputerRuntime } from "../../src/host/other-computer.ts";
 
 const NOW = Date.parse("2026-12-16T12:00:00.000Z");
@@ -322,9 +323,15 @@ const computers = () =>
   }) as unknown as OtherComputerRuntime;
 
 /** The app over the made-up box, with `kept` as the machine it kept. */
-async function app(route: "stream" | "socket", kept: KeptMachine | null, sessions: string[] = []) {
+async function app(
+  route: "stream" | "socket",
+  kept: KeptMachine | null,
+  sessions: string[] = [],
+  firstCheck?: string,
+) {
   const engine = engineStandIn(sessions);
   const box = boxOverStreams(engine, route);
+  if (firstCheck) box.checks.push(firstCheck);
   const store = { kept };
   const runtime = await withMachines({
     computers: computers(),
@@ -429,6 +436,165 @@ describe("F-698: pairing a machine over the Windows stream route", () => {
     expect(box.open()).toEqual([]);
   });
 
+  it("F-716: an expired Add retries the new machine once while a revoked machine is current", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: NOW });
+    const { engine, box, runtime, state, store } = await app("stream", revokedSaved);
+    const session = runtime.session({});
+    try {
+      await vi.waitFor(() => expect(state().machine?.kept?.revoked).toBe(true), wait);
+      box.checks.push("first");
+      runtime.add("studio");
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("first")), wait);
+      const first = state().machine!.check!;
+      const late = box.onChecks.at(-1)!;
+      await vi.advanceTimersByTimeAsync(engine.made[0]!.ends - PAIR_SEND_MARGIN_MS - Date.now());
+      await vi.waitFor(() => expect(state().machine?.run?.status).toBe("stopped"), wait);
+      expect(state().machine?.check).toEqual({ ...first, state: "ended", name: "studio" });
+      expect(engine.codeHellos()).toEqual([]);
+      expect(store.kept).toEqual(revokedSaved);
+
+      // A generic retry belongs to the current machine. It cannot restart either setup.
+      await session.apply({ type: "retry" });
+      expect(state().machine?.run?.status).toBe("stopped");
+      const retry = { type: "machineRetryCheck", name: first.name, key: first.key } as const;
+      const press = () =>
+        answerMachineCommand(
+          retry,
+          runtime,
+          () => true,
+          async () => {},
+        );
+      box.checks.push("second");
+      const seen: unknown[] = [];
+      const stop = runtime.client.store.subscribe(() => seen.push(state().machine));
+      await Promise.all([press(), press()]);
+      stop();
+      expect(seen[0]).toEqual({
+        kept: { name: "box", current: true, revoked: true, removal: null },
+        run: { name: "studio", step: "connected", status: "running", results: {} },
+      });
+      expect(state().machine?.run).toMatchObject({ name: "studio", status: "running" });
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("second")), wait);
+      late(page("late"));
+      expect(runtime.checkLink()).toBe(page("second"));
+      expect(state().machine?.check?.name).toBe("studio");
+      expect(state().machine?.check?.key).not.toBe(first.key);
+      expect(store.kept).toEqual(revokedSaved);
+      expect(box.dials.at(-1)!.approve()).toBe(true);
+      await vi.waitFor(() => expect(state().machine?.run?.status).toBe("done"), wait);
+      expect(box.runs.filter((step) => step === "true")).toHaveLength(2);
+      await press();
+      expect(state().machine?.run?.status).toBe("done");
+      expect(store.kept).toEqual({
+        name: "studio",
+        current: true,
+        device: { id: "device-1", token: "session-1" },
+      });
+      expect(state().machine?.kept?.revoked).toBe(false);
+      expect(engine.made).toHaveLength(2);
+      expect(engine.codeHellos()).toEqual([engine.made[1]!.code]);
+      expect(box.forwards.held).toBe(3);
+    } finally {
+      session.dispose();
+      await runtime.close();
+    }
+    expect(box.open()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("F-716: two Adds in the same millisecond have distinct checks and only the latest can retry", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const { engine, box, runtime, state, store } = await app("stream", null);
+    try {
+      box.checks.push("first", "second");
+      runtime.add("studio");
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("first")), wait);
+      const first = state().machine!.check!;
+      runtime.retryCheck(first.name, first.key);
+      expect(runtime.checkLink()).toBe(page("first"));
+      box.dials.at(-1)!.reject();
+      await vi.waitFor(() => expect(state().machine?.run?.status).toBe("stopped"), wait);
+      runtime.retryCheck("box", first.key);
+      runtime.retryCheck(first.name, first.key + 1);
+      expect(state().machine?.check).toEqual({ ...first, state: "ended" });
+      runtime.retryCheck(first.name, first.key);
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("second")), wait);
+      const second = state().machine!.check!;
+      expect(second.key).not.toBe(first.key);
+      box.dials.at(-1)!.reject();
+      await vi.waitFor(() => expect(state().machine?.run?.status).toBe("stopped"), wait);
+      runtime.retryCheck(first.name, first.key);
+      expect(state().machine?.check).toEqual({ ...second, state: "ended" });
+      const switching = runtime.use("this");
+      runtime.retryCheck(second.name, second.key);
+      await switching;
+      runtime.retryCheck(second.name, second.key);
+      expect(state().machine?.check).toBeUndefined();
+      expect(state().machine?.run?.status).toBe("stopped");
+      expect(store.kept).toBeNull();
+      expect(engine.made.map(({ at }) => at)).toEqual([NOW, NOW]);
+      expect(engine.codeHellos()).toEqual([]);
+    } finally {
+      clock.mockRestore();
+      await runtime.close();
+    }
+    expect(box.open()).toEqual([]);
+  });
+
+  it("F-716: switching away cancels the retried Add and retires both checks", async () => {
+    const { engine, box, runtime, state, store } = await app("stream", revokedSaved);
+    try {
+      await vi.waitFor(() => expect(state().machine?.kept?.revoked).toBe(true), wait);
+      box.checks.push("first", "second");
+      runtime.add("studio");
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("first")), wait);
+      const first = state().machine!.check!;
+      box.dials.at(-1)!.reject();
+      await vi.waitFor(() => expect(state().machine?.run?.status).toBe("stopped"), wait);
+      runtime.retryCheck(first.name, first.key);
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("second")), wait);
+      const second = state().machine!.check!;
+      const late = box.onChecks.at(-1)!;
+      const switching = runtime.useMachine("this");
+      expect(runtime.checkLink()).toBeNull();
+      await switching;
+      late(page("late"));
+      for (const { name, key } of [first, second]) runtime.retryCheck(name, key);
+      expect(box.dials.at(-1)!.approve()).toBe(false);
+      expect(state().machine?.check).toBeUndefined();
+      expect(state().machine?.run?.status).toBe("stopped");
+      expect(store.kept).toEqual({ ...revokedSaved, current: false });
+      expect(engine.made).toHaveLength(2);
+      expect(engine.codeHellos()).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+    expect(box.open()).toEqual([]);
+  });
+
+  it("F-716: retrying an automatic check only tries the saved session, even if revoked", async () => {
+    const { engine, box, runtime, state } = await app("stream", revokedSaved, [], "first");
+    try {
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("first")), wait);
+      const first = state().machine!.check!;
+      box.dials[0]!.reject();
+      await vi.waitFor(() => expect(state().wait?.failed).toBe(1), wait);
+      expect(state().machine?.check).toEqual({ ...first, state: "ended" });
+      box.checks.push("second");
+      runtime.retryCheck(first.name, first.key);
+      await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("second")), wait);
+      expect(state().machine?.check?.key).not.toBe(first.key);
+      expect(box.dials[1]!.approve()).toBe(true);
+      await vi.waitFor(() => expect(state().machine?.kept?.revoked).toBe(true), wait);
+      expect(state().machine?.run).toBeNull();
+      expect(engine.made).toHaveLength(0);
+      expect(box.runs).toEqual(["status", "forward", "status", "forward"]);
+    } finally {
+      await runtime.close();
+    }
+    expect(box.open()).toEqual([]);
+  });
+
   it("F-716: lets a pairing check go unsent at the code's end, ignores what comes late, and Check again pairs afresh", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: NOW });
     const { engine, box, store, runtime, state } = await app("stream", revokedSaved);
@@ -466,8 +632,13 @@ describe("F-698: pairing a machine over the Windows stream route", () => {
       expect(box.forwards.held).toBe(2);
       expect(state().machine?.kept?.revoked).toBe(true);
 
-      // The check sheet's Check again: a fresh Connect again, with a code of its own.
+      // A generic retry cannot pair. The ended check starts Connect again, without reinstalling.
       await session.apply({ type: "retry" });
+      expect(state().machine?.run?.status).toBe("stopped");
+      const { name, key } = state().machine!.check!;
+      runtime.retryCheck(name, key);
+      expect(state().machine?.run?.step).toBe("connect");
+      expect(box.runs).not.toContain("true");
       await vi.waitFor(() => expect(state().machine?.run?.status).toBe("done"), wait);
       expect(state().status).toBe("connected");
       expect(state().machine?.check).toBeUndefined();

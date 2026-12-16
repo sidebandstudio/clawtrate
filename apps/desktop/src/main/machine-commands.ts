@@ -17,7 +17,8 @@ export type MachineCommand = Extract<
       | "machineForget"
       | "machineUse"
       | "machinePhoneRemove"
-      | "machineVerify";
+      | "machineVerify"
+      | "machineRetryCheck";
   }
 >;
 
@@ -32,6 +33,7 @@ export function isMachineCommand(command: BridgeCommand): command is MachineComm
     case "machineUse":
     case "machinePhoneRemove":
     case "machineVerify":
+    case "machineRetryCheck":
       return true;
     default:
       return false;
@@ -77,6 +79,8 @@ export async function answerMachineCommand<C extends MachineCommand>(
         return (await machines.forgetHere()) as Answer;
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
+      case "machineRetryCheck":
+        return machines.retryCheck(command.name, command.key) as Answer;
       case "machineVerify": {
         const link = machines.checkLink();
         if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);

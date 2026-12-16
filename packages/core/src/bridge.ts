@@ -292,6 +292,7 @@ export type BridgeCommand =
   | { type: "machineUse"; computer: "this" | "machine" }
   | { type: "machinePhoneRemove"; deviceId: string }
   | { type: "machineVerify" }
+  | { type: "machineRetryCheck"; name: string; key: number }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, carrying where the list
@@ -1305,6 +1306,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
   machineVerify: void;
+  machineRetryCheck: void;
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
@@ -3325,6 +3327,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
         throw new Error("Invalid device.");
       return { type: "phoneRemove", deviceId: command.deviceId };
+    case "machineRetryCheck":
+      if (
+        typeof command.name !== "string" ||
+        !command.name ||
+        command.name.length > MAX_SSH_NAME_CHARS ||
+        /\s/.test(command.name)
+      )
+        throw new Error("That isn't a machine's name.");
+      return {
+        type: command.type,
+        name: command.name,
+        key: count(command.key, Number.MAX_SAFE_INTEGER, "check key"),
+      };
     case "machineAdd":
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
@@ -4567,6 +4582,7 @@ class ViewerSession implements BridgeSession {
       case "machineUse":
       case "machinePhoneRemove":
       case "machineVerify":
+      case "machineRetryCheck":
       case "pairedDevices":
       case "pairedDeviceRename":
       case "pairedDeviceRemove":

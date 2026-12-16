@@ -209,6 +209,8 @@ export type MachinesRuntime = OtherComputerRuntime & {
   add(name: string): void;
   /** Connects the machine in use again over SSH, pairing again when that engine ended this device. */
   connectAgain(): void;
+  /** Retries only the ended check the window displayed. */
+  retryCheck(name: string, key: number): void;
   /**
    * This device let go there, then Clawtrate removed from the machine, then the machine forgotten
    * here. One that fails keeps the machine here, with its result.
@@ -304,6 +306,7 @@ export function withSaved(
   return { ...state, connection: { ...state.connection, saved } };
 }
 
+type Operation = "add" | "again" | "auto" | "remove";
 /** The forward a client dials through. */
 type Held = { close(): Promise<void>; streamDropped?: () => void };
 type Route = string | { dial: () => Duplex; onOpen: () => void };
@@ -360,10 +363,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let retryStops = 0;
   /**
    * Tailscale holds the try under way, on the machine `name`, for a check in the browser: its page,
-   * held here only for that try; or null once the try ended with it unanswered. `key` is when the
-   * windows' prompt opens by itself again. The next try, a switch or a quit retires it.
+   * held here only for that try, or null once it ended unanswered. Keep the operation here.
+   * Two attempts can start in the same millisecond.
    */
-  let check: { name: string; key: number; link: string | null } | null = null;
+  let checkKey = 0;
+  let check: { name: string; key: number; why: Operation; link: string | null } | null = null;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
   const phoneCodes = new Set<string>();
   const phonesJoined = new Set<string>();
@@ -560,9 +564,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       ...session,
       apply: (command) => {
         if (command.type !== "retry") return session.apply(command);
-        // Check again, once Tailscale's check held Connect again's try unanswered: that try again.
-        if (revoked && check?.link === null) connectAgain();
-        else reconnect(true);
+        reconnect(true);
         return Promise.resolve(undefined as never);
       },
     };
@@ -626,6 +628,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const endRun = async () => {
     stopRetry();
     stopRun.abort();
+    if (check !== null) {
+      check = null;
+      refresh();
+    }
     await running;
     stopRun = new AbortController();
   };
@@ -704,7 +710,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * null, a call that asked came back whole, clears it. `end` closes the try: a page still
    * unanswered is said as ended, until the next try.
    */
-  const watch = (name: string, key: number, signal: AbortSignal) => {
+  const watch = (name: string, key: number, why: Operation, signal: AbortSignal) => {
     if (check !== null) {
       check = null;
       refresh();
@@ -716,7 +722,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (!trying || signal.aborted || (page === null && check === null)) return;
       // Only the first page extends this dial.
       if (page !== null && check === null) changeWait?.(true);
-      check = page === null ? null : { name, key, link: page };
+      check = page === null ? null : { name, key, why, link: page };
       refresh();
     };
     return {
@@ -740,9 +746,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         onCheck(null);
       },
       end: () => {
+        if (!trying) return;
         trying = false;
         if (check === null) return;
-        check = signal.aborted ? null : { name, key, link: null };
+        check = signal.aborted || why === "remove" ? null : { ...check, link: null };
         refresh();
       },
     };
@@ -758,13 +765,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const link = async (
     name: string,
     signal: AbortSignal,
-    why: "add" | "again" | "auto" | "remove",
-    // The prompt opens by itself once a key: tries by themselves share their wait's, a press (Add,
-    // Connect again) has its own.
-    key = why === "auto" ? waitSince : Date.now(),
+    why: Operation,
+    key = ++checkKey,
   ): Promise<MachineResult | null> => {
     if (closed) throw new Error("Closed.");
-    const watching = watch(name, key, signal);
+    const watching = watch(name, key, why, signal);
     const pairsOnPress = why === "add" || why === "again";
     return establish(name, signal, pairsOnPress, watching).finally(watching.end);
   };
@@ -975,6 +980,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   ) => {
     if (closed || removing !== null || run?.status === "running") return;
     stopRetry();
+    check = null;
     run = { name, step, status: "running", results: {} };
     refresh();
     const { signal } = stopRun;
@@ -991,8 +997,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     void start(name, "connected", async (signal) => {
       // Reaching a new machine is its first SSH call, the one Tailscale SSH holds for its check:
       // the steps before connecting watch for it too, under the attempt's one key.
-      const key = Date.now();
-      const watching = watch(name, key, signal);
+      const key = ++checkKey;
+      const watching = watch(name, key, "add", signal);
       const { onCheck } = watching;
       try {
         const reached = await reach(transport, name, { signal, onCheck });
@@ -1252,11 +1258,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     read: (text) => computers.read(text),
     async connect(text) {
       const answer = await computers.connect(text);
-      if (answer.kind === "connected" && kept?.current) await leave();
+      if (answer.kind === "connected" && (kept?.current || check || run?.status === "running"))
+        await leave();
       return answer;
     },
     async use(computer) {
-      if (kept?.current) await leave();
+      if (kept?.current || check || run?.status === "running") await leave();
       await computers.use(computer);
     },
     async forget() {
@@ -1292,6 +1299,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     connectAgain() {
       refuseClosed();
       connectAgain();
+    },
+    retryCheck(name, key) {
+      if (!free() || run?.status === "running" || check?.link !== null) return;
+      if (check.key !== key || check.name !== name) return;
+      const { why } = check;
+      if (why === "remove") return;
+      if (why !== "add" && (!kept?.current || kept.name !== name)) return;
+      if (why === "auto" && revoked) return;
+      // Retire it before the first state change can reach another window.
+      check = null;
+      if (why === "add") add(name);
+      else if (why === "again") connectAgain();
+      else reconnect(true);
     },
     remove() {
       refuseClosed();
