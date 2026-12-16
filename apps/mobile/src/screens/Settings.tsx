@@ -77,7 +77,7 @@ import {
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
-import type { Push } from "../push.ts";
+import type { Push, PushKind } from "../push.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
@@ -90,6 +90,13 @@ const NOTIFICATIONS = "Notifications";
 /** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
 const NOTIFICATION_SETTINGS_URL = "app-settings:notifications";
 const MESSAGES = "Your messages";
+const NOTIFICATION_KINDS: { kind: PushKind; label: string; line: string | null }[] = [
+  { kind: "finished", label: "Task completed", line: null },
+  { kind: "question", label: "Bot asks a question", line: null },
+  { kind: "approval", label: "Approval required", line: null },
+  { kind: "failed", label: "Task failed", line: null },
+  { kind: "routine", label: "Scheduled routines", line: "When a routine's run ends with a reply." },
+];
 
 const sheetBody = {
   ...settingsColumn,
@@ -112,7 +119,7 @@ function FirstLine({ children }: { children: ReactNode }) {
 }
 
 /** What iOS says about Clawtrate's notifications (docs/design/push.md, 4.2), once it has said. */
-function NotificationsGroup({ push }: { push: Push }) {
+function NotificationsGroup({ push, onOpen }: { push: Push; onOpen: () => void }) {
   const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
   if (permission === null) return null;
   if (permission === "denied")
@@ -133,10 +140,7 @@ function NotificationsGroup({ push }: { push: Push }) {
   return (
     <SettingsGroup>
       {permission === "granted" ? (
-        <>
-          <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
-          {push.showWords && <ShowWordsRow showWords={push.showWords} />}
-        </>
+        <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" onPress={onOpen} />
       ) : (
         <SettingsRow
           label={NOTIFICATIONS}
@@ -150,12 +154,13 @@ function NotificationsGroup({ push }: { push: Push }) {
   );
 }
 
+const switchRow = { paddingHorizontal: S["space-4"], paddingVertical: 4 } as const;
+
 function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]> }) {
   const on = useSyncExternalStore(showWords.on.subscribe, showWords.on.get);
   return (
-    <>
-      <SettingsDivider />
-      <View style={{ paddingHorizontal: S["space-4"], paddingVertical: 4 }}>
+    <SettingsGroup>
+      <View style={switchRow}>
         <FastModeRow
           id="notifications-words"
           label="Show what bots say"
@@ -165,7 +170,34 @@ function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]>
           onSwitch={showWords.set}
         />
       </View>
-    </>
+    </SettingsGroup>
+  );
+}
+
+/** The page the Notifications row opens once they are on: what reaches this phone. */
+function NotificationsPage({ push }: { push: Push }) {
+  const { offKinds } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
+  return (
+    <ScrollView testID="notifications-settings" contentContainerStyle={sheetBody}>
+      {push.showWords && <ShowWordsRow showWords={push.showWords} />}
+      <SettingsGroup>
+        {NOTIFICATION_KINDS.map(({ kind, label, line }, i) => (
+          <View key={kind}>
+            {i > 0 && <SettingsDivider />}
+            <View style={switchRow}>
+              <FastModeRow
+                id={`notifications-${kind}`}
+                label={label}
+                on={!offKinds.includes(kind)}
+                line={line}
+                disabled={false}
+                onSwitch={(on) => push.setKind(kind, on)}
+              />
+            </View>
+          </View>
+        ))}
+      </SettingsGroup>
+    </ScrollView>
   );
 }
 
@@ -436,7 +468,8 @@ function GatewayDetails({ connection }: { connection: ConnectionState }) {
   );
 }
 
-type Page = "gateway" | "gateways" | "messages" | "conversation" | "licenses" | "providers";
+type Page =
+  "gateway" | "gateways" | "messages" | "notifications" | "conversation" | "licenses" | "providers";
 
 export function Settings({
   appearance,
@@ -651,7 +684,7 @@ export function Settings({
             onPress={sample ? undefined : () => openPage("messages")}
           />
         </SettingsGroup>
-        {push && <NotificationsGroup push={push} />}
+        {push && <NotificationsGroup push={push} onOpen={() => openPage("notifications")} />}
         {!sample && !engine && (
           <SettingsGroup title="Chats">
             <SettingsRow
@@ -712,6 +745,7 @@ export function Settings({
       gateway: { title: machine ?? W.gateway, back: "gateway-details-back" },
       gateways: { title: M.machines, back: "gateways-back" },
       messages: { title: MESSAGES, back: "messages-settings-back" },
+      notifications: { title: NOTIFICATIONS, back: "notifications-back" },
       conversation: { title: W.conversation, back: "conversation-settings-back" },
       licenses: { title: LICENSES_TITLE, back: "licenses-back" },
       providers: { title: PROVIDERS_TITLE, back: "providers-back" },
@@ -863,6 +897,7 @@ export function Settings({
                     )}
                   </ScrollView>
                 )}
+                {page === "notifications" && push && <NotificationsPage push={push} />}
                 {page === "conversation" && (
                   <ScrollView testID="conversation-settings" contentContainerStyle={sheetBody}>
                     <SettingsGroup>

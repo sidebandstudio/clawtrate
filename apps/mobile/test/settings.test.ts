@@ -44,7 +44,7 @@ import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 import type { Permission } from "../src/host/push.ts";
-import type { Push } from "../src/push.ts";
+import type { Push, PushChoices, PushKind } from "../src/push.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
@@ -1825,12 +1825,25 @@ describe("Providers in iPhone Settings on the engine", () => {
 describe("F-206: Notifications in iPhone Settings", () => {
   const connected = { ...initialState.connection, status: "connected" as const };
   /** Settings on an engine, with what iOS last said about notifications. */
-  function open(said: Permission | null) {
+  function open(said: Permission | null, showWords?: Push["showWords"]) {
     const permission = createStore<Permission | null>(said);
     const ask = vi.fn();
-    const push = { permission, ask } as unknown as Push;
+    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const setKind = vi.fn((kind: PushKind, on: boolean) =>
+      choices.set({
+        ...choices.get(),
+        offKinds: on ? choices.get().offKinds.filter((each) => each !== kind) : [kind],
+      }),
+    );
+    const push = {
+      permission,
+      ask,
+      choices,
+      setKind,
+      showWords: showWords ?? null,
+    } as unknown as Push;
     const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, { push });
-    return { renderer, permission, ask };
+    return { renderer, permission, ask, setKind };
   }
   const texts = (renderer: ReactTestRenderer) =>
     renderer.root
@@ -1846,16 +1859,39 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
-  it("allowed: says they are on, with nothing to press, after Appearance", () => {
+  const host = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+  it("allowed: says they are on after Appearance, in a row that opens their page", () => {
     const { renderer } = open("granted");
-    const row = renderer.root.find(
-      (node) => typeof node.type === "string" && node.props.testID === "notifications",
-    );
-    expect(row.props.accessibilityLabel).toBe("Notifications, On");
-    expect(row.props.onPress).toBeUndefined();
+    expect(host(renderer, "notifications")[0]!.props.accessibilityLabel).toBe("Notifications, On");
     expect(byRole(renderer, "button", "Open Settings")).toEqual([]);
     const shown = texts(renderer);
     expect(shown.indexOf("Notifications")).toBeGreaterThan(shown.indexOf("Appearance"));
+    expect(host(renderer, "notifications-settings")).toEqual([]);
+    press(renderer, "notifications");
+    expect(host(renderer, "notifications-settings")).toHaveLength(1);
+    act(() => renderer.unmount());
+  });
+
+  it("F-786: their page has a switch for each kind, all on, in the engine's order, and a switch sends the change", () => {
+    const { renderer, setKind } = open("granted");
+    press(renderer, "notifications");
+    const kinds = ["finished", "question", "approval", "failed", "routine"];
+    const switches = kinds.map((kind) => host(renderer, `notifications-${kind}`)[0]!);
+    expect(switches.map((each) => each.props.accessibilityLabel)).toEqual([
+      "Task completed",
+      "Bot asks a question",
+      "Approval required",
+      "Task failed",
+      "Scheduled routines",
+    ]);
+    expect(switches.map((each) => each.props.value)).toEqual([true, true, true, true, true]);
+    expect(texts(renderer)).toContain("When a routine's run ends with a reply.");
+    expect(host(renderer, "notifications-words")).toEqual([]);
+    act(() => switches[0]!.props.onChange({ nativeEvent: { value: false } }));
+    expect(setKind).toHaveBeenCalledExactlyOnceWith("finished", false);
+    expect(host(renderer, "notifications-finished")[0]!.props.value).toBe(false);
     act(() => renderer.unmount());
   });
 
@@ -1871,20 +1907,23 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
-  it("F-724: Show what bots say sits under On in a build with briefs, off until turned on, with one grey line", () => {
-    const words = (renderer: ReactTestRenderer) =>
-      renderer.root.findAll(
-        (node) => typeof node.type === "string" && node.props.testID === "notifications-words",
-      );
+  it("F-724: Show what bots say comes first on the Notifications page in a build with briefs, off until turned on, with one grey line", () => {
+    const words = (renderer: ReactTestRenderer) => host(renderer, "notifications-words");
     // A build without briefs offers no switch.
     const without = open("granted").renderer;
+    press(without, "notifications");
     expect(words(without)).toEqual([]);
     act(() => without.unmount());
 
     const on = createStore(false);
     const set = vi.fn((value: boolean) => on.set(value));
-    const push = { permission: createStore("granted"), showWords: { on, set } } as unknown as Push;
-    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, { push });
+    const { renderer } = open("granted", { on, set });
+    expect(words(renderer)).toEqual([]);
+    press(renderer, "notifications");
+    const shown = texts(renderer);
+    expect(
+      shown.indexOf("Shows the first words of a bot's reply. Only this phone can read them."),
+    ).toBeLessThan(shown.indexOf("When a routine's run ends with a reply."));
     expect(words(renderer)[0]!.props.value).toBe(false);
     expect(words(renderer)[0]!.props.accessibilityLabel).toBe("Show what bots say");
     expect(texts(renderer)).toContain(

@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AttachmentStore, type Bot, type BridgeCommand } from "@clawtrate/core";
+import { AttachmentStore, createStore, type Bot, type BridgeCommand } from "@clawtrate/core";
 import { createElement, Fragment, useState, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -18,6 +18,8 @@ import { WebSocket } from "ws";
 import { engine, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
 import { engineClient } from "../src/engine.ts";
+import type { Permission } from "../src/host/push.ts";
+import type { PushChoices } from "../src/push.ts";
 import { createProfileReader } from "../src/profile-read.ts";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -238,6 +240,26 @@ describe("a bot's profile on the engine", () => {
       }));
     });
     expect(toggle().props.disabled).toBe(true);
+  });
+
+  it("F-787: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
+    const chosen = await pip();
+    const permission = createStore<Permission | null>("undetermined");
+    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const setBot = vi.fn((botId: string, on: boolean) =>
+      choices.set({ offKinds: [], off: on ? [] : [botId] }),
+    );
+    runtime.mockReturnValue({ ...runtime(), push: { permission, choices, setBot } });
+    const view = await profile(chosen);
+    expect(ids(view)).not.toContain("bot-notifications");
+    act(() => permission.set("granted"));
+    const toggle = () => view.root.findByProps({ testID: "bot-notifications" });
+    expect(toggle().props.value).toBe(true);
+    expect(toggle().props.accessibilityLabel).toBe("Notifications");
+    expect(tree(view)).toContain("On this iPhone.");
+    await act(async () => toggle().props.onValueChange(false));
+    expect(setBot).toHaveBeenCalledExactlyOnceWith(chosen.botId, false);
+    expect(toggle().props.value).toBe(false);
   });
 
   it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {
