@@ -42,6 +42,7 @@ import {
   stateWord,
 } from "./words.ts";
 import { engineMachine } from "../format.ts";
+import { folderWords } from "../live.ts";
 
 type View = "main" | "account" | "change" | "memory" | "instructions" | "personality";
 
@@ -324,7 +325,7 @@ export function BotSettings({
         <BotMemory
           key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}`}
           botId={bot.id}
-          missingFolder={bot.missingFolder}
+          missingFolder={folderWords(bot)}
           visible={visible}
           name={name}
           connection={connection}

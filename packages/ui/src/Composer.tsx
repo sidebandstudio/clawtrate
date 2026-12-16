@@ -54,6 +54,7 @@ import {
   composerFor,
   couldNotStart,
   folderExplains,
+  folderWords,
   sendName,
   shelfMessages,
   unconfirmedNewTask,
@@ -1025,7 +1026,7 @@ export function Composer({
         const reason = error instanceof Error ? error.message : String(error);
         // A file read may have found the folder gone while this send was on its way.
         const now = bridge.getState().bots.find((each) => each.id === bot.id);
-        if (folderExplains(now?.missingFolder, reason)) return;
+        if (folderExplains(folderWords(now), reason)) return;
         // A link the engine refused says why on its own chip, as a refused file does.
         const linkKey = refusedTaskId(error);
         if (linkKey !== null && linkKeys.includes(linkKey))

@@ -114,6 +114,8 @@ import {
   statusLineFor,
   steersOutside,
   withOpenQuestions,
+  folderWords,
+  type FolderWords,
   type StatusLineView,
 } from "./live.ts";
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
@@ -1704,7 +1706,7 @@ function MissingFolder({
   onRemove,
 }: {
   botId: string;
-  words: NonNullable<Bot["missingFolder"]>;
+  words: FolderWords;
   onRemove: (() => void) | null;
 }) {
   const bridge = useBridge();
@@ -2242,6 +2244,7 @@ export function Conversation({
     (transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
+  const folder = folderWords(bot);
   let body: ReactNode;
   // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
   let transcriptState: "normal" | "loading" | null = null;
@@ -2455,10 +2458,10 @@ export function Conversation({
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           {body}
-          {bot.missingFolder && (
+          {folder && (
             <MissingFolder
               botId={bot.id}
-              words={bot.missingFolder}
+              words={folder}
               onRemove={
                 onDeleteBot && connection.canAdmin && !info.readOnly ? () => onDeleteBot(bot) : null
               }

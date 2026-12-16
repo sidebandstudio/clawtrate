@@ -3,27 +3,28 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 import { onEngine } from "./bots-helpers.ts";
 import { type Fixture, TASK } from "./link-chips-helpers.ts";
 
+const folderPath = "/Volumes/Work/Clawtrate/bots/otto";
 const missingFolder = {
   title: "Otto's folder is missing.",
-  reason: "Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.",
+  reason: `Put it back at ${folderPath}, or remove Otto.`,
 };
 
 const setMissing = (page: Page, missing: boolean) =>
   page.evaluate(
-    (words) => {
+    (path) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => ({
         ...state,
         bots: state.bots.map((bot) => {
           if (bot.id !== "otto") return bot;
           const next = { ...bot };
-          if (words) next.missingFolder = words;
+          if (path) next.missingFolder = path;
           else delete next.missingFolder;
           return next;
         }),
       }));
     },
-    missing ? missingFolder : null,
+    missing ? folderPath : null,
   );
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -33,14 +34,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("F-762: the chat offers to check the folder or remove the bot", async ({ page }) => {
       await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
       await page.evaluate(
-        ({ task, missingFolder }) => {
+        ({ task, missingFolder, folderPath }) => {
           const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
           clawtrateFixture.setState((state) => {
             const transcript = state.transcripts[task]!;
             return {
               ...state,
               connection: { ...state.connection, engine: true, computer: "this Mac" },
-              bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, missingFolder } : bot)),
+              bots: state.bots.map((bot) =>
+                bot.id === "otto" ? { ...bot, missingFolder: folderPath } : bot,
+              ),
               transcripts: {
                 ...state.transcripts,
                 [task]: {
@@ -61,7 +64,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             };
           });
         },
-        { task: TASK, missingFolder },
+        { task: TASK, missingFolder, folderPath },
       );
       await page.mouse.move(0, 0);
       await settle(page);

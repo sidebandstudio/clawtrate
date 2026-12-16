@@ -5,7 +5,6 @@ import {
   memoryItems,
   memoryItemSource,
   ROOT_MEMORY,
-  type Bot,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
@@ -18,6 +17,7 @@ import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
 import { fullDate, machineName } from "../format.ts";
+import type { FolderWords } from "../live.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
@@ -135,7 +135,7 @@ export function MemoryView({
   on,
 }: {
   name: string;
-  missingFolder?: Bot["missingFolder"];
+  missingFolder?: FolderWords | undefined;
   /** The machine the bot lives on. */
   where: string;
   online: boolean;
@@ -377,7 +377,7 @@ export function BotMemory({
   connection: ConnectionState;
   info: HostInfo;
   botId: string;
-  missingFolder: Bot["missingFolder"];
+  missingFolder: FolderWords | undefined;
   visible: boolean;
   name: string;
   announce: (message: string) => void;

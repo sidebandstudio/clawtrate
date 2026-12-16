@@ -315,7 +315,8 @@ export type SendLimits = {
 };
 
 export type Bot = {
-  missingFolder?: { title: string; reason: string };
+  /** Where its folder should be on the engine's machine, only while the folder is missing. */
+  missingFolder?: string;
   id: string;
   name: string;
   emoji: string | null;

@@ -26,6 +26,7 @@ import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts
 import { GrantedBar, Note, useGranted } from "./parts.tsx";
 import { clock, ENGINE_AGENT_NAMES } from "./words.ts";
 import { atStart, engineMachine } from "../format.ts";
+import { folderWords } from "../live.ts";
 
 /** What each file is called on screen: what it is, never its file name (that is in the "i" alone). */
 export const FILE_TITLE: Record<InstructionFile, string> = {
@@ -246,7 +247,7 @@ export function useInstructionsEditor({
   const bridge = useBridge();
   const state = useClawtrateState();
   const online = connection.status === "connected";
-  const missing = state.bots.find((bot) => bot.id === botId)?.missingFolder;
+  const missing = folderWords(state.bots.find((bot) => bot.id === botId));
   // On the engine, the machine the bot lives on and the agent it runs on, named where the gateway was.
   const on = engineMachine(connection);
   const place = placeOf(connection.engine === true, on);
