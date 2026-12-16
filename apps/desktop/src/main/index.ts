@@ -887,9 +887,9 @@ async function main(): Promise<void> {
   // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
   ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {
     if (process.platform !== "win32" || !fromAppPage(event)) return;
-    const at = menuAt(raw, event.sender.getZoomFactor());
     const owner = BrowserWindow.fromWebContents(event.sender);
-    if (at && owner) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
+    const at = owner && menuAt(raw, event.sender.getZoomFactor(), owner.getContentBounds());
+    if (owner && at) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
   });
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.

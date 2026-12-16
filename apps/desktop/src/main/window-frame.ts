@@ -1,7 +1,7 @@
 // The window's frame on Windows (docs/design/titlebar.md, section 2): the app draws the title row,
 // and Windows draws its own caption buttons over the row's right end, in the row's colours.
 
-import type { BrowserWindowConstructorOptions, PopupOptions } from "electron";
+import type { BrowserWindowConstructorOptions, PopupOptions, Size } from "electron";
 
 /** The title row's height, and the caption buttons' with it, in DIP. */
 export const CAPTION_HEIGHT = 40;
@@ -68,19 +68,22 @@ export function windowFrame(
 
 /**
  * Where the page asked for the window's menu: a point in its CSS px, and whether a key opened it.
- * The menu opens at the point in DIP, the page's zoom applied. Null for anything else.
+ * The menu opens at the point in DIP, the page's zoom applied, which has to fall inside the
+ * window's `content`, also in DIP. Null for anything else.
  */
 export function menuAt(
   raw: unknown,
   zoom: number,
+  content: Size,
 ): Pick<PopupOptions, "x" | "y" | "sourceType"> | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { x, y, keyboard } = raw as Record<string, unknown>;
   if (typeof x !== "number" || typeof y !== "number" || typeof keyboard !== "boolean") return null;
-  if (![x, y, zoom].every(Number.isFinite) || x < 0 || y < 0 || zoom <= 0) return null;
-  return {
-    x: Math.round(x * zoom),
-    y: Math.round(y * zoom),
-    sourceType: keyboard ? "keyboard" : "mouse",
-  };
+  if (!Number.isFinite(zoom) || zoom <= 0) return null;
+  const at = { x: Math.round(x * zoom), y: Math.round(y * zoom) };
+  // A point past the window, however large, never reaches Menu.popup, which throws on one past
+  // a 32-bit integer.
+  const inside = (value: number, size: number) => value >= 0 && value <= size;
+  if (!inside(at.x, content.width) || !inside(at.y, content.height)) return null;
+  return { ...at, sourceType: keyboard ? "keyboard" : "mouse" };
 }

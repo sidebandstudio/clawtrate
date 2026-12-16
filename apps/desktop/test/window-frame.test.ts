@@ -47,16 +47,24 @@ describe("the caption buttons' colours", () => {
 });
 
 describe("the window's menu", () => {
+  /** The window's content, 1320 × 840 DIP. */
+  const CONTENT = { width: 1320, height: 840 };
+
   it("F-523: opens where the page asked, in the window's pixels at the page's zoom", () => {
-    expect(menuAt({ x: 4, y: 36, keyboard: false }, 1)).toEqual({
+    expect(menuAt({ x: 4, y: 36, keyboard: false }, 1, CONTENT)).toEqual({
       x: 4,
       y: 36,
       sourceType: "mouse",
     });
-    expect(menuAt({ x: 4, y: 20.4, keyboard: true }, 2)).toEqual({
+    expect(menuAt({ x: 4, y: 20.4, keyboard: true }, 2, CONTENT)).toEqual({
       x: 8,
       y: 41,
       sourceType: "keyboard",
+    });
+    // To the window's far corner, and no further.
+    expect(menuAt({ x: 660, y: 420, keyboard: false }, 2, CONTENT)).toMatchObject({
+      x: 1320,
+      y: 840,
     });
   });
 
@@ -70,8 +78,31 @@ describe("the window's menu", () => {
       { x: 4, y: Number.NaN, keyboard: false },
       { x: Infinity, y: 36, keyboard: true },
     ])
-      expect(menuAt(raw, 1)).toBeNull();
-    expect(menuAt({ x: 4, y: 36, keyboard: false }, 0)).toBeNull();
-    expect(menuAt({ x: 4, y: 36, keyboard: false }, Number.NaN)).toBeNull();
+      expect(menuAt(raw, 1, CONTENT)).toBeNull();
+    expect(menuAt({ x: 4, y: 36, keyboard: false }, 0, CONTENT)).toBeNull();
+    expect(menuAt({ x: 4, y: 36, keyboard: false }, Number.NaN, CONTENT)).toBeNull();
+    expect(menuAt({ x: 4, y: 36, keyboard: false }, Infinity, CONTENT)).toBeNull();
+  });
+
+  it("F-523: refuses a point past the window, however large, which Menu.popup can't take", () => {
+    for (const [x, y, zoom] of [
+      [1321, 36, 1],
+      [4, 841, 1],
+      // Inside the page's own pixels, past the window's once zoomed.
+      [700, 36, 2],
+      // Past a 32-bit integer, alone or once zoomed.
+      [2 ** 31, 36, 1],
+      [4, 2 ** 31, 1],
+      [2 ** 30, 36, 2],
+      [Number.MAX_SAFE_INTEGER, 36, 1],
+      [Number.MAX_VALUE, 36, 1],
+      [4, Number.MAX_VALUE, 2],
+      [-Number.MAX_VALUE, 36, 1],
+      // Rounds to -1.
+      [-0.6, 36, 1],
+    ])
+      expect(menuAt({ x, y, keyboard: true }, zoom!, CONTENT)).toBeNull();
+    // A window with no content left takes no menu.
+    expect(menuAt({ x: 4, y: 36, keyboard: true }, 1, { width: 0, height: 0 })).toBeNull();
   });
 });
