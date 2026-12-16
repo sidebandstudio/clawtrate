@@ -295,6 +295,7 @@ const closeServer = (server: NetServer | undefined): Promise<void> =>
 function closedFor(clock: TurnClock, ms: number, stop: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve, reject) => {
     if (stop?.aborted) return reject(new Error("The engine was stopped before it opened."));
+    if (ms <= 0) return resolve();
     const cancel = clock.after(ms, () => {
       stop?.removeEventListener("abort", aborted);
       resolve();
