@@ -50,7 +50,7 @@ import {
   type StoredEvent,
   type TrashPlace,
 } from "../../src/index.ts";
-import { checkInstructions } from "../../src/bots/index.ts";
+import { checkInstructions, repairBot } from "../../src/bots/index.ts";
 import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED } from "../../src/wire/frames.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import {
@@ -97,6 +97,28 @@ function copyKeepingLinks(from: string, to: string): void {
     } else if (entry.isDirectory()) copyKeepingLinks(source, join(to, name));
     else cpSync(source, join(to, name));
   }
+}
+
+/**
+ * Every entry under `folder`, without following a link, by its file id: a file's bytes, a folder,
+ * a link's target.
+ */
+function everyEntry(folder: string): Record<string, string> {
+  const tree: Record<string, string> = {};
+  const visit = (path: string) => {
+    for (const name of readdirSync(path)) {
+      const full = join(path, name);
+      const entry = lstatSync(full, { bigint: true });
+      const at = `${relative(folder, full)} ${entry.ino}`;
+      if (entry.isSymbolicLink()) tree[at] = `link ${readlinkSync(full)}`;
+      else if (entry.isDirectory()) {
+        tree[at] = "folder";
+        visit(full);
+      } else tree[at] = readFileSync(full).toString("base64");
+    }
+  };
+  visit(folder);
+  return tree;
 }
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -1527,6 +1549,48 @@ describe("bots in the record", () => {
     renameSync(join(root, ".given"), folder);
     expect(moveBot(root, "found", "found-2", {}, given).id).toBe("found-2");
     expect(lstatSync(join(root, "found-2"), { bigint: true }).ino).toBe(given.ino);
+  });
+
+  it("writes a moved bot's files only in the folder it checked, though another takes the new path after the check", () => {
+    const root = tempDir("bots-");
+    createBot(root, { id: "found", name: "Found", job: "", agent: "claude" });
+    const folder = join(root, "found");
+    // So the move's repair would write one.
+    rmSync(join(folder, "CLAUDE.md"));
+    const json = readFileSync(join(folder, "bot.json"), "utf8");
+    const entry = lstatSync(folder, { bigint: true });
+    const given = { dev: entry.dev, ino: entry.ino };
+    const other = join(root, ".other");
+    mkdirSync(other);
+    writeFileSync(join(other, "notes.md"), "another folder's\n");
+    const was = everyEntry(other);
+    // Once the check finds the folder given landed at the new path, another real folder takes it.
+    const landed = join(root, "found-2");
+    let swapped = false;
+    const stat = (path: string) => {
+      const seen = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (!swapped && path === landed && seen?.ino === given.ino) {
+        swapped = true;
+        renameSync(landed, join(root, ".moved"));
+        renameSync(other, landed);
+      }
+      return seen;
+    };
+    let code: unknown = "moved";
+    try {
+      moveBot(root, "found", "found-2", { stat }, given);
+    } catch (error) {
+      code = (error as { code?: unknown }).code;
+    }
+    expect(swapped).toBe(true);
+    expect(code).toBe("invalid");
+    // The folder that took the path holds what it held, byte for byte; the one moved, its old files.
+    expect(everyEntry(landed)).toEqual(was);
+    expect(readFileSync(join(root, ".moved", "bot.json"), "utf8")).toBe(json);
+    expect(existsSync(join(root, ".moved", "CLAUDE.md"))).toBe(false);
+    // A repair held to the ids of one folder writes nothing in another at its path.
+    expect(() => repairBot(root, "found-2", given)).toThrow();
+    expect(everyEntry(landed)).toEqual(was);
   });
 
   it("tells a turn how a ready bot runs, and nothing for one that is not", async () => {

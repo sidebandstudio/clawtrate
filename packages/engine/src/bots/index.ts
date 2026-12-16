@@ -387,7 +387,9 @@ function renameOntoClaim(from: string, claim: Claim, calls: FolderCalls): void {
 /**
  * Moves a bot to the folder `to`, which must be free, and gives it that id. With `checked`, the ids
  * of the folder its caller checked, the folder at `from` must be that one, or nothing is moved, and
- * the folder that lands at `to` must be it too, or nothing is written in it.
+ * the folder that lands at `to` must be it too, or nothing is written in it. Its `bot.json` and the
+ * repair after are held to those ids at every step: another folder put at `to` meanwhile gets
+ * nothing.
  */
 export function moveBot(
   root: string,
@@ -406,9 +408,9 @@ export function moveBot(
     // Adopted under a new id, open to everyone.
     const { closedTo: _closedTo, ...open } = bot;
     const moved = { ...open, id: to };
-    writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
+    writeFile(walk(join(root, to), [], false, checked) as Folder[], "bot.json", botJson(moved));
     flushFolder(root);
-    return repairBot(root, to);
+    return repairBot(root, to, checked);
   });
 }
 
@@ -652,15 +654,17 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
 
 /**
  * The bot's folder and `bot.json`. It writes nothing unless `repair` is set; then the engine's own
- * files are put back as the engine writes them.
+ * files are put back as the engine writes them. With `whole`, the folder's ids as its caller
+ * checked them, all of it is done in that folder or not at all.
  */
 function openBot(
   root: string,
   id: string,
   how: "read" | "write" | "repair" = "write",
+  whole?: { dev: bigint; ino: bigint },
 ): { folder: string; folders: Folder[]; bot: Bot } {
   const repair = how === "repair";
-  const { folder, folders } = botFolder(root, id);
+  const { folder, folders } = botFolder(root, id, whole);
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
   // Read, a bot of any agent this engine knows opens, one a newer build made among them; work that
   // writes in it takes only an agent this engine offers, so such a bot's folder is never changed.
@@ -674,20 +678,30 @@ function openBot(
   return { folder, folders, bot };
 }
 
-/** The bot's folder, by its id, without reading its `bot.json`. */
-function botFolder(root: string, id: string): { folder: string; folders: Folder[] } {
+/**
+ * The bot's folder, by its id, without reading its `bot.json`; with `whole`, the one with those
+ * ids, held to them (see `walk`).
+ */
+function botFolder(
+  root: string,
+  id: string,
+  whole?: { dev: bigint; ino: bigint },
+): { folder: string; folders: Folder[] } {
   if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
   const folder = join(root, id);
-  return { folder, folders: walk(folder, [], false) as Folder[] };
+  return { folder, folders: walk(folder, [], false, whole) as Folder[] };
 }
 
 /** The bot's `bot.json`. It writes nothing. */
 export const readBot = (root: string, id: string): Bot =>
   guard(label(id), () => openBot(root, id, "read").bot);
 
-/** As `readBot`, then writes the engine's own files again where they differ from the engine's. */
-export const repairBot = (root: string, id: string): Bot =>
-  guard(label(id), () => openBot(root, id, "repair").bot);
+/**
+ * As `readBot`, then writes the engine's own files again where they differ from the engine's; with
+ * `whole`, only in the folder with those ids (see `openBot`).
+ */
+export const repairBot = (root: string, id: string, whole?: { dev: bigint; ino: bigint }): Bot =>
+  guard(label(id), () => openBot(root, id, "repair", whole).bot);
 
 /**
  * Every bot under the root, by folder name. Folders whose names begin with a dot are skipped; a
