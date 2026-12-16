@@ -159,6 +159,11 @@ export interface TunnelOptions {
   keepPort(): void;
   /** What the engine holds on record has gone down: its port may no longer be needed. */
   released(): void;
+  /**
+   * Whether the engine keeps a record in its home: unless said, it does. `serve` on Windows keeps
+   * none (`tunnelRecorded`).
+   */
+  recorded?: boolean;
 }
 
 export interface Tunnel {
@@ -218,21 +223,21 @@ export function readTunnelRecord(path: string): Added[] {
 }
 
 /**
- * Whether the engine keeps a record on `platform`. On Windows it adds no entry, so a record found
- * there is not its own, and is never read: Node has no `O_NOFOLLOW` there, so a link at its path
- * would be followed.
+ * Whether an engine started with `control` keeps a record. `serve` on Windows adds no entry, so a
+ * record found in its home is not its own, and is never read: Node has no `O_NOFOLLOW` there, so a
+ * link at its path would be followed. The app's engine reads one there as on any system.
  */
-const keepsRecord = (platform: NodeJS.Platform): boolean => platform !== "win32";
+export const tunnelRecorded = (control: { platform: NodeJS.Platform } | undefined): boolean =>
+  control?.platform !== "win32";
 
-/** Whether the engine in `home` on `platform` holds an entry or a leftover on record. */
-export const tunnelHolds = (home: string, platform: NodeJS.Platform): boolean =>
-  keepsRecord(platform) && readTunnelRecord(join(home, TUNNEL_RECORD)).length > 0;
+/** Whether the engine in `home` holds an entry or a leftover on record. */
+export const tunnelHolds = (home: string): boolean =>
+  readTunnelRecord(join(home, TUNNEL_RECORD)).length > 0;
 
 export function createTunnel(options: TunnelOptions): Tunnel {
-  const { starter, home, clock, keepPort, released } = options;
+  const { starter, home, clock, keepPort, released, recorded = true } = options;
   const platform = starter.platform ?? process.platform;
   const recordPath = join(home, TUNNEL_RECORD);
-  const recorded = keepsRecord(platform);
   const closing = new AbortController();
   const closed = (): boolean => closing.signal.aborted;
   const listeners = new Set<() => void>();

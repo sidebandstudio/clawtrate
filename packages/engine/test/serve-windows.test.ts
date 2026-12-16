@@ -10,14 +10,15 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { Writable } from "node:stream";
-import { ScriptedAgent } from "@clawtrate/agents";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { AgentSetUp } from "../src/agents/setup.ts";
@@ -31,6 +32,7 @@ import {
   parseControlFile,
   sealAnswer,
 } from "../src/control-windows.ts";
+import { readHomeFacts } from "../src/home-windows.ts";
 import type * as HomeWindows from "../src/home-windows.ts";
 import { LAN_NOT_ON_WINDOWS } from "../src/lan/key.ts";
 import type { LanSetUp } from "../src/lan/lan.ts";
@@ -46,6 +48,7 @@ import {
   type ControlCommandOptions,
 } from "../src/serve.ts";
 import { TUNNEL_RECORD, type TunnelStarter } from "../src/tunnel/tunnel.ts";
+import { FILES_NOT_READY } from "../src/turns/files.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
 import { DEVICE_SCOPES } from "../src/devices/devices.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
@@ -62,6 +65,13 @@ const homeCheck = vi.hoisted(() => ({
   gives: undefined as
     undefined | ((use: "serve" | "reach") => { home: string; found: "missing" | "ready" }),
   asked: [] as string[],
+  /**
+   * When set, what Windows PowerShell prints of the folders and copies of a task's files is
+   * changed by it before it is judged: no rule on disk is ever changed.
+   */
+  places: undefined as undefined | ((stdout: string, paths: readonly string[]) => string),
+  /** Each set of paths of a task's files that was judged. */
+  placesAsked: [] as string[][],
 }));
 vi.mock("../src/home-windows.ts", async (importOriginal) => {
   const real = await importOriginal<typeof HomeWindows>();
@@ -70,7 +80,16 @@ vi.mock("../src/home-windows.ts", async (importOriginal) => {
     homeCheck.asked.push(home);
     return homeCheck.gives(use);
   };
-  return { ...real, checkWindowsHome };
+  const checkWindowsPlaces: typeof real.checkWindowsPlaces = async (
+    paths,
+    read = real.readHomeFacts,
+  ) => {
+    homeCheck.placesAsked.push(paths.map(([path]) => path));
+    const { places } = homeCheck;
+    if (places === undefined) return real.checkWindowsPlaces(paths, read);
+    return real.checkWindowsPlaces(paths, async (...args) => places(await read(...args), args[0]));
+  };
+  return { ...real, checkWindowsHome, checkWindowsPlaces };
 });
 
 /** Text written to it, kept. */
@@ -201,6 +220,79 @@ async function made(peer: Peer, kind: string, payload: Frame): Promise<string> {
   expect(result).toMatchObject({ ok: true });
   return (result.made as string[])[0]!;
 }
+
+/** The owner on `port`, with the run's secret, as no person ever is under `serve`. */
+async function ownerAt(port: number): Promise<Peer> {
+  const peer = await connect(port);
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: RUN_SECRET });
+  expect(await peer.next()).toMatchObject({ t: "welcome" });
+  return peer;
+}
+
+/** A bot on the scripted agent, ready, and a task of it. */
+async function botAndTask(peer: Peer) {
+  peer.send({ t: "follow", stream: "shell" });
+  const botId = await made(peer, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+  await until(
+    peer,
+    (frame) =>
+      frame.t === "shell" &&
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+  );
+  peer.send({ t: "unfollow", stream: "shell" });
+  return { botId, taskId: await made(peer, "task.create", { botId, title: "Plan" }) };
+}
+
+/** What a call answers, once it is answered with a value. */
+async function called(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `serve-windows-${++commands}`;
+  peer.send({ t: "call", id, kind, payload });
+  const answer = await until(peer, (frame) => frame.t === "answer" && frame.id === id);
+  expect(answer).toMatchObject({ ok: true });
+  return answer.value as Frame;
+}
+
+/** A file put in `taskId` in one piece, ready to send: its id. */
+async function putFile(peer: Peer, taskId: string, name: string, bytes: Buffer): Promise<string> {
+  const { uploadId } = await called(peer, "file.put.begin", { taskId, name, size: bytes.length });
+  await called(peer, "file.put.piece", { uploadId, offset: 0, bytes: bytes.toString("base64") });
+  return (await called(peer, "file.put.end", { uploadId })).fileId as string;
+}
+
+/** Waits until the task's turns are `turns`, each its status and the line it failed with. */
+async function turnsEnded(
+  peer: Peer,
+  taskId: string,
+  turns: readonly (readonly [string, string | null])[],
+): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      peer.send({ t: "follow", stream: "task", taskId });
+      const frame = await until(peer, (each) => each.t === "task.snapshot");
+      peer.send({ t: "unfollow", stream: "task", taskId });
+      const seen = (frame.turns as Frame[]).map((turn) => [
+        turn.status,
+        turn.failureMessage ?? null,
+      ]);
+      expect(seen).toEqual(turns);
+    },
+    { timeout: 30_000, interval: 200 },
+  );
+}
+
+/**
+ * What Windows PowerShell printed, with one more rule on `folder`: everyone may read it and all
+ * that is made in it.
+ */
+const openToEveryone = (folder: string) => (stdout: string, paths: readonly string[]) => {
+  const at = paths.indexOf(folder);
+  return stdout
+    .split(/\r?\n/)
+    .map((line) =>
+      at !== -1 && line.startsWith(`${at}|`) ? `${line};0,3,${0x1200a9},S-1-1-0` : line,
+    )
+    .join("\n");
+};
 
 /**
  * The words Windows PowerShell 5.1 reads in the command at the end of `line`, as a person who
@@ -386,6 +478,78 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     expect(serving.out.text).not.toContain(token);
   });
 
+  it("judges a task's folder an earlier engine left before it copies into it or hands a copy over, and changes no rule", async () => {
+    const { personHome, home } = homes();
+    const say: ScriptStep[] = [{ type: "say", pieces: ["Read."] }];
+    const agent = () => new ScriptedAgent({ turns: [say, say, say] });
+    const first = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      agent(),
+    );
+    const me = await ownerAt(first.engine.port);
+    const { taskId } = await botAndTask(me);
+    const notes = await putFile(me, taskId, "notes.txt", Buffer.from("notes\n"));
+    await made(me, "message.send", { taskId, text: "Read", files: [notes] });
+    await turnsEnded(me, taskId, [["finished", null]]);
+    const folder = join(home, "task-files", taskId);
+    expect(readdirSync(folder)).toEqual([notes]);
+    // Made by this engine, the task's folder needed no judging.
+    expect(homeCheck.placesAsked).toEqual([]);
+    const rules = async () =>
+      (await readHomeFacts([folder], parse(folder).root, -1, false)).split(/\r?\n/)[2];
+    const before = await rules();
+    await first.stop();
+
+    // The next engine finds the folder left, and Windows says another account may read it and
+    // all that is made in it.
+    homeCheck.places = openToEveryone(folder);
+    onTestFinished(() => {
+      homeCheck.places = undefined;
+      homeCheck.placesAsked.length = 0;
+    });
+    const second = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      agent(),
+    );
+    const again = await ownerAt(second.engine.port);
+    const sheet = await putFile(again, taskId, "sheet.txt", Buffer.from("sheet\n"));
+    const refused = ["failed", FILES_NOT_READY] as const;
+    await made(again, "message.send", { taskId, text: "Read", files: [sheet] });
+    await turnsEnded(again, taskId, [["finished", null], refused]);
+    await made(again, "message.send", { taskId, text: "Again", files: [notes] });
+    await turnsEnded(again, taskId, [["finished", null], refused, refused]);
+    // Nothing was written in it, and no rule was changed.
+    expect(readdirSync(folder)).toEqual([notes]);
+    expect(homeCheck.placesAsked.flat()).toContain(folder);
+    expect(await rules()).toBe(before);
+
+    // As Windows says it is, the same folder is taken, and kept as judged. A file sent again by
+    // its id is a new one, with a folder of its own.
+    homeCheck.places = undefined;
+    await made(again, "message.send", { taskId, text: "Now", files: [sheet] });
+    await turnsEnded(again, taskId, [["finished", null], refused, refused, ["finished", null]]);
+    expect(readdirSync(folder)).toHaveLength(2);
+    expect(readdirSync(folder)).toContain(notes);
+    const asked = homeCheck.placesAsked.length;
+    await made(again, "message.send", { taskId, text: "More", files: [notes] });
+    const finished = ["finished", null] as const;
+    const taken = [finished, refused, refused, finished, finished] as const;
+    await turnsEnded(again, taskId, taken);
+    expect(homeCheck.placesAsked).toHaveLength(asked);
+
+    // Another folder put in its place since is judged anew.
+    renameSync(folder, `${folder}-before`);
+    mkdirSync(folder);
+    homeCheck.places = openToEveryone(folder);
+    await made(again, "message.send", { taskId, text: "Last", files: [notes] });
+    await turnsEnded(again, taskId, [...taken, refused]);
+    expect(homeCheck.placesAsked).toHaveLength(asked + 1);
+    expect(readdirSync(folder)).toEqual([]);
+    await second.stop();
+  }, 90_000);
+
   it("uses the full path it checked for a home given as a drive alone or from the current folder", async () => {
     const { root, personHome } = homes();
     // Where a home given from the current folder would be, were it used as given.
@@ -503,7 +667,9 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
     );
     await second.stop();
     expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
-  });
+    // Two starts and six commands, each with a home check in Windows PowerShell, around a wait
+    // of up to 30 seconds for the silent program to be reached.
+  }, 90_000);
 
   it("refuses a home reached through a junction, and a command never makes a home", async () => {
     const { root, personHome } = homes();

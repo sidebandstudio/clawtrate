@@ -12,7 +12,10 @@
 import { execFile } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import {
+  closeSync,
+  fstatSync,
   lstatSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -307,16 +310,38 @@ function removeLeft(path: string): void {
   }
 }
 
+/** Which file this start made: its disk's and its own numbers, in full, as bigints. */
+interface MadeFile {
+  dev: bigint;
+  ino: bigint;
+}
+
 /**
- * Removes `path` while it holds `text`, as this engine wrote it, in one try; else, or when it
- * can't, leaves it as a crash leaves it: the next start removes it, and a client finds no engine
- * behind it. A later try could remove a file put there since.
+ * Removes `path` while it is the file this start made, `made`, holding `text` as written, in one
+ * try; else, or when it can't, leaves it as a crash leaves it: the next start removes it, and a
+ * client finds no engine behind it. A file put there since stays, even one of the same bytes, and
+ * a later try could remove one.
  */
-function removeOurs(path: string, text: string): void {
+function removeOurs(path: string, text: string, made: MadeFile | undefined): void {
   try {
-    if (lstatSync(path).isFile() && readFileSync(path, "utf8") === text) unlinkSync(path);
+    if (made === undefined) return;
+    const found = lstatSync(path, { bigint: true });
+    const same = found.isFile() && found.dev === made.dev && found.ino === made.ino;
+    if (same && readFileSync(path, "utf8") === text) unlinkSync(path);
   } catch {
     // Left for the next start.
+  }
+}
+
+/** Writes `text` to a file made new at `path`, and gives which file it made. */
+function writeNew(path: string, text: string): MadeFile {
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    writeFileSync(fd, text);
+    const { dev, ino } = fstatSync(fd, { bigint: true });
+    return { dev, ino };
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -421,13 +446,15 @@ export async function startWindowsControl(
     });
   });
   const text = controlFileText({ port: (server.address() as AddressInfo).port, key });
+  /** The file this start made, which a move keeps; undefined until it is written. */
+  let made: MadeFile | undefined;
   /** Whether this start put its file at `path`: only then is the file there its own. */
   let published = false;
   let closing: Promise<void> | undefined;
   const shutDown = async (): Promise<void> => {
     // First, so no client is sent to an engine that is going. A file that took the place before
-    // this start's could is another program's, even holding the same bytes, and stays.
-    if (published) removeOurs(path, text);
+    // this start's could, or after, is another program's, even holding the same bytes, and stays.
+    if (published) removeOurs(path, text, made);
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
     for (const socket of open) socket.destroy();
     await stopped;
@@ -435,7 +462,7 @@ export async function startWindowsControl(
   const close = () => (closing ??= shutDown());
   try {
     // Made new in the home, the file takes the home's access list.
-    writeFileSync(fresh, text, { flag: "wx", mode: 0o600 });
+    made = writeNew(fresh, text);
     // Never over a file put there since the look above: only one this start checked was removed.
     try {
       await publish(fresh, path);
@@ -446,7 +473,7 @@ export async function startWindowsControl(
     }
   } catch (error) {
     // Nothing is left listening, or written, by a start that failed.
-    removeOurs(fresh, text);
+    removeOurs(fresh, text, made);
     await close();
     throw error;
   }

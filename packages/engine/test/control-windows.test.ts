@@ -13,6 +13,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -564,6 +565,53 @@ describe("the Windows control channel", () => {
     writeFileSync(join(home, CONTROL_FILE), other);
     await engine.close();
     expect(readFileSync(join(home, CONTROL_FILE), "utf8")).toBe(other);
+  });
+
+  it("leaves a file put in its place after it started when it closes, even one of the same bytes", async () => {
+    const { engine, home } = await engineIn();
+    const path = join(home, CONTROL_FILE);
+    const own = readFileSync(path, "utf8");
+    // Another program copies the engine's file aside, then puts the copy in its place.
+    const copy = join(home, "copy");
+    writeFileSync(copy, own);
+    unlinkSync(path);
+    renameSync(copy, path);
+    const removals = removalsTried();
+    await engine.close();
+    expect(readFileSync(path, "utf8")).toBe(own);
+    expect(removals).toEqual([]);
+    // Its own file, left in place, goes when it closes.
+    const next = await engineIn(home);
+    await next.engine.close();
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("keeps the port it kept when a start fails at its control file", async () => {
+    const home = join(tempDir("control-windows-"), "home");
+    const fixedPort = { fallback: await freePort(), free: async () => true };
+    const serve = (port?: number) =>
+      startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: agents(),
+        env: {},
+        clock: manualClock(),
+        control: { platform: "win32" },
+        fixedPort,
+        ...(port === undefined ? {} : { port }),
+      });
+    const first = await serve();
+    await first.close();
+    // Another program's file at the control file's place fails a start on another port.
+    const other = join(home, CONTROL_FILE);
+    writeFileSync(other, "another program's\n");
+    await expect(serve(await freePort())).rejects.toThrow(
+      `${other} is not the engine's control file; it is left as it is.`,
+    );
+    unlinkSync(other);
+    const again = await serve();
+    onTestFinished(() => again.close());
+    expect(again.port).toBe(first.port);
   });
 
   it("reads only a control file the engine could have written, and finds no engine without one", async () => {

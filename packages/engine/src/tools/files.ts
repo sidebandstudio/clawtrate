@@ -185,7 +185,23 @@ export function createFileStore(
       held.set(hash, (held.get(hash) ?? 0) + 1);
       try {
         ready();
-        renameSync(from, to);
+        if (!linksRefused) return renameSync(from, to);
+        // Only a file of one name goes in, and only the one looked at, before it takes the place
+        // of a file stored before: every read after would refuse one with another name.
+        const fd = openOwnFile(from);
+        try {
+          renameSync(from, to);
+          const opened = fstatSync(fd, { bigint: true });
+          const moved = lstatSync(to, { bigint: true });
+          const same =
+            moved.isFile() &&
+            moved.nlink === 1n &&
+            moved.dev === opened.dev &&
+            moved.ino === opened.ino;
+          if (!same) throw new Error(NOT_STORED);
+        } finally {
+          closeSync(fd);
+        }
       } catch (error) {
         release(hash);
         rmSync(from, { force: true });

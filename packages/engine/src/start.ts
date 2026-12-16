@@ -17,6 +17,7 @@ import { createCheckInScheduler, type CheckInScheduler } from "./checkins/schedu
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
 import { startWindowsControl } from "./control-windows.ts";
+import { checkWindowsPlaces } from "./home-windows.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
   checkImports,
@@ -46,6 +47,7 @@ import { Live } from "./turns/live.ts";
 import {
   createTunnel,
   tunnelHolds,
+  tunnelRecorded,
   TUNNEL_UNAVAILABLE_CALLERS,
   type Tunnel,
   type TunnelStarter,
@@ -360,17 +362,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
       throw new PortTakenError(port);
     }
+    const recorded = tunnelRecorded(options.control);
+    /** Whether the start has done all it does: one that fails keeps the port kept before it. */
+    let running = false;
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
      */
     const settlePort = (): void => {
       try {
-        if (server === undefined || record === undefined) return;
+        if (!running || server === undefined || record === undefined) return;
         const needed =
           fixedPort !== undefined ||
           record.deviceRows().all().length > 0 ||
-          tunnelHolds(folder, options.tunnel?.platform ?? process.platform);
+          (recorded && tunnelHolds(folder));
         if (needed) record.rememberPort(server.port);
         else record.forgetPort();
       } catch {
@@ -384,6 +389,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         clock,
         keepPort: () => record!.rememberPort(server!.port),
         released: settlePort,
+        recorded,
       });
     }
     if (options.lan !== undefined) {
@@ -437,7 +443,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
     });
     tunnel?.listening(server.port);
-    settlePort();
     // On the local network again when it was on, with the key and certificate kept: a taken port or
     // a missing certificate is said, and the engine serves on as it does without it.
     await lan?.start();
@@ -467,7 +472,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       env: { ...env },
       situation,
       tools,
-      files: (taskFiles = createTaskFiles(folder, record, files, { linksRefused })),
+      // A task's folders and copies an earlier engine left are judged by Windows PowerShell, where
+      // there is one to run.
+      files: (taskFiles = createTaskFiles(folder, record, files, {
+        linksRefused,
+        ...(linksRefused && process.platform === "win32" && { access: checkWindowsPlaces }),
+      })),
       replyFiles: createReplyFiles({
         record,
         botsRoot,
@@ -504,6 +514,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     scheduler = createCheckInScheduler({ record, clock });
     scheduler.start();
     // No agent program is looked at until a client follows the shell.
+    running = true;
+    settlePort();
   } catch (error) {
     await shutDown();
     throw error;

@@ -1083,6 +1083,31 @@ describe("the files of an engine serve runs on Windows, where links are refused"
     expect(readFileSync(other)).toEqual(Buffer.alloc(TEXT.length, 0x78));
   });
 
+  it("takes an upload in only as the file of one name it looked at, and keeps what was stored", () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = store.hold(TEXT);
+    store.release(hash);
+    mkdirSync(join(home, "uploads"));
+    const staged = join(home, "uploads", "staged");
+    writeFileSync(staged, TEXT);
+    // The finished upload, with a second name elsewhere: refused before it takes the stored
+    // file's place, and its own name goes.
+    const other = join(tempDir("engine-outside-"), "other.txt");
+    linkSync(staged, other);
+    expect(() => store.holdFile(staged, hash)).toThrow("Not a stored file.");
+    expect(existsSync(staged)).toBe(false);
+    expect(readFileSync(other)).toEqual(TEXT);
+    expect(lstatSync(store.path(hash)).nlink).toBe(1);
+    expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+    // Of one name, it goes in and is read.
+    writeFileSync(staged, TEXT);
+    store.holdFile(staged, hash);
+    store.release(hash);
+    expect(existsSync(staged)).toBe(false);
+    expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+  });
+
   it("stores bytes anew in the place of a link of the same size, never through it", () => {
     const home = join(tempDir("engine-files-"), "home");
     const store = createFileStore(home, { linksRefused: true });
