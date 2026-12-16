@@ -233,7 +233,7 @@ export function useReferences(
               type="button"
               disabled={busy}
               className="td-link td-wallpaper"
-              title="Save a copy of the current theme with this wallpaper. No API call."
+              title="Save a copy of the current theme with this wallpaper. Nothing is sent."
               onClick={install}
             >
               Set wallpaper locally
@@ -253,7 +253,7 @@ export function useReferences(
         session.refining(host) &&
         host.hasWallpaper?.() && (
           <p className="td-photo-notice">
-            Your wallpaper stays on this Mac. Attach an image to share a preview.
+            Your wallpaper stays on this device. Attach an image to share a preview.
           </p>
         )}
       {reading && (

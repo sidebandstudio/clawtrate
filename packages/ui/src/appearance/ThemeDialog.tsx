@@ -219,8 +219,8 @@ export function ThemeDialog({
         {tab === "import" ? (
           <div className="ap-import">
             <p>
-              Studio themes include the wallpaper and style. Photos are included in exported JSON.
-              Other compatible themes import their name and colors.
+              Exported Studio themes include their wallpaper. Other compatible themes import their
+              name and colors.
             </p>
             <label className="ap-file">
               <UploadIcon />

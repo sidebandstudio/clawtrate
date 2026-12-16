@@ -181,7 +181,9 @@ describe("wallpaper drawings", () => {
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(photo + "abcd");
     await expect(loadWallpaper(wallpaper, theme)).rejects.toThrow(RENDER_ERROR);
-    await expect(exportTheme(theme, "dark")).rejects.toThrow(RENDER_ERROR);
+    await expect(exportTheme(theme, "dark")).rejects.toThrow(
+      "Studio couldn't render this wallpaper. Your theme is unchanged. Try another picture.",
+    );
   });
 });
 
@@ -241,7 +243,7 @@ describe("local application", () => {
     const { store, host } = device();
     const invoke = vi.fn().mockImplementation(async () => ({ answer: host.current() }));
     const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
-    const choice = { subscription: "claude", model: "sonnet", recipient: "Anthropic" };
+    const choice = { subscription: "claude", model: "sonnet", recipient: "Claude Code" };
     session.type("cooler accents");
     session.attach([{ preview: "thumbnail", wire: "preview", wallpaper: photo }]);
     const installed = await host.wallpaper!(photo, () => true);

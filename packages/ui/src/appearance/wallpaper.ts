@@ -16,7 +16,7 @@ export const BUNDLE_LIMIT = 1_200_000;
 const PHOTO_PIXELS = 2400 * 2400;
 const TOO_LARGE = "Choose a theme file smaller than 1.2 MB.";
 export const RENDER_ERROR =
-  "Studio couldn’t render this wallpaper. Your theme is unchanged. Try a simpler scene or turn Extended theme off.";
+  "Studio couldn't render this wallpaper. Your theme is unchanged. Try another picture.";
 
 type Paint = Pick<Theme, "light" | "dark" | "look">;
 export const strengthOf = (theme: Paint) =>

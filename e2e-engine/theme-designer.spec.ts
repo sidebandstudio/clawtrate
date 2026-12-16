@@ -449,6 +449,10 @@ test("a wallpaper stays on the device, travels only in an export and comes back 
   const install = card.getByRole("button", { name: "Set wallpaper locally" });
   const message = "Saved My wallpaper on this device. No image was sent.";
   await pastePhoto(page, "#ffffff");
+  await expect(install).toHaveAttribute(
+    "title",
+    "Save a copy of the current theme with this wallpaper. Nothing is sent.",
+  );
   await install.click();
   await expect(card.getByRole("alert")).toHaveText(
     "The dark theme still has unreadable text after contrast adjustment. Your theme is unchanged.",
@@ -478,7 +482,7 @@ test("a wallpaper stays on the device, travels only in an export and comes back 
   await page.keyboard.press("ControlOrMeta+,");
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await expect(
-    card.getByText("Your wallpaper stays on this Mac. Attach an image to share a preview."),
+    card.getByText("Your wallpaper stays on this device. Attach an image to share a preview."),
   ).toBeVisible();
   await settings.getByRole("button", { name: "Options for My wallpaper", exact: true }).click();
   const downloading = page.waitForEvent("download");
