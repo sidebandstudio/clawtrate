@@ -4801,6 +4801,59 @@ describe("the iOS app", () => {
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
     it(
+      "on the engine: issue 3217: on iPhone Duo, Back from each Settings page puts Settings back where it was",
+      { tags: ["engine"] },
+      async () => {
+        if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+        const push = await standInSender();
+        // Notifications has a page only once they are allowed, and iOS keeps the answer until the
+        // app is deleted.
+        reinstall();
+        launch({ fresh: true, engine: true, push });
+        await steps("duo-settings-allow", [
+          waitFor({ id: "home" }, 120_000),
+          ...openSettings,
+          scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+          tap({ id: "notifications" }),
+          waitFor(ASKING, 30_000),
+          tap({ text: "Allow" }),
+          waitGone(ASKING, 10_000),
+          waitFor(lit("Notifications, On"), 20_000),
+          still,
+        ]);
+        const placed = async () => {
+          const boxes = await layout();
+          return Object.fromEntries(
+            ["settings", "settings-title"].map((id) => [id, boxes.get(id)?.[0]]),
+          );
+        };
+        for (const [row, page, back] of [
+          ["notifications", "notifications-settings", "notifications-back"],
+          ["bubbles-open", "messages-settings", "messages-settings-back"],
+          ["providers-open", "providers", "providers-back"],
+          ["licenses-open", "licenses", "licenses-back"],
+          ["gateway-details-open", "machines", "gateways-back"],
+        ] as const) {
+          await steps(`duo-settings-${row}`, [
+            scrollTo({ id: row }, "DOWN", SETTINGS_SCROLL_MS),
+            still,
+          ]);
+          const before = await placed();
+          expect(before.settings, "Settings before a page opens").toBeDefined();
+          await steps(`duo-settings-${page}`, [tap({ id: row }), waitFor({ id: page }, 20_000)]);
+          if (row === "notifications") await shoot("duo-settings-notifications");
+          await steps(`duo-settings-${back}`, [
+            tap({ id: back }),
+            waitFor({ id: "settings" }, 20_000),
+            still,
+          ]);
+          if (row === "notifications") await shoot("duo-settings-back-from-notifications");
+          expect(await placed(), `Settings after Back from ${page}`).toEqual(before);
+        }
+      },
+    );
+
+    it(
       "on the engine: F-622 F-668: one Back and one More stay in order around the centered chat header",
       { tags: ["engine"] },
       async () => {

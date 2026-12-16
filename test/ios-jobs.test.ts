@@ -114,6 +114,7 @@ describe("the iOS job lists", () => {
         sentFiles,
         frame,
         ...open,
+        expect.stringMatching(/^on the engine: issue 3217:/),
         expect.stringMatching(/^on the engine: F-622 F-668:/),
         expect.stringMatching(/^on the engine: F-622:/),
       ]);
