@@ -5,11 +5,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
-import { MODELS, startThemeEngine, type ThemeEngine } from "./theme-engine.ts";
+import { MODELS, startThemeEngine, type Asked, type ThemeEngine } from "./theme-engine.ts";
 
 let engine: ThemeEngine;
 test.beforeEach(async () => {
-  engine = await startThemeEngine();
+  engine = await startThemeEngine({ limits: { firstReplyMs: 60_000, longTotalMs: 120_000 } });
 });
 test.afterEach(async () => {
   await engine?.close();
@@ -85,6 +85,8 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   const before = await ground(page);
   const first = await ask(page, "midnight blue with soft gold accents", 1);
   expect(first.agent).toBe("codex");
+  expect(engine.questions[0]).toMatchObject({ wait: "long" });
+  expect(engine.questions[0]).not.toHaveProperty("effort");
   expect(first.input).toMatchObject({
     model: "gpt-6-luna",
     prompt: expect.stringContaining("midnight blue"),
@@ -123,7 +125,9 @@ test("F-775: a theme asked for in words is put in use at once, refined, and undo
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 
-test("F-775: an answer that isn't a theme is refused and nothing changes", async ({ page }) => {
+test("F-787 F-775: an answer that isn't a theme is refused and nothing changes", async ({
+  page,
+}) => {
   await appearance(page);
   const before = await ground(page);
   const asked = await ask(page, "midnight blue", 1);
@@ -139,7 +143,7 @@ test("F-775: an answer that isn't a theme is refused and nothing changes", async
   expect(await ground(page)).toBe(before);
 });
 
-test("F-775: Stop ends the question and keeps the words", async ({ page }) => {
+test("F-787 F-775: Stop ends the question and keeps the words", async ({ page }) => {
   await appearance(page);
   const asked = await ask(page, "midnight blue", 1);
   await designer(page).getByRole("button", { name: "Stop creating theme" }).click();
@@ -149,17 +153,97 @@ test("F-775: Stop ends the question and keeps the words", async ({ page }) => {
   await expect(designer(page).getByRole("alert")).toHaveCount(0);
 });
 
-test("F-775: a question past the time limit says so and keeps the words", async ({ page }) => {
+test("F-787 F-775: a question past the time limit says so and keeps the words", async ({
+  page,
+}) => {
+  engine.forgetLimits();
   // The clock is the page's own only once Appearance is open: opening it under a held clock can
   // leave the app waiting on a timer that never fires. The question's limit is set after this.
   await appearance(page);
   await page.clock.install();
   const asked = await ask(page, "midnight blue", 1);
+  expect(Object.keys(engine.questions[0]!).sort()).toEqual([
+    "model",
+    "prompt",
+    "schema",
+    "subscription",
+  ]);
+  expect(asked.input.deadlineMs).toBe(120_000);
   await page.clock.fastForward(90_000);
   await expect.poll(() => asked.stopped()).toBe(true);
   await expect(designer(page).getByRole("alert")).toHaveText("That took too long. Try again.");
   await expect(box(page)).toHaveValue("midnight blue");
 });
+
+const appearanceState = (page: Page) =>
+  page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return {
+      colors: Array.from(style)
+        .filter((key) => key.startsWith("--"))
+        .map((key) => [key, style.getPropertyValue(key)]),
+      saved: localStorage.getItem("clawtrate.saved-themes"),
+      selected: localStorage.getItem("clawtrate.themes"),
+    };
+  });
+
+test("F-787: a stopped refinement cannot repaint, save or add an Undo when its answer arrives", async ({
+  page,
+}) => {
+  await appearance(page);
+  const card = designer(page);
+  const first = await ask(page, "midnight blue", 1);
+  first.answer(JSON.stringify(MIDNIGHT));
+  await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+  const before = await appearanceState(page);
+  expect(before.saved).toContain("Midnight Gold");
+  const refinement = await ask(page, "a warmer sidebar", 2);
+  expect(refinement.input.prompt).toContain("The theme in use now:");
+  await card.getByRole("button", { name: "Stop creating theme" }).click();
+  await expect.poll(() => refinement.stopped()).toBe(true);
+  refinement.answer(JSON.stringify({ ...MIDNIGHT, dark: colours("#481f14", "#fffefe") }));
+  await expect(box(page)).toHaveValue("a warmer sidebar");
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  expect(await appearanceState(page)).toEqual(before);
+  await card.getByRole("button", { name: "Undo" }).click();
+  await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Midnight Gold", exact: true })).toHaveCount(0);
+});
+
+for (const [reason, line, end] of [
+  [
+    "the first reply times out",
+    "The model didn't start a reply within one minute. Your prompt and theme are unchanged.",
+    () => engine.advance(60_000),
+  ],
+  [
+    "the total time runs out",
+    "Studio stopped after 2 minutes. Your prompt and theme are unchanged.",
+    (asked: Asked) => {
+      asked.input.onFirstOutput!();
+      engine.advance(120_000);
+    },
+  ],
+  [
+    "the connection drops",
+    "The connection timed out. Your theme is unchanged.",
+    () => engine.reconnect(),
+  ],
+] as const) {
+  test(`F-787: keeps the words and theme when ${reason}`, async ({ page }) => {
+    await appearance(page);
+    const before = await appearanceState(page);
+    const asked = await ask(page, "midnight blue", 1);
+    expect(asked.input.firstReplyMs).toBe(60_000);
+    await end(asked);
+    await expect.poll(() => asked.stopped()).toBe(true);
+    await expect(designer(page).getByRole("alert")).toHaveText(line);
+    asked.answer(JSON.stringify(MIDNIGHT));
+    await expect(box(page)).toHaveValue("midnight blue");
+    await expect(designer(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+    expect(await appearanceState(page)).toEqual(before);
+  });
+}
 
 test("F-775: an engine from before the call shows no designer, and Appearance is as it was", async ({
   page,

@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import {
   initialState,
   type AccountsState,
+  type AgentAskEnd,
   type BridgeCommand,
   type ClawtrateBridge,
 } from "@clawtrate/core";
@@ -14,12 +15,17 @@ const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
   create(element: ReactElement): {
-    root: { findByProps(props: object): { props: Record<string, unknown> } };
+    root: {
+      findByProps(props: object): { props: Record<string, unknown> };
+      findAll(match: (node: TestNode) => boolean): TestNode[];
+    };
     toJSON(): unknown;
     unmount(): void;
   };
   act(work: () => void | Promise<void>): Promise<void>;
 };
+type TestNode = { type: unknown; props: Record<string, unknown>; children: (TestNode | string)[] };
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 export { act };
@@ -78,11 +84,12 @@ export async function mountTheme(
 ) {
   const listeners = new Set<() => void>();
   const asked: BridgeCommand[] = [];
-  const remember = (id: string) =>
+  const question: { asks?: unknown; end?: AgentAskEnd } = {};
+  const remember = (id: string, name?: string) =>
     vi.stubGlobal("localStorage", {
       getItem: (key: string) =>
         key === "clawtrate.themeDesigner"
-          ? JSON.stringify({ subscription: "work", model: id })
+          ? JSON.stringify({ subscription: "work", model: id, name })
           : null,
     });
   if (!fixed) remember("old");
@@ -103,13 +110,14 @@ export async function mountTheme(
       if (command.type === "listAskableSubscriptions")
         return {
           subscriptions: ["claude", "work"],
+          asks: question.asks,
           ownModels: {
             claude: [model],
             work: models.map((id) => ({ ...model, id, name: id })),
           },
         };
       asked.push(command);
-      return { refused: "Stopped.", kind: "stopped" };
+      return question.end ?? { refused: "Stopped.", kind: "stopped" };
     },
   } as unknown as ClawtrateBridge;
   let tree!: ReturnType<typeof create>;
@@ -118,8 +126,11 @@ export async function mountTheme(
   });
   return {
     tree,
+    bridge,
     asked,
+    question,
     remember,
+    rememberNamed: (name: string) => remember("old", name),
     picker: () => tree.root.findByProps({ className: "td-model" }).props["aria-label"],
     refresh: (next: string[]) =>
       act(() => {

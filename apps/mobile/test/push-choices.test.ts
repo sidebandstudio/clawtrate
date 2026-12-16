@@ -1,4 +1,4 @@
-// The kinds and bots switched off on this phone (F-786, F-787): kept on it, sent with the push
+// The kinds and bots switched off on this phone (F-789, F-790): kept on it, sent with the push
 // address at once and on each connection, and a deleted bot let go.
 
 import { createStore, type ClawtrateState } from "@clawtrate/core";
@@ -47,7 +47,7 @@ function setUp(
   return { push, store, sets, shell };
 }
 
-describe("F-786: notifications by kind on iPhone", () => {
+describe("F-789: notifications by kind on iPhone", () => {
   it("are all on until switched, and a switch sends every choice with the address at once", async () => {
     const { push, sets } = setUp();
     expect(push.choices.get()).toEqual({ offKinds: [], off: [] });
@@ -115,7 +115,7 @@ describe("F-786: notifications by kind on iPhone", () => {
   });
 });
 
-describe("F-787: a bot's notifications switch on iPhone", () => {
+describe("F-790: a bot's notifications switch on iPhone", () => {
   it("lets go of a bot switched off once the engine no longer lists it", () => {
     const settings = new Map<string, string>();
     const { push, store, shell } = setUp(settings);

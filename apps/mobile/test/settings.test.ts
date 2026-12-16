@@ -1883,7 +1883,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
-  it("F-786: their page has a switch for each kind, all on, in the engine's order, and a switch sends the change", () => {
+  it("F-789: their page has a switch for each kind, all on, in the engine's order, and a switch sends the change", () => {
     const { renderer, setKind } = open("granted");
     press(renderer, "notifications");
     const kinds = ["finished", "question", "approval", "failed", "routine"];
@@ -1904,7 +1904,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
-  it("F-786: on an engine that can't take kinds, their switches keep the saved values but can't change, with one grey line", () => {
+  it("F-789: on an engine that can't take kinds, their switches keep the saved values but can't change, with one grey line", () => {
     const older = { ...connected, pushKinds: false };
     const { renderer } = open("granted", undefined, older, ["failed"]);
     press(renderer, "notifications");

@@ -3935,7 +3935,7 @@ describe("the iOS app", () => {
   };
 
   it(
-    "on the engine: F-786: on iPhone, the Notifications page has a switch for each kind, all on until one is switched off",
+    "on the engine: F-789: on iPhone, the Notifications page has a switch for each kind, all on until one is switched off",
     { tags: ["engine"] },
     async () => {
       if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
@@ -3966,7 +3966,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-787: on iPhone, a bot's profile has a Notifications switch once notifications are on, on until switched off",
+    "on the engine: F-790: on iPhone, a bot's profile has a Notifications switch once notifications are on, on until switched off",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
