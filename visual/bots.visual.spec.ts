@@ -212,12 +212,12 @@ test("F-017 F-021 F-022 F-426: with no words on the row, each state is still sho
   expect(await style(bot(page, "Juniper").locator(".presence > .glyph"), "background-color")).toBe(
     await tokenBackground(page, "--warn"),
   );
-  // Working: the creature sits at its laptop, with no ring round it.
+  // Working: the creature sits at its desk, with no ring round it.
   await openFixture(page, `scene=rail-waiting&${OTTO_DISK}`, "light");
   const otto = bot(page, "Otto");
   await expect(otto).toHaveAccessibleName(/^Otto, working,/);
   await expect(otto.locator(".presence")).toHaveAttribute("data-state", "working");
-  await expect(otto.locator('.presence [data-part="laptop"]')).toHaveCount(1);
+  await expect(otto.locator('.presence [data-part="desk"]')).toHaveCount(1);
   expect(
     await otto.locator(".presence").evaluate((el) => getComputedStyle(el, "::before").opacity),
   ).toBe("0");
@@ -340,16 +340,22 @@ test("F-020: a working bot's avatar animates, and its row is named <Bot>, workin
   await expect(presence).toHaveAttribute("data-state", "working");
   // The rail holds a presence still until its observer reports it in view.
   await expect(presence).toHaveAttribute("data-onscreen", "");
-  // The creature sits at its laptop and types, tapping and snapping its claws; no ring round it.
+  // The creature sits at its desk and types, its hands patting the keys; no ring round it.
   expect(await presence.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe("0");
   const playing = (part: string) =>
     presence
       .locator(`[data-part="${part}"]`)
       .evaluateAll((all) => all.map((el) => getComputedStyle(el).animationName));
-  expect(await playing("typing")).toEqual(["av-typing"]);
-  expect(await playing("laptop")).toEqual(["av-set-down"]);
+  expect(await playing("creature")).toEqual(["av-typing"]);
+  expect(await playing("desk")).toEqual(["av-set-down"]);
+  expect(
+    await presence
+      .locator('[data-part="desk"] > [data-part="lid"]')
+      .evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe("av-hinge");
+  expect(await playing("screen-light")).toEqual(["av-screen-glow"]);
   expect(await playing("arm")).toEqual(["av-patter-left", "av-patter-right"]);
-  expect(await playing("claw")).toEqual(["av-snap", "av-snap"]);
+  expect(await playing("claw")).toEqual(["none", "none"]);
   // A bot whose task failed acts it out in the rail too: drooping, its colour faded.
   await expect(bot(page, "Pip").locator("svg.creature")).toHaveAttribute("data-state", "blocked");
   await expect(bot(page, "Pip").locator("svg.creature")).toHaveAttribute("data-muted", "");
@@ -385,8 +391,10 @@ test("F-020: a working bot's avatar animates, and its row is named <Bot>, workin
   });
   await expect(otto).not.toHaveAccessibleName(/working/);
   await expect(presence).toHaveAttribute("data-state", "idle");
-  // The laptop is shut and put away, then gone.
-  await expect(presence.locator('[data-part="laptop"]')).toHaveCount(0);
+  // The laptop is shut and put away, and stays hidden.
+  const desk = presence.locator('[data-part="desk"]');
+  expect(await desk.evaluate((el) => getComputedStyle(el).animationName)).toBe("av-stow");
+  await expect.poll(() => desk.evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
 });
 
 test("F-020: with reduced motion a working bot holds still at its open laptop, hands on the keys", async ({
@@ -402,7 +410,7 @@ test("F-020: with reduced motion a working bot holds still at its open laptop, h
       .evaluateAll((all) => all.filter((el) => getComputedStyle(el).animationName !== "none")),
   ).toHaveLength(0);
   // The laptop open, never set down halfway; its keystroke marks hidden, never caught mid-pop.
-  const laptop = presence.locator('[data-part="laptop"]');
+  const laptop = presence.locator('[data-part="desk"]');
   expect(await laptop.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
   expect(await laptop.evaluate((el) => getComputedStyle(el).scale)).toBe("none");
   expect(
@@ -426,10 +434,10 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "phone")!])
         const otto = bot(page, "Otto");
         await expect(otto).toHaveAccessibleName(/^Otto, working,/);
         const presence = otto.locator(".presence");
-        await expect(presence.locator('[data-part="laptop"]')).toHaveCount(1);
+        await expect(presence.locator('[data-part="desk"]')).toHaveCount(1);
         expect(
           await presence
-            .locator('[data-part="typing"]')
+            .locator('[data-part="creature"]')
             .evaluate((el) => getComputedStyle(el).animationName),
         ).toBe(still ? "none" : "av-typing");
         await picture(page, `bots-tiny-desk${still ? "-still" : ""}-dark-${size.name}.png`);
