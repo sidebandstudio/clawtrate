@@ -1,4 +1,9 @@
-import { MAX_QUOTE_CHARS, QUOTE_CUT_WORDS, type ReplyQuote } from "@clawtrate/core";
+import {
+  MAX_QUOTE_CHARS,
+  QUOTE_CUT_WORDS,
+  type ReplyQuote,
+  type Transcript,
+} from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -270,14 +275,83 @@ export function QuoteAction({
 
 type QuoteJump = {
   button: HTMLButtonElement;
-  scroll: HTMLElement;
+  quote: ReplyQuote;
   top: number;
-  range: Range;
+  report: (words: string) => void;
+  before?: string;
 };
 const Jump = createContext<((jump: QuoteJump) => void) | null>(null);
 
-export function QuoteNavigation({ children }: { children: ReactNode }) {
-  const [back, setBack] = useState<QuoteJump | null>(null);
+export function QuoteNavigation({
+  children,
+  transcript,
+  loadingEarlier,
+  askEarlier,
+}: {
+  children: ReactNode;
+  transcript: Transcript;
+  loadingEarlier: boolean;
+  askEarlier: (source: "quote") => boolean;
+}) {
+  const [pending, setPending] = useState<QuoteJump | null>(null);
+  const [back, setBack] = useState<{
+    button: HTMLButtonElement;
+    scroll: HTMLElement;
+    top: number;
+    range: Range;
+  } | null>(null);
+
+  const first = transcript.items[0]?.id;
+  // The read can finish before the desktop delivers its batched snapshot. Wait for
+  // a new first message, but don't request the same page twice if nothing changed.
+  const waiting = pending?.before !== undefined && pending.before === first && transcript.hasMore;
+  useEffect(() => {
+    if (!pending || loadingEarlier || !waiting) return;
+    const timer = setTimeout(() => {
+      pending.report("Couldn't load earlier messages.");
+      setPending(null);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [pending, loadingEarlier, waiting]);
+
+  useEffect(() => {
+    if (!pending || loadingEarlier || waiting) return;
+    // Measure once the transcript has restored the reader's place after a prepend.
+    const frame = requestAnimationFrame(() => {
+      const { button, quote, top, report } = pending;
+      const scroll = button.closest<HTMLElement>(".transcript");
+      if (!scroll) return setPending(null);
+      const unit = scroll.querySelector<HTMLElement>(
+        '.msg-unit[data-message="' + CSS.escape(quote.messageId) + '"]',
+      );
+      const known = transcript.items.some((item) => item.messageId === quote.messageId);
+      if (unit) {
+        const fold = unit.closest<HTMLDetailsElement>(".reply-updates");
+        if (fold) fold.open = true;
+        const found = passage(unit, quote);
+        if (found) {
+          report("");
+          setBack({ button, scroll, top, range: found.range });
+        } else report("Original unavailable.");
+      } else if (!known && first && askEarlier("quote")) {
+        report("Loading earlier messages…");
+        setPending({ ...pending, before: first });
+        return;
+      } else if (
+        known ||
+        transcript.hasMore ||
+        transcript.earlierLimit ||
+        transcript.startsInRun ||
+        transcript.status !== "ready" ||
+        transcript.behind
+      ) {
+        report("This reply isn't shown here.");
+      } else report("Original unavailable.");
+      setPending(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pending, transcript, loadingEarlier, waiting, first, askEarlier]);
+
   useLayoutEffect(() => {
     if (!back) return;
     const { scroll, range } = back;
@@ -292,7 +366,12 @@ export function QuoteNavigation({ children }: { children: ReactNode }) {
   }, [back]);
 
   return (
-    <Jump.Provider value={setBack}>
+    <Jump.Provider
+      value={(next) => {
+        pending?.report("");
+        setPending(next);
+      }}
+    >
       {children}
       {back &&
         createPortal(
@@ -301,7 +380,7 @@ export function QuoteNavigation({ children }: { children: ReactNode }) {
             className="button quote-back"
             data-size="sm"
             onClick={() => {
-              back.scroll.scrollTo(0, back.top);
+              back.scroll.scrollBy(0, back.button.getBoundingClientRect().top - back.top);
               back.button.focus({ preventScroll: true });
               setBack(null);
             }}
@@ -315,23 +394,23 @@ export function QuoteNavigation({ children }: { children: ReactNode }) {
 }
 
 export function SentReplyQuotes({ quotes }: { quotes: ReplyQuote[] }) {
-  const [missing, setMissing] = useState<ReplyQuote | null>(null);
-  const setBack = useContext(Jump);
-  function jump(button: HTMLButtonElement, quote: ReplyQuote) {
-    const scroll = button.closest<HTMLElement>(".transcript")!;
-    const unit = scroll.querySelector<HTMLElement>(
-      '.msg-unit[data-message="' + CSS.escape(quote.messageId) + '"]',
-    );
-    const found = unit && passage(unit, quote);
-    if (!setBack || !found) return setMissing(quote);
-    setMissing(null);
-    setBack({ button, scroll, top: scroll.scrollTop, range: found.range });
-  }
+  const [status, setStatus] = useState<{ index: number; words: string } | null>(null);
+  const jump = useContext(Jump);
   return (
     <div className="sent-quotes">
       {quotes.map((quote, i) => (
         <div key={i} className="quoted-passage">
-          <button type="button" onClick={(event) => jump(event.currentTarget, quote)}>
+          <button
+            type="button"
+            onClick={({ currentTarget: button }) =>
+              jump?.({
+                button,
+                quote,
+                top: button.getBoundingClientRect().top,
+                report: (words) => setStatus(words ? { index: i, words } : null),
+              })
+            }
+          >
             <b>
               {quote.from ?? "Bot"}
               {quote.cut && " · " + QUOTE_CUT_WORDS}
@@ -339,7 +418,7 @@ export function SentReplyQuotes({ quotes }: { quotes: ReplyQuote[] }) {
             <span>{quote.text}</span>
           </button>
           {quote.comment && <p>{quote.comment}</p>}
-          {missing === quote && <p role="status">Original unavailable.</p>}
+          {status?.index === i && <p role="status">{status.words}</p>}
         </div>
       ))}
     </div>

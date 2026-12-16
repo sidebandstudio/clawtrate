@@ -262,6 +262,110 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await picture(page, "unavailable");
     });
 
+    test("F-770: load earlier pages for a quoted reply and return to the same place", async ({
+      page,
+    }) => {
+      await open(page);
+      await page.evaluate(
+        ({ key, repeated, at }) => {
+          const { clawtrateFixture: host } = window as unknown as {
+            clawtrateFixture: Fixture & { send: (command: BridgeCommand) => Promise<void> };
+          };
+          const t = host.getState().transcripts[key]!;
+          const source = t.items[1]!;
+          const recent = Array.from({ length: 25 }, (_, i) => ({
+            ...t.items[0]!,
+            id: "recent-" + i,
+            messageId: "recent-" + i,
+            blocks: [{ kind: "text" as const, text: "Check frame " + i }],
+          }));
+          const sent = {
+            ...t.items[0]!,
+            id: "sent",
+            messageId: "sent",
+            blocks: [],
+            quotes: [
+              { messageId: "first", at, text: repeated, from: "Otto", comment: "Slow down here." },
+            ],
+          };
+          const show = (items: TranscriptItem[], hasMore: boolean) =>
+            host.setState((state) => ({
+              ...state,
+              transcripts: { ...state.transcripts, [key]: { ...t, items, hasMore } },
+            }));
+          const send = host.send.bind(host);
+          host.send = async (command) => {
+            if (command.type !== "loadEarlier" || command.key !== key) return send(command);
+            const items = host.getState().transcripts[key]!.items;
+            if (items[0]!.id === "recent-0")
+              await new Promise<void>((resolve) =>
+                window.addEventListener("show-earlier", () => resolve(), { once: true }),
+              );
+            // Desktop sends its batched snapshot after the command has returned.
+            requestAnimationFrame(() => {
+              if (items[0]!.id === "next") show([source, ...items], false);
+              else show([t.items[2]!, ...items], true);
+            });
+          };
+          show([...recent, sent], false);
+        },
+        { key: TASK, repeated, at: line.lastIndexOf(repeated) },
+      );
+      const bar = page.locator(".sent-quotes .quoted-passage button");
+      await bar.scrollIntoViewIfNeeded();
+      await settle(page);
+      await page.evaluate((key) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => ({
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [key]: { ...state.transcripts[key]!, hasMore: true },
+          },
+        }));
+      }, TASK);
+      await settle(page);
+      await expect(page.getByText(line)).toHaveCount(0);
+      const top = await bar.evaluate((el) => el.getBoundingClientRect().top);
+      await bar.click();
+      await expect(page.locator(".quoted-passage [role=status]")).toHaveText(
+        "Loading earlier messages…",
+      );
+      await picture(page, "earlier");
+      await page.evaluate(() => window.dispatchEvent(new Event("show-earlier")));
+      await expect(page.locator(".quote-back")).toBeVisible();
+      await expect(page.getByText(line)).toBeInViewport();
+      expect(
+        await page.evaluate(
+          () => (CSS.highlights.get("quoted")?.values().next().value as Range).startOffset,
+        ),
+      ).toBe(line.lastIndexOf(repeated));
+      await page.locator(".quote-back").click();
+      await expect
+        .poll(async () =>
+          Math.abs((await bar.evaluate((el) => el.getBoundingClientRect().top)) - top),
+        )
+        .toBeLessThan(2);
+      await expect(page.getByText("Original unavailable.")).toHaveCount(0);
+      await page.evaluate((key) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => {
+          const t = state.transcripts[key]!;
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [key]: { ...t, items: t.items.slice(1), hasMore: true, earlierLimit: true },
+            },
+          };
+        });
+      }, TASK);
+      await bar.click();
+      await expect(page.getByText("This reply isn't shown here.")).toBeVisible();
+      await expect(page.getByText("Original unavailable.")).toHaveCount(0);
+      await picture(page, "history-limit");
+    });
+
     test("F-768: only the rendered words inside a single reply can be quoted", async ({ page }) => {
       await open(page);
       await page.evaluate(() => {
