@@ -1,54 +1,36 @@
 // The packaged app launches, shows its window connected to its own engine, which runs in a process
-// of its own, and makes a bot and a task there. The tests that pair with a development gateway
-// instance of this run's own need a gateway, which the app no longer starts on; on Windows, where
-// no development gateway runs, they are skipped.
+// of its own, and makes a bot and a task there.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
-  closeSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
-  readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { createHash, createPublicKey, randomBytes } from "node:crypto";
 import { createServer, type AddressInfo } from "node:net";
-import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { devGateway } from "../e2e/global-setup.ts";
-import { openInstance } from "../tools/dev-gateway/src/cli.ts";
-import { provenEndpoint } from "../tools/dev-gateway/src/endpoint.ts";
-import { gatedSpawn, parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
-import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
+import { gatedSpawn } from "../tools/dev-gateway/src/env.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
-import { newerCopy, packagedManifest } from "../apps/desktop/packaging/newer-copy.ts";
-import { parseVersion } from "../apps/desktop/src/main/update/version.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
-import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { debuggingPort } from "./desktop-driver.ts";
-import { quitWithin, withCleanup } from "./quit.ts";
+import { quitWithin } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
-  bundleIdentifier,
   launchArgs,
   launchPlace,
   packagedExecutable,
@@ -63,36 +45,15 @@ import {
 } from "./windows.ts";
 import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
 
-const ROOT = join(import.meta.dirname, "..");
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const APP = process.env.CLAWTRATE_PACKAGED_APP!;
 const USER_DATA = process.env.CLAWTRATE_PACKAGED_USER_DATA!;
 const APP_PID = Number(process.env.CLAWTRATE_PACKAGED_PID);
-const APP_LOG = process.env.CLAWTRATE_PACKAGED_LOG ?? "";
 const SANDBOX = process.env.CLAWTRATE_PACKAGED_SANDBOX!;
 const RECORD = process.env.CLAWTRATE_PACKAGED_RECORD ?? "";
 /** Where the runner writes the first app's exit status once it has reaped it. */
 const APP_EXIT = process.env.CLAWTRATE_PACKAGED_EXIT ?? "";
-/** A made-up key for the scripted API-key sign-in: its account is `acme:packaged`. */
-const TYPED_KEY = "clawtrate-dev-key.acme.packaged";
-
-/** Whether a file, or any file under a folder, holds the value, as UTF-8 or UTF-16 text. */
-function holds(path: string, value: string): string[] {
-  if (!existsSync(path)) return [];
-  const stat = lstatSync(path);
-  if (stat.isDirectory())
-    return readdirSync(path).flatMap((name) => holds(join(path, name), value));
-  // Sockets and links (the single-instance lock's) hold no text of their own.
-  if (!stat.isFile()) return [];
-  const bytes = readFileSync(path);
-  return bytes.includes(Buffer.from(value, "utf8")) || bytes.includes(Buffer.from(value, "utf16le"))
-    ? [path]
-    : [];
-}
 const WINDOWS = process.platform === "win32";
-const NO_GATEWAY = "no development gateway runs on Windows";
-/** Why a check of pairing with a gateway is skipped while the app runs on its engine. */
-const ON_ENGINE_SKIP = "the app runs on its engine and pairs with no gateway";
 
 type Hello = { state: ClawtrateState };
 /** The window's own state, as its page has it from the main process. */
@@ -290,32 +251,6 @@ test("opens dark, with no theme chosen yet", async () => {
     ground: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
   }));
   expect(theme).toEqual({ stored: null, attribute: "dark", scheme: "dark", ground: "#101112" });
-});
-
-test("looks on this computer only in the sandbox the launch check gave it", async () => {
-  test.skip(
-    ON_ENGINE,
-    "the setup look is a gateway's: the app on its engine shows no connect screen",
-  );
-  await page.getByRole("button", { name: "Back" }).click();
-  await page
-    .getByRole("list", { name: "Where does OpenClaw run?" })
-    .getByRole("button", { name: /This computer/ })
-    .click();
-  if (WINDOWS) {
-    await expect(page.getByRole("heading", { name: "Use Advanced on Windows" })).toBeVisible();
-  } else {
-    // The run's own instance, by its profile: the only one the sandbox lets the look see.
-    await expect(page.getByRole("heading", { name: "OpenClaw is running" })).toBeVisible({
-      timeout: 60_000,
-    });
-    await expect(page.getByTestId("setup-found").locator("dl > div").nth(1)).toHaveText(
-      `Profileclawtrate-dev-${INSTANCE}`,
-    );
-  }
-  await page.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("button", { name: "Advanced" }).click();
-  await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
 });
 
 test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
@@ -619,104 +554,6 @@ test("keeps the fuses it was packaged with", async () => {
   expect(await fuseMismatches(packagedExecutable(APP), process.platform)).toEqual([]);
 });
 
-function runEndpoint() {
-  expect(INSTANCE).toMatch(/^e2e-[0-9a-f]{8}$/);
-  const endpoint = provenEndpoint({
-    instance: INSTANCE,
-    home: homedir(),
-    runDir: runDirFor(INSTANCE, join(ROOT, "tools/dev-gateway/.run")),
-    checkout: realpathSync(ROOT),
-  });
-  if ("refusal" in endpoint) throw new Error(endpoint.refusal);
-  expect(endpoint.url).toMatch(/^ws:\/\/127\.0\.0\.1:(19[2-9]\d\d)$/);
-  return endpoint;
-}
-
-/** Pairs the app global setup started with the run's instance, from its connect screen. */
-async function pair(): Promise<void> {
-  const endpoint = runEndpoint();
-  // The address-and-token form is under Advanced, which the first test opens; run alone, nothing has.
-  const address = page.getByPlaceholder("Gateway address");
-  if (!(await address.isVisible())) await page.getByRole("button", { name: "Advanced" }).click();
-
-  await address.fill(endpoint.url);
-  await page.getByPlaceholder("Gateway token, for pairing").fill(endpoint.token);
-  await page.getByRole("button", { name: "Connect" }).click();
-
-  // A fresh device identity must be approved on the gateway, over the real protocol.
-  await expect(page.getByRole("heading", { name: "Approve this device" })).toBeVisible({
-    timeout: 20_000,
-  });
-  devGateway(INSTANCE, "approve");
-
-  const bots = page.getByTestId("bot");
-  await expect(bots).toHaveCount(4, { timeout: 20_000 });
-  // The rail orders bots by recent activity (F-031), so the names are compared as a set.
-  expect((await bots.locator(".bot-name").allTextContents()).sort()).toEqual([
-    "Juniper",
-    "Marlow",
-    "Otto",
-    "Pip",
-  ]);
-}
-
-test("pairs with its own development gateway instance and shows the seeded bots", async () => {
-  test.skip(WINDOWS, NO_GATEWAY);
-  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
-  await pair();
-  await page.getByRole("button", { name: /^Otto, \d+ tasks?/ }).click();
-  await page
-    .getByRole("list", { name: "Otto's tasks" })
-    .getByTestId("task")
-    .filter({ hasText: "Disk almost full on the media box" })
-    .click();
-  await expect(page.getByTestId("transcript-turn")).toHaveCount(4);
-});
-
-test("sends a key typed into it to the gateway, and keeps it in none of its logs or data", async () => {
-  test.skip(WINDOWS, NO_GATEWAY);
-  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
-  // Admin access first: only admin connections start a sign-in.
-  await page.keyboard.press("Meta+,");
-  // Settings is a page: its list in the rail, its section where the chat was.
-  const settings = page
-    .getByRole("navigation", { name: "Settings" })
-    .or(page.getByTestId("settings"));
-  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  await settings.getByRole("button", { name: "Request admin access" }).click();
-  await expect
-    .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
-    .toMatch(/^Approved /m);
-  const connect = settings.getByRole("button", { name: "Connect an account" }).first();
-  await expect(connect).toBeVisible({ timeout: 30_000 });
-  await connect.click();
-  await settings.locator("details.b-disclosure summary").click();
-  await settings.getByRole("combobox", { name: "Provider" }).selectOption("acme");
-  const field = settings.getByTestId("api-key");
-  await field.fill(TYPED_KEY);
-  await settings.getByRole("button", { name: "Save key" }).click();
-  await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
-    timeout: 30_000,
-  });
-  await settings.getByRole("textbox", { name: "Label" }).fill("Packaged");
-  await settings.getByRole("button", { name: "Done" }).click();
-  // On the gateway: the account its key made, as the app reads it back.
-  await expect(settings.getByRole("button", { name: /^Acme · Packaged, API key/ })).toBeVisible({
-    timeout: 20_000,
-  });
-  await page.keyboard.press("Escape");
-  // Nowhere the app writes: its output (its log), every file in its data folder,
-  // and its logs folder, which `CFFIXED_USER_HOME` puts in the run's home.
-  expect(APP_LOG, "the app's log").not.toBe("");
-  expect(readFileSync(APP_LOG, "utf8").length, "the app's log has its output").toBeGreaterThan(0);
-  expect(holds(APP_LOG, TYPED_KEY)).toEqual([]);
-  expect(holds(USER_DATA, TYPED_KEY)).toEqual([]);
-  expect(
-    holds(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "home/Library/Logs/Clawtrate"), TYPED_KEY),
-  ).toEqual([]);
-  expect(await page.content()).not.toContain(TYPED_KEY);
-});
-
 test("F-561: carries the build's date and commit, and shows them under Settings → Updates", async () => {
   const updates = await page.evaluate(() =>
     (
@@ -729,85 +566,6 @@ test("F-561: carries the build's date and commit, and shows them under Settings 
     releaseDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
     commit,
   });
-  // The rest is walked once the app has paired with the development gateway: not on Windows,
-  // and not while the app runs on its engine.
-  if (WINDOWS || ON_ENGINE) return;
-  await page.keyboard.press("Meta+,");
-  // Settings is a page: its list in the rail, its section where the chat was.
-  const settings = page
-    .getByRole("navigation", { name: "Settings" })
-    .or(page.getByTestId("settings"));
-  await settings.getByRole("button", { name: "Updates", exact: true }).click();
-  const details = settings.getByTestId("build-details");
-  await details.locator("summary").click();
-  await expect(details).toContainText(commit);
-  await expect(details).toContainText(
-    `${updates.build!.releaseDate!.slice(0, 16).replace("T", " ")} UTC`,
-  );
-  await page.keyboard.press("Escape");
-});
-
-/** The label macOS shows on the app's dock icon, as Launch Services reports it; null for none. */
-function dockBadge(pid: number): string | null {
-  const out = execFileSync("lsappinfo", ["info", "-only", "StatusLabel", String(pid)], {
-    encoding: "utf8",
-  });
-  return /"label"="([^"]*)"/.exec(out)?.[1] ?? null;
-}
-
-/** A gateway method with this run's instance's own operator credentials. */
-async function gatewayCall<T>(method: string, params: unknown): Promise<T> {
-  const result = await openInstance(INSTANCE).runner.run([
-    "gateway",
-    "call",
-    method,
-    "--params",
-    JSON.stringify(params),
-    "--json",
-  ]);
-  if (result.status !== 0) throw new Error(`${method} failed:\n${result.stdout}${result.stderr}`);
-  return parseJsonOutput<T>(result.stdout);
-}
-
-test("F-023: the dock badge counts the unread tasks, and follows what the gateway says of them", async () => {
-  test.skip(WINDOWS, NO_GATEWAY);
-  // macOS shows an app's badge only while it may post notifications (Electron's
-  // setBadgeCount), a permission kept by bundle id that a check build never has.
-  test.skip(true, "a check build's bundle id has never been allowed notifications");
-  const unread = async () =>
-    (
-      await gatewayCall<{ sessions: Array<{ key: string; unread?: boolean }> }>("sessions.list", {
-        limit: 200,
-        excludeCron: true,
-        excludeSubagents: true,
-      })
-    ).sessions.filter((row) => row.unread === true);
-  // A count is shown, no more than the gateway's unread tasks: those this device has read
-  // (the one on screen, and those it opened on the way) are not counted again.
-  const listed = await unread();
-  await expect.poll(() => Number(dockBadge(APP_PID) ?? 0), { timeout: 20_000 }).toBeGreaterThan(0);
-  const shown = Number(dockBadge(APP_PID));
-  expect(shown).toBeLessThanOrEqual(listed.length);
-  // A task of Pip's, which this device never opened: read by another client, the badge takes
-  // one away; unread again, it comes back.
-  const pip = listed.find((row) => row.key.startsWith("agent:pip:"));
-  expect(pip, "an unread task of Pip's").toBeTruthy();
-  await gatewayCall("sessions.patch", { key: pip!.key, unread: false });
-  await expect.poll(() => dockBadge(APP_PID), { timeout: 20_000 }).toBe(String(shown - 1));
-  await gatewayCall("sessions.patch", { key: pip!.key, unread: true });
-  await expect.poll(() => dockBadge(APP_PID), { timeout: 20_000 }).toBe(String(shown));
-});
-
-test("keeps the device key and tokens in its own data folder, readable by the user only", () => {
-  test.skip(WINDOWS, `${NO_GATEWAY}, so the app has paired with none and written no key`);
-  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
-  const dir = join(USER_DATA, "gateway");
-  expect(statSync(dir).mode & 0o777).toBe(0o700);
-  const files = readdirSync(dir);
-  expect(files.length).toBeGreaterThan(0);
-  for (const file of files) {
-    expect(statSync(join(dir, file)).mode & 0o077, file).toBe(0);
-  }
 });
 
 test("stays on its own content", async () => {
@@ -978,424 +736,4 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     dictionaryRequests(readFileSync(netLog, "utf8")),
     "the dictionaries the network log shows requests for",
   ).toEqual([]);
-});
-
-test("opens with the same pairing and tasks after a newer build takes its place", async () => {
-  // An update in place quits the app and starts a newer build of the same
-  // bundle id, name and data folder. Here the newer build is a copy of this
-  // one with only its version raised and an ad hoc signature, so this shows
-  // the paths a signed update keeps, not Squirrel's handoff itself.
-  test.skip(WINDOWS, NO_GATEWAY);
-  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
-  test.setTimeout(300_000);
-  const gateway = join(USER_DATA, "gateway");
-  const state = () =>
-    JSON.parse(readFileSync(join(gateway, "state.json"), "utf8")) as Record<string, string>;
-  const paired = () =>
-    existsSync(join(gateway, "state.json")) &&
-    Object.keys(state()).some((name) => name.startsWith("deviceToken:"));
-  // Run alone (`--grep`), no earlier test has paired the app.
-  if (!paired()) await pair();
-  const key = readFileSync(join(gateway, "device-key.pem"));
-  const before = state();
-  expect(before.connection).toBeTruthy();
-  expect(Object.keys(before).some((name) => name.startsWith("deviceToken:"))).toBe(true);
-
-  const running = packagedManifest(APP);
-  const [major, minor, patch] = parseVersion(running.version as string)!;
-  const newer = `${major}.${minor}.${patch + 1}`;
-  const run = process.env.CLAWTRATE_PACKAGED_PLACE!;
-  const place = launchPlace(run);
-  const updated = join(run, "updated", "Clawtrate.app");
-  mkdirSync(dirname(updated));
-  await newerCopy(APP, updated, newer, join(run, "newer-scratch"));
-  // Only the version differs, so the name the data folder is derived from does not.
-  expect({ ...packagedManifest(updated), version: running.version }).toEqual(running);
-  expect(bundleIdentifier(updated)).toBe(process.env.CLAWTRATE_PACKAGED_BUNDLE_ID);
-
-  // Quit the running app as an update does, and wait for it and its helpers,
-  // with the teardown's own bounds: 15 seconds for the app, 10 for its helpers.
-  // Asked while the debugging client is attached, as the teardown asks; the
-  // 15 seconds start at SIGTERM, and closing that client runs alongside.
-  // Gone once the runner that started the app has reaped it and written how it ended.
-  const firstGone = async () => {
-    for (const end = Date.now() + 20_000; Date.now() < end; await sleep(100)) {
-      if (existsSync(APP_EXIT)) return;
-    }
-    await new Promise(() => undefined);
-  };
-  const firstQuit = await quitWithin(
-    () => process.kill(APP_PID, "SIGTERM"),
-    firstGone,
-    () => browser.close(),
-    15_000,
-  );
-  expect(firstQuit, "the app quits within 15 seconds, as an update asks it").toBe(true);
-  // A crash on the way out (SIGSEGV, another code) is not the quit an update asks for.
-  expect(
-    JSON.parse(readFileSync(APP_EXIT, "utf8")),
-    "the app quits cleanly, as an update asks it",
-  ).toEqual({ code: 0, signal: null });
-  // From the app's exit: its helpers' own 10 seconds.
-  await expect
-    .poll(() => processesUsing(USER_DATA), {
-      timeout: 10_000,
-      message: "the app's helpers end within 10 seconds of it",
-    })
-    .toEqual([]);
-
-  rmSync(join(USER_DATA, "DevToolsActivePort"), { force: true });
-  const logFd = openSync(join(run, "updated.log"), "a", 0o600);
-  // Gated until the run record names it, so the run's cleanup stops it even if this test cannot.
-  const gated = gatedSpawn(
-    spawn,
-    packagedExecutable(updated),
-    launchArgs(USER_DATA, SANDBOX, CHECKOUT),
-    { cwd: place.cwd, env: place.env, stdio: ["ignore", logFd, logFd] },
-  );
-  const next = gated.child;
-  // A shell that cannot start emits `error` and may never emit `exit`: either ends the wait.
-  let spawnError: Error | undefined;
-  const exited = new Promise((resolve) => {
-    next.once("exit", resolve);
-    next.once("error", (error) => {
-      spawnError = error;
-      resolve(undefined);
-    });
-  });
-  // Until the record names it, a failure aborts the gate, so the app never starts.
-  try {
-    const found = processIdentity(next.pid!);
-    if (found.state !== "alive")
-      throw new Error(
-        `could not record the newer build's process${spawnError ? ` (${spawnError.message})` : ""}`,
-      );
-    recordSuccessor(RECORD, { pid: next.pid!, identity: found.identity });
-  } catch (error) {
-    gated.abort();
-    closeSync(logFd);
-    throw error;
-  }
-  gated.release();
-  let second: Browser | undefined;
-  const steps = async () => {
-    const port = await debuggingPort(USER_DATA, next);
-    second = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-    await expect
-      .poll(() => second!.contexts().flatMap((context) => context.pages()).length)
-      .toBeGreaterThan(0);
-    const view = second.contexts().flatMap((context) => context.pages())[0]!;
-
-    // The sandbox requires an explicit connection. Check the saved settings before Connect
-    // can write them, then use the saved pairing with only this run's proven address.
-    await expect(view.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
-    expect(state().connection).toBe(before.connection);
-    await view.getByRole("button", { name: "Advanced" }).click();
-    await view.getByPlaceholder("Gateway address").fill(runEndpoint().url);
-    await expect(view.getByPlaceholder("Gateway token, for pairing")).toHaveValue("");
-    await view.getByRole("button", { name: "Connect" }).click();
-    const bots = view.getByTestId("bot");
-    await expect(bots).toHaveCount(4, { timeout: 30_000 });
-    await expect(view.getByPlaceholder("Gateway address")).toHaveCount(0);
-    await expect(view.getByRole("heading", { name: "Approve this device" })).toHaveCount(0);
-    // The rail may remember Otto open from before the update; open it only if not.
-    const otto = view.getByRole("button", { name: /^Otto, \d+ tasks?/ });
-    if ((await otto.getAttribute("aria-current")) !== "true") await otto.click();
-    await expect(
-      view
-        .getByRole("list", { name: "Otto's tasks" })
-        .getByTestId("task")
-        .filter({ hasText: "Disk almost full on the media box" }),
-    ).toHaveCount(1);
-    const updates = await view.evaluate(() =>
-      (
-        window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
-      ).clawtrateHost.desktopUpdates.get(),
-    );
-    expect(updates.runningVersion).toBe(newer);
-
-    // The same device key and saved connection, and a device token still saved for each
-    // gateway: the gateway may reissue the token on connect, so its value is not compared.
-    expect(readFileSync(join(gateway, "device-key.pem")).equals(key)).toBe(true);
-    const after = state();
-    expect(after.connection).toBe(before.connection);
-    for (const name of Object.keys(before).filter((each) => each.startsWith("deviceToken:")))
-      expect(after[name], name).toBeTruthy();
-  };
-  const end = async () => {
-    // Asked to quit while the debugging client is still attached, as the first
-    // app was: a SIGTERM right after that client leaves was seen to go unanswered.
-    // The 15 seconds start at SIGTERM; closing the client runs alongside.
-    const quit =
-      next.exitCode !== null || next.signalCode !== null
-        ? (await second?.close(), true)
-        : await quitWithin(
-            () => next.kill("SIGTERM"),
-            () => exited,
-            async () => second?.close(),
-            15_000,
-          );
-    const outcome = quit ? "exited" : "running";
-    if (outcome === "running") {
-      // Only the newer build, through the handle Node holds for it alone, never a PID from a list.
-      next.kill("SIGKILL");
-      await exited;
-    }
-    // The quit asked for ends with code 0, as the run's teardown requires of the
-    // first app; a crash on the way out (SIGSEGV, another code) does not.
-    const status = { code: next.exitCode, signal: next.signalCode };
-    let left: number[];
-    try {
-      // Its helpers end by themselves once it has. Any left fail the test, listed but not
-      // ended: a command line says only how a process was started, and a PID can be reused.
-      for (let i = 0; i < 50 && processesUsing(USER_DATA).length > 0; i += 1) await sleep(200);
-      left = processesUsing(USER_DATA);
-    } finally {
-      closeSync(logFd);
-    }
-    expect(outcome, "the newer build quits within 15 seconds").not.toBe("running");
-    expect(
-      status.code === 0,
-      `the newer build quits cleanly, not with ${JSON.stringify(status)}`,
-    ).toBe(true);
-    expect(left, "the newer build's helpers end within 10 seconds of it").toEqual([]);
-  };
-  // A failed step stays the test's error, and what the end then finds is printed beside it.
-  await withCleanup(steps, end);
-});
-
-/** The Keychain check runs where the release check asks for it, in a desktop session with the login keychain. */
-const KEYCHAIN_CHECK = process.env.CLAWTRATE_CHECK_KEYCHAIN === "1";
-/** The disposable default login keychain of the test account the Keychain check runs as. */
-const KEYCHAIN_PATH = process.env.CLAWTRATE_CHECK_KEYCHAIN_PATH ?? "";
-
-/**
- * Whether the item is in that keychain, from its metadata only: `security` exits 44 when
- * there is no such item, and anything else but 0 is a failure, never taken as absent.
- */
-function keychainHolds(service: string, account: string): boolean {
-  const found = spawnSync("security", [
-    "find-generic-password",
-    "-s",
-    service,
-    "-a",
-    account,
-    KEYCHAIN_PATH,
-  ]);
-  if (found.status === 0) return true;
-  if (found.status === 44) return false;
-  throw new Error(`security find-generic-password failed with ${found.status ?? found.signal}`);
-}
-
-/**
- * Launches the packaged app on a data folder under its own Keychain name, reads the
- * device id the host loaded, and quits it, with its helpers, within the teardown's bounds.
- */
-async function deviceIdUnderKeychainCheck(
-  userData: string,
-  sandbox: string,
-  hex: string,
-  dir: string,
-  act: (view: Page) => Promise<void> = async () => {},
-): Promise<string | null> {
-  const place = launchPlace(dir);
-  // The account's own home for the Security framework, so the app finds the default keychain,
-  // which the test requires to be the disposable one. Under the run's home it finds none and
-  // macOS stops the app with a "Keychain Not Found" dialog (seen on CI).
-  delete place.env.CFFIXED_USER_HOME;
-  place.env.HOME = homedir();
-  // An earlier launch's port file would name a port no app listens on now.
-  rmSync(join(userData, "DevToolsActivePort"), { force: true });
-  const logFd = openSync(join(dir, "app.log"), "a", 0o600);
-  const gated = gatedSpawn(
-    spawn,
-    packagedExecutable(APP),
-    [...launchArgs(userData, sandbox, CHECKOUT), `--clawtrate-keychain-check=${hex}`],
-    { cwd: place.cwd, env: place.env, stdio: ["ignore", logFd, logFd] },
-  );
-  const child = gated.child;
-  const exited = new Promise((resolve) => {
-    child.once("exit", resolve);
-    child.once("error", resolve);
-  });
-  try {
-    const found = processIdentity(child.pid!);
-    if (found.state !== "alive") throw new Error("could not record the app's process");
-    recordSuccessor(RECORD, { pid: child.pid!, identity: found.identity });
-  } catch (error) {
-    gated.abort();
-    closeSync(logFd);
-    throw error;
-  }
-  gated.release();
-  let cdp: Browser | undefined;
-  let shown = "";
-  let failure: unknown = null;
-  try {
-    cdp = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(userData, child)}`);
-    await expect.poll(() => cdp!.contexts().flatMap((context) => context.pages()).length).toBe(1);
-    const view = cdp.contexts().flatMap((context) => context.pages())[0]!;
-    const read = () =>
-      view.evaluate(async () => {
-        const host = (window as unknown as { clawtrateHost: { hello(): Promise<unknown> } })
-          .clawtrateHost;
-        const { state } = (await host.hello()) as { state: { connection: { deviceId: string } } };
-        return state.connection.deviceId ?? null;
-      });
-    try {
-      await expect.poll(read, { timeout: 30_000 }).not.toBe(null);
-      const deviceId = await read();
-      await act(view);
-      return deviceId;
-    } catch (error) {
-      failure = error;
-      shown = await view
-        .locator("body")
-        .innerText({ timeout: 2_000 })
-        .catch(() => "");
-      throw error;
-    }
-  } catch (error) {
-    failure ??= error;
-    throw error;
-  } finally {
-    // On a discarded CI runner only: the screen and the app's stacks, to show what holds a
-    // launch that never opened its window.
-    if (failure && process.env.CI) {
-      const out = test.info().outputPath();
-      mkdirSync(out, { recursive: true });
-      spawnSync("screencapture", ["-x", join(out, `${basename(dir)}-screen.png`)]);
-      spawnSync("sample", [
-        String(child.pid),
-        "3",
-        "-file",
-        join(out, `${basename(dir)}-sample.txt`),
-      ]);
-    }
-    const quit = await quitWithin(
-      () => child.kill("SIGTERM"),
-      () => exited,
-      async () => cdp?.close(),
-      15_000,
-    );
-    if (!quit) {
-      child.kill("SIGKILL");
-      await exited;
-    }
-    for (let i = 0; i < 50 && processesUsing(userData).length > 0; i += 1) await sleep(200);
-    closeSync(logFd);
-    // What the run saw, for a failure: the app's own lines and the page's words, which hold no
-    // credential (the test checks the log for them), and the first error.
-    if (failure || !quit)
-      console.log(
-        [
-          `--- ${dir}: ${failure ? String(failure).slice(0, 600) : "no error before the quit"}`,
-          `--- page: ${shown.slice(0, 600)}`,
-          `--- app log:`,
-          readFileSync(join(dir, "app.log"), "utf8").slice(-4_000),
-        ].join("\n"),
-      );
-    expect(quit, "the app quits within 15 seconds").toBe(true);
-    expect(processesUsing(userData), "the app's helpers end with it").toEqual([]);
-  }
-}
-
-test("keeps this device's credentials in the Keychain: a fresh build moves them out of its files once, and a relaunch reads them back and reconnects", async () => {
-  test.skip(WINDOWS, "Windows keeps credentials in its files until DPAPI is turned on");
-  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
-  test.skip(
-    !KEYCHAIN_CHECK || !KEYCHAIN_PATH,
-    "run by hand with CLAWTRATE_CHECK_KEYCHAIN=1 and CLAWTRATE_CHECK_KEYCHAIN_PATH, as a test account whose default login keychain is that disposable one",
-  );
-  test.setTimeout(300_000);
-  // Only ever a disposable keychain: the account's default must be the one named.
-  const defaultKeychain = spawnSync("security", ["default-keychain"], { encoding: "utf8" });
-  expect(defaultKeychain.status).toBe(0);
-  expect(defaultKeychain.stdout.trim().replace(/^"|"$/g, "")).toBe(KEYCHAIN_PATH);
-  // The app's name for this run alone: safeStorage keeps its key in the item with service
-  // "<name> Safe Storage" and account "<name> Key" (Electron 45's async provider, seen on CI).
-  const hex = randomBytes(8).toString("hex");
-  const name = `Clawtrate Check ${hex}`;
-  const service = `${name} Safe Storage`;
-  const account = `${name} Key`;
-  expect(keychainHolds(service, account), "no item of this run's exists before it").toBe(false);
-  const run = process.env.CLAWTRATE_PACKAGED_PLACE!;
-  const parent = join(run, "keychain");
-  mkdirSync(parent);
-  const sandbox = writeSandbox({ instance: INSTANCE, parent });
-  const userData = realpathSync.native(sandbox.appData);
-  const folder = join(userData, "gateway");
-  mkdirSync(folder, { mode: 0o700 });
-  // An earlier build's files with a pairing that works: the app this run paired, in clear text.
-  for (const file of ["device-key.pem", "state.json"])
-    writeFileSync(join(folder, file), readFileSync(join(USER_DATA, "gateway", file)), {
-      mode: 0o600,
-    });
-  const before = JSON.parse(readFileSync(join(folder, "state.json"), "utf8")) as Record<
-    string,
-    string
-  >;
-  const tokens = Object.entries(before)
-    .filter(([key]) => key.startsWith("deviceToken:"))
-    .map(([, value]) => (JSON.parse(value) as { token: string }).token);
-  expect(tokens.length).toBeGreaterThan(0);
-  const pem = readFileSync(join(folder, "device-key.pem"), "utf8");
-  const raw = createPublicKey(pem).export({ type: "spki", format: "der" }).subarray(-32);
-  const deviceId = createHash("sha256").update(raw).digest("hex");
-  const state = () =>
-    JSON.parse(readFileSync(join(folder, "state.json"), "utf8")) as Record<string, string>;
-  const secrets = [...tokens, "PRIVATE KEY"];
-
-  try {
-    // With the Keychain, the Mac app's host pairs with full control (docs/decisions.md, "On in
-    // the packaged Mac app, for a protected address"); its interface is told so.
-    const fullControl = async (view: Page) => {
-      const info = await view.evaluate(async () => {
-        const host = (window as unknown as { clawtrateHost: { hello(): Promise<unknown> } })
-          .clawtrateHost;
-        return ((await host.hello()) as { info: { fullControl?: boolean } }).info;
-      });
-      expect(info.fullControl).toBe(true);
-    };
-    expect(
-      await deviceIdUnderKeychainCheck(userData, sandbox.file, hex, join(run, "kc-1"), fullControl),
-    ).toBe(deviceId);
-    // Moved: the sealed record, and the files without a credential or the key.
-    expect(readdirSync(folder).sort()).toEqual(["credentials.bin", "state.json"]);
-    expect(Object.keys(state()).some((key) => key.startsWith("deviceToken:"))).toBe(false);
-    for (const secret of secrets) expect(holds(folder, secret)).toEqual([]);
-    expect(keychainHolds(service, account), `safeStorage keeps its key in "${service}"`).toBe(true);
-
-    // Relaunched: the same identity read back, and the saved pairing reconnects with no approval.
-    const reconnect = async (view: Page) => {
-      await view.getByRole("button", { name: "Advanced" }).click();
-      await view.getByPlaceholder("Gateway address").fill(runEndpoint().url);
-      await view.getByRole("button", { name: "Connect" }).click();
-      await expect(view.getByTestId("bot")).toHaveCount(4, { timeout: 30_000 });
-      await expect(view.getByRole("heading", { name: "Approve this device" })).toHaveCount(0);
-    };
-    expect(
-      await deviceIdUnderKeychainCheck(userData, sandbox.file, hex, join(run, "kc-2"), reconnect),
-    ).toBe(deviceId);
-    for (const secret of secrets) {
-      expect(holds(folder, secret)).toEqual([]);
-      for (const log of ["kc-1", "kc-2"])
-        expect(holds(join(run, log, "app.log"), secret)).toEqual([]);
-    }
-  } finally {
-    // This run's own item, by its exact name, account and keychain, and checked gone.
-    const removed = spawnSync("security", [
-      "delete-generic-password",
-      "-s",
-      service,
-      "-a",
-      account,
-      KEYCHAIN_PATH,
-    ]);
-    expect(
-      removed.status === 0 || removed.status === 44,
-      `security delete-generic-password ended with ${removed.status ?? removed.signal}`,
-    ).toBe(true);
-    expect(keychainHolds(service, account), "this run's item is gone after it").toBe(false);
-  }
 });

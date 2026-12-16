@@ -13,8 +13,6 @@ Clawtrate builds on open-source software, specifications, typefaces, and icon se
 - **[pdf.js](https://github.com/mozilla/pdf.js)** (Apache-2.0). Mozilla Foundation builds the PDF renderer used in the desktop and web Work pane.
 - **[highlight.js and lowlight](https://github.com/highlightjs/highlight.js)** (BSD-3-Clause / MIT). Ivan Sagalaev and highlight.js contributors, together with Titus Wormer's lowlight, provide syntax highlighting for code blocks and source files.
 - **[unified, remark, mdast, micromark, and react-markdown](https://github.com/remarkjs/react-markdown)** (MIT). Titus Wormer, Espen Hovlandsdal, and the unified collective build the Markdown and GitHub Flavored Markdown parsers used for transcripts, file previews, and formatted copy.
-- **[Noble cryptography](https://github.com/paulmillr/noble-curves)** (MIT). Paul Miller builds @noble/ciphers, @noble/curves, and @noble/hashes used for end-to-end relay encryption and device signing.
-- **[Noise Protocol Framework and Cacophony](https://noiseprotocol.org/)** (Public domain / Unlicense). Trevor Perrin authored the Noise Protocol Framework specification (revision 34) implemented by the relay channel, and the Cacophony project provides the test vectors that verify it.
 
 ## Fonts and third-party logos
 

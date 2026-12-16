@@ -16,7 +16,6 @@ describe("the web preview host's mode", () => {
     expect(hostMode({ "dev-gateway": true }, {})).toBe("gateway");
     expect(hostMode({ "no-access-token": true }, {})).toBe("gateway");
     expect(hostMode({ "read-only": true }, {})).toBe("gateway");
-    expect(hostMode({ "setup-look": true }, {})).toBe("gateway");
     expect(hostMode({ private: true }, {})).toBe("gateway");
     expect(hostMode({ "data-dir": "/tmp/x" }, {})).toBe("gateway");
   });

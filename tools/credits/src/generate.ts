@@ -451,13 +451,7 @@ function buildLogoNotices(manual: ManualCredits, target: TargetPlatform): Notice
 export function buildDesktopNotices(root = REPO_ROOT): NoticeEntry[] {
   const manual = readManual(root);
   const allPackages = walkRuntimePackages(
-    [
-      "apps/desktop",
-      "packages/ui",
-      "packages/core",
-      "packages/relay-protocol",
-      ...engineWorkspaces(root),
-    ],
+    ["apps/desktop", "packages/ui", "packages/core", ...engineWorkspaces(root)],
     root,
   );
 
@@ -640,16 +634,12 @@ export function buildMobileLicenses(root = REPO_ROOT): {
     "@novnc/novnc",
     "react-native-webview",
   ]);
-  const mobilePackages = walkRuntimePackages(
-    ["apps/mobile", "packages/core", "packages/relay-protocol"],
-    root,
-    {
-      stopWalk: MOBILE_STOP_WALK,
-      notShipped: MOBILE_NOT_SHIPPED,
-      // apps/mobile imports only pure helper modules from packages/ui, not its web dependencies.
-      skipRootWorkspaces: new Set(["@clawtrate/ui"]),
-    },
-  ).filter((pkg) => !handledOnMobile.has(pkg.name));
+  const mobilePackages = walkRuntimePackages(["apps/mobile", "packages/core"], root, {
+    stopWalk: MOBILE_STOP_WALK,
+    notShipped: MOBILE_NOT_SHIPPED,
+    // apps/mobile imports only pure helper modules from packages/ui, not its web dependencies.
+    skipRootWorkspaces: new Set(["@clawtrate/ui"]),
+  }).filter((pkg) => !handledOnMobile.has(pkg.name));
 
   const grouped = groupPackagesByNotice(mobilePackages, "libraries").map((entry) => {
     const headerLines: string[] = [];

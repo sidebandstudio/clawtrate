@@ -34,7 +34,13 @@ export function linkTarget(
 export const TASK_CAP = 4;
 
 export type RunState =
-  "waiting" | "failed" | "blocked" | "done-with-failures" | "working" | "stopped" | "queued";
+  | "waiting"
+  | "failed"
+  | "blocked"
+  | "done-with-failures"
+  | "working"
+  | "stopped"
+  | "queued";
 
 export type BotSummary = {
   /** The task with the latest activity, across all of the bot's tasks. */

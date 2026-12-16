@@ -33,7 +33,8 @@ vi.mock(import("node:fs"), async (original) => {
   vi.spyOn(fs, "watch").mockImplementation((...args: unknown[]) => {
     const folder = fs.statSync(args[0] as string).isDirectory();
     const listener = args.find((arg) => typeof arg === "function") as
-      ((event: string, filename: string | null) => void) | undefined;
+      | ((event: string, filename: string | null) => void)
+      | undefined;
     let closed = false;
     const watcher = Object.assign(new EventEmitter(), {
       close() {

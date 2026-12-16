@@ -296,7 +296,9 @@ export type CopyPlan = {
 
 /** An instruction file of the source: there with its line count, absent, or too large. */
 export type CopySourceFile =
-  { state: "present"; lines: number } | { state: "missing" } | { state: "too-large" };
+  | { state: "present"; lines: number }
+  | { state: "missing" }
+  | { state: "too-large" };
 
 /** What Duplicate shows of the bot it copies, read when the dialog opens. */
 export type BotCopySource = {

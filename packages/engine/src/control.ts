@@ -70,7 +70,8 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
 };
 
 export type ControlAnswer =
-  ({ ok: true } & Record<string, unknown>) | { ok: false; reason: string };
+  | ({ ok: true } & Record<string, unknown>)
+  | { ok: false; reason: string };
 
 /** What the control socket answers with: the server's owner calls and the engine's own facts. */
 export interface ControlEngine {

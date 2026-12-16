@@ -14,7 +14,9 @@ import { collectBytes } from "./work/content.ts";
 import { noteRow, pictureFile } from "./work/reader-steps.ts";
 
 type Shown =
-  { status: "loading" } | { status: "shown"; url: string } | { status: "failed"; message: string };
+  | { status: "loading" }
+  | { status: "shown"; url: string }
+  | { status: "failed"; message: string };
 
 /** The text a picture is read out as: what it was asked to show, when the gateway says. */
 export function pictureAlt(picture: ChatPicture): string {

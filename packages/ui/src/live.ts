@@ -50,7 +50,14 @@ import { machineName } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
-  "idle" | "thinking" | "working" | "waiting" | "blocked" | "done" | "failed" | "stopped";
+  | "idle"
+  | "thinking"
+  | "working"
+  | "waiting"
+  | "blocked"
+  | "done"
+  | "failed"
+  | "stopped";
 
 /** The task's run that is running, waiting or stopping. */
 export function currentRun(transcript: Transcript | undefined): Run | undefined {

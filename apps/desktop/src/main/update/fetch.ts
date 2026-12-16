@@ -8,7 +8,11 @@ import { get as httpsGet } from "node:https";
 import { rootCertificates } from "node:tls";
 
 export type FetchCause =
-  "unreachable" | "timed-out" | "http-status" | "redirect-refused" | "too-large";
+  | "unreachable"
+  | "timed-out"
+  | "http-status"
+  | "redirect-refused"
+  | "too-large";
 
 export class FetchRefused extends Error {
   readonly reason: FetchCause;

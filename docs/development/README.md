@@ -30,7 +30,7 @@ The engine runs the scripted agent in place of Claude Code and Codex, so no agen
 
 ### The gateway mode
 
-The web preview's gateway mode is being removed with the rest of the gateway code. New work must not use it. It runs only when asked: with `--gateway`, or with any flag that only a gateway takes (`--dev-gateway`, `--no-access-token`, `--read-only`, `--setup-look`, `--private` or `--data-dir`). [`apps/desktop/src/web-host/main.ts`](../../apps/desktop/src/web-host/main.ts) lists the flags at its top. The end-to-end tests under `e2e/` still start their hosts this way.
+The web preview's gateway mode is being removed with the rest of the legacy gateway code. New work must not use it. It runs only when asked: with `--gateway`, or with a flag that only a gateway takes (`--dev-gateway`, `--no-access-token`, `--read-only`, `--private` or `--data-dir`). [`apps/desktop/src/web-host/main.ts`](../../apps/desktop/src/web-host/main.ts) lists the flags at its top.
 
 ## The desktop app
 

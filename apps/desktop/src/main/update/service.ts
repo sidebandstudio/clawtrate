@@ -836,7 +836,10 @@ export class DesktopUpdateService {
     const version = state.version;
     const fail = (
       reason:
-        UpdateInstallRefusal | "attempt-not-saved" | "installer-failed" | "mac-updater-refused",
+        | UpdateInstallRefusal
+        | "attempt-not-saved"
+        | "installer-failed"
+        | "mac-updater-refused",
     ) => {
       this.retireFile();
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
