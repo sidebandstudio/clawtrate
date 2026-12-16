@@ -290,6 +290,29 @@ export async function openFixture(page: Page, query: string, theme: Theme = "dar
     .toBe(true);
 }
 
+/**
+ * Press a file's row in the transcript, which opens it in the Work pane. A diagram in a message is
+ * one line until it draws and a picture after, so the rows under it move as it draws, and a press
+ * that began on a row before it moved lands on nothing. So every diagram in the transcript has
+ * drawn, or said why it wasn't, and its picture has its size, before the press.
+ */
+export async function pressFileRow(page: Page, row: Locator): Promise<void> {
+  await row.waitFor();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.locator(".md-diagram-drawing")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      transcript
+        .locator(".md-diagram img")
+        .evaluateAll((all: HTMLImageElement[]) =>
+          all.every((img) => img.complete && img.naturalWidth > 0),
+        ),
+    )
+    .toBe(true);
+  await row.scrollIntoViewIfNeeded();
+  await row.click();
+}
+
 // The fixture's answers are held and then let through by the check, not left to a page timer:
 // on a loaded machine the check can look too late, or the timer can stay unfired for longer than
 // the check waits (#248, #252).
