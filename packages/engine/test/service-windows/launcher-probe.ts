@@ -36,7 +36,7 @@ export const TOKEN_OF_NODE = [
 ].join("\n");
 
 if (import.meta.main) {
-  const [mode, file, ...args] = process.argv.slice(2);
+  const [mode, file, expected] = process.argv.slice(2);
   if (!file) throw new Error("Missing probe path.");
   if (mode === "child") {
     const shell = join(
@@ -75,15 +75,16 @@ if (import.meta.main) {
       { flag: "wx" },
     );
   } else if (mode === "launch") {
-    const [expected, ...words] = args;
+    const { CLAWTRATE_LAUNCH_WORDS: words, ...env } = process.env;
+    if (!words) throw new Error("Missing launcher arguments.");
     const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
     if (hash !== expected)
       throw new Error("The installed launcher differs from the production image.");
     const report = join(dirname(file), "launcher-probe.json");
     try {
-      const child = spawnSync(file, words, {
+      const child = spawnSync(file, words.split(" "), {
         env: {
-          ...process.env,
+          ...env,
           NODE_OPTIONS: "--invalid-if-passed-to-node",
           CLAWTRATE_ENGINE_SERVICE: "0",
           UNRELATED: "leave out",

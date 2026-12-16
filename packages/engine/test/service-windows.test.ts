@@ -27,6 +27,7 @@ import { join, win32 } from "node:path";
 import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -1213,41 +1214,93 @@ async function ownToken() {
   return { sid, elevated: elevated === "1" };
 }
 
+// Process.Start with credentials uses CreateProcessWithLogonW. Its 1024-character limit
+// includes the executable, which .NET always quotes, and the space before the arguments.
+function accountLine(node: string, args: string[], stage: string) {
+  const line = args.map(windowsArg).join(" ");
+  const length = `"${node}" ${line}`.length;
+  if (length >= 1024)
+    throw new Error(`Command too long for Windows during ${stage} (${length} characters).`);
+  return { line, length };
+}
+
+function probeCommand(probe: string, launcher: string, spec: LauncherSpec) {
+  const hash = createHash("sha256").update(launcherImage(MARKER, LAUNCHER_VERSION)).digest("hex");
+  return {
+    args: [probe, "launch", launcher, hash],
+    // Only the probe needs these words. Each is a letter and base64url, with no spaces.
+    env: { CLAWTRATE_LAUNCH_WORDS: launcherArgs(spec).join(" ") },
+  };
+}
+
+function accountJson(text: string, stage: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Invalid JSON from the standard account during ${stage}.`);
+  }
+}
+
+it("F-766: the account command fits Windows even when the launcher's arguments would overflow it", () => {
+  const program = "C:\\Program Files\\Node 26\\node.exe";
+  const probe = "C:\\Shared files\\launch test\\launcher-probe.mts";
+  const home = "C:\\Test homes\\Zoë ü";
+  const launcher = win32.join(home, ".clawtrate-engine", LAUNCHER_FILE);
+  const args = [probe, "child", win32.join(win32.dirname(launcher), "launcher-probe.json")];
+  const values = { HOME: home, PATH: "C:\\Windows\\System32", [SERVICE_ENV]: "1" };
+  const command = probeCommand(probe, launcher, { program, args, kept: WINDOWS_KEPT, values });
+  const words = command.env.CLAWTRATE_LAUNCH_WORDS.split(" ");
+  expect(() => accountLine(program, [...command.args, ...words], "launcher probe")).toThrow(
+    /too long/,
+  );
+  const { line } = accountLine(program, command.args, "launcher probe");
+  expect(`"${program}" ${line}`.length).toBeLessThan(1024);
+  expect(windowsArgs(line)).toEqual(command.args);
+  expect(parseLauncherArgs(words)).toMatchObject({ program, args, values });
+});
+
 /** Run the unmodified launcher directly as this user. No Task Scheduler session is needed. */
 async function checkDirectLaunch(
   folder: string,
   launcher: string,
   person: string,
   sid: string,
-  runNode: (args: string[]) => Promise<{ code: number | null; text: string }>,
+  runNode: (
+    args: string[],
+    env: Record<string, string>,
+  ) => Promise<{ code: number | null; text: string }>,
 ) {
   const probe = join(folder, "launcher-probe.mts");
   copyFileSync(fileURLToPath(new URL("service-windows/launcher-probe.ts", import.meta.url)), probe);
   const path = win32.join(process.env.SystemRoot!, "System32");
-  const args = launcherArgs({
+  const command = probeCommand(probe, launcher, {
     program: process.execPath,
     args: [probe, "child", join(win32.dirname(launcher), "launcher-probe.json")],
     kept: WINDOWS_KEPT,
     values: { HOME: person, PATH: path, [SERVICE_ENV]: "1" },
   });
-  const hash = createHash("sha256").update(launcherImage(MARKER, LAUNCHER_VERSION)).digest("hex");
-  const result = await runNode([probe, "launch", launcher, hash, ...args]);
+  const result = await runNode(command.args, command.env);
   expect(result.code, "The account could not check and run the installed launcher.").toBe(0);
-  const { pid, code, seen } = JSON.parse(result.text) as {
+  const { pid, code, seen } = accountJson(result.text, "launcher probe") as {
     pid: number;
     code: number;
-    seen: { names: string[] };
+    seen: {
+      names: string[];
+      identity: string;
+      home: string;
+      path: string;
+      parent: number;
+      marker: string;
+      execArgv: string[];
+    };
   };
   expect(code, "The production launcher or its Node child failed.").toBe(0);
   expect(pid).toBeGreaterThan(0);
-  expect(seen).toMatchObject({
-    parent: pid,
-    identity: `${sid}|0`,
-    home: person,
-    path,
-    marker: "1",
-    execArgv: [],
-  });
+  expect(seen.parent).toBe(pid);
+  expect(seen.identity === `${sid}|0`, "Expected the target user's non-elevated child.").toBe(true);
+  expect(seen.home === person && seen.path === path, "Unexpected child HOME or PATH.").toBe(true);
+  expect(seen.marker).toBe("1");
+  expect(isDeepStrictEqual(seen.execArgv, []), "Unexpected Node options in the child.").toBe(true);
   const kept = new Set(WINDOWS_KEPT.map((name) => name.toUpperCase()));
   expect(seen.names.filter((name) => !kept.has(name.toUpperCase())).sort()).toEqual(
     ["HOME", "PATH", SERVICE_ENV].sort(),
@@ -1472,9 +1525,15 @@ describe.runIf(process.platform === "win32")(
         await read();
         stop();
         expect(await exitOf(plain)).toEqual({ code: 7, signal: null });
-        await checkDirectLaunch(dir, launcher, dir, sid, async (args) => {
+        await checkDirectLaunch(dir, launcher, dir, sid, async (args, env) => {
           const ran = spawnSync(process.execPath, args, {
-            env: { SystemRoot: process.env.SystemRoot, USERPROFILE: dir, TEMP: dir, TMP: dir },
+            env: {
+              ...env,
+              SystemRoot: process.env.SystemRoot,
+              USERPROFILE: dir,
+              TEMP: dir,
+              TMP: dir,
+            },
             windowsHide: true,
             timeout: 45_000,
             encoding: "utf8",
@@ -2659,22 +2718,17 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       // 13 characters: for a password over 14, net user stops to ask whether to go on, and with no
       // one to answer it fails.
       const password = `Ct!${randomBytes(6).toString("base64url")}9a`;
-      /** net.exe with `args`: its exit code, and what it said with the password taken out. */
+      // Neither the command nor its output belongs in a failure message.
       const net = (args: string[]) =>
-        new Promise<{ code: number | null; said: string }>((resolve) => {
+        new Promise<number | null>((resolve) => {
           const child = spawn(win32.join(system32, "net.exe"), args, {
-            stdio: ["ignore", "pipe", "pipe"],
+            stdio: "ignore",
           });
-          let said = "";
-          for (const stream of [child.stdout, child.stderr]) {
-            stream.on("data", (chunk: Buffer) => (said += chunk.toString("latin1")));
-          }
-          child.once("close", (code) =>
-            resolve({ code, said: said.replaceAll(password, "<password>").trim() }),
-          );
+          child.once("error", () => resolve(null));
+          child.once("close", resolve);
         });
       const added = await net(["user", account, password, "/add"]);
-      expect(added.code, `net user ${account} <password> /add said: ${added.said}`).toBe(0);
+      expect(added, "Could not create the disposable standard account.").toBe(0);
       onTestFinished(async () => {
         await net(["user", account, "/delete"]);
       });
@@ -2684,7 +2738,12 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       const file = await buildEngine(shared, "1.2.3-test.6");
       onTestFinished(() => rmSync(shared, { recursive: true, force: true }));
       /** Node as the disposable account, with its own profile. */
-      const nodeAsAccount = async (args: string[]) => {
+      const nodeAsAccount = async (
+        stage: string,
+        args: string[],
+        env: Record<string, string> = {},
+      ) => {
+        const { line, length } = accountLine(process.execPath, args, stage);
         const said = await runWindowsPowerShell(
           [
             "$ErrorActionPreference = 'Stop'",
@@ -2698,6 +2757,7 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
             "$start.LoadUserProfile = $true",
             "$start.UseShellExecute = $false",
             "$start.RedirectStandardOutput = $true",
+            "$start.StandardOutputEncoding = [Text.Encoding]::UTF8",
             "$start.WorkingDirectory = $env:CLAWTRATE_SHARED",
             // The account's own profile, which its first logon here makes.
             "$folder = [IO.Path]::Combine([IO.Path]::GetDirectoryName($env:PUBLIC), $env:CLAWTRATE_ACCOUNT)",
@@ -2708,73 +2768,104 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
             "$start.EnvironmentVariables['PATH'] = $env:CLAWTRATE_PATH",
             "$start.EnvironmentVariables.Remove('CLAWTRATE_PASSWORD')",
             "$start.EnvironmentVariables.Remove('CLAWTRATE_LINE')",
-            "$p = [Diagnostics.Process]::Start($start)",
+            "try { $p = [Diagnostics.Process]::Start($start) } catch {",
+            "  [Console]::Out.Write('start|' + $_.Exception.GetBaseException().NativeErrorCode)",
+            "  exit",
+            "}",
             "$reading = $p.StandardOutput.ReadToEndAsync()",
-            "if (-not $p.WaitForExit(50000)) { $p.Kill(); throw 'The account''s command did not end.' }",
+            "if (-not $p.WaitForExit(50000)) { $p.Kill(); [Console]::Out.Write('timeout'); exit }",
             "$out = $reading.GetAwaiter().GetResult()",
             "[Console]::Out.Write('ran|' + $p.ExitCode + '|' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($out)))",
           ].join("\n"),
           {
+            ...env,
             CLAWTRATE_PASSWORD: password,
             CLAWTRATE_ACCOUNT: account,
             CLAWTRATE_NODE: process.execPath,
-            CLAWTRATE_LINE: args.map(windowsArg).join(" "),
+            CLAWTRATE_LINE: line,
             CLAWTRATE_SHARED: shared,
             CLAWTRATE_PATH: system32,
             PUBLIC: publicDir,
             COMPUTERNAME: process.env.COMPUTERNAME ?? ".",
           },
-        );
-        const [, code, out] = said.trim().split("|");
-        const text = Buffer.from(out ?? "", "base64").toString("utf8");
+        ).catch(() => {
+          // execFile's error includes the encoded script.
+          throw new Error(`PowerShell failed during ${stage}.`);
+        });
+        const [kind, code, out] = said.trim().split("|");
+        if (kind === "start") {
+          throw new Error(
+            `Process.Start failed during ${stage} (Win32 ${Number(code)}, ${length} characters).`,
+          );
+        }
+        if (kind === "timeout") throw new Error(`Standard account timed out during ${stage}.`);
+        if (kind !== "ran" || out === undefined) throw new Error(`Missing result during ${stage}.`);
+        const text = Buffer.from(out, "base64").toString("utf8");
         return { code: Number(code), text };
       };
-      const asAccount = async (args: string[]) => {
-        const { code, text } = await nodeAsAccount([file, "service", ...args]);
-        console.log(
-          `As the ordinary account, service ${args.join(" ")} ended ${code}: ${text.trim()}`,
-        );
-        return JSON.parse(text.trim().split("\n").at(-1) ?? "null") as Record<string, unknown>;
+      const asAccount = async (action: "install" | "status" | "uninstall") => {
+        const { code, text } = await nodeAsAccount(action, [file, "service", action, "--json"]);
+        return accountJson(
+          text.trim().split("\n").at(-1) ?? "",
+          `${action} (exit ${code})`,
+        ) as Record<string, unknown>;
       };
       const sid = (
         await runWindowsPowerShell(
           "[Console]::Out.Write([Security.Principal.NTAccount]::new($env:CLAWTRATE_ACCOUNT).Translate([Security.Principal.SecurityIdentifier]).Value)",
           { CLAWTRATE_ACCOUNT: account },
-        )
+        ).catch(() => {
+          throw new Error("Could not resolve the disposable account's SID.");
+        })
       ).trim();
       const name = `${TASK_PREFIX}${sid}`;
       onTestFinished(async () => {
-        await asAccount(["uninstall", "--json"]).catch(() => undefined);
+        await asAccount("uninstall").catch(() => undefined);
       }, 120_000);
       // Registered by that account for itself. Task Scheduler can't start it now, as the account
       // has never logged in: it says so and keeps the task for that account's next login.
-      const installed = await asAccount(["install", "--json"]);
+      const installed = await asAccount("install");
       expect(
         installed.refused === "no-session" ||
           (installed.installed === true && installed.unit === name),
+        "Unexpected service install result for the standard account.",
       ).toBe(true);
-      expect(await registered(name)).toEqual({
-        user: sid,
-        logonType: 3,
-        runLevel: 0,
-        logonUsers: [sid],
-        repeats: ["PT1M"],
+      const task = await registered(name).catch(() => {
+        throw new Error("Could not read the standard account's task.");
       });
+      expect(
+        isDeepStrictEqual(task, {
+          user: sid,
+          logonType: 3,
+          runLevel: 0,
+          logonUsers: [sid],
+          repeats: ["PT1M"],
+        }),
+        "Unexpected task registration for the standard account.",
+      ).toBe(true);
       // Its status, as that account reads it.
-      expect(await asAccount(["status", "--json"])).toMatchObject({ installed: true, unit: name });
+      const status = await asAccount("status");
+      expect(status.installed === true && status.unit === name, "Unexpected service status.").toBe(
+        true,
+      );
       // This account has no interactive session. Check the very file install wrote by starting
       // it directly, with a short Node probe in place of the long-running engine.
       const person = join(win32.dirname(publicDir), account);
       const launcher = join(defaultServeHome(person), LAUNCHER_FILE);
       try {
-        await checkDirectLaunch(shared, launcher, person, sid, nodeAsAccount);
+        await checkDirectLaunch(shared, launcher, person, sid, (args, env) =>
+          nodeAsAccount("launcher probe", args, env),
+        );
       } finally {
-        expect(await asAccount(["uninstall", "--json"])).toEqual({
-          installed: false,
-          unit: name,
-          removed: true,
-        });
-        await expect(registered(name)).rejects.toThrow();
+        expect(
+          isDeepStrictEqual(await asAccount("uninstall"), {
+            installed: false,
+            unit: name,
+            removed: true,
+          }),
+          "Unexpected service uninstall result.",
+        ).toBe(true);
+        await expect(registered(name).then(() => "still registered")).rejects.toThrow();
       }
     },
   );
