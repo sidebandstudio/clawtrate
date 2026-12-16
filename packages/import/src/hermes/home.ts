@@ -189,6 +189,7 @@ function readProfile(context: Context, id: string, profile: Profile, active: boo
     name: meta.name ?? id,
     ...(picture === undefined ? {} : { picture }),
     workspace: dir,
+    copyRoots: { workspace: profile },
     active,
     ...(meta.previousNames.length > 0 ? { previousNames: meta.previousNames } : {}),
     ...(settings.model === undefined ? {} : { model: settings.model }),

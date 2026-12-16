@@ -153,6 +153,8 @@ export type OpenClawChat = {
   skipped: Skipped[];
 };
 
+type CopyRoot = { path: string; seen: RootSeen };
+
 export type OpenClawBot = {
   source: SourceId;
   id: string;
@@ -163,6 +165,8 @@ export type OpenClawBot = {
   /** The bot's folder: an OpenClaw workspace, or a Hermes profile; none when it was not found. */
   workspace?: string;
   agentDir?: string;
+  /** Each source as this bot saw it. The same path can change between bots or roles. */
+  copyRoots?: { workspace?: CopyRoot; agent?: CopyRoot; homeSkills?: CopyRoot };
   /** The profile Hermes had active (Hermes). */
   active?: boolean;
   /** Names the bot had before (Hermes's `previous_names`). */
@@ -196,8 +200,8 @@ export type OpenClawHome = {
   defaultBot?: string;
   skipped: Skipped[];
   /**
-   * The folders the reader took as given, by path, with where each led then: the home, and each
-   * bot's workspace and agent folder (a Hermes profile's folder is its workspace).
+   * The home and each bot's workspace and agent folder as first seen by path.
+   * A Hermes profile's folder is its workspace. Copies use the bot's own observations.
    */
   roots: Record<string, RootSeen>;
 };

@@ -14,6 +14,7 @@ import {
   writeFileSync,
   type PathLike,
 } from "node:fs";
+import type * as Fs from "node:fs";
 import type * as FsPromises from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -101,9 +102,24 @@ const pulled = vi.hoisted(() => ({
   afterRootCheck: undefined as { root: string; run: () => void } | undefined,
   /** Each runs once, after the copy next finds the entry at its path below a root. */
   afterFind: new Map<string, () => void>(),
+  /** Runs once after the reader looks up this path. */
+  afterLook: undefined as { path: string; run: () => void } | undefined,
   /** Runs once, after the next read of a home. */
   afterRead: undefined as (() => void) | undefined,
 }));
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof Fs>();
+  const lstatSync = ((path: PathLike, ...rest: never[]) => {
+    const stat = original.lstatSync(path, ...rest);
+    const armed = pulled.afterLook;
+    if (armed?.path === String(path)) {
+      pulled.afterLook = undefined;
+      armed.run();
+    }
+    return stat;
+  }) as typeof original.lstatSync;
+  return { ...original, lstatSync, default: { ...original, lstatSync } };
+});
 vi.mock("@clawtrate/import", async (importOriginal) => {
   const original = await importOriginal<typeof Import>();
   const counted = <T extends Import.OpenClawHome>(home: T): T => {
@@ -328,24 +344,13 @@ async function importAll(e: Engine, agent = "codex", drain = true): Promise<Impo
   return row();
 }
 
-/**
- * Every bot of the one home there is, brought over, with each folder in `swapped` replaced by a
- * junction to its target just after the import's own read of the home: the preview's read and the
- * import's see plain folders. Nothing under a replaced folder is opened through `node:fs/promises`.
- */
-async function importSwapped(
-  e: Engine,
-  swapped: readonly (readonly [folder: string, target: string])[],
-): Promise<ImportRow> {
+/** Arm a folder change for the import's own read after the preview has finished. */
+async function importAfterPreview(e: Engine, arm: () => void): Promise<ImportRow> {
   const { homes } = (await ask(e.peer, "read", "import.homes", {})) as { homes: { id: string }[] };
   const home = homes[0]?.id as string;
   const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
-  pulled.afterRead = () => {
-    for (const [folder, target] of swapped) {
-      rmSync(folder, { recursive: true });
-      symlinkSync(target, folder, "junction");
-    }
-  };
+  arm();
+  onTestFinished(() => void (pulled.afterLook = undefined));
   onTestFinished(() => void (pulled.afterRead = undefined));
   looked.opened.length = 0;
   const bots = preview.bots.map((bot) => bot.source);
@@ -356,11 +361,31 @@ async function importSwapped(
   })) as string[];
   await e.worker.drain();
   expect(pulled.afterRead).toBeUndefined();
+  return e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
+}
+
+/**
+ * Every bot of the one home there is, brought over, with each folder in `swapped` replaced by a
+ * junction to its target just after the import's own read of the home: the preview's read and the
+ * import's see plain folders. Nothing under a replaced folder is opened through `node:fs/promises`.
+ */
+async function importSwapped(
+  e: Engine,
+  swapped: readonly (readonly [folder: string, target: string])[],
+): Promise<ImportRow> {
+  const row = await importAfterPreview(e, () => {
+    pulled.afterRead = () => {
+      for (const [folder, target] of swapped) {
+        rmSync(folder, { recursive: true });
+        symlinkSync(target, folder, "junction");
+      }
+    };
+  });
   const through = looked.opened.filter((path) =>
     swapped.some(([folder]) => path.startsWith(`${folder}${sep}`)),
   );
   expect(through).toEqual([]);
-  return e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
+  return row;
 }
 
 /** Every file under `folder` with its bytes. */
@@ -862,6 +887,100 @@ describe("bringing bots over", () => {
       expect(row.status).toBe("done");
       expect(row.bots[0]?.left).toMatchObject({ filesNotPlain: 1 });
       expectNoDecoy(e);
+    },
+  );
+
+  it.each(["stable", "replaced"])(
+    "uses each bot's own view of a shared workspace and agent folder when they are %s",
+    async (state) => {
+      const root = realpathSync.native(tempDir("oc-shared-"));
+      const dir = join(root, "openclaw");
+      const workspace = join(root, "work");
+      const agentDir = join(root, "agent");
+      const list = ["first", "second"].map((id) => ({
+        id,
+        workspace,
+        agentDir,
+        identity: { avatar: "avatar.png" },
+      }));
+      write(join(dir, "openclaw.json"), JSON.stringify({ agents: { list } }));
+      const put = (text: string) => {
+        write(join(workspace, "SOUL.md"), text);
+        write(join(workspace, "avatar.png"), PNG);
+        write(join(workspace, "skills/local/SKILL.md"), text);
+        write(join(workspace, ".agents/skills/project/SKILL.md"), text);
+        write(join(agentDir, "skills/own/SKILL.md"), text);
+      };
+      put("original");
+      // The first bot's chat lookup follows its file and skill reads, before the second bot.
+      mkdirSync(join(dir, "agents/first/agent"), { recursive: true });
+      const e = await engine({ home: root, env: { OPENCLAW_STATE_DIR: dir } });
+      const row = await importAfterPreview(e, () => {
+        pulled.afterLook = {
+          path: join(dir, "agents/first/agent/openclaw-agent.sqlite"),
+          run() {
+            if (state === "stable") return;
+            renameSync(workspace, join(root, "old-work"));
+            renameSync(agentDir, join(root, "old-agent"));
+            put("replacement");
+          },
+        };
+      });
+      expect(pulled.afterLook).toBeUndefined();
+      expect(row.status).toBe("done");
+      expect(row.bots).toHaveLength(2);
+      for (const [index, bot] of row.bots.entries()) {
+        const here = join(e.botsRoot, bot.botId as string);
+        if (index === 0 && state === "replaced") {
+          expect(bot.left).toMatchObject({
+            filesVanished: 1,
+            pictureUnreadable: 1,
+            skillsUnreadable: 3,
+          });
+          expect(bot.came.files).toBeUndefined();
+          expect(bot.came.skills).toBeUndefined();
+          expect(e.record.shell().bots[index]?.picture).toBeNull();
+          continue;
+        }
+        expect(bot.came).toMatchObject({ files: 1, skills: 3 });
+        expect(e.record.shell().bots[index]?.picture).toBe("picture.png");
+        const text = state === "stable" ? "original" : "replacement";
+        expect(readFileSync(join(here, "SOUL.md"), "utf8")).toBe(text);
+        for (const name of ["local", "project", "own"]) {
+          expect(readFileSync(join(here, "skills", name, "SKILL.md"), "utf8")).toBe(text);
+        }
+      }
+    },
+  );
+
+  it.each(["missing", "replaced"])(
+    "F-727: lists the home skills left behind when the skills folder is %s after reading",
+    async (state) => {
+      const made = makeHome();
+      const skills = join(made.dir, "skills");
+      const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+      const row = await importAfterPreview(e, () => {
+        pulled.afterRead = () => {
+          renameSync(skills, join(made.root, "old-skills"));
+          if (state === "replaced") {
+            write(join(skills, "weather/SKILL.md"), DECOY);
+            write(join(skills, "brew/SKILL.md"), DECOY);
+          }
+        };
+      });
+      expect(row.status).toBe("done");
+      expect(looked.opened.filter((path) => path.startsWith(skills + sep))).toEqual([]);
+      expectNoDecoy(e);
+      const [first, second] = row.bots;
+      expect(first?.came).toMatchObject({ skills: 2, chats: 2 });
+      expect(first?.left.skillsUnreadable).toBe(1);
+      expect(second?.left.skillsUnreadable).toBe(2);
+      for (const bot of row.bots) {
+        expect(bot.items).toContainEqual({
+          code: "skillsUnreadable",
+          where: join("skills", "weather"),
+        });
+      }
     },
   );
 

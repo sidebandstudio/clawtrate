@@ -366,8 +366,8 @@ function readBot(
   if ("why" in agentDir && agentDir.why !== WHY.missing) {
     skipped.push({ what: "agent folder", where: id, why: agentDir.why });
   }
-  if (workspace) context.roots[workspace.path] = workspace.seen;
-  if ("path" in agentDir) context.roots[agentDir.path] = agentDir.seen;
+  if (workspace) context.roots[workspace.path] ??= workspace.seen;
+  if ("path" in agentDir) context.roots[agentDir.path] ??= agentDir.seen;
   // The home's own skills, as a folder the reader builds: refused where a Codex home may be it.
   const homeSkills = builtRoot(context.policy, dir, context.seen, "skills");
   const skills = readSkills(
@@ -440,6 +440,11 @@ function readBot(
     ...(picture === undefined ? {} : { picture }),
     ...(workspace === undefined ? {} : { workspace: workspace.path }),
     ...("path" in agentDir ? { agentDir: agentDir.path } : {}),
+    copyRoots: {
+      ...(workspace ? { workspace } : {}),
+      ...("path" in agentDir ? { agent: agentDir } : {}),
+      ...("path" in homeSkills ? { homeSkills } : {}),
+    },
     files,
     skills,
     chats,
