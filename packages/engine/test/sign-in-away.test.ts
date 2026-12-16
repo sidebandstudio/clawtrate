@@ -294,6 +294,8 @@ async function awayEngine(options: { codex?: boolean } = {}) {
   const claude = claudeLooks();
   const codex = codexServer();
   const awayChildren: AwayChild[] = [];
+  /** Each line the engine's reader gave its address check, and what the check took of it. */
+  const offered: { line: string; taken: string | undefined }[] = [];
   const deadlines = { sleep: (ms: number) => new Promise<void>((done) => clock.after(ms, done)) };
   const agents = new Map<string, AgentAdapter>([
     ["claude", claude.adapter],
@@ -320,7 +322,11 @@ async function awayEngine(options: { codex?: boolean } = {}) {
         throw new Error("not this way");
       },
       startAway: (launch, pick) => {
-        const child = spawnAwayProgram(launch, pick);
+        const child = spawnAwayProgram(launch, (line) => {
+          const taken = pick(line);
+          offered.push({ line, taken });
+          return taken;
+        });
         awayChildren.push(child);
         return child;
       },
@@ -363,7 +369,7 @@ async function awayEngine(options: { codex?: boolean } = {}) {
   };
   return {
     ...{ folder, cwd, path, record, clock, claude, codex, work, server, me, entry, device },
-    ...{ awayChildren, shellAgents, watch },
+    ...{ awayChildren, offered, shellAgents, watch },
   };
 }
 
@@ -724,11 +730,16 @@ describe("Claude Code's sign-in from another computer", () => {
 
   it("is ended when no address comes in time, or the address is on another host", async () => {
     const engine = await awayEngine();
-    claudeScript(engine.folder, ["Opening…", "https://claude.ai.evil.example/oauth"]);
+    const elsewhere = "https://claude.ai.evil.example/oauth";
+    claudeScript(engine.folder, ["Opening…", elsewhere]);
     const phone = await engine.device();
     const answer = ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
-    await until(() => expect(engine.awayChildren).toHaveLength(1));
-    await settle();
+    // The line on another host reaches the address check, which takes nothing, before time is up.
+    await until(() => expect(engine.offered.map(({ line }) => line)).toContain(elsewhere));
+    expect(engine.offered).toEqual([
+      { line: "Opening…", taken: undefined },
+      { line: elsewhere, taken: undefined },
+    ]);
     engine.clock.advance(SIGN_IN_ADDRESS_WAIT_MS);
     expect(await answer).toEqual({ value: { result: "failed", reason: "no-address" } });
     expect(await engine.awayChildren[0]!.exited).toMatchObject({ signal: "SIGTERM" });
