@@ -1237,11 +1237,11 @@ describe("an install", () => {
       : { home: work.home, env: { PATH: tempDir("empty-") } };
     const asked: string[] = [];
     const claude = claudeChecks();
+    const adapter = new ClaudeAdapter({ ...claude, startProgram: claude.start });
+    const look = vi.spyOn(adapter, "look");
     const refused = createAgentWork({
       record: testRecord(recordPath()),
-      agents: new Map<string, AgentAdapter>([
-        ["claude", new ClaudeAdapter({ ...claude, startProgram: claude.start })],
-      ]),
+      agents: new Map([["claude", adapter]]),
       env: person.env,
       cwd: work.cwd,
       clock: work.clock,
@@ -1249,6 +1249,7 @@ describe("an install", () => {
         start: work.stand.start,
         platform: windows ? "win32" : "darwin",
         home: person.home,
+        fetch: work.fetcher.get,
         canRun: (path) => {
           asked.push(path);
           return false;
@@ -1256,10 +1257,16 @@ describe("an install", () => {
       },
     });
     onTestFinished(() => refused.close());
+    // Keep every update so a brief Installing row can't disappear before the refusal.
+    const shown: ShellAgent[] = [];
+    refused.subscribe(() => shown.push(...refused.list()));
     expect(
       await refused.callers["agent.install"]!({ agent: "claude" }, new AbortController().signal),
     ).toEqual({ value: { result: "failed", reason: "cannot-start" } });
+    expect(work.fetcher.asked).toEqual([]);
     expect(work.stand.launches).toEqual([]);
+    expect([...shown, ...refused.list()].some((each) => each.installing)).toBe(false);
+    expect(look).not.toHaveBeenCalled();
     // Asked before anything is looked at, fetched or made in the home.
     expect(asked).toEqual([
       windows
