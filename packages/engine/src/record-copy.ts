@@ -11,6 +11,7 @@ import {
   chmodSync,
   closeSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   openSync,
   readdirSync,
@@ -228,8 +229,7 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
   } catch {
     // Set aside as it is.
   }
-  // What carries over is written into the copy while the migrated record is still in its place,
-  // so the home is without a record only between the two renames below.
+  // What carries over is written into the copy while the migrated record is still in its place.
   let lost: number;
   const db = openStopped(copy);
   try {
@@ -262,27 +262,29 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
   }
   for (const suffix of ["-wal", "-shm"]) rmSync(`${copy}${suffix}`, { force: true });
   flush(copy);
+  // The migrated record is kept by a second name first, then the copy is renamed over it: there is
+  // a record in the home at every moment, so a run killed here leaves one an engine can start on.
   const aside = asideName(migrated, at);
-  const moved: string[] = [];
-  const move = (from: string, to: string): void => {
-    renameSync(from, to);
-    moved.push(from, to);
-  };
+  linkSync(path, join(home, aside));
+  const moved: [string, string][] = [];
   try {
-    move(path, join(home, aside));
+    // A write-ahead file left goes with the record it belongs to, never onto the copy.
     for (const suffix of ["-wal", "-shm"]) {
-      if (exists(`${path}${suffix}`)) move(`${path}${suffix}`, join(home, `${aside}${suffix}`));
+      if (!exists(`${path}${suffix}`)) continue;
+      renameSync(`${path}${suffix}`, join(home, `${aside}${suffix}`));
+      moved.push([`${path}${suffix}`, join(home, `${aside}${suffix}`)]);
     }
     renameSync(copy, path);
   } catch (error) {
-    // Each file set aside goes back: the home is never left without its record.
-    for (let at = moved.length - 2; at >= 0; at -= 2) {
+    // As it was: the migrated record in place with its files, and no second name for it.
+    for (const [from, to] of moved.reverse()) {
       try {
-        renameSync(moved[at + 1]!, moved[at]!);
+        renameSync(to, from);
       } catch {
-        // Left where it is, under its name, and said by the update.
+        // Left under the name it was given; the record set aside names it.
       }
     }
+    rmSync(join(home, aside), { force: true });
     throw error;
   }
   flush(home);

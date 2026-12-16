@@ -1009,15 +1009,69 @@ function serviceFor(
 }
 
 /**
+ * A switch to a version that migrates the record, written in `<root>` before the service stops and
+ * removed once the switch has ended either way, so a run killed in between is finished by the next
+ * (`finishSwitch`).
+ */
+export const SWITCH_FILE = "update-switch.json";
+
+interface PendingSwitch {
+  from: string;
+  to: string;
+  /** What `previous` named before. */
+  kept: string | undefined;
+  /** The home of the service switched, and the schema `from` reads. */
+  home: string;
+  schema: number;
+  /** The copy of the record, once it is made. */
+  copy?: { name: string; schema: number };
+}
+
+function writeSwitch(root: string, pending: PendingSwitch): void {
+  const fresh = join(root, `.update-switch-${randomBytes(6).toString("hex")}`);
+  writeFileSync(fresh, `${JSON.stringify(pending)}\n`, { flag: "wx", mode: 0o600 });
+  renameSync(fresh, join(root, SWITCH_FILE));
+}
+
+function readSwitch(root: string): PendingSwitch | undefined {
+  let said: unknown;
+  try {
+    said = JSON.parse(readFileSync(join(root, SWITCH_FILE), "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (!isObject(said)) return undefined;
+  const { from, to, kept, home, schema, copy } = said;
+  const version = (value: unknown): value is string =>
+    typeof value === "string" && VERSION_PATTERN.test(value);
+  if (!version(from) || !version(to) || (kept !== undefined && !version(kept))) return undefined;
+  if (typeof home !== "string" || !Number.isSafeInteger(schema)) return undefined;
+  const copied =
+    isObject(copy) &&
+    typeof copy.name === "string" &&
+    /^record\.before-schema-\d{1,9}\.sqlite$/.test(copy.name) &&
+    Number.isSafeInteger(copy.schema)
+      ? { name: copy.name, schema: copy.schema as number }
+      : undefined;
+  return {
+    from,
+    to,
+    kept,
+    home,
+    schema: schema as number,
+    ...(copied && { copy: copied }),
+  };
+}
+
+const clearSwitch = (root: string): void => rmSync(join(root, SWITCH_FILE), { force: true });
+
+/**
  * Keeps `from` as `previous` and points `current` at `to`, then, with a service of this layout,
- * restarts it and waits for its engine on `to`. When `to` migrates the record, the service is
- * stopped first and the record copied whole; no copy, and the service starts again on `from` and
- * the switch is refused `no-copy`. One that does not come up is sent back to `from`, with
- * `previous` as it was and, when it migrated the record, the copy put back in its place, and
- * waited for again: back on `from` is `rolled-back`, and not even that `not-running`. Until `from`
- * is running again, `to` is kept as `previous`, so nothing removes the one version that reads a
- * record it migrated. Gives whether a service runs `to` now, or false when there is none. Once it
- * has given, the switch has happened: nothing after it changes the answer.
+ * restarts it and waits for its engine to run on `to`. When `to` migrates the record, the service
+ * is stopped first and the record copied whole; with no copy, the service starts again on `from`
+ * and the switch is refused `no-copy`. One that does not come up is rolled back (`rollBack`).
+ * Gives whether a service runs `to` now, or false when there is none. Once it has given, the
+ * switch has happened: nothing after it changes the answer.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -1029,37 +1083,84 @@ async function switchTo(
 ): Promise<boolean> {
   const service = serviceFor(options, root, home);
   const kept = previousOf(root);
-  let copy: { name: string; schema: number } | undefined;
-  if (service !== undefined && migrates) {
-    // Stopped first, so the copy holds everything the engine wrote and nothing is lost by putting
-    // it back.
-    try {
-      await service.stop();
-      copy = copyRecord(service.home);
-    } catch {
-      // Nothing is switched: the engine starts again on `from`, and the folder placed for `to` goes.
-      await cameUp(service, from, options, waits);
-      tidy(root);
-      throw refuse("no-copy");
+  const pending: PendingSwitch | undefined =
+    service !== undefined && migrates
+      ? { from, to, kept, home: service.home, schema: options.schema }
+      : undefined;
+  try {
+    if (service !== undefined && pending !== undefined) {
+      writeSwitch(root, pending);
+      // Stopped first, so the copy holds everything the engine wrote and nothing is lost by
+      // putting it back.
+      try {
+        await service.stop();
+        pending.copy = copyRecord(service.home);
+        writeSwitch(root, pending);
+      } catch {
+        // Nothing is switched: the engine starts again on `from`, and the folder placed for `to`
+        // goes.
+        const upAgain = await cameUp(service, from, options, waits);
+        tidy(root);
+        if (upAgain) throw refuse("no-copy");
+        throw new Refusal(
+          `${to} changes the engine's record, and a copy of it could not be made first, so nothing was switched; but ${from} did not come up again: the engine is not running. ${START_AGAIN}`,
+          "not-running",
+        );
+      }
     }
+    // `previous` first: once `current` moves, the version it leaves is already kept.
+    swapLink(root, PREVIOUS_LINK, from);
+    swapLink(root, CURRENT_LINK, to);
+    if (service === undefined) return false;
+    if (await cameUp(service, to, options, waits)) {
+      // A copy is kept from the last update that migrated, until one that doesn't succeeds.
+      if (!migrates) removeCopies(service.home);
+      return true;
+    }
+    return await rollBack(options, root, service, waits, { from, to, kept, back, pending });
+  } finally {
+    if (pending !== undefined) clearSwitch(root);
   }
-  // `previous` first: once `current` moves, the version it leaves is already kept.
-  swapLink(root, PREVIOUS_LINK, from);
-  swapLink(root, CURRENT_LINK, to);
-  if (service === undefined) return false;
-  if (await cameUp(service, to, options, waits)) {
-    // A copy is kept from the last update that migrated, until one that doesn't succeeds.
-    if (!migrates) removeCopies(service.home);
-    return true;
-  }
+}
+
+/**
+ * Sends a service whose engine did not come up on `to` back to `from`, with `previous` as it was
+ * (`kept`), and waits for it again: back on `from` is `rolled-back`, and not even that
+ * `not-running`. With `pending`, `to` may have migrated the record: the service is stopped and,
+ * when the record is past what `from` reads, the copy is put back in its place; when it can't be,
+ * `current` stays at `to`, the one version that reads it, and the service is started there again.
+ * Until `from` is running again, `to` is kept as `previous`, so nothing removes it. Always throws.
+ */
+async function rollBack(
+  options: UpdateOptions,
+  root: string,
+  service: PackagedService,
+  waits: typeof UPDATE_WAITS,
+  {
+    from,
+    to,
+    kept,
+    back = false,
+    pending,
+  }: {
+    from: string;
+    to: string;
+    kept: string | undefined;
+    back?: boolean;
+    pending?: PendingSwitch | undefined;
+  },
+): Promise<never> {
   const first = back
     ? `${to}, the version kept from before, did not come up`
     : "The new version did not come up";
   let restored: Restored | undefined;
-  if (migrates) {
-    const putBack = await putBackRecord(service, options.schema, copy);
+  if (pending !== undefined) {
+    const putBack = await putBackRecord(service, pending.schema, pending.copy);
     if (putBack === "stuck") {
       // `from` can't open the record `to` left: `current` stays at the one version that can.
+      swapLink(root, CURRENT_LINK, to);
+      swapLink(root, PREVIOUS_LINK, from);
+      await service.restart().catch(() => undefined);
       throw new Refusal(
         `${first}, and the record it changed could not be put back as it was, so the engine stays on ${to}, the version that reads it; it is not running. Nothing was removed.`,
         "not-running",
@@ -1092,6 +1193,77 @@ async function switchTo(
     `${first}, and neither did ${from} when the engine went back to it: the engine is not running.${record} ${START_AGAIN}`,
     "not-running",
   );
+}
+
+/**
+ * Finishes a switch a run killed part-way left (`SWITCH_FILE`), before this run does anything
+ * else. On `to` with the record migrated, its engine must come up as it would have had to, or it
+ * is rolled back and its record put back; on `to` with the record not migrated, or put back
+ * already, it goes back to `from`, never migrating it again; on `from`, the switch never happened
+ * or was undone, and the engine is started there again. A rollback is this run's answer
+ * (`rolled-back` or `not-running`); anything else is said, and the run goes on.
+ */
+async function finishSwitch(
+  options: UpdateOptions,
+  root: string,
+  waits: typeof UPDATE_WAITS,
+  say: Say,
+): Promise<void> {
+  const pending = readSwitch(root);
+  if (pending === undefined) return clearSwitch(root);
+  const service = serviceFor(options, root, pending.home);
+  try {
+    if (service === undefined) return;
+    const current = identity(join(root, CURRENT_LINK));
+    const on = (version: string) => {
+      const at = identity(join(root, version));
+      return at !== undefined && current?.dev === at.dev && current.ino === at.ino;
+    };
+    if (on(pending.to)) {
+      // Killed after the switch: whether `to` migrated the record says what is left to do. One it
+      // did not migrate, or that was put back already, needs only `from` again.
+      let found: number | undefined;
+      try {
+        await service.stop();
+        found = recordSchema(pending.home);
+      } catch {
+        // Not known: taken as migrated, and `rollBack` looks again.
+      }
+      const migrated = found === undefined || found > pending.schema;
+      if (migrated && (await cameUp(service, pending.to, options, waits))) {
+        say(
+          `An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`,
+        );
+        return;
+      }
+      const { from, to, kept } = pending;
+      try {
+        await rollBack(options, root, service, waits, {
+          from,
+          to,
+          kept,
+          ...(migrated && { pending }),
+        });
+      } catch (error) {
+        // Its outcome is this run's answer: the run stops here, on the version rolled back to.
+        if (!(error instanceof Refusal)) throw error;
+        throw new Refusal(
+          `An update to ${to} that did not finish was undone. ${error.message}`,
+          error.reason,
+        );
+      }
+    }
+    if (on(pending.from)) {
+      const upAgain = await cameUp(service, pending.from, options, waits);
+      say(
+        upAgain
+          ? `An update to ${pending.to} that did not finish was undone: ${pending.from} is running.`
+          : `An update to ${pending.to} that did not finish was undone, but ${pending.from} did not come up: the engine is not running. ${START_AGAIN}`,
+      );
+    }
+  } finally {
+    clearSwitch(root);
+  }
 }
 
 /**
@@ -1147,6 +1319,8 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     // A check changes nothing: it takes no lock, and tidies nothing a running update has made.
     if (values.check === true) return await check(options, waits, say, answer);
     letGo = takeLock(root);
+    // A switch a killed run left is finished first, before tidying removes what it needs.
+    await finishSwitch(options, root, waits, say);
     tidy(root);
     if (values.back === true) await goBack(options, root, waits, say, answer);
     else await update(options, root, waits, say, answer, values.home);

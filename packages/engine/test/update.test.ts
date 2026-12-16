@@ -34,6 +34,7 @@ import {
   type TarEntry,
   runUpdate,
   swapLink,
+  SWITCH_FILE,
   teamRequirement,
   UPDATE_FEED,
   UPDATE_LOCK,
@@ -43,6 +44,7 @@ import {
 } from "../src/update.ts";
 import { UPDATE_KEYS } from "../src/update-keys.ts";
 import { openRecord } from "../src/record.ts";
+import { copyRecord, restoreRecord, schemaOf } from "../src/record-copy.ts";
 import { BEFORE_QUOTES, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
@@ -1769,3 +1771,133 @@ function removeCopiesForTest(home: string): void {
     if (name.startsWith("record.before-schema-")) rmSync(join(home, name));
   }
 }
+
+describe("an update that migrates, killed part-way", () => {
+  /**
+   * As a run leaves it when killed once it has stopped the service and copied the record: the
+   * switch written down, the copy made, the engine stopped. With `switched`, it was killed after
+   * `current` moved to 2.0.0 too, and with `started`, after 2.0.0 started on the record as well.
+   */
+  async function killed(
+    stage: "copied" | "switched" | "started" | "put back",
+    up: (version: string) => boolean = () => true,
+  ) {
+    const m = await migrating();
+    const { s } = m;
+    s.up = up;
+    await s.starter(["systemctl", "--user", "stop", "clawtrate-engine.service"]);
+    const copy = copyRecord(s.home);
+    const pending = { from: "1.0.0", to: "2.0.0", home: s.home, schema: BEFORE, copy };
+    writeFileSync(join(s.root, SWITCH_FILE), JSON.stringify(pending));
+    if (stage !== "copied") {
+      mkdirSync(join(s.root, "2.0.0", "lib"), { recursive: true });
+      writeFileSync(join(s.root, "2.0.0", "lib", "node"), standInNode("2.0.0", SCHEMA_VERSION), {
+        mode: 0o755,
+      });
+      writeFileSync(join(s.root, "2.0.0", "lib", "engine.mjs"), "");
+      swapLink(s.root, "previous", "1.0.0");
+      swapLink(s.root, "current", "2.0.0");
+    }
+    if (stage === "started" || stage === "put back") s.engine = engineOn(s, "2.0.0");
+    if (stage === "put back") {
+      s.held?.close();
+      s.held = undefined;
+      s.engine = undefined;
+      restoreRecord(s.home, copy.name, SCHEMA_VERSION, 1);
+    }
+    // The next run is the program `current` names, and the feed offers nothing newer.
+    const version = stage === "copied" ? "1.0.0" : "2.0.0";
+    serve(s, tarOf(packageItems(version)), { version });
+    return { ...m, version };
+  }
+
+  it("between the copy and the switch: the next run starts the engine again as it was", async () => {
+    const { s, before, version } = await killed("copied");
+    expect(s.engine).toBeUndefined();
+    expect(await s.update(["--json"], { version })).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "1.0.0" });
+    expect(s.engine).toBe("1.0.0");
+    expect(heldRows(s)).toEqual(before);
+    expect(existsSync(join(s.root, SWITCH_FILE))).toBe(false);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+  });
+
+  it("between the switch and the start, 2.0.0 failing: the next run rolls back onto the record as it was", async () => {
+    const { s, before, version } = await killed("switched");
+    s.up = (each) => each === "1.0.0";
+    expect(await s.update(["--json"], { version })).toBe("rolled-back");
+    expect(s.engine).toBe("1.0.0");
+    expect(s.refusedNewer).toEqual([]);
+    expect(heldRows(s)).toEqual(before);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(existsSync(join(s.root, SWITCH_FILE))).toBe(false);
+  });
+
+  it("after 2.0.0 started and migrated the record, failing: the next run puts the record back", async () => {
+    const { s, before, version } = await killed("started", (each) => each === "1.0.0");
+    // 2.0.0 opened the record and migrated it before it failed.
+    expect(s.engine).toBeUndefined();
+    expect(await s.update(["--json"], { version })).toBe("rolled-back");
+    expect(s.engine).toBe("1.0.0");
+    expect(heldRows(s)).toEqual(before);
+    expect(homeFiles(s).filter((name) => name.startsWith("record.after-"))).toHaveLength(1);
+  });
+
+  it("after 2.0.0 started and runs: the next run leaves it running on the migrated record", async () => {
+    const { s, version } = await killed("started");
+    expect(s.engine).toBe("2.0.0");
+    expect(await s.update(["--json"], { version })).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "2.0.0" });
+    expect(s.engine).toBe("2.0.0");
+    expect(schemaOf(s.held!)).toBe(SCHEMA_VERSION);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(existsSync(join(s.root, SWITCH_FILE))).toBe(false);
+  });
+
+  it("after the record was put back, before going back: the next run goes back, never migrating it again", async () => {
+    const { s, before, version } = await killed("put back");
+    s.up = (each) => each === "1.0.0";
+    expect(await s.update(["--json"], { version })).toBe("rolled-back");
+    expect(s.engine).toBe("1.0.0");
+    expect(s.refusedNewer).toEqual([]);
+    expect(heldRows(s)).toEqual(before);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+  });
+});
+
+describe("putting the record back", () => {
+  it("keeps devices removed and machines ended since, moves the events' counter on, and says what is not back", async () => {
+    const { s } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    // 2.0.0 migrates, then, before it fails, a device is removed, another paired, a machine
+    // ended, and three events written.
+    s.onOpen = (db, version) => {
+      if (version !== "2.0.0") return;
+      db.exec(`DELETE FROM devices WHERE id = 'phone-2';
+        INSERT INTO devices (id, name, scopes_json, token_hash, created_at, last_seen_at)
+          VALUES ('phone-3', 'phone-3', '[]', 'hash-phone-3', 0, 0);
+        INSERT INTO machines_ended (token_hash, id) VALUES ('hash-box', 'box-1');
+        UPDATE sqlite_sequence SET seq = seq + 3 WHERE name = 'events';`);
+    };
+    const head = (db: DatabaseSync) =>
+      Number(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get()?.seq);
+    const headBefore = head(s.held!);
+    await expect(runUpdate(s.options())).rejects.toThrow(
+      /; 3 changes made on 2\.0\.0 are not in it, and the record 2\.0\.0 changed is kept as record\.after-schema-\d+\.\d+\.sqlite\.$/,
+    );
+    const db = s.held!;
+    expect(
+      db
+        .prepare("SELECT id FROM devices ORDER BY id")
+        .all()
+        .map((row) => row.id),
+    ).toEqual(["phone-1"]);
+    expect(
+      db
+        .prepare("SELECT id FROM machines_ended")
+        .all()
+        .map((row) => row.id),
+    ).toEqual(["box-1"]);
+    expect(head(db)).toBe(headBefore + 3);
+  });
+});
