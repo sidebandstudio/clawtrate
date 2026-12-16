@@ -469,9 +469,13 @@ describe("joining an engine by its link", () => {
     const runtime = startRuntime();
     try {
       await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      const engineId = runtime.client.state.connection.gatewayId!;
+      toggleFolded(READS_STORE, {}, engineId, "juniper", UNFOLDED_KEY);
       host.forgetFails = true;
       await expect(runtime.engineSession!.forget()).rejects.toThrow("The Keychain refused");
       host.forgetFails = false;
+      // A bot unfolded on Home stays unfolded with it.
+      expect(loadFolded(READS_STORE, UNFOLDED_KEY)[engineId]).toEqual(["juniper"]);
       // Nothing was let go: the same session, still kept, still let in, and not revoked.
       expect(shownRuntime.get()).toBe(runtime);
       expect(host.session).toEqual(joined[0]);
@@ -482,6 +486,7 @@ describe("joining an engine by its link", () => {
       await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
       await whenState(runtime.client.store, (state) => state.connection.error);
       await vi.waitFor(() => expect(host.session).toBeNull());
+      expect(loadFolded(READS_STORE, UNFOLDED_KEY)[engineId]).toBeUndefined();
     } finally {
       host.forgetFails = false;
       runtime.client.stop();
@@ -608,12 +613,13 @@ describe("joining an engine by its link", () => {
       await connected(old);
       await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
       const id = host.session!.id;
-      // A bot unfolded on Home goes with the engine too.
+      // A bot unfolded on Home goes with the engine too; another computer's stay.
       const engineId = old.client.state.connection.gatewayId!;
-      toggleFolded(READS_STORE, {}, engineId, "juniper", UNFOLDED_KEY);
+      const unfolded = toggleFolded(READS_STORE, {}, engineId, "juniper", UNFOLDED_KEY);
+      toggleFolded(READS_STORE, unfolded, "another-engine", "quill", UNFOLDED_KEY);
       await old.engineSession!.forget();
       expect(keptMachine(READS_STORE, id)).toBeNull();
-      expect(loadFolded(READS_STORE, UNFOLDED_KEY)[engineId]).toBeUndefined();
+      expect(loadFolded(READS_STORE, UNFOLDED_KEY)).toEqual({ "another-engine": ["quill"] });
       (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
     } finally {
       runtime.client.stop();

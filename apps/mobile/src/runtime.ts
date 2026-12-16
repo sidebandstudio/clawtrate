@@ -41,7 +41,6 @@ import type { Pickers } from "./host/pickers.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
-import { forgetFolded } from "./folded.ts";
 import { keepMachine, keptMachine } from "./kept-machine.ts";
 import { createReadsForget, type ReadsForget, type ReadsStore } from "./reads.ts";
 import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
@@ -192,10 +191,8 @@ function createRuntime(
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, joined?.id);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
-  // The bots folded or unfolded on Home and in the list beside a chat are kept by the engine's id.
-  const forgetFoldsOf = (engineId: string | null) => {
-    if (engineId !== null) forgetFolded(READS_STORE, engineId);
-  };
+  // What the phone read, and the bots it folded or unfolded, are kept by the engine's id.
+  const phoneReads = createReadsForget(READS_STORE);
   /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
@@ -227,7 +224,8 @@ function createRuntime(
       ended = true;
       dials(0);
       keepMachine(READS_STORE, joined.id, null);
-      forgetFoldsOf(client.state.connection.gatewayId);
+      const engineId = client.state.connection.gatewayId;
+      if (engineId !== null) phoneReads.forget(engineId);
       void ios.engineSessions.forget().catch(() => {});
       void drafts.forget().catch(() => {});
     });
@@ -284,7 +282,6 @@ function createRuntime(
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
-  const phoneReads = createReadsForget(READS_STORE);
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
   const inlinePictures = createInlinePictures();
   let previous = client.store.get().connection;
@@ -355,7 +352,7 @@ function createRuntime(
             await letGo(async () => {
               await ios.engineSessions.forget();
               keepMachine(READS_STORE, joined.id, null);
-              forgetFoldsOf(engineId);
+              if (engineId !== null) phoneReads.forget(engineId);
             });
             show(createRuntime(ios, null));
           },
