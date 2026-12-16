@@ -46,6 +46,7 @@ import { Live } from "./turns/live.ts";
 import {
   createTunnel,
   tunnelHolds,
+  tunnelRecorded,
   TUNNEL_UNAVAILABLE_CALLERS,
   type Tunnel,
   type TunnelStarter,
@@ -360,6 +361,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
       throw new PortTakenError(port);
     }
+    const recorded = tunnelRecorded(options.control);
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
@@ -370,7 +372,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         const needed =
           fixedPort !== undefined ||
           record.deviceRows().all().length > 0 ||
-          tunnelHolds(folder, options.tunnel?.platform ?? process.platform);
+          (recorded && tunnelHolds(folder));
         if (needed) record.rememberPort(server.port);
         else record.forgetPort();
       } catch {
@@ -384,6 +386,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         clock,
         keepPort: () => record!.rememberPort(server!.port),
         released: settlePort,
+        recorded,
       });
     }
     if (options.lan !== undefined) {
