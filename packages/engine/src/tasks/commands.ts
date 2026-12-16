@@ -184,8 +184,9 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
       if (state.activeTurns(task.id).length > 0)
-        return { refused: "That task has a turn running." };
-      if (open.length > 0) return { refused: "That task has a question open." };
+        return { refused: "That task has a turn running.", refusedKind: "active-run" };
+      if (open.length > 0)
+        return { refused: "That task has a question open.", refusedKind: "active-run" };
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
     const stopped = stopTurns(state, task.id);

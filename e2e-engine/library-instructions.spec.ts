@@ -94,10 +94,15 @@ test("Instructions edits AGENTS.md, saves it to the bot's folder, and a fresh pa
   await pane.getByRole("tab", { name: "Instructions" }).click();
   await expect(tab.getByRole("textbox", { name: "Edit AGENTS.md" })).toHaveValue(text);
 
-  // The bot's settings are behind the gear, and a tab brings the tabs back.
+  // The bot's settings are a page behind the gear, and Back returns to the tab it was opened from.
   await pane.getByRole("button", { name: "Bot settings" }).click();
   await expect(pane.getByRole("region", { name: "Bot settings" })).toBeVisible();
-  await pane.getByRole("tab", { name: "Instructions" }).click();
+  await expect(pane.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await pane.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(pane.getByRole("tab", { name: "Instructions" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(tab.getByRole("textbox", { name: "Edit AGENTS.md" })).toHaveValue(text);
 
   // Oversized instructions warn in plain words before saving, disable Save, and keep what was typed.

@@ -15,6 +15,7 @@ import {
   MAX_BOT_NAME_CHARS,
   MAX_GATEWAY_NAME_CHARS,
   namedInAutoLabel,
+  refusedActiveRun,
   taskLinkMarkdown,
   threadLinkMarkdown,
   THREAD_DRAG_TYPE,
@@ -56,6 +57,7 @@ import {
   EditIcon,
   EyeIcon,
   HideIcon,
+  MachineIcon,
   MoreIcon,
   PanelIcon,
   PinIcon,
@@ -116,7 +118,7 @@ import {
   SETTLE_MENU_WORDS,
   SETTLE_SAID,
   SETTLED_WORDS,
-  settleBusy,
+  SETTLE_BUSY,
   settleNote,
   settleWords,
   sortTasksPinnedFirst,
@@ -131,6 +133,7 @@ import { isUnread } from "./unread.ts";
 import { footWords, loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
+import { focusRow, revealInTaskBlock, watchTaskBlock } from "./task-block-scroll.ts";
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -368,6 +371,7 @@ function TaskRows({
   now,
   onScreenKey,
   linkOf,
+  menuKey,
 }: {
   bot: Bot;
   /** Every task of the bot's, its main conversation included. */
@@ -404,6 +408,8 @@ function TaskRows({
   onScreenKey: string | null;
   /** A task's link as text, carried by its row's drag onto a composer; null while it has none. */
   linkOf: (task: Task) => string | null;
+  /** The task whose menu is open: its row keeps its "…" in place of its mark. */
+  menuKey: string | null;
 }) {
   const currentKey = selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(bot.id);
@@ -433,7 +439,17 @@ function TaskRows({
     });
   };
   return (
-    <ul className="task-list" aria-label={`${bot.name}'s tasks`} data-testid="task-list">
+    <ul
+      className="task-list"
+      aria-label={`${bot.name}'s tasks`}
+      data-testid="task-list"
+      // Focus that came by Tab or a press: once the browser has scrolled, the rows left showing
+      // are made whole.
+      onFocus={(event) => {
+        const target = event.target;
+        requestAnimationFrame(() => revealInTaskBlock(target));
+      }}
+    >
       {visibleTasks(rows, currentKey, all, cap).map((row) => {
         if ("routine" in row)
           return (
@@ -471,7 +487,7 @@ function TaskRows({
           );
         }
         return (
-          <li key={task.key}>
+          <li key={task.key} data-menu-open={menuKey === task.key || undefined}>
             <button
               type="button"
               className={task.isMain ? "task task-main" : "task"}
@@ -1170,22 +1186,24 @@ export function Rail({
         onConfirm: () => act(true),
         returnTo: trigger,
       });
-    const busy = () => runner.tell({ tone: "danger", text: settleBusy(task.title) });
+    // Nothing failed: the ordinary notice, which is its own status, says why and goes by itself.
+    const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
     if (isActive(task)) {
       if (fromCircle) busy();
       else askStop();
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
-    // and the person gets the same answer as for a task that was already working.
+    // and refuses with its kind (`refusedActiveRun`), never told by its words. From the circle the
+    // person gets the same ordinary notice, from the menu the same question, as for a task that
+    // was already working. Any other refusal is a failure.
     void runner.run(SETTLE_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
-        if (failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE)) {
-          if (fromCircle) busy();
-          else askStop();
-        } else throw failure;
+        if (!refusedActiveRun(failure)) throw failure;
+        if (fromCircle) busy();
+        else askStop();
       }
     });
   };
@@ -1495,7 +1513,7 @@ export function Rail({
       : null;
     if (focusTask.key && !row) return;
     focusedFor.current = focusTask;
-    if (row) row.focus();
+    if (row) focusRow(row);
     else focusBot(focusTask.bot);
   }, [focusTask, selectedKey, tasksByBot, archivedOpen]);
 
@@ -1711,12 +1729,12 @@ export function Rail({
     if (event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      rows[
-        Math.max(0, Math.min(rows.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))
-      ]?.focus();
+      focusRow(
+        rows[Math.max(0, Math.min(rows.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))],
+      );
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      rows[event.key === "Home" ? 0 : rows.length - 1]?.focus();
+      focusRow(rows[event.key === "Home" ? 0 : rows.length - 1]);
     } else if (event.key === "ArrowRight" && !pictures && isBot && botId && query === null) {
       // The bot opens where it was left, and focus goes to that task in the list below.
       const bot = bots.find((each) => each.id === botId);
@@ -1724,9 +1742,9 @@ export function Rail({
       event.preventDefault();
       resume(bot);
       requestAnimationFrame(() =>
-        listRef.current
-          ?.querySelector<HTMLElement>('.rail-tasks .task[aria-current="true"]')
-          ?.focus(),
+        focusRow(
+          listRef.current?.querySelector<HTMLElement>('.rail-tasks .task[aria-current="true"]'),
+        ),
       );
     } else if (event.key === "ArrowLeft" && !pictures && !isBot && row.closest(".rail-tasks")) {
       event.preventDefault();
@@ -2360,6 +2378,9 @@ export function Rail({
       <li
         key={bot.id}
         className="bot-group"
+        data-menu-open={
+          ((menu?.kind === "bot" || menu?.kind === "move") && menu.botId === bot.id) || undefined
+        }
         data-drag-item={draggable && place === "list" ? "list" : undefined}
         data-drag-id={draggable && place === "list" ? bot.id : undefined}
       >
@@ -2534,6 +2555,18 @@ export function Rail({
       </button>
     );
   const foldLabel = pictures ? "Expand sidebar" : "Collapse sidebar";
+  const fold = onFold && !onePane && query === null && (
+    <button
+      type="button"
+      className="icon-button rail-fold"
+      data-variant="quiet"
+      aria-label={foldLabel}
+      title={`${foldLabel} (${foldKeys})`}
+      onClick={onFold}
+    >
+      <PanelIcon />
+    </button>
+  );
   // The "+" adds a bot. While the kept view of a machine syncs it stays in its place, dimmed.
   const canAdd = Boolean(onNewBot || saved);
 
@@ -2550,19 +2583,10 @@ export function Rail({
       <div className="rail-top">
         {top}
         <div className="rail-find-row">
+          {/* Folded, the fold button comes first and Search under it; open, Search is first. */}
+          {pictures && fold}
           {find}
-          {onFold && !onePane && query === null && (
-            <button
-              type="button"
-              className="icon-button rail-fold"
-              data-variant="quiet"
-              aria-label={foldLabel}
-              title={`${foldLabel} (${foldKeys})`}
-              onClick={onFold}
-            >
-              <PanelIcon />
-            </button>
-          )}
+          {!pictures && fold}
           {pictures && interactive && openBot && !settings && (
             <button
               type="button"
@@ -2742,7 +2766,7 @@ export function Rail({
               <AllBotsRow total={ordered.length} onShow={allBots.show} />
             )}
           {tasksShown && openBot && (
-            <li className="rail-tasks" key={`tasks:${openBot.id}`}>
+            <li className="rail-tasks" key={`tasks:${openBot.id}`} ref={watchTaskBlock}>
               <TasksHead
                 bot={openBot}
                 away={away}
@@ -2765,6 +2789,7 @@ export function Rail({
                 now={now}
                 onScreenKey={onScreenKey}
                 linkOf={linkOf}
+                menuKey={menu?.kind === "task" ? menu.key : null}
               />
             </li>
           )}
@@ -2834,6 +2859,8 @@ export function Rail({
           onClick={(event) => openGatewayMenu(event.currentTarget)}
           onKeyDown={onGatewayKey}
         >
+          {/* Folded, the machine is its picture, with its state's dot on it. */}
+          {pictures && <MachineIcon />}
           <span className="status-dot" data-status={dot} />
           <span className="gateway-pill-text" aria-hidden="true">
             <strong>{gateway}</strong>
@@ -2850,6 +2877,7 @@ export function Rail({
         <button
           type="button"
           className="icon-button settings-gear"
+          data-variant="quiet"
           aria-label="Settings"
           title={`Settings (${settingsKeys})`}
           onClick={() => onOpenSettings()}

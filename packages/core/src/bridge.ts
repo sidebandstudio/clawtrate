@@ -1713,6 +1713,8 @@ export type BridgeServerMessage =
       error: string;
       taskId?: string;
       linkState?: RefusedLinkState;
+      /** An archive refused because its task is working (`refusedActiveRun`). */
+      kind?: "active-run";
       /** A send that went, whose answer never came (`unansweredSend`). */
       unanswered?: true;
       /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
@@ -1741,6 +1743,19 @@ export function refusedLinkState(error: unknown): RefusedLinkState | null {
 }
 
 /**
+ * An archive refused because its task is working: a turn running or a question open. Said by the
+ * error's own field (`ActiveRunError`'s, or one an engine's refusal carried across a host), never
+ * by its words.
+ */
+export function refusedActiveRun(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "active-run"
+  );
+}
+
+/**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
  * way there (`OutgoingMessage.unanswered`), so the composer never gives it back to be sent twice.
  * Said by the error's own field, never by its words; a gateway's errors never carry it.
@@ -1764,12 +1779,14 @@ export function newTaskMade(error: unknown): boolean {
 }
 
 /**
- * A refusal's task and, with it, its link state, and whether it is an unanswered send (and of a
- * task made), as fields to copy onto what crosses a host.
+ * A refusal's task and, with it, its link state, whether it is an archive refused for a working
+ * task, and whether it is an unanswered send (and of a task made), as fields to copy onto what
+ * crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
   linkState?: RefusedLinkState;
+  kind?: "active-run";
   unanswered?: true;
   taskMade?: true;
 } {
@@ -1778,10 +1795,13 @@ export function refusalFields(error: unknown): {
     : newTaskMade(error)
       ? { unanswered: true as const, taskMade: true as const }
       : { unanswered: true as const };
+  const others = refusedActiveRun(error)
+    ? { kind: "active-run" as const, ...unanswered }
+    : unanswered;
   const taskId = refusedTaskId(error);
-  if (taskId === null) return unanswered;
+  if (taskId === null) return others;
   const linkState = refusedLinkState(error);
-  return linkState === null ? { taskId, ...unanswered } : { taskId, linkState, ...unanswered };
+  return linkState === null ? { taskId, ...others } : { taskId, linkState, ...others };
 }
 
 /**
@@ -1794,21 +1814,26 @@ export type CrossedRefusal = {
     error: string;
     taskId?: string;
     linkState?: RefusedLinkState;
+    kind?: "active-run";
     unanswered?: true;
     taskMade?: true;
   };
 };
 
-/** On such a host: a refusal that names its task, or an unanswered send, as a value; any other error thrown as it is. */
+/**
+ * On such a host: a refusal that names its task, an archive refused for a working task, or an
+ * unanswered send, as a value; any other error thrown as it is.
+ */
 export function crossedRefusal(error: unknown): CrossedRefusal {
   const fields = refusalFields(error);
-  if (fields.taskId === undefined && fields.unanswered === undefined) throw error;
+  if (Object.keys(fields).length === 0) throw error;
   return { refusedFor: { error: (error as Error).message, ...fields } };
 }
 
 /**
- * A bridge error as it arrives: its words, the task it is for (and why) when one is named, and
- * whether it is an unanswered send (and of a task made).
+ * A bridge error as it arrives: its words, the task it is for (and why) when one is named, whether
+ * it is an unanswered send (and of a task made), and whether it is an archive refused for a
+ * working task.
  */
 export function bridgeError(
   error: string,
@@ -1816,8 +1841,9 @@ export function bridgeError(
   linkState?: unknown,
   unanswered?: unknown,
   taskMade?: unknown,
+  kind?: unknown,
 ): Error {
-  const fields = refusalFields({ taskId, linkState, unanswered, taskMade });
+  const fields = refusalFields({ taskId, linkState, unanswered, taskMade, kind });
   return Object.keys(fields).length === 0
     ? new Error(error)
     : Object.assign(new Error(error), fields);

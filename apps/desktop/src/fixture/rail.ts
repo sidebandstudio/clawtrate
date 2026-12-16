@@ -12,7 +12,7 @@
 //   rail-read     the gateway's arrangement on a read-only connection
 
 import {
-  ACTIVE_RUN_MESSAGE,
+  ActiveRunError,
   applySidebarChange,
   emptyActivity,
   INTERACTIVE_SCOPES,
@@ -344,7 +344,8 @@ export function railCommands(
         return later(() => {
           const found = find(command.key);
           if (!found) return;
-          if (active(found.task) && !command.stop) throw new Error(ACTIVE_RUN_MESSAGE);
+          // Refused as the engine client refuses it: with the refusal's kind, not only its words.
+          if (active(found.task) && !command.stop) throw new ActiveRunError();
           // As the engine reports a run stopped by the archive, on that run's own end event.
           const stoppedRun = !command.stop && race.archive;
           race.archive = false;

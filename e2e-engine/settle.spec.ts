@@ -77,7 +77,7 @@ test("Settle: one press settles a task with Undo, Settled keeps it closed, and R
   await expect(ferns).toHaveCount(1);
 });
 
-test("Settle: the circle on a working task stops nothing and settles nothing, and says why; the menu's Stop and settle still asks, then stops and settles it", async ({
+test("Settle: the circle on a working task stops nothing and settles nothing, and says why in an ordinary notice; the menu's Stop and settle still asks, then stops and settles it", async ({
   page,
 }) => {
   const botId = await seedBot(SHARED, "Quince");
@@ -96,10 +96,9 @@ test("Settle: the circle on a working task stops nothing and settles nothing, an
   const circle = tasksOf(page, "Quince").getByRole("button", { name: "Settle Keep working" });
   await expect(circle).toHaveAttribute("aria-disabled", "true");
   await circle.click({ force: true });
-  await expect(notice(page)).toHaveRole("alert");
-  await expect(notice(page)).toContainText(
-    "Couldn't settle Keep working. This task is still working. Stop it first.",
-  );
+  // Nothing failed: the ordinary notice, the line alone, as a status.
+  await expect(notice(page)).toHaveRole("status");
+  await expect(notice(page)).toHaveText("This task is still working. Stop it first.");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(working).toHaveCount(1);
   await expect(working).toHaveAttribute("data-status", "running");

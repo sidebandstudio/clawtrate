@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { seedBot, seedReadMemory, seedWriteMemory } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const original = "Keep a weekly release log.";
 const revised = "Update the release log on Friday.";
@@ -41,7 +42,7 @@ async function openMemory(page: Page) {
   await expect(toggle).toBeVisible();
   if ((await toggle.getAttribute("aria-label")) === "Show work panel") await toggle.click();
   await expect(pane).toBeVisible();
-  await pane.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   const memory = page.getByTestId("memory-page");
   await expect(memory.getByRole("heading", { name: "What Otto remembers" })).toBeVisible();
