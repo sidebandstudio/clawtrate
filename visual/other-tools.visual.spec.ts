@@ -35,6 +35,7 @@ test("F-563: a routine's runs are not rows in its bot's tasks until Show session
   await expect(page.getByTestId("bot").first()).toBeVisible();
   // Otto's and Marlow's routines ran in the last day. By default the rail lists only a run that
   // failed, which the person needs to know about, and it opens that run.
+  await page.getByRole("button", { name: "Show 12 more" }).click();
   await expect(runRows(page, "Otto")).toHaveCount(1);
   await expect(runRows(page, "Otto")).toHaveAttribute("data-state", "failed");
   await expect(runRows(page, "Otto")).toHaveAccessibleName(

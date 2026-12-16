@@ -21,7 +21,9 @@ const WIDE = SHOWN[0]!;
 
 const rail = (page: Page) => page.getByTestId("bot-list");
 const railBot = (page: Page, name: string) =>
-  rail(page).getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
+  rail(page)
+    .getByTestId("bot")
+    .and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 async function setState(page: Page, change: string): Promise<void> {
   await page.evaluate((body) => {
