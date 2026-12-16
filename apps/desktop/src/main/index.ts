@@ -72,6 +72,7 @@ import {
   writeWindowBackground,
 } from "./window-background.ts";
 import {
+  CAPTION_HEIGHT,
   captionColors,
   contrastColors,
   menuAt,
@@ -396,26 +397,63 @@ function followCaptionColors(win: BrowserWindow): void {
   win.on("closed", () => nativeTheme.off("updated", apply));
 }
 
-/**
- * F10, and Alt pressed and let go alone, open the window's menu (window-frame.ts). The window
- * takes those keys before its page does, wherever the keyboard is, and asks the page to open the
- * menu under its menu button, the way the button itself does.
- */
+/** Read only the anchor. This may run after the window has already opened the menu. */
+const MENU_BUTTON_POINT = `(() => {
+  const box = document.querySelector(".titlebar .window-menu")?.getBoundingClientRect();
+  return box?.width ? { x: box.left, y: box.bottom, keyboard: true } : null;
+})()`;
+
+/** The window opens the menu itself, even if its page hasn't started. */
 function followMenuKeys(win: BrowserWindow): void {
   const keys = menuKeys();
-  win.webContents.on("before-input-event", (event, input) => {
+  const contents = win.webContents;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    keys.forget();
+    clearTimeout(pending);
+    pending = undefined;
+  };
+  contents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) cancel();
+  });
+  win.on("blur", cancel);
+  win.on("closed", cancel);
+  contents.on("before-input-event", (event, input) => {
     if (!keys.press(input)) return;
     event.preventDefault();
-    win.webContents.send("clawtrate:window-menu-key");
+    cancel();
+    const menu = Menu.getApplicationMenu();
+    if (!menu) return;
+    const fallback = () =>
+      menu.popup({ window: win, x: 0, y: CAPTION_HEIGHT, sourceType: "keyboard" });
+    if (contents.isLoadingMainFrame()) return fallback();
+    const page = { sender: contents, senderFrame: contents.mainFrame };
+    if (!fromAppPage(page)) return fallback();
+
+    const commits = pageCommits;
+    const open = (point?: unknown) => {
+      if (pending !== timer) return;
+      clearTimeout(timer);
+      pending = undefined;
+      if (commits !== pageCommits || win.isDestroyed() || !fromAppPage(page)) return;
+      const at = menuAt(point, contents.getZoomFactor(), win.getContentBounds());
+      if (at) menu.popup({ window: win, ...at });
+      else fallback();
+    };
+    // A stalled renderer must not take the native menu with it.
+    const timer = setTimeout(open, 100);
+    pending = timer;
+    // The bridge still reports the key. Only this measurement can position its menu.
+    contents.send("clawtrate:window-menu-key");
+    void contents.executeJavaScript(MENU_BUTTON_POINT).then(open, () => open());
   });
   // Only before-mouse-event sees a click in a frame that runs in its own process.
-  win.webContents.on("before-mouse-event", (_event, mouse) => {
-    if (mouse.type === "mouseDown") keys.forget();
+  contents.on("before-mouse-event", (_event, mouse) => {
+    if (mouse.type === "mouseDown") cancel();
   });
-  win.webContents.on("input-event", (_event, input) => {
-    if (input.type === "touchStart") keys.forget();
+  contents.on("input-event", (_event, input) => {
+    if (input.type === "touchStart") cancel();
   });
-  win.on("blur", keys.forget);
 }
 
 /**

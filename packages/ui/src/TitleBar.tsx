@@ -241,11 +241,8 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
 export type WindowMenu = {
   /** Opens it at a point in the page, under the menu button; `keyboard` when a key asked. */
   open(at: { x: number; y: number; keyboard: boolean }): void;
-  /**
-   * Hears each time F10, or Alt pressed and let go alone, asks for it. The host takes those keys
-   * before the page and every frame in it, so a dialog that keeps its keys can't hide them.
-   */
-  onKey(listener: () => void): () => void;
+  /** For hosts that rely on the button to handle a menu key. Electron opens it in main. */
+  onKey?(listener: () => void): () => void;
 };
 
 /**
@@ -256,7 +253,7 @@ function WindowMenuButton({ menu }: { menu: WindowMenu }) {
   const button = useRef<HTMLButtonElement>(null);
   useEffect(
     () =>
-      menu.onKey(() => {
+      menu.onKey?.(() => {
         const box = button.current?.getBoundingClientRect();
         if (box)
           menu.open({ x: Math.max(0, box.left), y: Math.max(0, box.bottom), keyboard: true });
@@ -280,6 +277,15 @@ function WindowMenuButton({ menu }: { menu: WindowMenu }) {
     >
       <MoreIcon />
     </button>
+  );
+}
+
+/** Before the bridge starts there is no update state or brand to show. */
+export function StartupTitleBar({ menu }: { menu: WindowMenu }) {
+  return (
+    <header className="titlebar" data-testid="titlebar">
+      <WindowMenuButton menu={menu} />
+    </header>
   );
 }
 

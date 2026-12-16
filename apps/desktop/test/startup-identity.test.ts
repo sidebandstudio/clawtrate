@@ -22,6 +22,9 @@ type Listener = (...args: unknown[]) => unknown;
 type FakeFrame = { url: string; detached: boolean };
 type FakeContents = {
   mainFrame: FakeFrame;
+  isLoadingMainFrame(): boolean;
+  executeJavaScript(): Promise<unknown>;
+  getZoomFactor(): number;
   send(channel: string, ...data: unknown[]): void;
   emit(name: string, ...args: unknown[]): void;
 };
@@ -43,6 +46,7 @@ const recorded = vi.hoisted(() => ({
   handlers: new Map<string, Listener>(),
   windows: [] as FakeWindow[],
   menu: [] as MenuItemConstructorOptions[],
+  popup: vi.fn(),
   ready: Promise.resolve(),
   /** Each read and write of the host runtime, its client and its policy. */
   runtimeUse: [] as string[],
@@ -83,6 +87,9 @@ vi.mock("electron", () => {
     listeners = new Map<string, Listener>();
     webContents = {
       mainFrame: { url: "about:blank", detached: false },
+      isLoadingMainFrame: () => false,
+      executeJavaScript: async (): Promise<unknown> => null,
+      getZoomFactor: () => 1,
       heard: new Map<string, Listener[]>(),
       send: (channel: string, ...data: unknown[]) =>
         calls.push(`send ${channel}${data.length > 0 ? " with data" : ""}`),
@@ -122,6 +129,9 @@ vi.mock("electron", () => {
       return !this.minimized;
     }
     getBounds() {
+      return this.bounds;
+    }
+    getContentBounds() {
       return this.bounds;
     }
     isMinimized() {
@@ -202,6 +212,7 @@ vi.mock("electron", () => {
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
     Menu: {
+      getApplicationMenu: () => ({ popup: recorded.popup }),
       buildFromTemplate: (items: MenuItemConstructorOptions[]) => items,
       setApplicationMenu(items: MenuItemConstructorOptions[]) {
         recorded.menu = items;
@@ -293,6 +304,7 @@ beforeEach(() => {
   recorded.handlers.clear();
   recorded.windows.length = 0;
   recorded.menu = [];
+  recorded.popup.mockClear();
   recorded.ready = Promise.resolve();
   recorded.runtimeUse.length = 0;
   recorded.chromiumSwitches.length = 0;
@@ -432,6 +444,84 @@ async function startWith(
   }
   return recorded.windows[0]!;
 }
+
+it("F-523: F10 and Alt open the Windows menu before startup, on failure and after reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const loading = vi.spyOn(webContents, "isLoadingMainFrame").mockReturnValue(true);
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const event = { preventDefault: vi.fn() };
+  const press = (key: string) => {
+    for (const type of ["keyDown", "keyUp"])
+      webContents.emit("before-input-event", event, { type, key });
+  };
+  const fallback = { window: win, x: 0, y: 40, sourceType: "keyboard" };
+  press("F10");
+  expect(recorded.popup).toHaveBeenCalledWith(fallback);
+  expect(measure).not.toHaveBeenCalled();
+  loading.mockReturnValue(false);
+  measure.mockRejectedValueOnce(new Error("page failed"));
+  press("Alt");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(2));
+  expect(recorded.popup).toHaveBeenLastCalledWith(fallback);
+  commit(win, PAGE);
+  measure.mockResolvedValueOnce({ x: 72, y: 20, keyboard: true });
+  vi.spyOn(webContents, "getZoomFactor").mockReturnValue(2);
+  press("F10");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(3));
+  expect(recorded.popup).toHaveBeenLastCalledWith({ ...fallback, x: 144 });
+  expect(event.preventDefault).toHaveBeenCalledTimes(3);
+});
+
+it("F-523: a late menu button measurement cannot reopen the menu or follow a reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const event = { preventDefault: vi.fn() };
+  vi.useFakeTimers();
+  try {
+    for (const cancel of ["timeout", "navigation", "reload", "click", "blur", "close"]) {
+      const late = Promise.withResolvers<unknown>();
+      measure.mockReturnValueOnce(late.promise);
+      webContents.emit("before-input-event", event, { type: "keyDown", key: "F10" });
+      if (cancel === "navigation")
+        webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      if (cancel === "reload") commit(win, PAGE);
+      if (cancel === "click") webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
+      if (cancel === "blur") win.listeners.get("blur")!();
+      if (cancel === "close") win.closed = true;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(recorded.popup).toHaveBeenCalledTimes(1);
+      late.resolve({ x: 4, y: 36, keyboard: true });
+      await vi.runAllTimersAsync();
+      expect(recorded.popup).toHaveBeenCalledTimes(1);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("F-523: a missing button or a different document leaves only the native menu", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const send = vi.spyOn(webContents, "send");
+  const press = () =>
+    webContents.emit(
+      "before-input-event",
+      { preventDefault() {} },
+      { type: "keyDown", key: "F10" },
+    );
+  press();
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(1));
+  commit(win, "about:blank");
+  press();
+  expect(measure).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(recorded.popup).toHaveBeenCalledTimes(2);
+  for (const [options] of recorded.popup.mock.calls)
+    expect(options).toEqual({ window: win, x: 0, y: 40, sourceType: "keyboard" });
+});
 
 it("F-523: Alt with a click in an isolated preview leaves the menu closed", async () => {
   const { webContents } = await startWith("win32", []);
