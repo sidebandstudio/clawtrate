@@ -18,12 +18,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { gzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
+import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { runBounded, runService, type ServiceRun } from "../src/service.ts";
 import {
   MAX_PACKAGE_BYTES,
@@ -39,6 +41,8 @@ import {
   type UpdateRun,
 } from "../src/update.ts";
 import { UPDATE_KEYS } from "../src/update-keys.ts";
+import { openRecord } from "../src/record.ts";
+import { BEFORE_QUOTES, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
 const PACKAGE = "https://files.example/engine/package.tar.gz";
@@ -56,11 +60,14 @@ const OTHER = keyPair();
 const signature = (bytes: Buffer, key: KeyObject = KEY.privateKey): Buffer =>
   Buffer.from(`${sign(null, bytes, key).toString("base64")}\n`);
 
-/** A stand-in Node program: it answers `--version --json` with `version`, or with nothing. */
-const standInNode = (version: string | null): string =>
+/**
+ * A stand-in Node program: it answers `--version --json` with `version` and the record schema it
+ * reads, or with nothing.
+ */
+const standInNode = (version: string | null, schema = 1): string =>
   version === null
     ? "#!/bin/sh\nexec sleep 30\n"
-    : `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ version, protocol: 1, schema: 1, team: null })}'\n`;
+    : `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ version, protocol: 1, schema, team: null })}'\n`;
 
 interface Item {
   name: string;
@@ -114,7 +121,12 @@ const paxRecord = (key: string, value: string): string => {
 const topOf = (version: string, system = SYSTEM) => `clawtrate-engine-${version}-${system}`;
 
 /** A package's entries: what a release holds, the stand-in Node answering `answers`. */
-function packageItems(version: string, answers: string | null = version, system = SYSTEM) {
+function packageItems(
+  version: string,
+  answers: string | null = version,
+  system = SYSTEM,
+  schema = 1,
+) {
   const top = topOf(version, system);
   return [
     { name: `${top}/`, type: "5" },
@@ -125,7 +137,7 @@ function packageItems(version: string, answers: string | null = version, system 
       mode: 0o755,
     },
     { name: `${top}/lib/`, type: "5" },
-    { name: `${top}/lib/node`, body: standInNode(answers), mode: 0o755 },
+    { name: `${top}/lib/node`, body: standInNode(answers, schema), mode: 0o755 },
     { name: `${top}/lib/engine.mjs`, body: "// a stand-in engine\n" },
     { name: `${top}/manifest.json`, body: JSON.stringify({ version }) },
     { name: `${top}/LICENSES/`, type: "5" },
@@ -133,10 +145,10 @@ function packageItems(version: string, answers: string | null = version, system 
 }
 
 /** A release package made by the system's own `tar`, as a publisher's would be. */
-function systemPackage(version: string, system = SYSTEM): Buffer {
+function systemPackage(version: string, system = SYSTEM, schema = 1): Buffer {
   const work = tempDir("update-package-");
   const top = topOf(version, system);
-  for (const item of packageItems(version, version, system)) {
+  for (const item of packageItems(version, version, system, schema)) {
     const path = join(work, item.name);
     if (item.type === "5") mkdirSync(path, { recursive: true });
     else {
@@ -223,6 +235,19 @@ interface Stand {
   engine: string | undefined;
   /** Whether an engine started on a new version comes up. */
   up: (version: string) => boolean;
+  /**
+   * With a record in the home, the schema each version named reads: an engine started on it opens
+   * the record as that version would, and holds it while it runs. The one that reads
+   * `SCHEMA_VERSION` opens it with the engine's own `openDatabase`, so it migrates it for real;
+   * another refuses a record newer than it reads, as `RecordTooNewError` does.
+   */
+  reads: Map<string, number>;
+  /** The record held by the engine running now. */
+  held: DatabaseSync | undefined;
+  /** What the engine on `version` does with its record once open, before it comes up or not. */
+  onOpen: (db: DatabaseSync, version: string) => void;
+  /** The versions that refused the record as newer than they read, in order. */
+  refusedNewer: string[];
   printed: () => string;
   /** The service's programs: recorded, and a restart starts the engine on `current`. */
   starter: (command: readonly string[]) => Promise<ServiceRun>;
@@ -250,6 +275,10 @@ function stand(
     service: [],
     engine: versions[0],
     up: () => true,
+    reads: new Map(),
+    held: undefined,
+    onOpen: () => {},
+    refusedNewer: [],
     printed: () => chunks.join(""),
     options: (argv = [], change = {}) => {
       const running = change.version ?? versions[0]!;
@@ -275,6 +304,7 @@ function stand(
         node: join(root, running, "lib", "node"),
         entry: join(root, running, "lib", "engine.mjs"),
         version: running,
+        schema: s.reads.get(running) ?? SCHEMA_VERSION,
         team: undefined,
         feed: FEED,
         keys: [KEY.pem],
@@ -305,15 +335,60 @@ function stand(
       ),
     starter: (command) => {
       s.service.push([...command]);
+      // A stop ends the engine, and lets go of its record.
+      if (command[1] === "bootout" || (command[1] === "--user" && command[2] === "stop")) {
+        s.held?.close();
+        s.held = undefined;
+        s.engine = undefined;
+      }
       // A restart starts the engine on the version `current` names, if it comes up.
       if (command.includes("restart") || command[1] === "bootstrap") {
-        const named = readlinkSync(join(root, "current"));
-        s.engine = s.up(named) ? named : undefined;
+        s.engine = engineOn(s, readlinkSync(join(root, "current")));
       }
       return Promise.resolve({ code: 0, stdout: "", stderr: "" });
     },
   };
   return s;
+}
+
+/**
+ * Starts the stand-in engine on `version`: the version it runs, or undefined when it does not come
+ * up. With a schema in `s.reads` for it and a record in the home, it opens the record first.
+ */
+function engineOn(s: Stand, version: string): string | undefined {
+  s.held?.close();
+  s.held = undefined;
+  const reads = s.reads.get(version);
+  const path = join(s.home, "record.sqlite");
+  if (reads === undefined || !existsSync(path)) return s.up(version) ? version : undefined;
+  let db: DatabaseSync;
+  try {
+    if (reads === SCHEMA_VERSION) db = openDatabase(path, { exclusive: true });
+    else {
+      db = new DatabaseSync(path, { timeout: 0 });
+      db.exec("PRAGMA locking_mode = EXCLUSIVE");
+      const found = Number(
+        db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value,
+      );
+      if (found > reads) {
+        db.close();
+        s.refusedNewer.push(version);
+        return undefined;
+      }
+      // Held from here, as the engine holds it.
+      db.exec("BEGIN IMMEDIATE; COMMIT");
+    }
+  } catch {
+    return undefined;
+  }
+  s.onOpen(db, version);
+  // One that does not come up fails after its record was opened, its migration committed.
+  if (!s.up(version)) {
+    db.close();
+    return undefined;
+  }
+  s.held = db;
+  return version;
 }
 
 /** Installs the service from the layout's running version, as a person would have. */
@@ -1323,5 +1398,206 @@ describe("the unpacked tree", () => {
       chmodSync(join(into, "top", "lib", "node"), mode);
       expect(unpackedMatches(into, entries), mode.toString(8)).toBe(false);
     }
+  });
+});
+
+/** Every row of every table, each table's sorted, so two records compare by what they hold. */
+function rowsOf(db: DatabaseSync): Record<string, string[]> {
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((row) => String(row.name));
+  return Object.fromEntries(
+    tables.map((table) => [
+      table,
+      db
+        .prepare(`SELECT * FROM "${table}"`)
+        .all()
+        .map((row) => JSON.stringify(row))
+        .sort(),
+    ]),
+  );
+}
+
+/** The record at `path`'s rows, opened and closed again. */
+function rowsAt(path: string): Record<string, string[]> {
+  const db = new DatabaseSync(path);
+  try {
+    return rowsOf(db);
+  } finally {
+    db.close();
+  }
+}
+
+const schemaAt = (path: string): number =>
+  Number(
+    rowsAt(path)
+      .meta?.find((row) => row.includes('"schema_version"'))
+      ?.match(/"value":"(\d+)"/)?.[1],
+  );
+
+/** The schema before the last migration: the one a record from the release before has. */
+const BEFORE = SCHEMA_VERSION - 1;
+
+/**
+ * A home whose record is from the release before the last migration, with a bot, a task, two
+ * messages and two paired devices in it, as that release's engine left it.
+ */
+function seedRecord(home: string): string {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const path = join(home, "record.sqlite");
+  // With the permissions the engine gives its record.
+  writeFileSync(path, "", { mode: 0o600 });
+  const db = openDatabase(path);
+  db.exec(
+    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+     VALUES ('bot-1', 'Bot', 'null', 'codex', 'full', 0, 'ready')`,
+  );
+  for (const id of ["phone-1", "phone-2"]) {
+    db.prepare(
+      `INSERT INTO devices (id, name, scopes_json, token_hash, created_at, last_seen_at)
+       VALUES (?, ?, '["manage"]', ?, 0, 0)`,
+    ).run(id, id, `hash-${id}`);
+  }
+  db.close();
+  const record = openRecord(path, {
+    newId: (() => {
+      let next = 0;
+      return () => `id-${++next}`;
+    })(),
+  });
+  const taskId = taskIdOf(createTask(record));
+  sendMessage(record, taskId, "send-1");
+  sendMessage(record, taskId, "send-2", 3000);
+  record.close();
+  const lower = new DatabaseSync(path);
+  lower.exec(`${BEFORE_QUOTES} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';`);
+  lower.close();
+  return path;
+}
+
+/**
+ * A layout on 1.0.0, which reads the record from before the last migration, with its service
+ * installed and its engine running on that record; the feed offers 2.0.0, whose schema is `schema`.
+ */
+async function migrating(schema = SCHEMA_VERSION) {
+  const s = stand();
+  s.reads.set("1.0.0", BEFORE);
+  s.reads.set("2.0.0", schema);
+  const path = seedRecord(s.home);
+  const before = rowsAt(path);
+  await installService(s);
+  s.engine = engineOn(s, "1.0.0");
+  onTestFinished(() => s.held?.close());
+  serve(s, systemPackage("2.0.0", SYSTEM, schema));
+  return { s, path, before };
+}
+
+/** What the engine running now holds, read through its own connection. */
+const heldRows = (s: Stand) => rowsOf(s.held!);
+
+/** The files in the home but the running engine's own write-ahead and shared-memory files. */
+const homeFiles = (s: Stand) =>
+  readdirSync(s.home)
+    .filter((name) => !["bots", "record.sqlite-wal", "record.sqlite-shm"].includes(name))
+    .sort();
+
+describe("an update that migrates the record", () => {
+  it("50 to 51 failing after its migration: the old engine runs again on the record as it was", async () => {
+    const { s, before } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    expect(await s.update(["--json"])).toBe("rolled-back");
+    // 2.0.0 opened the record and migrated it, then did not come up; 1.0.0 runs on the copy.
+    expect(s.engine).toBe("1.0.0");
+    expect(s.refusedNewer).toEqual([]);
+    expect(heldRows(s)).toEqual(before);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(existsSync(join(s.root, "previous"))).toBe(false);
+    // 1.0.0 runs on a record it reads, so 2.0.0's folder goes.
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current"]);
+    // The record 2.0.0 migrated is kept beside it, whole, never removed.
+    const [aside, ...more] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
+    expect(more).toEqual([]);
+    expect(aside).toMatch(new RegExp(`^record\\.after-schema-${SCHEMA_VERSION}\\.\\d+\\.sqlite$`));
+    expect(schemaAt(join(s.home, aside!))).toBe(SCHEMA_VERSION);
+    expect(lstatSync(join(s.home, aside!)).mode & 0o777).toBe(0o600);
+    // Stopped before the copy, then started on 2.0.0, stopped, and started on 1.0.0.
+    const asked = s.service.filter(
+      (command) => command.includes("stop") || command.includes("restart"),
+    );
+    expect(asked.map((command) => command.at(-2))).toEqual(["stop", "restart", "stop", "restart"]);
+  });
+
+  it("says to a person that the record is as it was before the update", async () => {
+    const { s } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    await expect(runUpdate(s.options())).rejects.toThrow(
+      /^The new version did not come up, so the engine is back on 1\.0\.0, the version it ran\. Its record is as it was before the update, and the record 2\.0\.0 changed is kept as record\.after-schema-\d+\.\d+\.sqlite\.$/,
+    );
+  });
+
+  it("50 to 51 coming up: runs migrated, and keeps the one copy from before", async () => {
+    const { s, path, before } = await migrating();
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(s.engine).toBe("2.0.0");
+    s.held?.close();
+    s.held = undefined;
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    expect(homeFiles(s)).toEqual([`record.before-schema-${BEFORE}.sqlite`, "record.sqlite"]);
+    const copy = join(s.home, `record.before-schema-${BEFORE}.sqlite`);
+    expect(rowsAt(copy)).toEqual(before);
+    expect(lstatSync(copy).mode & 0o777).toBe(0o600);
+  });
+
+  it("51 to 51 is as before: nothing stops first, nothing is copied or put back", async () => {
+    for (const comesUp of [true, false]) {
+      const s = stand();
+      s.reads.set("1.0.0", SCHEMA_VERSION);
+      s.reads.set("2.0.0", SCHEMA_VERSION);
+      const path = seedRecord(s.home);
+      await installService(s);
+      s.engine = engineOn(s, "1.0.0");
+      onTestFinished(() => s.held?.close());
+      const before = heldRows(s);
+      serve(s, systemPackage("2.0.0", SYSTEM, SCHEMA_VERSION));
+      s.up = (version) => comesUp || version === "1.0.0";
+      expect(await s.update(["--json"])).toBe(comesUp ? undefined : "rolled-back");
+      expect(s.engine).toBe(comesUp ? "2.0.0" : "1.0.0");
+      expect(s.service.some((command) => command.includes("stop"))).toBe(false);
+      expect(restarts(s)).toBe(comesUp ? 1 : 2);
+      expect(homeFiles(s)).toEqual(["record.sqlite"]);
+      expect(heldRows(s)).toEqual(before);
+      expect(path).toBe(join(s.home, "record.sqlite"));
+    }
+  });
+
+  it("without room for the copy, refuses before anything stops or is switched", async () => {
+    const { s, before } = await migrating();
+    const tree0 = tree(s.root);
+    const free = () => 1024 * 1024;
+    expect(await s.update(["--json"], { free })).toBe("no-room");
+    // The engine was never stopped: it answered the app that asked, and runs on as it was.
+    expect(s.service).toEqual([]);
+    expect(s.engine).toBe("1.0.0");
+    expect(tree(s.root)).toEqual(tree0);
+    expect(heldRows(s)).toEqual(before);
+    expect(homeFiles(s)).toEqual(["record.sqlite"]);
+    await expect(runUpdate(s.options([], { free }))).rejects.toThrow(
+      /^2\.0\.0 changes the engine's record, and there is not room to keep a copy of it first: \d+ MB needed, 1 MB free\. Nothing is changed\.$/,
+    );
+  });
+
+  it("when the copy can't be written, starts the engine again as it was and switches nothing", async () => {
+    const { s, before } = await migrating();
+    const tree0 = tree(s.root);
+    // Something of another's where the copy goes: the rename onto it fails.
+    mkdirSync(join(s.home, `record.before-schema-${BEFORE}.sqlite`, "theirs"), { recursive: true });
+    expect(await s.update(["--json"])).toBe("no-copy");
+    expect(s.engine).toBe("1.0.0");
+    expect(tree(s.root)).toEqual(tree0);
+    expect(heldRows(s)).toEqual(before);
+    expect(homeFiles(s)).toEqual([`record.before-schema-${BEFORE}.sqlite`, "record.sqlite"]);
+    expect(readdirSync(join(s.home, `record.before-schema-${BEFORE}.sqlite`))).toEqual(["theirs"]);
   });
 });

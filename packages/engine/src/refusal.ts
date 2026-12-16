@@ -54,6 +54,10 @@ export type RefusalReason =
   | "not-running"
   /** `update --back`: no earlier version is kept. */
   | "no-previous"
+  /** `update`: the new version migrates the record, and there is not room to copy it first. */
+  | "no-room"
+  /** `update`: the new version migrates the record, and it could not be copied first. */
+  | "no-copy"
   /** Anything else. */
   | "failed";
 

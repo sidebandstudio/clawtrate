@@ -308,6 +308,7 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
     node: process.execPath,
     entry: import.meta.filename,
     version: ENGINE_VERSION,
+    schema: SCHEMA_VERSION,
     team: ENGINE_TEAM_ID,
     feed: UPDATE_FEED,
     keys: UPDATE_KEYS,

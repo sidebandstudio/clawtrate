@@ -39,6 +39,16 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { createGunzip } from "node:zlib";
 import type { ControlAnswer } from "./control.ts";
+import {
+  copyRecord,
+  freeBytes,
+  recordSchema,
+  removeCopies,
+  restoreRecord,
+  roomFor,
+  type FreeBytes,
+  type Restored,
+} from "./record-copy.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import {
   CURRENT_LINK,
@@ -120,6 +130,13 @@ export interface UpdateOptions {
   node: string;
   entry: string;
   version: string;
+  /**
+   * The record schema the running engine reads and writes (`SCHEMA_VERSION`): a package that says a
+   * higher one migrates the record when it starts.
+   */
+  schema: number;
+  /** The room on the volume of a folder; the real one asks the system. */
+  free?: FreeBytes;
   /** The team a package's Node program must be signed by on macOS; none skips that check. */
   team: string | undefined;
   /** The feed's address and the keys its signature is checked against: the build's own. */
@@ -148,6 +165,8 @@ type UpdateRefusal = Extract<
   | "bad-package"
   | "busy"
   | "no-previous"
+  | "no-room"
+  | "no-copy"
   | "usage"
   | "failed"
 >;
@@ -165,6 +184,10 @@ const LINES: Readonly<Record<UpdateRefusal, string>> = {
   "bad-package": "The package did not pass its checks; nothing is changed.",
   busy: "The folder of the version offered is the one in use; nothing is changed.",
   "no-previous": "No version from before is kept to go back to.",
+  "no-room":
+    "The new version changes the engine's record, and there is not room to keep a copy of it first; nothing is changed.",
+  "no-copy":
+    "The new version changes the engine's record, and a copy of it could not be made first; nothing is changed.",
   usage: "Use: clawtrate-engine update [--back | --check] [--json]",
   failed:
     "The update could not be finished: a file or folder of the engine's could not be changed.",
@@ -777,8 +800,16 @@ async function checkTeam(run: UpdateRun, node: string, team: string, deadline: n
   if ((await run(command, { deadline, env: SYSTEM_ENV })).code !== 0) throw refuse("bad-package");
 }
 
-/** Refuses `bad-package` unless the package's own engine says it is `version`. */
-async function checkVersion(run: UpdateRun, folder: string, version: string, deadline: number) {
+/**
+ * Refuses `bad-package` unless the package's own engine says it is `version`. Gives the record
+ * schema it says it reads, undefined when it says none.
+ */
+async function checkVersion(
+  run: UpdateRun,
+  folder: string,
+  version: string,
+  deadline: number,
+): Promise<number | undefined> {
   const lib = join(folder, "lib");
   const command = [join(lib, "node"), join(lib, "engine.mjs"), "--version", "--json"];
   const ran = await run(command, { deadline, env: {}, cwd: folder });
@@ -789,6 +820,7 @@ async function checkVersion(run: UpdateRun, folder: string, version: string, dea
     // Said nothing a program reads.
   }
   if (ran.code !== 0 || !isObject(said) || said.version !== version) throw refuse("bad-package");
+  return Number.isSafeInteger(said.schema) ? (said.schema as number) : undefined;
 }
 
 /**
@@ -895,14 +927,39 @@ async function cameUp(
 /** The line that says how to start the service again, when neither version came up. */
 const START_AGAIN = "To start it: clawtrate-engine service install";
 
+/** How `switchTo` switches. */
+interface Switch {
+  /** `update --back`, whose `to` is the version kept from before. */
+  back?: boolean;
+  /** With it, a service that runs another home is left running: its turns were never asked about. */
+  home?: string | undefined;
+  /** `to` migrates the record: it is copied first, once the engine has stopped. */
+  migrates?: boolean;
+}
+
+/** The service of this layout that runs `home`, or any home with none given; undefined for none. */
+function serviceFor(
+  options: UpdateOptions,
+  root: string,
+  home: string | undefined,
+): PackagedService | undefined {
+  const service = packagedService({ platform: options.platform, ...options.service }, root);
+  if (service === undefined || (home !== undefined && !sameFolder(service.home, home))) {
+    return undefined;
+  }
+  return service;
+}
+
 /**
  * Keeps `from` as `previous` and points `current` at `to`, then, with a service of this layout,
- * restarts it and waits for its engine on `to`. One that does not come up is sent back to `from`,
- * with `previous` as it was, and waited for again: back on `from` is `rolled-back`, and not even
- * that `not-running`. Gives whether a service runs `to` now, or false when there is none. Once it
- * has given, the switch has happened: nothing after it changes the answer. `back` is for
- * `update --back`, whose `to` is the version kept from before. With `home`, a service that runs
- * another home is left running: its turns were never asked about.
+ * restarts it and waits for its engine on `to`. When `to` migrates the record, the service is
+ * stopped first and the record copied whole; no copy, and the service starts again on `from` and
+ * the switch is refused `no-copy`. One that does not come up is sent back to `from`, with
+ * `previous` as it was and, when it migrated the record, the copy put back in its place, and
+ * waited for again: back on `from` is `rolled-back`, and not even that `not-running`. Until `from`
+ * is running again, `to` is kept as `previous`, so nothing removes the one version that reads a
+ * record it migrated. Gives whether a service runs `to` now, or false when there is none. Once it
+ * has given, the switch has happened: nothing after it changes the answer.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -910,35 +967,94 @@ async function switchTo(
   from: string,
   to: string,
   wait: number,
-  back = false,
-  home?: string,
+  { back = false, home, migrates = false }: Switch = {},
 ): Promise<boolean> {
-  const service = packagedService({ platform: options.platform, ...options.service }, root);
+  const service = serviceFor(options, root, home);
   const kept = previousOf(root);
+  let copy: { name: string; schema: number } | undefined;
+  if (service !== undefined && migrates) {
+    // Stopped first, so the copy holds everything the engine wrote and nothing is lost by putting
+    // it back.
+    try {
+      await service.stop();
+      copy = copyRecord(service.home);
+    } catch {
+      // Nothing is switched: the engine starts again on `from`, and the folder placed for `to` goes.
+      await cameUp(service, from, options.ask, wait);
+      tidy(root);
+      throw refuse("no-copy");
+    }
+  }
   // `previous` first: once `current` moves, the version it leaves is already kept.
   swapLink(root, PREVIOUS_LINK, from);
   swapLink(root, CURRENT_LINK, to);
-  if (service === undefined || (home !== undefined && !sameFolder(service.home, home)))
-    return false;
-  if (await cameUp(service, to, options.ask, wait)) return true;
+  if (service === undefined) return false;
+  if (await cameUp(service, to, options.ask, wait)) {
+    // A copy is kept from the last update that migrated, until one that doesn't succeeds.
+    if (!migrates) removeCopies(service.home);
+    return true;
+  }
+  const first = back
+    ? `${to}, the version kept from before, did not come up`
+    : "The new version did not come up";
+  let restored: Restored | undefined;
+  if (migrates) {
+    const putBack = await putBackRecord(service, options.schema, copy);
+    if (putBack === "stuck") {
+      // `from` can't open the record `to` left: `current` stays at the one version that can.
+      throw new Refusal(
+        `${first}, and the record it changed could not be put back as it was, so the engine stays on ${to}, the version that reads it; it is not running. Nothing was removed.`,
+        "not-running",
+      );
+    }
+    restored = putBack;
+  }
   swapLink(root, CURRENT_LINK, from);
   if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
   else swapLink(root, PREVIOUS_LINK, kept);
   const upAgain = await cameUp(service, from, options.ask, wait);
+  // Until `from` runs on a record it reads, `to` is kept.
+  if (!upAgain) swapLink(root, PREVIOUS_LINK, to);
   tidy(root);
-  const first = back
-    ? `${to}, the version kept from before, did not come up`
-    : "The new version did not come up";
+  const record =
+    restored === undefined
+      ? ""
+      : ` Its record is as it was before the update${
+          restored.lost > 0
+            ? `; ${restored.lost} changes made on ${to} are not in it, and the record ${to} changed is kept as ${restored.aside}`
+            : `, and the record ${to} changed is kept as ${restored.aside}`
+        }.`;
   if (upAgain) {
     throw new Refusal(
-      `${first}, so the engine is back on ${from}, the version it ran.`,
+      `${first}, so the engine is back on ${from}, the version it ran.${record}`,
       "rolled-back",
     );
   }
   throw new Refusal(
-    `${first}, and neither did ${from} when the engine went back to it: the engine is not running. ${START_AGAIN}`,
+    `${first}, and neither did ${from} when the engine went back to it: the engine is not running.${record} ${START_AGAIN}`,
     "not-running",
   );
+}
+
+/**
+ * Once `to` has not come up: stops the service and, when the record is past `schema`, what the
+ * version going back reads, puts `copy` back in its place. Gives what was put back, undefined when
+ * nothing needed to be, or `stuck` when the record is past `schema` and can't be put back.
+ */
+async function putBackRecord(
+  service: PackagedService,
+  schema: number,
+  copy: { name: string; schema: number } | undefined,
+): Promise<Restored | undefined | "stuck"> {
+  try {
+    await service.stop();
+    const found = recordSchema(service.home);
+    if (found === undefined || found <= schema) return undefined;
+    if (copy === undefined || copy.schema > schema) return "stuck";
+    return restoreRecord(service.home, copy.name, found, Date.now());
+  } catch {
+    return "stuck";
+  }
 }
 
 /** `update`, `update --back` or `update --check`, as `argv` says. */
@@ -1061,6 +1177,7 @@ async function update(
   say(`Found version ${to}; this engine runs ${from}.`);
   // 5 to 9 in a folder of its own inside the root, so the last move is a rename.
   const temp = mkdtempSync(join(root, ".update-"));
+  let migrates: boolean;
   try {
     const archive = join(temp, "package.tar.gz");
     await download(fetch, release, archive, waits.download);
@@ -1070,8 +1187,22 @@ async function update(
     if (mac && options.team !== undefined) {
       await checkTeam(options.run, join(folder, "lib", "node"), options.team, waits.codesign);
     }
-    await checkVersion(options.run, folder, to, waits.version);
+    const schema = await checkVersion(options.run, folder, to, waits.version);
     say(`Checked ${to}: its package is the signed one, and it says it is ${to}.`);
+    // A package that does not say what it reads is taken to migrate.
+    migrates = schema === undefined || schema > options.schema;
+    const service = serviceFor(options, root, home);
+    if (migrates && service !== undefined) {
+      // Before anything stops: the engine still runs, and answers the app that asked.
+      const room = roomFor(service.home, options.free ?? freeBytes);
+      if (room.free < room.needed) {
+        const mb = (bytes: number) => `${Math.ceil(bytes / (1024 * 1024))} MB`;
+        throw refuse(
+          "no-room",
+          `${to} changes the engine's record, and there is not room to keep a copy of it first: ${mb(room.needed)} needed, ${mb(room.free)} free. Nothing is changed.`,
+        );
+      }
+    }
     if (mac && options.team === undefined) {
       say("This build has no signing team, so the package's own signature was not checked.");
     }
@@ -1084,7 +1215,7 @@ async function update(
     }
   }
   // 10 and 11.
-  const running = await switchTo(options, root, from, to, waits.up, false, home);
+  const running = await switchTo(options, root, from, to, waits.up, { home, migrates });
   tidy(root);
   say(
     running
@@ -1119,7 +1250,7 @@ async function goBack(
   ) {
     throw refuse("no-previous");
   }
-  const running = await switchTo(options, root, from, to, wait, true);
+  const running = await switchTo(options, root, from, to, wait, { back: true });
   say(
     running
       ? `Now running ${to}, the version kept from before.`
