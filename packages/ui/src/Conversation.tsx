@@ -1,3 +1,6 @@
+import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
+import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
+import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
   ReadingContext,
   Bot,
@@ -594,6 +597,7 @@ function useHoldPlace(
  * "Jump to latest" control instead.
  */
 function TranscriptView({
+  exchanges,
   task,
   bot,
   transcript,
@@ -602,6 +606,7 @@ function TranscriptView({
   onAnnounce,
   wrap,
 }: {
+  exchanges: ThemeExchange[];
   task: Task;
   bot: Bot;
   transcript: Transcript;
@@ -720,9 +725,11 @@ function TranscriptView({
   // "Jump to latest" goes by the last item, by the gateway's id of the message it shows, or else
   // its identity, never a count: a row pushed off the top of a full page, even a merged turn's
   // first row, and the "Show commands" switch are not new activity.
-  const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
+  const lastExchange = exchanges.at(-1);
+  const studio = lastExchange ? `:${lastExchange.id}:${!!lastExchange.reply}` : "";
+  const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}${studio}`;
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
-  const activity = `${activitySignature(items, live.echoes, live.signature)}`;
+  const activity = `${activitySignature(items, live.echoes, live.signature)}${studio}`;
   // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end.
   const [opensAt] = useState(() =>
     connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
@@ -1054,9 +1061,18 @@ function TranscriptView({
           .filter((run) => run.state === "completed" && run.textComplete && !run.error)
           .map((run) => run.id),
   );
+  // Keep a command and its eventual reply together when more messages arrive.
+  const byPosition = exchangePositions(items, exchanges);
+  const addExchanges = (index: number) => {
+    const group = byPosition.get(index);
+    if (group)
+      for (const turn of group)
+        rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
+  };
   let earlier: TranscriptItem[] = [];
   for (const [index, item] of items.entries()) {
     const start = rows.length;
+    if (exchanges.length) addExchanges(index);
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) {
       earlier = [];
@@ -1138,6 +1154,7 @@ function TranscriptView({
   const trailing = endingsBefore.get(null);
   if (trailing) rows.push(...trailing);
   changeLines(Infinity);
+  addExchanges(items.length);
 
   return (
     <>
@@ -2016,6 +2033,7 @@ export function Conversation({
     connection.status !== "connected" &&
     (stage === "opening" || stage === "slow" || stage === "trying");
   const draftScope = draftScopeOf(connection);
+  const exchanges = useThemeExchanges(draftScope, task?.key);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
   // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
   // chat, before its composer reads its draft.
@@ -2251,7 +2269,8 @@ export function Conversation({
 
   const hasLive =
     !!transcript &&
-    (transcript.outbox.length > 0 ||
+    (exchanges.length > 0 ||
+      transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
   const folder = folderWords(bot);
@@ -2421,6 +2440,7 @@ export function Conversation({
     transcriptState = "normal";
     body = (
       <TranscriptView
+        exchanges={exchanges}
         key={task.key}
         task={task}
         bot={bot}
@@ -2533,6 +2553,7 @@ export function Conversation({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <ConversationWallpaper />
       {strip}
       <header className="conversation-header">
         <div className="header-side">

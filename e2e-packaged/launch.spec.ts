@@ -215,16 +215,17 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice,
-  // `zoomFactor` reads the page's zoom for the title row (titlebar.css),
-  // `windowMenu` asks for the window's menu at a point, on Windows only, `onWindowMenuKey` hears
-  // F10 or Alt alone ask for it and `onFullScreen` hears the window enter and leave full screen,
-  // both on Windows only, and `notifications` keeps each bot's switch and hears the
-  // notification the person chose; anything else here is a regression.
+  // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
+  // `notifications` keeps each bot's switch and hears the notification the person chose.
+  // On Windows, `windowMenu` asks for the menu at a point, `onWindowMenuKey` hears F10 or Alt
+  // alone and `onFullScreen` hears the window enter and leave full screen.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chooseFolder",
     "desktopUpdates",
     "gatewayWelcomeSeen",
+    ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
     "notifications",
     "onChatLink",
@@ -600,6 +601,28 @@ test("F-143: the Mac app includes both executables for computer use", () => {
     expect(file.isFile(), name).toBe(true);
     expect(file.mode & 0o100, name).toBeTruthy();
   }
+});
+
+test("feels the trackpad on a Mac through its own signed module, and offers no feedback elsewhere", async () => {
+  type Host = { clawtrateHost: { haptic?: (kind: string) => void } };
+  const offered = await page.evaluate(
+    () => typeof (window as unknown as Host).clawtrateHost.haptic,
+  );
+  if (process.platform !== "darwin") {
+    expect(offered).toBe("undefined");
+    return;
+  }
+  expect(offered).toBe("function");
+  // The main process loaded the module from the app's Helpers when it started: it is mapped there.
+  const loaded = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateHaptics.node"));
+  const mapped = execFileSync("lsof", ["-p", String(APP_PID), "-Fn"], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.startsWith("n"))
+    .map((line) => line.slice(1));
+  expect(mapped).toContain(loaded);
+  // A moment from the page reaches it, and the window goes on answering.
+  await page.evaluate(() => (window as unknown as Host).clawtrateHost.haptic!("align"));
+  expect(await page.evaluate(() => document.title)).toBeTruthy();
 });
 
 test("keeps the fuses it was packaged with", async () => {

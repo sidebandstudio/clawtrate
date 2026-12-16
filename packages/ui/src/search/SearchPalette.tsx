@@ -26,6 +26,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -35,6 +36,7 @@ import { useBridge } from "../bridge.tsx";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
+import { railAge, railClock } from "../railTime.ts";
 import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../Settings.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { shownStamp } from "../stamp.ts";
@@ -890,16 +892,20 @@ export function SearchPalette({
     const taskRows: Row[] = tasks
       .filter((task) => findIn(task.title, query))
       .map((task: Task) => {
-        const when = rowTime(task.updatedAt);
         // No title: a drop reads only the key, and a drag can leave the app.
         const link = taskLinkMarkdown({ key: task.key, title: "" }, linkGateway);
         return {
           key: `task:${task.key}`,
           kind: "task",
-          name: taskRowName(task.title, botName(task.botId), when),
+          name: taskRowName(task.title, botName(task.botId), rowTime(task.updatedAt)),
           lead: avatar(task.botId),
           first: <Marked text={task.title} query={query} />,
-          second: `${botName(task.botId)}${when ? ` · ${when}` : ""}`,
+          second: (
+            <>
+              {botName(task.botId)}
+              <ResultAge at={task.updatedAt} />
+            </>
+          ),
           hint: "Open",
           ...(link === null ? {} : { drag: { key: task.key, link } }),
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
@@ -1017,7 +1023,6 @@ export function SearchPalette({
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
         const who = messageSender(hit.role, botName(hit.botId));
-        const when = rowTime(hit.timestamp);
         const snippet = snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
         return {
@@ -1031,7 +1036,7 @@ export function SearchPalette({
               <span className="s-meta">
                 {" · "}
                 {who}
-                {when && <span className="s-time"> · {when}</span>}
+                <ResultAge at={hit.timestamp} className="s-time" />
               </span>
             </>
           ),
@@ -1671,6 +1676,13 @@ export function SearchPalette({
 }
 
 const cssId = (key: string) => key.replace(/[^A-Za-z0-9-]/g, (char) => `_${char.charCodeAt(0)}_`);
+
+/** Tick only the visible age. Each option keeps its original accessible name. */
+function ResultAge({ at, className }: { at: number | null; className?: string }) {
+  const read = () => railAge(at, railClock.minute());
+  const age = useSyncExternalStore(railClock.minutes, read, read);
+  return age ? <span className={className}> · {age}</span> : null;
+}
 
 function Option({
   row,

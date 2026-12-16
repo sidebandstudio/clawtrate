@@ -12,9 +12,12 @@ import {
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { clockTime } from "../src/format.ts";
+import { dayAndTime, PAUSE_MS } from "../src/search/rules.ts";
 
 type Instance = {
-  props: Record<string, unknown> & { children?: unknown };
+  children: (Instance | string)[];
+  props: Record<string, unknown>;
   findAllByProps(props: Record<string, unknown>): Instance[];
 };
 type Renderer = { root: Instance; unmount(): void };
@@ -27,10 +30,12 @@ const { create, act } = createRequire(import.meta.url)(
 };
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // No page here: the palette finds no row to scroll to, and the avatars' keyframes are in already.
-(globalThis as { document?: unknown }).document ??= {
+(globalThis as { document?: unknown }).document ??= Object.assign(new EventTarget(), {
   getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),
-};
+});
 
+const NOW = new Date(2026, 10, 16, 17, 40).getTime();
+const MINUTE = 60_000;
 const TITLE = "Garden notes";
 const SENT = "Water the tomatoes";
 const bot = (id: string, name: string): Bot => ({
@@ -48,7 +53,7 @@ const task = (botId: string): Task => ({
   sessionId: `s-${botId}`,
   title: TITLE,
   preview: null,
-  updatedAt: 1,
+  updatedAt: NOW - 5 * MINUTE,
   status: "idle",
   unread: false,
 });
@@ -77,18 +82,16 @@ let tree: Renderer | null = null;
 afterEach(async () => {
   if (tree) await act(() => tree!.unmount());
   tree = null;
+  vi.useRealTimers();
 });
 
 /** The text an element draws, its pieces joined. */
-function text(node: unknown): string {
-  if (typeof node === "string" || typeof node === "number") return String(node);
-  if (Array.isArray(node)) return node.map(text).join("");
-  if (typeof node !== "object" || node === null || !("props" in node)) return "";
-  return text((node as Instance).props.children);
+function text(node: Instance | string): string {
+  return typeof node === "string" ? node : node.children.map(text).join("");
 }
 
-it("F-033: two bots' tasks of one title and one sent message give two results, each naming its bot", async () => {
-  const hits = [hit("ada", "user", 1), hit("otto", "user", 2), hit("ada", "assistant", 3)];
+async function search(query: string, hits: MessageHit[]) {
+  vi.useFakeTimers({ now: NOW });
   bridge = {
     invoke: (command: { type: string }) =>
       command.type === "searchMessages"
@@ -108,12 +111,19 @@ it("F-033: two bots' tasks of one title and one sent message give two results, e
   });
   const field = tree!.root.findAllByProps({ role: "combobox" })[0]!;
   await act(async () => {
-    (field.props.onChange as (event: unknown) => void)({ target: { value: "water" } });
+    (field.props.onChange as (event: unknown) => void)({ target: { value: query } });
   });
-  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 400)));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+  });
+}
+
+it("F-033: two bots' tasks of one title and one sent message give two results, each naming its bot", async () => {
+  const hits = [hit("ada", "user", 1), hit("otto", "user", 2), hit("ada", "assistant", 3)];
+  await search("water", hits);
   const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-messages" });
   const rows = group!.findAllByProps({ role: "option" }).filter((row) => row.props["aria-label"]);
-  expect(rows.map((row) => [text(row.props.children), row.props["aria-label"]])).toEqual([
+  expect(rows.map((row) => [text(row), row.props["aria-label"]])).toEqual([
     [`${TITLE} · You to Ada${SENT}Go to message`, `Message in ${TITLE}, from you to Ada: ${SENT}`],
     [
       `${TITLE} · You to Otto${SENT}Go to message`,
@@ -121,4 +131,31 @@ it("F-033: two bots' tasks of one title and one sent message give two results, e
     ],
     [`${TITLE} · AdaWatered, 3Go to message`, `Message in ${TITLE}, from Ada: Watered, 3`],
   ]);
+});
+
+it("task results age in place and keep the full activity time in their name", async () => {
+  await search("garden", []);
+  const [row] = tree!.root.findAllByProps({ "data-kind": "task" });
+  const name = `Task ${TITLE}, Ada, ${clockTime(NOW - 5 * MINUTE)}`;
+  expect(row!.props["aria-label"]).toBe(name);
+  expect(text(row!)).toContain("Ada · 5m");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(MINUTE);
+  });
+  expect(text(row!)).toContain("Ada · 6m");
+  expect(row!.props["aria-label"]).toBe(name);
+});
+
+it("message results age in place and keep the original date in their name", async () => {
+  const timestamp = NOW - 59 * MINUTE;
+  await search("water", [{ ...hit("ada", "user", 1), timestamp }]);
+  const [row] = tree!.root.findAllByProps({ "data-kind": "message" });
+  const name = `Message in ${TITLE}, from you to Ada, ${dayAndTime(timestamp)}: ${SENT}`;
+  expect(row!.props["aria-label"]).toBe(name);
+  expect(text(row!)).toContain("You to Ada · 59m");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(MINUTE);
+  });
+  expect(text(row!)).toContain("You to Ada · 1h");
+  expect(row!.props["aria-label"]).toBe(name);
 });

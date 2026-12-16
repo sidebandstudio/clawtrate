@@ -84,6 +84,7 @@ import {
   zoneOf,
 } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
+import { haptic } from "../haptics.ts";
 import "./routines.css";
 
 /** Schedule is `list`, Calendar one of its three spans, and History `history`. */
@@ -1355,6 +1356,7 @@ export function RoutinesView({
           onClose={closeEditor}
           onSaved={(routine, created) => {
             setEditor(null);
+            haptic("confirm");
             announce(created ? "Routine created" : "Saved");
             if (created) onNav({ ...nav, routine: routine.id, run: null });
             else backToRow();
@@ -1381,6 +1383,7 @@ export function RoutinesView({
             // A reply that comes back once this view is gone (closed, covered, another machine)
             // is said, focused and followed nowhere.
             if (!mounted.current) return;
+            haptic("confirm");
             announce(`Deleted ${deleting.name}`);
             setDeleting(null);
             onNav({ ...nav, routine: null, run: null });

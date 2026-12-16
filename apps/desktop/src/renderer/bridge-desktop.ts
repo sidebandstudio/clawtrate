@@ -52,5 +52,6 @@ export async function createDesktopBridge(api: DesktopHostApi): Promise<Clawtrat
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
+    ...(api.haptic ? { haptic: api.haptic } : {}),
   };
 }

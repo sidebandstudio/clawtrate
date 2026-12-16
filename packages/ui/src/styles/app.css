@@ -1029,6 +1029,8 @@ textarea {
 
 /* One transcript item: its bubbles and its folded work, in order. The shell's
    .turn, now only a wrapper. */
+.theme-exchange:not(:first-child),
+.theme-exchange + .turn,
 .turn + .turn {
   margin-top: var(--space-4);
 }
@@ -1093,6 +1095,10 @@ textarea {
   max-width: min(78%, 560px);
   background: var(--bubble-user);
   color: var(--bubble-user-text);
+}
+
+.theme-exchange .msg[data-role="user"] .bubble {
+  white-space: pre-wrap;
 }
 
 .msg[data-role="user"] .bubble ::selection {

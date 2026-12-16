@@ -1,14 +1,12 @@
-// Shared helpers for the engine and packaged end-to-end suites: resetting a
-// development instance, stopping a child process cleanly, and starting the
-// web preview host behind a spawn gate.
+// Shared helpers for the engine and packaged end-to-end suites: stopping a child
+// process cleanly, and starting the web preview host behind a spawn gate.
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { gatedSpawn, type Gated } from "../tools/dev-gateway/src/env.ts";
 export { FORBIDDEN_PORTS } from "./ports.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const CLI = join(ROOT, "tools/dev-gateway/src/cli.ts");
 
 function cliEnv(): NodeJS.ProcessEnv {
   // The instance is named by the flag alone, never inherited from the environment.
@@ -16,31 +14,6 @@ function cliEnv(): NodeJS.ProcessEnv {
   delete env.CLAWTRATE_DEV_INSTANCE;
   return env;
 }
-
-/**
- * Reset one of this run's instances, only if it still holds the run this run
- * gave it. A reset that fails throws with everything it printed, so a failed
- * teardown says what kept the instance.
- */
-export const resetInstance = (name: string, runId: string) => {
-  const args = ["reset", "--run-id", runId, "--instance", name];
-  const result = spawnSync(process.execPath, [CLI, ...args], {
-    cwd: ROOT,
-    env: cliEnv(),
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (result.error || result.status !== 0) {
-    const printed = [result.stdout, result.stderr]
-      .map((text) => (text ?? "").trim())
-      .filter(Boolean)
-      .join("\n");
-    throw new Error(
-      `dev-gateway ${args.join(" ")} failed (${result.error?.message ?? result.status ?? result.signal})` +
-        (printed ? `:\n${printed}` : " and printed nothing"),
-    );
-  }
-};
 
 /** Stop a child we started: SIGTERM, a bounded wait, then SIGKILL. */
 export async function stopChild(child: ChildProcess, timeoutMs = 10_000): Promise<void> {

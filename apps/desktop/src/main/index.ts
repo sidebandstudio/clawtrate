@@ -62,6 +62,7 @@ import { join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
@@ -138,6 +139,7 @@ import {
   startDesktopEngine,
   startSayingWhy,
   tryAgainOnTakenPort,
+  tryAgainWhenHeld,
   type DesktopEngine,
 } from "../engine/process.ts";
 import { resolveSetupLaunch } from "../setup/sandbox.ts";
@@ -664,6 +666,12 @@ async function startOnEngine(): Promise<boolean> {
         if (!again) app.exit(1);
         return again;
       },
+      // A restart that finds the engine holding its record closed asks too; Try again tries again.
+      held: (held) => {
+        const again = tryAgainWhenHeld(dialog, held);
+        if (!again) app.exit(1);
+        return again;
+      },
     });
     return engineProcess.started;
   };
@@ -949,6 +957,15 @@ async function main(): Promise<void> {
     BrowserWindow.fromWebContents(event.sender)?.setBackgroundColor(color);
     writeWindowBackground(join(app.getPath("userData"), "window-background"), color);
   });
+  // Trackpad feedback on a Mac, from the module packaging builds into the app; none without it.
+  const nativeHaptics =
+    process.platform === "darwin" && app.isPackaged ? loadHaptics(process.resourcesPath) : null;
+  if (nativeHaptics) {
+    const haptic = hapticGate(nativeHaptics, () => performance.now());
+    ipcMain.on("clawtrate:haptic", (event, raw: unknown) => {
+      if (window && fromAppPage(event)) haptic(raw, window);
+    });
+  }
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;

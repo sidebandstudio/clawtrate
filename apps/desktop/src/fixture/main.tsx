@@ -24,6 +24,7 @@
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
 
+import type { HapticKind } from "@clawtrate/core";
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -207,6 +208,9 @@ const notifications = fixtureNotifications(params.get("notify"), () => {
     : null;
 });
 if (notifications) bridge.notifications = notifications;
+// Trackpad feedback, asked for as a Mac's host is: each moment is kept, in order, for checks.
+const haptics: HapticKind[] = [];
+bridge.haptic = (kind) => void haptics.push(kind);
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -242,6 +246,7 @@ Object.assign(window, {
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,
+  clawtrateHaptics: haptics,
   windowMenus,
   windowFullScreen,
 });

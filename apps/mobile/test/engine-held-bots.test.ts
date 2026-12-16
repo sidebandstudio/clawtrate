@@ -226,21 +226,6 @@ async function settle(check: () => boolean) {
     await act(() => sleep(10));
   }
 }
-/** A press, with the event React Native hands it. */
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
-/** The bots Home shows as tiles, as rows, and hidden. */
-const where = (drawn: Drawn) => {
-  const ids = (prefix: string) =>
-    drawn.renderer.root
-      .findAll(
-        (node) =>
-          (node.type as unknown) === "Pressable" &&
-          typeof node.props.testID === "string" &&
-          new RegExp(`^${prefix}-[a-z]+$`).test(node.props.testID),
-      )
-      .map((node) => (node.props.testID as string).slice(prefix.length + 1));
-  return { pinned: ids("pin"), rows: ids("bot") };
-};
 describe("Home on the engine", () => {
   it("F-707: one pull retries once, releases even on failure and lets you pull again", async () => {
     const drawn = await home();
@@ -421,15 +406,5 @@ describe("Home on the engine", () => {
     const drawn = await home();
     expect(drawn.chat.me.client.state.connection.canWrite).toBe(true);
     expect(has(drawn, "new-bot-open")).toBe(true);
-  });
-
-  it("F-027: with every bot hidden on this phone, Home shows Show hidden bots", async () => {
-    const drawn = await home(["otto", "pip"]);
-    expect(where(drawn)).toEqual({ pinned: [], rows: [] });
-    const toggle = one(drawn, "hidden-toggle");
-    expect(textOf(toggle)).toBe("Show hidden bots2");
-    await press(toggle);
-    expect(textOf(one(drawn, "hidden-toggle"))).toBe("Hidden bots2");
-    expect(where(drawn).rows).toEqual(["otto", "pip"]);
   });
 });

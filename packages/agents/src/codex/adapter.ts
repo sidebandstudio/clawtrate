@@ -1,5 +1,7 @@
 // Codex, driven through its own long-running program, `codex app-server`.
 
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type {
   AgentAdapter,
   AgentCapabilities,
@@ -20,6 +22,7 @@ import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
   codexAskCall,
+  previewName,
   codexLaunch,
   codexNameCall,
   codexToolServerList,
@@ -61,6 +64,7 @@ const CAPABILITIES: AgentCapabilities = {
 export class CodexAdapter implements AgentAdapter {
   readonly kind = "codex";
   readonly reportsFirstOutput = true;
+  readonly acceptsAskImages = true;
   readonly #options: CodexAdapterOptions;
 
   constructor(options: CodexAdapterOptions) {
@@ -199,6 +203,14 @@ export class CodexAdapter implements AgentAdapter {
     const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline(program, limits, async (signal) => {
       const toolServers = await this.#toolServers(input, signal);
+      // Only Codex needs files. The engine owns cleanup, including after Stop or a restart.
+      for (const [index, data] of (input.images ?? []).entries()) {
+        await writeFile(join(input.cwd, previewName(index)), Buffer.from(data, "base64"), {
+          flag: "wx",
+          mode: 0o600,
+          signal,
+        });
+      }
       const call = codexAskCall(input, toolServers, codexPath);
       refuseNul(call);
       let first = input.onFirstOutput;
