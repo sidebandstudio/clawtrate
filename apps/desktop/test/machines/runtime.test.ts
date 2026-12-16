@@ -739,7 +739,7 @@ describe("a machine reached over SSH", () => {
     expect(back.discovery.botsRead ?? null).toBeNull();
   });
 
-  it("keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
+  it("F-782: keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
     const { runtime } = await inUse({});
     const recovery = createStartRecovery();
     const window = runtime.session({}, recovery);

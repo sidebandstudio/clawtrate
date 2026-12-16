@@ -1,8 +1,18 @@
 // `/theme` in a chat, on an engine whose Claude Code and Codex can be asked (`designer=on`): the
 // box while the question is out, its words held with Stop, and the notice over the chat once the
-// theme is saved, with Undo. Nothing of it is a message: the chat shows no new row.
+// theme is saved, with Undo. Nothing of it is a message: the chat shows no new row. And where the
+// subscription the designer last used can't be asked now: Appearance opens with the words in the
+// designer's box and a line saying why, the chat's box is cleared, and nothing is asked.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -55,3 +65,83 @@ for (const [size, theme] of [
     });
   });
 }
+
+/** The designer last used an added subscription, Work, which this engine no longer has. */
+const GONE = { subscription: "work", model: "sonnet", name: "Claude Code · Work" };
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [PHONE, "dark"],
+  [WIDE, "light"],
+] as const) {
+  test.describe(`theme command where its subscription is gone ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    test("Appearance opens with the words and why; the chat's box is cleared", async ({ page }) => {
+      await openFixture(page, SCENE, theme);
+      await page.evaluate(
+        (gone) => localStorage.setItem("clawtrate.themeDesigner", JSON.stringify(gone)),
+        GONE,
+      );
+      const composer = page.getByTestId("composer");
+      const field = page.getByTestId("composer-input");
+      const rows = await page.getByTestId("transcript-turn").count();
+      const words = "midnight blue with soft gold accents";
+      await field.fill(`/theme ${words}`);
+      await picture(composer, `theme-command-gone-typed-${theme}-${size.name}.png`);
+      await field.press("Enter");
+      const settings = settingsPage(page);
+      await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
+      const card = page.getByRole("region", { name: "Theme designer" });
+      const line = "Claude Code · Work isn't available now, so choose where to design this.";
+      await expect(card.getByRole("status")).toHaveText(line);
+      await expect(card.getByRole("alert")).toHaveCount(0);
+      const box = card.getByRole("textbox", { name: "Describe a theme" });
+      await expect(box).toHaveValue(words);
+      await expect(box).toHaveAttribute("placeholder", "Describe a new theme…");
+      // The picker shows what it fell back to; nothing was asked.
+      await expect(card.getByRole("button", { name: /^Choose theme model/ })).toHaveAttribute(
+        "aria-label",
+        "Choose theme model: Claude Code, Sonnet",
+      );
+      await expect(card.getByRole("button", { name: "Stop creating theme" })).toHaveCount(0);
+      await picture(card, `theme-command-gone-card-${theme}-${size.name}.png`);
+      // Back in the chat: its box is empty, and the chat shows no new row.
+      await page.keyboard.press("Escape");
+      if (size.phone) await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await expect(field).toHaveValue("");
+      await expect(page.getByTestId("transcript-turn")).toHaveCount(rows);
+      await picture(composer, `theme-command-gone-cleared-${theme}-${size.name}.png`);
+      // Left Appearance: the line is gone, the words wait in the designer's box.
+      await page.keyboard.press("ControlOrMeta+,");
+      await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+      await expect(box).toHaveValue(words);
+      await expect(card.getByText(line)).toHaveCount(0);
+    });
+  });
+}
+
+test.describe("theme command where its subscription is gone and nothing names it 1440 dark", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("Appearance still says to choose, with the words in the box", async ({ page }) => {
+    await openFixture(page, SCENE, "dark");
+    // An old saved choice, kept before names were, of a subscription and model no longer here.
+    await page.evaluate(() =>
+      localStorage.setItem(
+        "clawtrate.themeDesigner",
+        JSON.stringify({ subscription: "work", model: "retired" }),
+      ),
+    );
+    const field = page.getByTestId("composer-input");
+    await field.fill("/theme midnight blue");
+    await field.press("Enter");
+    const card = page.getByRole("region", { name: "Theme designer" });
+    await expect(card.getByRole("status")).toHaveText("Choose where to design this.");
+    await expect(card.getByRole("textbox", { name: "Describe a theme" })).toHaveValue(
+      "midnight blue",
+    );
+    await expect(card.getByRole("button", { name: "Stop creating theme" })).toHaveCount(0);
+  });
+});

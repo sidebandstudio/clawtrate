@@ -3906,7 +3906,7 @@ describe("the iOS app", () => {
         waitGone(ASKING, 10_000),
         waitFor(lit("Notifications, On"), 20_000),
         scrollTo({ id: "notifications-words" }, "DOWN", SETTINGS_SCROLL_MS),
-        see(lit("Shows the first words of a bot's reply. Only this phone can read them.")),
+        see(lit("Shows replies, questions and approval requests. Only this phone can read them.")),
         still,
       ]);
       await shoot("notifications-words-off");
@@ -5059,8 +5059,8 @@ describe("the iOS app", () => {
       expect(near(read(x + side / 2, y + side / 2), rgb(photoColor))).toBe(true);
       expect(near(read(x + 1, y + 1), rgb(LIGHT.bg))).toBe(true);
 
-      // While Lark works its Lantern conducts with its lure; with Reduce Motion
-      // on it holds the pose still, the lure upright as at rest.
+      // While Lark works its Lantern types at its laptop; with Reduce Motion on
+      // it holds the pose still, sat up behind the laptop with the lure upright.
       const run = await engineWorking(url, credential, pip!);
       onTestFinished(() => engineStop(url, credential, run));
       const working = async (name: string) => {
@@ -5083,7 +5083,11 @@ describe("the iOS app", () => {
       const look = await moves(still.region, still.wide);
       void annotate(lookWords(look));
       expect(look.answer).toBe("still");
-      expectPaint(still.at, screen(still.wide), pip!, lantern, [[30.6, 10.2, AVATAR_BALL]]);
+      // The ball where it is at rest, 5 grid units higher: a working Lantern sits up (avatar.ts).
+      const { fit } = avatarScene(lantern, "idle", avatarVariation(pip!));
+      expectPaint(still.at, screen(still.wide), pip!, lantern, [
+        [30.6, 10.2 - 5 / fit, AVATAR_BALL],
+      ]);
     },
   );
 
@@ -8870,6 +8874,9 @@ describe("the iOS app", () => {
         see({ id: `need-call-${approval}`, text: lit(ENGINE_TO_APPROVE) }),
         waitFor({ id: `recent-${recent}` }),
         waitFor({ id: `recent-${working}`, text: ".*Working.*" }),
+        { swipe: { from: home, direction: "DOWN" } },
+        still,
+        see({ id: `need-${question}` }),
         see(start),
         see({ id: "settings-button" }),
         see({ id: "search-button" }),

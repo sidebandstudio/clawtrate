@@ -1,16 +1,265 @@
 // `/theme` in a chat: what the box takes as the command (only at the very start, as a whole word),
 // how the "/" menu lists it ahead of an agent command of the same name, and what the designer's
 // conversation tells the box when it ends.
-import type { AgentAskEnd, BridgeCommand, ClawtrateBridge, MenuRow } from "@clawtrate/core";
+import {
+  initialAccountsState,
+  type AgentAskEnd,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type MenuRow,
+} from "@clawtrate/core";
+import { createElement, Fragment, useEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ThemeDesignerHost } from "../src/appearance/designer/host.ts";
-import { createDesignerSession } from "../src/appearance/designer/session.ts";
+import { createDesignerSession, designerSession } from "../src/appearance/designer/session.ts";
 import {
   THEME_COMMAND_DESCRIPTION,
   THEME_ROW,
   themeCommandOf,
+  useThemeCommand,
   withThemeRow,
+  type ThemeCommandEnd,
 } from "../src/appearance/designer/theme-command.ts";
+import { ThemeDesigner, unavailableLine } from "../src/appearance/designer/ThemeDesigner.tsx";
+import { OpenSettings } from "../src/settings-close.ts";
+import { act, mountTheme, shownFor, subscriptionReplies } from "./theme-bridge.ts";
+
+function Command() {
+  const { check, on } = useThemeCommand();
+  useEffect(() => {
+    void check();
+  }, [check]);
+  return on ? "/theme" : null;
+}
+
+it.each(subscriptionReplies)(
+  "offers /theme only for a usable subscription reply ($name)",
+  async ({ reply, enabled }) => {
+    expect(await shownFor(createElement(Command), reply)).toBe(enabled);
+  },
+);
+
+it("checks the remembered model against the current list and never silently switches accounts", async () => {
+  let command!: ReturnType<typeof useThemeCommand>;
+  function Box() {
+    const current = useThemeCommand();
+    useEffect(() => {
+      command = current;
+    }, [current]);
+    return null;
+  }
+  const accounts = {
+    ...initialAccountsState,
+    accounts: ["claude", "work"].map((subscription) => ({
+      id: subscription,
+      provider: "claude",
+      subscription,
+      label: null,
+      status: "ok" as const,
+      kind: "subscription" as const,
+      type: null,
+      expiresAt: null,
+      made: null,
+      keptBy: null,
+      logoutSupported: false,
+    })),
+  };
+  const open = vi.fn();
+  const box = createElement(OpenSettings.Provider, { value: open }, createElement(Box));
+  const view = await mountTheme(box, accounts, ["old"]);
+  const send = () =>
+    act(async () => {
+      const listed = await command.check();
+      if (!listed) throw new Error("Missing /theme");
+      await command.run("Amber", listed);
+    });
+  try {
+    await send();
+    expect(view.asked).toMatchObject([{ subscription: "work", model: "old" }]);
+    await view.refresh(["new", "old"]);
+    await send();
+    expect(view.asked.at(-1)).toMatchObject({ subscription: "work", model: "old" });
+    await view.refresh(["new"]);
+    await send();
+    expect(view.asked).toHaveLength(2);
+    expect(open).toHaveBeenCalledWith("appearance");
+    view.remember("new");
+    await send();
+    expect(view.asked.at(-1)).toMatchObject({ subscription: "work", model: "new" });
+    await view.refresh([]);
+    await send();
+    expect(view.asked).toHaveLength(3);
+    expect(open).toHaveBeenCalledTimes(2);
+  } finally {
+    await view.close();
+  }
+});
+
+/** One subscription of the accounts list, with what it says of itself. */
+const account = (
+  subscription: string,
+  extra: { label?: string | null; nameMax?: number } = {},
+) => ({
+  id: `claude:${subscription}`,
+  provider: "claude",
+  subscription,
+  label: null,
+  status: "ok" as const,
+  kind: "subscription" as const,
+  type: null,
+  expiresAt: null,
+  made: null,
+  keptBy: null,
+  logoutSupported: false,
+  ...extra,
+});
+
+/**
+ * The chat's box and Settings › Appearance's designer in one window: what `/theme` came to, what
+ * was opened, and what the card shows. The remembered choice is the added subscription Work's
+ * model "old"; `models` are what Work offers now.
+ */
+async function chatAndCard(
+  models: string[],
+  list = [account("claude"), account("work", { label: "Work", nameMax: 64 })],
+) {
+  let command!: ReturnType<typeof useThemeCommand>;
+  function Box() {
+    const current = useThemeCommand();
+    useEffect(() => {
+      command = current;
+    }, [current]);
+    return null;
+  }
+  const open = vi.fn();
+  const window = createElement(
+    Fragment,
+    null,
+    createElement(OpenSettings.Provider, { value: open }, createElement(Box)),
+    createElement(ThemeDesigner, {
+      host: {
+        current: () => MIDNIGHT,
+        mark: () => "",
+        keep: () => ({ refused: "no" }),
+        refine: () => ({ refused: "no" }),
+      },
+    }),
+  );
+  // The models the accounts list for each agent; the engine's own lists for each subscription win.
+  const listed = [
+    { provider: "claude", id: "old", name: "Old", levels: [], defaultLevel: null, available: true },
+  ];
+  const view = await mountTheme(
+    window,
+    { ...initialAccountsState, accounts: list, models: listed },
+    models,
+  );
+  const session = () => designerSession(view.bridge);
+  return {
+    view,
+    open,
+    session,
+    async send(text: string): Promise<ThemeCommandEnd> {
+      let end!: ThemeCommandEnd;
+      await act(async () => {
+        const listed = await command.check();
+        if (!listed) throw new Error("Missing /theme");
+        end = await command.run(themeCommandOf(text)!.words, listed);
+      });
+      return end;
+    },
+    /** The card's lines that announce themselves, by role. */
+    lines: (role: string) =>
+      view.tree.root
+        .findAll((node) => node.type === "p" && node.props.role === role)
+        .map((node) => node.children.join("")),
+  };
+}
+
+describe("/theme when the remembered subscription can't be asked now", () => {
+  it("moves the words to the designer's box on New, unsent, and the card names the one remembered", async () => {
+    const { view, open, session, send, lines } = await chatAndCard(["new"]);
+    try {
+      session().type("a draft of New's own");
+      const end = await send("/theme midnight blue with soft gold accents");
+      // The box clears itself on this end, as it does when /theme alone opens Appearance.
+      expect(end).toEqual({ opened: true });
+      expect(open).toHaveBeenCalledWith("appearance");
+      expect(session().get()).toMatchObject({
+        question: "midnight blue with soft gold accents",
+        fresh: true,
+        unavailable: { name: "Claude Code · Work" },
+      });
+      expect(view.asked).toEqual([]);
+      expect(lines("status")).toEqual([
+        "Claude Code · Work isn't available now, so choose where to design this.",
+      ]);
+      expect(lines("alert")).toEqual([]);
+      // The picker shows what it fell back to.
+      expect(view.picker()).toBe("Choose theme model: Claude Code, Sonnet");
+    } finally {
+      await view.close();
+    }
+  });
+
+  it("names it by the name it had when chosen once the accounts no longer list it, else by its agent", async () => {
+    const gone = await chatAndCard(["old"], [account("claude")]);
+    try {
+      gone.view.rememberNamed("Claude Code · Work");
+      await gone.send("/theme amber");
+      expect(gone.session().get().unavailable).toEqual({ name: "Claude Code · Work" });
+      gone.view.remember("old");
+      await gone.send("/theme amber");
+      // Work's id says nothing of its agent; its model, listed under Claude Code, does.
+      expect(gone.session().get().unavailable).toEqual({ name: "Claude Code" });
+      expect(gone.lines("status")).toEqual([unavailableLine("Claude Code")]);
+      expect(gone.view.asked).toEqual([]);
+    } finally {
+      await gone.view.close();
+    }
+  });
+
+  it("still says to choose, with no name, when nothing names the one remembered", async () => {
+    // An old saved choice, from before names were kept, of a removed subscription whose model the
+    // accounts don't list: no name to give, and never an id.
+    const gone = await chatAndCard(["old"], [account("claude")]);
+    try {
+      gone.view.remember("retired");
+      expect(await gone.send("/theme amber")).toEqual({ opened: true });
+      expect(gone.session().get()).toMatchObject({ unavailable: {}, question: "amber" });
+      expect(gone.lines("status")).toEqual(["Choose where to design this."]);
+      expect(gone.view.asked).toEqual([]);
+    } finally {
+      await gone.view.close();
+    }
+  });
+
+  it("asks as before with no line while the remembered subscription can be asked", async () => {
+    const { view, open, session, send, lines } = await chatAndCard(["old"]);
+    try {
+      expect(await send("/theme amber")).toEqual({ stopped: true });
+      expect(view.asked).toMatchObject([{ type: "askAgent", subscription: "work", model: "old" }]);
+      expect(open).not.toHaveBeenCalled();
+      expect(session().get().unavailable).toBeNull();
+      expect(lines("status")).toEqual([]);
+    } finally {
+      await view.close();
+    }
+  });
+
+  it("opens Appearance with no line for /theme alone, whatever is remembered", async () => {
+    const { view, open, session, send, lines } = await chatAndCard(["new"]);
+    try {
+      expect(await send("/theme")).toEqual({ opened: true });
+      expect(open).toHaveBeenCalledWith("appearance");
+      expect(session().get()).toMatchObject({ unavailable: null, question: "" });
+      expect(lines("status")).toEqual([]);
+      expect(view.asked).toEqual([]);
+    } finally {
+      await view.close();
+    }
+  });
+});
 
 describe("F-776: what the box takes as /theme", () => {
   it("is /theme alone, or /theme and white space and words, at the very start", () => {
@@ -91,6 +340,7 @@ function host() {
   const did: string[] = [];
   const shown: ThemeDesignerHost = {
     current: () => MIDNIGHT,
+    mark: () => MIDNIGHT.name,
     keep(theme) {
       did.push(`keep ${theme.name}`);
       return { name: theme.name, undo: () => void did.push(`undo ${theme.name}`) };

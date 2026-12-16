@@ -49,7 +49,7 @@ const text = (node: Instance): string =>
     .join("");
 const changeButton = () =>
   tree!.root.findAll(
-    (node) => node.props["data-bs-job"] === "" && node.props.onClick !== undefined,
+    (node) => node.props["data-bs-job"] !== undefined && node.props.onClick !== undefined,
   );
 const input = () => tree!.root.findAll((node) => node.props["aria-label"] === "What Pip is for")[0];
 const key = (name: string) => ({

@@ -1,9 +1,11 @@
 // One question asked of a subscription's agent outside any bot or task, through the engine, with a
 // scripted agent that answers as the test says.
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
   AcpAdapter,
+  ClaudeAdapter,
+  CodexAdapter,
   COPILOT,
   KIRO,
   OPENCODE,
@@ -11,20 +13,13 @@ import {
   type AgentAdapter,
   type AskOnceAnswer,
   type AskOnceInput,
+  type StartProgram,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CALL_SCOPES, createAsker, type EngineRecord } from "../src/index.ts";
-import {
-  ASK_BAD_SHAPE,
-  ASK_BUSY,
-  ASK_CLOSING,
-  ASK_NO_SUBSCRIPTION,
-  ASK_STOPPED,
-  ASK_WRONG_SHAPE,
-  askLines,
-} from "../src/tasks/asking.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
-import { isOffered, offerUnreleased } from "../src/wire/frames.ts";
+import { ASK_END_KINDS, isOffered, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { owner, serve } from "./socket.ts";
 
@@ -38,13 +33,18 @@ const MODELS = [
 type AskOnce = (input: AskOnceInput) => Promise<AskOnceAnswer>;
 
 let reports = 0;
-/** What a look of the default Codex subscription kept: its models, and whether it is signed in. */
-function looked(record: EngineRecord, signedIn: boolean, models: unknown = MODELS) {
+/** What a look of a subscription kept: its models, and whether it is signed in. */
+function looked(
+  record: EngineRecord,
+  signedIn: boolean,
+  models: unknown = MODELS,
+  subscriptionId = "codex",
+) {
   record.commit({
     id: `${REPORT_ID_PREFIX}models-${++reports}`,
     kind: "subscription.models",
     payload: {
-      subscriptionId: "codex",
+      subscriptionId,
       models: signedIn ? models : null,
       seen: { version: "1.0.0", signedIn, plan: null },
       chosen: true,
@@ -55,15 +55,25 @@ function looked(record: EngineRecord, signedIn: boolean, models: unknown = MODEL
 
 /** A question that waits until the test answers it, with what it was given. */
 function held() {
-  const asked: { input: AskOnceInput; answer(ended: AskOnceAnswer): void }[] = [];
+  const asked: {
+    input: AskOnceInput;
+    answer(ended: AskOnceAnswer): void;
+    fail(error: Error): void;
+  }[] = [];
   const askOnce: AskOnce = (input) =>
-    new Promise((resolve) => asked.push({ input, answer: resolve }));
+    new Promise((resolve, reject) => asked.push({ input, answer: resolve, fail: reject }));
   const called = (count = 1) => expect.poll(() => asked.length).toBe(count);
   return { askOnce, asked, called };
 }
 
 /** An engine's record and asker, with Codex on a scripted agent that answers by `askOnce`. */
-function engine(askOnce?: AskOnce, options: { deadlineMs?: number; signedIn?: boolean } = {}) {
+function engine(
+  askOnce?: AskOnce,
+  {
+    signedIn = true,
+    ...limits
+  }: { deadlineMs?: number; concurrencyLimit?: number; signedIn?: boolean } = {},
+) {
   const record = testRecord(recordPath(), { newId: randomUUID });
   const codex = new ScriptedAgent({ turns: [], ...(askOnce === undefined ? {} : { askOnce }) });
   // Claude Code without a way to answer: it is never offered one.
@@ -72,13 +82,13 @@ function engine(askOnce?: AskOnce, options: { deadlineMs?: number; signedIn?: bo
     ["codex", codex],
     ["claude", claude],
   ]);
-  looked(record, options.signedIn ?? true);
+  looked(record, signedIn);
   const asker = createAsker({
     record,
     agents,
     env: ENV,
     now: () => 10_000,
-    ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+    ...limits,
   });
   onTestFinished(() => asker.close());
   /** A connection of its own: its signal aborts when it goes. */
@@ -118,6 +128,7 @@ describe("a question asked of a subscription's agent", () => {
     const { input } = question.asked[0]!;
     expect(input).toMatchObject({ prompt: "A warm theme?", model: MODEL, env: ENV });
     expect(input.home).toBeUndefined();
+    expect(input).not.toHaveProperty("effort");
     expect(readdirSync(input.cwd)).toEqual([]);
     question.asked[0]!.answer({ answer: "  Amber on charcoal.\n" });
     expect(await asking).toEqual({ value: { answer: "Amber on charcoal." } });
@@ -125,6 +136,134 @@ describe("a question asked of a subscription's agent", () => {
     expect(existsSync(input.cwd)).toBe(false);
     expect(codex.opened).toEqual([]);
     expect(record.shell(10_000).tasks).toEqual([]);
+  });
+
+  const effortRefusal = {
+    kind: "effort-not-offered",
+    refused: "That model doesn't offer this quality level. Choose another level.",
+  };
+
+  it("passes the listed effort to each program and reports its own refusal", async () => {
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const calls: string[][] = [];
+    let refuse = false;
+    const startProgram: StartProgram = ({ args }) => {
+      calls.push([...args]);
+      const claude = args.includes("-p");
+      const result = args.includes("list")
+        ? { code: 0, stdout: "[]" }
+        : refuse
+          ? {
+              code: 1,
+              stdout: "",
+              stderr: claude
+                ? "error: option '--effort <level>' is invalid"
+                : "Unsupported value for 'reasoning.effort'",
+            }
+          : {
+              code: 0,
+              stdout: claude ? JSON.stringify({ type: "result", result: "Amber" }) : "Amber",
+            };
+      return { ended: Promise.resolve(result), stop() {} };
+    };
+    const agents = new Map<string, AgentAdapter>([
+      [
+        "claude",
+        new ClaudeAdapter({
+          startProgram,
+          claudePath: process.execPath,
+          managedToolServersPath: recordPath(),
+        }),
+      ],
+      ["codex", new CodexAdapter({ startProgram, version: "1.0.0" })],
+    ]);
+    const asker = createAsker({ record, agents, env: ENV });
+    onTestFinished(() => asker.close());
+    const gone = new AbortController().signal;
+    for (const subscription of agents.keys()) {
+      looked(record, true, MODELS, subscription);
+      const ask = (effort: string) =>
+        asker.callers["agent.ask"]!(
+          { subscription, model: MODEL, prompt: "A warm theme?", effort },
+          gone,
+        );
+      calls.length = 0;
+      expect(await ask("high")).toEqual(effortRefusal);
+      expect(calls).toEqual([]);
+      refuse = false;
+      expect(await ask("low")).toEqual({ value: { answer: "Amber" } });
+      expect(calls.at(-1)?.join(" ")).toContain(
+        subscription === "claude" ? "--effort low" : '-c model_reasoning_effort="low"',
+      );
+      refuse = true;
+      expect(await ask("low")).toEqual(effortRefusal);
+    }
+  });
+
+  it("checks the exact effort on the named model before asking, including its length", async () => {
+    const inputs: AskOnceInput[] = [];
+    const { record, connection } = engine(async (input) => {
+      inputs.push(input);
+      return { answer: "Amber" };
+    });
+    const { ask } = connection();
+    const longest = "a".repeat(100);
+    const tooLong = longest + "a";
+    // Even a malformed list cannot make an invalid level valid.
+    looked(record, true, [
+      { ...MODELS[0], efforts: ["x", longest, tooLong, ""] },
+      { ...MODELS[1], efforts: [] },
+    ]);
+    for (const effort of ["", tooLong, null, 1, ["x"], {}, "X", " x", "other"]) {
+      expect(await ask({ effort })).toEqual(effortRefusal);
+    }
+    expect(await ask({ model: MODELS[1]!.id, effort: "x" })).toEqual(effortRefusal);
+    expect(inputs).toEqual([]);
+    for (const effort of ["x", longest]) {
+      expect(await ask({ effort })).toEqual({ value: { answer: "Amber" } });
+    }
+    expect(inputs.map((input) => input.effort)).toEqual(["x", longest]);
+  });
+
+  it("uses the subscription's own efforts once listed, even if the agent offers others", async () => {
+    const inputs: AskOnceInput[] = [];
+    const { record, connection } = engine(async (input) => {
+      inputs.push(input);
+      return { answer: "Amber" };
+    });
+    const home = realpathSync.native(tempDir("ask-home-"));
+    const { receipt } = record.commit({
+      id: randomUUID(),
+      kind: "subscription.add",
+      payload: { agent: "codex", name: "Work", home },
+      at: 6000,
+    });
+    expect(receipt.status).toBe("accepted");
+    const subscription = receipt.made[0]!;
+    const { ask } = connection();
+    expect(await ask({ subscription, effort: "low" })).toHaveProperty("value");
+    looked(record, true, [{ ...MODELS[0], efforts: ["high"] }], subscription);
+    expect(await ask({ subscription, effort: "low" })).toEqual(effortRefusal);
+    expect(await ask({ subscription, effort: "high" })).toHaveProperty("value");
+    expect(inputs.map((input) => input.effort)).toEqual(["low", "high"]);
+  });
+
+  it("refuses unknown fields before asking and accepts the released payload with or without a shape", async () => {
+    const inputs: AskOnceInput[] = [];
+    const { ask } = engine(async (input) => {
+      inputs.push(input);
+      return { answer: '{"accent":"amber"}' };
+    }).connection();
+    for (const extra of [{ future: null }, { constructor: true }]) {
+      expect(await ask(extra)).toEqual({
+        kind: "unsupported",
+        refused: "Update the engine to use this.",
+      });
+    }
+    expect(inputs).toEqual([]);
+    expect(await ask()).toEqual({ value: { answer: '{"accent":"amber"}' } });
+    expect(await ask({ schema: THEME })).toEqual({ value: { answer: { accent: "amber" } } });
+    for (const input of inputs) expect(input).not.toHaveProperty("effort");
   });
 
   it("gives the agent no tools: no tool server, no instructions, no session", async () => {
@@ -154,24 +293,114 @@ describe("a question asked of a subscription's agent", () => {
   it("refuses an answer that doesn't fit the shape, or isn't JSON at all", async () => {
     for (const answer of ['{"accent":3}', '{"accent":"#fff","glow":1}', "Amber, I think."]) {
       const { connection } = engine(async () => ({ answer }));
-      expect(await connection().ask({ schema: THEME })).toEqual({ refused: ASK_WRONG_SHAPE });
+      expect(await connection().ask({ schema: THEME })).toEqual({
+        refused: "The answer wasn't in the shape asked for.",
+        kind: "wrong-shape",
+      });
     }
+  });
+
+  it("keeps each sentence for a decline, a partial answer, a program limit or a cut read", async () => {
+    const cases: [AskOnceAnswer, string, string][] = [
+      [
+        { failure: { kind: "declined", answerChars: 3 } },
+        "declined",
+        "The answer wasn't in the shape asked for.",
+      ],
+      [{ failure: { kind: "declined", answerChars: 0 } }, "declined", "Codex gave no answer."],
+      [
+        { failure: { kind: "incomplete", answerChars: 5 } },
+        "incomplete",
+        "The answer wasn't in the shape asked for.",
+      ],
+      [
+        { failure: { kind: "incomplete", answerChars: 32_001 } },
+        "incomplete",
+        "The answer was too long.",
+      ],
+      [{ failure: { kind: "incomplete" } }, "incomplete", "Codex gave no answer."],
+      [{ failure: { kind: "program_limit" } }, "program-limit", "Codex gave no answer."],
+      [{ failure: { kind: "output_cut" } }, "answer-too-long", "Codex gave no answer."],
+    ];
+    for (const [end, kind, refused] of cases) {
+      const { ask } = engine(async () => end).connection();
+      expect(await ask({ schema: THEME })).toEqual({ kind, refused });
+    }
+  });
+
+  it("only a result previously read as an answer clears a past usage limit", async () => {
+    const answers: AskOnceAnswer[] = [
+      { failure: { kind: "usage_limit", resetsAt: "1970-01-01T00:00:05Z" } },
+      { failure: { kind: "incomplete" } },
+      { failure: { kind: "incomplete", answerChars: 5 } },
+    ];
+    const { record, connection } = engine(async () => answers.shift()!);
+    const { ask } = connection();
+    const marked = () => record.view((view) => view.subscriptionState("codex")?.outAt);
+    await ask();
+    await ask();
+    expect(marked()).toEqual(expect.any(Number));
+    await ask({ schema: THEME });
+    expect(marked()).toBeNull();
+  });
+
+  it("uses bounded lower-case codes for questions", () => {
+    for (const kind of ASK_END_KINDS) expect(kind).toMatch(/^[a-z-]{1,40}$/);
+  });
+
+  it("refuses an empty or long question and an overlong model before asking", async () => {
+    const question = held();
+    const { ask } = engine(question.askOnce).connection();
+    expect(await ask({ prompt: " " })).toEqual({
+      refused: "Write a question to ask.",
+      kind: "bad-request",
+    });
+    expect(await ask({ prompt: "a".repeat(32_001) })).toEqual({
+      refused: "That question is too long.",
+      kind: "question-too-long",
+    });
+    expect(await ask({ model: "a".repeat(201) })).toEqual({
+      refused: "Choose a model to ask.",
+      kind: "bad-request",
+    });
+    expect(question.asked).toHaveLength(0);
   });
 
   it("refuses a shape it can't check, before the agent is asked", async () => {
     const question = held();
     const { connection } = engine(question.askOnce);
     const ask = connection().ask;
-    expect(await ask({ schema: ["not", "a", "schema"] })).toEqual({ refused: ASK_BAD_SHAPE });
-    expect(await ask({ schema: { if: { type: "string" }, then: {} } })).toEqual({
-      refused: ASK_BAD_SHAPE,
-    });
+    for (const schema of [
+      ["not", "a", "schema"],
+      { description: "a".repeat(16_000) },
+      { if: { type: "string" }, then: {} },
+    ]) {
+      expect(await ask({ schema })).toEqual({
+        refused: "That answer shape can't be checked.",
+        kind: "bad-request",
+      });
+    }
     expect(question.asked).toHaveLength(0);
   });
 
   it("refuses an answer too long to keep, never cutting it", async () => {
     const { connection } = engine(async () => ({ answer: "a".repeat(32_001) }));
-    expect(await connection().ask()).toEqual({ refused: "The answer was too long." });
+    expect(await connection().ask()).toEqual({
+      refused: "The answer was too long.",
+      kind: "answer-too-long",
+    });
+  });
+
+  it("is stopped before the call or while its folder is being made", async () => {
+    const question = held();
+    const one = engine(question.askOnce).connection();
+    const stopped = { refused: "The question was stopped.", kind: "stopped" };
+    const asking = one.ask();
+    await one.stop();
+    expect(await asking).toEqual(stopped);
+    one.gone.abort();
+    expect(await one.ask()).toEqual(stopped);
+    expect(question.asked).toHaveLength(0);
   });
 
   it("is stopped by its connection, and the program's signal aborts", async () => {
@@ -181,7 +410,7 @@ describe("a question asked of a subscription's agent", () => {
     const asking = one.ask();
     await question.called();
     expect(await one.stop()).toEqual({ value: { result: "stopped" } });
-    expect(await asking).toEqual({ refused: ASK_STOPPED });
+    expect(await asking).toEqual({ refused: "The question was stopped.", kind: "stopped" });
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
     expect(existsSync(question.asked[0]!.input.cwd)).toBe(false);
     expect(await one.stop()).toEqual({ value: { result: "none" } });
@@ -194,14 +423,17 @@ describe("a question asked of a subscription's agent", () => {
     const asking = one.ask();
     await question.called();
     one.gone.abort();
-    expect(await asking).toEqual({ refused: ASK_STOPPED });
+    expect(await asking).toEqual({ refused: "The question was stopped.", kind: "stopped" });
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
   });
 
   it("is ended at its time limit, with the program's signal", async () => {
     const question = held();
     const { connection } = engine(question.askOnce, { deadlineMs: 20 });
-    expect(await connection().ask()).toEqual({ refused: askLines.late("Codex") });
+    expect(await connection().ask()).toEqual({
+      refused: "Codex didn't answer in time.",
+      kind: "timed-out",
+    });
     expect(question.asked[0]!.input.signal?.aborted).toBe(true);
     expect(question.asked[0]!.input.deadlineMs).toBe(20);
   });
@@ -212,7 +444,10 @@ describe("a question asked of a subscription's agent", () => {
     const one = connection();
     const first = one.ask();
     await question.called();
-    expect(await one.ask({ prompt: "And a cool one?" })).toEqual({ refused: ASK_BUSY });
+    expect(await one.ask({ prompt: "And a cool one?" })).toEqual({
+      refused: "A question is already being answered here. Wait for it, or stop it.",
+      kind: "busy",
+    });
     const other = connection().ask({ prompt: "And a cool one?" });
     await question.called(2);
     question.asked[0]!.answer({ answer: "Amber." });
@@ -226,32 +461,76 @@ describe("a question asked of a subscription's agent", () => {
     expect(await again).toEqual({ value: { answer: "Rust." } });
   });
 
+  it("refuses a moved subscription folder on discovery and from the record", async () => {
+    const question = held();
+    const { record, connection } = engine(question.askOnce);
+    const home = realpathSync.native(tempDir("ask-home-"));
+    const { receipt } = record.commit({
+      id: randomUUID(),
+      kind: "subscription.add",
+      payload: { agent: "codex", name: "Work", home },
+      at: 6000,
+    });
+    expect(receipt.status).toBe("accepted");
+    const subscription = receipt.made[0]!;
+    rmdirSync(home);
+    const changed = {
+      refused: "Work's folder has moved or changed. Confirm it under Providers.",
+      kind: "home-changed",
+    };
+    expect(await connection().ask({ subscription })).toEqual(changed);
+    expect(record.view((state) => state.subscription(subscription)?.homeChanged)).toBe(true);
+    expect(await connection().ask({ subscription })).toEqual(changed);
+    expect(question.asked).toHaveLength(0);
+  });
+
   it("refuses a signed-out subscription without asking, and one its program says is", async () => {
     const before = held();
     const out = engine(before.askOnce, { signedIn: false });
-    expect(await out.connection().ask()).toEqual({ refused: askLines.signedOut("Codex") });
+    expect(await out.connection().ask()).toEqual({
+      refused: "Codex is signed out. Sign in under Providers.",
+      kind: "signed-out",
+    });
     expect(before.asked).toHaveLength(0);
-    const { connection } = engine(async () => ({ failure: { kind: "not_signed_in" } }));
-    expect(await connection().ask()).toEqual({ refused: askLines.signedOut("Codex") });
+    for (const kind of ["not_signed_in", "auth_required"] as const) {
+      const { connection } = engine(async () => ({ failure: { kind } }));
+      expect(await connection().ask()).toEqual({
+        refused: "Codex is signed out. Sign in under Providers.",
+        kind: "signed-out",
+      });
+    }
   });
 
   it("refuses a model the subscription doesn't offer, or none it listed, without asking", async () => {
     const question = held();
     const { record, connection } = engine(question.askOnce);
     const ask = connection().ask;
-    expect(await ask({ model: "gpt-7" })).toEqual({ refused: askLines.notOffered("Codex") });
-    expect(await ask({ model: "" })).toEqual({ refused: "Choose a model to ask." });
+    expect(await ask({ model: "gpt-7" })).toEqual({
+      refused: "Codex doesn't offer that model.",
+      kind: "model-not-offered",
+    });
+    expect(await ask({ model: "" })).toEqual({
+      refused: "Choose a model to ask.",
+      kind: "bad-request",
+    });
     looked(record, true, null);
-    expect(await ask()).toEqual({ refused: askLines.noModels("Codex") });
+    expect(await ask()).toEqual({
+      refused: "Codex has no models listed yet. Look again under Providers.",
+      kind: "no-models",
+    });
     expect(question.asked).toHaveLength(0);
   });
 
   it("refuses a subscription that doesn't exist, or whose agent can't answer yet", async () => {
     const { connection } = engine(async () => ({ answer: "Amber." }));
     const ask = connection().ask;
-    expect(await ask({ subscription: "nope" })).toEqual({ refused: ASK_NO_SUBSCRIPTION });
+    expect(await ask({ subscription: "nope" })).toEqual({
+      refused: "That subscription does not exist.",
+      kind: "no-subscription",
+    });
     expect(await ask({ subscription: "claude" })).toEqual({
-      refused: askLines.cannotAnswer("Claude Code"),
+      refused: "Claude Code can't answer a question here yet.",
+      kind: "cannot-answer",
     });
   });
 
@@ -336,7 +615,10 @@ describe("a question asked of a subscription's agent", () => {
     ];
     const { record, connection } = engine(async () => answers.shift()!);
     const state = () => record.view((view) => view.subscriptionState("codex"));
-    expect(await connection().ask()).toEqual({ refused: askLines.usedUp("Codex") });
+    expect(await connection().ask()).toEqual({
+      refused: "Codex has reached its usage limit. Try again once it resets.",
+      kind: "usage-limit",
+    });
     expect(state()).toMatchObject({ outAt: expect.any(Number), outUntil: 5000 });
     // Its reset has passed, so the next question is asked, and its answer clears the mark.
     expect(await connection().ask()).toEqual({ value: { answer: "Amber." } });
@@ -352,26 +634,137 @@ describe("a question asked of a subscription's agent", () => {
       payload: { subscriptionId: "codex", until: 60_000 },
       at: 5000,
     });
-    expect(await connection().ask()).toEqual({ refused: askLines.usedUp("Codex") });
+    expect(await connection().ask()).toEqual({
+      refused: "Codex has reached its usage limit. Try again once it resets.",
+      kind: "usage-limit",
+    });
     expect(question.asked).toHaveLength(0);
   });
 
   it("refuses with plain words when the program fails or gives nothing", async () => {
     const failing = engine(() => Promise.reject(new Error("Codex ended with code 1")));
-    expect(await failing.connection().ask()).toEqual({ refused: askLines.noAnswer("Codex") });
+    expect(await failing.connection().ask()).toEqual({
+      refused: "Codex gave no answer.",
+      kind: "failed",
+    });
+    const other = engine(async () => ({ failure: { kind: "other" } }));
+    expect(await other.connection().ask()).toEqual({
+      refused: "Codex gave no answer.",
+      kind: "failed",
+    });
+    const model = engine(async () => ({ failure: { kind: "model_refused" } }));
+    expect(await model.connection().ask()).toEqual({
+      refused: "Codex doesn't offer that model.",
+      kind: "model-not-offered",
+    });
     const empty = engine(async () => ({ answer: "  \n" }));
-    expect(await empty.connection().ask()).toEqual({ refused: askLines.noAnswer("Codex") });
+    expect(await empty.connection().ask()).toEqual({
+      refused: "Codex gave no answer.",
+      kind: "no-answer",
+    });
   });
 
-  it("ends every question when the engine closes, and begins none after", async () => {
-    const question = held();
-    const { asker, connection } = engine(question.askOnce);
-    const asking = connection().ask();
-    await question.called();
-    asker.close();
-    expect(await asking).toEqual({ refused: ASK_CLOSING });
-    expect(question.asked[0]!.input.signal?.aborted).toBe(true);
-    expect(await connection().ask()).toEqual({ refused: ASK_CLOSING });
+  describe("the limit across connections", () => {
+    const full = {
+      kind: "engine-busy",
+      refused: "The engine is busy with 3 other requests. Try again when one finishes.",
+    };
+
+    it("counts all three before their folders are ready and refuses a fourth without waiting", async () => {
+      const question = held();
+      const { asker, connection } = engine(question.askOnce);
+      const callers = [connection(), connection(), connection()];
+      const pending = callers.map((caller) => caller.ask());
+      const fourth = connection();
+      // All four calls in the same turn. A refusal must settle without waiting for any I/O.
+      expect(await Promise.race([fourth.ask(), Promise.resolve("waited")])).toEqual(full);
+      expect(await callers[0]!.ask()).toEqual({
+        kind: "busy",
+        refused: "A question is already being answered here. Wait for it, or stop it.",
+      });
+      await question.called(3);
+      expect(await fourth.stop()).toEqual({ value: { result: "none" } });
+      asker.close();
+      for (const result of await Promise.all(pending)) {
+        expect(result).toEqual({ refused: "The engine is closing.", kind: "closing" });
+      }
+      for (const { input } of question.asked) expect(input.signal?.aborted).toBe(true);
+      for (const caller of callers)
+        expect(await caller.stop()).toEqual({ value: { result: "none" } });
+      expect(await fourth.ask()).toEqual({ refused: "The engine is closing.", kind: "closing" });
+    });
+
+    it.each([
+      [1, "The engine is busy with 1 other request. Try again when one finishes."],
+      [2, "The engine is busy with 2 other requests. Try again when one finishes."],
+    ] as const)("uses the limit of %i in the refusal", async (concurrencyLimit, refused) => {
+      const question = held();
+      const { connection } = engine(question.askOnce, { concurrencyLimit });
+      const pending = Array.from({ length: concurrencyLimit }, () => connection().ask());
+      await question.called(concurrencyLimit);
+      expect(await connection().ask()).toEqual({ kind: "engine-busy", refused });
+      expect(question.asked).toHaveLength(concurrencyLimit);
+      for (const call of question.asked) call.answer({ answer: "Amber" });
+      await Promise.all(pending);
+    });
+
+    it.each(["answer", "wrong shape", "stop", "timeout", "disconnect", "program failure"])(
+      "releases exactly one place after %s",
+      async (ending) => {
+        if (ending === "timeout") {
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          onTestFinished(() => void vi.useRealTimers());
+        }
+        const question = held();
+        const { connection } = engine(question.askOnce);
+        const first = connection();
+        const endingCall = first.ask(ending === "wrong shape" ? { schema: THEME } : {});
+        await question.called();
+        // Only the first deadline will pass. The two other connections stay busy.
+        if (ending === "timeout") vi.advanceTimersByTime(1);
+        const others = [connection().ask(), connection().ask()];
+        await question.called(3);
+        const next = connection();
+        expect(await next.ask()).toEqual(full);
+        const call = question.asked[0]!;
+        switch (ending) {
+          case "answer":
+            call.answer({ answer: "Amber" });
+            expect(await endingCall).toEqual({ value: { answer: "Amber" } });
+            break;
+          case "wrong shape":
+            call.answer({ answer: "{}" });
+            expect(await endingCall).toHaveProperty("kind", "wrong-shape");
+            break;
+          case "stop":
+            await first.stop();
+            expect(await endingCall).toHaveProperty("kind", "stopped");
+            break;
+          case "timeout":
+            vi.advanceTimersToNextTimer();
+            expect(await endingCall).toHaveProperty("kind", "timed-out");
+            break;
+          case "disconnect":
+            first.gone.abort();
+            expect(await endingCall).toHaveProperty("kind", "stopped");
+            break;
+          case "program failure":
+            call.fail(new Error("program ended"));
+            expect(await endingCall).toHaveProperty("kind", "failed");
+            break;
+        }
+        const replacement = next.ask();
+        await question.called(4);
+        // A late result or a second stop cannot free the replacement's place.
+        call.answer({ answer: "Late" });
+        expect(await first.stop()).toEqual({ value: { result: "none" } });
+        expect(await connection().ask()).toEqual(full);
+        for (const active of question.asked.slice(1)) active.answer({ answer: "Amber" });
+        for (const result of await Promise.all([...others, replacement])) {
+          expect(result).toEqual({ value: { answer: "Amber" } });
+        }
+      },
+    );
   });
 
   it("is a call a person who may send a message may make, over the socket", async () => {
@@ -386,13 +779,19 @@ describe("a question asked of a subscription's agent", () => {
     peer.send({ t: "call", id: "a1", kind: "agent.ask", payload });
     await question.called();
     peer.send({ t: "call", id: "a2", kind: "agent.ask", payload });
-    expect(await peer.next()).toEqual({ t: "answer", id: "a2", ok: false, reason: ASK_BUSY });
+    expect(await peer.next()).toEqual({
+      t: "answer",
+      id: "a2",
+      ok: false,
+      reason: "A question is already being answered here. Wait for it, or stop it.",
+      kind: "busy",
+    });
     peer.send({ t: "call", id: "a3", kind: "agent.ask.stop", payload: {} });
     const answers = [await peer.next(), await peer.next()];
     expect(answers).toEqual(
       expect.arrayContaining([
         { t: "answer", id: "a3", ok: true, value: { result: "stopped" } },
-        { t: "answer", id: "a1", ok: false, reason: ASK_STOPPED },
+        { t: "answer", id: "a1", ok: false, reason: "The question was stopped.", kind: "stopped" },
       ]),
     );
   });

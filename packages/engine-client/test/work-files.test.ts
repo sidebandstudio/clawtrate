@@ -1,9 +1,10 @@
 // The Files tab on the engine: the files a bot changed in a task and its own folder, listed and
 // read through the session, against a real engine in this process.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
 import { CHANGED_WHILE_CHOOSING, type ClawtrateState, type FileRead } from "@clawtrate/core";
+import { FILE_GONE, FILE_NOT_ALLOWED } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { createEngineSession } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
@@ -270,5 +271,39 @@ describe("the bot's own folder, on the engine", () => {
     const rest = await me.apply({ type: "listWorkspace", botId, path: "many", offset: 200 });
     expect(rest.entries.map((entry) => entry.name)).toEqual(["f-200.txt"]);
     other.dispose();
+  });
+
+  it("F-320: unreadable and missing workspace files return plain failures with retryable false", async () => {
+    const { me, botId, home, write } = await botWith([]);
+    const missing = await me.apply({
+      type: "readWorkspaceFile",
+      botId,
+      path: "gone.txt",
+      size: null,
+      key: null,
+    });
+    expect(missing).toEqual({ status: "failed", message: FILE_GONE, retryable: false });
+
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      write("locked.txt", "Private.\n");
+      const locked = join(home, "bots", botId, "locked.txt");
+      chmodSync(locked, 0o000);
+      try {
+        const denied = await me.apply({
+          type: "readWorkspaceFile",
+          botId,
+          path: "locked.txt",
+          size: null,
+          key: null,
+        });
+        expect(denied).toEqual({
+          status: "failed",
+          message: FILE_NOT_ALLOWED,
+          retryable: false,
+        });
+      } finally {
+        chmodSync(locked, 0o644);
+      }
+    }
   });
 });

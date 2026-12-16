@@ -16,6 +16,7 @@ import {
   MAX_HISTORY_ATTACHMENTS,
   MAX_HISTORY_BLOCKS,
   MAX_HISTORY_FILES,
+  MAX_HISTORY_QUOTES,
   MAX_HISTORY_ITEMS,
   MAX_HISTORY_PICTURES,
 } from "./state-bounds.ts";
@@ -239,6 +240,7 @@ export function fitsTranscript(
     count((item) => item.blocks) <= MAX_HISTORY_BLOCKS &&
     count((item) => item.pictures) <= MAX_HISTORY_PICTURES &&
     count((item) => item.files) <= MAX_HISTORY_FILES &&
+    count((item) => item.quotes) <= MAX_HISTORY_QUOTES &&
     count((item) => item.attachments) <= MAX_HISTORY_ATTACHMENTS
   );
 }

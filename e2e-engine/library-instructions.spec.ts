@@ -13,14 +13,14 @@ const HOST = process.env.CLAWTRATE_E2E_URL!;
 test("F-771: the Library finds a file the bot handed over by search and by kind, and opens it", async ({
   page,
 }) => {
-  const botId = await seedBot(HOST, "Yarrow");
+  const botId = await seedBot(HOST, "Costmary");
   await seedTask(HOST, botId, "Trail notes");
   madeByBot(botId, {
     "out/ridge-report.pdf": twoPagePdf(),
     "out/ridge-notes.md": "# Ridge\n\nSteep start.\n",
     "out/lake.txt": NOTE,
   });
-  await openTask(page, HOST, "Yarrow", "Trail notes");
+  await openTask(page, HOST, "Costmary", "Trail notes");
   await handOver(page, ["out/ridge-report.pdf", "out/ridge-notes.md", "out/lake.txt"]);
 
   const pane = page.getByTestId("work-panel");
@@ -64,11 +64,11 @@ test("F-771: the Library finds a file the bot handed over by search and by kind,
 test("F-772: Instructions edits AGENTS.md, saves it to the bot's folder, and a fresh page reads it back", async ({
   page,
 }) => {
-  const botId = await seedBot(HOST, "Sorrel");
+  const botId = await seedBot(HOST, "Pennyroyal");
   await page.goto(HOST);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Sorrel\b/ })
+    .getByRole("button", { name: /^Pennyroyal\b/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
@@ -79,7 +79,7 @@ test("F-772: Instructions edits AGENTS.md, saves it to the bot's folder, and a f
   // The engine keeps no part of the file apart from the bot's own: nothing read only is shown.
   await expect(tab.getByTestId("instructions-guidance")).toHaveCount(0);
 
-  const text = "# How Sorrel works\n\nAnswer in two sentences at most.\n";
+  const text = "# How Pennyroyal works\n\nAnswer in two sentences at most.\n";
   await field.fill(text);
   await expect(tab.getByText("Unsaved changes")).toBeVisible();
   await expect(pane.getByRole("tab", { name: "Instructions, unsaved changes" })).toBeVisible();
@@ -104,4 +104,14 @@ test("F-772: Instructions edits AGENTS.md, saves it to the bot's folder, and a f
     "true",
   );
   await expect(tab.getByRole("textbox", { name: "Edit AGENTS.md" })).toHaveValue(text);
+
+  // Oversized instructions warn in plain words before saving, disable Save, and keep what was typed.
+  const oversized = "a".repeat(80_000);
+  await field.fill(oversized);
+  const alert = tab.getByTestId("instructions-AGENTS.md").getByRole("alert");
+  await expect(alert).toHaveText(
+    "These instructions are too long to save. Shorten them by about a fifth.",
+  );
+  await expect(tab.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(field).toHaveValue(oversized);
 });

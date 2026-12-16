@@ -825,7 +825,7 @@ for (const theme of ["dark", "light"] as const) {
       const UNSURE =
         "We couldn't confirm whether the import started on this Mac. It may still be running.";
 
-      test("a start that couldn't be confirmed, read on the way back: Prevent a late start, at once, and kept from starting", async ({
+      test("F-782: a start that couldn't be confirmed, read on the way back: Prevent a late start, at once, and kept from starting", async ({
         page,
       }) => {
         const notice = await unconfirmed(page, [{ state: "no-receipt" }, { state: "settled" }]);
@@ -846,7 +846,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("start-settled"));
       });
 
-      test("a start that couldn't be confirmed, read on the way back as refused, with Try again", async ({
+      test("F-782: a start that couldn't be confirmed, read on the way back as refused, with Try again", async ({
         page,
       }) => {
         const notice = await unconfirmed(page, [{ state: "refused" }]);

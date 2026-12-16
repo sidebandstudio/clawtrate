@@ -1,12 +1,13 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
-import { initialAccountsState, type AccountsState } from "./accounts.ts";
+import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
 import type { ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
@@ -127,6 +128,7 @@ export type ConnectionState = {
   requestedScopes: string[];
   /** True while the connection holds `operator.write`, so sending and stopping work. */
   canWrite: boolean;
+  replyQuotes?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -313,6 +315,8 @@ export type SendLimits = {
 };
 
 export type Bot = {
+  /** Where its folder should be on the engine's machine, only while the folder is missing. */
+  missingFolder?: string;
   id: string;
   name: string;
   emoji: string | null;
@@ -615,6 +619,7 @@ export type TranscriptItem = {
    * with its preview of it. A bot's turn carries none here: each of its bubbles has its own.
    */
   replyTo?: ReplyReference;
+  quotes?: ReplyQuote[];
   /**
    * The key the gateway stored this user row under (`__openclaw.idempotencyKey`): what ties it to a
    * message this client sent (`namesOutgoing`).
@@ -874,12 +879,44 @@ export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
 /** The longest answer shape `askAgent` takes, as JSON. */
 export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
 
+/** The subscriptions that can answer questions, with any lists specific to them from the shell. */
+export type AskableSubscriptions = {
+  subscriptions: string[];
+  ownModels?: Record<string, CatalogModel[]>;
+};
+
+/** A reason the engine can give alongside its sentence when a question has no answer. */
+export type AskEndKind =
+  | "stopped"
+  | "busy"
+  | "engine-busy"
+  | "closing"
+  | "timed-out"
+  | "answer-too-long"
+  | "wrong-shape"
+  | "declined"
+  | "incomplete"
+  | "program-limit"
+  | "no-answer"
+  | "failed"
+  | "signed-out"
+  | "usage-limit"
+  | "model-not-offered"
+  | "effort-not-offered"
+  | "unsupported"
+  | "no-models"
+  | "no-subscription"
+  | "cannot-answer"
+  | "home-changed"
+  | "question-too-long"
+  | "bad-request";
+
 /**
  * How `askAgent` ended: the agent's one answer (text, or with a shape asked for, the JSON value
  * that fits it), which is data to show or check and never an instruction; or the engine's plain
  * words for why there is none.
  */
-export type AgentAskEnd = { answer: unknown } | { refused: string };
+export type AgentAskEnd = { answer: unknown } | { refused: string; kind?: AskEndKind };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's

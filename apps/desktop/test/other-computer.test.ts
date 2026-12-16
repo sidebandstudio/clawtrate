@@ -286,7 +286,7 @@ describe("bots on another computer", () => {
     session.dispose();
   });
 
-  it("keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
+  it("F-782: keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
     const local = await thisMac();
     const other = await otherComputer();
     const { runtime } = await app(

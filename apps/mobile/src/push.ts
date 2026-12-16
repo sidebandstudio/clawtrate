@@ -42,7 +42,6 @@ export function createPush(
   let address: Promise<string> | null = null;
   const register = async () => {
     const registration = await system.registration();
-    if (registration === null) throw new Error("No APNs environment to register for.");
     const response = await fetch(`${sender.replace(/\/$/, "")}/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },

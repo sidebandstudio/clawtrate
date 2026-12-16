@@ -55,6 +55,14 @@ describe("a question asked of a subscription's agent, from the app", () => {
       ["A warm theme?", "gpt-a", undefined],
       ["As JSON?", "gpt-a", SHAPE],
     ]);
+    expect(
+      me.sockets[0]!.sent.filter((frame) => frame.kind === "agent.ask").map(
+        (frame) => frame.payload,
+      ),
+    ).toEqual([
+      { subscription: "codex", model: "gpt-a", prompt: "A warm theme?" },
+      { subscription: "codex", model: "gpt-a", prompt: "As JSON?", schema: SHAPE },
+    ]);
     // Nothing of it is kept: no task was made.
     expect(Object.values(me.client.state.tasksByBot).flat()).toEqual([]);
   });
@@ -62,11 +70,80 @@ describe("a question asked of a subscription's agent, from the app", () => {
   it("gets the engine's plain words when there is no answer", async () => {
     const me = await asking(async () => ({ answer: '{"accent":7}' }));
     expect(await me.apply({ ...question, prompt: "As JSON?", schema: SHAPE })).toEqual({
+      kind: "wrong-shape",
       refused: "The answer wasn't in the shape asked for.",
     });
     expect(await me.apply({ ...question, model: "gpt-z", prompt: "Hi?" })).toEqual({
+      kind: "model-not-offered",
       refused: "Codex doesn't offer that model.",
     });
+  });
+
+  it("keeps the program's ending beside the engine's sentence", async () => {
+    const answers: AskOnceAnswer[] = [
+      { failure: { kind: "declined", answerChars: 3 } },
+      { failure: { kind: "incomplete" } },
+      { failure: { kind: "program_limit" } },
+      { failure: { kind: "output_cut" } },
+    ];
+    const me = await asking(async () => answers.shift()!);
+    const ask = () => me.apply({ ...question, prompt: "A warm theme?", schema: SHAPE });
+    expect(await ask()).toEqual({
+      kind: "declined",
+      refused: "The answer wasn't in the shape asked for.",
+    });
+    for (const kind of ["incomplete", "program-limit", "answer-too-long"]) {
+      expect(await ask()).toEqual({ kind, refused: "Codex gave no answer." });
+    }
+  });
+
+  it("reads both new refusal codes on the question's answer frame", async () => {
+    const me = await asking(async () => ({ answer: "Amber" }));
+    const ask = (extra: Record<string, unknown>) =>
+      me.client.call("agent.ask", {
+        subscription: "codex",
+        model: "gpt-a",
+        prompt: "Hi?",
+        ...extra,
+      });
+    await expect(ask({ effort: "high" })).rejects.toMatchObject({
+      kind: "effort-not-offered",
+      reason: "That model doesn't offer this quality level. Choose another level.",
+    });
+    await expect(ask({ future: true })).rejects.toMatchObject({
+      kind: "unsupported",
+      reason: "Update the engine to use this.",
+    });
+  });
+
+  it("receives the engine-wide refusal with its sentence on a fourth connection", async () => {
+    const answer = Promise.withResolvers<AskOnceAnswer>();
+    let started = 0;
+    const { address } = await engine([], {
+      look,
+      agent: {
+        askOnce: () => {
+          started++;
+          return answer.promise;
+        },
+      },
+    });
+    const callers = await Promise.all(Array.from({ length: 4 }, () => peer(address)));
+    await Promise.all(callers.map((caller) => until(caller.client, listed)));
+    const ask = (caller: (typeof callers)[number]) =>
+      caller.apply({ ...question, prompt: "A warm theme?" });
+    const pending = callers.slice(0, 3).map(ask);
+    try {
+      await expect.poll(() => started).toBe(3);
+      expect(await ask(callers[3]!)).toEqual({
+        kind: "engine-busy",
+        refused: "The engine is busy with 3 other requests. Try again when one finishes.",
+      });
+      expect(started).toBe(3);
+    } finally {
+      answer.resolve({ answer: "Amber" });
+      await Promise.all(pending);
+    }
   });
 
   it("stops a question it asked", async () => {
@@ -81,7 +158,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     const answered = me.apply({ ...question, prompt: "A warm theme?" });
     await expect.poll(() => started).toBe(true);
     await me.apply({ type: "stopAskingAgent" });
-    expect(await answered).toEqual({ refused: "The question was stopped." });
+    expect(await answered).toEqual({ refused: "The question was stopped.", kind: "stopped" });
   });
 
   it("lists the subscriptions that can answer", async () => {

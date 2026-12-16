@@ -181,6 +181,15 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     await expect(asking.askOnce!(input)).resolves.toEqual({ failure: { kind: "not_signed_in" } });
   });
 
+  it("recognises the agent's own request limit only from the prompt response", async () => {
+    const { asking, acp } = adapter();
+    const asked = asking.askOnce!(input);
+    const prompt = await prompted(acp);
+    acp.say("A partial answer");
+    prompt.answer({ stopReason: "max_turn_requests" });
+    await expect(asked).resolves.toEqual({ failure: { kind: "program_limit" } });
+  });
+
   it("never carries what the program said in an error", async () => {
     const { asking, acp } = adapter();
     const asked = asking.askOnce!(input);

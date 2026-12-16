@@ -1058,7 +1058,7 @@ describe("the desk's round 3", () => {
     );
   });
 
-  it("a start that wasn't confirmed has its own notice, with only what it can do now", () => {
+  it("F-782: a start that wasn't confirmed has its own notice, with only what it can do now", () => {
     const notice = (state: "unknown" | "preventable" | "refused" | "settled", canRetry = false) =>
       renderToStaticMarkup(
         createElement(BringNotice, {

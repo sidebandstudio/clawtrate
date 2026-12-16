@@ -1,7 +1,11 @@
 // The Work pane's Instructions tab: AGENTS.md typed in and saved through the bot's file write, a
 // save that fails keeping what was typed, and what isn't the person's to edit drawn as text, never
-// as a field. Mounted through the real component on a stand-in bridge. Every name is made up.
+// as a field. A file's preview is parsed in the background (held here until a test answers it), for
+// anyone who can read the file. Mounted through the real component on a stand-in bridge. Every
+// name is made up.
 import { GUIDES_SECTION, type ClawtrateBridge, type InstructionRead } from "@clawtrate/core";
+import type { MarkdownPreview } from "../src/work/markdown-preview.ts";
+import { parseMarkdownTree } from "../src/work/markdown-tree.ts";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,16 +47,18 @@ const connection = {
 };
 const state = {
   connection,
+  bots: [{ id: "pip", name: "Pip" }],
   discovery: { botsRead: { gatewayId: "engine-a", target: 1, connectedAt: 1 } },
   accounts: { bindings: [] },
 };
 let guide = "";
+let soul = "Calm.";
 let failWrite: string | null = null;
 const writes: { name: string; content: string }[] = [];
 const bridge = {
   invoke: async (command: { type: string; name?: InstructionRead["name"]; content?: string }) => {
     if (command.type === "readBotInstructions")
-      return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", "Calm.")];
+      return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", soul)];
     if (command.type === "writeBotInstruction") {
       if (failWrite !== null) throw new Error(failWrite);
       writes.push({ name: command.name!, content: command.content! });
@@ -65,6 +71,15 @@ vi.mock("../src/bridge.tsx", () => ({
   useBridge: () => bridge,
   useClawtrateState: () => state,
 }));
+
+// The preview's background parse: each one waits for the test's answer.
+const parses: { text: string; answer: (result: MarkdownPreview) => void }[] = [];
+vi.mock("../src/work/markdown-preview.ts", async (original) => ({
+  ...(await original<object>()),
+  readMarkdownPreview: (text: string) =>
+    new Promise<MarkdownPreview>((answer) => parses.push({ text, answer })),
+}));
+const answer = (result: MarkdownPreview) => act(async () => parses.at(-1)!.answer(result));
 
 const storage = new Map<string, string>();
 vi.stubGlobal("localStorage", {
@@ -81,31 +96,41 @@ beforeEach(() => {
   writes.length = 0;
   failWrite = null;
   guide = "";
+  soul = "Calm.";
+  parses.length = 0;
   connection.canAdmin = true;
+  connection.engine = true;
 });
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
 });
 
-async function open() {
+async function open(personality = 0) {
   if (tree) await act(async () => tree!.unmount());
   vi.resetModules();
   const tab = await import("../src/work/InstructionsTab.tsx");
+  const draw = (presses: number) =>
+    createElement(tab.InstructionsTab, {
+      botId: "pip",
+      name: "Pip",
+      connection: connection as never,
+      info: { readOnly: false } as never,
+      visible: true,
+      announce: () => {},
+      personality: presses,
+    });
   await act(async () => {
-    tree = create(
-      createElement(tab.InstructionsTab, {
-        botId: "pip",
-        name: "Pip",
-        connection: connection as never,
-        info: { readOnly: false } as never,
-        visible: true,
-        announce: () => {},
-      }),
-      { createNodeMock: () => ({ focus() {}, querySelector: () => null }) },
-    );
+    tree = create(draw(personality), {
+      createNodeMock: () => ({ focus() {}, querySelector: () => null }),
+    });
   });
-  return tab;
+  return {
+    ...tab,
+    /** "View personality" pressed `presses` times in all. */
+    pressed: (presses: number) =>
+      act(async () => (tree as unknown as { update(e: unknown): void }).update(draw(presses))),
+  };
 }
 const all = (test: (node: Instance) => boolean) => tree!.root.findAll(test);
 const fields = () => all((node) => node.type === "textarea");
@@ -243,6 +268,156 @@ describe("F-772: the Instructions tab", () => {
       )(),
     );
     expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
+  });
+
+  it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {
+    await open();
+    const oversized = "a".repeat(80_000);
+    await type(oversized);
+    const alerts = all((node) => node.props.role === "alert");
+    expect(alerts.map((node) => node.props.children)).toContain(
+      "These instructions are too long to save. Shorten them by about a fifth.",
+    );
+    expect(button("Save")!.props.disabled).toBe(true);
+    expect(field().props.value).toBe(oversized);
+    expect(writes).toEqual([]);
+    await type("Short enough.");
+    expect(all((node) => node.props.role === "alert")).toEqual([]);
+    expect(button("Save")!.props.disabled).toBe(false);
+  });
+});
+
+describe("F-040: a file's preview", () => {
+  const PERSONALITY = "# Garden guide\n\nBe clear and exact.";
+  const named = (name: string) => all((node) => node.props["aria-label"] === name)[0];
+  /** Every word drawn under a node, its children's included. */
+  const words = (node: Instance): string =>
+    typeof node === "string"
+      ? node
+      : ((node as unknown as { children?: unknown[] }).children ?? [])
+          .map((child) => words(child as Instance))
+          .join("");
+  const statusWords = () =>
+    all((node) => node.props.role === "status" && node.type === "p").map(words);
+  /** Edit, after its icon. */
+  const edit = () =>
+    act(async () =>
+      (
+        all((node) => node.type === "button" && text(node).trim() === "Edit")[0]!.props
+          .onClick as () => void
+      )(),
+    );
+  const openPersonality = () =>
+    act(async () =>
+      (all((node) => node.props["data-open"] === "SOUL.md")[0]!.props.onClick as () => void)(),
+    );
+  beforeEach(() => {
+    // Markdown listens for copies on the page; these tests have no page.
+    vi.stubGlobal("document", { addEventListener: () => {}, activeElement: null });
+  });
+  afterEach(() => vi.stubGlobal("document", undefined));
+
+  it("a structured Personality on the engine opens on its preview, prepared in the background; a plain one opens on its field", async () => {
+    soul = PERSONALITY;
+    await open();
+    await openPersonality();
+    expect(fields()).toHaveLength(0);
+    expect(statusWords()).toEqual(["Preparing preview…"]);
+    expect(parses.map((each) => each.text)).toEqual([PERSONALITY]);
+    await answer({ tree: parseMarkdownTree(PERSONALITY) });
+    expect(words(all((node) => node.type === "h1")[0]!)).toBe("Garden guide");
+    expect(statusWords()).toEqual([]);
+    await edit();
+    expect(field().props["aria-label"]).toBe("Edit SOUL.md");
+    expect(field().props.value).toBe(PERSONALITY);
+
+    soul = "Calm.";
+    await open();
+    await openPersonality();
+    expect(field().props.value).toBe("Calm.");
+    // Away from the engine a structured file opens on its field too, as Settings showed it.
+    soul = PERSONALITY;
+    connection.engine = false;
+    await open();
+    await openPersonality();
+    expect(field().props.value).toBe(PERSONALITY);
+  });
+
+  it("AGENTS.md's preview is the same background one, and one that can't be drawn says to choose Edit", async () => {
+    await open();
+    await act(async () => (named("Preview formatting")!.props.onClick as () => void)());
+    expect(fields()).toHaveLength(0);
+    expect(statusWords()).toEqual(["Preparing preview…"]);
+    expect(parses.map((each) => each.text)).toEqual(["Waters the beds."]);
+    await answer({ why: "failed" });
+    expect(statusWords()).toEqual(["Couldn't show the preview. Choose Edit to read the text."]);
+    await edit();
+    expect(field().props.value).toBe("Waters the beds.");
+  });
+
+  it("without admin the preview still shows, from a pressed toggle, and one that can't be drawn is the file's text", async () => {
+    connection.canAdmin = false;
+    await open();
+    const eye = () => named("Preview formatting")!;
+    expect(eye().props["aria-pressed"]).toBe(false);
+    await act(async () => (eye().props.onClick as () => void)());
+    expect(eye().props["aria-pressed"]).toBe(true);
+    expect(statusWords()).toEqual(["Preparing preview…"]);
+    await answer({ tree: parseMarkdownTree("Waters **the beds**.") });
+    expect(all((node) => node.type === "strong").map(words)).toEqual(["AGENTS.md", "the beds"]);
+    expect(all((node) => node.type === "button" && text(node).trim() === "Edit")).toHaveLength(0);
+    await act(async () => (eye().props.onClick as () => void)());
+    expect(all((node) => node.type === "pre").map(words)).toEqual(["Waters the beds."]);
+
+    // A structured Personality opens on its preview without admin as well.
+    soul = PERSONALITY;
+    await open();
+    await openPersonality();
+    expect(statusWords()).toEqual(["Preparing preview…"]);
+    await answer({ why: "too-deep" });
+    expect(statusWords()).toEqual([]);
+    expect(all((node) => node.type === "pre").map(words)).toEqual([PERSONALITY]);
+    expect(fields()).toHaveLength(0);
+  });
+
+  it("View personality opens Personality on its preview, and Back goes to the Instructions list", async () => {
+    const tab = await open();
+    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
+    await tab.pressed(1);
+    expect(words(all((node) => node.type === "h3")[0]!)).toBe("Personality");
+    // Even a plain Personality opens on its preview when it was asked for.
+    expect(fields()).toHaveLength(0);
+    expect(parses.map((each) => each.text)).toEqual(["Calm."]);
+    await answer({ tree: parseMarkdownTree("Calm.") });
+    await edit();
+    await type("Calm and brief.");
+    // A second press while Personality is open shows its preview again, the draft kept.
+    await tab.pressed(2);
+    expect(fields()).toHaveLength(0);
+    expect(parses.at(-1)!.text).toBe("Calm and brief.");
+    await act(async () => (named("Back to instructions")!.props.onClick as () => void)());
+    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
+    // Opened from its row afterwards, a plain Personality is its field again.
+    await openPersonality();
+    expect(field().props.value).toBe("Calm and brief.");
+  });
+
+  it("a tab drawn after View personality was pressed opens on its list", async () => {
+    await open(3);
+    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
+    expect(parses).toHaveLength(0);
+  });
+
+  it("F-739: a Personality draft kept on this device before opens in the tab, unsaved", async () => {
+    storage.set(
+      "clawtrate.instructions-draft.engine-a\npip",
+      JSON.stringify({ "SOUL.md": { text: "Brisk and exact.", base: read("SOUL.md", "Calm.") } }),
+    );
+    await open();
+    expect(all((node) => node.props.className === "ins-link-tail").map(text)).toContain("Draft");
+    await openPersonality();
+    expect(field().props.value).toBe("Brisk and exact.");
+    expect(button("Save")!.props.disabled).toBe(false);
   });
 });
 

@@ -1,8 +1,9 @@
 // One question asked of a person's own agent outside any bot or task: the engine's `agent.ask`,
 // its stop, and which subscriptions can answer one. The answer goes to the screen that asked, as
 // data: nothing of it is kept in the state.
-import type { AgentAskEnd } from "@clawtrate/core";
+import type { AgentAskEnd, CatalogModel } from "@clawtrate/core";
 import type { AgentAskAnswer, AgentAskSubscriptions } from "@clawtrate/engine/wire";
+import { subscriptionModels } from "../fold/accounts.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
@@ -14,7 +15,12 @@ export const ASK_COMMANDS = {
       const { answer } = (await client.call("agent.ask", payload)) as AgentAskAnswer;
       return { answer };
     } catch (error) {
-      if (error instanceof EngineRefusal) return { refused: error.reason };
+      if (error instanceof EngineRefusal) {
+        const { reason, kind } = error;
+        return kind === undefined || kind === "active-run"
+          ? { refused: reason }
+          : { refused: reason, kind };
+      }
       throw error;
     }
   },
@@ -26,6 +32,17 @@ export const ASK_COMMANDS = {
       "agent.ask.subscriptions",
       {},
     )) as AgentAskSubscriptions;
-    return { subscriptions: [...subscriptions] };
+    // Only the designer needs the named subscriptions' own catalogs. Keep them out of shared state.
+    const ownModels: Record<string, CatalogModel[]> = {};
+    const rows = client.subscriptions();
+    for (const { id, agent } of rows ?? []) {
+      if (!subscriptions.includes(id)) continue;
+      const models = subscriptionModels({ agent, subscription: id }, rows);
+      if (models !== null) ownModels[id] = models;
+    }
+    return {
+      subscriptions: [...subscriptions],
+      ...(Object.keys(ownModels).length ? { ownModels } : {}),
+    };
   },
 } satisfies Handlers;

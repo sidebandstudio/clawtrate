@@ -1888,7 +1888,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(words(renderer)[0]!.props.value).toBe(false);
     expect(words(renderer)[0]!.props.accessibilityLabel).toBe("Show what bots say");
     expect(texts(renderer)).toContain(
-      "Shows the first words of a bot's reply. Only this phone can read them.",
+      "Shows replies, questions and approval requests. Only this phone can read them.",
     );
     act(() => words(renderer)[0]!.props.onChange({ nativeEvent: { value: true } }));
     expect(set).toHaveBeenCalledExactlyOnceWith(true);

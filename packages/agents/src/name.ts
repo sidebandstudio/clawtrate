@@ -24,6 +24,8 @@ export interface ProgramCall {
 export interface ProgramResult {
   readonly code: number | null;
   readonly stdout: string;
+  /** Only when the reader discarded output, never just because it filled the buffer. */
+  readonly stdoutCut?: true;
   readonly stderr?: string;
 }
 
@@ -65,10 +67,12 @@ export const programStarter =
       ...(call.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     let stdout = "";
+    let stdoutCut = false;
     let stderr = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       if (stdout.length < MAX_OUTPUT_CHARS) stdout += chunk;
+      else stdoutCut = true;
     });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
@@ -79,7 +83,9 @@ export const programStarter =
     child.stdin.end(call.stdin);
     const ended = new Promise<ProgramResult>((resolve, reject) => {
       child.on("error", reject);
-      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      child.on("close", (code) =>
+        resolve({ code, stdout, stderr, ...(stdoutCut ? { stdoutCut: true } : {}) }),
+      );
     });
     return {
       ended,

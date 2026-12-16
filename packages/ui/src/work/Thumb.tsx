@@ -11,6 +11,10 @@
 // (`openPdf`: its worker, its options, nothing run or fetched) and let go at once. Its covers are
 // made one at a time, only for rows in view, and a page that takes longer than `COVER_DRAW_MS`
 // to draw keeps the row's icon.
+//
+// A picture or cover made is kept for its connection while the app runs, by its task, path and
+// version: a row drawn again (pinned into the Library's Pinned section, or back out of it) shows
+// the one already made rather than reading the file again.
 
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -89,8 +93,10 @@ export function TaskFileThumb({
   /** What the row shows until the picture is read, and if it can't be. */
   fallback: ReactNode;
 }) {
+  const key = madeKey(taskKey, path, version);
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
+    if (madeThumb(bridge, key)) return;
     let live = true;
     bridge
       .invoke({ type: "readTaskFile", key: taskKey, path })
@@ -103,6 +109,7 @@ export function TaskFileThumb({
       // A version that can't be read or drawn leaves no earlier version's picture behind: the
       // row goes back to its icon.
       .then((made) => {
+        if (made) keepThumb(bridge, key, made);
         if (live) setUrl(made);
       })
       .catch(() => {
@@ -111,12 +118,47 @@ export function TaskFileThumb({
     return () => {
       live = false;
     };
-  }, [bridge, taskKey, path, version]);
-  return url ? (
-    <img className="file-thumb" src={url} alt="" draggable={false} onError={() => setUrl(null)} />
+  }, [bridge, key, taskKey, path]);
+  // One already made for this version shows at once.
+  const picture = madeThumb(bridge, key) ?? url;
+  return picture ? (
+    <img
+      className="file-thumb"
+      src={picture}
+      alt=""
+      draggable={false}
+      onError={() => {
+        forgetThumb(bridge, key);
+        setUrl(null);
+      }}
+    />
   ) : (
     fallback
   );
+}
+
+/** Pictures and covers made, per connection, by task, path and version: at most `MAX_MADE`. */
+const MAX_MADE = 64;
+const madeOn = new WeakMap<ClawtrateBridge, Map<string, string>>();
+const madeKey = (taskKey: string, path: string, version: number | null) =>
+  `${taskKey}\n${path}\n${version ?? ""}`;
+
+/** A picture or cover already made for this file's version, or null. */
+function madeThumb(bridge: ClawtrateBridge, key: string): string | null {
+  return madeOn.get(bridge)?.get(key) ?? null;
+}
+
+/** Forget one that can't be shown after all. */
+function forgetThumb(bridge: ClawtrateBridge, key: string): void {
+  madeOn.get(bridge)?.delete(key);
+}
+
+function keepThumb(bridge: ClawtrateBridge, key: string, url: string): void {
+  let made = madeOn.get(bridge);
+  if (!made) madeOn.set(bridge, (made = new Map()));
+  made.delete(key);
+  made.set(key, url);
+  while (made.size > MAX_MADE) made.delete(made.keys().next().value!);
 }
 
 /**
@@ -208,6 +250,7 @@ export function TaskPdfCover({
   /** Whether the row is in view; watched on the row itself when not given. */
   inView?: boolean;
 }) {
+  const key = madeKey(taskKey, path, version);
   const [url, setUrl] = useState<string | null>(null);
   const slot = useRef<HTMLSpanElement>(null);
   const [seen, setSeen] = useState(false);
@@ -225,6 +268,7 @@ export function TaskPdfCover({
   // The version whose cover the row has, drawn or given up on: scrolling back never draws it again.
   const done = useRef<{ version: number | null } | null>(null);
   useEffect(() => {
+    if (madeThumb(bridge, key)) return;
     if (!shown || (done.current && done.current.version === version)) return;
     const ending = new AbortController();
     const { signal } = ending;
@@ -244,20 +288,26 @@ export function TaskPdfCover({
       .then((made) => {
         if (made === undefined || signal.aborted) return;
         done.current = { version };
+        if (made) keepThumb(bridge, key, made);
         // A version that can't be drawn leaves no earlier version's cover behind.
         setUrl(made);
       });
     return () => ending.abort();
-  }, [bridge, taskKey, path, version, shown, cover]);
+  }, [bridge, key, taskKey, path, version, shown, cover]);
+  // One already made for this version shows at once.
+  const picture = madeThumb(bridge, key) ?? url;
   return (
     <span className="file-cover" ref={slot}>
-      {url ? (
+      {picture ? (
         <img
           className="file-thumb"
-          src={url}
+          src={picture}
           alt=""
           draggable={false}
-          onError={() => setUrl(null)}
+          onError={() => {
+            forgetThumb(bridge, key);
+            setUrl(null);
+          }}
         />
       ) : (
         fallback

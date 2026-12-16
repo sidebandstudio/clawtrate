@@ -304,6 +304,13 @@ export function WorkPanel({
   // The instructions editor, widened: only while its tab shows.
   const [editorWide, setEditorWide] = useState(false);
   const widened = editorWide && tab === "instructions";
+  // "View personality" in the bot's Settings: the Instructions tab, on Personality's preview. Each
+  // press is one more; Back from there is the tab's own, to its list.
+  const [personality, setPersonality] = useState(0);
+  const viewPersonality = () => {
+    setPersonality((presses) => presses + 1);
+    onTab("instructions");
+  };
   // The bot's settings: a page with Back, which returns to the tab its gear was pressed on
   // (`settingsBack`). Focus goes to its title on the way in and to the gear on the way back, when
   // the gear or Back was the way.
@@ -558,6 +565,7 @@ export function WorkPanel({
               announce={announce}
               wide={widened}
               onWide={setEditorWide}
+              personality={personality}
             />
           ) : (
             <p className="work-note">Pick a bot to see its instructions.</p>
@@ -638,6 +646,7 @@ export function WorkPanel({
               onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
               onExportBot={onExportBot ? () => onExportBot(bot) : null}
               onMessage={onMessageBot ?? null}
+              onPersonality={viewPersonality}
             />
           ) : (
             <p className="work-note">Pick a bot to see its settings.</p>
