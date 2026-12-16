@@ -69,6 +69,14 @@ const drawn = (c: ActionCall, context = env) => {
   return drawing.root;
 };
 const classed = (node: Node, name: string) => node.findAll((each) => each.props.className === name);
+/** The Clawtrate marks drawn, by their element and their name. */
+const marks = (node: Node) =>
+  node.findAll(
+    (each) =>
+      each.type === "span" &&
+      each.props.className === "clawtrate-mark" &&
+      each.props["aria-label"] === "Clawtrate",
+  );
 
 /** The CSS block of one selector inside the narrow container query. */
 const rule = (selector: string) => {
@@ -116,7 +124,7 @@ describe("the engine's own tool rows", () => {
       "Changed the bot's picture",
     ],
     ["send_file", "send a file", "Sending a file", "Sent a file"],
-    ["preview_page", "preview an HTML page", "Previewing an HTML page", "Previewed an HTML page"],
+    ["preview_page", "preview a page", "Previewing a page", "Previewed a page"],
     ["render_page", "render an HTML page", "Rendering an HTML page", "Rendered an HTML page"],
     ["ask_question", "ask a question", "Asking a question", "Asked a question"],
     ["start_task", "start a task", "Starting a task", "Started a task"],
@@ -149,9 +157,7 @@ describe("the engine's own tool rows", () => {
         },
         engine,
       );
-      expect(
-        row.findAll((node) => node.type === "img" && node.props.alt === "Clawtrate"),
-      ).toHaveLength(1);
+      expect(marks(row)).toHaveLength(1);
       expect(classed(row, "action-object")[0]!.children).toEqual([label]);
       expect(row.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toContain(
         `${label} · Clawtrate`,
@@ -195,6 +201,30 @@ describe("the engine's own tool rows", () => {
     expect(classed(row, "action-object")[0]!.children).toEqual([label]);
   });
 
+  it("a tool with no row of its own says the title its own arguments or result name", () => {
+    const label = (name: string, change: Partial<ActionCall>, args: Record<string, unknown> = {}) =>
+      classed(
+        drawn({ ...call("t", `mcp__clawtrate__${name}`, args), ...change }, engine),
+        "action-object",
+      )[0]!.children;
+    const title = { title: "Tide tables" };
+    expect(label("render_page", { status: "running", text: null }, title)).toEqual([
+      "Rendering “Tide tables”",
+    ]);
+    expect(label("render_page", {}, title)).toEqual(["Rendered “Tide tables”"]);
+    expect(label("render_page", { isError: true }, title)).toEqual([
+      "Failed to render an HTML page",
+    ]);
+    const result = JSON.stringify({ id: "t-1", title: "Harbour notes", status: "idle" });
+    expect(label("read_task", { text: result })).toEqual(["Read task “Harbour notes”"]);
+    // Never from words: the result's text, a page preview's argument, or a tool with its own row.
+    expect(label("render_page", { text: "Rendered “Tide tables”" })).toEqual([
+      "Rendered an HTML page",
+    ]);
+    expect(label("preview_page", {}, title)).toEqual(["Previewed a page"]);
+    expect(label("start_task", {}, title)).toEqual(["Started a task"]);
+  });
+
   it("a failed call's words alone never mean a refusal", () => {
     const row = drawn(
       {
@@ -234,12 +264,9 @@ describe("the engine's own tool rows", () => {
         },
         engine,
       );
-      expect(
-        row.findAll((node) => node.type === "img"),
-        name,
-      ).toHaveLength(0);
+      expect(marks(row), name).toHaveLength(0);
     }
     const gateway = drawn(call("other", "clawtrate: make_bot", {}));
-    expect(gateway.findAll((node) => node.type === "img")).toHaveLength(0);
+    expect(marks(gateway)).toHaveLength(0);
   });
 });

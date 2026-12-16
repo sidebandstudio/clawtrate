@@ -978,7 +978,7 @@ describe("F-775: the card", () => {
       expect(html).toContain('<span role="status" aria-atomic="true">Designing theme</span>');
       expect(html).not.toContain("Designing…");
       expect(html).toContain(COST_LINE);
-      expect(html).not.toContain('alt="Clawtrate"');
+      expect(html).not.toContain('aria-label="Clawtrate"');
       expect(html).not.toContain('aria-label="Apply and save theme"');
       session.stop();
     },
