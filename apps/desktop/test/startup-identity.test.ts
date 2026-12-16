@@ -212,7 +212,7 @@ vi.mock("electron", () => {
       setContextMenu() {}
       destroy() {}
     },
-    nativeTheme: { shouldUseDarkColors: false },
+    nativeTheme: { shouldUseDarkColors: false, on() {}, off() {} },
     session: {
       defaultSession: {
         setSpellCheckerLanguages() {},
