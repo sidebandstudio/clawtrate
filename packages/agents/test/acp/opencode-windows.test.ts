@@ -30,7 +30,7 @@ import type { ProgramCall } from "../../src/name.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { COPILOT } from "../../src/acp/copilot.ts";
 import { acpLaunch, findAcpProgram } from "../../src/acp/launch.ts";
-import { OPENCODE } from "../../src/acp/opencode.ts";
+import { OPENCODE, openCodeSignedIn } from "../../src/acp/opencode.ts";
 import { CANCEL_WAIT_MS } from "../../src/acp/session.ts";
 import { Heard, ManualClock } from "./scripted.ts";
 
@@ -64,6 +64,21 @@ const ENV = {
 };
 
 describe("F-753: OpenCode installed with npm on Windows, found", () => {
+  it("F-753: reads Windows credentials and environment entries, and an empty list", () => {
+    const heading = "T  Credentials \u001b[90mD:\\profile\\auth.json\n|\n";
+    const empty = heading + "—  0 credentials\n\n";
+    expect(openCodeSignedIn(empty)).toBe(false);
+    expect(
+      openCodeSignedIn(heading + "\u001b[34m•\u001b[39m  Bravo api\n|\n—  1 credentials\n"),
+    ).toBe(true);
+    expect(
+      openCodeSignedIn(
+        empty + "T  Environment\n|\n•  Bravo BRAVO_KEY\n|\n—  1 environment variable\n",
+      ),
+    ).toBe(true);
+    expect(openCodeSignedIn("•  Bravo api\n")).toBeUndefined();
+  });
+
   it("F-753: is found as the program npm's shim runs, and started with no cmd.exe between", async () => {
     // Found by PATHEXT's own spelling, `opencode.CMD`, as Windows finds it.
     const host = windows(SHIM, PROGRAM);

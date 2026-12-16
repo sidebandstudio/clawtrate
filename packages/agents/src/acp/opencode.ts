@@ -291,7 +291,7 @@ const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
 
 /**
  * `opencode auth list`, read: whether it lists any provider, a credential it keeps or one its
- * environment gives, each a line marked `●`. Only those marks are counted; nothing of a line is
+ * environment gives, each a line marked `●` or `•` on Windows. Only the marks count. No line is
  * kept. Undefined when the output isn't that list: no credentials heading, or no count of them.
  */
 export function openCodeSignedIn(stdout: string): boolean | undefined {
@@ -302,7 +302,7 @@ export function openCodeSignedIn(stdout: string): boolean | undefined {
   const heading = lines.some((line) => /^\S+\s+Credentials(\s|$)/u.test(line));
   const counted = lines.some((line) => /^\S+\s+\d+ credentials?$/u.test(line));
   if (!heading || !counted) return undefined;
-  return lines.some((line) => line.startsWith("●"));
+  return lines.some((line) => line.startsWith("●") || line.startsWith("•"));
 }
 
 export const OPENCODE: AcpAgent = {
