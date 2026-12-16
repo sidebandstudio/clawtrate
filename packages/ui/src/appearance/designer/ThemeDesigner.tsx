@@ -22,7 +22,6 @@ import {
   choiceOf,
   forgetDroppedLevel,
   readAskableSubscriptions,
-  remembered,
   rememberChoice,
   scaleOf,
   type Askable,
@@ -240,32 +239,22 @@ export function DesignerCard({
       ? `Undo ${lastKept.name}`
       : null;
   const shown = studio.turns.at(-1);
-  /**
-   * In force here with the level only where its model lists it, and remembered with its
-   * subscription's name; the level is remembered only when the person chose it (`chosen`).
-   */
-  const keep = (next: Choice, chosen = true) => {
+  /** Kept with its subscription's name, and the level only where its model lists it. */
+  const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
     const { subscription, model, effort } = next;
     const offered = effort !== undefined && scaleOf(askable, next)?.level === effort;
     const kept = { subscription, model, ...(offered ? { effort } : {}) };
-    const remember = chosen ? kept : { subscription, model };
-    rememberChoice(name === undefined ? remember : { ...remember, name });
+    rememberChoice(name === undefined ? kept : { ...kept, name });
     setPicked(kept);
   };
-  // Another subscription or model: the level the scale shows stays where that model lists it;
-  // elsewhere the scale starts at that model's own default. Only what the scale shows is carried,
-  // never a level kept for a model the card no longer shows. It stays remembered only where the
-  // person chose it: one the scale merely started at is shown, never kept for /theme.
+  // Another subscription or model: a level the person chose for the model in force (the choice
+  // carries one only then) stays where the next model lists it; elsewhere, and where the scale
+  // only started at a default, the next model starts at its own default. A level kept for a model
+  // the card no longer shows is never brought back.
   const choose = (next: Choice) => {
-    const shown = scale ? scale.level : undefined;
-    const kept = remembered();
-    const chosen =
-      shown !== undefined &&
-      kept?.subscription === choice?.subscription &&
-      kept?.model === choice?.model &&
-      kept?.effort === shown;
-    keep(shown === undefined ? next : { ...next, effort: shown }, chosen);
+    const effort = choice?.effort;
+    keep(effort === undefined ? next : { ...next, effort });
     session.settle();
   };
   const setLevel = (effort: string) => {

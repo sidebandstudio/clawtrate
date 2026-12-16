@@ -1702,7 +1702,7 @@ describe("the theme designer's Quality scale", () => {
     }
   });
 
-  it("carries to the next model the level the scale shows, never one kept for a model it no longer shows", async () => {
+  it("never brings back a level kept for a model the card no longer shows", async () => {
     // The saved model is gone: the card falls back to Sonnet, at its own default, Medium.
     const at = await card(
       {
@@ -1715,7 +1715,7 @@ describe("the theme designer's Quality scale", () => {
       expect(at.view.picker()).toBe("Choose theme model: Claude Code, Sonnet");
       expect(at.shown()).toBe("Medium");
       await at.choose("new");
-      // Medium isn't offered there: the new model's own default, not the Max kept for the gone one.
+      // The new model's own default, not the Max kept for the gone one.
       expect(at.shown()).toBe("Low");
       expect(at.stored()).toEqual({
         subscription: "work",
@@ -1764,7 +1764,7 @@ describe("the theme designer's Quality scale", () => {
     }
   });
 
-  it("carries a level the scale only started at to a model that lists it, shown and sent but not kept", async () => {
+  it("doesn't carry a level the scale only started at: the next model shows and sends its own default", async () => {
     const at = await card({
       old: { levels: FIVE, defaultLevel: "high" },
       new: { levels: ["low", "high"], defaultLevel: "low" },
@@ -1772,9 +1772,9 @@ describe("the theme designer's Quality scale", () => {
     try {
       expect(at.shown()).toBe("High");
       await at.choose("new");
-      expect(at.shown()).toBe("High");
-      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "high" });
-      // Never chosen: /theme, which sends only a level chosen, sends none for it.
+      // High was never chosen, though the next model lists it.
+      expect(at.shown()).toBe("Low");
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
       expect(at.stored()).not.toHaveProperty("effort");
     } finally {
       await at.view.close();
