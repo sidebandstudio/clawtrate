@@ -7,8 +7,10 @@ import {
 } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
-import { useCallback, useContext, useState, type ReactElement } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactElement } from "react";
 import {
+  Animated,
+  Easing,
   LayoutAnimation,
   Pressable,
   StyleSheet,
@@ -79,7 +81,7 @@ function Row({
   const labelText = row.label ? redact(row.label).replace(/\s+/g, " ") : null;
   const name = (
     <Name
-      testID={`bot-name-${redact(row.bot.id)}`}
+      testID={`${pinned ? "pin" : "bot"}-name-${redact(row.bot.id)}`}
       size={TOUCH.bodyText}
       weight="strong"
       numberOfLines={stack ? undefined : 1}
@@ -303,10 +305,29 @@ function Tile({
   );
 }
 
+/** How long a bot's chats take to show or go, and its chevron to turn: short, with no bounce. */
+const CHATS_MS = 200;
+
 /** The chevron at a bot row's leading edge that shows its chats under it (F-791). */
 function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggle: () => void }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const reduce = useReduceMotion(true);
+  const [turn] = useState(() => new Animated.Value(open ? 1 : 0));
+  // Turns only when the person folds or unfolds, not when Reduce Motion is first read.
+  const turned = useRef(open);
+  useEffect(() => {
+    if (turned.current === open) return;
+    turned.current = open;
+    if (reduce) turn.setValue(open ? 1 : 0);
+    else
+      Animated.timing(turn, {
+        toValue: open ? 1 : 0,
+        duration: CHATS_MS,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start();
+  }, [open, reduce, turn]);
   return (
     <Pressable
       testID={`chats-toggle-${redact(bot.id)}`}
@@ -323,9 +344,15 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
         backgroundColor: pressed ? c["bg-hover"] : "transparent",
       })}
     >
-      <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+      <Animated.View
+        style={{
+          transform: [
+            { rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "90deg"] }) },
+          ],
+        }}
+      >
         <ChevronIcon size={12} color={c["text-faint"]} />
-      </View>
+      </Animated.View>
     </Pressable>
   );
 }
@@ -397,8 +424,10 @@ function InlineChat({
         {mark}
         <Name
           size={S["text-base"]}
-          weight="strong"
-          color={main || chat.unread || chat.state === "working" ? "text" : "text-muted"}
+          weight={chat.selected || chat.unread ? "strong" : "medium"}
+          color={
+            main || chat.selected || chat.unread || chat.state === "working" ? "text" : "text-muted"
+          }
           numberOfLines={stack ? undefined : 1}
           style={{ flex: 1 }}
         >
@@ -625,7 +654,6 @@ type Entry =
   | { kind: "work"; id: string; group: string; row: WorkRow; divided: boolean }
   | { kind: "heading"; id: string; name: string; more?: boolean; bots?: boolean }
   | { kind: "main"; id: string; row: BotRow; group: BotRow[]; pinned: boolean }
-  | { kind: "pin"; id: string; rows: BotRow[] }
   | { kind: "row"; id: string; row: BotRow; group: BotRow[] }
   | { kind: "section"; id: string; name: string }
   | { kind: "hidden-toggle"; id: string }
@@ -737,7 +765,14 @@ export function Home({
   );
   const [chatsAll, setChatsAll] = useState<ReadonlySet<string>>(() => new Set());
   const animateNext = () => {
-    if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    // The rows below slide to their new place while the chats fade in or out.
+    if (!reduceMotion)
+      LayoutAnimation.configureNext({
+        duration: CHATS_MS,
+        create: { type: "easeInEaseOut", property: "opacity" },
+        update: { type: "easeInEaseOut" },
+        delete: { type: "easeInEaseOut", property: "opacity" },
+      });
   };
   const toggleChats = (botId: string) => {
     if (gatewayId === null) return;
@@ -774,7 +809,7 @@ export function Home({
   const listed = (row: BotRow, index: number, group: BotRow[], animate: boolean) => {
     const id = row.bot.id;
     const pinned = group === model.pinned;
-    const before = group[index - 1] ?? (group === model.rows ? model.pinned.at(-1) : undefined);
+    const before = group[index - 1];
     const swipe = actions.swipe(row.bot, () => setSwiped(null), pinned);
     const drawn = (key?: string) =>
       withToggle(
@@ -873,28 +908,15 @@ export function Home({
     // gives it a place in its own group, like any other bot.
     const lifted = main && mainGroup !== model.pinned && !actions.arrangement?.order.length;
     if (lifted && main && mainGroup) addMain(main, mainGroup, false);
-    let tiles: BotRow[] = [];
-    const addTiles = () => {
-      if (tiles.length) entries.push({ kind: "pin", id: `pin:${tiles[0]!.bot.id}`, rows: tiles });
-      tiles = [];
-    };
-    if (!work && model.pinned.length)
+    if (model.pinned.length) {
       entries.push({ kind: "section", id: "pinned-caption", name: "Pinned" });
-    for (const row of model.pinned) {
-      if (work) {
+      for (const row of model.pinned) {
         entries.push({ kind: "row", id: `row:${row.bot.id}`, row, group: model.pinned });
         addChats(row.bot);
-        continue;
       }
-      if (row === main) {
-        addTiles();
-        addMain(row, model.pinned, true);
-      } else {
-        tiles.push(row);
-        if (tiles.length === 3) addTiles();
-      }
+      if (model.rows.some((row) => row !== main || !lifted))
+        entries.push({ kind: "section", id: "bots-caption", name: "Bots" });
     }
-    addTiles();
     const addRows = (group: BotRow[]) => {
       for (const row of group) {
         if (row !== main) {
@@ -1196,24 +1218,6 @@ export function Home({
                     moves: movesAt(item.group.indexOf(item.row), item.group.length),
                   })}
                 />
-              );
-            case "pin":
-              return (
-                <View style={{ flexDirection: "row", marginBottom: S["space-2"] }}>
-                  {item.rows.map((row) => (
-                    <Tile
-                      key={row.bot.id}
-                      row={row}
-                      animate={animate}
-                      onOpen={() => open(row.bot.id)}
-                      held={actions.held(row.bot, {
-                        pinned: true,
-                        hidden: false,
-                        moves: movesAt(model.pinned.indexOf(row), model.pinned.length),
-                      })}
-                    />
-                  ))}
-                </View>
               );
             case "row":
               return listed(item.row, item.group.indexOf(item.row), item.group, animate);

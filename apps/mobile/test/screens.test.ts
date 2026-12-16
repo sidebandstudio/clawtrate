@@ -19,6 +19,7 @@ import { homeModel, keptAfterOpening, taskRows, tasksForBotList } from "../src/l
 import {
   conversationRows,
   createConversationRows,
+  TASKS_SHOWN,
   type ConversationRow,
 } from "../src/presentation/conversation-list.ts";
 import {
@@ -178,6 +179,49 @@ it("F-667: a bot shows three of its tasks, then Show all with their count, and k
   const rowsFor = createConversationRows();
   const first = rowsFor(s, s.bots, {}, NOW, null);
   expect(rowsFor({ ...s }, s.bots, {}, NOW, null)).toBe(first);
+});
+
+it("F-792: under an unfolded bot on Home, Main comes first, then pinned chats, then the newest, four rows and Show N more", () => {
+  const tasks = [
+    task("agent:otto:t0", NOW),
+    task("agent:otto:t1", NOW - 60_000),
+    task("agent:otto:old", NOW - 9 * 60_000, { pinned: true }),
+    task("agent:otto:t2", NOW - 2 * 60_000),
+    task("agent:otto:t3", NOW - 3 * 60_000),
+    task("agent:otto:t4", NOW - 4 * 60_000),
+  ];
+  const s = state({ bots: [bot("otto")], tasksByBot: { otto: tasks } });
+  const keys = (selected: string | null, all = false) =>
+    conversationRows(s, s.bots, {}, NOW, selected, new Set(all ? ["otto"] : [])).map((row) =>
+      "count" in row
+        ? `${row.all ? "Show less" : `Show ${row.count - TASKS_SHOWN} more`}`
+        : row.key,
+    );
+  expect(keys(null)).toEqual([
+    "agent:otto:main",
+    "agent:otto:old",
+    "agent:otto:t0",
+    "agent:otto:t1",
+    "Show 3 more",
+  ]);
+  // The open chat on a Duo stays among the four.
+  expect(keys("agent:otto:t4")).toEqual([
+    "agent:otto:main",
+    "agent:otto:old",
+    "agent:otto:t0",
+    "agent:otto:t4",
+    "Show 3 more",
+  ]);
+  expect(keys(null, true)).toEqual([
+    "agent:otto:main",
+    "agent:otto:old",
+    "agent:otto:t0",
+    "agent:otto:t1",
+    "agent:otto:t2",
+    "agent:otto:t3",
+    "agent:otto:t4",
+    "Show less",
+  ]);
 });
 
 it("F-667: Back after folding leaves the Tasks screen and reaches Home", () => {
