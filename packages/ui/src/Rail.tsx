@@ -690,6 +690,7 @@ export function Rail({
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
+  engineRestarting = false,
   settingsSlot = null,
   onCloseSettings,
 }: {
@@ -766,6 +767,8 @@ export function Rail({
   paletteKeys?: string;
   /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
   updating?: UpdatingHere | null;
+  /** The engine restarts on its own update: the footer says so, as the strip does. */
+  engineRestarting?: boolean;
   /**
    * While Settings is shown: where its list goes, in place of the bots. The bots stay as they were
    * underneath (scrolled where they were), and the sort and Routines buttons, which act on the
@@ -888,7 +891,7 @@ export function Rail({
   // Once nothing tries, the kept view isn't syncing: not connected, as without it.
   const stopped = wait.stage === "unreached" || wait.stage === "stopped";
   const loading =
-    footWords(connection, wait.stage) ??
+    footWords(connection, wait.stage, engineRestarting) ??
     (saved && (connection.status === "connected" || !stopped)
       ? OTHER_WORDS.syncing
       : connection.otherComputer?.current
