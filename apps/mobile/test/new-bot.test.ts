@@ -680,6 +680,35 @@ describe("New bot on iPhone", () => {
     }
   });
 
+  it("F-034: on the engine, lists the agents on its computer first, then those that aren't, each in the engine's order", async () => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [
+        { ...account, id: "codex:codex", provider: "codex", label: null },
+        {
+          ...account,
+          id: "opencode:opencode",
+          provider: "opencode",
+          label: null,
+          status: "not-found",
+        },
+        { ...account, id: "kiro:kiro", provider: "kiro", label: null, status: "missing" },
+        { ...account, id: "claude:claude", provider: "claude", label: null, status: "not-found" },
+      ],
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    const order = ui
+      .host("new-bot")
+      .findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "radio");
+    expect(order.map((node) => (node.props.accessibilityLabel as string).split(",")[0])).toEqual([
+      "Codex",
+      "Kiro",
+      "OpenCode",
+      "Claude Code",
+    ]);
+  });
+
   it("F-472: chooses the shared account named by the gateway and sends its model and effort", async () => {
     const ui = await sheet("openai/model@openai:work");
     await ui.job();

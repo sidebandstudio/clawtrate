@@ -27,6 +27,7 @@ import { SettingsDivider, SettingsGroup, SettingsRow } from "../components/Setti
 import { useSheetAnimation } from "../components/motion.ts";
 import { Button, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
+import { installedFirst } from "../presentation/new-bot.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -72,7 +73,7 @@ export function Providers({
       .finally(() => setPulling(false));
   };
   const computer = connection.computer ?? "this computer";
-  const groups = subscriptionGroups(accounts.accounts);
+  const groups = subscriptionGroups(installedFirst(accounts.accounts));
   const shownRename = accounts.accounts.find((each) => each.id === renaming);
   const nameOf = (id: string) => redact(bots.find((bot) => bot.id === id)?.name ?? id);
   // The engine gives a command only for an agent whose sign-in it can't start: its person runs it.

@@ -1744,6 +1744,36 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(native.announced).toContain("Copied command");
   });
 
+  it("F-477: lists the agents on the computer first, then a subscription of one that isn't", () => {
+    const missing = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:work", { label: "Work", nameMax: 40, status: "not-found" }),
+          account("codex:codex", {}),
+        ],
+        bindings: [],
+      },
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      missing,
+    );
+    press(renderer, "providers-open");
+    const headers = renderer.root
+      .findByProps({ testID: "providers" })
+      .findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "header")
+      .map((node) => textOf(node));
+    expect(headers).toEqual(["Codex", "Claude Code"]);
+  });
+
   it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
     let refuse = true;
     const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {

@@ -1168,12 +1168,11 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-screen" }, 20_000),
         waitFor(row("5-hour", 42), 60_000),
         see(row("weekly", 18)),
-        // OpenCode and Kiro are on the engine's computer: one line says they report none.
-        scrollTo(
-          { id: "usage-limits-never", text: "OpenCode and Kiro don't report their limits\\." },
-          "DOWN",
-        ),
-        notSee({ text: "No limits reported for .*(OpenCode|Kiro).*" }),
+        // Kiro is on the engine's computer: one line says it reports none. OpenCode isn't there,
+        // so nothing names it.
+        scrollTo({ id: "usage-limits-never", text: "Kiro doesn't report its limits\\." }, "DOWN"),
+        notSee({ text: ".*OpenCode.*" }),
+        notSee({ text: "No limits reported for .*Kiro.*" }),
         still,
       ]);
       // No window is named by the agent's own id, as a heading or in its sentence.
@@ -6308,6 +6307,36 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-005: on iPhone, a bot on Kiro, which can't be held to ask first, shows no Ask before changes on its profile",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Fern"]));
+      const [fern] = await engineBots(engine.url, engine.credential, ["Fern"], undefined, "kiro");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-kiro-profile", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${fern}` }),
+          ...openBotTasks(fern!),
+          waitFor({ id: `bot-tasks-${fern}` }, 20_000),
+          tap({ id: "bot-name", text: "Fern" }),
+          waitFor({ id: "bot-profile" }, 20_000),
+          // Ask before changes would sit right above Instructions, after the model.
+          scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
+          scrollTo({ text: "Instructions" }, "DOWN", SETTINGS_SCROLL_MS),
+          notSee({ id: "bot-ask-first" }),
+        ]);
+        await shoot("engine-kiro-profile", "dark");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: a bot's picture: Change picture saves a creature to the engine, the profile shows it, and the editor opens on it again after a relaunch",
     { tags: ["engine"] },
     async () => {
@@ -6562,9 +6591,16 @@ describe("the iOS app", () => {
           waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
           // The engine has no gateway to choose an account.
           notSee({ id: "new-bot-gateway-choice" }),
+          // OpenCode, which isn't on the computer, after Kiro, which is.
+          scrollTo({ id: "new-bot-account", text: ".*OpenCode.*" }, "DOWN"),
         ]);
         await shoot("engine-new-bot-account-default", "dark");
+        const listed = (await layout()).get("new-bot-account")!;
+        const top = (agent: RegExp) => listed.find((box) => agent.test(box.text))!.y1;
+        expect(top(/Kiro/)).toBeLessThan(top(/OpenCode/));
+        expect(top(/Codex/)).toBeLessThan(top(/Kiro/));
         await steps("engine-new-bot-create", [
+          scrollTo({ id: "new-bot-account", text: ".*Codex.*" }, "UP"),
           tap(".*Codex.*"),
           tap({ id: "new-bot-create", text: "Create and set up" }),
           waitGone({ id: "new-bot" }, 120_000),
@@ -6651,11 +6687,13 @@ describe("the iOS app", () => {
         scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
       ]);
       await shoot("engine-providers", "dark");
-      // OpenCode signs in only in its own terminal: its command shows under it, with Copy.
+      // Kiro signs in only in its own terminal: its command shows under it, with Copy. OpenCode
+      // isn't on the computer, so it isn't listed.
       await steps("engine-providers-sign-in", [
-        scrollTo({ id: "provider-sign-in-copy-opencode:opencode" }, "DOWN"),
+        scrollTo({ id: "provider-sign-in-copy-kiro:kiro" }, "DOWN"),
         see({ text: "To sign in, run this in a terminal on .*\\." }),
-        see({ id: "provider-sign-in-opencode:opencode" }),
+        see({ id: "provider-sign-in-kiro:kiro" }),
+        notSee({ id: "provider-opencode:opencode" }),
       ]);
       await shoot("engine-providers-sign-in", "dark");
       await steps("engine-providers-rename", [
