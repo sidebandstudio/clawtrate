@@ -6,6 +6,7 @@ import { NOT_IN_TASK } from "../src/turns/commands.ts";
 import { REPLY_PREVIEW_CHARS } from "../src/wire/frames.ts";
 import {
   BEFORE_HANDOFFS,
+  BEFORE_QUOTES,
   BEFORE_REPLIES,
   createTask,
   recordPath,
@@ -30,6 +31,64 @@ function answered(record: EngineRecord, answer = "Done", canSteer = false) {
   run(record, "turn.message", { turnId, messageId: "answer-1", text: answer, whole: true });
   return { taskId, turnId, asked: String(sent?.messageId), answer: "answer-1" };
 }
+
+describe("passages quoted from a reply", () => {
+  it("F-767 keeps a quote-only steer in the event, snapshot and history", () => {
+    const record = testRecord();
+    const { taskId, answer } = answered(record, "again again", true);
+    const quotes = [{ messageId: answer, at: 6, text: "again", comment: "Keep it" }];
+    const sent = run(record, "message.send", { taskId, text: "", quotes });
+    const kept = [{ ...quotes[0], from: "Bot", cut: false }];
+    expect(sent.events[0]?.payload).toMatchObject({ text: "", status: "steered", quotes: kept });
+    expect(record.snapshot(taskId).messages.at(-1)?.quotes).toEqual(kept);
+    const next = reply(record, taskId, answer);
+    expect(
+      record.readers()["task.history"]?.({ taskId, before: next.events[0]?.payload.messageId }),
+    ).toMatchObject({ value: { messages: [{}, {}, { quotes: kept }] } });
+  });
+
+  it("refuses a person's message, a different task, invalid places and overlong comments or lists", () => {
+    const record = testRecord();
+    const { taskId, asked, answer } = answered(record);
+    const other = taskIdOf(createTask(record, "create-2"));
+    const quote = { messageId: answer, at: 0, text: "Done", comment: "" };
+    for (const quotes of [
+      [{ ...quote, messageId: asked }],
+      [{ ...quote, at: -1 }],
+      [{ ...quote, at: 0.5 }],
+      [{ ...quote, text: " " }],
+      [{ ...quote, comment: "x".repeat(32_001) }],
+      Array(6).fill(quote),
+      null,
+    ]) {
+      expect(run(record, "message.send", { taskId, text: "Keep", quotes }).events).toEqual([]);
+    }
+    expect(
+      run(record, "message.send", { taskId: other, text: "Keep", quotes: [quote] }).events,
+    ).toEqual([]);
+  });
+
+  it("opens schema 50 and cuts long passages without splitting a character", () => {
+    const path = recordPath();
+    const before = testRecord(path);
+    const text = "a".repeat(999) + "\u{1f600}";
+    const { taskId, answer } = answered(before, text);
+    before.close();
+    const db = new DatabaseSync(path);
+    db.exec(`${BEFORE_QUOTES} UPDATE meta SET value = '50' WHERE key = 'schema_version';`);
+    db.close();
+    const after = testRecord(path);
+    expect(after.snapshot(taskId).messages[1]?.quotes).toBeUndefined();
+    run(after, "message.send", {
+      taskId,
+      text: "",
+      quotes: [{ messageId: answer, at: 0, text, comment: "" }],
+    });
+    expect(after.snapshot(taskId).messages.at(-1)?.quotes).toMatchObject([
+      { text: "a".repeat(999), cut: true },
+    ]);
+  });
+});
 
 describe("a reply in a thread", () => {
   it("keeps the message it answers, its words and who wrote it, in the event, the snapshot and history", () => {

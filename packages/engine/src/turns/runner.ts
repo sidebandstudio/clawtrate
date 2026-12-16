@@ -376,6 +376,15 @@ function inputOf(
 const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
   links.filter((link) => link.state !== "unlinked").map(({ taskId, name }) => ({ taskId, name }));
 
+function withQuotes(text: string, quotes: Message["quotes"]): string {
+  if (!quotes) return guardMark(text);
+  const parts = quotes.flatMap(({ from, text, comment }) => [
+    "> Quoting " + from + ":\n> " + text.replaceAll("\n", "\n> "),
+    comment,
+  ]);
+  return guardMark([...parts, text].filter(Boolean).join("\n\n"));
+}
+
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
@@ -1300,7 +1309,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.
       const from = record.shell().bots.find((each) => each.id === message.fromBot);
-      const body = guardMark(message.text);
+      const body = withQuotes(message.text, message.quotes);
       const ownCheckIn = message.checkInId !== null && message.fromBot === task.botId;
       const checkIn = ownCheckIn
         ? record.view((state) => state.checkIn(message.checkInId as string))
@@ -1421,7 +1430,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             const steered = message === undefined ? [] : given(turn, message);
             const links = turnLinks(message?.links ?? []);
             const input = {
-              text: guardMark(text),
+              text: withQuotes(text, message?.quotes),
               ...(steered.length > 0 && { files: steered }),
               ...(links.length > 0 && { links }),
             };

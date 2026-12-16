@@ -29,6 +29,7 @@ import {
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
   type MessageReply,
+  type MessageQuote,
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
@@ -203,6 +204,7 @@ export function sendToTask(
     links?: TaskLink[];
     byClient?: true;
     replyTo?: MessageReply;
+    quotes?: MessageQuote[];
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -405,9 +407,44 @@ function messageLinks(
   return { links };
 }
 
+function messageQuotes(state: StateView, task: Task, value: unknown): MessageQuote[] | string {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 5)
+    return "One message can quote up to five passages.";
+  const from = state.bot(task.botId)?.name ?? "Bot";
+  const quotes: MessageQuote[] = [];
+  for (const entry of value as unknown[]) {
+    if (!entry || typeof entry !== "object") return "That quote is incomplete.";
+    const { messageId, at, text, comment, cut } = entry as Payload;
+    const source = typeof messageId === "string" ? state.message(messageId) : undefined;
+    if (source?.role !== "bot" || source.taskId !== task.id)
+      return "Quote a bot's reply in this task.";
+    if (
+      typeof at !== "number" ||
+      !Number.isSafeInteger(at) ||
+      at < 0 ||
+      typeof text !== "string" ||
+      !text.trim() ||
+      typeof comment !== "string"
+    )
+      return "That quote is incomplete.";
+    if (comment.length > 32_000) return "Shorten the comment to 32,000 characters.";
+    const passage = text.slice(0, 1_000).replace(/[\ud800-\udbff]$/, "");
+    quotes.push({
+      messageId: source.id,
+      at,
+      text: passage,
+      comment,
+      from,
+      cut: cut === true || passage.length < text.length,
+    });
+  }
+  return quotes;
+}
+
 /**
  * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
- * (none only beside a file), the files put for that task and the tasks it links. With `holds`
+ * (none only beside a file or quote), the files put for that task and the tasks it links. With `sending`
  * (`message.send`'s), a file may also be one the task holds (`messageFiles`). What it carries, or
  * why it is refused, with the link refused when it is one.
  */
@@ -415,16 +452,18 @@ export function checkedMessage(
   state: StateView,
   taskId: string,
   payload: Payload,
-  holds = false,
+  sending?: Task,
 ):
-  | { body: string; carries: { files?: NamedFile[]; links?: TaskLink[] } }
+  | { body: string; carries: { files?: NamedFile[]; links?: TaskLink[]; quotes?: MessageQuote[] } }
   | { refused: string; refusedFor?: string } {
-  const carried = messageFiles(state, taskId, payload.files, holds);
+  const carried = messageFiles(state, taskId, payload.files, sending !== undefined);
   if ("refused" in carried) return carried;
   const { files } = carried;
+  const quotes = sending ? messageQuotes(state, sending, payload.quotes) : [];
+  if (typeof quotes === "string") return { refused: quotes };
   const given = payload.text;
   const words = typeof given === "string" && given.trim() !== "" ? given : undefined;
-  const body = words ?? (files.length > 0 ? "" : undefined);
+  const body = words ?? (files.length > 0 || quotes.length > 0 ? "" : undefined);
   if (body === undefined) return { refused: "A message needs text or a file." };
   const linked = messageLinks(state, taskId, payload.links);
   if ("refused" in linked) return linked;
@@ -432,6 +471,7 @@ export function checkedMessage(
   const carries = {
     ...(files.length === 0 ? {} : { files }),
     ...(links.length === 0 ? {} : { links }),
+    ...(quotes.length === 0 ? {} : { quotes }),
   };
   return { body, carries };
 }
@@ -680,7 +720,7 @@ const PERSON: Record<string, Decider> = {
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    const checked = checkedMessage(state, taskId, command.payload, true);
+    const checked = checkedMessage(state, taskId, command.payload, task);
     if ("refused" in checked) return checked;
     const { body } = checked;
     const replyTo = repliedTo(state, task, command.payload.replyTo);

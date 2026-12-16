@@ -95,6 +95,7 @@ export interface Message {
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  quotes?: MessageQuote[];
   /**
    * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
    * id. An answer while its turn runs is kept in the turn, `sent`, at the time it was given, and
@@ -117,6 +118,15 @@ export interface Message {
    * (schema 42).
    */
   callsBefore?: number;
+}
+
+export interface MessageQuote {
+  messageId: string;
+  at: number;
+  text: string;
+  comment: string;
+  from: string;
+  cut: boolean;
 }
 
 /** A reply's reference to the message it answers, kept with the reply. */
@@ -1404,6 +1414,7 @@ export type RefusalKind = "active-run";
 export type ServerFrame =
   | {
       t: "welcome";
+      replyQuotes?: true;
       protocol: number;
       engineId: string;
       startId: string;
