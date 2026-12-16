@@ -93,7 +93,7 @@ import {
 import { useNamesFirst } from "./rail-width.ts";
 import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
-import { holdRowPlaces, useAllBotsMotion, useRowMoves } from "./rail-motion.ts";
+import { holdRowPlaces, holdRowsUntil, useAllBotsMotion, useRowMoves } from "./rail-motion.ts";
 import {
   botRowLabel,
   summarize,
@@ -1615,22 +1615,28 @@ export function Rail({
     const without = shown.filter((other) => other !== id);
     const before = without[toIndex] ?? null;
     const restart = group === "list" && !manual;
-    // The rows glide to their new places from where they are drawn now.
-    holdRowPlaces(
+    // The rows glide to their new places from where they are drawn now, once the new order is
+    // drawn: on the gateway's arrangement, when the write is answered.
+    const root =
       document
         .querySelector(`[data-drag-id="${CSS.escape(id)}"]`)
-        ?.closest<HTMLElement>(".bot-list") ?? null,
-    );
+        ?.closest<HTMLElement>(".bot-list") ?? null;
+    holdRowPlaces(root);
     if (restart) roster.setSort("manual");
     // One bot's move: every other bot keeps the place the arrangement holds, so another
     // device's moves made meanwhile survive.
-    void runner.run(`move ${name}`, () =>
-      roster.move(id, before, shown, {
-        pinned: group === "pinned",
-        restart,
-        known: [...knownBotIds],
-      }),
+    const write = roster.move(id, before, shown, {
+      pinned: group === "pinned",
+      restart,
+      known: [...knownBotIds],
+    });
+    holdRowsUntil(
+      root,
+      group,
+      [...without.slice(0, toIndex), id, ...without.slice(toIndex)],
+      write,
     );
+    void runner.run(`move ${name}`, () => write);
   };
   /** The group a bot can be moved in, with its place there, or null: in a section, hidden or searched. */
   const groupOf = (id: string): { group: DragGroup; index: number; count: number } | null => {

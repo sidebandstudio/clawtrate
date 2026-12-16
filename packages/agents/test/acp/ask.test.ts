@@ -57,7 +57,7 @@ const input = {
 /** The question's prompt once it is sent. */
 const prompted = (acp: ScriptedAcp) => acp.next("session/prompt");
 
-describe("which agents that speak ACP can be asked", () => {
+describe("F-777: which agents that speak ACP can be asked", () => {
   it("none of OpenCode, Kiro or GitHub Copilot: none is held to no tools by its own settings", () => {
     for (const agent of [OPENCODE, KIRO, COPILOT]) {
       expect(agent.ask).toBeUndefined();
@@ -70,7 +70,7 @@ describe("which agents that speak ACP can be asked", () => {
   });
 });
 
-describe("a question of an agent that speaks ACP", () => {
+describe("F-777: a question of an agent that speaks ACP", () => {
   it("is one prompt on the chosen model, with no tools, then the conversation removed and the program ended", async () => {
     const { asking, acp, launches } = adapter();
     const asked = asking.askOnce!(input);
@@ -179,6 +179,15 @@ describe("a question of an agent that speaks ACP", () => {
     acp.on("session/new", (call: Call) => call.fail(ACP_ERRORS.authRequired, "sign in"));
     const { asking } = adapter(HELD, acp);
     await expect(asking.askOnce!(input)).resolves.toEqual({ failure: { kind: "not_signed_in" } });
+  });
+
+  it("recognises the agent's own request limit only from the prompt response", async () => {
+    const { asking, acp } = adapter();
+    const asked = asking.askOnce!(input);
+    const prompt = await prompted(acp);
+    acp.say("A partial answer");
+    prompt.answer({ stopReason: "max_turn_requests" });
+    await expect(asked).resolves.toEqual({ failure: { kind: "program_limit" } });
   });
 
   it("never carries what the program said in an error", async () => {

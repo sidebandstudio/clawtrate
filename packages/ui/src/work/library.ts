@@ -1,7 +1,8 @@
 // What the Library's search, kind filter and order keep of a task's files. Nothing is kept
-// anywhere: the choices live while the task's Library is open.
+// anywhere: the choices live while the task's Library is open. "Pinned" keeps the pinned files
+// (`library-pins.ts`), whatever their kind.
 
-export type LibraryKind = "all" | "pdf" | "word" | "markdown";
+export type LibraryKind = "all" | "pdf" | "word" | "markdown" | "pinned";
 export type LibrarySort = "newest" | "name";
 
 /** The kinds the filter offers, in its menu's order. */
@@ -10,6 +11,7 @@ export const LIBRARY_KINDS: readonly { id: LibraryKind; label: string }[] = [
   { id: "pdf", label: "PDF" },
   { id: "word", label: "Word" },
   { id: "markdown", label: "Markdown" },
+  { id: "pinned", label: "Pinned" },
 ];
 
 export const LIBRARY_SORTS: readonly { id: LibrarySort; label: string }[] = [
@@ -17,15 +19,15 @@ export const LIBRARY_SORTS: readonly { id: LibrarySort; label: string }[] = [
   { id: "name", label: "Name A to Z" },
 ];
 
-const ENDINGS: Record<Exclude<LibraryKind, "all">, readonly string[]> = {
+const ENDINGS: Record<Exclude<LibraryKind, "all" | "pinned">, readonly string[]> = {
   pdf: ["pdf"],
   word: ["doc", "docx", "odt", "rtf"],
   markdown: ["md", "markdown", "mdx"],
 };
 
-/** Whether a file of this name is of the kind: by its ending, case aside. */
+/** Whether a file of this name is of the kind: by its ending, case aside. Any name may be pinned. */
 export function isKind(name: string, kind: LibraryKind): boolean {
-  if (kind === "all") return true;
+  if (kind === "all" || kind === "pinned") return true;
   const dot = name.lastIndexOf(".");
   if (dot <= 0) return false;
   return ENDINGS[kind].includes(name.slice(dot + 1).toLowerCase());

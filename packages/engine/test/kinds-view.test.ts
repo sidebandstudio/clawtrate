@@ -136,7 +136,7 @@ describe("the agent kinds a connection is sent", () => {
     );
   });
 
-  it("an app that names fewer kinds is told only the subscriptions of those that can answer a question", async () => {
+  it("F-777: an app that names fewer kinds is told only the subscriptions of those that can answer a question", async () => {
     const { held } = record();
     const answering = () =>
       new ScriptedAgent({ turns: [], askOnce: async () => ({ answer: "Amber." }) });
@@ -225,7 +225,7 @@ describe("an answer as an app that reads some kinds is sent it", () => {
     expect(answerForKinds("task.history", listed, kinds, left)).toBe(listed);
   });
 
-  it("keeps the subscriptions of those kinds that can answer a question, and none it can't place", () => {
+  it("F-777: keeps the subscriptions of those kinds that can answer a question, and none it can't place", () => {
     const agentOf = () =>
       new Map([
         ["codex", "codex"],

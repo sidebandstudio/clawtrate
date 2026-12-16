@@ -131,6 +131,14 @@
   height: clamp(250px, 36vh, 360px);
 }
 
+/* A drawing sits on its card, with white only behind its own box (`ReplyPage`), so a drawing
+   shorter than its frame leaves no bright strip in dark mode. Its page declares both schemes:
+   the frame's must match it, or the browser paints an opaque backdrop behind it. */
+.reply-code[data-page="svg"] .page-frame {
+  background: transparent;
+  color-scheme: inherit;
+}
+
 .reply-frame-slot,
 .reply-frame-host {
   width: 100%;

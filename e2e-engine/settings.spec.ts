@@ -283,7 +283,7 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
   expect(await colours()).toEqual(light);
 });
 
-test("a theme made in Add theme is kept across a reload, exports and imports back as the same theme, and Delete has Undo", async ({
+test("F-774: a theme made in Add theme is kept across a reload, exports and imports back as the same theme, and Delete has Undo", async ({
   page,
 }) => {
   await page.goto(URL);

@@ -9,7 +9,13 @@ import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
-import { ARTIFACT_WORDS, languageOf, previewOf, typeWords } from "./work/artifact.ts";
+import {
+  ARTIFACT_WORDS,
+  isPreviewedPicture,
+  languageOf,
+  previewOf,
+  typeWords,
+} from "./work/artifact.ts";
 import { formatSize } from "./work/files-format.ts";
 import { CodeBlock } from "./work/CodeBlock.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
@@ -44,7 +50,9 @@ export function handedNote(name: string, read: HandedRead, kind: "page" | "code"
     case "too-large":
       return `${name} is ${read.bytes === null ? `over ${LIMIT}` : formatSize(read.bytes)}. Clawtrate ${kind === "page" ? "draws pages" : "shows code"} here up to ${LIMIT}.`;
     case "not-text":
-      return "There's no preview for this kind of file.";
+      return isPreviewedPicture(name, null)
+        ? ARTIFACT_WORDS.pictureNotDrawn
+        : ARTIFACT_WORDS.noPreview;
     case "failed":
       return `Couldn't open ${name}. ${read.message}`;
     default:

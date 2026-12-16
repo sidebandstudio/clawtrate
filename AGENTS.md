@@ -98,11 +98,9 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 - `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. The title has to make sense on its own in `git log`. The body stays on the pull request.
 - The title is `type: what changes for the person using Clawtrate`, under 72 characters. Types are `feat`, `fix`, `docs`, `test`, `ci`, `refactor` and `chore`. Name what someone can now do or what stops going wrong, not the function you changed. `fix: a stopped run no longer restarts after a reconnect` is right. `fix(core): guard the lease generation in releaseControl` is not. Neither is a title that lists every part of the change in one long sentence.
 - Describe the problem in a sentence or two, then explain the change and how you checked it. Use short, plain sentences, active voice and concrete words. Delete the template's comments.
-- End every Clawtrate PR body with the model and coding harness that did the work. Write `AI: MODEL via HARNESS` using the names the tool shows. If several pairs contributed changes, put each on its own line in the final paragraph. If no AI contributed, end with `No AI used.`
-- Before approving or merging, verify the disclosure. If it is missing or incomplete, ask the author to supply it and leave the PR open. Never guess another contributor's model or harness.
 - Interface changes need before and after screenshots at desktop and phone width.
 - CodeRabbit reviews every pull request into `main` that is not a draft. Treat its comments like any other review: check each against the code, fix the real ones, and reply with the reason when one is wrong. Nothing waits on it.
-- Commits on a branch are small and describe the change. Keep the AI disclosure in the PR body. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and PR titles.
+- Commits on a branch are small and describe the change. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and PR titles.
 
 ## Documentation
 

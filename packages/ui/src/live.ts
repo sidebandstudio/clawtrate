@@ -59,6 +59,31 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
 
 export { questionPending };
 
+export type FolderWords = { title: string; reason: string };
+
+/** A missing folder's words, the same as the engine's refusals (`missingFolderWords` in its frames). */
+export function folderWords(
+  bot: Pick<Bot, "name" | "missingFolder"> | undefined,
+): FolderWords | undefined {
+  if (bot?.missingFolder === undefined) return undefined;
+  return {
+    title: `${bot.name}'s folder is missing.`,
+    reason: `Put it back at ${bot.missingFolder}, or remove ${bot.name}.`,
+  };
+}
+
+/**
+ * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
+ * Electron's words and the host's error name ("Error invoking remote method '…': Error: …").
+ */
+export function folderExplains(words: FolderWords | undefined, message: string | null | undefined) {
+  return (
+    words !== undefined &&
+    message?.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "") ===
+      `${words.title} ${words.reason}`
+  );
+}
+
 /**
  * The status line while the gateway retries the model request by itself (F-082). Only a rate
  * limit is called one; any other reason the gateway names is not put into words it did not

@@ -463,6 +463,8 @@ function failureOf(failure: TurnFailure): AskOnceAnswer | undefined {
       return { failure: { kind: "not_signed_in" } };
     case "model_refused":
       return { failure: { kind: "model_refused" } };
+    case "other":
+      return failure.requestLimit ? { failure: { kind: "program_limit" } } : undefined;
     default:
       return undefined;
   }
