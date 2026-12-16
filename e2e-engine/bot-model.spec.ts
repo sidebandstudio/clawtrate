@@ -16,7 +16,7 @@ async function botSettings(page: Page, name: string) {
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${name}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
     .click();
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");

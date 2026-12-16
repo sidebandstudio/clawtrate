@@ -626,6 +626,8 @@ function choiceText(chunk          , keyword          )                {
 
 
 
+
+
 /** A well-formed PNG data URL within the limit as its bytes and chunks, whatever tags it carries; or null. */
 function pngOf(url        )                                                   {
   if (url.length > MAX_PICTURE_CHARS || !isPngUrl(url)) return null;
@@ -711,6 +713,7 @@ function pictureWithChoice(url        , choice              )                {
 }
 
 /** What a bot's avatar is: its chosen or default creature, or its own picture. */
+
 
 
 
@@ -1222,6 +1225,12 @@ const typingDelay = (blink        ) => -(blink % AVATAR_MOTIONS.typing.duration)
  * Shellfolk's shell before the opening it hides in, on top of everything, just
  * before the eyes, inside each eye, after the mouth, or in a Shellfolk's neck.
  */
+
+
+
+
+
+
 
 
 

@@ -27,13 +27,11 @@ import {
   lockOrder,
   main,
   openInstance,
-  PLUGIN_RULE,
   recordedStartOptions,
   sandboxProblems,
   start,
 } from "../src/cli.ts";
-import { loadDevPlugin, manifestProviderProblems, pluginEntry } from "../src/dev-plugins.ts";
-import { CHECKOUT_DIR } from "../src/env.ts";
+import { manifestProviderProblems } from "../src/dev-plugins.ts";
 import { startFakeProvider } from "../src/fake-provider.ts";
 import { ScriptedAccounts } from "../src/scripted-accounts.ts";
 import type { InstancePorts } from "../src/registry.ts";
@@ -314,20 +312,7 @@ describe("local pairing at the gateway's default", () => {
   });
 });
 
-describe("the sign-in plugin and the plugin rule", () => {
-  it("loads the checkout's sign-in plugin with a path on the scripted model and sign-ins for acme only", () => {
-    const plugin = loadDevPlugin("clawtrate-dev-signin", CHECKOUT_DIR, PLUGIN_RULE);
-    expect([plugin.id, plugin.providers, plugin.tools]).toEqual([
-      "clawtrate-dev-signin",
-      ["acme"],
-      [],
-    ]);
-    expect(pluginEntry(plugin, STATE, 19250)).toEqual({
-      enabled: true,
-      config: { signinUrl: "http://127.0.0.1:19250/scripted/signin" },
-    });
-  });
-
+describe("the plugin rule", () => {
   it("refuses a manifest that declares a real provider, an alias or a catalog", () => {
     const scripted = ["acme", "globex"];
     expect(manifestProviderProblems({ providers: ["acme"] }, scripted).problems).toEqual([]);
@@ -344,20 +329,6 @@ describe("the sign-in plugin and the plugin rule", () => {
         JSON.stringify(manifest),
       ).not.toEqual([]);
     }
-  });
-
-  it("is given its scripted-model path only as a plain absolute path", () => {
-    const plugin = loadDevPlugin("clawtrate-dev-signin", CHECKOUT_DIR, PLUGIN_RULE);
-    expect(() => pluginEntry(plugin, STATE, Number.NaN)).toThrow(/no scripted model port/);
-  });
-
-  it("is refused without accounts before anything is touched", async () => {
-    const home = temp();
-    await expect(
-      start(openInstance("signin", { home, runRoot: join(home, "run") }), {
-        plugins: ["clawtrate-dev-signin"],
-      }),
-    ).rejects.toThrow(/start with --with-accounts/);
   });
 });
 

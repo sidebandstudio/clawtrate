@@ -23,6 +23,8 @@
     - radio "System" [checked]
     - radio "Light"
     - radio "Dark"
+  - text: Drop a picture for a local wallpaper.
+  - button "Attach image": Add reference
   - heading "Themes" [level=4]
   - button "Saved themes": 1 saved
   - button "Add theme"
@@ -103,5 +105,10 @@
   - radiogroup "Your messages":
     - radio "Accent" [checked]
     - radio "Neutral"
+  - heading "Sidebar pictures" [level=4]
+  - radiogroup "Sidebar pictures":
+    - radio "Small"
+    - radio "Medium" [checked]
+    - radio "Large"
   - status
 - status

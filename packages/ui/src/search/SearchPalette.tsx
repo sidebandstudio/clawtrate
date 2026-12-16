@@ -8,6 +8,8 @@ import {
   listedTasks,
   MAX_SEARCH_QUERY_CHARS,
   NOT_OPEN_IN_VIEW,
+  taskLinkMarkdown,
+  THREAD_DRAG_TYPE,
   type Bot,
   type ClawtrateState,
   type FileSearch,
@@ -24,6 +26,8 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -32,8 +36,11 @@ import { useBridge } from "../bridge.tsx";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
+import { railAge, railClock } from "../railTime.ts";
 import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../Settings.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { shownStamp } from "../stamp.ts";
+import { dragThread } from "../thread-links.ts";
 import { findIn, indexLinks } from "./match.ts";
 import {
   announcement,
@@ -141,6 +148,8 @@ type Row = {
   address?: { text: string; refused: boolean };
   hint?: string;
   note?: { text: string; tone?: "danger" };
+  /** A task's: what its row carries when dragged onto a composer, as its rail row did. */
+  drag?: { key: string; link: string };
   open: () => void;
 };
 type Section = { line: string | null; tone?: "danger"; rows: Row[] };
@@ -264,6 +273,8 @@ export function SearchPalette({
     [allBots, tasksByBot, showGatewayBot, kept],
   );
   const botName = useCallback((id: string) => botsById.get(id)?.name ?? id, [botsById]);
+  // A task's link, as its rail row carries it: on the gateway the task list was read from.
+  const linkGateway = (state.discovery.tasksRead ?? shownStamp(state.connection)).gatewayId;
 
   // Every change to the text, and every change of connection, starts a new generation: a reply,
   // retry or open from an earlier one is dropped before it changes anything (search.md §6).
@@ -881,15 +892,22 @@ export function SearchPalette({
     const taskRows: Row[] = tasks
       .filter((task) => findIn(task.title, query))
       .map((task: Task) => {
-        const when = rowTime(task.updatedAt);
+        // No title: a drop reads only the key, and a drag can leave the app.
+        const link = taskLinkMarkdown({ key: task.key, title: "" }, linkGateway);
         return {
           key: `task:${task.key}`,
           kind: "task",
-          name: taskRowName(task.title, botName(task.botId), when),
+          name: taskRowName(task.title, botName(task.botId), rowTime(task.updatedAt)),
           lead: avatar(task.botId),
           first: <Marked text={task.title} query={query} />,
-          second: `${botName(task.botId)}${when ? ` · ${when}` : ""}`,
+          second: (
+            <>
+              {botName(task.botId)}
+              <ResultAge at={task.updatedAt} />
+            </>
+          ),
           hint: "Open",
+          ...(link === null ? {} : { drag: { key: task.key, link } }),
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
         };
       });
@@ -1005,7 +1023,6 @@ export function SearchPalette({
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
         const who = messageSender(hit.role, botName(hit.botId));
-        const when = rowTime(hit.timestamp);
         const snippet = snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
         return {
@@ -1019,7 +1036,7 @@ export function SearchPalette({
               <span className="s-meta">
                 {" · "}
                 {who}
-                {when && <span className="s-time"> · {when}</span>}
+                <ResultAge at={hit.timestamp} className="s-time" />
               </span>
             </>
           ),
@@ -1242,6 +1259,7 @@ export function SearchPalette({
     where,
     routinesAsked,
     tasks,
+    linkGateway,
     taskByKey,
     botsById,
     botName,
@@ -1444,6 +1462,91 @@ export function SearchPalette({
     }
   };
 
+  // A task's row is dragged onto a chat on the desktop layout only: below 688 px Search is a full
+  // screen with Cancel (search.css), and there, as for a touch, a row opens on a press alone.
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const observer = new ResizeObserver(() => setWide(!cancelRef.current?.checkVisibility()));
+    observer.observe(dialog);
+    return () => observer.disconnect();
+  }, []);
+  /** The kind of pointer that last pressed a row. */
+  const pressedWith = useRef("mouse");
+  /** A task's row is being dragged from here. */
+  const dragging = useRef(false);
+  useEffect(
+    () => () => {
+      if (dragging.current) dragThread(null);
+    },
+    [],
+  );
+  /**
+   * Search out of the way of a drag, or back. A modal dialog leaves the rest of the window inert,
+   * where nothing can be dropped: aside, it stays over the window as a popover, which holds nothing
+   * else, faded out and letting the pointer through to the chat behind it.
+   */
+  const stepAside = (aside: boolean) => {
+    const dialog = dialogRef.current;
+    if (!dialog || (dialog.dataset.aside !== undefined) === aside) return;
+    if (aside) {
+      dialog.close();
+      dialog.popover = "manual";
+      dialog.showPopover();
+    } else {
+      dialog.hidePopover();
+      dialog.removeAttribute("popover");
+      dialog.showModal();
+    }
+    // Shown afresh, it doesn't play its opening motion again; and it is drawn as it is before its
+    // look changes, so that the change fades rather than jumps.
+    dialog.dataset.dragged = "";
+    void getComputedStyle(dialog).opacity;
+    dialog.toggleAttribute("data-aside", aside);
+  };
+  const dragStart = (row: Row, event: DragEvent<HTMLElement>) => {
+    if (!row.drag || !wide || pressedWith.current === "touch") return event.preventDefault();
+    // The same as a task's row in the sidebar carries: a composer reads the key from it.
+    event.dataTransfer.setData(THREAD_DRAG_TYPE, row.drag.link);
+    event.dataTransfer.setData("text/plain", row.drag.link);
+    event.dataTransfer.effectAllowed = "copyLink";
+    dragThread(row.drag.key);
+    dragging.current = true;
+    // Hidden in its own dragstart, the row would end the drag: Search steps aside a frame later.
+    requestAnimationFrame(() => {
+      if (dragging.current) stepAside(true);
+    });
+  };
+  const dragEnd = (event: DragEvent<HTMLElement>) => {
+    dragging.current = false;
+    dragThread(null);
+    if (event.dataTransfer.dropEffect !== "none") {
+      // Taken: Search closes, and focus stays where the task went (the composer that took it).
+      const there = document.activeElement;
+      onClose();
+      if (there instanceof HTMLElement && !dialogRef.current?.contains(there))
+        requestAnimationFrame(() => there.focus());
+      return;
+    }
+    // Let go where nothing took it, or cancelled: Search is back as it was.
+    stepAside(false);
+    fieldRef.current?.focus();
+  };
+  const optionDrag = (row: Row) =>
+    row.drag && wide
+      ? {
+          start: (event: DragEvent<HTMLElement>) => dragStart(row, event),
+          end: dragEnd,
+          press: (pointer: string) => {
+            pressedWith.current = pointer;
+          },
+          release: () => {
+            fieldRef.current?.focus();
+          },
+        }
+      : undefined;
+
   const statusLines = status.length > 0 && (
     <div data-testid="search-status">
       {status.map((line) => (
@@ -1544,6 +1647,7 @@ export function SearchPalette({
                           row={row}
                           active={row === active}
                           onPick={setActiveKey}
+                          drag={optionDrag(row)}
                         />
                       ))}
                     </div>
@@ -1573,14 +1677,31 @@ export function SearchPalette({
 
 const cssId = (key: string) => key.replace(/[^A-Za-z0-9-]/g, (char) => `_${char.charCodeAt(0)}_`);
 
+/** Tick only the visible age. Each option keeps its original accessible name. */
+function ResultAge({ at, className }: { at: number | null; className?: string }) {
+  const read = () => railAge(at, railClock.minute());
+  const age = useSyncExternalStore(railClock.minutes, read, read);
+  return age ? <span className={className}> · {age}</span> : null;
+}
+
 function Option({
   row,
   active,
   onPick,
+  drag,
 }: {
   row: Row;
   active: boolean;
   onPick: (key: string) => void;
+  /** A task's row that can be dragged onto a chat. */
+  drag?:
+    | undefined
+    | {
+        start: (event: DragEvent<HTMLElement>) => void;
+        end: (event: DragEvent<HTMLElement>) => void;
+        press: (pointer: string) => void;
+        release: () => void;
+      };
 }) {
   return (
     <div
@@ -1594,7 +1715,15 @@ function Option({
       onMouseMove={() => {
         if (!active) onPick(row.key);
       }}
-      onMouseDown={(event) => event.preventDefault()}
+      // The field keeps focus. A press on a row that can be dragged is let through, as a drag starts
+      // only from one: focus waits on the row, inside the palette, and goes back on release.
+      onMouseDown={drag ? undefined : (event) => event.preventDefault()}
+      tabIndex={drag ? -1 : undefined}
+      draggable={drag ? true : undefined}
+      onPointerDown={drag ? (event) => drag.press(event.pointerType) : undefined}
+      onMouseUp={drag?.release}
+      onDragStart={drag?.start}
+      onDragEnd={drag?.end}
       onClick={() => {
         onPick(row.key);
         row.open();

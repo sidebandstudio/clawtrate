@@ -191,6 +191,16 @@ function createRuntime(
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, joined?.id);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
+  const phoneReads = createReadsForget(READS_STORE);
+  // What the phone read, and the bots it folded or unfolded, are kept by the engine's id. They go
+  // only after the session itself, and a saved value too damaged to read never holds that up.
+  const forgetReads = (engineId: string | null) => {
+    try {
+      if (engineId !== null) phoneReads.forget(engineId);
+    } catch {
+      // Left as it is, rather than written over.
+    }
+  };
   /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
@@ -224,6 +234,7 @@ function createRuntime(
       keepMachine(READS_STORE, joined.id, null);
       void ios.engineSessions.forget().catch(() => {});
       void drafts.forget().catch(() => {});
+      forgetReads(client.state.connection.gatewayId);
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`).
   let keptName = joined && keptMachine(READS_STORE, joined.id);
@@ -278,7 +289,6 @@ function createRuntime(
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
-  const phoneReads = createReadsForget(READS_STORE);
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
   const inlinePictures = createInlinePictures();
   let previous = client.store.get().connection;
@@ -345,10 +355,12 @@ function createRuntime(
           name: joined.name,
           // The next runtime is shown once let go of, so a throw in showing it can't undo that.
           forget: async () => {
+            const engineId = client.state.connection.gatewayId;
             await letGo(async () => {
               await ios.engineSessions.forget();
               keepMachine(READS_STORE, joined.id, null);
             });
+            forgetReads(engineId);
             show(createRuntime(ios, null));
           },
         },

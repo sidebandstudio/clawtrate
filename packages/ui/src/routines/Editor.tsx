@@ -47,7 +47,8 @@ import { atStart, machineName } from "../format.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
-  { mode: "new"; botId: string | null; from?: Draft } | { mode: "edit"; routine: Routine };
+  | { mode: "new"; botId: string | null; from?: Draft }
+  | { mode: "edit"; routine: Routine };
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 

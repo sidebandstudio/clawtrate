@@ -12,7 +12,7 @@ import { seedBot, seedTask } from "./seed.ts";
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
 async function send(page: Page, text: string): Promise<void> {
   const field = page.getByTestId("composer-input");
@@ -32,7 +32,7 @@ test("F-013 F-027 F-266: this device keeps its pins and hidden bots under the en
     await page.goto(host.url);
     await botRow(page, "Willow").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Pin" }).click();
-    const pin = page.locator(`.pin-grid .pin[data-bot="${botId}"]`);
+    const pin = page.locator(`.pinned-bots .bot[data-bot="${botId}"]`);
     await expect(pin).toBeVisible();
     const keys = await page.evaluate(() =>
       Object.keys(localStorage).filter((key) => key.startsWith("clawtrate.roster")),
@@ -45,7 +45,7 @@ test("F-013 F-027 F-266: this device keeps its pins and hidden bots under the en
     await expect(pin).toBeVisible();
     await pin.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Unpin" }).click();
-    await expect(page.locator(".pin-grid")).toHaveCount(0);
+    await expect(page.locator(".pinned-bots")).toHaveCount(0);
     // A hidden bot is kept in the same place.
     await botRow(page, "Willow").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Hide from sidebar" }).click();
@@ -72,8 +72,7 @@ test("F-027: a hidden bot keeps working: a run shows in the Hidden bots section,
   await page.getByRole("menuitem", { name: "Hide from sidebar" }).click();
   await page.getByRole("button", { name: /^Hidden bots/ }).click();
   const hidden = page.getByRole("list", { name: "Hidden bots" });
-  await hidden.getByRole("button", { name: /^Tansy\b/ }).click();
-  // Its tasks show under the bot list, as any open bot's.
+  await hidden.getByRole("button", { name: /^Tansy(,|$)/ }).click();
   const task = page.getByRole("list", { name: "Tansy's tasks" }).locator(`[data-key="${key}"]`);
   await expect(task).toHaveAttribute("data-status", "idle");
 
@@ -118,5 +117,5 @@ test("F-027: a hidden bot keeps working: a run shows in the Hidden bots section,
   await expect(page.locator(`.rail-roster > .bot-group > .bot[data-bot="${botId}"]`)).toHaveCount(
     0,
   );
-  await expect(hidden.getByRole("button", { name: /^Tansy\b/ })).toHaveCount(1);
+  await expect(hidden.getByRole("button", { name: /^Tansy(,|$)/ })).toHaveCount(1);
 });

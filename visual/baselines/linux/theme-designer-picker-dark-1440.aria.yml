@@ -23,19 +23,29 @@
     - radio "System"
     - radio "Light"
     - radio "Dark" [checked]
-  - region "Theme designer":
-    - heading "Theme designer" [level=4]
+  - region "Studio":
+    - status: Current theme
+    - strong: Clawtrate
+    - heading "Studio" [level=4]
+    - group "Theme action":
+      - button "Refine"
+      - button "New" [pressed]
     - textbox "Describe a theme":
-      - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+      - /placeholder: Describe a color palette…
+    - button "Attach image": Add reference
     - 'button "Choose theme model: Claude Code, Sonnet" [expanded]': Claude Code Sonnet
     - menu "Choose theme model":
       - text: Claude Code
       - menuitemradio "Sonnet" [checked]
       - text: Codex
       - menuitemradio "Luna"
-    - text: Uses your plan, like any message.
+    - text: Quality High
+    - button "Faster, set quality to Low": Faster
+    - slider "Quality": "2"
+    - button "More detail, set quality to Max": More detail
     - button "Surprise me"
     - button "Apply and save theme" [disabled]
+    - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
   - heading "Themes" [level=4]
   - button "Add theme"
   - list "Themes":
@@ -103,5 +113,10 @@
   - radiogroup "Your messages":
     - radio "Accent" [checked]
     - radio "Neutral"
+  - heading "Sidebar pictures" [level=4]
+  - radiogroup "Sidebar pictures":
+    - radio "Small"
+    - radio "Medium" [checked]
+    - radio "Large"
   - status
 - status

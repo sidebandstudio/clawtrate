@@ -23,6 +23,8 @@
     - radio "System"
     - radio "Light"
     - radio "Dark" [checked]
+  - text: Drop a picture for a local wallpaper.
+  - button "Attach image": Add reference
   - heading "Themes" [level=4]
   - button "Add theme"
   - list "Themes":
@@ -90,13 +92,18 @@
   - radiogroup "Your messages":
     - radio "Accent" [checked]
     - radio "Neutral"
+  - heading "Sidebar pictures" [level=4]
+  - radiogroup "Sidebar pictures":
+    - radio "Small"
+    - radio "Medium" [checked]
+    - radio "Large"
   - dialog "Add theme":
     - heading "Add theme" [level=2]
     - button "Close"
     - group "Add theme using":
       - button "Custom colors"
       - button "Import JSON" [pressed]
-    - paragraph: Import a Clawtrate theme. Only its colors and name are used.
+    - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors.
     - text: Choose a JSON file
     - button "Choose a JSON file"
     - textbox "Theme JSON":

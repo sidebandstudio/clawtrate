@@ -97,7 +97,8 @@ describe("a process retired for a setting it left unanswered", () => {
     });
     const [old] = agents;
     let atStop:
-      { status: string | undefined; stops: number; model: string | undefined } | undefined;
+      | { status: string | undefined; stops: number; model: string | undefined }
+      | undefined;
     let second: Promise<void> | undefined;
     session.subscribe((event: AgentEvent) => {
       if (event.type !== "turn_ended" || event.turnId !== "t1") return;

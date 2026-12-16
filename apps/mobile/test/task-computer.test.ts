@@ -135,7 +135,8 @@ async function mount(desktop: DesktopPane) {
   await update(desktop);
   const picture = () =>
     drawn!.root.findAll((node) => String(node.type) === "DesktopPicture")[0]?.props as
-      ComponentProps<typeof DesktopPicture> | undefined;
+      | ComponentProps<typeof DesktopPicture>
+      | undefined;
   return {
     send,
     update,

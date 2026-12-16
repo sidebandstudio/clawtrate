@@ -30,6 +30,7 @@ import { Creature } from "./Avatar.tsx";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
+import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { MACHINE_WORDS, MACHINES_WORDS, type LinePart } from "./setup/machine-words.ts";
@@ -855,12 +856,17 @@ export function loadingWord(view: MachineView): string | null {
 
 /**
  * The rail foot's words for the engine while it is away, as the strip says them: the wait's line,
- * or this computer's own engine not responding; null for anything else, which says its own.
+ * or the restart of its own update (`restarting`), or this computer's own engine not responding;
+ * null for anything else, which says its own.
  */
-export function footWords(connection: ConnectionState, stage: WaitStage): string | null {
+export function footWords(
+  connection: ConnectionState,
+  stage: WaitStage,
+  restarting = false,
+): string | null {
   if (!connection.engine || connection.status === "connected") return null;
   if (stage === "opening" || stage === "slow" || stage === "trying")
-    return waitLine(stage, machineName(connection));
+    return restarting ? ENGINE_RESTARTING : waitLine(stage, machineName(connection));
   return stage === "unreached" && connection.wait === undefined && connection.status !== "error"
     ? OTHER_WORDS.notResponding
     : null;

@@ -1,3 +1,4 @@
+import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
   ReadingContext,
   Bot,
@@ -702,6 +703,7 @@ function TranscriptView({
   );
   const live = buildLive(bot, task, transcript, {
     ...liveOptions,
+    engine: connection.engine === true,
     reading,
     quiet: !commandsShown,
     thinking: thinkingShown,
@@ -1393,6 +1395,7 @@ type LiveParts = {
 };
 
 type LiveOptions = {
+  engine?: boolean;
   /** What the reading needs beyond each call, as the cards read it. */
   reading?: ReadingContext;
   /** "Show commands" is off (7.11). */
@@ -2531,6 +2534,7 @@ export function Conversation({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <ConversationWallpaper />
       {strip}
       <header className="conversation-header">
         <div className="header-side">

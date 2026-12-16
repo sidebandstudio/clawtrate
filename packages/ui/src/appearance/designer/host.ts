@@ -2,6 +2,8 @@
 // out no colours and keeps no themes of its own: making six colours into every token, keeping text
 // readable, naming a theme apart from the others, and saving are the store's.
 
+import type { ArtContrast } from "../art-contrast.ts";
+
 /** One appearance's six colours, each `#rrggbb` as the designer wrote it. */
 export type ThemeColours = {
   background: string;
@@ -45,6 +47,17 @@ export interface ThemeDesignerHost {
    * them does. Words parked for refining it come back only while this is the same.
    */
   mark(): string;
+  /** Stable across changes to the theme's name or colors. */
+  themeId?(): string;
+  /** Check the painted palette on both appearances for this turn's inspection. */
+  checkContrast?(): boolean;
+  hasWallpaper?(): boolean;
+  /** The picture stays on this device. Commit only while its draft is still current. */
+  wallpaper?(
+    url: string,
+    active: () => boolean,
+  ): Promise<KeptTheme | { refused: string } | undefined>;
+  checkRefinement?(theme: DesignedTheme): Promise<ArtContrast> | undefined;
   /** Whether the theme in use is one the designer made, as the store keeps it. */
   designed?(): boolean;
   /** The picks Undo can step back through, oldest first; the same list until one is made. */
@@ -53,10 +66,10 @@ export interface ThemeDesignerHost {
   backTo?(): string | undefined;
   /** The last pick undone: what was in use before it; with the store's line when for this session. */
   undoPick?(): void | { line: string };
-  /** The id of the theme in use now, which a refinement asked now is about. */
-  inUse?(): string;
-  /** Whether the theme of `id` is still there, saved or built in. */
-  has?(id: string): boolean;
+  /** The appearance shown now, which the designer's header draws its swatches and light in. */
+  mode?(): "light" | "dark";
+  /** Changes whenever the selection, appearance mode or saved themes change. */
+  revision?(): number;
   /** Called as the picks or the theme in use change. */
   subscribe?(listener: () => void): () => void;
   /**
@@ -69,5 +82,8 @@ export interface ThemeDesignerHost {
    * built-in theme can't change: a copy of it is made first (`copied`), as Customize a copy does,
    * and later refinements save over that copy. It lands on the theme in use now.
    */
-  refine(theme: DesignedTheme): (KeptTheme & { copied: boolean }) | { refused: string };
+  refine(
+    theme: DesignedTheme,
+    pictureContrast?: ArtContrast,
+  ): (KeptTheme & { copied: boolean }) | { refused: string };
 }

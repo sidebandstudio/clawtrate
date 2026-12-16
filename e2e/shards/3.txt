@@ -1,2 +1,0 @@
-# CI's third e2e shard: see 1.txt. It also runs every spec file that no list names.
-started-task.spec.ts

@@ -22,7 +22,6 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { CheckIcon, ChevronIcon, RestoreIcon } from "./icons.tsx";
-import { revealInTaskBlock } from "./task-block-scroll.ts";
 import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
@@ -401,7 +400,7 @@ export function ArchivedGroup({
     }
     if (revealed.current || list === null) return;
     revealed.current = true;
-    if (groupRef.current) revealInTaskBlock(groupRef.current);
+    groupRef.current?.scrollIntoView({ block: "nearest" });
   }, [open, list]);
 
   // How many the bot has settled: the engine's count, and while the group is open, its rows.

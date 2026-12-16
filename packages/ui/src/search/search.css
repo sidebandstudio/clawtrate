@@ -18,6 +18,19 @@
 .search-layer::backdrop {
   background: transparent;
 }
+/* A task's row dragged from here: Search fades out of the way and lets the pointer through, so the
+   chat behind takes the drop. Let go where nothing takes it, it comes back the same way. */
+.search-layer {
+  transition: opacity var(--dur-quick) var(--ease-out);
+}
+.search-layer[data-aside] {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Shown afresh once a drag has moved it, it doesn't play its opening motion again. */
+.search-layer[data-dragged] :is(.s-palette, .s-scrim) {
+  animation: none;
+}
 
 .s-scrim {
   position: absolute;
@@ -56,9 +69,15 @@
 :root[data-motion="reduce"] :is(.s-palette, .s-scrim) {
   animation: none;
 }
+:root[data-motion="reduce"] .search-layer {
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
   :is(.s-palette, .s-scrim) {
     animation: none;
+  }
+  .search-layer {
+    transition: none;
   }
 }
 

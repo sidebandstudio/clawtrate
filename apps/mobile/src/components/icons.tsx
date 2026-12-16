@@ -26,6 +26,9 @@ export const CopyIcon = (props: IconProps) => <Line d="M6 6h7v7H6zM3 10V3h7" {..
 export const FileIcon = (props: IconProps) => <Line d={ICON_PATHS.file} {...props} />;
 export const FolderIcon = (props: IconProps) => <Line d={ICON_PATHS.folder} {...props} />;
 export const ArrowUpIcon = (props: IconProps) => <Line d={ICON_PATHS.arrowUp} {...props} />;
+export const HouseIcon = (props: IconProps) => (
+  <Line d="M2.5 7.5 8 2.8l5.5 4.7M4 6.3v7.2h8V6.3" {...props} />
+);
 export const SortIcon = (props: IconProps) => <Line d="M3 4.5h10M3 8h7M3 11.5h4" {...props} />;
 export const SidebarIcon = (props: IconProps) => <Line d="M2 3h12v10H2zM6 3v10" {...props} />;
 export const MoreIcon = ({ color, size = 16 }: IconProps) => (

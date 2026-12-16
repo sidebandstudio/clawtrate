@@ -46,7 +46,14 @@ import {
 } from "./state-bounds.ts";
 
 export type RunState =
-  "queued" | "running" | "waiting" | "stopping" | "completed" | "stopped" | "failed" | "cancelled";
+  | "queued"
+  | "running"
+  | "waiting"
+  | "stopping"
+  | "completed"
+  | "stopped"
+  | "failed"
+  | "cancelled";
 
 export const TERMINAL_RUN_STATES: readonly RunState[] = [
   "completed",
@@ -363,7 +370,12 @@ export function markTurnLimit(
  * engine's record keeps it. Only `stopped` is a confirmed stop.
  */
 export type HandoffStop =
-  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
+  | "pending"
+  | "cancelled"
+  | "finished"
+  | "refused"
+  | "uncertain"
+  | "stopped";
 
 /**
  * What this client's Stop of a run did to what the run started, each as the gateway said. The

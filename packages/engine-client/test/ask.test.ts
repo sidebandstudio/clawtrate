@@ -2,7 +2,7 @@
 // a real engine in this process whose Codex is a scripted agent.
 import type { AgentLook, AgentModel, AskOnceAnswer, AskOnceInput } from "@clawtrate/agents";
 import { parseBridgeCommand, type ClawtrateState } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { engine, peer, until } from "./engine.ts";
 
 const MODELS: AgentModel[] = [
@@ -67,7 +67,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     expect(Object.values(me.client.state.tasksByBot).flat()).toEqual([]);
   });
 
-  it("gets the engine's plain words when there is no answer", async () => {
+  it("F-787: gets the engine's plain words when there is no answer", async () => {
     const me = await asking(async () => ({ answer: '{"accent":7}' }));
     expect(await me.apply({ ...question, prompt: "As JSON?", schema: SHAPE })).toEqual({
       kind: "wrong-shape",
@@ -79,7 +79,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     });
   });
 
-  it("keeps the program's ending beside the engine's sentence", async () => {
+  it("F-787: keeps the program's ending beside the engine's sentence", async () => {
     const answers: AskOnceAnswer[] = [
       { failure: { kind: "declined", answerChars: 3 } },
       { failure: { kind: "incomplete" } },
@@ -97,7 +97,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     }
   });
 
-  it("reads both new refusal codes on the question's answer frame", async () => {
+  it("F-787: reads both new refusal codes on the question's answer frame", async () => {
     const me = await asking(async () => ({ answer: "Amber" }));
     const ask = (extra: Record<string, unknown>) =>
       me.client.call("agent.ask", {
@@ -116,7 +116,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     });
   });
 
-  it("receives the engine-wide refusal with its sentence on a fourth connection", async () => {
+  it("F-787: receives the engine-wide refusal with its sentence on a fourth connection", async () => {
     const answer = Promise.withResolvers<AskOnceAnswer>();
     let started = 0;
     const { address } = await engine([], {
@@ -146,7 +146,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     }
   });
 
-  it("stops a question it asked", async () => {
+  it("F-787: stops a question it asked", async () => {
     let started = false;
     const me = await asking(
       (input) =>
@@ -161,10 +161,98 @@ describe("a question asked of a subscription's agent, from the app", () => {
     expect(await answered).toEqual({ refused: "The question was stopped.", kind: "stopped" });
   });
 
+  it("F-787: reads the stated limits and passes only the requested wait over the socket", async () => {
+    const { address, agent } = await engine([], {
+      look,
+      agent: { askOnce: async () => ({ answer: "Amber" }) },
+    });
+    Object.assign(agent, { reportsFirstOutput: true });
+    const me = await peer(address);
+    await until(me.client, listed);
+    expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
+      subscriptions: ["codex"],
+      asks: { codex: { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } } },
+    });
+    await me.apply({ ...question, prompt: "Hi?", wait: "long" });
+    expect(me.sockets[0]!.sent.find((frame) => frame.kind === "agent.ask")?.payload).toEqual({
+      subscription: "codex",
+      model: "gpt-a",
+      prompt: "Hi?",
+      wait: "long",
+    });
+  });
+
+  it("F-787: ignores malformed offers one agent at a time, including invalid or reversed clocks", async () => {
+    const me = await asking(async () => ({ answer: "Amber" }));
+    const call = vi.spyOn(me.client, "call");
+    const valid = { effort: true, long: { firstReplyMs: 60_000, totalMs: 7_200_000 } };
+    for (const bad of [
+      null,
+      [],
+      {},
+      { effort: false, long: valid.long },
+      { effort: true, long: null },
+      ...[
+        [59_999, 70_000],
+        [60_000, 7_200_001],
+        [60_000.5, 70_000],
+        [60_000, 70_000.5],
+        [70_000, 60_000],
+        ["60000", 70_000],
+        [60_000, undefined],
+        [NaN, Infinity],
+      ].map(([firstReplyMs, totalMs]) => ({ effort: true, long: { firstReplyMs, totalMs } })),
+    ]) {
+      call.mockResolvedValueOnce({
+        subscriptions: ["codex", "claude"],
+        asks: { codex: bad, claude: valid },
+      });
+      expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
+        subscriptions: ["codex", "claude"],
+        asks: { claude: valid },
+      });
+    }
+    for (const asks of [null, undefined, [], false, { codex: { effort: true, long: {} } }]) {
+      call.mockResolvedValueOnce({ subscriptions: ["codex"], asks });
+      expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
+        subscriptions: ["codex"],
+      });
+    }
+    call.mockRestore();
+  });
+
+  it("passes the quality level chosen over the socket, and only when one was", async () => {
+    const asked: AskOnceInput[] = [];
+    const me = await asking(async (input) => {
+      asked.push(input);
+      return { answer: "Amber" };
+    });
+    await me.apply({ ...question, prompt: "Hi?", effort: "low" });
+    await me.apply({ ...question, prompt: "Hi?" });
+    expect(
+      me.sockets[0]!.sent.filter((frame) => frame.kind === "agent.ask").map(
+        (frame) => frame.payload,
+      ),
+    ).toEqual([
+      { subscription: "codex", model: "gpt-a", effort: "low", prompt: "Hi?" },
+      { subscription: "codex", model: "gpt-a", prompt: "Hi?" },
+    ]);
+    expect(asked.map((input) => input.effort)).toEqual(["low", undefined]);
+  });
+
+  it("F-787: identifies a connection lost after the question went out", async () => {
+    const me = await asking(() => new Promise<never>(() => {}));
+    me.cut.after = (frame) => frame.kind === "agent.ask";
+    expect(await me.apply({ ...question, prompt: "Hi?" })).toMatchObject({
+      kind: "connection-lost",
+    });
+  });
+
   it("lists the subscriptions that can answer", async () => {
     const me = await asking(async () => ({ answer: "Hi." }));
     expect(await me.apply({ type: "listAskableSubscriptions" })).toEqual({
       subscriptions: ["codex"],
+      asks: { codex: { effort: true } },
     });
     const { address } = await engine([], { look });
     const other = await peer(address);
@@ -175,13 +263,39 @@ describe("a question asked of a subscription's agent, from the app", () => {
   it("takes only a bounded question and a plain object for a shape from a window", () => {
     const valid = { ...question, prompt: "Hi?", schema: SHAPE };
     expect(parseBridgeCommand(valid)).toEqual(valid);
+    for (const wait of ["short", "long"])
+      expect(parseBridgeCommand({ ...valid, wait })).toEqual({ ...valid, wait });
+    expect(() => parseBridgeCommand({ ...valid, wait: "forever" })).toThrow("invalid wait");
     expect(() => parseBridgeCommand({ ...valid, schema: [] })).toThrow("invalid shape");
     expect(() => parseBridgeCommand({ ...valid, prompt: "a".repeat(32_001) })).toThrow(
       "invalid question",
     );
     expect(() => parseBridgeCommand({ ...valid, model: "" })).toThrow("invalid model");
+    expect(parseBridgeCommand({ ...valid, effort: "high" })).toEqual({ ...valid, effort: "high" });
+    for (const effort of ["", 7, "a".repeat(513), "hi\n"])
+      expect(() => parseBridgeCommand({ ...valid, effort })).toThrow("invalid effort");
     expect(parseBridgeCommand({ type: "stopAskingAgent", extra: 1 })).toEqual({
       type: "stopAskingAgent",
     });
   });
+});
+
+it("never sends a preview until this engine offers images for this subscription", async () => {
+  const me = await asking(async () => ({ answer: "Amber" }));
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const request = { ...question, prompt: "Colors", images: [png] };
+  expect(parseBridgeCommand(request)).toEqual(request);
+  for (const images of [
+    [],
+    [png, png, png, png, png],
+    ["https://example.invalid"],
+    [png.repeat(3000), png, png, png],
+  ]) {
+    expect(() => parseBridgeCommand({ ...request, images })).toThrow();
+  }
+  expect(await me.apply(request)).toMatchObject({ kind: "unsupported" });
+  await me.apply({ type: "listAskableSubscriptions" });
+  expect(await me.apply(request)).toMatchObject({ kind: "unsupported" });
+  expect(me.sockets[0]!.sent.some((frame) => frame.kind === "agent.ask")).toBe(false);
 });

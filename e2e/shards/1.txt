@@ -1,5 +1,0 @@
-# CI's first e2e shard (e2e-gateway.yml, through e2e/shards.ts and `playwright test --test-list`), paths from e2e/.
-# The lists split the spec files held from the gateway suite until their engine replacements land,
-# so the shards end together (#485). A spec file goes in one list; one in no list runs in the last
-# shard (e2e/shards.ts). test/e2e-shards.test.ts checks the lists.
-connect-phone.spec.ts
