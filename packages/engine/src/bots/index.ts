@@ -18,6 +18,7 @@ import {
 import { opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { steadyPathFacts, type PathFacts } from "@clawtrate/agents";
+import { holdPath, verifyPaths } from "./hold-windows.ts";
 import {
   AGENTS,
   BOT_FOLDER,
@@ -1066,9 +1067,10 @@ export function botPathFacts(root: string, id: string, paths: readonly string[])
   } catch {
     return paths.map(() => none);
   }
+  const verify = verifyPaths(top);
   return paths.map((path): PathFacts => {
     try {
-      return steadyPathFacts(top.path, partsInside(path), top);
+      return steadyPathFacts(top.path, partsInside(path), top, verify);
     } catch {
       return none;
     }
@@ -1144,12 +1146,32 @@ export async function listBotFolder(
     return { parts, folders };
   });
   for (let tries = 1; ; tries += 1) {
-    const page = await folderPage(id, folders, parts, after, limit);
+    const release = guard(label(id), () => holdFolders(folders));
+    let page;
+    try {
+      page = await folderPage(id, folders, parts, after, limit);
+    } finally {
+      release?.();
+    }
     if (page !== undefined) return page;
     if (tries === FOLDER_PAGE_TRIES) {
       throw new BotError("invalid", "a folder changed while it was in use");
     }
   }
+}
+
+/** A Windows folder and every folder on its way must stay put throughout enumeration. */
+function holdFolders(folders: readonly Folder[]): (() => void) | undefined {
+  if (process.platform !== "win32") return undefined;
+  const changed = () => new BotError("invalid", "a folder changed while it was in use");
+  const end = holdPath(folders);
+  if (!end) {
+    confirmFolders(folders);
+    throw changed();
+  }
+  return () => {
+    if (!end()) throw changed();
+  };
 }
 
 /** One read of `listBotFolder`'s page; undefined when every name on it is gone, with more after. */
@@ -1193,10 +1215,11 @@ async function folderPage(
     confirmFolders(folders);
     const entries: FolderEntry[] = [];
     let last: string | undefined;
-    for (const [name, entry] of found) {
+    for (const [name, first] of found) {
       // Looked at through another folder put in one's place, or changed meanwhile.
       const again = idAt(join(at, name));
-      if (again === undefined || again.dev !== entry.dev || again.ino !== entry.ino) continue;
+      if (again === undefined || first.dev !== again.dev || first.ino !== again.ino) continue;
+      const entry = process.platform === "win32" ? again : first;
       last = name;
       const plain = !entry.isFile() || entry.nlink === 1n;
       const kind = plain ? kindOf(entry) : "other";
@@ -1284,11 +1307,12 @@ export async function searchBotFolder(
   const waiting: string[][] = [[]];
   for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
     const entries: Dirent[] = [];
-    let at: string;
+    let release: (() => void) | undefined;
     try {
       const folders = guard(label(id), () => walk(top, parts, false));
       if (folders === undefined) continue;
-      at = folders.at(-1)?.path as string;
+      const at = folders.at(-1)?.path as string;
+      release = guard(label(id), () => holdFolders(folders));
       const folder = await opendir(at, { bufferSize: FOLDER_READ_BATCH });
       for await (const entry of folder) {
         visited += 1;
@@ -1296,24 +1320,27 @@ export async function searchBotFolder(
         entries.push(entry);
       }
       guard(label(id), () => confirmFolders(folders));
-    } catch {
-      continue;
-    }
-    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const entry of entries) {
-      const path = [...parts, entry.name];
-      if (entry.isDirectory()) {
-        if (SKIPPED.has(entry.name)) continue;
-        if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) tooDeep = true;
-        else waiting.push(path);
-        continue;
+      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const entry of entries) {
+        const path = [...parts, entry.name];
+        if (entry.isDirectory()) {
+          if (SKIPPED.has(entry.name)) continue;
+          if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) tooDeep = true;
+          else waiting.push(path);
+          continue;
+        }
+        const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
+        if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
+        // A file with a name elsewhere too is listed as another kind and never read: no hit.
+        if (!isOnlyName(join(at, entry.name))) continue;
+        if (hits.length === limit) return stopped;
+        hits.push({ path: path.join("/"), name: shownName(entry.name) });
       }
-      const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
-      if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
-      // A file with a name elsewhere too is listed as another kind and never read: no hit.
-      if (!isOnlyName(join(at, entry.name))) continue;
-      if (hits.length === limit) return stopped;
-      hits.push({ path: path.join("/"), name: shownName(entry.name) });
+    } catch {
+      // An unreadable or changed folder contributes neither hits nor subfolders.
+      continue;
+    } finally {
+      release?.();
     }
   }
   return { hits, complete: !tooDeep };

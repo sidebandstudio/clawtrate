@@ -1060,9 +1060,30 @@ describe("a task's files", () => {
     }
     // The folder's page: just before its entry is looked at, until just before `out` is looked at
     // again. The entry looked at once more is another, so the page leaves it out.
-    looking.before.set(at("out", "note.md"), swapUntil(looking.before, at("out")));
+    // On Windows the open folder prevents the swap. Check that it really was tried.
+    looking.before.set(
+      at("out", "note.md"),
+      WINDOWS
+        ? () => {
+            expect(() => renameSync(at("out"), at("out-aside"))).toThrow(
+              expect.objectContaining({ code: "EBUSY" }),
+            );
+          }
+        : swapUntil(looking.before, at("out")),
+    );
     expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toEqual({
-      entries: [],
+      entries: WINDOWS
+        ? [
+            {
+              name: "note.md",
+              path: "out/note.md",
+              kind: "file",
+              size: NOTES.length,
+              changedAt: expect.any(Number),
+              engine: false,
+            },
+          ]
+        : [],
       next: null,
     });
     done();
@@ -1072,10 +1093,9 @@ describe("a task's files", () => {
     const cased = tempDir("engine-task-files-cased-");
     writeFileSync(join(cased, "NOTE.MD"), secret);
     afterLooks(at("out"), 2, swapUntil(looking.before, at("out"), cased));
-    expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toEqual({
-      entries: [],
-      next: null,
-    });
+    expect(await read(e.peer, "bot.workspace", { botId, path: "out" })).toEqual(
+      WINDOWS ? { refused: "A folder changed while it was in use." } : { entries: [], next: null },
+    );
     done();
     // A search: just after the walk's last look at `out`, until just before `out` is looked at once
     // its names are read. A name the bot's folder does not hold is no hit.
@@ -1083,7 +1103,7 @@ describe("a task's files", () => {
     const searched = await read(e.peer, "bot.workspace.search", { botId, query: ".md" });
     done();
     expect((searched.hits as Frame[]).filter((hit) => String(hit.path).startsWith("out/"))).toEqual(
-      [{ path: "out/note.md", name: "note.md" }],
+      WINDOWS ? [] : [{ path: "out/note.md", name: "note.md" }],
     );
     // With `out` in its place, each read is the bot's own again.
     expect(await readAll(e.peer, taskId, "out/note.md", 1024)).toMatchObject({ bytes: NOTES });
@@ -1091,6 +1111,114 @@ describe("a task's files", () => {
       entries: [{ path: "out/note.md", size: NOTES.length }],
     });
   });
+
+  it.runIf(WINDOWS)(
+    "F-152: refuses repeated folder replacements while reading and recording files",
+    async () => {
+      const e = await engine();
+      const { botId, folder } = await newBot(e);
+      const taskId = await newTask(e.peer, botId);
+      const out = join(folder, "out");
+      const aside = join(folder, "aside");
+      const away = tempDir("engine-task-files-away-");
+      mkdirSync(out);
+      writeFileSync(join(out, "note.md"), NOTES);
+      const secret = "only outside the bot's folder";
+      for (const name of ["note.md", "secret.md"]) writeFileSync(join(away, name), secret);
+      const change = { path: join(out, "secret.md"), kind: "changed" as const };
+      e.plan(() => [
+        [changed("first", [{ path: "out/note.md", kind: "changed" }])],
+        [changed("second", [change])],
+      ]);
+      await turn(e.peer, taskId, 1);
+      let linked = false;
+      const swap = () => {
+        renameSync(out, aside);
+        symlinkSync(away, out, "junction");
+        linked = true;
+      };
+      const restore = () => {
+        if (!linked) return;
+        rmdirSync(out);
+        renameSync(aside, out);
+        linked = false;
+      };
+      function reset() {
+        looking.before.clear();
+        looking.then.clear();
+        restore();
+      }
+      onTestFinished(reset);
+      // The same folder is back at each check of it, and the junction at each lookup below it.
+      function repeat(name: string) {
+        looking.before.set(join(out, name), () => {
+          swap();
+          looking.before.set(out, () => {
+            restore();
+            looking.before.set(join(out, name), swap);
+          });
+        });
+      }
+      const path = "out/note.md";
+      for (const [kind, payload] of [
+        ["task.files.file", { taskId, path }],
+        ["bot.workspace.file", { botId, path }],
+      ] as const) {
+        repeat("note.md");
+        const piece = await read(e.peer, kind, payload);
+        expect.soft(piece.bytes).toBeUndefined();
+        expect.soft(piece.size).toBeUndefined();
+        reset();
+      }
+      repeat("note.md");
+      expect.soft((await files(e.peer, taskId))[0]?.size).toBeNull();
+      reset();
+      for (const [kind, payload] of [
+        ["bot.workspace", { botId, path: "out" }],
+        ["bot.workspace.search", { botId, query: ".md" }],
+      ] as const) {
+        afterLooks(out, 2, () => {
+          swap();
+          looking.before.set(out, () => {
+            restore();
+            if (kind === "bot.workspace") {
+              looking.then.set(out, () => {
+                swap();
+                looking.before.set(out, () => {
+                  restore();
+                  repeat("secret.md");
+                });
+              });
+            } else looking.before.set(join(out, "secret.md"), swap);
+          });
+        });
+        const result = await read(e.peer, kind, payload);
+        expect.soft(JSON.stringify(result)).not.toContain("secret.md");
+        reset();
+      }
+      repeat("secret.md");
+      expect.soft(changeNamer(folder, [])(change, "one")).toEqual({
+        kind: "changed",
+        path: "secret.md",
+        outside: true,
+      });
+      reset();
+      repeat("secret.md");
+      await turn(e.peer, taskId, 2);
+      reset();
+      writeFileSync(join(out, "secret.md"), NOTES);
+      expect.soft(await files(e.peer, taskId)).toMatchObject([
+        { path: "secret.md", outside: true, size: null, present: false },
+        { path, outside: false, size: NOTES.length, present: true },
+      ]);
+      expect
+        .soft(await read(e.peer, "task.files.file", { taskId, path: "out/secret.md" }))
+        .toEqual({
+          refused: "That file is not one the task changed.",
+        });
+      expect((await readAll(e.peer, taskId, path, 3)).bytes).toBe(NOTES);
+    },
+  );
 
   it("names a path in the bot's folder outside once another takes the folder's place after the namer saw it, and looks no further past it", () => {
     const { folder, at, swap, putBack } = swappable();
@@ -1238,7 +1366,6 @@ describe("a task's files", () => {
   });
 
   it("names a path outside once another takes the bot's folder's name, or another name's, with an inode a number gives alike", () => {
-    const [first, second] = [10414574138338632n, 10414574138338633n];
     const parent = realpathSync.native(tempDir("engine-task-files-"));
     const real = join(parent, "real");
     mkdirSync(join(real, "bot"), { recursive: true });
@@ -1254,6 +1381,9 @@ describe("a task's files", () => {
     const outside = (path: string) => ({ path, kind: "changed", outside: true });
     const name = (path: string) => named({ path, kind: "changed" });
     // The folder seen with one as the namer is made, and its other name's walk reaching it.
+    // The Windows handle also checks the real index, independently of the stand-in.
+    const first = WINDOWS ? lstatSync(folder, { bigint: true }).ino : 10414574138338632n;
+    const second = first + 1n;
     looking.ino.set(folder, first);
     looking.ino.set(other, first);
     const named = changeNamer(folder, [other]);
@@ -1269,13 +1399,25 @@ describe("a task's files", () => {
     // On Windows, the folder named in another case: the same entry, then another with the other.
     const plain = join(real, "plain");
     mkdirSync(plain);
-    looking.ino.set(plain, first);
+    const plainId = WINDOWS ? lstatSync(plain, { bigint: true }).ino : first;
+    looking.ino.set(plain, plainId);
     const cased = changeNamer(plain, []);
     const casedName = () => cased({ path: join(real, "PLAIN", "c.md"), kind: "changed" });
-    looking.ino.set(join(real, "PLAIN"), first);
+    looking.ino.set(join(real, "PLAIN"), plainId);
     expect(casedName()).toEqual(WINDOWS ? inside("c.md") : outside("c.md"));
-    looking.ino.set(join(real, "PLAIN"), second);
+    looking.ino.set(join(real, "PLAIN"), plainId + 1n);
     expect(casedName()).toEqual(outside("c.md"));
+    // The bot's real ID may fit a number. Use a pair that never does for its parent's two
+    // spellings, where the Windows check still starts at the bot's own real ID.
+    const large = 10414574138338632n;
+    expect(Number(large)).toBe(Number(large + 1n));
+    const upper = join(parent, "REAL");
+    const byParent = () => cased({ path: join(upper, "plain", "d.md"), kind: "changed" });
+    looking.ino.set(real, large);
+    looking.ino.set(upper, large);
+    expect(byParent()).toEqual(WINDOWS ? inside("d.md") : outside("d.md"));
+    looking.ino.set(upper, large + 1n);
+    expect(byParent()).toEqual(outside("d.md"));
   });
 
   it("names a path in the bot's folder by its path there in either name a link to a folder above it gives", () => {
@@ -2889,6 +3031,34 @@ describe("a bot's folder", () => {
       });
     }
   });
+
+  it.runIf(WINDOWS)(
+    "F-446: shows the latest size and time when a listed file is edited",
+    async () => {
+      const e = await engine();
+      const { botId, folder } = await newBot(e);
+      mkdirSync(join(folder, "out"));
+      const file = join(folder, "out", "report.txt");
+      writeFileSync(file, "one");
+      onTestFinished(() => looking.then.clear());
+      afterLooks(file, 1, () => writeFileSync(file, "one more"));
+      const page = await read(e.peer, "bot.workspace", { botId, path: "out" });
+      expect(looking.then.size).toBe(0);
+      expect(page).toEqual({
+        entries: [
+          {
+            path: "out/report.txt",
+            name: "report.txt",
+            kind: "file",
+            size: 8,
+            changedAt: Number(lstatSync(file, { bigint: true }).mtimeMs),
+            engine: false,
+          },
+        ],
+        next: null,
+      });
+    },
+  );
 
   it("gives a page at a time, never past its limit", async () => {
     const e = await engine();

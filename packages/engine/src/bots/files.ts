@@ -11,8 +11,9 @@
 // checked, is flushed before it is renamed into place, and is removed on failure only while the
 // entry at its random name is still the one made.
 //
-// What it cannot give. Node has no calls relative to an open folder (openat and the like), so
-// every call still walks the path by name. A link put in place of a folder and taken out again
+// The Windows Files readers also hold the folder chain and the file through the read. For
+// operations that only check names, Node has no calls relative to an open folder (openat and
+// the like). A link put in place of a folder and taken out again
 // between two checks, with the same folder put back, is not seen: in that window a read can
 // return a file from outside (only if the link is in place both at the open and at the check
 // after it), and a make or a rename can land outside, where an empty folder or file may be left.
@@ -41,6 +42,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { holdPath } from "./hold-windows.ts";
 import type { BotErrorCode } from "../wire/frames.ts";
 
 export type { BotErrorCode };
@@ -209,6 +211,7 @@ function withPlainFile<T>(
   folders: readonly Folder[],
   name: string,
   use: (fd: number, opened: BigIntStats) => T,
+  hold = false,
 ): T | undefined {
   const path = join(lastOf(folders).path, name);
   const entry = idAt(path);
@@ -216,6 +219,29 @@ function withPlainFile<T>(
   // A hard link is refused before it is opened, as Windows may refuse to open one while its other
   // name is open; the file opened is checked again.
   if (!entry.isFile() || entry.nlink !== 1n) throw new BotError("invalid", "not a plain file");
+  if (!hold || process.platform !== "win32") return openPlainFile(folders, path, use);
+  const end = holdPath(folders, { name, entry });
+  if (!end) {
+    confirm(folders);
+    throw new BotError("invalid", "the file changed");
+  }
+  let result;
+  let held;
+  try {
+    result = openPlainFile(folders, path, use, entry);
+  } finally {
+    held = end();
+  }
+  if (!held) throw new BotError("invalid", "the file changed");
+  return result;
+}
+
+function openPlainFile<T>(
+  folders: readonly Folder[],
+  path: string,
+  use: (fd: number, opened: BigIntStats) => T,
+  held?: BigIntStats,
+): T | undefined {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -227,6 +253,7 @@ function withPlainFile<T>(
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (!opened.isFile() || opened.nlink !== 1n) throw new BotError("invalid", "not a plain file");
+    if (held && !same(held, opened)) throw new BotError("invalid", "the file changed");
     confirm(folders);
     if (!same(opened, idAt(path))) throw new BotError("invalid", "the file changed");
     return use(fd, opened);
@@ -307,16 +334,21 @@ export function readPiece(
   length: number,
   max: number,
 ): FilePiece | undefined {
-  return withPlainFile(folders, name, (fd, opened) => {
-    const size = Number(opened.size);
-    const from = Math.min(offset, size);
-    return {
-      size,
-      changedAt: Number(opened.mtimeMs),
-      head: readAt(fd, 0, Math.min(HEAD_BYTES, size)),
-      bytes: size > max ? undefined : readAt(fd, from, Math.min(length, size - from)),
-    };
-  });
+  return withPlainFile(
+    folders,
+    name,
+    (fd, opened) => {
+      const size = Number(opened.size);
+      const from = Math.min(offset, size);
+      return {
+        size,
+        changedAt: Number(opened.mtimeMs),
+        head: readAt(fd, 0, Math.min(HEAD_BYTES, size)),
+        bytes: size > max ? undefined : readAt(fd, from, Math.min(length, size - from)),
+      };
+    },
+    true,
+  );
 }
 
 /**

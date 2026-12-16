@@ -26,6 +26,9 @@ export interface PathFacts {
  */
 type SeenFolder = Pick<BigIntStats, "dev" | "ino">;
 
+/** A native check of each entry reached, including the first missing name. */
+type Verify = (names: readonly string[], entries: readonly (SeenFolder | undefined)[]) => boolean;
+
 const NONE: PathFacts = { size: null, linked: false };
 
 /**
@@ -93,6 +96,7 @@ function walkTo(
   folder: string,
   parts: readonly string[],
   seen?: SeenFolder,
+  verify?: Verify,
 ): BigIntStats | "linked" | "unsure" | undefined {
   if (seen !== undefined && !isSeen(folder, seen)) return "unsure";
   const folders: { path: string; entry: BigIntStats }[] = [];
@@ -104,6 +108,11 @@ function walkTo(
     failed = { error };
   }
   if (reached === "linked") return reached;
+  let verified = true;
+  if (verify && !failed && reached !== "unsure") {
+    const entries = [...folders.map(({ entry }) => entry), reached];
+    verified = verify(parts.slice(0, entries.length), entries);
+  }
   if (seen !== undefined && !isSeen(folder, seen)) return "unsure";
   for (const { path, entry } of folders) {
     let now: BigIntStats | undefined;
@@ -116,7 +125,7 @@ function walkTo(
     if (now === undefined || now.dev !== entry.dev || now.ino !== entry.ino) return "unsure";
   }
   if (failed !== undefined) throw failed.error;
-  return reached;
+  return verified ? reached : "unsure";
 }
 
 /**
@@ -125,8 +134,13 @@ function walkTo(
  * first saw it, the path is `unsure` unless the folder is still that one before and after the walk.
  * Throws when a part cannot be looked at for any reason but being absent.
  */
-export function pathFacts(folder: string, parts: readonly string[], seen?: SeenFolder): PathFacts {
-  return factsOf(walkTo(folder, parts, seen));
+export function pathFacts(
+  folder: string,
+  parts: readonly string[],
+  seen?: SeenFolder,
+  verify?: Verify,
+): PathFacts {
+  return factsOf(walkTo(folder, parts, seen, verify));
 }
 
 function factsOf(entry: ReturnType<typeof walkTo>): PathFacts {
@@ -147,8 +161,9 @@ export function steadyPathFacts(
   folder: string,
   parts: readonly string[],
   seen?: SeenFolder,
+  verify?: Verify,
 ): PathFacts {
-  const entry = walkTo(folder, parts, seen);
+  const entry = walkTo(folder, parts, seen, verify);
   const facts = factsOf(entry);
   if (facts.size === null || typeof entry !== "object") return facts;
   let again: BigIntStats | undefined;

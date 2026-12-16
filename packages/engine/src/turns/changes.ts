@@ -6,6 +6,7 @@ import { type BigIntStats, lstatSync } from "node:fs";
 import { basename, isAbsolute, join, parse, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { pathFacts, walkedFolder } from "@clawtrate/agents";
+import { verifyPaths } from "../bots/hold-windows.ts";
 import { shownName } from "../bots/index.ts";
 import type { Reader, StoredEvent } from "../types.ts";
 import type { TaskChange } from "../wire/frames.ts";
@@ -311,13 +312,13 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     throughParts.set(at, kept);
   };
   /** Whether the path `parts` below the folder may go through a link, as `changeNamer` says. */
-  const linked = (parts: string[]): boolean => {
+  const linked = (parts: string[], verify: ReturnType<typeof verifyPaths>): boolean => {
     if (seen === undefined) return true;
     if (windows && parts.some((part) => UNSURE.test(part))) return true;
     if (linkLookups + parts.length > LINK_LOOKUPS) return true;
     linkLookups += parts.length;
     try {
-      const facts = pathFacts(folder, parts, seen);
+      const facts = pathFacts(folder, parts, seen, verify);
       return facts.linked || facts.unsure === true;
     } catch {
       return true;
@@ -431,6 +432,7 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
   const placeOf = (
     path: string,
     item: string | undefined,
+    verify: ReturnType<typeof verifyPaths>,
   ): (Place & { kept?: string; away?: Place | undefined }) | undefined => {
     const written = windows ? path.replace(DRIVE_PREFIX, "") : path;
     const full = resolve(folder, written);
@@ -455,7 +457,7 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
         // `resolve` takes a `..` back from the text, as Windows does, but POSIX from where the part
         // before it leads, a link included: there the walk goes through the parts as written.
         const walk = !windows && written.split(sep).includes("..") ? walkedParts(written) : parts;
-        if (walk !== undefined && !linked(walk)) return { path: inside, kept, away };
+        if (walk !== undefined && !linked(walk, verify)) return { path: inside, kept, away };
         if (item !== undefined) keepThroughLink(item, kept);
       }
     } else if (item !== undefined && stale !== undefined && stale.length > 0) {
@@ -484,17 +486,18 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     if (!checks(change)) return undefined;
     sureNow.clear();
     stillNow = new Map();
-    const place = placeOf(change.path, item);
+    const place = placeOf(change.path, item, seen && verifyPaths({ path: folder, ...seen }));
     return place && changeAt(change, place);
   };
   const report = (changes: readonly ReportedChange[], item: string): NamedReport => {
     sureNow.clear();
     const now = (stillNow = new Map());
+    const verify = seen && verifyPaths({ path: folder, ...seen });
     const met = linksMet;
     const looked = new Map<string, ReturnType<typeof placeOf>>();
     for (const change of changes) {
       if (checks(change) && !looked.has(change.path)) {
-        looked.set(change.path, placeOf(change.path, item));
+        looked.set(change.path, placeOf(change.path, item, verify));
       }
     }
     const places = new Map<string, Place>();
