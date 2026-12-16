@@ -37,6 +37,7 @@ export type Askable = {
 export type Choice = {
   subscription: string;
   model: string;
+  modelName?: string;
   recipient?: string;
   long?: LongWait;
   /** The quality level a question carries: one the model lists, on an engine that takes one. */
@@ -224,6 +225,7 @@ export function choiceOf(
     subscription: current.subscription,
     ...(current.recipient ? { recipient: current.recipient } : {}),
     model: model ? model.id : current.models[0]!.id,
+    modelName: (model ?? current.models[0]!).name,
     ...(current.long ? { long: current.long } : {}),
     ...(effort !== undefined && current.effort && model?.levels?.includes(effort)
       ? { effort }

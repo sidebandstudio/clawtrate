@@ -2,8 +2,9 @@
 // (`keepDraft`), and a refinement is saved over the theme in use as Edit theme saves it, or over a
 // copy of a built-in theme, made first as Customize a copy makes one. Nothing is stored here.
 
-import { paletteFrom, type Mode } from "../colour.ts";
+import { contrastOf, paletteFrom, type Mode } from "../colour.ts";
 import { appearanceStore, coloursOf, SESSION_LINE, type AppearanceStore } from "../store.ts";
+import { themeTokens } from "../paint.ts";
 import { loadWallpaper, saveWallpaper } from "../wallpaper.ts";
 import { SELECTION_CHANGED } from "./session.ts";
 import { NAME_LIMIT } from "../theme-file.ts";
@@ -37,6 +38,22 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     mark() {
       const theme = of().shownTheme();
       return JSON.stringify(theme);
+    },
+    themeId: () => of().shownTheme().id,
+    checkContrast() {
+      const store = of();
+      const theme = store.shownTheme();
+      return (["light", "dark"] as const).every((mode) => {
+        const tokens = themeTokens(theme[mode], mode, store.get().bubbles);
+        return (
+          ["--text", "--text-muted", "--text-faint", "--accent", "--warn", "--danger"].every(
+            (ink) =>
+              ["--bg-pane", "--bg-bubble", "--bg-raised"].every(
+                (bed) => contrastOf(tokens[ink]!, tokens[bed]!) >= 4.5,
+              ),
+          ) && contrastOf(tokens["--bubble-user-text"]!, tokens["--bubble-user"]!) >= 4.5
+        );
+      });
     },
     hasWallpaper: () => !!of().shownTheme().wallpaper,
     async wallpaper(url, active) {

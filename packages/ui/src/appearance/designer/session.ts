@@ -63,7 +63,27 @@ export const INSPIRATION = [
 ];
 
 /** One question and what came back. */
-export type Turn = { id: number; text: string; reply: string };
+export type Turn = {
+  id: number;
+  target: string;
+  text: string;
+  reply: string;
+  model: string;
+  effort?: string;
+  name: string;
+  primary: string;
+  secondary: string;
+  night: string;
+  day: string;
+  contrastChecked: boolean;
+  wallpaperKept: boolean;
+};
+
+/** New hides the conversation. Refining or selecting a theme restores only its own turns. */
+export const turnsFor = (state: DesignerState, target: string) =>
+  state.fresh ? [] : state.turns.filter((turn) => turn.target === target);
+
+export const selectedTheme = (host: ThemeDesignerHost) => host.themeId?.() ?? host.current().name;
 
 export const NO_IMAGES =
   "This subscription can’t receive image references. Choose another model or remove the images.";
@@ -385,9 +405,26 @@ export function createDesignerSession(
     }
     const updated = refine && "copied" in kept && !kept.copied;
     const reply = replyFor(updated, kept.name, kept.session === true);
+    // Keep only the checked fields and the choice used for this request. An answer cannot
+    // describe its own checks, token usage or model. Never keep its raw text or attachments.
+    const turn: Turn = {
+      id,
+      target: selectedTheme(host),
+      text: options.shown ?? text,
+      reply,
+      model: choice.modelName || choice.model,
+      ...(choice.effort ? { effort: choice.effort } : {}),
+      name: kept.name,
+      primary: theme.dark.accent,
+      secondary: theme.dark.secondary,
+      night: theme.dark.background,
+      day: theme.light.background,
+      contrastChecked: host.checkContrast?.() === true,
+      wallpaperKept: checkedPicture !== undefined && host.hasWallpaper?.() === true,
+    };
     change({
       asking: false,
-      turns: [...state.turns.slice(-15), { id, text: options.shown ?? text, reply }],
+      turns: [...state.turns.slice(-15), turn],
       // What was sent from the box is done: it is clear for the next change.
       ...(typed ? blank : {}),
       fresh: false,
@@ -428,6 +465,25 @@ export function createDesignerSession(
     stopAsking();
   }
 
+  /** An explicit copy starts a text-only New draft. Keep the active refinement intact. */
+  function copyToNew(
+    host: ThemeDesignerHost,
+    words: string,
+    unavailable: DesignerState["unavailable"],
+  ) {
+    if (out !== null) return;
+    if (refining(host)) parked = { fresh: blank, refine: { ...draft(), mark: host.mark() } };
+    unsaved = undefined;
+    change({
+      references: [],
+      question: words.slice(0, QUESTION_MAX_CHARS),
+      failure: "",
+      note: "",
+      unavailable,
+      fresh: true,
+    });
+  }
+
   return {
     get: () => state,
     subscribe(listener: () => void) {
@@ -447,7 +503,6 @@ export function createDesignerSession(
       change({
         references: [],
         fresh: false,
-        turns: [],
         failure: "",
         unavailable: null,
         note: "",
@@ -472,7 +527,7 @@ export function createDesignerSession(
       stop();
       const next = state.fresh ? blank : parked.fresh;
       if (!state.fresh) parked = { fresh: blank, refine: { ...draft(), mark: host?.mark() ?? "" } };
-      change({ turns: [], ...next, failure: "", note: "", unavailable: null, fresh: true });
+      change({ ...next, failure: "", note: "", unavailable: null, fresh: true });
     },
     /**
      * A `/theme`'s words from a chat, whose remembered subscription (by `name`, where one is known)
@@ -481,17 +536,10 @@ export function createDesignerSession(
      * use are parked as New parks them.
      */
     bring(host: ThemeDesignerHost, words: string, name?: string) {
-      if (out !== null) return;
-      if (refining(host)) parked = { fresh: blank, refine: { ...draft(), mark: host.mark() } };
-      change({
-        turns: [],
-        references: [],
-        question: words.slice(0, QUESTION_MAX_CHARS),
-        failure: "",
-        note: "",
-        unavailable: name === undefined ? {} : { name },
-        fresh: true,
-      });
+      copyToNew(host, words, name === undefined ? {} : { name });
+    },
+    reuse(host: ThemeDesignerHost, turn: Turn) {
+      if (turnsFor(state, selectedTheme(host)).includes(turn)) copyToNew(host, turn.text, null);
     },
     /** The card no longer says the remembered subscription can't be asked. */
     settle() {

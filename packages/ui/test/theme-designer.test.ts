@@ -53,6 +53,7 @@ import {
   NO_THEME,
   INSPIRATION,
   TOO_LONG,
+  turnsFor,
   type DesignerClock,
   type DesignerSession,
 } from "../src/appearance/designer/session.ts";
@@ -385,7 +386,8 @@ describe("F-775: the conversation", () => {
     answer({ answer: MIDNIGHT });
     await first;
     session.startNew();
-    expect(session.get()).toMatchObject({ fresh: true, turns: [] });
+    expect(session.get().fresh).toBe(true);
+    expect(turnsFor(session.get(), MIDNIGHT.name)).toEqual([]);
     expect(session.refining()).toBe(false);
     session.type("a foggy morning");
     const second = session.ask(host, CHOICE);
@@ -1133,7 +1135,7 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
     const painted = new Map(style);
     const inUse = store.shownTheme();
     session.startNew(host);
-    expect(session.get()).toMatchObject({ fresh: true, question: "", turns: [], failure: "" });
+    expect(session.get()).toMatchObject({ fresh: true, question: "", failure: "" });
     expect(storage).toEqual(stored);
     expect(style).toEqual(painted);
     expect(store.shownTheme()).toEqual(inUse);
@@ -1323,7 +1325,8 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
     const { host, session, card } = await designed();
     session.type("a warmer sidebar");
     session.bring(host, "a stormy sea", "Claude Code · Work");
-    expect(session.get()).toMatchObject({ fresh: true, question: "a stormy sea", turns: [] });
+    expect(session.get()).toMatchObject({ fresh: true, question: "a stormy sea" });
+    expect(card()).not.toContain("Inspect the generated palette");
     expect(card()).toContain(">Refine<");
     session.refine(host);
     expect(session.get().question).toBe("a warmer sidebar");
@@ -2277,5 +2280,110 @@ describe("Studio references", () => {
     expect(sent.at(-1)).not.toHaveProperty("images");
     answer({ answer: MIDNIGHT });
     await next;
+  });
+});
+
+describe("Studio history and inspection", () => {
+  it("shows only this theme's successful turns, hides them on New and restores them on return until Undo", async () => {
+    const { store, host, session, answer, card, bridge } = await designed();
+    const original = store.shownTheme().id;
+    expect(card()).not.toContain("Conversation history");
+    session.type("warmer accents");
+    const ask = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await ask;
+    expect(card()).toContain("Conversation history");
+    expect(card()).not.toContain("midnight blue");
+    expect(render(bridge, [], host)).not.toContain("Conversation history");
+    session.startNew(host);
+    expect(card()).not.toContain("Conversation history");
+    session.refine(host);
+    expect(card()).toContain("Conversation history");
+    store.chooseTheme("ocean");
+    expect(card()).not.toContain("warmer accents");
+    expect(card()).not.toContain("Inspect the generated palette");
+    store.chooseTheme(original);
+    expect(card()).toContain("Conversation history");
+    session.undo();
+    expect(card()).not.toContain("Conversation history");
+    expect(card()).toContain("midnight blue");
+  });
+
+  it("keeps the requested model and effort and checked fields, never an answer's claims or pictures", async () => {
+    const { host, session, answer, card } = await designed();
+    expect(card()).not.toContain("sonnet ·");
+    const choice = { ...CHOICE, modelName: "Sonnet", effort: "xhigh", recipient: "Claude Code" };
+    session.type("a copper glow");
+    session.attach([{ preview: "private thumbnail", wire: "private preview" }]);
+    const ask = session.ask(host, choice);
+    answer({
+      answer: {
+        ...MIDNIGHT,
+        name: "Changed by answer",
+        outputTokens: 428,
+        scene: "alpine",
+        raw: "Unverified",
+      },
+    });
+    await ask;
+    const html = card();
+    expect(html).toContain("Inspect the generated palette");
+    expect(html).toContain("Sonnet · Extra high effort");
+    expect(html).toContain(
+      "Theme: Midnight Gold\nPrimary: #d4a84b\nSecondary: #7d93c7\nNight background: #101828\nDay background: #f7f3ea",
+    );
+    expect(html).toContain("Contrast checked in light and dark modes.");
+    expect(html).not.toMatch(
+      /Changed by answer|Unverified|output tokens|Scene:|wallpaper was kept|Illustration verified/i,
+    );
+    expect(JSON.stringify(session.get().turns)).not.toContain("private");
+  });
+
+  it("omits checks and effort the question cannot verify", async () => {
+    const { host, session, answer, card } = await designed();
+    delete host.checkContrast;
+    session.type("softer accents");
+    const ask = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await ask;
+    expect(card()).toContain("Inspect the generated palette");
+    expect(card()).toContain(">sonnet</span>");
+    expect(card()).not.toContain("Contrast checked in light and dark modes.");
+    expect(session.get().turns.at(-1)).not.toHaveProperty("effort");
+  });
+
+  it("copies an earlier prompt to New without sending or sharing a picture, then restores the refinement", async () => {
+    const { host, session, sent, card } = await designed();
+    const references = [{ preview: "thumb", wire: "first" }];
+    session.type("new directions");
+    session.attach(references);
+    session.reuse(host, session.get().turns[0]!);
+    expect(session.get()).toMatchObject({ question: "midnight blue", references: [], fresh: true });
+    expect(sent).toHaveLength(1);
+    expect(card()).not.toContain("Inspect the generated palette");
+    session.refine(host);
+    expect(session.get()).toMatchObject({ question: "new directions", references });
+  });
+
+  it("keeps at most sixteen turns and ignores reuse during a question or for a different selection", async () => {
+    const { host, store, session, answer } = await designed();
+    for (let index = 1; index <= 16; index++) {
+      session.type("revision " + index);
+      const asking = session.ask(host, CHOICE);
+      answer({ answer: MIDNIGHT });
+      await asking;
+    }
+    const turns = session.get().turns;
+    expect(turns).toHaveLength(16);
+    expect(turns[0]?.text).toBe("revision 1");
+    session.type("in progress");
+    const asking = session.ask(host, CHOICE);
+    session.reuse(host, turns[0]!);
+    expect(session.get()).toMatchObject({ asking: true, question: "in progress" });
+    session.stop();
+    await asking;
+    store.chooseTheme("ocean");
+    session.reuse(host, turns[0]!);
+    expect(session.get()).toMatchObject({ fresh: false, question: "in progress", turns });
   });
 });

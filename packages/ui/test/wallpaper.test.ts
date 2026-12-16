@@ -356,5 +356,10 @@ describe("local application", () => {
     expect(session.get()).toMatchObject({ question: "cooler accents", turns: [] });
     await expect(session.ask(host, choice)).resolves.toHaveProperty("kept");
     expect(store.shownTheme().wallpaper).toBe(wallpaper);
+    expect(session.get().turns.at(-1)).toMatchObject({
+      contrastChecked: true,
+      wallpaperKept: true,
+    });
+    expect(JSON.stringify(session.get().turns)).not.toContain(wallpaper);
   });
 });
