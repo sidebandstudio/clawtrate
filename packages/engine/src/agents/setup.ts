@@ -515,6 +515,8 @@ interface SignIn {
   child: { readonly exited: Promise<unknown>; end(): Promise<void> } | undefined;
   away?: Away;
   over: boolean;
+  /** A second stop of an away sign-in waits for the same program to finish. */
+  ending?: Promise<boolean>;
   cancel: (() => void)[];
   /** Ends every wait of it at once. */
   stop: () => void;
@@ -701,7 +703,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     for (const cancel of signIn.cancel) cancel();
     signIn.cancel = [];
     if (signIns.get(target.id) === signIn) signIns.delete(target.id);
-    void signIn.child?.end();
+    void signIn.child?.end().catch(() => {});
     changed();
   };
   /** A named target whose folder the record no longer holds as the one it was checked on. */
@@ -713,7 +715,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    */
   const activeOf = (id: string): SignIn | undefined => {
     const going = signIns.get(id);
-    if (going === undefined || going.over) return undefined;
+    if (going === undefined || (going.over && !going.ending)) return undefined;
     if (!replaced(going.target)) return going;
     dropStale(going.target, going);
     return undefined;
@@ -1184,16 +1186,43 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     signIn.stop();
     for (const cancel of signIn.cancel) cancel();
     signIn.cancel = [];
-    if (signIns.get(target.id) === signIn) signIns.delete(target.id);
-    // How a sign-in of a folder since replaced ended is not said of the one now there.
-    if (signIn.child !== undefined && !stale(target)) {
-      lastSignIns.set(target.id, { end, identity: target.identity ?? null, id: signIn.id });
-    }
-    changed();
-    void signIn.child?.end().then(() => {
+    const finish = () => {
+      if (signIns.get(target.id) !== signIn) return;
+      signIns.delete(target.id);
+      // How a sign-in of a folder since replaced ended is not said of the one now there.
+      if (signIn.child !== undefined && !stale(target)) {
+        lastSignIns.set(target.id, { end, identity: target.identity ?? null, id: signIn.id });
+      }
+      changed();
+    };
+    const after = () => {
       // Never a look of a folder other than the one it signed in.
       if (!looked && !closed && !replaced(target)) void look(target);
-    });
+    };
+    if (signIn.away && signIn.child) {
+      // The child's end includes cancelling its login. Keep its owner and place until then,
+      // even when the connection that asked for the stop has already gone.
+      signIn.ending = signIn.child
+        .end()
+        .then(
+          () => true,
+          () => false,
+        )
+        .finally(() => {
+          finish();
+          after();
+        });
+    } else {
+      finish();
+      void signIn.child?.end().then(after);
+    }
+  };
+
+  const stopSignIn = async (target: Target, going: SignIn) => {
+    endSignIn(target, going, "not-finished", false);
+    if (going.ending && !(await going.ending))
+      return { refused: "The sign-in couldn't be stopped." };
+    return { value: { result: "stopped" } };
   };
 
   /**
@@ -1438,11 +1467,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     const device = answer.started;
     if (going.over || closed) {
-      void device.stop();
+      void device.stop().catch(() => {});
       return { result: "failed", reason: "could-not-start" };
     }
     if (stale(target)) {
-      void device.stop();
+      void device.stop().catch(() => {});
       dropStale(target, going);
       return { result: "failed", reason: "could-not-start" };
     }
@@ -1606,8 +1635,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (typeof target === "string") return { refused: target };
         const going = activeOf(target.id);
         if (going === undefined) return { value: { result: "none" } };
-        endSignIn(target, going, "not-finished", false);
-        return { value: { result: "stopped" } };
+        return stopSignIn(target, going);
       },
       // A sign-in for a person at another computer: nothing opens here, and what the person needs
       // goes in this answer, to whoever asked, who alone may send its code.
@@ -1634,7 +1662,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const code = typeof payload.code === "string" ? payload.code.trim() : "";
         if (code === "" || code.length > SIGN_IN_CODE_MAX_CHARS || /[\s\p{Cc}]/u.test(code))
           return NOT_A_CODE;
-        const away = activeOf(target.id)?.away;
+        const going = activeOf(target.id);
+        const away = going?.over ? undefined : going?.away;
         if (away?.write === undefined || away.codeSent || away.by !== starterOf(caller))
           return NO_CODE_WAITED;
         if (!away.write(`${code}\n`)) return NO_CODE_WAITED;
@@ -1651,8 +1680,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (going === undefined) return { value: { result: "none" } };
         const by = starterOf(caller);
         if (going.away === undefined || (by !== null && going.away.by !== by)) return NOT_YOURS;
-        endSignIn(target, going, "not-finished", false);
-        return { value: { result: "stopped" } };
+        return stopSignIn(target, going);
       },
     },
     async close() {
@@ -1661,11 +1689,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       closing.abort();
       unwatchFolders();
       const ending = [...signIns.values()].map((going) => {
+        if (going.ending) return going.ending;
         going.over = true;
         going.stop();
         for (const cancel of going.cancel) cancel();
         going.cancel = [];
-        return going.child?.end();
+        return going.child?.end().catch(() => {});
       });
       signIns.clear();
       await Promise.all(ending);

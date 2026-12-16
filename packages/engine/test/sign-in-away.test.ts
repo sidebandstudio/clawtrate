@@ -172,6 +172,9 @@ function codexServer() {
     /** The start is left unanswered, as by an app-server that is slow. */
     holdStart: false,
     cancels: [] as unknown[],
+    holdCancel: false,
+    holdExit: false,
+    answerCancel: (_success: boolean) => {},
     deviceStops: 0,
   };
   const devices: { emit(frame: unknown): void; exit(): void }[] = [];
@@ -202,6 +205,11 @@ function codexServer() {
         }
         if (method === "account/login/cancel") {
           state.cancels.push(params);
+          if (state.holdCancel) {
+            state.answerCancel = (success) =>
+              reply(success ? { id, result: {} } : { id, error: { code: -32600, message: "no" } });
+            return;
+          }
           return reply({ id, result: {} });
         }
         reply({ id, error: { code: -32601, message: "unknown" } });
@@ -211,7 +219,7 @@ function codexServer() {
         return () => frames.off("frame", listener);
       },
       onExit(listener) {
-        const once = () => listener({ status: "error", error: "ended" });
+        const once = () => listener({ status: "cancelled" });
         exits.on("exit", once);
         return () => exits.off("exit", once);
       },
@@ -220,6 +228,7 @@ function codexServer() {
       transport,
       stop: () => {
         if (device) state.deviceStops += 1;
+        if (!state.holdExit) exits.emit("exit");
       },
     };
   };
@@ -250,11 +259,17 @@ async function awayEngine(options: { codex?: boolean } = {}) {
   const claude = claudeLooks();
   const codex = codexServer();
   const awayChildren: AwayChild[] = [];
+  const deadlines = { sleep: (ms: number) => new Promise<void>((done) => clock.after(ms, done)) };
   const agents = new Map<string, AgentAdapter>([
     ["claude", claude.adapter],
     ...(options.codex === false
       ? []
-      : [["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })] as const]),
+      : [
+          [
+            "codex",
+            new CodexAdapter({ version: "0.0.0", start: codex.start, clock: deadlines }),
+          ] as const,
+        ]),
   ]);
   const work = createAgentWork({
     record,
@@ -711,6 +726,62 @@ describe("Claude Code's sign-in from another computer", () => {
 });
 
 describe("Codex's sign-in from another computer", () => {
+  for (const answer of ["success", "refusal", "timeout", "no exit"] as const) {
+    it(`F-474: both stops wait for the old login and its program before another can start, cancel ${answer}`, async () => {
+      const engine = await awayEngine();
+      placeCodex(engine.folder);
+      const phone = await engine.device();
+      const again = await phone.hello();
+      const other = await engine.device();
+      const payload = { agent: "codex" };
+      const { state, devices } = engine.codex;
+      expect(await ask(phone.peer, "agent.sign-in.away", payload)).toMatchObject({
+        value: { result: "started" },
+      });
+      state.holdCancel = state.holdExit = true;
+      const answers: unknown[] = [];
+      const stop = (peer: Peer) =>
+        ask(peer, "agent.sign-in.away.stop", payload).then((answer) => answers.push(answer));
+      const first = stop(phone.peer);
+      await until(() => expect(state.cancels).toHaveLength(1));
+      const second = stop(again);
+      try {
+        expect(await ask(other.peer, "agent.sign-in.away.stop", payload)).toEqual(NOT_YOURS);
+        const stillHeld = async () => {
+          expect(await ask(engine.me, "agent.sign-in.away", payload)).toEqual({
+            value: { result: "failed", reason: "signing-in" },
+          });
+          expect(engine.entry("codex").signingIn).toBe(true);
+          expect(devices).toHaveLength(1);
+          expect(answers).toEqual([]);
+        };
+        await stillHeld();
+        expect(state.deviceStops).toBe(0);
+        if (answer === "timeout") engine.clock.advance(5_000);
+        else state.answerCancel(answer === "success");
+        await until(() => expect(state.deviceStops).toBe(1));
+        await stillHeld();
+      } finally {
+        state.holdCancel = state.holdExit = false;
+        state.answerCancel(false);
+        if (answer !== "no exit") devices[0]!.exit();
+        else engine.clock.advance(4_000);
+      }
+      await Promise.all([first, second]);
+      const result =
+        answer === "no exit"
+          ? { refused: "The sign-in couldn't be stopped." }
+          : { value: { result: "stopped" } };
+      expect(answers).toEqual([result, result]);
+      expect(state.cancels).toHaveLength(1);
+      expect(state.deviceStops).toBe(1);
+      expect(await ask(again, "agent.sign-in.away", payload)).toMatchObject({
+        value: { result: "started" },
+      });
+      expect(devices).toHaveLength(2);
+    });
+  }
+
   it("hands the device way's page and short code over, ignores another login, and ends signed in", async () => {
     const engine = await awayEngine();
     placeCodex(engine.folder);
