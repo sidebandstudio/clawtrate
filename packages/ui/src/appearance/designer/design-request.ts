@@ -38,13 +38,13 @@ export function designRequest(
 export const UNCHANGED_ART = "The drawing didn’t change. Try asking for a specific improvement.";
 
 // The checked change controls the merge. The model returns complete palettes,
-// style and layout, but cannot rename an existing theme or replace a local picture.
+// style and layout. Only a separate gallery copy uses the proposed name.
 export function applyDesign(
   reply: ExtendedTheme,
   current?: DesignedTheme,
 ): DesignedTheme | undefined {
-  const { light, dark, look, layout, scene } = reply;
-  if (reply.change === "ui") return current && { ...current, light, dark, look, layout };
+  const { name, light, dark, look, layout, scene } = reply;
+  if (reply.change === "ui") return current && { ...current, name, light, dark, look, layout };
   let art = reply.art;
   if (current?.art) {
     const before = current.art;
@@ -56,6 +56,6 @@ export function applyDesign(
     if (same && reply.change === "art") return;
     art = same ? before : keepDetails(before, art);
   }
-  if (reply.change === "art" && current) return { ...current, art };
-  return { name: current?.name ?? reply.name, light, dark, scene, look, layout, art };
+  if (reply.change === "art" && current) return { ...current, name, art };
+  return { name, light, dark, scene, look, layout, art };
 }

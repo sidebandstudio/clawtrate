@@ -265,3 +265,24 @@ it("rejects unchecked art on save and drops it alone from an unfamiliar theme fi
   expect(read).toMatchObject({ ok: true, scene: "night", dark: theme.dark });
   expect(read).not.toHaveProperty("art");
 });
+
+it("saves a late drawing separately with its proposed name and the original theme's interface", async () => {
+  const { store, ask, open } = device();
+  await ask("an inlet", design);
+  const original = store.shownTheme();
+  const pending = ask("add leaves to the drawing", { ...redrawn, name: "Autumn" });
+  store.chooseTheme("ocean");
+  const newer = store.shownTheme();
+  await expect(pending).resolves.toMatchObject({ saved: "Autumn" });
+  const reopened = open();
+  expect(reopened.shownTheme()).toEqual(newer);
+  expect(reopened.get().saved).toEqual([
+    {
+      ...original,
+      id: expect.any(String),
+      name: "Autumn",
+      art: { ...redrawn.art, scatter: expect.any(Array) },
+    },
+    original,
+  ]);
+});
