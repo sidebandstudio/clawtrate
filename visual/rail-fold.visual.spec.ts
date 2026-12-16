@@ -336,7 +336,14 @@ test.describe("F-626: sixteen bots, folded", () => {
     await foldButton(page).click();
     await atRest(page);
     const folded = await shownPictures(page);
-    expect(folded.length).toBeGreaterThan(1);
+    const room = await rail(page).evaluate((rail) => {
+      const [first, second] = rail.querySelectorAll(".rail-roster [data-bot] .presence");
+      const top = first!.getBoundingClientRect().top;
+      const step = second!.getBoundingClientRect().top - top;
+      const bottom = rail.querySelector(".rail-routines")!.getBoundingClientRect().top;
+      return Math.ceil((bottom - top - 2) / step);
+    });
+    expect(folded).toHaveLength(room);
     const shared = Math.min(folded.length, open.length);
     expect(folded.slice(0, shared)).toEqual(open.slice(0, shared));
     // The rest are in the list, under the ones shown.
