@@ -106,8 +106,11 @@ export function findHermesHomes({
           : undefined;
       if (root === undefined) add(dir, "hermes-home");
       else {
-        const name = lstatSync(dir).isSymbolicLink() ? basename(dir) : basename(realOrGiven(dir));
-        add(root, "hermes-home", name);
+        const entry = lstatSync(dir, { throwIfNoEntry: false });
+        if (entry) {
+          const name = entry.isSymbolicLink() ? basename(dir) : basename(realOrGiven(dir));
+          add(root, "hermes-home", name);
+        }
       }
     }
   }

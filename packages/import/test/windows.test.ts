@@ -1589,6 +1589,54 @@ describe("a memory file below a folder a link takes the place of", () => {
   });
 });
 
+describe("a Hermes profile that changes during discovery", () => {
+  it("still finds both default homes when the configured profile disappears", () => {
+    const root = realpathSync.native(tempDir("oc-find-"));
+    const local = join(root, "local");
+    const dir = join(root, "configured");
+    const coder = join(dir, "profiles", "coder");
+    mkdirSync(coder, { recursive: true });
+    mkdirSync(join(local, "hermes"), { recursive: true });
+    mkdirSync(join(root, ".hermes"));
+    const find = () =>
+      findHermesHomes({
+        home: root,
+        env: { HERMES_HOME: coder, LOCALAPPDATA: local },
+        platform: "win32",
+      });
+    const defaults = [
+      { dir: join(local, "hermes"), from: "local-app-data" },
+      { dir: join(root, ".hermes"), from: "default" },
+    ];
+    expect(find()).toEqual([{ dir, from: "hermes-home", profile: "coder" }, ...defaults]);
+    afterStat(coder, () => rmdirSync(coder));
+    expect(find()).toEqual(defaults);
+    expect(fake.stat).toBeUndefined();
+    expect(find()).toEqual(defaults);
+  });
+
+  it.each(["profile.yaml", "assets/avatar.png"])(
+    "refuses the picture when the profile changes after the look at %s",
+    (entry) => {
+      const dir = realpathSync.native(tempDir("oc-picture-"));
+      const coder = join(dir, "profiles", "coder");
+      const path = join(coder, "assets", "avatar.png");
+      write(path, "original");
+      expect(readHermesHome(dir).bots[1]?.picture).toEqual({ kind: "file", path });
+      afterLstat(join(coder, entry), () => {
+        renameSync(coder, join(dir, "saved"));
+        write(path, DECOY);
+        fake.calls.length = 0;
+      });
+      const home = readHermesHome(dir);
+      expect(fake.lstat).toBeUndefined();
+      expect(home.bots[1]?.picture).toBeUndefined();
+      expect(home.skipped).toContainEqual({ what: "picture", where: path, why: WHY.outside });
+      expect(callsAt(path)).toEqual([]);
+    },
+  );
+});
+
 describe("a root a link takes the place of", () => {
   /** A folder outside the home with a decoy in each file a bot's folder can have. */
   function away(at: string): string {

@@ -20,6 +20,7 @@ import {
   seeRoot,
   skipUnlessMissing,
   staysLocal,
+  stillLeads,
 } from "../files.ts";
 import type {
   OpenClawBot,
@@ -178,7 +179,7 @@ function readProfile(context: Context, id: string, profile: Profile, active: boo
   sweep(profile, id === DEFAULT, skipped);
   const meta = readProfileMeta(dir, seen, skipped);
   const owner = { home: context.homeId, agent: id };
-  const picture = readPicture(dir, skipped);
+  const picture = readPicture(profile, skipped);
   context.schedules.push(...readHermesSchedules(dir, seen, owner, skipped));
   const files = readFiles(profile, skipped);
   const settings = readProfileSettings(dir, seen, skipped);
@@ -257,9 +258,14 @@ function readFiles(profile: Profile, skipped: Skipped[]): OpenClawFile[] {
 }
 
 /** `assets/avatar.png`, `.jpg` or `.webp`: the first that is a file inside the profile. */
-function readPicture(dir: string, skipped: Skipped[]): OpenClawPicture | undefined {
+function readPicture(profile: Profile, skipped: Skipped[]): OpenClawPicture | undefined {
+  const { path: dir, seen } = profile;
   for (const rel of PICTURES) {
-    const found = findInside(dir, rel);
+    const found = stillLeads(dir, seen) ? findInside(dir, rel) : undefined;
+    if (!found || (isFile(found) && !stillLeads(dir, seen))) {
+      skipped.push({ what: "picture", where: join(dir, rel), why: WHY.outside });
+      return undefined;
+    }
     if (isFile(found)) return { kind: "file", path: found.path };
     skipUnlessMissing(
       skipped,
