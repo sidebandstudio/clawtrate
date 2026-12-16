@@ -55,13 +55,13 @@ const call = (id: string, name: string, args: Record<string, unknown>): ActionCa
   fromHistory: true,
 });
 
-const drawn = (c: ActionCall) => {
+const drawn = (c: ActionCall, context = env) => {
   let drawing!: ReturnType<typeof create>;
   act(() => {
     drawing = create(
       createElement(
         ActionEnvContext.Provider,
-        { value: env },
+        { value: context },
         createElement(ActionGroup, { members: [{ call: c, thought: null }], revision: 0 }),
       ),
     );
@@ -102,5 +102,96 @@ describe("#2811 F-430: a narrow command card keeps its command on one line", () 
     const open = rule(".action[open][data-command] .action-line");
     expect(open).toContain("display: block");
     expect(open).toContain("user-select: text");
+  });
+});
+
+describe("the engine's own tool rows", () => {
+  const engine = { ...env, on: "this Mac" };
+  const tools = [
+    ["rename_bot", "rename the bot", "Renaming the bot", "Renamed the bot"],
+    [
+      "set_bot_picture",
+      "change the bot's picture",
+      "Changing the bot's picture",
+      "Changed the bot's picture",
+    ],
+    ["send_file", "send a file", "Sending a file", "Sent a file"],
+    ["preview_page", "preview an HTML page", "Previewing an HTML page", "Previewed an HTML page"],
+    ["render_page", "render an HTML page", "Rendering an HTML page", "Rendered an HTML page"],
+    ["ask_question", "ask a question", "Asking a question", "Asked a question"],
+    ["start_task", "start a task", "Starting a task", "Started a task"],
+    ["message_bot", "message a bot", "Messaging a bot", "Messaged a bot"],
+    ["read_task", "read a task", "Reading a task", "Read a task"],
+    ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
+    ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
+    ["computer", "use the computer", "Using the computer", "Used the computer"],
+    ["future_tool", "use a tool", "Using a tool", "Used a tool"],
+  ] as const;
+  it.each(tools)("names %s from its code in each state", (name, base, running, done) => {
+    for (const [prefix, status, isError, label] of [
+      ["clawtrate: ", "running", false, running],
+      ["mcp__clawtrate__", "returned", false, done],
+      ["clawtrate: ", "returned", true, `Failed to ${base}`],
+      [
+        "mcp__clawtrate__",
+        "stopped",
+        false,
+        `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`,
+      ],
+    ] as const) {
+      const row = drawn(
+        {
+          ...call(name, prefix + name, {}),
+          status,
+          isError,
+          text: "Creating a different bot",
+          startedAt: null,
+        },
+        engine,
+      );
+      expect(
+        row.findAll((node) => node.type === "img" && node.props.alt === "Clawtrate"),
+      ).toHaveLength(1);
+      expect(classed(row, "action-object")[0]!.children).toEqual([label]);
+      expect(row.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toContain(
+        `${label} · Clawtrate`,
+      );
+    }
+  });
+
+  it("leaves other servers, ordinary calls, prose and app commands alone", () => {
+    for (const name of [
+      "make_bot",
+      "mcp__other__make_bot",
+      "mcp__clawtrate_extra__make_bot",
+      "mcp__clawtrate__other__make_bot",
+      "clawtrate_extra: make_bot",
+      "CLAWTRATE: make_bot",
+      "clawtrate: make_bot!",
+      "clawtrate: make_bot now",
+      "clawtrate: ",
+      "clawtrate:  make_bot",
+      `mcp__clawtrate__${"a".repeat(74)}`,
+      "clawtrate_make_bot",
+      "read",
+      "I called mcp__clawtrate__make_bot",
+      "/theme",
+      "Designing…",
+    ]) {
+      const row = drawn(
+        {
+          ...call("other", name, { description: "clawtrate: make_bot" }),
+          text: "mcp__clawtrate__make_bot",
+          gatewayTitle: "clawtrate: make_bot",
+        },
+        engine,
+      );
+      expect(
+        row.findAll((node) => node.type === "img"),
+        name,
+      ).toHaveLength(0);
+    }
+    const gateway = drawn(call("other", "clawtrate: make_bot", {}));
+    expect(gateway.findAll((node) => node.type === "img")).toHaveLength(0);
   });
 });

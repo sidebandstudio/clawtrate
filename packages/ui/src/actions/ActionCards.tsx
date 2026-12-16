@@ -48,6 +48,7 @@ import {
 import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import markUrl from "../assets/logo-mark.png";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
@@ -119,6 +120,87 @@ function seen(call: ActionCall, env: ActionEnv): ActionCall {
 
 // The line --------------------------------------------------------------------------
 
+// The two names the agent programs report for calls on the engine's own server.
+// A second "__" belongs to a different server, even if its name starts with ours.
+const OWN_TOOL = /^(?:mcp__clawtrate__|clawtrate: )([a-z][a-z0-9_]{0,72})$/;
+type ToolWords = [action: string, running: string, done: string];
+const TOOL_WORDS = new Map<string, ToolWords>([
+  ["rename_bot", ["rename the bot", "Renaming the bot", "Renamed the bot"]],
+  [
+    "set_bot_picture",
+    ["change the bot's picture", "Changing the bot's picture", "Changed the bot's picture"],
+  ],
+  ["send_file", ["send a file", "Sending a file", "Sent a file"]],
+  ["preview_page", ["preview an HTML page", "Previewing an HTML page", "Previewed an HTML page"]],
+  ["render_page", ["render an HTML page", "Rendering an HTML page", "Rendered an HTML page"]],
+  ["ask_question", ["ask a question", "Asking a question", "Asked a question"]],
+  ["start_task", ["start a task", "Starting a task", "Started a task"]],
+  ["message_bot", ["message a bot", "Messaging a bot", "Messaged a bot"]],
+  ["read_task", ["read a task", "Reading a task", "Read a task"]],
+  ["schedule_check_in", ["schedule a routine", "Scheduling a routine", "Scheduled a routine"]],
+  ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
+  ["computer", ["use the computer", "Using the computer", "Used the computer"]],
+]);
+const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
+
+/** Keep the call's detail, status and duration. Only its name and recorded state give the label. */
+function rowLine(call: ActionCall, env: ActionEnv): ActionLine & { clawtrate?: boolean } {
+  const line = lineOf(call, env.ctx);
+  const code = env.on !== undefined && line.kind === "tool" && OWN_TOOL.exec(call.name)?.[1];
+  if (!code || code.includes("__")) return line;
+  const [action, running, done] = TOOL_WORDS.get(code) ?? OTHER_TOOL;
+  let label: string;
+  switch (call.status) {
+    case "running":
+      label = running;
+      break;
+    case "returned":
+      label = call.isError ? `Failed to ${action}` : done;
+      break;
+    case "stopped":
+      label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
+      break;
+    case "cut-off":
+      label = `Failed to ${action}`;
+      break;
+    default:
+      // A call with no known result must never claim to have finished.
+      return { ...line, clawtrate: true, spoken: `${line.spoken} · Clawtrate` };
+  }
+  const took = tookOf(call);
+  const state =
+    line.state.type === "word"
+      ? line.state.word.toLowerCase()
+      : line.state.type === "elapsed"
+        ? "running"
+        : took === null
+          ? "done"
+          : actionWords.spokenSeconds(took);
+  const name = `${label} · Clawtrate`;
+  return {
+    ...line,
+    clawtrate: true,
+    verb: "",
+    object: label,
+    title: [name, line.detail].filter(Boolean).join(" · "),
+    spoken: [name, line.detail, state].filter(Boolean).join(", "),
+  };
+}
+
+function ActionIcon({
+  clawtrate,
+  working,
+  icon,
+}: {
+  clawtrate?: boolean | undefined;
+  working: boolean;
+  icon: ActionLine["icon"];
+}) {
+  if (clawtrate)
+    return <img className="action-mark" src={markUrl} alt="Clawtrate" width={16} height={16} />;
+  return working ? <Glyph state="working" /> : <KindIcon icon={icon} />;
+}
+
 /** "0:42" once something has run for more than 2 seconds. */
 function Elapsed({ since }: { since: number | null }) {
   const now = useNow(since !== null);
@@ -167,6 +249,7 @@ function Detail({
  * line keeps its element when a card becomes a fold.
  */
 function LineSummary({
+  clawtrate,
   verb,
   object,
   icon,
@@ -180,6 +263,7 @@ function LineSummary({
   spoken,
   title,
 }: {
+  clawtrate?: boolean | undefined;
   verb: string;
   object: string;
   icon: ActionLine["icon"];
@@ -198,9 +282,9 @@ function LineSummary({
       {/* One run of text in a narrow command card, "Ran cat AGENTS.md"; elsewhere two cells. */}
       <span className="action-line">
         <span className="action-sentence">
-          <span className="action-verb">{verb}</span>{" "}
+          {verb && <span className="action-verb">{verb}</span>}{" "}
           <span className="action-what">
-            {working ? <Glyph state="working" /> : <KindIcon icon={icon} />}
+            <ActionIcon clawtrate={clawtrate} working={working} icon={icon} />
             {object ? <span className="action-object">{object}</span> : null}
           </span>
         </span>{" "}
@@ -471,7 +555,7 @@ function keepWhenSelecting(event: MouseEvent<HTMLElement>) {
 function FoldRow({ member, revision }: { member: FeedMember; revision: number }) {
   const env = useActionEnv();
   const call = seen(member.call, env);
-  const line = lineOf(call, env.ctx);
+  const line = rowLine(call, env);
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(call.id), false);
   const working = (line.outcome === "running" || line.outcome === "review") && !line.leaves;
   return (
@@ -487,7 +571,7 @@ function FoldRow({ member, revision }: { member: FeedMember; revision: number })
     >
       <summary aria-label={line.spoken} title={line.title} onClick={keepWhenSelecting}>
         <span className="step-node">
-          {working ? <Glyph state="working" /> : <KindIcon icon={line.icon} />}
+          <ActionIcon clawtrate={line.clawtrate} working={working} icon={line.icon} />
         </span>
         <span className="step-title">{[line.verb, line.object].filter(Boolean).join(" ")}</span>
         <span className="step-detail">
@@ -552,7 +636,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
   const calls = members.map((m) => seen(m.call, env));
   const first = calls[0]!.id;
   const single = calls.length === 1;
-  const line = single ? lineOf(calls[0]!, env.ctx) : null;
+  const line = single ? rowLine(calls[0]!, env) : null;
   const fold = single ? null : foldLineOf(calls, env.ctx);
   // A card that was open becomes a fold that is open, with that card as its open first row.
   const [cardOpen, setCardOpen] = useView<boolean>(env.taskKey, viewKeys.call(first), false);
@@ -653,6 +737,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
         data-testid="tool-call"
       >
         <LineSummary
+          clawtrate={line.clawtrate}
           verb={line.verb}
           object={line.object}
           icon={line.icon}
