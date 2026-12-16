@@ -333,11 +333,14 @@ export function MessageActions({
     // top of what shows of it. Keep a 2 px margin at the edges of what shows and at what else
     // takes a touch, separate from the reach of the buttons' touch areas: the browser gives a
     // touch within a pixel of an edge to what lies past it.
-    const scroller = touched.current ? turn.closest<HTMLElement>(".transcript") : null;
+    const transcript = turn.closest<HTMLElement>(".transcript");
+    const scroller = touched.current ? transcript : null;
     const shown = scroller ? shownOf(scroller) : null;
     const reach = scroller ? reachPast(toolbar) : 0;
-    const first = shown ? shown.top + reach + 2 - turnBox.top : -Infinity;
-    const last = shown ? shown.bottom - reach - 2 - height - turnBox.top : Infinity;
+    // A mouse's bar on a bot's message, which may go below it, also stays where the transcript shows.
+    const view = shown ?? (role === "user" || !transcript ? null : shownOf(transcript));
+    const first = view ? view.top + reach + 2 - turnBox.top : -Infinity;
+    const last = view ? view.bottom - reach - 2 - height - turnBox.top : Infinity;
     const left =
       role === "user" ? box.left - turnBox.left - width - 6 : box.right - turnBox.left + 6;
     // Within the column: where there is no room beside it, it sits above the bubble's outer corner.
@@ -353,15 +356,25 @@ export function MessageActions({
         role === "user" ? box.left - turnBox.left : box.right - turnBox.left - width,
       ),
     );
-    const blocked =
-      scroller && shown
-        ? takenIn(scroller, shown, toolbar).map((area) => ({
-            top: area.top - turnBox.top - height - reach - 2,
-            right: area.right - turnBox.left + reach + 2,
-            bottom: area.bottom - turnBox.top + reach + 2,
-            left: area.left - turnBox.left - width - reach - 2,
-          }))
-        : [];
+    // A mouse's bar on a bot's message keeps off every message's words, its own among them, so it
+    // never reads as another message's.
+    const words =
+      scroller || role === "user"
+        ? []
+        : [
+            box,
+            ...[...(transcript ?? turn).querySelectorAll(".msg > .bubble")]
+              .filter((each) => !turn.contains(each))
+              .map((each) => each.getBoundingClientRect()),
+          ];
+    const blocked = [...(scroller && shown ? takenIn(scroller, shown, toolbar) : []), ...words].map(
+      (area) => ({
+        top: area.top - turnBox.top - height - reach - 2,
+        right: area.right - turnBox.left + reach + 2,
+        bottom: area.bottom - turnBox.top + reach + 2,
+        left: area.left - turnBox.left - width - reach - 2,
+      }),
+    );
     const nudged = Math.min(last, Math.max(first, top));
     const above = top - height - 4;
     // Under the bubble: its reactions and replies link, as far as a touch on them reaches. As in
@@ -382,6 +395,9 @@ export function MessageActions({
             { top: nudged, left },
           ]
         : []),
+      // A bot's reply spans the column, so above it is the message before: below it, past its
+      // reactions, beside the line of its actions.
+      ...(role === "user" ? [] : [{ top: Math.max(lowest, turnBox.height + 4), left: corner }]),
       { top: above, left: corner },
       { top: box.bottom - turnBox.top + 4, left: corner },
       { top: lowest, left: corner },
@@ -396,7 +412,8 @@ export function MessageActions({
       );
     setPlace(
       places.find(fits) ??
-        nearestFree(places[0]!, leftmost, rightmost, first, last, blocked) ??
+        // A mouse's bar with no free place goes where it shows, as it always has.
+        (scroller ? nearestFree(places[0]!, leftmost, rightmost, first, last, blocked) : null) ??
         places.find(shows) ??
         places[0]!,
     );
