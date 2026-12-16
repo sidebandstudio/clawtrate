@@ -99,6 +99,8 @@ export type Illustration =
 
 /** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
 export interface AskOnceInput {
+  /** Local diagnostics for an illustration only. Fixed check and field names, never program text. */
+  readonly onIllustrationIssue?: (line: string) => void;
   /** Ordered base64 PNG previews checked by the engine, without file names. */
   readonly images?: readonly string[];
   /** What is asked, as the person or the app wrote it: given to the program as words to answer. */

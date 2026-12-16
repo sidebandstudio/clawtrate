@@ -204,11 +204,20 @@ export class CodexAdapter implements AgentAdapter {
     const options = this.#options;
     const limit = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline("Codex", limit, async (signal) => {
-      const tools = await this.#toolServers(safe, signal, true);
-      signal.throwIfAborted();
-      const launch = imageLaunch(safe, tools, options.codexPath);
-      refuseNul(launch);
-      const process = (options.start ?? spawnCodex)(launch);
+      let process: CodexProcess;
+      let step = "tool server discovery";
+      try {
+        const tools = await this.#toolServers(safe, signal, true);
+        signal.throwIfAborted();
+        step = "program launch";
+        const launch = imageLaunch(safe, tools, options.codexPath);
+        refuseNul(launch);
+        process = (options.start ?? spawnCodex)(launch);
+      } catch {
+        signal.throwIfAborted();
+        input.onIllustrationIssue?.(step);
+        return { kind: "image-setup" } as const;
+      }
       return illustrate(process, safe, options.version, signal, options.clock);
     });
   }

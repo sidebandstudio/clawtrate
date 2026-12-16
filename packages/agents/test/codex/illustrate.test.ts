@@ -11,7 +11,20 @@ function setup(
   item: unknown = complete,
   provider = "openai",
   status = "completed",
+  options: {
+    reject?: string;
+    notify?: { at: string; method: string; once?: boolean };
+    rechecked?: unknown;
+    thread?: Record<string, unknown>;
+    auth?: Record<string, unknown>;
+    turn?: Record<string, unknown>;
+    launchFailure?: boolean;
+    listFailure?: boolean;
+  } = {},
 ) {
+  const issues: string[] = [];
+  let reads = 0;
+  let notified = false;
   const sent: Record<string, unknown>[] = [];
   let receive!: (frame: unknown) => void;
   const launches: CodexLaunch[] = [];
@@ -20,10 +33,14 @@ function setup(
   const adapter = new CodexAdapter({
     version: "1",
     startProgram: () => ({
-      ended: Promise.resolve({ code: 0, stdout: '[{"name":"tools","enabled":true}]' }),
+      ended: Promise.resolve({
+        code: options.listFailure ? 1 : 0,
+        stdout: '[{"name":"tools","enabled":true}]',
+      }),
       stop() {},
     }),
     start(launch) {
+      if (options.launchFailure) throw Error("private program text");
       launches.push(launch);
       return {
         stop,
@@ -38,9 +55,39 @@ function setup(
           send(value) {
             const frame = value as Record<string, unknown>;
             sent.push(frame);
+            if (options.reject && options.reject === frame.method) {
+              receive({
+                id: frame.id,
+                error: {
+                  code: -32601,
+                  message: "private error",
+                  data: { "private key": "private value" },
+                },
+              });
+              return;
+            }
+            if (
+              options.notify &&
+              options.notify.at === frame.method &&
+              (!notified || !options.notify.once)
+            ) {
+              notified = true;
+              receive({
+                method: options.notify.method,
+                params: {
+                  authMode: "private",
+                  planType: "private",
+                  "private key": "private value",
+                },
+              });
+            }
             const result =
               frame.method === "account/read"
-                ? { account, requiresOpenaiAuth: true }
+                ? {
+                    account: ++reads > 1 && "rechecked" in options ? options.rechecked : account,
+                    requiresOpenaiAuth: true,
+                    ...options.auth,
+                  }
                 : frame.method === "thread/start"
                   ? {
                       modelProvider: provider,
@@ -48,9 +95,10 @@ function setup(
                       thread: { id: "one" },
                       approvalPolicy: "never",
                       sandbox: { type: "readOnly", networkAccess: false },
+                      ...options.thread,
                     }
                   : frame.method === "turn/start"
-                    ? { turn: { id: "turn" } }
+                    ? { turn: { id: "turn", ...options.turn } }
                     : {};
             if (frame.id) receive({ id: frame.id, result });
             if (frame.method === "turn/start") {
@@ -81,16 +129,18 @@ function setup(
     cwd: "empty",
     home: "subscription",
     prompt: "river",
+    onIllustrationIssue: (reason) => issues.push(reason),
     model: "model",
     images: [data],
     signal: controller.signal,
   });
-  return { sent, launches, stop, result, controller, turn };
+  return { sent, launches, stop, result, controller, turn, issues };
 }
 
 it("uses the selected plan and one isolated turn, taking only an inline image", async () => {
   const job = setup();
   expect(await job.result).toEqual({ photo: "data:image/png;base64," + data });
+  expect(job.issues).toEqual([]);
   expect(job.launches[0]?.env).toEqual({ PATH: "bin", CODEX_HOME: "subscription" });
   expect(job.launches[0]?.args).toEqual(
     expect.arrayContaining([
@@ -160,4 +210,169 @@ it("stops the image process with its question", async () => {
   job.controller.abort();
   await job.result.catch(() => {});
   expect(job.stop).toHaveBeenCalledOnce();
+});
+
+it.each(["initialize", "account/read", "thread/start", "turn/start"])(
+  "names a missing %s capability without the RPC error text",
+  async (reject) => {
+    const job = setup(current, complete, "openai", "completed", { reject });
+    expect(await job.result).toEqual({ kind: "image-setup" });
+    expect(job.issues).toEqual([reject + " method unavailable"]);
+  },
+);
+
+it("reports a launch or tool discovery failure without the thrown message", async () => {
+  for (const [options, issue] of [
+    [{ launchFailure: true }, "program launch"],
+    [{ listFailure: true }, "tool server discovery"],
+  ] as const) {
+    const job = setup(current, complete, "openai", "completed", options);
+    expect(await job.result).toEqual({ kind: "image-setup" });
+    expect(job.issues).toEqual([issue]);
+  }
+});
+
+it("distinguishes authentication, sign-in kind and plan using only known field names", async () => {
+  for (const [account, reason] of [
+    [null, "authentication, requiresOpenaiAuth present, account present"],
+    [{ type: "private kind", "private key": "private text" }, "sign-in kind, type present"],
+    [{ type: "chatgpt" }, "plan, planType missing"],
+    [{ type: "chatgpt", planType: "private plan" }, "plan, planType present"],
+  ] as const) {
+    const job = setup(account);
+    expect(await job.result).toHaveProperty("kind");
+    expect(job.issues).toEqual(["account/read " + reason]);
+  }
+  const job = setup(current, complete, "openai", "completed", {
+    auth: { requiresOpenaiAuth: false },
+  });
+  expect(await job.result).toEqual({ kind: "image-setup" });
+  expect(job.issues).toEqual([
+    "account/read authentication, requiresOpenaiAuth present, account present",
+  ]);
+});
+
+it("names the thread check that refused the request and sends no brief", async () => {
+  for (const [thread, reason] of [
+    [{ modelProvider: "other" }, "provider, modelProvider present"],
+    [{ model: "other" }, "model, model present"],
+    [{ approvalPolicy: "other" }, "approval, approvalPolicy present"],
+    [{ sandbox: { type: "other" } }, "sandbox, type present"],
+    [
+      { sandbox: { type: "readOnly", "private key": "private value" } },
+      "network access, networkAccess missing",
+    ],
+    [{ thread: {} }, "thread identity, id missing"],
+  ] as const) {
+    const job = setup(current, complete, "openai", "completed", { thread });
+    expect(await job.result).toEqual({ kind: "image-setup" });
+    expect(job.issues).toEqual(["thread/start " + reason]);
+    expect(job.sent.some((x) => x.method === "turn/start")).toBe(false);
+  }
+});
+
+it("distinguishes a missing image tool, a failed tool and a result without inline pixels", async () => {
+  for (const [item, reason] of [
+    [
+      { type: "agentMessage", text: "private" },
+      "image tool, status present, error missing, items missing",
+    ],
+    [
+      { ...complete, status: "failed", failure: { type: "private" } },
+      "image status, status present, failure present",
+    ],
+    [
+      {
+        type: "imageGeneration",
+        status: "completed",
+        savedPath: "private",
+        fileId: "private",
+        "private key": "private",
+      },
+      "result format, result missing, fileId present, savedPath present",
+    ],
+    [
+      { ...complete, result: "private" },
+      "result format, result present, fileId missing, savedPath missing",
+    ],
+  ] as const) {
+    const job = setup(current, item);
+    expect(await job.result).toEqual({ kind: "image-empty" });
+    expect(job.issues).toHaveLength(1);
+    const step = item.type === "imageGeneration" ? "item/completed" : "turn/completed";
+    expect(job.issues[0]).toBe(step + " " + reason);
+  }
+});
+
+it("names an account change or a reroute without its contents", async () => {
+  for (const method of ["account/updated", "model/rerouted"]) {
+    const job = setup(current, complete, "openai", "completed", {
+      notify: { at: "thread/start", method },
+    });
+    expect(await job.result).toEqual({ kind: "image-setup" });
+    expect(job.issues).toEqual(["thread/start " + method]);
+  }
+});
+
+it("checks again after a startup notification races the first account read, then sends the brief once", async () => {
+  const notify = { at: "account/read", method: "account/updated", once: true };
+  const path = vi.fn(() => "private");
+  const item = {
+    ...complete,
+    failure: null,
+    get savedPath() {
+      return path();
+    },
+  };
+  const job = setup(current, item, "openai", "completed", { notify });
+  expect(await job.result).toEqual({ photo: "data:image/png;base64," + data });
+  expect(job.sent.map((x) => x.method)).toEqual([
+    "initialize",
+    "initialized",
+    "account/read",
+    "account/read",
+    "thread/start",
+    "turn/start",
+  ]);
+  expect(job.issues).toEqual([]);
+  expect(path).not.toHaveBeenCalled();
+});
+
+it("never sends the brief if the second account read is ineligible or cannot settle", async () => {
+  const notify = { at: "account/read", method: "account/updated", once: true };
+  for (const [options, kind] of [
+    [{ notify, rechecked: null }, "signed-out"],
+    [{ notify, rechecked: { type: "apiKey" } }, "image-access"],
+    [{ notify, rechecked: { type: "chatgpt", planType: "free" } }, "image-access"],
+    [{ notify: { ...notify, once: false } }, "image-setup"],
+  ] as const) {
+    const job = setup(current, complete, "openai", "completed", options);
+    expect(await job.result).toEqual({ kind });
+    expect(job.sent.map((x) => x.method)).toEqual([
+      "initialize",
+      "initialized",
+      "account/read",
+      "account/read",
+    ]);
+    expect(job.issues).toHaveLength(1);
+  }
+});
+
+it("verifies an account announcement during initialization with the first read", async () => {
+  const job = setup(current, complete, "openai", "completed", {
+    notify: { at: "initialized", method: "account/updated" },
+  });
+  expect(await job.result).toHaveProperty("photo");
+  expect(job.sent.filter((x) => x.method === "account/read")).toHaveLength(1);
+});
+
+it("reports the turn check that rejected otherwise usable inline artwork", async () => {
+  const different = setup(current, complete, "openai", "completed", { turn: { id: "other" } });
+  expect(await different.result).toEqual({ kind: "image-empty" });
+  expect(different.issues).toEqual(["turn/completed turn identity, id present"]);
+  const failed = setup(current, complete, "openai", "failed");
+  expect(await failed.result).toEqual({ kind: "image-empty" });
+  expect(failed.issues).toEqual([
+    "turn/completed turn completion, id present, status present, error missing",
+  ]);
 });

@@ -1269,3 +1269,29 @@ it("keeps a separate illustration request out of ordinary answers, even on failu
   expect(await response).toMatchObject({ kind: "stopped" });
   expect(ordinary).not.toHaveBeenCalled();
 });
+
+it("keeps the image check in the local log and the one setup refusal on the wire", async () => {
+  const log = vi.fn();
+  const { codex, connection } = engine(async () => ({ answer: "unused" }), {
+    reportsFirstOutput: true,
+    log,
+  });
+  Object.assign(codex, {
+    acceptsAskImages: true,
+    async illustrate(input: AskOnceInput) {
+      input.onIllustrationIssue?.("thread/start model, model missing");
+      return { kind: "image-setup" };
+    },
+  });
+  const ask = () => connection().ask({ illustration: true, wait: "long" });
+  const refusal = {
+    kind: "image-setup",
+    refused: "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.",
+  };
+  expect(await ask()).toEqual(refusal);
+  expect(log.mock.calls).toEqual([["Studio illustration: thread/start model, model missing"]]);
+  log.mockImplementation(() => {
+    throw Error("offline");
+  });
+  expect(await ask()).toEqual(refusal);
+});

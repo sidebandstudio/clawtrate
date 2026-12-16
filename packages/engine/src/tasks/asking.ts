@@ -506,7 +506,19 @@ export function createAsker(options: AskerOptions): Asker {
           signal: stop.signal,
         };
         if (illustration) {
-          const result = await unlessStopped(adapter.illustrate!(input), stop.signal);
+          const result = await unlessStopped(
+            adapter.illustrate!({
+              ...input,
+              onIllustrationIssue(line) {
+                try {
+                  options.log?.("Studio illustration: " + line);
+                } catch {
+                  // A broken local log must not change the refusal or strand a question.
+                }
+              },
+            }),
+            stop.signal,
+          );
           if (result === "stopped" || stop.signal.aborted) return stopped();
           if ("kind" in result) {
             const messages = {
