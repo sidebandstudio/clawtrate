@@ -9,6 +9,7 @@ import {
   nextRuns,
   openingDraft,
   problems,
+  nextRunLine,
   schedulePreview,
   shortestGap,
   usualZone,
@@ -392,12 +393,39 @@ describe("F-196: a new routine's time zone", () => {
     expect(problems(draft({ when: "once", date: "2026-12-01", time: "23:59" }), NOW)).toEqual({});
   });
 
+  it("F-195: schedulePreview shows clock times for later runs on the same day or at another time", () => {
+    const start = zonedTime(2026, 11, 18, 10, 0, NY);
+    const sameDay = schedulePreview(
+      draft({ when: "every", count: "15", unit: "minutes" }),
+      start,
+      "this Mac",
+    ).text;
+    expect(sameDay).toMatch(
+      /^Runs every 15 minutes\. Next: .+, then \d{1,2}:\d{2}\s[AP]M, \d{1,2}:\d{2}\s[AP]M\.$/u,
+    );
+
+    const acrossDays = schedulePreview(
+      draft({ when: "weekdays", time: "08:00", tz: NY }),
+      start,
+      "this Mac",
+    ).text;
+    expect(acrossDays).toContain("then Fri Nov 20, Mon Nov 23.");
+
+    const multiTimeCron = schedulePreview(
+      draft({ cron: "0 8,16 * * *", tz: NY }),
+      zonedTime(2026, 11, 18, 15, 0, NY),
+      "this Mac",
+    ).text;
+    expect(multiTimeCron).toContain("Next: Wed Nov 18, 4:00 PM");
+    expect(multiTimeCron).toContain("then Thu Nov 19 8:00 AM, 4:00 PM.");
+  });
+
   it("the schedule's line names its next run in short: the day and the time", () => {
     // Read in this device's own zone, whichever it is.
     const here = viewerZone();
     const start = zonedTime(2026, 11, 18, 10, 0, here);
     const line = (over: Partial<Draft>, at = start) =>
-      schedulePreview(draft(over), at, "this Mac").text;
+      nextRunLine(draft(over), at, "this Mac").text;
     expect(line({ when: "weekdays", time: "08:00", tz: here })).toBe(
       "Next run · Thu Nov 19 at 8:00 AM",
     );
