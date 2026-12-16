@@ -263,7 +263,9 @@ function skillsIgnoreCase(folder: string): boolean {
 /** Check the entire selection before writing even the first file of either skill. */
 function conflictingSkills(folder: string, skills: OpenClawSkill[]): Set<string> {
   const names = skills.map(skillName).filter((name) => name !== undefined);
-  const conflicts = new Set<string>();
+  // Two skills given one name, as a folder's name when one's own doesn't fit: neither comes over,
+  // whatever the destination's case rules.
+  const conflicts = new Set(names.filter((name, at) => names.indexOf(name) !== at));
   if (names.length === 0) return conflicts;
   try {
     const folders = walk(folder, ["skills"], false);

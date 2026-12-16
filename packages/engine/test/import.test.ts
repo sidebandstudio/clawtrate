@@ -1420,6 +1420,30 @@ describe("bringing bots over", () => {
     },
   );
 
+  it("F-727: leaves both skills behind when two would land in one folder, on any storage", async () => {
+    const root = realpathSync.native(tempDir("oc-same-"));
+    const dir = join(root, ".openclaw");
+    write(join(dir, "openclaw.json"), "{}");
+    const skill = (folder: string, name: string) => {
+      write(join(dir, "skills", folder, "SKILL.md"), `---\nname: ${name}\n---\n`);
+      write(join(dir, "skills", folder, folder + ".md"), name);
+    };
+    // A name with a space doesn't fit a folder, so this one comes as `Review` too.
+    skill("Review", "Review notes");
+    skill("other", "Review");
+    skill("plain", "plain");
+    const e = await engine({ home: root, env: {} });
+    const row = await importAll(e);
+    expect(row.status).toBe("done");
+    const bot = row.bots[0]!;
+    expect(readdirSync(join(e.botsRoot, bot.botId as string, "skills"))).toEqual(["plain"]);
+    expect(bot.came.skills).toBe(1);
+    expect(bot.left.skillNames).toBe(2);
+    expect(
+      bot.items?.filter((item) => item.code === "skillNames").map((item) => item.where),
+    ).toEqual(["Review", "other"].map((name) => join("skills", name)));
+  });
+
   it("counts a skill file it cannot write and goes on to the next bot", async () => {
     const made = makeHome();
     // A name Windows keeps for a device.
