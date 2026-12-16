@@ -15,7 +15,8 @@
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
 //   window.fileReadsHeld while true, every opening of a file waits (its loading state)
 //   window.fileReadsSeen when set to a list, every path read is added to it
-//   window.ledgerChanged when true, report/ledger.pdf (files=covers) reads as a new version
+//   window.ledgerChanged when true, report/ledger.pdf (files=covers) reads as a new version,
+//                        changed a minute later, in its reads and in the lists fetched after
 
 import {
   newRun,
@@ -468,6 +469,13 @@ function taskFiles(now: number, params: FileParams): FixtureFile[] {
   return files;
 }
 
+/** The ledger's new version, when a check asked for it (`window.ledgerChanged`), is a minute newer. */
+const ledgerChanged = (path: string) =>
+  path === "report/ledger.pdf" &&
+  (globalThis as { ledgerChanged?: boolean }).ledgerChanged === true;
+const changedAt = (file: FixtureFile, now: number) =>
+  now - file.ago * MINUTE + (ledgerChanged(file.path) ? MINUTE : 0);
+
 function toTaskFile(file: FixtureFile, now: number): TaskFile {
   const bytes = file.content ?? (file.text !== undefined ? utf8Bytes(file.text) : null);
   return {
@@ -477,7 +485,7 @@ function toTaskFile(file: FixtureFile, now: number): TaskFile {
     kind: file.kind,
     missing: file.missing === true,
     size: file.size ?? bytes?.length ?? null,
-    updatedAt: now - file.ago * MINUTE,
+    updatedAt: changedAt(file, now),
   };
 }
 
@@ -749,7 +757,7 @@ export function fileAnswers(now: number, params: FileParams) {
       name: file.path.split("/").pop()!,
       path,
       size: toTaskFile(file, now).size,
-      updatedAt: now - file.ago * MINUTE,
+      updatedAt: changedAt(file, now),
       mimeType: file.mimeType ?? null,
     };
     // A gateway's readers send no PDF at all.
@@ -763,10 +771,7 @@ export function fileAnswers(now: number, params: FileParams) {
     // A PDF, as the engine sends one: no view of the reader's draws it, so its whole bytes.
     // `window.ledgerChanged`: a check sets it to have the ledger read as a new version of itself.
     if (file.mimeType === "application/pdf" && file.content) {
-      const changed =
-        path === "report/ledger.pdf" &&
-        (globalThis as { ledgerChanged?: boolean }).ledgerChanged === true;
-      const content = changed ? pagesPdf("Ledger, revised", 6) : file.content;
+      const content = ledgerChanged(path) ? pagesPdf("Ledger, revised", 6) : file.content;
       return {
         status: "cannot-show",
         facts,
