@@ -105,6 +105,7 @@ function failureOf(end: AgentAskEnd | undefined): string {
     case "declined":
     case "incomplete":
     case "program-limit":
+    case "timed-out-first-reply":
     case "effort-not-offered":
     case "unsupported":
       return NO_THEME;

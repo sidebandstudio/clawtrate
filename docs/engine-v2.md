@@ -571,6 +571,10 @@ The theme designer uses [`agent.ask`](../packages/engine/src/tasks/asking.ts) to
 
 Across all connections the engine accepts up to three questions at once. A fourth gets `engine-busy` immediately. The engine starts no program and queues nothing for that request. The person can try again as soon as any question ends.
 
+Questions have 90 seconds in all when `wait` is absent or `"short"`. The app leaves it out. With `wait: "long"`, the engine allows an hour from the call's arrival and 10 minutes from program launch to the first message or reasoning. A program that cannot report first output keeps the short wait. Other values get `unsupported`.
+
+At the first limit reached, the engine stops the program and answers with `timed-out-first-reply` or `timed-out`. The adapter allows another 30 seconds as a backstop. Stop and both time limits discard late output and give the child two seconds to exit before killing it.
+
 ### Answers to a bot's questions
 
 A person's answer to a bot's question (`request.answer`, a request of kind `question`) is their own message in the task, naming the question it answers by its turn and id: `answers` on the message (`messages.answers_json`, migration 48). The request keeps the answer too (`answer_json`).

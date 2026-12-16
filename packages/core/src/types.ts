@@ -892,6 +892,7 @@ export type AskEndKind =
   | "engine-busy"
   | "closing"
   | "timed-out"
+  | "timed-out-first-reply"
   | "answer-too-long"
   | "wrong-shape"
   | "declined"
