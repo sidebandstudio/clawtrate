@@ -1702,6 +1702,85 @@ describe("the theme designer's Quality scale", () => {
     }
   });
 
+  it("carries to the next model the level the scale shows, never one kept for a model it no longer shows", async () => {
+    // The saved model is gone: the card falls back to Sonnet, at its own default, Medium.
+    const at = await card(
+      {
+        sonnet: { levels: ["low", "medium"], defaultLevel: "medium" },
+        new: { levels: ["low", "high", "max"], defaultLevel: "low" },
+      },
+      { subscription: "work", model: "gone", name: "Claude Code · Work", effort: "max" },
+    );
+    try {
+      expect(at.view.picker()).toBe("Choose theme model: Claude Code, Sonnet");
+      expect(at.shown()).toBe("Medium");
+      await at.choose("new");
+      // Medium isn't offered there: the new model's own default, not the Max kept for the gone one.
+      expect(at.shown()).toBe("Low");
+      expect(at.stored()).toEqual({
+        subscription: "work",
+        model: "new",
+        name: "Claude Code · Work",
+      });
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("with the saved model missing and the card fallen back, choosing a model offering Low and Max doesn't bring back the hidden Max", async () => {
+    const at = await card(
+      {
+        sonnet: { levels: ["low", "high"], defaultLevel: "high" },
+        new: { levels: ["low", "max"], defaultLevel: "low" },
+      },
+      { subscription: "work", model: "gone", effort: "max" },
+    );
+    try {
+      expect(at.shown()).toBe("High");
+      await at.choose("new");
+      expect(at.shown()).toBe("Low");
+      expect(at.stored()).not.toHaveProperty("effort");
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("still carries a level the person chose to a model that lists it, and keeps it", async () => {
+    const at = await card({
+      old: { levels: FIVE, defaultLevel: "medium" },
+      new: { levels: ["low", "max"], defaultLevel: "low" },
+    });
+    try {
+      await at.press(MORE_DETAIL);
+      expect(at.stored()).toMatchObject({ model: "old", effort: "max" });
+      await at.choose("new");
+      expect(at.shown()).toBe("Max");
+      expect(at.stored()).toMatchObject({ model: "new", effort: "max" });
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "max" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("carries a level the scale only started at to a model that lists it, shown and sent but not kept", async () => {
+    const at = await card({
+      old: { levels: FIVE, defaultLevel: "high" },
+      new: { levels: ["low", "high"], defaultLevel: "low" },
+    });
+    try {
+      expect(at.shown()).toBe("High");
+      await at.choose("new");
+      expect(at.shown()).toBe("High");
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "high" });
+      // Never chosen: /theme, which sends only a level chosen, sends none for it.
+      expect(at.stored()).not.toHaveProperty("effort");
+    } finally {
+      await at.view.close();
+    }
+  });
+
   it("re-reads the levels when the model changes: the level chosen stays where it is listed, else the model's default", async () => {
     const at = await card({
       old: { levels: FIVE, defaultLevel: "high" },
