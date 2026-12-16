@@ -26,7 +26,9 @@ async function inFolder(page: Page, query: string, folder: string, engine = fals
   await openFixture(page, query, "dark");
   if (engine) await onEngine(page);
   await listed(page);
-  await folderRow(page, "Otto's workspace").click();
+  await filesPanel(page)
+    .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+    .click();
   await folderRow(page, folder).click();
   await expect(page.getByRole("heading", { name: folder })).toBeVisible();
 }

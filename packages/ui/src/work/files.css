@@ -272,7 +272,7 @@
 }
 
 .work-sections:has(> #work-tabpanel-files:not([hidden]) > .files > .files-foot) {
-  scroll-padding-bottom: 112px;
+  scroll-padding-bottom: 80px;
 }
 
 .files:has(> .files-foot) {
@@ -286,9 +286,19 @@
   bottom: calc(-1 * var(--space-5));
   z-index: 1;
   margin: auto calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
-  padding: 6px var(--space-5) var(--space-4);
+  padding: 8px calc(var(--space-5) - 10px);
   border-top: 1px solid var(--border);
   background: var(--bg-pane);
+}
+
+/* One line: the folder, the word and the chevron, centred in the row. */
+.files-foot .file-row {
+  grid-template-rows: auto;
+  font-weight: var(--weight-medium);
+}
+
+.files-foot .file-row > :is(.file-icon, .chevron) {
+  grid-row: 1;
 }
 
 .skeleton-row {

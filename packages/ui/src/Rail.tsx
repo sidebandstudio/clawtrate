@@ -2877,6 +2877,7 @@ export function Rail({
         <button
           type="button"
           className="icon-button settings-gear"
+          data-variant="quiet"
           aria-label="Settings"
           title={`Settings (${settingsKeys})`}
           onClick={() => onOpenSettings()}

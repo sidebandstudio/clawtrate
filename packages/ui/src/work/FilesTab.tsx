@@ -755,10 +755,10 @@ function TaskLevel({
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
       : null;
 
-  // Held at the Library's foot: the lists scroll above it.
+  // One row held at the Library's foot, the lists scrolling above it: the folder, "Workspace" and
+  // the chevron. Its name says whose workspace it is and what it holds.
   const workspaceRow = (
     <div className="files-foot">
-      <h3>Workspace</h3>
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
         <li>
           <button
@@ -771,9 +771,7 @@ function TaskLevel({
             <span className="file-icon" aria-hidden="true">
               <FolderIcon />
             </span>
-            <span className="file-name">{bot}'s workspace</span>
-            <span className="file-time" />
-            <span className="file-sub">All files, by folder</span>
+            <span className="file-name">Workspace</span>
             <BackIcon className="chevron forward" />
           </button>
         </li>
