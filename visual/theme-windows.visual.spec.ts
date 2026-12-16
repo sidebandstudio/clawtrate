@@ -177,7 +177,7 @@ test.describe("F-786: two windows on one device", () => {
     await answer(page, MIDNIGHT);
     const saved = page.getByTestId("theme-saved");
     await expect(saved).toContainText("Created Midnight Gold for this session.");
-    await saved.getByRole("button", { name: "Undo: saved Midnight Gold" }).click();
+    await saved.getByRole("button", { name: "Undo creating Midnight Gold" }).click();
     const line = page.getByTestId("theme-line");
     await expect(line).toHaveText("Changes last for this session. Export a theme to keep a copy.");
     // Session-only changes are an ordinary status in the reply.

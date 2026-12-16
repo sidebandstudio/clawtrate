@@ -37,7 +37,7 @@ export function savedUndo(
 ): ReplyUndo {
   const theme = store.shownTheme();
   return {
-    label: "Undo: saved " + theme.name,
+    label: "Undo creating " + theme.name,
     available: () =>
       undoable(session.get()).some((each) => each.turn === turn) &&
       store
@@ -62,7 +62,7 @@ function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
     action = pick.kind === "mode" ? "appearance change" : "theme switch";
     note = line(store.undoPick());
     undo = once(
-      "Undo: restore " + action,
+      "Undo going back to " + store.shownTheme().name,
       () =>
         [pick.set.light, pick.set.dark].every(
           (id) => !id || store.catalog().some((theme) => theme.id === id),
@@ -76,12 +76,12 @@ function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
     const after = store.get();
     const index = before.saved.findIndex((theme) => !after.saved.includes(theme));
     const theme = before.saved[index];
-    if (!theme) return { reply: note ?? "You’re already at your first theme." };
+    if (!theme) return { reply: note ?? "There's nothing to undo." };
     const replacement = after.saved.find((t) => t.id === theme.id);
     const prior = { mode: before.mode, light: before.light, dark: before.dark };
     const restored = { mode: after.mode, light: after.light, dark: after.dark };
     undo = once(
-      "Undo: restore " + theme.name,
+      "Undo going back to " + store.shownTheme().name,
       () =>
         saved.live?.() !== false &&
         store.get().saved.find((t) => t.id === theme.id) === replacement &&
@@ -92,7 +92,7 @@ function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
         return result;
       },
     );
-  } else return { reply: "You’re already at your first theme." };
+  } else return { reply: "There's nothing to undo." };
   const reply = `Undid the ${action}. ${store.shownTheme().name} is active.`;
   return { reply: note ? reply + " " + note : reply, undo };
 }
@@ -126,17 +126,21 @@ export function localThemeReply(
   const previous = store.picks().at(-1);
   let kept: boolean;
   let text: string;
+  let label: string;
   if (key === "light" || key === "dark" || key === "system") {
     kept = store.chooseMode(key);
+    label = key === "system" ? "Undo following the system" : `Undo ${key} mode`;
     text =
       key === "system" ? "Following your system appearance." : `${active()} is in ${key} mode.`;
   } else if (key === "reset") {
     kept = store.chooseTheme(DEFAULT_THEME_ID);
+    label = "Undo reset";
     text = "Restored Clawtrate. Your saved themes are still here.";
   } else {
     const saved = store.get().saved.find((theme) => theme.name.toLowerCase() === key);
     if (!saved) return undefined;
     kept = store.chooseTheme(saved.id);
+    label = "Undo switching to " + saved.name;
     text = `${active()} is active.`;
   }
   const reply = kept ? text : text + " " + SESSION_LINE;
@@ -145,7 +149,7 @@ export function localThemeReply(
   return {
     reply,
     undo: {
-      label: "Undo: /theme " + words,
+      label,
       available: () => store.hasPick(pick.id),
       run: () => line(store.undoPick(pick.id)),
     },

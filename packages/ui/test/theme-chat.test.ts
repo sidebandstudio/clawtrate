@@ -70,6 +70,22 @@ describe("Local theme commands", () => {
     expect(store.get().mode).toBe("system");
     expect(invoke).not.toHaveBeenCalled();
   });
+  it("names each change for its own Undo and names the theme reached by going back", async () => {
+    const { answer, host, store, session } = setup();
+    expect(answer("undo")).toEqual({ reply: "There's nothing to undo." });
+    session.type("Winter Sky");
+    await session.ask(host, { subscription: "work", model: "sonnet" });
+    expect(savedUndo(store, session, session.get().turns[0]!.id).label).toBe(
+      "Undo creating Winter Sky",
+    );
+    expect(answer("light")?.undo?.label).toBe("Undo light mode");
+    expect(answer("dark")?.undo?.label).toBe("Undo dark mode");
+    expect(answer("system")?.undo?.label).toBe("Undo following the system");
+    expect(answer("reset")?.undo?.label).toBe("Undo reset");
+    expect(answer("winter sky")?.undo?.label).toBe("Undo switching to Winter Sky");
+    expect(answer("undo")?.undo?.label).toBe("Undo going back to Clawtrate");
+    expect(answer("undo")?.undo?.label).toBe("Undo going back to Winter Sky");
+  });
   it("offers no Undo for information, an unchanged selection or an empty history", () => {
     const { answer, store, invoke } = setup();
     for (const words of [
@@ -144,6 +160,7 @@ describe("Local theme commands", () => {
     const turn = session.get().turns[0]!;
     const create = savedUndo(store, session, turn.id);
     const undone = answer("undo")!;
+    expect(undone.undo?.label).toBe("Undo going back to Clawtrate");
     expect(store.get().saved).toEqual([]);
     expect(create.available()).toBe(false);
     session.type("a new draft");
@@ -208,7 +225,7 @@ describe("Local theme commands", () => {
     expect(run("undo")).toBe("Undid the appearance change. Ocean is active.");
     expect(run("undo")).toBe("Undid the theme switch. Winter Sky is active.");
     expect(run("undo")).toBe("Undid the new theme. " + before + " is active.");
-    expect(run("undo")).toBe("You’re already at your first theme.");
+    expect(run("undo")).toBe("There's nothing to undo.");
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(store.get().saved).toHaveLength(0);
   });

@@ -140,21 +140,24 @@ test("exact theme commands answer locally and a longer description still asks St
   await local("light", "Midnight Gold is in light mode.");
   await expect(page.getByTestId("theme-saved")).toHaveCount(1);
   await expect(exchanges.nth(1).getByRole("button")).toHaveCount(0);
-  const light = exchanges.nth(2).getByRole("button", { name: "Undo: /theme light" });
+  const light = exchanges.nth(2).getByRole("button", { name: "Undo light mode" });
   await expect(light).toBeVisible();
   await local("undo", "Undid the appearance change. Midnight Gold is active.");
   await expect(page.getByTestId("theme-saved")).toHaveCount(1);
   await expect(light).toHaveCount(0);
-  await exchanges.last().getByRole("button", { name: "Undo: restore appearance change" }).click();
+  await exchanges.last().getByRole("button", { name: "Undo going back to Midnight Gold" }).click();
   await expect(light).toBeVisible();
   await local("system", "Following your system appearance.");
+  await expect(exchanges.last().getByRole("button")).toHaveAccessibleName(
+    "Undo following the system",
+  );
   await local("dark", "Midnight Gold is in dark mode.");
-  await expect(exchanges.last().getByRole("button", { name: "Undo: /theme dark" })).toBeVisible();
+  await expect(exchanges.last().getByRole("button", { name: "Undo dark mode" })).toBeVisible();
   await local("reset", "Restored Clawtrate. Your saved themes are still here.");
-  await expect(exchanges.last().getByRole("button", { name: "Undo: /theme reset" })).toBeVisible();
+  await expect(exchanges.last().getByRole("button", { name: "Undo reset" })).toBeVisible();
   await local("midnight gold", "Midnight Gold is active.");
   await expect(
-    exchanges.last().getByRole("button", { name: "Undo: /theme midnight gold" }),
+    exchanges.last().getByRole("button", { name: "Undo switching to Midnight Gold" }),
   ).toBeVisible();
   await local("what is my current theme?", /Midnight Gold uses #101828/);
   await expect(exchanges.last().getByRole("button")).toHaveCount(0);
@@ -206,7 +209,7 @@ test("a bot reply stays between two Studio exchanges across a fresh engine snaps
   expect(engine.hasTask(key)).toBe(false);
   await expect.poll(() => engine.hasTask(key)).toBe(true);
   await expect(rows).toHaveText(order);
-  await transcript.getByRole("button", { name: "Undo: /theme light" }).click();
+  await transcript.getByRole("button", { name: "Undo light mode" }).click();
   expect(engine.turns).toEqual(["Hello"]);
   expect(await heldBy(botId)).toEqual({ items: 2, runs: 1 });
 });
@@ -237,7 +240,7 @@ test("F-776: Undo on the Studio reply puts back the theme that was in use", asyn
   await expect(notice).toContainText(
     "Created and saved Midnight Gold. Find it in Settings → Appearance.",
   );
-  await notice.getByRole("button", { name: "Undo: saved Midnight Gold" }).click();
+  await notice.getByRole("button", { name: "Undo creating Midnight Gold" }).click();
   await expect.poll(() => ground(page)).toBe(before);
   await expect(notice).toHaveCount(0);
 });
