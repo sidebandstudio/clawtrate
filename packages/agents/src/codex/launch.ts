@@ -54,11 +54,12 @@ const isOnly = (list: unknown, value: string): boolean =>
 
 /**
  * Whether `folder`, the package Codex's script finds for this processor as `@openai/codex-<tag>`,
- * is the one Codex's own package, in `codex`, names. npm puts it in a folder of that name. pnpm
- * puts the package that name stands for, `npm:@openai/codex@<version>-<tag>`, in a folder of
- * Codex's own name, and links the name to it: then Codex's manifest declares exactly that, for its
- * own version, and that package's manifest names `@openai/codex` at that version, for `win32` on
- * this processor alone. Codex's manifest is read first, so no other is read unless it declares one.
+ * is the one Codex's own package, in `codex`, names: `npm:@openai/codex@<version>-<tag>`. npm puts
+ * it in a folder of that name; pnpm in a folder of Codex's own name, and links the name to it.
+ * Either way Codex's manifest declares exactly that, for its own version, and that package's
+ * manifest names `@openai/codex` at that version, for `win32` on this processor alone, so a package
+ * an earlier or interrupted install left is none. Codex's manifest is read first, so no other is
+ * read unless it declares one.
  */
 function isCodexPlatform(
   folder: string,
@@ -67,8 +68,12 @@ function isCodexPlatform(
   host: LaunchHost,
 ): boolean {
   const name = `codex-${tag}`;
-  if (isPackage(folder, ["node_modules", "@openai", name], host)) return true;
-  if (!isPackage(folder, CODEX_NAME, host) || !isPackage(codex, CODEX_NAME, host)) return false;
+  if (
+    !isPackage(folder, ["node_modules", "@openai", name], host) &&
+    !isPackage(folder, CODEX_NAME, host)
+  )
+    return false;
+  if (!isPackage(codex, CODEX_NAME, host)) return false;
   const own = packageManifest(codex, host);
   if (own?.name !== "@openai/codex" || typeof own.version !== "string") return false;
   const version = `${own.version}-${tag}`;

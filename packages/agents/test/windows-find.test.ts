@@ -100,14 +100,18 @@ const npmClaude = (launcher = npmProgramLauncher(CLAUDE_ENTRY)) => ({
   [`${NPM}\\${CLAUDE_ENTRY}`]: PROGRAM,
 });
 
-/** Codex as npm installs it: its launcher, its script, and the program of each processor's package. */
+/**
+ * Codex as npm installs it: its launcher, its script, its manifest, and each processor's package,
+ * under the name Codex declares it by, with its manifest and program.
+ */
 const CODEX_PLATFORMS = `${NPM}\\node_modules\\@openai\\codex\\node_modules\\@openai`;
 const npmCodex = () => ({
   [`${NPM}\\codex.cmd`]: npmScriptLauncher(CODEX_ENTRY),
   [`${NPM}\\${CODEX_ENTRY}`]: "a script",
-  [`${CODEX_PLATFORMS}\\codex-win32-x64\\package.json`]: "{}",
+  [`${NPM}\\node_modules\\@openai\\codex\\package.json`]: codexManifest(),
+  [`${CODEX_PLATFORMS}\\codex-win32-x64\\package.json`]: platformManifest(),
   [`${CODEX_PLATFORMS}\\codex-win32-x64\\${CODEX_X64}`]: PROGRAM,
-  [`${CODEX_PLATFORMS}\\codex-win32-arm64\\package.json`]: "{}",
+  [`${CODEX_PLATFORMS}\\codex-win32-arm64\\package.json`]: platformManifest("win32-arm64"),
   [`${CODEX_PLATFORMS}\\codex-win32-arm64\\vendor\\aarch64-pc-windows-msvc\\bin\\codex.exe`]:
     PROGRAM,
 });
@@ -716,7 +720,7 @@ describe("pnpm 11's global install on Windows, with the platform passed in", () 
     );
   });
 
-  it("reads Codex's manifest, then its processor's package's only when Codex declares it, and none for npm's layout or Claude Code", async () => {
+  it("reads Codex's manifest, then its processor's package's only when Codex declares it, in npm's layout too, and none for Claude Code", async () => {
     const reading = (host: LaunchHost) => {
       const read: string[] = [];
       return {
@@ -745,11 +749,19 @@ describe("pnpm 11's global install on Windows, with the platform passed in", () 
     };
     expect(await findCodex(pathOf(BIN), undefined, bounded)).toBeUndefined();
 
+    const npmOwn = `${NPM}\\node_modules\\@openai\\codex\\package.json`;
     const npm = reading(windowsHost(npmCodex()));
     expect(await findCodex(pathOf(NPM), undefined, npm.host)).toBe(
       `${CODEX_PLATFORMS}\\codex-win32-x64\\${CODEX_X64}`,
     );
-    expect(npm.read).toEqual([`${NPM}\\codex.cmd`]);
+    expect(npm.read).toEqual([
+      `${NPM}\\codex.cmd`,
+      npmOwn,
+      `${CODEX_PLATFORMS}\\codex-win32-x64\\package.json`,
+    ]);
+    const npmUndeclared = reading(windowsHost({ ...npmCodex(), [npmOwn]: codexManifest({}) }));
+    expect(await findCodex(pathOf(NPM), undefined, npmUndeclared.host)).toBeUndefined();
+    expect(npmUndeclared.read).toEqual([`${NPM}\\codex.cmd`, npmOwn]);
     const claude = reading(pnpm11Claude());
     expect(await findClaude(pathOf(BIN), undefined, claude.host)).toBe(
       `${CLAUDE_STORE}\\bin\\claude.exe`,
@@ -850,7 +862,8 @@ describe("a project's npm install on Windows, with the platform passed in", () =
     [`${PROJECT}\\${CLAUDE_ENTRY}`]: PROGRAM,
     [`${BIN}\\codex.cmd`]: npmScriptLauncher(local(CODEX_ENTRY)),
     [`${PROJECT}\\${CODEX_ENTRY}`]: "a script",
-    [`${PLATFORM}\\package.json`]: "{}",
+    [`${MODULES}\\@openai\\codex\\package.json`]: codexManifest(),
+    [`${PLATFORM}\\package.json`]: platformManifest(),
     [`${PLATFORM}\\${CODEX_X64}`]: PROGRAM,
   });
   const project = (files: Record<string, string> = {}, links: Record<string, string> = {}) =>
@@ -909,13 +922,17 @@ describe("a project's npm install on Windows, with the platform passed in", () =
       // Codex's package for this processor a link out of the project, or only above it, where
       // Node would look next.
       project(
-        { [`${outside}\\p\\package.json`]: "{}", [`${outside}\\p\\${CODEX_X64}`]: PROGRAM },
+        {
+          [`${outside}\\p\\package.json`]: platformManifest(),
+          [`${outside}\\p\\${CODEX_X64}`]: PROGRAM,
+        },
         { [PLATFORM]: `${outside}\\p` },
       ),
       windowsHost({
         [`${BIN}\\codex.cmd`]: npmScriptLauncher(local(CODEX_ENTRY)),
         [`${PROJECT}\\${CODEX_ENTRY}`]: "a script",
-        "C:\\work\\node_modules\\@openai\\codex-win32-x64\\package.json": "{}",
+        [`${MODULES}\\@openai\\codex\\package.json`]: codexManifest(),
+        "C:\\work\\node_modules\\@openai\\codex-win32-x64\\package.json": platformManifest(),
         [`C:\\work\\node_modules\\@openai\\codex-win32-x64\\${CODEX_X64}`]: PROGRAM,
       }),
       // The launcher's `.bin` a link elsewhere, a `.bin` outside a `node_modules`, a path that
@@ -1091,7 +1108,7 @@ describe("a project's pnpm install on Windows, with the platform passed in", () 
       // The processor's package only at the project's top, outside its store, where Node looks next.
       windowsHost({
         ...without(projectFiles(), `${PLATFORM}\\package.json`, program),
-        [`${MODULES}\\@openai\\codex-win32-x64\\package.json`]: "{}",
+        [`${MODULES}\\@openai\\codex-win32-x64\\package.json`]: platformManifest(),
         [`${MODULES}\\@openai\\codex-win32-x64\\${CODEX_X64}`]: PROGRAM,
       }),
       // A path two folders deep in the store, or that climbs out of it, and npm's launcher with
@@ -1417,6 +1434,78 @@ describe("Codex on Windows, with the platform passed in", () => {
     );
   });
 
+  it("takes npm's package for this processor only as Codex declares it, never one an earlier or interrupted install left", async () => {
+    const own = `${NPM}\\node_modules\\@openai\\codex\\package.json`;
+    const platform = `${CODEX_PLATFORMS}\\codex-win32-x64\\package.json`;
+    const program = `${CODEX_PLATFORMS}\\codex-win32-x64\\${CODEX_X64}`;
+    const later = (tag: string) => `npm:@openai/codex@0.178.0-${tag}`;
+    const refused: Record<string, string | undefined>[] = [
+      // Codex updated past the package beside it, or that package past Codex.
+      {
+        [own]: codexManifest(
+          {
+            "@openai/codex-win32-x64": later("win32-x64"),
+            "@openai/codex-win32-arm64": later("win32-arm64"),
+          },
+          "0.178.0",
+        ),
+      },
+      { [platform]: platformManifest("win32-x64", { version: "0.178.0-win32-x64" }) },
+      // Codex's manifest gone, unreadable, or declaring nothing for this processor.
+      { [own]: undefined },
+      { [own]: "{" },
+      { [own]: codexManifest({}) },
+      // The package's manifest gone, unreadable, or not Codex's for Windows on this processor.
+      ...[undefined, "", "{", "null", "[]", "{}"].map((text) => ({ [platform]: text })),
+      ...[
+        { name: "@openai/codex-win32-x64" },
+        { name: "@someone/codex" },
+        { version: "0.177.3" },
+        { os: ["linux"] },
+        { os: ["win32", "linux"] },
+        { cpu: ["arm64"] },
+        { cpu: "x64" },
+      ].map((more) => ({ [platform]: platformManifest("win32-x64", more) })),
+    ];
+    for (const change of refused) {
+      const files: Record<string, string> = { ...npmCodex() };
+      for (const [path, text] of Object.entries(change))
+        if (text === undefined) delete files[path];
+        else files[path] = text;
+      expect(
+        await findCodex(pathOf(NPM), undefined, windowsHost(files)),
+        JSON.stringify(change),
+      ).toBeUndefined();
+    }
+    // As published, at another version: taken.
+    const next = {
+      ...npmCodex(),
+      [own]: codexManifest(
+        {
+          "@openai/codex-win32-x64": later("win32-x64"),
+          "@openai/codex-win32-arm64": later("win32-arm64"),
+        },
+        "0.178.0",
+      ),
+      [platform]: platformManifest("win32-x64", { version: "0.178.0-win32-x64" }),
+    };
+    expect(await findCodex(pathOf(NPM), undefined, windowsHost(next))).toBe(program);
+    // A Codex that brings its program in its own package, with no package for the processor, is
+    // taken as its script takes it, with no manifest read.
+    const bundled = `${NPM}\\node_modules\\@openai\\codex\\${CODEX_X64}`;
+    expect(
+      await findCodex(
+        pathOf(NPM),
+        undefined,
+        windowsHost({
+          [`${NPM}\\codex.cmd`]: npmScriptLauncher(CODEX_ENTRY),
+          [`${NPM}\\${CODEX_ENTRY}`]: "a script",
+          [bundled]: PROGRAM,
+        }),
+      ),
+    ).toBe(bundled);
+  });
+
   it("finds pnpm's package beside it through its links, or else the program in its own package", async () => {
     // pnpm's store holds the alias Codex declares under Codex's own name, at its version.
     const pnpmStore = `${PNPM}\\global\\5\\.pnpm`;
@@ -1467,7 +1556,7 @@ describe("Codex on Windows, with the platform passed in", () => {
       windowsHost(
         {
           ...files,
-          "C:\\Outside\\codex-win32-x64\\package.json": "{}",
+          "C:\\Outside\\codex-win32-x64\\package.json": platformManifest(),
           [`C:\\Outside\\codex-win32-x64\\${CODEX_X64}`]: PROGRAM,
         },
         { [`${CODEX_PLATFORMS}\\codex-win32-x64`]: "C:\\Outside\\codex-win32-x64" },
@@ -1512,7 +1601,8 @@ describe("Codex on Windows, with the platform passed in", () => {
             {
               [`${NPM}\\codex.cmd`]: npmScriptLauncher(CODEX_ENTRY),
               [`${NPM}\\${CODEX_ENTRY}`]: "a script",
-              [`${other}\\package.json`]: other === codex ? codexManifest() : "{}",
+              [`${codex}\\package.json`]: codexManifest(),
+              [`${other}\\package.json`]: other === codex ? codexManifest() : platformManifest(),
               [`${other}\\${program}`]: PROGRAM,
             },
             { [platform]: other },
@@ -1626,7 +1716,8 @@ describe("Codex on Windows, with the platform passed in", () => {
         {
           ...withoutScript,
           [`${outside}\\bin\\codex.js`]: "a script",
-          [`${outside}\\node_modules\\@openai\\codex-win32-x64\\package.json`]: "{}",
+          [`${outside}\\package.json`]: codexManifest(),
+          [`${outside}\\node_modules\\@openai\\codex-win32-x64\\package.json`]: platformManifest(),
           [`${outside}\\node_modules\\@openai\\codex-win32-x64\\${CODEX_X64}`]: PROGRAM,
         },
         { [`${NPM}\\${CODEX_ENTRY}`]: `${outside}\\bin\\codex.js` },
@@ -1693,7 +1784,9 @@ describe("Codex on Windows, with the platform passed in", () => {
     const host: LaunchHost = {
       ...found,
       read: (path) =>
-        (reads += 1) === 1 ? found.read!(path) : npmScriptLauncher(`..\\elsewhere\\${CODEX_ENTRY}`),
+        !path.endsWith("codex.cmd") || (reads += 1) === 1
+          ? found.read!(path)
+          : npmScriptLauncher(`..\\elsewhere\\${CODEX_ENTRY}`),
     };
     const input = { cwd: "C:\\work\\bot", instructions: "", env: pathOf(NPM) };
     expect(await codexSessionLaunch(input, undefined, host)).toEqual({
@@ -1780,7 +1873,10 @@ describe("the environment Codex starts with on Windows, with the platform passed
   it("is what Codex's script hands it, for every start npm's launcher leads to, each from one look", async () => {
     const found = windowsHost(npmCodex());
     let reads = 0;
-    const host: LaunchHost = { ...found, read: (path) => ((reads += 1), found.read!(path)) };
+    const host: LaunchHost = {
+      ...found,
+      read: (path) => ((reads += path.endsWith("codex.cmd") ? 1 : 0), found.read!(path)),
+    };
     /** One look's worth of reading: the launcher's text, once. */
     const once = async <T>(start: () => Promise<T>): Promise<T> => {
       reads = 0;
@@ -2140,12 +2236,13 @@ describe.runIf(process.platform === "win32")("on this Windows computer", () => {
     const claude = place(join(npm, CLAUDE_ENTRY));
     place(join(npm, "codex.cmd"), npmScriptLauncher(CODEX_ENTRY));
     place(join(npm, CODEX_ENTRY), "a script");
+    place(join(npm, "node_modules\\@openai\\codex\\package.json"), codexManifest());
     const [name, triple] =
       process.arch === "arm64"
         ? ["codex-win32-arm64", "aarch64-pc-windows-msvc"]
         : ["codex-win32-x64", "x86_64-pc-windows-msvc"];
     const platform = join(npm, "node_modules\\@openai\\codex\\node_modules\\@openai", name);
-    place(join(platform, "package.json"), "{}");
+    place(join(platform, "package.json"), platformManifest(name.slice("codex-".length)));
     const codex = place(join(platform, "vendor", triple, "bin", "codex.exe"));
     return { npm, claude: realpathSync.native(claude), codex: realpathSync.native(codex) };
   };
@@ -2505,7 +2602,11 @@ describe.runIf(process.platform === "win32")("on this Windows computer", () => {
     const bin = launchers(modules);
     const claude = place(join(modules, "@anthropic-ai", "claude-code", "bin", "claude.exe"));
     place(join(modules, "@openai", "codex", "bin", "codex.js"), "a script");
-    place(join(modules, "@openai", name, "package.json"), "{}");
+    place(join(modules, "@openai", "codex", "package.json"), codexManifest());
+    place(
+      join(modules, "@openai", name, "package.json"),
+      platformManifest(name.slice("codex-".length)),
+    );
     const codex = place(join(modules, "@openai", name, "vendor", triple, "bin", "codex.exe"));
     expect(await findClaude(pathOf(bin))).toBe(claude);
     expect(await findCodex(pathOf(bin))).toBe(codex);
