@@ -255,6 +255,7 @@
 }
 
 .td-show {
+  flex: none;
   margin-left: auto;
 }
 
@@ -404,5 +405,12 @@
 
   .td-reply {
     flex-wrap: wrap;
+  }
+
+  /* The reply's words give way first: View in chat stays beside them while they still have room
+     for a few words, and goes under them only after that. */
+  .td-reply > span {
+    flex: 1 1 0;
+    min-width: 9em;
   }
 }

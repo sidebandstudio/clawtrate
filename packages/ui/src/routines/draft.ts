@@ -548,7 +548,10 @@ export function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineField
   };
 }
 
-/** The schedule's plain-language preview and next three times (automation.md section 9). */
+/**
+ * The line under the schedule: its next run, short ("Next run · Tue Nov 17 at 8:00 AM"), with the
+ * time here beside it when the routine keeps another zone. With no next run, what it does in words.
+ */
 export function schedulePreview(
   draft: Draft,
   now: number,
@@ -557,45 +560,29 @@ export function schedulePreview(
   const tz = zoneOf(draft);
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
-  const next = nextRuns(draft, now);
-  const day = (ms: number) =>
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: schedule.kind === "every" ? viewer : tz,
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    })
-      .format(ms)
-      .replace(",", "");
-  const clock = (ms: number, zone: string) =>
-    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(
-      ms,
-    );
-  const words = scheduleWords(schedule);
-  const lead = words.written
-    ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
-    : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
-  if (next.length === 0 || schedule.kind === "at")
-    return { text: `${lead}.`, hasNext: next.length > 0 };
+  const [next] = nextRuns(draft, now);
+  if (next === undefined) {
+    const words = scheduleWords(schedule);
+    const lead = words.written
+      ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
+      : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
+    return { text: `${lead}.`, hasNext: false };
+  }
   const zone = schedule.kind === "every" ? viewer : tz;
-  const firstDay = day(next[0]!);
-  const firstClock = clock(next[0]!, zone);
-  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
-  let prevDay = firstDay;
-  let prevClock = firstClock;
-  const rest = next
-    .slice(1)
-    .map((ms) => {
-      const d = day(ms);
-      const t = clock(ms, zone);
-      const label = d === prevDay ? t : t !== prevClock ? `${d} ${t}` : d;
-      prevDay = d;
-      prevClock = t;
-      return label;
-    })
-    .join(", ");
-  return {
-    text: `${lead}. Next: ${first}${rest ? `, then ${rest}` : ""}.`,
-    hasNext: true,
-  };
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  })
+    .format(next)
+    .replace(",", "");
+  const clock = (place: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: place,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(next);
+  const here = zone !== viewer ? ` (${clock(viewer)} your time)` : "";
+  return { text: `Next run · ${day} at ${clock(zone)}${here}`, hasNext: true };
 }
