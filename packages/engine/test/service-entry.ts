@@ -7,11 +7,10 @@
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { ScriptedAgent } from "@clawtrate/agents";
 import { ownEnvironment } from "../src/real.ts";
 import { runServe } from "../src/serve.ts";
 import { SERVICE_ENV } from "../src/service.ts";
+import { startScripted } from "./service-windows/reply.ts";
 
 const [command, ...argv] = process.argv.slice(2);
 if (command !== "serve" || process.env[SERVICE_ENV] !== "1") process.exit(2);
@@ -31,41 +30,26 @@ const stop = new AbortController();
 for (const signal of ["SIGINT", "SIGBREAK", "SIGHUP"] as const) {
   process.once(signal, () => stop.abort());
 }
-const turn = [
-  { type: "say", pieces: ["Working on it."] },
-  { type: "pause", ms: 1 },
-  { type: "say", pieces: ["Hello from the service."] },
-] as const;
-const { closed } = await runServe({
-  argv,
-  agents: new Map([
-    [
-      "codex",
-      new ScriptedAgent({
-        turns: Array.from({ length: 8 }, () => turn),
-        clock: {
-          sleep: async () => {
-            while (!took("release")) await sleep(100);
-          },
-        },
-      }),
-    ],
-  ]),
-  env: ownEnvironment(process.env),
-  personHome: homedir(),
-  platform: "win32",
-  setUp: {
-    home: homedir(),
+const { closed } = await startScripted(dirname(home), (agents) =>
+  runServe({
+    argv,
+    agents,
+    env: ownEnvironment(process.env),
+    personHome: homedir(),
     platform: "win32",
-    start: () => {
-      throw new Error("nothing is started by the service's test");
+    setUp: {
+      home: homedir(),
+      platform: "win32",
+      start: () => {
+        throw new Error("nothing is started by the service's test");
+      },
+      fetch: () => Promise.reject(new Error("nothing is fetched by the service's test")),
+      canRun: () => false,
     },
-    fetch: () => Promise.reject(new Error("nothing is fetched by the service's test")),
-    canRun: () => false,
-  },
-  stdout: process.stdout,
-  stop: stop.signal,
-});
+    stdout: process.stdout,
+    stop: stop.signal,
+  }),
+);
 setInterval(() => {
   if (took("crash")) process.exit(1);
   if (took("exit")) stop.abort();

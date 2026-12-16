@@ -24,7 +24,6 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { join, win32 } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -69,9 +68,13 @@ import {
   type WindowsTasks,
 } from "../src/service-windows.ts";
 import { LAUNCHER_EXIT, launcherImage, launcherStandIn } from "../src/service-windows/launcher.ts";
+import { startEngine } from "../src/start.ts";
+import { PROJECTORS } from "../src/state.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
-import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
-import { connect, type Frame, type Peer } from "./socket.ts";
+import { ENGINE_PROTOCOL, type StoredEvent } from "../src/wire/frames.ts";
+import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import { startScripted, witnessReply } from "./service-windows/reply.ts";
+import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
 
@@ -1905,6 +1908,132 @@ async function made(peer: Peer, kind: string, payload: Frame): Promise<string> {
   return (result.made as string[])[0]!;
 }
 
+/** The first reply identifies the turn the device left. The second must be in that turn. */
+function checkReply(
+  snapshot: unknown,
+  {
+    botId,
+    taskId,
+    messageId,
+    turnId,
+  }: { botId: string; taskId: string; messageId: string; turnId: string },
+): void {
+  const bot = { taskId, turnId, role: "bot", status: "whole" };
+  expect(snapshot).toMatchObject({
+    task: { id: taskId, botId },
+    turns: [{ id: turnId, taskId, messageId, status: "finished" }],
+    messages: [
+      { id: messageId, taskId, role: "person", text: "Hello" },
+      { ...bot, text: "Working on it." },
+      { ...bot, text: "Hello from the service." },
+    ],
+  });
+}
+
+async function leaveMidTurn(phone: Peer, base: string) {
+  phone.send({ t: "follow", stream: "shell" });
+  const botId = await made(phone, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+  await until(
+    phone,
+    (frame) =>
+      frame.t === "shell" &&
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+  );
+  phone.send({ t: "unfollow", stream: "shell" });
+  const taskId = await made(phone, "task.create", { botId, title: "Plan" });
+  phone.send({ t: "follow", stream: "task", taskId });
+  await until(phone, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+  const messageId = await made(phone, "message.send", { taskId, text: "Hello" });
+  const first = (frame: Frame) =>
+    (frame.events as StoredEvent[]).find(
+      (event) => event.kind === "bot.message" && event.payload.text === "Working on it.",
+    );
+  const working = await until(
+    phone,
+    (frame) => frame.t === "task.events" && frame.taskId === taskId && first(frame) !== undefined,
+  );
+  const turnId = first(working)?.payload.turnId;
+  if (typeof turnId !== "string") throw new Error("The first reply did not identify its turn.");
+  phone.socket.close();
+  await phone.closed;
+
+  const file = join(base, "reply.json");
+  const release = join(base, "release");
+  expect(existsSync(file), "The turn ended before the device released it.").toBe(false);
+  writeFileSync(release, "", { flag: "wx" });
+  const deadline = Date.now() + 60_000;
+  while (!lstatSync(file, { throwIfNoEntry: false })) {
+    if (Date.now() >= deadline) {
+      const stage = existsSync(release) ? "release still pending" : "release taken";
+      throw new Error(`No committed end for task ${taskId}, turn ${turnId} within 60s, ${stage}.`);
+    }
+    await sleep(100);
+  }
+  expect(existsSync(release)).toBe(false);
+  const ids = { botId, taskId, messageId, turnId };
+  checkReply(JSON.parse(readFileSync(file, "utf8")), ids);
+  return ids;
+}
+
+it(
+  "F-766: the scripted engine commits the reply with its only client disconnected",
+  { timeout: 90_000 },
+  async () => {
+    const base = tempDir("service-reply-");
+    const engine = await startScripted(base, (agents) =>
+      startEngine({
+        home: join(base, "home"),
+        ownerSecret: SECRET,
+        agents,
+        env: {},
+        runsOnItsOwn: true,
+      }),
+    );
+    onTestFinished(() => engine.close());
+    const ids = await leaveMidTurn(await owner(engine.port), base);
+    const back = await owner(engine.port);
+    back.send({ t: "follow", stream: "task", taskId: ids.taskId });
+    checkReply(await until(back, (frame) => frame.t === "task.snapshot"), ids);
+  },
+);
+
+it("F-766: a finished turn and a reply event without a saved reply do not pass", () => {
+  const base = tempDir("service-missing-reply-");
+  const record = testRecord(join(base, "record.sqlite"), {
+    projectors: {
+      "bot.message"(db, event) {
+        if (event.payload.messageId !== "reply") PROJECTORS["bot.message"]!(db, event);
+      },
+    },
+  });
+  witnessReply(record, base);
+  const taskId = taskIdOf(createTask(record));
+  const sent = sendMessage(record, taskId, "send");
+  const turnId = String(sent.events[0]!.payload.startsTurn);
+  const messageId = sent.receipt.made[0]!;
+  record.commit({ id: "begin", kind: "turn.begin", at: 3000, payload: { turnId } });
+  record.commit({
+    id: "first",
+    kind: "turn.message",
+    at: 3500,
+    payload: { turnId, messageId: "first", text: "Working on it.", whole: true },
+  });
+  const reply = record.commit({
+    id: "reply",
+    kind: "turn.message",
+    at: 4000,
+    payload: { turnId, messageId: "reply", text: "Hello from the service.", whole: true },
+  });
+  expect(reply.events[0]?.kind).toBe("bot.message");
+  record.commit({ id: "end", kind: "turn.end", at: 5000, payload: { turnId, status: "finished" } });
+  const saved: unknown = JSON.parse(readFileSync(join(base, "reply.json"), "utf8"));
+  expect(saved).toMatchObject({
+    turns: [{ status: "finished" }],
+    messages: [{ role: "person" }, { role: "bot", text: "Working on it." }],
+  });
+  expect(() => checkReply(saved, { botId: "bot-1", taskId, messageId, turnId })).toThrow();
+});
+
 /** Asks the engine on `home` as `bin.ts` asks it on Windows. */
 async function askHome(home: string): Promise<ControlAnswer> {
   const checked = await checkWindowsHome(home, "reach");
@@ -2334,62 +2463,22 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       const welcome = await phone.next();
       expect(welcome).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
       const { token } = (welcome as { device: { token: string } }).device;
-      phone.send({ t: "follow", stream: "shell" });
-      const botId = await made(phone, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
-      await until(
-        phone,
-        (frame) =>
-          frame.t === "shell" &&
-          (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
-      );
-      phone.send({ t: "unfollow", stream: "shell" });
-      const taskId = await made(phone, "task.create", { botId, title: "Plan" });
-      phone.send({ t: "follow", stream: "task", taskId });
-      await until(phone, (frame) => frame.t === "task.snapshot");
-      await made(phone, "message.send", { taskId, text: "Hello" });
-      await until(
-        phone,
-        (frame) => frame.t === "task.events" && JSON.stringify(frame).includes("Working on it."),
-      );
-      phone.socket.close();
-      await phone.closed;
-      writeFileSync(join(base, "release"), "");
-      // With no device connected, the engine finishes the turn and keeps its reply in the record,
-      // read here before any device comes back.
-      const record = join(home, "record.sqlite");
-      const replyKept = () => {
-        const db = new DatabaseSync(record, { readOnly: true });
-        try {
-          const reply = db
-            .prepare(
-              "SELECT COUNT(*) AS n FROM messages WHERE task_id = ? AND role = 'bot' AND status = 'whole' AND text LIKE '%Hello from the service.%'",
-            )
-            .get(taskId) as { n: number };
-          const turn = db
-            .prepare("SELECT status FROM turns WHERE task_id = ? ORDER BY created_at DESC")
-            .get(taskId) as { status: string } | undefined;
-          return reply.n === 1 && turn?.status === "finished";
-        } finally {
-          db.close();
-        }
-      };
-      for (let tries = 0; tries < 120 && !replyKept(); tries++) await sleep(500);
-      expect(
-        replyKept(),
-        "The reply was not in the record within a minute of the device leaving.",
-      ).toBe(true);
+      const ids = await leaveMidTurn(phone, base);
       /** The task's snapshot as a device that comes back with its token sees it. */
       const back = async () => {
         const again = await connect(port, { host: HOST });
         again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
         expect(await again.next()).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
-        again.send({ t: "follow", stream: "task", taskId });
-        const snapshot = JSON.stringify(await until(again, (frame) => frame.t === "task.snapshot"));
+        again.send({ t: "follow", stream: "task", taskId: ids.taskId });
+        const snapshot = await until(
+          again,
+          (frame) => frame.t === "task.snapshot" && frame.taskId === ids.taskId,
+        );
         again.socket.close();
         await again.closed;
         return snapshot;
       };
-      expect(await back()).toContain("Hello from the service.");
+      checkReply(await back(), ids);
 
       // A crash: the engine ends without closing and leaves its control file. Task Scheduler starts
       // the launcher again within its minute, and that start replaces the file the crash left.
@@ -2398,7 +2487,7 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         const now = controlOf(home);
         return now !== undefined && now !== control;
       });
-      expect(await back()).toContain("Hello from the service.");
+      checkReply(await back(), ids);
       expect(await said(["status", "--json"])).toEqual({
         installed: true,
         running: true,
@@ -2414,7 +2503,7 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
         const now = controlOf(home);
         return now !== undefined && now !== crashed;
       });
-      expect(await back()).toContain("Hello from the service.");
+      checkReply(await back(), ids);
       const [last] = await launched(launcher);
       const lastEngine = last?.children.find(
         (child) => child.program.toLowerCase() === node.toLowerCase(),
