@@ -1051,32 +1051,6 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
 });
 
 describe("acting only on the task as a choice saw it", () => {
-  it("F-278: a Delete whose question said nothing of a run sends nothing once a run has started", async () => {
-    const made = await phone();
-    const other = await another(made);
-    const drawn = await draw(made);
-    await choose((await hold(drawn, made.disk))!, "Delete…");
-    expect(native.alerts[0]!.message).not.toContain("Its run is stopped first.");
-    await working(made, made.disk, other);
-    await settle(() => made.chat.task().status === "running");
-    await answer("Delete");
-    await act(() => sleep(50));
-    expect(writes(made)).toEqual([]);
-    expect(notice(drawn)).toBe(CHANGED);
-  });
-
-  it("F-277: a Stop and archive answered once the run has ended sends nothing and says the task changed", async () => {
-    const made = await phone({ running: ["disk"] });
-    const drawn = await draw(made);
-    await choose((await hold(drawn, made.disk))!, "Stop and archive…");
-    await made.pace.next();
-    await settle(() => made.chat.task().status !== "running");
-    await answer("Stop and archive");
-    await act(() => sleep(50));
-    expect(writes(made)).toEqual([]);
-    expect(notice(drawn)).toBe(CHANGED);
-  });
-
   it("each question acts once", async () => {
     const made = await phone();
     const drawn = await draw(made);

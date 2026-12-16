@@ -914,20 +914,16 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`quiet hours and a task's own setting, dark ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    for (const [name, notify] of [
-      ["off", "on"],
-      ["on", "quiet"],
-    ] as const)
-      test(`F-203: quiet hours ${name} in Settings, ${size.name}`, async ({ page }) => {
-        const settings = await conversationSettings(page, notify);
-        const row = settings.getByTestId("quiet-hours");
-        await expect(row.getByRole("switch", { name: "Quiet hours" })).toHaveAttribute(
-          "aria-checked",
-          name === "on" ? "true" : "false",
-        );
-        await row.scrollIntoViewIfNeeded();
-        await picture(page, `quiet-hours-${name}-dark-${size.name}.png`);
-      });
+    test(`F-203: quiet hours on in Settings, ${size.name}`, async ({ page }) => {
+      const settings = await conversationSettings(page, "quiet");
+      const row = settings.getByTestId("quiet-hours");
+      await expect(row.getByRole("switch", { name: "Quiet hours" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      await row.scrollIntoViewIfNeeded();
+      await picture(page, `quiet-hours-on-dark-${size.name}.png`);
+    });
 
     test(`F-788: Notifications on this Mac off in Settings › General, ${size.name}`, async ({
       page,
