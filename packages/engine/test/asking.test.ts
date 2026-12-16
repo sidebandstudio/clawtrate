@@ -160,6 +160,79 @@ describe("a question asked of a subscription's agent", () => {
     refused: "That model doesn't offer this quality level. Choose another level.",
   };
 
+  it("states the long wait per agent, using the figures in force", async () => {
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const agents = new Map<string, AgentAdapter>([
+      ["codex", new CodexAdapter({ version: "1.0.0" })],
+      ["claude", new ClaudeAdapter({})],
+    ]);
+    const list = async (options = {}) => {
+      const asker = createAsker({ record, agents, ...options });
+      onTestFinished(() => asker.close());
+      return asker.callers["agent.ask.subscriptions"]!({}, new AbortController().signal);
+    };
+    const both = { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } };
+    expect(await list()).toMatchObject({ value: { asks: { codex: both, claude: both } } });
+    agents.set(
+      "claude",
+      new ScriptedAgent({ turns: [], askOnce: async () => ({ answer: "Amber" }) }),
+    );
+    expect(await list({ firstReplyMs: 60_000, longTotalMs: 120_000 })).toEqual({
+      value: {
+        subscriptions: expect.arrayContaining(["codex", "claude"]),
+        asks: {
+          codex: { effort: true, long: { firstReplyMs: 60_000, totalMs: 120_000 } },
+          claude: { effort: true },
+        },
+      },
+    });
+  });
+
+  it.each([true, false])(
+    "waits for the start of the turn before allowing a silent exec to continue (started=%s)",
+    async (starts) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      const record = testRecord(recordPath(), { newId: randomUUID });
+      looked(record, true);
+      const launched = Promise.withResolvers<void>();
+      const stop = vi.fn();
+      const agent = new CodexAdapter({
+        version: "1.0.0",
+        startProgram(call) {
+          if (call.args.includes("list"))
+            return { ended: Promise.resolve({ code: 0, stdout: "[]" }), stop() {} };
+          queueMicrotask(() => {
+            call.onStdout!('{"type":"thread.started","thread_id":"t"}\n');
+            if (starts) call.onStdout!('{"type":"turn.started"}\n');
+            launched.resolve();
+          });
+          return { ended: new Promise<never>(() => {}), stop };
+        },
+      });
+      const asker = createAsker({
+        record,
+        agents: new Map([["codex", agent]]),
+        now: () => 10_000,
+        firstReplyMs: 5,
+        longTotalMs: 20,
+      });
+      onTestFinished(() => asker.close());
+      const pending = asker.callers["agent.ask"]!(
+        { subscription: "codex", model: MODEL, prompt: "Amber?", wait: "long" },
+        new AbortController().signal,
+      );
+      await launched.promise;
+      vi.advanceTimersByTime(6);
+      if (starts) {
+        expect(stop).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(14);
+      }
+      expect(await pending).toHaveProperty("kind", starts ? "timed-out" : "timed-out-first-reply");
+      expect(stop).toHaveBeenCalledOnce();
+    },
+  );
+
   it("passes the listed effort to each program and reports its own refusal", async () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     const calls: string[][] = [];
@@ -699,7 +772,7 @@ describe("a question asked of a subscription's agent", () => {
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toEqual({
-      value: { subscriptions: ["codex"] },
+      value: { subscriptions: ["codex"], asks: { codex: { effort: true } } },
     });
     const refused = await asker.callers["agent.ask"]!(
       { subscription: "copilot", model: MODEL, prompt: "A warm theme?" },
@@ -730,7 +803,7 @@ describe("a question asked of a subscription's agent", () => {
     onTestFinished(() => asker.close());
     const gone = new AbortController().signal;
     expect(await asker.callers["agent.ask.subscriptions"]!({}, gone)).toEqual({
-      value: { subscriptions: ["codex"] },
+      value: { subscriptions: ["codex"], asks: { codex: { effort: true } } },
     });
     for (const subscription of ["opencode", "kiro", "copilot"]) {
       const answer = await asker.callers["agent.ask"]!(
@@ -747,10 +820,10 @@ describe("a question asked of a subscription's agent", () => {
         .connection()
         .subscriptions(),
     ).toEqual({
-      value: { subscriptions: ["codex"] },
+      value: { subscriptions: ["codex"], asks: { codex: { effort: true } } },
     });
     expect(await engine().connection().subscriptions()).toEqual({
-      value: { subscriptions: [] },
+      value: { subscriptions: [], asks: {} },
     });
   });
 

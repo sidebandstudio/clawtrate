@@ -571,7 +571,11 @@ The theme designer uses [`agent.ask`](../packages/engine/src/tasks/asking.ts) to
 
 Across all connections the engine accepts up to three questions at once. A fourth gets `engine-busy` immediately. The engine starts no program and queues nothing for that request. The person can try again as soon as any question ends.
 
-Questions have 90 seconds in all when `wait` is absent or `"short"`. The app leaves it out. With `wait: "long"`, the engine allows an hour from the call's arrival and 10 minutes from program launch to the first message or reasoning. A program that cannot report first output keeps the short wait. Other values get `unsupported`.
+The engine lists the subscriptions that can answer in `agent.ask.subscriptions`. Its `asks` entry for each agent says whether the engine accepts an effort and, for agents that can report a start, gives the first-reply and total limits in milliseconds. Older apps read the subscription ids alone.
+
+The designer and `/theme` send `wait: "long"` when the chosen agent lists both limits. The engine allows an hour from the call's arrival and 10 minutes from program launch for a reply to start. Claude Code reports its first text or thinking. Codex reports `turn.started` and can stay silent until its answer is complete. If the engine stops responding, the designer sends Stop one minute after the total limit.
+
+With no stated limits the designer leaves out `wait` and keeps its 90-second clock. The engine allows 90 seconds when `wait` is absent or `"short"`, or when the program cannot report a start. Other wait values get `unsupported`.
 
 At the first limit reached, the engine stops the program and answers with `timed-out-first-reply` or `timed-out`. The adapter allows another 30 seconds as a backstop. Stop and both time limits discard late output and give the child two seconds to exit before killing it.
 

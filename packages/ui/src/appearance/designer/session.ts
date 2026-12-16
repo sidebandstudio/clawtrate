@@ -3,14 +3,39 @@
 // same one when it opens again. Asking, checking the answer, applying and saving are all here, so
 // they can be started from outside the card too.
 
-import type { AgentAskEnd, ClawtrateBridge } from "@clawtrate/core";
+import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
 import { readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
+import type { Choice } from "./choices.ts";
 import type { DesignedTheme, KeptTheme, ThemeDesignerHost } from "./host.ts";
 
-/** How long a question has: the engine's own limit, which the designer keeps too. */
+/** Without a stated long wait the designer keeps its original limit. */
 export const ASK_TIME_LIMIT_MS = 90_000;
 /** The longest description a person can send. */
 export const QUESTION_MAX_CHARS = 1000;
+
+const BACKSTOP_MS = 60_000;
+const DECLINED =
+  "The model declined this request. Your theme is unchanged. Try describing the scene or colors directly.";
+const INCOMPLETE = "Studio didn't receive a complete reply. Your theme is unchanged.";
+const ANSWER_TOO_LONG =
+  "The reply was too large to open. Your theme is unchanged. Try a simpler scene.";
+const PROGRAM_LIMIT = "The model stopped before completing the request. Your theme is unchanged.";
+const CONNECTION_LOST = "The connection timed out. Your theme is unchanged.";
+
+function duration(ms: number) {
+  const [value, unit] =
+    ms % 3_600_000 === 0
+      ? [ms / 3_600_000, "hour"]
+      : ms % 60_000 === 0
+        ? [ms / 60_000, "minute"]
+        : [ms / 1000, "second"];
+  return value === 1 ? `one ${unit}` : `${value} ${unit}s`;
+}
+
+const lateStart = (ms: number) =>
+  `The model didn't start a reply within ${duration(ms)}. Your prompt and theme are unchanged.`;
+const lateFinish = (ms: number) =>
+  `Studio stopped after ${duration(ms)}. Your prompt and theme are unchanged.`;
 
 export const TOO_LONG = "That took too long. Try again.";
 /** A refinement whose theme was removed, in another window, while it was asked. */
@@ -87,33 +112,46 @@ const NO_ANSWER = [
   / gave no answer\.$/,
 ];
 
-/**
- * The words for a question that ended without a theme: the engine's own plain line (a sentence,
- * as `agent.ask` refuses with: signed out, a usage limit, a model not offered), or `NO_THEME` for
- * an answer refused or missing and for anything else, such as a reason of the wire itself
- * ("failed", "unknown call"), which is never shown.
- */
-function failureOf(end: AgentAskEnd | undefined): string {
+/** Only an older engine needs the fallback that recognises its sentences. */
+function failureOf(end: AgentAskEnd | undefined, long?: LongWait): string {
   if (end === undefined || !("refused" in end)) return NO_THEME;
-  const line = end.refused;
-  if (!/^\p{Lu}.{0,300}\.$/u.test(line)) return NO_THEME;
+  const line = /^\p{Lu}.{0,300}\.$/u.test(end.refused) ? end.refused : NO_THEME;
   switch (end.kind) {
-    case "failed":
-    case "no-answer":
-    case "answer-too-long":
-    case "wrong-shape":
-    case "declined":
-    case "incomplete":
-    case "program-limit":
     case "timed-out-first-reply":
+      return long ? lateStart(long.firstReplyMs) : NO_THEME;
+    case "timed-out":
+      return long ? lateFinish(long.totalMs) : line;
+    case "connection-lost":
+      return long ? CONNECTION_LOST : NO_THEME;
+    case "declined":
+      return long ? DECLINED : NO_THEME;
+    case "incomplete":
+      return long ? INCOMPLETE : NO_THEME;
+    case "answer-too-long":
+      return long ? ANSWER_TOO_LONG : NO_THEME;
+    case "program-limit":
+      return long ? PROGRAM_LIMIT : NO_THEME;
     case "effort-not-offered":
     case "unsupported":
-      return NO_THEME;
+      return long ? line : NO_THEME;
+    case "busy":
+    case "engine-busy":
+    case "closing":
+    case "signed-out":
+    case "usage-limit":
+    case "model-not-offered":
+    case "no-models":
+    case "no-subscription":
+    case "cannot-answer":
+    case "home-changed":
+    case "question-too-long":
+    case "bad-request":
+      return line;
     case undefined:
-      // Older engines give only the sentence.
-      if (NO_ANSWER.some((each) => each.test(line))) return NO_THEME;
+      return long || NO_ANSWER.some((each) => each.test(line)) ? NO_THEME : line;
+    default:
+      return NO_THEME;
   }
-  return line;
 }
 
 /** What to ask, beside the host and the agent: what the box holds, unless given here. */
@@ -144,7 +182,7 @@ export function createDesignerSession(
   let state = EMPTY;
   let serial = 0;
   /** The question out now; null when none is. */
-  let out: { late: boolean } | null = null;
+  let out: { stop(): void } | null = null;
   /**
    * The words each of New and Refine had when the person went to the other, held for this window
    * and never stored. Refine's go with the mark of the theme in use then, and come back only to it.
@@ -175,7 +213,7 @@ export function createDesignerSession(
    */
   async function ask(
     host: ThemeDesignerHost,
-    choice: { subscription: string; model: string },
+    choice: Choice,
     options: AskOptions = {},
   ): Promise<AskOutcome> {
     const typed = options.words === undefined;
@@ -183,52 +221,68 @@ export function createDesignerSession(
     if (text === "") return { empty: true };
     if (out !== null) return { busy: true };
     const id = ++serial;
-    const asked = { late: false };
+    const { long } = choice;
+    let finish!: (why: "late" | "stopped") => void;
+    const interrupted = new Promise<"late" | "stopped">((resolve) => {
+      finish = resolve;
+    });
+    const asked = { stop: () => finish("stopped") };
     out = asked;
     const refine = options.fresh !== true && refining(host);
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
     const about = refine ? host.inUse?.() : undefined;
     change({ asking: true, failure: "", note: "", unavailable: null });
-    // The designer's own limit, so the person hears it in its words whatever the engine says.
-    const cancel = clock.after(ASK_TIME_LIMIT_MS, () => {
-      asked.late = true;
+    // A silent bridge may never settle, even after Stop. Let the box go immediately.
+    const cancel = clock.after(long ? long.totalMs + BACKSTOP_MS : ASK_TIME_LIMIT_MS, () => {
+      if (out !== asked) return;
+      finish("late");
       stopAsking();
     });
-    let end: AgentAskEnd | undefined;
+    let end: AgentAskEnd | "late" | "stopped" | undefined;
     try {
-      end = await bridge.invoke({
-        type: "askAgent",
-        subscription: choice.subscription,
-        model: choice.model,
-        prompt: themeQuestion(text, current),
-        schema: THEME_SCHEMA,
-      });
+      end = await Promise.race([
+        interrupted,
+        bridge.invoke({
+          type: "askAgent",
+          subscription: choice.subscription,
+          model: choice.model,
+          prompt: themeQuestion(text, current),
+          schema: THEME_SCHEMA,
+          ...(long ? { wait: "long" as const } : {}),
+        }),
+      ]);
     } catch {
       end = undefined;
     } finally {
       cancel();
     }
-    // Stopped, or the conversation started over, while it was out: nothing of it is used.
-    if (out !== asked) return { stopped: true };
-    out = null;
+    if (out !== asked || end === "stopped") return { stopped: true };
     const failed = (failure: string): AskOutcome => {
+      out = null;
       change({ asking: false, failure });
       return { failure };
     };
-    if (asked.late) return failed(TOO_LONG);
+    if (end === "late") return failed(long ? lateFinish(long.totalMs) : TOO_LONG);
     if (end === undefined || "refused" in end) {
-      if (end?.kind === "stopped" || (end?.kind === undefined && end?.refused === STOPPED)) {
+      if (
+        end?.kind === "stopped" ||
+        (!long && end?.kind === undefined && end?.refused === STOPPED)
+      ) {
+        out = null;
         change({ asking: false });
         return { stopped: true };
       }
-      return failed(failureOf(end));
+      return failed(failureOf(end, long));
     }
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(NO_THEME);
     // The theme it refines was removed meanwhile (in another window, say): nothing of the answer
     // is used, it never lands on another theme, and the theme in use now stays.
     if (about !== undefined && host.has?.(about) === false) return failed(SELECTION_CHANGED);
+    // The host applies and saves in one synchronous operation.
+    if (out !== asked) return { stopped: true };
+    out = null;
     const kept = refine ? host.refine(theme) : host.keep(theme);
     if ("refused" in kept) return failed(kept.refused);
     const updated = refine && "copied" in kept && !kept.copied;
@@ -270,6 +324,7 @@ export function createDesignerSession(
   /** Ends the question out now; what was typed stays. */
   function stop() {
     if (out === null) return;
+    out.stop();
     out = null;
     change({ asking: false, failure: "", note: "" });
     stopAsking();
@@ -287,7 +342,7 @@ export function createDesignerSession(
     },
     ask,
     /** A theme of the agent's own choosing, with a name: always a new one. */
-    surprise(host: ThemeDesignerHost, choice: { subscription: string; model: string }) {
+    surprise(host: ThemeDesignerHost, choice: Choice) {
       return ask(host, choice, { words: SURPRISE_QUESTION, shown: SURPRISE, fresh: true });
     },
     stop,

@@ -232,9 +232,13 @@ describe("an answer as an app that reads some kinds is sent it", () => {
         ["kiro", "kiro"],
         ["sub-work", "claude"],
       ]);
-    const asked = { subscriptions: ["codex", "kiro", "sub-work", "sub-gone"] };
+    const asked = {
+      subscriptions: ["codex", "kiro", "sub-work", "sub-gone"],
+      asks: { codex: { effort: true }, kiro: { effort: true } },
+    };
     expect(answerForKinds("agent.ask.subscriptions", asked, kinds, left, agentOf)).toEqual({
       subscriptions: ["codex", "sub-work"],
+      asks: { codex: { effort: true } },
     });
     const whole = { subscriptions: ["codex", "sub-work"] };
     expect(answerForKinds("agent.ask.subscriptions", whole, kinds, left, agentOf)).toBe(whole);

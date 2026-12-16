@@ -72,7 +72,7 @@ const ADAPTERS = {
   },
   codex: {
     adapter: (start: StartProgram) => new CodexAdapter({ version: "1.0.0", startProgram: start }),
-    setup: line({ type: "thread.started", thread_id: "t" }) + line({ type: "turn.started" }),
+    setup: line({ type: "thread.started", thread_id: "t" }) + codexItem("error", "Setup").repeat(4),
     thought: codexItem("reasoning", "Hmm."),
     words: codexItem("agent_message", "Amber", "item.updated"),
     answer: (text: string) => codexItem("agent_message", text) + completed,
@@ -370,8 +370,9 @@ describe("a question from the Codex program", () => {
 
 describe.each(Object.entries(ADAPTERS))(
   "a question from %s",
-  (_kind, { adapter, answer, setup, thought, words }) => {
-    it.each(["thought", "words"])(
+  (kind, { adapter, answer, setup, thought, words }) => {
+    const turn = kind === "codex" ? line({ type: "turn.started" }) : "";
+    it.each(turn ? ["turn start"] : ["thought", "words"])(
       "reports the first %s once, before the final result",
       async (piece) => {
         const started = vi.fn();
@@ -387,12 +388,12 @@ describe.each(Object.entries(ADAPTERS))(
         const asked = agent.askOnce({ ...input, onProgramStart: started, onFirstOutput: first });
         const { onStdout: write } = await ready.promise;
         expect(started).toHaveBeenCalledTimes(1);
-        const output = piece === "thought" ? thought : words;
+        const output = turn || (piece === "thought" ? thought : words);
         write!(setup + output.slice(0, -2));
         expect(first).not.toHaveBeenCalled();
         write!(output.slice(-2));
         expect(first).toHaveBeenCalledTimes(1);
-        write!(thought.repeat(3000) + words + answer("Amber.") + "\n");
+        write!(turn + thought.repeat(3000) + words + answer("Amber.") + "\n");
         end.resolve({ code: 0, stdout: "" });
         expect(await asked).toEqual({ answer: "Amber." });
         write!(words);
@@ -418,7 +419,7 @@ describe.each(Object.entries(ADAPTERS))(
           cwd: claude.dir,
           args: [
             "-e",
-            `process.stdout.write(${JSON.stringify(thought)}.repeat(3000) + ${JSON.stringify(answer("Amber."))})`,
+            `process.stdout.write(${JSON.stringify(turn)} + ${JSON.stringify(thought)}.repeat(3000) + ${JSON.stringify(answer("Amber."))})`,
           ],
         });
         return {

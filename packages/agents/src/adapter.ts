@@ -135,7 +135,7 @@ export type AskOnceAnswer =
 
 export interface AgentAdapter {
   readonly kind: string;
-  /** Only questions whose program reports model output can use the long wait. */
+  /** Only programs that can report when a reply starts can use the long wait. */
   readonly reportsFirstOutput?: boolean;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;

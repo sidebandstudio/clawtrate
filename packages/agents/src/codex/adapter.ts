@@ -209,22 +209,16 @@ export class CodexAdapter implements AgentAdapter {
         signal,
         (event) => {
           if (completed || failed) return;
-          if (event.type === "turn.completed") completed = true;
-          if (event.type === "turn.failed") failed = true;
-          if (
-            event.type !== "item.started" &&
-            event.type !== "item.updated" &&
-            event.type !== "item.completed"
-          )
-            return;
-          const item = fieldsOf(event.item);
-          if (item.type !== "agent_message" && item.type !== "reasoning") return;
-          if (typeof item.text !== "string") return;
-          if (item.text) {
+          // Exec can stay silent from the start of the turn until the final answer.
+          if (event.type === "turn.started") {
             first?.();
             first = undefined;
           }
-          if (event.type === "item.completed" && item.type === "agent_message") {
+          if (event.type === "turn.completed") completed = true;
+          if (event.type === "turn.failed") failed = true;
+          if (event.type !== "item.completed") return;
+          const item = fieldsOf(event.item);
+          if (item.type === "agent_message" && typeof item.text === "string") {
             // Older exec versions have no phase. A progress message alone is never a result.
             answer =
               item.phase === undefined || item.phase === "final_answer"
