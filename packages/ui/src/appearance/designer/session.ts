@@ -38,7 +38,7 @@ const lateFinish = (ms: number) =>
   `Studio stopped after ${duration(ms)}. Your prompt and theme are unchanged.`;
 
 export const TOO_LONG = "That took too long. Try again.";
-/** A refinement whose theme was removed, in another window, while it was asked. */
+/** The selection or saved themes changed while a design was being made. */
 export const SELECTION_CHANGED = "The selection changed. I kept your latest theme.";
 
 /** What a theme applied says: saved, or in use for this session where storage didn't keep it. */
@@ -185,6 +185,9 @@ export function createDesignerSession(
 ) {
   let state = EMPTY;
   let serial = 0;
+  // A checked design the store refused stays in this window. Sending the same draft again
+  // retries the save without asking the agent for a different design.
+  let unsaved: { key: string; theme: DesignedTheme } | undefined;
   /** The question out now; null when none is. */
   let out: { stop(): void } | null = null;
   /**
@@ -232,10 +235,21 @@ export function createDesignerSession(
     });
     const asked = { stop: () => finish("stopped") };
     out = asked;
+    const revision = () => host.revision?.() ?? host.mark();
+    const started = revision();
     const refine = options.fresh !== true && refining(host);
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
-    const about = refine ? host.inUse?.() : undefined;
+    const key = JSON.stringify([
+      text,
+      typed,
+      choice.subscription,
+      choice.model,
+      choice.effort,
+      refine ? host.mark() : null,
+    ]);
+    const retry = unsaved?.key === key ? unsaved.theme : undefined;
+    unsaved = undefined;
     change({ asking: true, failure: "", note: "", unavailable: null });
     // A silent bridge may never settle, even after Stop. Let the box go immediately.
     const cancel = clock.after(long ? long.totalMs + BACKSTOP_MS : ASK_TIME_LIMIT_MS, () => {
@@ -245,18 +259,20 @@ export function createDesignerSession(
     });
     let end: AgentAskEnd | "late" | "stopped" | undefined;
     try {
-      end = await Promise.race([
-        interrupted,
-        bridge.invoke({
-          type: "askAgent",
-          subscription: choice.subscription,
-          model: choice.model,
-          ...(choice.effort === undefined ? {} : { effort: choice.effort }),
-          prompt: themeQuestion(text, current),
-          schema: THEME_SCHEMA,
-          ...(long ? { wait: "long" as const } : {}),
-        }),
-      ]);
+      end = retry
+        ? { answer: retry }
+        : await Promise.race([
+            interrupted,
+            bridge.invoke({
+              type: "askAgent",
+              subscription: choice.subscription,
+              model: choice.model,
+              ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+              prompt: themeQuestion(text, current),
+              schema: THEME_SCHEMA,
+              ...(long ? { wait: "long" as const } : {}),
+            }),
+          ]);
     } catch {
       end = undefined;
     } finally {
@@ -282,14 +298,16 @@ export function createDesignerSession(
     }
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(NO_THEME);
-    // The theme it refines was removed meanwhile (in another window, say): nothing of the answer
-    // is used, it never lands on another theme, and the theme in use now stays.
-    if (about !== undefined && host.has?.(about) === false) return failed(SELECTION_CHANGED);
+    // Both New and Refine put their result in use. Leave a later choice or edit alone.
+    if (revision() !== started) return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
     out = null;
     const kept = refine ? host.refine(theme) : host.keep(theme);
-    if ("refused" in kept) return failed(kept.refused);
+    if ("refused" in kept) {
+      unsaved = { key, theme };
+      return failed(kept.refused);
+    }
     const updated = refine && "copied" in kept && !kept.copied;
     const reply = replyFor(updated, kept.name, kept.session === true);
     change({
@@ -343,6 +361,7 @@ export function createDesignerSession(
     },
     type(question: string) {
       if (out !== null) return;
+      unsaved = undefined;
       change({ question: question.slice(0, QUESTION_MAX_CHARS), failure: "", note: "" });
     },
     ask,
