@@ -446,6 +446,38 @@ for (const [size, theme] of [
   });
 }
 
+test.describe("theme designer header 1440 dark, during the reveal", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  for (const action of ["Undo", "New"] as const) {
+    test(`${action} ends the reveal without another frame`, async ({ page }) => {
+      await throttle(page);
+      await openFixture(page, SCENE, "dark");
+      const card = await designer(page);
+      const top = headerOf(card);
+      await ask(card, "midnight blue with soft gold accents");
+      // Hold the answer on screen until the button ends its reveal.
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      await answer(page, MIDNIGHT);
+      await expect(top).toHaveAttribute("data-phase", "arrived");
+      await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES.dark);
+
+      await card.getByRole("button", { name: action, exact: true }).click();
+      await expect(top).toHaveAttribute("data-phase", "rest");
+      await expect(top.getByRole("img")).toHaveCount(0);
+      await expect(top.locator("canvas.td-moving")).toHaveCount(0);
+      if (action === "Undo") {
+        await expect(top.getByRole("status")).toHaveText("Current theme");
+        await expect(top.locator("strong")).toHaveText("Clawtrate");
+      } else {
+        await expect(top.getByRole("status")).toHaveCount(0);
+        await expect(top.locator("strong")).toHaveText("New theme");
+        await expect(top.getByText("Start with a prompt.")).toBeVisible();
+      }
+    });
+  }
+});
+
 test.describe("theme designer header 1440 dark, under reduced motion at 6x CPU throttle", () => {
   test.use(contextFor(WIDE, "dark"));
 

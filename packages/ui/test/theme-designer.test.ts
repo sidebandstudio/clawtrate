@@ -2019,6 +2019,67 @@ describe("the theme designer's header", () => {
     shown();
   });
 
+  async function revealing() {
+    const { store } = realStore();
+    const host = storeHost(store);
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    const hide = progress.show(host);
+    const top = () => header(render(held.bridge, ["claude"], host));
+    session.type("midnight blue");
+    const asking = askFromCard(session, progress, host, CHOICE);
+    held.answer({ answer: MIDNIGHT });
+    await asking;
+    expect(top()).toContain('data-phase="arrived"');
+    return { store, host, session, top, hide, answer: held.answer };
+  }
+
+  it("Undo ends the reveal on the restored theme", async () => {
+    const { session, top, hide } = await revealing();
+    session.undo();
+    expect(top()).toContain('data-phase="rest"');
+    expect(top()).toContain('<strong title="Clawtrate">Clawtrate</strong>');
+    expect(top()).not.toContain("td-swatches");
+    hide();
+  });
+
+  it("Undo ends a refinement's reveal even when its colours were unchanged", async () => {
+    const { session, host, top, hide, answer } = await revealing();
+    const before = host.mark();
+    session.type("keep these colours");
+    const asking = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await asking;
+    expect(host.mark()).toBe(before);
+    expect(top()).toContain('data-phase="arrived"');
+    session.undo();
+    expect(top()).toContain('data-phase="rest"');
+    hide();
+  });
+
+  it("New ends the reveal and Refine does not bring it back", async () => {
+    const { session, host, top, hide } = await revealing();
+    session.startNew(host);
+    expect(top()).toContain('data-phase="rest"');
+    expect(top()).toContain("New theme");
+    expect(top()).toContain("Start with a prompt.");
+    session.refine(host);
+    expect(top()).toContain("Midnight Gold");
+    expect(top()).not.toContain("td-swatches");
+    hide();
+  });
+
+  it("picking another theme ends the reveal even if the person switches straight back", async () => {
+    const { store, top, hide } = await revealing();
+    const id = store.shownTheme().id;
+    store.chooseTheme("ocean");
+    store.chooseTheme(id);
+    expect(top()).toContain('data-phase="rest"');
+    expect(top()).not.toContain("td-swatches");
+    hide();
+  });
+
   it("never reveals an answer that came while no card was shown", async () => {
     const held = heldBridge();
     const { host } = fakeHost();
