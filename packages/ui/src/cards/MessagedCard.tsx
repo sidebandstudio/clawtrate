@@ -328,7 +328,8 @@ export function BotMessageCardView({
           {(canOpen || (task && env.openTask)) && (
             <button
               type="button"
-              className="link-button"
+              className="button"
+              data-size="sm"
               aria-label={
                 task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`
               }
@@ -345,7 +346,8 @@ export function BotMessageCardView({
           {related.some((each) => each.id !== card.id && each.id !== `${card.id}:reply`) && (
             <button
               type="button"
-              className="link-button"
+              className="button"
+              data-size="sm"
               aria-expanded={full}
               aria-label={
                 full
