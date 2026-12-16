@@ -49,8 +49,10 @@ import {
 import {
   COST_LINE,
   DesignerCard,
+  ThemeDesigner,
   NO_AGENT_LINE,
 } from "../src/appearance/designer/ThemeDesigner.tsx";
+import { shownFor, subscriptionReplies, mountTheme } from "./theme-bridge.ts";
 
 const SIX: ThemeColours = {
   background: "#101828",
@@ -450,7 +452,7 @@ describe("F-775: the conversation", () => {
   ];
 
   it("keeps the same line for each ending with a code or just the older engine's sentence", async () => {
-    const lines: Record<AskEndKind, string> = {
+    const lines: Record<Exclude<AskEndKind, "effort-not-offered" | "unsupported">, string> = {
       stopped: "The question was stopped.",
       busy: "A question is already being answered here. Wait for it, or stop it.",
       closing: "The engine is closing.",
@@ -476,7 +478,7 @@ describe("F-775: the conversation", () => {
     const { host, did } = fakeHost();
     const session = createDesignerSession(bridge);
     session.type("midnight blue");
-    for (const kind of Object.keys(lines) as AskEndKind[]) {
+    for (const kind of Object.keys(lines) as (keyof typeof lines)[]) {
       const refused = lines[kind];
       const failure = kind === "stopped" ? "" : missing.includes(kind) ? NO_THEME : refused;
       for (const end of [{ refused, kind }, { refused }]) {
@@ -501,6 +503,9 @@ describe("F-775: the conversation", () => {
     expect(await ask("stopped", "Codex gave no answer.")).toEqual({ stopped: true });
     for (const kind of missing) {
       expect(await ask(kind, "The question was stopped.")).toEqual({ failure: NO_THEME });
+    }
+    for (const kind of ["effort-not-offered", "unsupported"] as const) {
+      expect(await ask(kind, "A new refusal.")).toEqual({ failure: NO_THEME });
     }
     expect(await ask("signed-out", "Codex gave no answer.")).toEqual({
       failure: "Codex gave no answer.",
@@ -595,8 +600,29 @@ const askableAccounts = (): AccountsState => ({
 });
 
 describe("F-775: the picker", () => {
+  it("uses a subscription's own models even when none are listed, else its agent's", () => {
+    const accounts = askableAccounts();
+    const own = { ...accounts.models[1]!, id: "small", name: "Small", levels: ["low"] };
+    const subscriptions = ["claude", "work"];
+    const ownModels = { work: [accounts.models[0]!, own] };
+    const shared = {
+      subscription: "claude",
+      name: "Claude Code",
+      models: [{ id: "sonnet", name: "Sonnet" }],
+    };
+    expect(askableOf(accounts, { subscriptions, ownModels })).toEqual([
+      shared,
+      {
+        subscription: "work",
+        name: "Claude Code · Work",
+        models: [{ id: "small", name: "Small" }],
+      },
+    ]);
+    expect(askableOf(accounts, { subscriptions, ownModels: { work: [] } })).toEqual([shared]);
+  });
+
   it("lists only what the engine says can be asked, Claude Code first, without the default stand-in", () => {
-    expect(askableOf(askableAccounts(), ["codex", "claude", "work"])).toEqual([
+    expect(askableOf(askableAccounts(), { subscriptions: ["codex", "claude", "work"] })).toEqual([
       { subscription: "claude", name: "Claude Code", models: [{ id: "sonnet", name: "Sonnet" }] },
       {
         subscription: "work",
@@ -606,10 +632,33 @@ describe("F-775: the picker", () => {
       { subscription: "codex", name: "Codex", models: [{ id: "gpt-6-luna", name: "Luna" }] },
     ]);
     // Kiro's subscription is listed in Providers, but the engine can't ask it.
-    expect(askableOf(askableAccounts(), ["codex"]).map((each) => each.subscription)).toEqual([
-      "codex",
-    ]);
+    expect(
+      askableOf(askableAccounts(), { subscriptions: ["codex"] }).map((each) => each.subscription),
+    ).toEqual(["codex"]);
   });
+});
+
+it.each(subscriptionReplies)(
+  "shows the designer only for a usable subscription reply ($name)",
+  async ({ reply, enabled }) => {
+    const card = createElement(ThemeDesigner, { host: fakeHost().host });
+    expect(await shownFor(card, reply, askableAccounts())).toBe(enabled);
+  },
+);
+
+it("refreshes the open picker when a named subscription loses and gains models", async () => {
+  const card = createElement(ThemeDesigner, { host: fakeHost().host });
+  const view = await mountTheme(card, askableAccounts(), ["old"]);
+  try {
+    expect(view.picker()).toContain("Work, old");
+    view.remember("new");
+    await view.refresh(["new"]);
+    expect(view.picker()).toContain("Work, new");
+    await view.refresh([]);
+    expect(view.picker()).toContain("Claude Code, Sonnet");
+  } finally {
+    await view.close();
+  }
 });
 
 function render(bridge: ClawtrateBridge, askableIds: string[], host = fakeHost().host) {
@@ -619,7 +668,7 @@ function render(bridge: ClawtrateBridge, askableIds: string[], host = fakeHost()
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: full,
-      children: createElement(DesignerCard, { host, askableIds }),
+      children: createElement(DesignerCard, { host, listed: { subscriptions: askableIds } }),
     }),
   );
 }
@@ -837,7 +886,10 @@ describe("F-775: the card's other ways in", () => {
         value: () => {},
         children: createElement(BridgeProvider, {
           bridge: full,
-          children: createElement(DesignerCard, { host: fakeHost().host, askableIds: ["claude"] }),
+          children: createElement(DesignerCard, {
+            host: fakeHost().host,
+            listed: { subscriptions: ["claude"] },
+          }),
         }),
       }),
     );

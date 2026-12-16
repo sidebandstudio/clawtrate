@@ -788,13 +788,13 @@ export function Composer({
         reading === null
           ? themeCommandOf(text)
           : undefined;
-      const themeIds = theme ? await themeCommand.check() : null;
-      if (theme && themeIds !== null) {
+      const themeSubscriptions = theme ? await themeCommand.check() : null;
+      if (theme && themeSubscriptions !== null) {
         // One question at a time: the box holds its words until it ends.
         if (themeCommand.asking) return;
         setThemeSaved(null);
         setThemeLine(null);
-        const end = await themeCommand.run(theme.words, themeIds);
+        const end = await themeCommand.run(theme.words, themeSubscriptions);
         if ("saved" in end) setThemeSaved(end.saved);
         if ("saved" in end || "opened" in end) setText("");
         // A failure keeps the words in the box.

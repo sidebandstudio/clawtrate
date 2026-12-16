@@ -55,6 +55,14 @@ describe("a question asked of a subscription's agent, from the app", () => {
       ["A warm theme?", "gpt-a", undefined],
       ["As JSON?", "gpt-a", SHAPE],
     ]);
+    expect(
+      me.sockets[0]!.sent.filter((frame) => frame.kind === "agent.ask").map(
+        (frame) => frame.payload,
+      ),
+    ).toEqual([
+      { subscription: "codex", model: "gpt-a", prompt: "A warm theme?" },
+      { subscription: "codex", model: "gpt-a", prompt: "As JSON?", schema: SHAPE },
+    ]);
     // Nothing of it is kept: no task was made.
     expect(Object.values(me.client.state.tasksByBot).flat()).toEqual([]);
   });
@@ -87,6 +95,25 @@ describe("a question asked of a subscription's agent, from the app", () => {
     for (const kind of ["incomplete", "program-limit", "answer-too-long"]) {
       expect(await ask()).toEqual({ kind, refused: "Codex gave no answer." });
     }
+  });
+
+  it("reads both new refusal codes on the question's answer frame", async () => {
+    const me = await asking(async () => ({ answer: "Amber" }));
+    const ask = (extra: Record<string, unknown>) =>
+      me.client.call("agent.ask", {
+        subscription: "codex",
+        model: "gpt-a",
+        prompt: "Hi?",
+        ...extra,
+      });
+    await expect(ask({ effort: "high" })).rejects.toMatchObject({
+      kind: "effort-not-offered",
+      reason: "That model doesn't offer this quality level. Choose another level.",
+    });
+    await expect(ask({ future: true })).rejects.toMatchObject({
+      kind: "unsupported",
+      reason: "Update the engine to use this.",
+    });
   });
 
   it("stops a question it asked", async () => {

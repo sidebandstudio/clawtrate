@@ -81,7 +81,8 @@ export function AvatarMotion({
           outputRange: track.map(({ rotate }) => `${rotate}deg`),
         }),
       },
-      { scale: progress.interpolate({ inputRange, outputRange: track.map(({ scale }) => scale) }) },
+      { scaleX: progress.interpolate({ inputRange, outputRange: track.map(({ sx }) => sx) }) },
+      { scaleY: progress.interpolate({ inputRange, outputRange: track.map(({ sy }) => sy) }) },
     ];
   }, [name, progress, unit]);
   return (

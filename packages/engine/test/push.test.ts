@@ -30,6 +30,7 @@ import {
   pushUrlAllowed,
 } from "../src/devices/push.ts";
 import {
+  BRIEF_MAX_BYTES,
   BRIEF_MAX_CHARS,
   briefOf,
   pushKeyFrom,
@@ -489,38 +490,63 @@ describe("briefOf", () => {
     const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
     return briefOf(event as unknown as StoredEvent, state, routine ? "routine" : "finished");
   };
-  const asked = (prompt: string, kind: "question" | "approval" = "question") =>
+  const asked = (prompt: string, kind: "question" | "approval" = "question", action?: object) =>
     briefOf(
-      { kind: "request.changed", payload: { prompt } } as unknown as StoredEvent,
+      { kind: "request.changed", payload: { prompt, action } } as unknown as StoredEvent,
       {} as StateView,
       kind,
     );
 
-  it("F-709: is a reply's first sentence, plain, and a question's first line, cut to 120 characters", () => {
-    expect(finished("Cleared 14 GB of old transcodes on the media box. Then I tidied up.")).toBe(
-      "Cleared 14 GB of old transcodes on the media box.",
-    );
+  it("F-709: keeps the whole reply or question, with line breaks and without Markdown", () => {
+    const digest = "Two notes need an answer. One can wait.\nFollow up tomorrow.\n"
+      .repeat(10)
+      .trim();
+    expect(finished(digest, "Morning digest")).toBe("Morning digest: " + digest);
     expect(
-      finished("## Done\n\n**Cleared** `14.5 GB`, see [the log](https://example.invalid)."),
-    ).toBe("Done Cleared 14.5 GB, see the log.");
-    expect(finished("Two notes need an answer.", "Morning digest")).toBe(
-      "Morning digest: Two notes need an answer.",
+      finished(
+        "## Done  \r\n\n  \n**Cleared** `14.5 GB`, see [the log](https://example.invalid).\n- *One*\n- _Two_",
+      ),
+    ).toBe("Done\n\nCleared 14.5 GB, see the log.\nOne\nTwo");
+    expect(finished("![hide](photo.png)\n```ts\nconst a = 1;\nconst b = 2;\n```\nDone.")).toBe(
+      "const a = 1;\nconst b = 2;\nDone.",
     );
-    expect(asked("\n  Which route on Saturday?\nThe coast or the hills.")).toBe(
-      "Which route on Saturday?",
+    expect(asked("\n  Which **route** on Saturday?\nThe coast or the hills.")).toBe(
+      "Which route on Saturday?\nThe coast or the hills.",
     );
-    expect(finished("[".repeat(30_000))).toBe("[".repeat(BRIEF_MAX_CHARS - 1) + "…");
+    expect(asked("a\0b\u2028c\u2029d\u202ae\u202ef\u2066g\u2069h")).toBe("a b c d e f g h");
     expect(finished("[unfinished [the log](https://example.invalid).")).toBe(
       "[unfinished the log.",
     );
-    const long = finished("word ".repeat(100));
-    expect([...long!]).toHaveLength(BRIEF_MAX_CHARS);
-    expect(long!.endsWith("word…")).toBe(true);
+    expect(finished("![hide](photo.png)", "Morning digest")).toBeUndefined();
+    expect(finished(" \n ")).toBeUndefined();
   });
 
-  it("F-709: is none for an approval, a failure, or a reply with no words", () => {
-    expect(asked("rm -rf ./build", "approval")).toBeUndefined();
-    expect(finished(" \n ")).toBeUndefined();
+  it("F-709: fits whole graphemes and adds an ellipsis only when cut", () => {
+    expect(finished("\n".repeat(8185) + "First e\u0301 and more")).toBe("First…");
+    expect(finished("[".repeat(30_000))).toBe("[".repeat(BRIEF_MAX_CHARS - 1) + "…");
+    const full = "é".repeat(BRIEF_MAX_BYTES - BRIEF_MAX_CHARS).padEnd(BRIEF_MAX_CHARS, "a");
+    expect(finished(full)).toBe(full);
+    const cluster = "e\u0301";
+    const kept = cluster.repeat(Math.floor((BRIEF_MAX_BYTES - 3) / Buffer.byteLength(cluster)));
+    expect(finished(kept + cluster.repeat(2))).toBe(kept + "…");
+  });
+
+  it("F-709: describes approvals without the prompt, command, arguments, reason or folder", () => {
+    const approval = (action?: object) => asked("Private arguments", "approval", action);
+    expect(approval({ kind: "command", command: "echo private", reason: "Private" })).toBe(
+      "Wants to run a command",
+    );
+    for (const path of ["/outside/notes.md", "C:\\outside\\notes.md"]) {
+      expect(approval({ kind: "file_change", paths: [path] })).toBe("Wants to edit notes.md");
+    }
+    expect(approval({ kind: "file_change", paths: ["a", "b"] })).toBe("Wants to change 2 files");
+    expect(approval({ kind: "file_change", paths: ["a\u202eb"] })).toBe("Wants to edit a file");
+    expect(approval({ kind: "tool", tool: "Private arguments" })).toBe("Wants to use a tool");
+    expect(approval({ kind: "access", computer: "consent" })).toBe("Wants to use this Mac");
+    expect(approval()).toBe("Needs your approval.");
+  });
+
+  it("F-709: sends no brief for a failure", () => {
     const failed = { kind: "turn.ended", payload: { turnId: "turn", status: "failed" } };
     expect(briefOf(failed as unknown as StoredEvent, {} as StateView, "failed")).toBeUndefined();
   });
@@ -598,7 +624,8 @@ describe("pushBody", () => {
     expect(parsed.botName).toBe("");
     expect(phone.open(parsed.brief!)).toBe(brief);
     for (const key of [null, phone.key]) {
-      const long = { ...moment, botId: "b".repeat(256) };
+      const id = '"'.repeat(256);
+      const long = { ...moment, botId: id, taskId: id };
       const fixed = pushBody(address, { ...long, brief }, key);
       expect(Buffer.byteLength(fixed)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
       expect(JSON.parse(fixed)).toEqual({ address, ...long, botName: "" });
@@ -684,7 +711,13 @@ const QUESTION: ScriptStep[] = [
   { type: "ask", id: "q1", kind: "question", prompt: "Private question?" },
 ];
 const APPROVAL: ScriptStep[] = [
-  { type: "ask", id: "a1", kind: "approval", prompt: "Private change?" },
+  {
+    type: "ask",
+    id: "a1",
+    kind: "approval",
+    prompt: "Private change?",
+    action: { kind: "command", command: "echo private" },
+  },
 ];
 /** Runs until it is stopped. */
 const HOLD: ScriptStep[] = [{ type: "pause", ms: 60_000 }];
@@ -838,13 +871,12 @@ describe("notifications to a closed device", () => {
       expect(bodies).toEqual([
         { ...base, kind: "finished", ...(keyed && { brief: expect.any(String) }) },
         { ...base, kind: "failed" },
-        { ...base, kind: "approval" },
+        { ...base, kind: "approval", ...(keyed && { brief: expect.any(String) }) },
         { ...base, kind: "question", taskId: other, ...(keyed && { brief: expect.any(String) }) },
       ]);
       if (keyed) {
-        expect(phone.open(bodies[0]!.brief!)).toBe(
-          "Cleared 14 GB of old transcodes on the media box.",
-        );
+        expect(phone.open(bodies[0]!.brief!)).toBe(reply);
+        expect(phone.open(bodies[2]!.brief!)).toBe("Wants to run a command");
         expect(phone.open(bodies[3]!.brief!)).toBe("Private question?");
       }
     }

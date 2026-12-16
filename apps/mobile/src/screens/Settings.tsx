@@ -166,7 +166,7 @@ function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]>
           id="notifications-words"
           label="Show what bots say"
           on={on}
-          line="Shows the first words of a bot's reply. Only this phone can read them."
+          line="Shows replies, questions and approval requests. Only this phone can read them."
           disabled={false}
           onSwitch={showWords.set}
         />

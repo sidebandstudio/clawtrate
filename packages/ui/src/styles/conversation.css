@@ -162,7 +162,8 @@
     linear-gradient(#000 0 0);
 }
 
-.presence[data-state="working"]::before {
+/* A creature at work sits at its laptop (avatar.ts); only a bot's own picture keeps the ring. */
+.presence[data-kind="image"][data-state="working"]::before {
   opacity: 1;
   animation: orbit var(--loop-work) linear infinite;
 }
@@ -179,6 +180,11 @@
   top: -3px;
   right: -3px;
   box-shadow: 0 0 0 2px var(--presence-surface, var(--bg));
+}
+
+/* A waiting creature asks with its own question, where the badge would cover it. */
+.presence:has([data-part="question"]) > .glyph[data-state="waiting"] {
+  display: none;
 }
 
 /* The status line ----------------------------------------------------------- */
@@ -2483,6 +2489,7 @@ button.reaction {
 }
 
 /* A page or code a bot handed over, under its file's row (#1370). */
+.bot-files .bot-file:has(+ .handed-page),
 .handed {
   width: min(100%, 640px);
 }
@@ -2490,11 +2497,17 @@ button.reaction {
 /* A page's frame: a fixed, modest height with its own scroll. The page is drawn on white, as
    pages expect, in either theme. */
 .handed-stage {
-  height: 320px;
+  height: 448px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-inset);
+}
+
+@container main (max-width: 560px) {
+  .handed-stage {
+    height: 480px;
+  }
 }
 
 .page-frame {

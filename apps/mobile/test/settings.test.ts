@@ -1951,12 +1951,14 @@ describe("F-206: Notifications in iPhone Settings", () => {
     press(renderer, "notifications");
     const shown = texts(renderer);
     expect(
-      shown.indexOf("Shows the first words of a bot's reply. Only this phone can read them."),
+      shown.indexOf(
+        "Shows replies, questions and approval requests. Only this phone can read them.",
+      ),
     ).toBeLessThan(shown.indexOf("When a routine's run ends with a reply."));
     expect(words(renderer)[0]!.props.value).toBe(false);
     expect(words(renderer)[0]!.props.accessibilityLabel).toBe("Show what bots say");
     expect(texts(renderer)).toContain(
-      "Shows the first words of a bot's reply. Only this phone can read them.",
+      "Shows replies, questions and approval requests. Only this phone can read them.",
     );
     act(() => words(renderer)[0]!.props.onChange({ nativeEvent: { value: true } }));
     expect(set).toHaveBeenCalledExactlyOnceWith(true);

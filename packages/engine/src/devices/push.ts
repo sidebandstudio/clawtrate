@@ -16,7 +16,7 @@ const PUSH_KINDS: readonly string[] = ["question", "approval", "finished", "fail
 /** The environment setting that names the sender's address, https only. */
 export const PUSH_URL_ENV = "CLAWTRATE_ENGINE_PUSH_URL";
 /** A notification's whole body is this many bytes at most: a brief that won't fit is omitted. */
-export const PUSH_BODY_MAX_BYTES = 2048;
+export const PUSH_BODY_MAX_BYTES = 4096;
 /** A network error or a 5xx is tried once more, this long after. */
 export const PUSH_RETRY_MS = 1000;
 /** An attempt the sender has not answered by then counts as a network error. */
