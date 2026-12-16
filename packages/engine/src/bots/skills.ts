@@ -40,6 +40,7 @@ import {
 import { isAbsolute, join, resolve } from "node:path";
 import { BotError, codeOf, isDeviceName, PLAIN_NAME } from "./files.ts";
 import { makeJunctions, type Lacking, type LinkFrom, type Made, type SeenId } from "./junctions.ts";
+import { scanPlaces, scanPlacesSync, type LinkRead, type PlaceRead } from "./scan.ts";
 
 /** The two places, inside a bot's folder, where the agents' programs look for its skills. */
 export const SKILL_PLACES = [
@@ -615,54 +616,79 @@ export const isSkillPlace = (parts: readonly string[]): boolean =>
  * where it is, a whole path inside it. A folder `moving` to another id keeps no whole path: a
  * junction holds its target's whole path, so the engine's own would lead to the folder's old path,
  * where another bot can come to be. A place that cannot be read whole counts, and so does a folder
- * that is not the one `seen`, or that changed while it was read. Only the folder is read, with no
- * link followed and nothing written.
+ * that is not the one `seen`. The places are read through open folders, each held while they are
+ * read, with no link followed and nothing written (`scanPlaces`, scan.ts), so no folder put in the
+ * place of one, or of a folder above it, can turn the read to another. The engine waits for it.
  */
-export function carriesLinksOut(folder: string, moving: boolean, seen?: SeenId): boolean {
+export function carriesLinksOutSync(folder: string, moving: boolean, seen?: SeenId): boolean {
   const home = resolve(folder);
-  try {
-    const top = seeFolder(home);
-    if (top === undefined) return true;
-    if (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino)) return true;
-    for (const place of SKILL_PLACES) {
-      let at = home;
-      for (const part of place) {
-        at = join(at, part);
-        const entry = entryAt(at);
-        if (entry?.isSymbolicLink()) return true;
-        if (entry?.isDirectory() !== true) break;
-      }
-      if (entryAt(at)?.isDirectory() !== true) continue;
-      const names = listUpTo(at, PLACE_ENTRIES_MAX + 1);
-      if (names.length > PLACE_ENTRIES_MAX) return true;
-      for (const name of names) {
-        const link = join(at, name);
-        if (entryAt(link)?.isSymbolicLink() !== true) continue;
-        if (!leadsInside(home, place, readlinkSync(link), moving)) return true;
-      }
-    }
-    // The same folder all through: one put at its path meanwhile was not the one read.
-    confirmFolders([top]);
-  } catch {
+  const top = topAt(home);
+  if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
     return true;
   }
-  return false;
+  return judged(home, moving, scanPlacesSync(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1));
+}
+
+/** As `carriesLinksOutSync`, but the engine goes on with its other work while the places are read. */
+export async function carriesLinksOut(
+  folder: string,
+  moving: boolean,
+  seen?: SeenId,
+): Promise<boolean> {
+  const home = resolve(folder);
+  const top = topAt(home);
+  if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
+    return true;
+  }
+  return judged(home, moving, await scanPlaces(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1));
+}
+
+/** Whether the places of the folder `home`, as they were read, carry a link out of it. */
+function judged(home: string, moving: boolean, read: readonly PlaceRead[] | undefined): boolean {
+  if (read === undefined) return true;
+  return SKILL_PLACES.some((place, index) => {
+    const found = read[index];
+    if (found?.state === "none") return false;
+    if (found?.state !== "read") return true;
+    return found.links.some((link) => !leadsInside(home, place, link, moving));
+  });
+}
+
+/** A reparse tag's mark that the reparse point names another path: a junction or a link. */
+const NAME_SURROGATE = 0x2000_0000;
+const MOUNT_POINT = 0xa000_0003;
+const SYMLINK = 0xa000_000c;
+
+/**
+ * What Node's `readlinkSync` gives for a link with the reparse tag `tag` and the target `held`, as
+ * Windows holds it (libuv's own rules), or undefined when it gives none: a junction's must be a
+ * drive's path, and only `\??\` before it is taken off.
+ */
+function readAs(tag: number, held: string): string | undefined {
+  const drive = /^\\\?\?\\[A-Za-z]:(\\|$)/.test(held);
+  if (tag === MOUNT_POINT) return drive ? held.slice(4) : undefined;
+  if (tag !== SYMLINK) return undefined;
+  if (drive) return held.slice(4);
+  return /^\\\?\?\\UNC\\/i.test(held) ? `\\${held.slice(7)}` : held;
 }
 
 /**
- * Whether `target`, held by a link in the place `place` of the folder `home`, leads inside it with
- * no link on the way. A relative target is followed step by step from the place, and one step out
- * of the folder fails it; a whole path must be spelled as `home` and a path inside it, and a folder
- * `moving` keeps none. Then each part of the path inside, as far as anything is there, must be a
- * real folder or file, not a link, and a name Windows would take as another (a trailing dot or
- * space) fails it. Nothing is opened: each part is only looked at.
+ * Whether the link `link`, read in the place `place` of the folder `home`, leads inside it with no
+ * link on the way. A reparse point that names no other path is no link. A relative target is
+ * followed step by step from the place, and one step out of the folder fails it; a whole path must
+ * be spelled as `home` and a path inside it, and a folder `moving` keeps none. The parts inside
+ * must be the ones the scan walked; then each, as far as anything is there, must be a real folder
+ * or file, not a link, and a name Windows would take as another (a trailing dot or space) fails it.
  */
 function leadsInside(
   home: string,
   place: readonly string[],
-  target: string,
+  link: LinkRead,
   moving: boolean,
 ): boolean {
+  if ((link.tag & NAME_SURROGATE) === 0) return true;
+  const target = link.target === null ? undefined : readAs(link.tag, link.target);
+  if (target === undefined) return false;
   // A colon but a drive's: a drive-relative path, a stream, a device.
   if (target.slice(/^[A-Za-z]:\\/.test(target) ? 2 : 0).includes(":")) return false;
   let inside: string[];
@@ -677,14 +703,14 @@ function leadsInside(
       else if (inside.pop() === undefined) return false;
     }
   }
-  let at = home;
-  for (const step of inside) {
+  // The scan took the target to name other parts: what it walked is not this path.
+  if (link.parts === null || link.parts.join("\\") !== inside.join("\\")) return false;
+  for (const [index, step] of inside.entries()) {
     if (step === "" || /[. ]$/.test(step)) return false;
-    at = join(at, step);
-    const entry = entryAt(at);
+    const kind = link.kinds[index];
     // Nothing there: what lies beyond is not there either.
-    if (entry === undefined) return true;
-    if (entry.isSymbolicLink()) return false;
+    if (kind === undefined || kind === "none") return true;
+    if (kind !== "dir" && kind !== "file") return false;
   }
   return true;
 }

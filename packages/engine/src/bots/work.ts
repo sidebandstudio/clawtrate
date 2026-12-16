@@ -58,7 +58,7 @@ import {
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
-import { carriesLinksOut, folderSeen } from "./skills.ts";
+import { carriesLinksOut, carriesLinksOutSync, folderSeen } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
@@ -141,13 +141,17 @@ export function botEffectHandlers(
   const change = (
     write: (payload: Payload, bot: Bot, seen: ReturnType<typeof folderSeen>) => Payload,
   ) =>
-    report("change", (payload) => {
+    report("change", async (payload) => {
       const botId = text(payload, "botId");
-      const row = record.view((state) => state.bot(botId));
+      let row = record.view((state) => state.bot(botId));
       if (row === undefined) throw new BotError("not-found", "no such bot");
       try {
         const back = row.failure === "missing" || missing.has(botId);
-        return write(payload, heldBot(row), back ? returningFolder(botsRoot, botId) : undefined);
+        const seen = back ? await returningFolder(botsRoot, botId) : undefined;
+        // Read again after the check: what the record holds now is what is written.
+        if (back) row = record.view((state) => state.bot(botId));
+        if (row === undefined) throw new BotError("not-found", "no such bot");
+        return write(payload, heldBot(row), seen);
       } catch (error) {
         if (
           process.platform === "win32" &&
@@ -186,10 +190,10 @@ export function botEffectHandlers(
         });
       return { bot };
     }),
-    "bot.move": report("create", (payload) => {
+    "bot.move": report("create", async (payload) => {
       const from = text(payload, "from");
       // On Windows the folder moved is checked again as it is now, and only that one moves.
-      const checked = process.platform === "win32" ? movable(botsRoot, from) : undefined;
+      const checked = process.platform === "win32" ? await movable(botsRoot, from) : undefined;
       return { bot: moveBot(botsRoot, from, text(payload, "botId"), {}, checked) };
     }),
     "bot.change": change((payload, bot, seen) => {
@@ -289,7 +293,7 @@ function heldBack(
   if (process.platform !== "win32") return false;
   const row = record.view((state) => state.bot(id));
   if (row?.status === "ready") return false;
-  return carriesLinksOut(join(botsRoot, id), row?.status === "removed", seen);
+  return carriesLinksOutSync(join(botsRoot, id), row?.status === "removed", seen);
 }
 
 /**
@@ -297,21 +301,21 @@ function heldBack(
  * new id, as it is now, before it moves: refused, and left as it is, when its places may carry a link
  * out of it once moved (`carriesLinksOut`), as the check found it might not when it queued the move.
  */
-function movable(botsRoot: string, from: string): { dev: bigint; ino: bigint } {
+async function movable(botsRoot: string, from: string): Promise<{ dev: bigint; ino: bigint }> {
   const path = join(botsRoot, from);
   const seen = folderSeen(path);
-  if (seen === undefined || carriesLinksOut(path, true, seen)) {
+  if (seen === undefined || (await carriesLinksOut(path, true, seen))) {
     throw new BotError("unavailable", "the folder's skill links would lead out of it once moved");
   }
   return seen;
 }
 
 /** A missing folder can come back in place only with the same skill links allowed at startup. */
-function returningFolder(botsRoot: string, botId: string) {
+async function returningFolder(botsRoot: string, botId: string) {
   if (process.platform !== "win32") return undefined;
   const folder = join(botsRoot, botId);
   const seen = folderSeen(folder);
-  if (seen === undefined || carriesLinksOut(folder, false, seen)) {
+  if (seen === undefined || (await carriesLinksOut(folder, false, seen))) {
     throw new BotError("not-found", "no such bot");
   }
   return seen;
@@ -546,7 +550,7 @@ export function botReaders(options: {
   });
   return {
     "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
-    "bot.file"(payload: Payload) {
+    async "bot.file"(payload: Payload) {
       const { botId } = payload;
       if (typeof botId !== "string") return { refused: BAD_READ };
       const row = record.view((state) => state.bot(botId));
@@ -558,7 +562,7 @@ export function botReaders(options: {
       };
       try {
         // A folder put back under the same name must still belong to this bot.
-        const seen = row.failure === "missing" ? returningFolder(botsRoot, botId) : undefined;
+        const seen = row.failure === "missing" ? await returningFolder(botsRoot, botId) : undefined;
         if (
           row.failure === "missing" &&
           readBot(botsRoot, botId, seen).createdAt !== row.createdAt

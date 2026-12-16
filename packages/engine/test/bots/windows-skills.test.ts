@@ -43,13 +43,15 @@ import { testRecord } from "../helpers.ts";
 
 /**
  * What the stand-in runs: the file id an `lstat` of a path gives, by how often it was asked; the
- * folder the kernel's link to Windows' own folder resolves to, when set. And the system's own
- * `symlinkSync`, for a link an account with the right may make.
+ * folder the kernel's link to Windows' own folder resolves to, when set; and what runs as a folder
+ * is opened to be listed by its path, just before it is. And the system's own `symlinkSync`, for a
+ * link an account with the right may make.
  */
 const hooks = vi.hoisted(() => ({
   ino: null as ((path: string, asked: number) => bigint | undefined) | null,
   systemRoot: null as string | null,
   realSymlink: null as typeof fs.symlinkSync | null,
+  opendir: null as ((path: string) => void) | null,
 }));
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof fs>();
@@ -81,12 +83,17 @@ vi.mock("node:fs", async (importOriginal) => {
           : original.realpathSync.native(path, options),
     },
   ) as typeof fs.realpathSync;
+  const opendirSync = ((path: fs.PathLike, options?: fs.OpenDirOptions) => {
+    hooks.opendir?.(String(path));
+    return original.opendirSync(path, options);
+  }) as typeof fs.opendirSync;
   return {
     ...original,
     symlinkSync,
     lstatSync,
     realpathSync,
-    default: { ...original, symlinkSync, lstatSync, realpathSync },
+    opendirSync,
+    default: { ...original, symlinkSync, lstatSync, realpathSync, opendirSync },
   };
 });
 
@@ -127,6 +134,7 @@ function setUp(skills: string[] = ["alpha", "beta"]) {
   onTestFinished(() => {
     hooks.ino = null;
     hooks.systemRoot = null;
+    hooks.opendir = null;
     expect(contentsOf(outside)).toEqual(before);
   });
   return { root, id, folder, outside };
@@ -670,69 +678,79 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     expect(second()).toHaveLength(names.length);
   });
 
-  it("takes a folder in its script only with ids its volume keeps, whole", () => {
-    // The script's own check of a folder, run against a stand-in for Windows' answers about it.
-    const isSeen = /^function IsSeen[\s\S]*?^\}$/m.exec(HELPER_SCRIPT)?.[0];
-    expect(isSeen).toBeDefined();
-    const NONE = "18446744073709551615";
-    const cases: [string, Record<string, string>, string, string][] = [
-      ["a folder as seen", {}, "305419896", "281474976710913"],
-      ["another index", {}, "305419896", "281474976710914"],
-      ["a new folder", {}, "-", "-"],
-      ["an index of all ones on two folders", { index: NONE, low: NONE }, "305419896", NONE],
-      ["an index of 0", { index: "0", low: "0" }, "305419896", "0"],
-      ["a serial number of 0", { serial: "0" }, "0", "281474976710913"],
-      ["a file id past 64 bits", { high: "1" }, "305419896", "281474976710913"],
-      ["a file id that is not the index", { low: "7" }, "305419896", "281474976710913"],
-      ["a volume that keeps no file ids", { flags: "0x00000080" }, "305419896", "281474976710913"],
-      ["a junction", { kind: "0x410" }, "305419896", "281474976710913"],
-    ];
-    const run = cases.map(([, set, dev, ino]) => {
-      const fields = { ...FOLDER, ...set };
-      return (
-        Object.entries(fields)
-          .map(([name, value]) => `[FakeNt]::${name} = ${value}`)
-          .join("; ") + `; "$(IsSeen ([IntPtr]1) '${dev}' '${ino}')"`
+  for (const [which, scriptOf] of [
+    ["junctions", () => HELPER_SCRIPT],
+    ["places", () => SCAN_SCRIPT()],
+  ] as const) {
+    it(`takes a folder in its ${which} script only with ids its volume keeps, whole`, () => {
+      // The script's own check of a folder, run against a stand-in for Windows' answers about it.
+      const isSeen = /^function IsSeen[\s\S]*?^\}$/m.exec(scriptOf())?.[0];
+      expect(isSeen).toBeDefined();
+      const NONE = "18446744073709551615";
+      const cases: [string, Record<string, string>, string, string][] = [
+        ["a folder as seen", {}, "305419896", "281474976710913"],
+        ["another index", {}, "305419896", "281474976710914"],
+        ["a new folder", {}, "-", "-"],
+        ["an index of all ones on two folders", { index: NONE, low: NONE }, "305419896", NONE],
+        ["an index of 0", { index: "0", low: "0" }, "305419896", "0"],
+        ["a serial number of 0", { serial: "0" }, "0", "281474976710913"],
+        ["a file id past 64 bits", { high: "1" }, "305419896", "281474976710913"],
+        ["a file id that is not the index", { low: "7" }, "305419896", "281474976710913"],
+        [
+          "a volume that keeps no file ids",
+          { flags: "0x00000080" },
+          "305419896",
+          "281474976710913",
+        ],
+        ["a junction", { kind: "0x410" }, "305419896", "281474976710913"],
+      ];
+      const run = cases.map(([, set, dev, ino]) => {
+        const fields = { ...FOLDER, ...set };
+        return (
+          Object.entries(fields)
+            .map(([name, value]) => `[FakeNt]::${name} = ${value}`)
+            .join("; ") + `; "$(IsSeen ([IntPtr]1) '${dev}' '${ino}')"`
+        );
+      });
+      const script = [
+        "$ProgressPreference = 'SilentlyContinue'",
+        FAKE_NT,
+        "$Nt = [FakeNt]",
+        isSeen,
+        ...run,
+      ].join("\n");
+      const answered = spawnSync(
+        join(
+          process.env.SystemRoot ?? "C:\\Windows",
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        ),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-EncodedCommand",
+          Buffer.from(script, "utf16le").toString("base64"),
+        ],
+        { encoding: "utf8", windowsHide: true },
       );
+      expect(answered.stderr).toBe("");
+      const said = answered.stdout.trim().split(/\r?\n/);
+      expect(Object.fromEntries(cases.map(([name], at) => [name, said[at]]))).toEqual({
+        "a folder as seen": "True",
+        "another index": "False",
+        "a new folder": "True",
+        "an index of all ones on two folders": "False",
+        "an index of 0": "False",
+        "a serial number of 0": "False",
+        "a file id past 64 bits": "False",
+        "a file id that is not the index": "False",
+        "a volume that keeps no file ids": "False",
+        "a junction": "False",
+      });
     });
-    const script = [
-      "$ProgressPreference = 'SilentlyContinue'",
-      FAKE_NT,
-      "$Nt = [FakeNt]",
-      isSeen,
-      ...run,
-    ].join("\n");
-    const answered = spawnSync(
-      join(
-        process.env.SystemRoot ?? "C:\\Windows",
-        "System32",
-        "WindowsPowerShell",
-        "v1.0",
-        "powershell.exe",
-      ),
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(script, "utf16le").toString("base64"),
-      ],
-      { encoding: "utf8", windowsHide: true },
-    );
-    expect(answered.stderr).toBe("");
-    const said = answered.stdout.trim().split(/\r?\n/);
-    expect(Object.fromEntries(cases.map(([name], at) => [name, said[at]]))).toEqual({
-      "a folder as seen": "True",
-      "another index": "False",
-      "a new folder": "True",
-      "an index of all ones on two folders": "False",
-      "an index of 0": "False",
-      "a serial number of 0": "False",
-      "a file id past 64 bits": "False",
-      "a file id that is not the index": "False",
-      "a volume that keeps no file ids": "False",
-      "a junction": "False",
-    });
-  });
+  }
 
   it("lets the place's folders go once the links are made", async () => {
     const { root, id, folder } = setUp(["alpha"]);
@@ -926,6 +944,125 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     }
   });
 
+  // A found folder whose place holds a junction out of it. Just as its place is opened to be listed
+  // by its path, the place, or the folder above it, is swapped for a junction to a folder with no
+  // links in it, whose listing would hide the link out.
+  for (const swapped of [".claude/skills", ".claude"] as const) {
+    it(`at start holds back a folder with a link out of it, though ${swapped} is swapped for a junction as its place is read`, () => {
+      const { root, id, folder, outside } = setUp(["alpha"]);
+      const place = join(folder, ".claude", "skills");
+      mkdirSync(place, { recursive: true });
+      symlinkSync(join(outside, "elsewhere"), join(place, "out"), "junction");
+      const clean = tempDir("skills-clean-");
+      const cleanPlace = swapped === ".claude" ? join(clean, "skills") : clean;
+      mkdirSync(join(cleanPlace, "beta"), { recursive: true });
+      writeFileSync(join(cleanPlace, "beta", "SKILL.md"), "# not the bot's\n");
+      const was = contentsOf(clean);
+      const before = contentsOf(folder);
+      const path = join(folder, ...swapped.split("/"));
+      // Each folder of the bot's listed by its path while it is checked.
+      const listed: string[] = [];
+      hooks.opendir = (at) => {
+        if (!at.startsWith(folder)) return;
+        listed.push(at);
+        if (at === place && !existsSync(`${path}-away`)) swapForJunction(path, clean);
+      };
+      const record = testRecord();
+      checkBots({ record, botsRoot: root });
+      hooks.opendir = null;
+      const adopted = record.shell().bots.some((bot) => bot.id === id);
+      if (existsSync(`${path}-away`)) {
+        rmdirSync(path);
+        renameSync(`${path}-away`, path);
+      }
+      expect({ adopted, listed }).toEqual({ adopted: false, listed: [] });
+      expect(contentsOf(folder)).toEqual(before);
+      expect(contentsOf(clean)).toEqual(was);
+    });
+  }
+
+  it("reads no place through a junction in its place, or in the place of the folder above it", async () => {
+    const { scanPlaces } = await import("../../src/bots/scan.ts");
+    const { carriesLinksOut } = await import("../../src/bots/skills.ts");
+    const { folder, outside } = setUp(["alpha"]);
+    // Where each junction leads: a folder holding a junction, which a read through it would list.
+    const clean = tempDir("skills-clean-");
+    mkdirSync(join(clean, "skills"));
+    for (const at of [clean, join(clean, "skills")]) {
+      symlinkSync(join(outside, "elsewhere"), join(at, "inner"), "junction");
+    }
+    symlinkSync(clean, join(folder, ".claude"), "junction");
+    mkdirSync(join(folder, ".agents"));
+    symlinkSync(clean, join(folder, ".agents", "skills"), "junction");
+    const was = contentsOf(clean);
+    expect(await scanPlaces(folder, idOf(folder), PLACE_PARTS, 1001)).toEqual([
+      { state: "link" },
+      { state: "link" },
+    ]);
+    expect(await carriesLinksOut(folder, false, idOf(folder))).toBe(true);
+    expect(contentsOf(clean)).toEqual(was);
+  });
+
+  it("holds the folders it reads, so neither a place nor the folder above it can be renamed meanwhile", () => {
+    const { folder } = setUp(["alpha"]);
+    mkdirSync(join(folder, ".claude", "skills"), { recursive: true });
+    // The script's own calls and opens, holding the place as it does, then a rename of each.
+    const script = SCAN_SCRIPT();
+    const calls = /^\$type = [\s\S]*?^\$M = .*$/m.exec(script)?.[0];
+    const open = /^function Open[\s\S]*?^\}$/m.exec(script)?.[0];
+    const hold = /^function Hold[\s\S]*?^\}$/m.exec(script)?.[0];
+    expect([calls, open, hold].every((part) => part !== undefined)).toBe(true);
+    const bot = folder.replaceAll("'", "''");
+    const probe = [
+      "$ErrorActionPreference = 'Stop'",
+      calls,
+      open,
+      hold,
+      "$held = [Collections.Generic.List[IntPtr]]::new()",
+      `$top = (Open ([IntPtr]::Zero) ('\\??\\' + '${bot}') 0x001000A0 3 1 0x00200021)[1]`,
+      "$above = (Hold $top '.claude' 0x001000A1)[1]",
+      "$place = (Hold $above 'skills' 0x001000A1)[1]",
+      "function Moved([string]$from) {",
+      "  try { [IO.Directory]::Move($from, $from + '-away'); [IO.Directory]::Move($from + '-away', $from); 'moved' } catch { 'held' }",
+      "}",
+      `Moved '${bot}\\.claude\\skills'`,
+      `Moved '${bot}\\.claude'`,
+      "foreach ($handle in $held) { $null = $Nt::NtClose($handle) }",
+      `Moved '${bot}\\.claude\\skills'`,
+      `Moved '${bot}\\.claude'`,
+    ].join("\n");
+    const answered = spawnSync(
+      join(
+        process.env.SystemRoot ?? "C:\\Windows",
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      ),
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        Buffer.from(probe, "utf16le").toString("base64"),
+      ],
+      { encoding: "utf8", windowsHide: true },
+    );
+    expect(answered.stderr).toBe("");
+    expect(answered.stdout.trim().split(/\r?\n/)).toEqual(["held", "held", "moved", "moved"]);
+  });
+
+  it("at start adopts in place a found folder with the engine's own junctions and an agent's own skill", async () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    expect(await linkBotSkills(root, id)).toEqual([]);
+    mkdirSync(join(folder, ".claude", "skills", "made"));
+    writeFileSync(join(folder, ".claude", "skills", "made", "SKILL.md"), "the agent's");
+    const before = contentsOf(folder);
+    const record = testRecord();
+    checkBots({ record, botsRoot: root });
+    expect(record.shell().bots.map((bot) => bot.id)).toContain(id);
+    expect(contentsOf(folder)).toEqual(before);
+  });
+
   it("keeps everything another program puts at a name while the links are made", async () => {
     const names = Array.from({ length: 120 }, (_, n) => `s-${n}`);
     const { root, id, folder, outside } = setUp(names);
@@ -1042,6 +1179,12 @@ function skillFolders(folder: string, names: string[]): void {
 const HELPER_SCRIPT =
   /String\.raw`([\s\S]*?)`;/.exec(
     readFileSync(new URL("../../src/bots/junctions.ts", import.meta.url), "utf8"),
+  )?.[1] ?? "";
+
+/** The script that reads a bot's places (scan.ts), as its source holds it. */
+const SCAN_SCRIPT = (): string =>
+  /String\.raw`([\s\S]*?)`;/.exec(
+    readFileSync(new URL("../../src/bots/scan.ts", import.meta.url), "utf8"),
   )?.[1] ?? "";
 
 /**

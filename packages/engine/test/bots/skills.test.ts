@@ -45,6 +45,7 @@ import {
   readAnswer,
   type SeenId,
 } from "../../src/bots/junctions.ts";
+import { readScan } from "../../src/bots/scan.ts";
 import { linkSkills } from "../../src/bots/skills.ts";
 import { BOT_WORK_POOLS } from "../../src/bots/work.ts";
 import { SKILL_LINES_A_TURN } from "../../src/wire/frames.ts";
@@ -71,6 +72,7 @@ const ALLOWED_IMPORTS: Record<string, string[]> = {
   "node:path": ["isAbsolute", "join", "resolve"],
   "./files.ts": ["BotError", "codeOf", "isDeviceName", "PLAIN_NAME"],
   "./junctions.ts": ["makeJunctions", "type Lacking", "type LinkFrom", "type Made", "type SeenId"],
+  "./scan.ts": ["scanPlaces", "scanPlacesSync", "type LinkRead", "type PlaceRead"],
 };
 
 /**
@@ -236,6 +238,95 @@ function scanHelperSource(source: string): string[] {
   const controls = callsOf(script, "NtFsControlFile");
   if (controls.length !== 1 || !/^\$made\[1\], [\s\S]*\b0x000900A4,/.test(controls[0] ?? "")) {
     problems.push(`NtFsControlFile(${controls.join("), NtFsControlFile(")})`);
+  }
+  return problems;
+}
+
+const SCAN = readFileSync(new URL("../../src/bots/scan.ts", import.meta.url), "utf8");
+
+/** What the places script's code may import: two ways to start a program, a real path, a join. */
+const SCAN_IMPORTS: Record<string, string[]> = {
+  "node:child_process": ["spawn", "spawnSync"],
+  "node:fs": ["realpathSync"],
+  "node:path": ["join"],
+  "./junctions.ts": ["type SeenId"],
+};
+
+/** The only calls the places script declares, all of Windows' own ntdll. */
+const SCAN_CALLS = [
+  "NtCreateFile",
+  "NtQueryDirectoryFile",
+  "NtFsControlFile",
+  "NtQueryInformationFile",
+  "NtQueryVolumeInformationFile",
+  "NtClose",
+];
+
+/**
+ * What in the places script's source is not on its list: an import but its own; a program started
+ * but Windows PowerShell, from the folder the kernel names, with its fixed arguments and an
+ * environment of two names; anything read from this process's environment; a script that is not
+ * fixed text; an execution policy named; and in its script, a call declared but the ones listed, a
+ * cmdlet, a .NET file call, an open that could write, make, replace or remove anything, that follows
+ * a link, or that lets another program rename or remove what it holds, a file system control but
+ * the read of a link's target, any change to a file, or ids compared but whole.
+ */
+function scanPlacesSource(source: string): string[] {
+  const script = /String\.raw`([\s\S]*?)`;/.exec(source)?.[1] ?? "";
+  const code = withoutComments(source.replace(script, ""));
+  const flat = code.replace(/\s+/g, " ");
+  const problems = importProblems(code, SCAN_IMPORTS);
+  const starts = [...callsOf(code, "spawn"), ...callsOf(code, "spawnSync")].map((args) =>
+    args.replace(/\s+/g, " "),
+  );
+  const start = "path, ARGS, { env: { SystemRoot: root, CLAWTRATE_SKILL_BOT: bot },";
+  if (starts.length !== 2 || !starts.every((args) => args.startsWith(start))) {
+    problems.push(`starts: ${starts.join(" | ")}`);
+  }
+  if (!flat.includes('join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")')) {
+    problems.push("another program");
+  }
+  if (!flat.includes(HELPER_ARGS)) problems.push("other arguments");
+  if (!flat.includes('const SYSTEM_ROOT = "\\\\\\\\?\\\\GLOBALROOT\\\\SystemRoot";')) {
+    problems.push("another system folder");
+  }
+  const roots = callsOf(code, "realpathSync.native");
+  if (roots.length !== 1 || roots[0] !== "SYSTEM_ROOT") problems.push("another real path");
+  if (/process\.env/.test(code)) problems.push("this process's environment");
+  if (script.includes("${") || (source.match(/String\.raw`/g)?.length ?? 0) !== 1) {
+    problems.push("a script that is not fixed text");
+  }
+  if (/ExecutionPolicy|Bypass/i.test(source)) problems.push("an execution policy");
+  for (const [, name] of script.matchAll(/@\('(\w+)', @\(/g)) {
+    if (!SCAN_CALLS.includes(name as string)) problems.push(`a call of ${name}`);
+  }
+  for (const [cmdlet] of script.matchAll(/\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b/g)) {
+    problems.push(`a cmdlet, ${cmdlet}`);
+  }
+  if (/\[(System\.)?IO\./.test(script)) problems.push("a .NET file call");
+  // Every open is to pass through, read attributes and list (SYNCHRONIZE, FILE_TRAVERSE,
+  // FILE_READ_ATTRIBUTES, FILE_LIST_DIRECTORY at most), shared for reading and writing only, of what
+  // is there (FILE_OPEN), as itself (FILE_OPEN_REPARSE_POINT), never marked to go.
+  const opens = [...script.matchAll(/^.*\bOpen (?!\[).*$/gm)].map(([line]) => line.trim());
+  const holds = [...script.matchAll(/^.*\bHold \$.*$/gm)].map(([line]) => line.trim());
+  if (opens.length !== 2 || holds.length !== 3) problems.push("other opens");
+  for (const line of opens) {
+    if (!/ (0x001000A0|\$access) 3 1 0x0020002[01]$/.test(line)) problems.push(`open: ${line}`);
+  }
+  for (const line of holds) {
+    if (!/ 0x001000A[01]$/.test(line)) problems.push(`hold: ${line}`);
+  }
+  const controls = callsOf(script, "NtFsControlFile");
+  if (controls.length !== 1 || !/\b0x000900A8,/.test(controls[0] ?? "")) {
+    problems.push(`NtFsControlFile(${controls.join("), NtFsControlFile(")})`);
+  }
+  const flatScript = script.replace(/\s+/g, " ");
+  for (const compare of [
+    "$serial = [UInt64][BitConverter]::ToUInt32($volume, 8)",
+    "$file = [BitConverter]::ToUInt64($index, 0)",
+    "return ($serial -eq [UInt64]::Parse($dev)) -and ($file -eq [UInt64]::Parse($ino))",
+  ]) {
+    if (!flatScript.includes(compare)) problems.push("ids compared otherwise");
   }
   return problems;
 }
@@ -454,6 +545,110 @@ describe("the module that links a bot's skills", () => {
       lines("bot 0", "done"),
     ]) {
       expect(readAnswer(answer, places), JSON.stringify(answer)).toBeUndefined();
+    }
+  });
+
+  it("reads a bot's places only in Windows PowerShell, with a script that only reads and holds", () => {
+    expect(scanPlacesSource(SCAN)).toEqual([]);
+    const script = /String\.raw`([\s\S]*?)`;/.exec(SCAN)?.[1] as string;
+    const spellings: [string, string][] = [
+      [
+        'import { realpathSync } from "node:fs";',
+        'import { realpathSync, rmSync } from "node:fs";',
+      ],
+      ["env: { SystemRoot: root, CLAWTRATE_SKILL_BOT: bot }", "env: { ...process.env }"],
+      ['"-NonInteractive",', '"-NonInteractive",\n  "-ExecutionPolicy",\n  "Bypass",'],
+      ["@('NtClose', @($P))", "@('NtClose', @($P)),\n    @('NtSetInformationFile', @($P))"],
+      ["$out.WriteLine('done')", "Remove-Item -LiteralPath $bot\n$out.WriteLine('done')"],
+      ["$out.WriteLine('done')", "[IO.Directory]::Delete($bot)\n$out.WriteLine('done')"],
+      // An open that follows a link, shares removal, makes or writes, or is marked to go.
+      ["$access 3 1 0x00200020", "$access 3 1 0x00000020"],
+      ["$access 3 1 0x00200020", "$access 7 1 0x00200020"],
+      ["$access 3 1 0x00200020", "$access 3 3 0x00200020"],
+      ["$access 3 1 0x00200020", "$access 3 1 0x00201020"],
+      ["0x001000A0 3 1 0x00200021", "0x00110182 3 1 0x00200021"],
+      ["Hold $folder $name 0x001000A0", "Hold $folder $name 0x00110182"],
+      ["0x000900A8,", "0x000900A4,"],
+      ["-eq [UInt64]::Parse($ino)", "-eq [double]::Parse($ino)"],
+    ];
+    for (const [from, to] of spellings) {
+      expect(SCAN.includes(from) || script.includes(from), from).toBe(true);
+      expect(scanPlacesSource(SCAN.replace(from, to)), to).not.toEqual([]);
+    }
+  });
+
+  it("reads the places script's answer only as the script gives one, ended by done", () => {
+    const word = (text: string) => Buffer.from(text, "utf16le").toString("base64");
+    const link = (name: string, parts: string[], kinds: string) =>
+      `link 0 ${word(name)} 2684354563 ${word(`\\??\\C:\\bot\\${parts.join("\\")}`)} ` +
+      `p${word(parts.join("\\"))} ${kinds}`;
+    const lines = (...each: string[]) => [...each, "done", ""].join("\r\n");
+    const alpha = {
+      name: "alpha",
+      tag: 2684354563,
+      target: "\\??\\C:\\bot\\skills\\alpha",
+      parts: ["skills", "alpha"],
+    };
+    expect(
+      readScan(
+        lines("place 0 read", link("alpha", ["skills", "alpha"], "dir,dir"), "place 1 none"),
+        2,
+      ),
+    ).toEqual([{ state: "read", links: [{ ...alpha, kinds: ["dir", "dir"] }] }, { state: "none" }]);
+    // Walks that end: nothing there, a link, a file as the last part, or before nothing there.
+    for (const kinds of ["none", "dir,link", "dir,file", "file,none", "dir,bad"]) {
+      const read = readScan(
+        lines("place 0 read", link("alpha", ["skills", "alpha"], kinds), "place 1 more"),
+        2,
+      );
+      expect(read?.[0], kinds).toEqual({
+        state: "read",
+        links: [{ ...alpha, kinds: kinds.split(",") }],
+      });
+    }
+    // A link it could not read leaves its place unread.
+    expect(readScan(lines("place 0 read", `unread 0 ${word("x")}`, "place 1 link"), 2)).toEqual([
+      { state: "bad" },
+      { state: "link" },
+    ]);
+    // A target that names no parts inside, walked nowhere.
+    expect(
+      readScan(
+        lines(
+          "place 0 read",
+          `link 0 ${word("out")} 2684354563 ${word("C:\\x")} - -`,
+          "place 1 bad",
+        ),
+        2,
+      )?.[0],
+    ).toEqual({
+      state: "read",
+      links: [{ name: "out", tag: 2684354563, target: "C:\\x", parts: null, kinds: [] }],
+    });
+    for (const answer of [
+      lines("bot"),
+      lines("place 0 read"),
+      lines("place 1 none", "place 0 none"),
+      lines("place 0 none", "place 1 none", "place 2 none"),
+      "place 0 none\r\nplace 1 none\r\n",
+      "place 0 none\nplace 1 none\ndone\n",
+      lines("place 0 sideways", "place 1 none"),
+      lines("place 0 none", link("alpha", ["skills", "alpha"], "dir,dir"), "place 1 none"),
+      lines("place 0 read", "place 1 none", link("alpha", ["skills", "alpha"], "dir,dir")),
+      lines("place 0 read", link("alpha", ["skills", "alpha"], "dir"), "place 1 none"),
+      lines("place 0 read", link("alpha", ["skills", "alpha"], "dir,dir,dir"), "place 1 none"),
+      lines("place 0 read", link("alpha", ["skills", "alpha"], "none,dir"), "place 1 none"),
+      lines("place 0 read", link("alpha", ["skills", "alpha"], "file,dir"), "place 1 none"),
+      lines("place 0 read", link("alpha", ["skills", "alpha"], "dir,file,none"), "place 1 none"),
+      lines("place 0 read", link("alpha", ["skills", "alpha"], "dir,moved"), "place 1 none"),
+      lines("place 0 read", `link 0 !! 2684354563 - - -`, "place 1 none"),
+      lines("place 0 read", `link 0 ${word("a")} 2684354563 - - none`, "place 1 none"),
+      lines("place 0 read", `link 0 ${word("a")} -1 - - -`, "place 1 none"),
+      lines("place 0 read", `link 0 ${word("a")} 2684354563 - ${word("x")} -`, "place 1 none"),
+      lines("place 0 read", `unread 0`, "place 1 none"),
+      lines("place 00 none", "place 1 none"),
+    ]) {
+      expect(readScan(answer, 2), JSON.stringify(answer)).toBeUndefined();
     }
   });
 
