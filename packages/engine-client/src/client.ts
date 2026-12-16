@@ -134,7 +134,15 @@ export type EngineClientOptions = {
    * A one-time code the owner made and this device's name, exchanged for a device session at the
    * first hello; `onPaired` is handed its id and token once, and later hellos say the token.
    */
-  | { pair: { code: string; name: string }; onPaired(device: PairedDevice): void }
+  | {
+      pair: { code: string; name: string };
+      onPaired(device: PairedDevice): void;
+      /**
+       * When the code may no longer go, by the clock's `now`: a socket that opens then or later
+       * sends nothing and goes as a drop does, and nothing dials with the code again.
+       */
+      pairBy?: number;
+    }
   /** A device session paired before, as `onPaired` handed it over. */
   | { device: PairedDevice }
 );
@@ -269,6 +277,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         ? options.device.token
         : null;
   let pair = "pair" in options ? options.pair : null;
+  const pairBy = ("pair" in options ? options.pairBy : undefined) ?? Infinity;
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
@@ -721,6 +730,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     else stopWatching();
     opened.onopen = () => {
       if (opened !== socket) return;
+      // A socket that opened too late for its code never carries it (`pairBy`).
+      if (pair !== null && clock.now() >= pairBy) {
+        address = null;
+        close();
+        return connection({ status: "reconnecting", retryAt: null });
+      }
       const protocol = ENGINE_PROTOCOL;
       send(
         pair === null
