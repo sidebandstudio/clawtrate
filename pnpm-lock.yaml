@@ -108,6 +108,28 @@ importers:
         specifier: 8.4.1
         version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.2)
 
+  apps/ios/bridge:
+    dependencies:
+      '@clawtrate/agents':
+        specifier: workspace:*
+        version: link:../../../packages/agents
+      '@clawtrate/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@clawtrate/engine':
+        specifier: workspace:*
+        version: link:../../../packages/engine
+      '@clawtrate/engine-client':
+        specifier: workspace:*
+        version: link:../../../packages/engine-client
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      vite:
+        specifier: 8.4.1
+        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.2)
+
   apps/mobile:
     dependencies:
       '@clawtrate/core':

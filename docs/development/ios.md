@@ -33,3 +33,7 @@ That is the set `DUO_CHECKS` names, not every check the Duo registers. One more 
 The iPhone Duo Simulator starts folded. The hosted check runs on the outer display. For a local run on the inner display, set `CLAWTRATE_IOS_FOLDCTL` to the absolute path of a locally built foldctl and select the iPhone Duo. The checks wait for the requested display and orientation before driving the app. Setting foldctl selects no other checks: `node apps/mobile/simulator/jobs.ts duo` selects the same set, and the checks that can unfold also drive the inner display.
 
 Set `CLAWTRATE_IOS_SIM_USE` to the absolute path of [sim-use](https://github.com/lycorp-jp/sim-use) v0.16.1 or later to drive the chat menu on the inner display and scroll to the computer sign-in fields at AX5.
+
+## The SwiftUI app's core
+
+`apps/ios`, the SwiftUI app being built on the `ios-native` branch, runs the same engine client in JavaScriptCore. `apps/ios/bridge` holds its TypeScript entry. `pnpm ios:bridge` bundles it into `apps/ios/ClawtrateKit/Sources/ClawtrateKit/Resources/core.js`, which is committed so Xcode and `swift build` need no Node. `pnpm test` fails when the committed file no longer matches its sources. `swift test` in `apps/ios/ClawtrateKit` runs the bridge against Clawtrate's own engine with a scripted agent (`apps/ios/bridge/test/engine.ts`). It needs `node` on `PATH` and `pnpm install` done, and skips with the reason when either is missing.

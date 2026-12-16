@@ -13,6 +13,7 @@
     "playwright-report/**",
     "test-results/**",
     "site/creatures.js",
+    "apps/ios/ClawtrateKit/Sources/ClawtrateKit/Resources/core.js",
     "packages/ui/src/credits-notices.ts",
     "apps/mobile/src/font-licenses.ts",
     "packages/agents/src/codex/protocol/**",
