@@ -74,7 +74,7 @@ for (const [size, theme] of [
   [PHONE, "dark"],
   [WIDE, "light"],
 ] as const) {
-  test.describe(`theme command where its subscription is gone ${size.name} ${theme}`, () => {
+  test.describe(`F-776: theme command where its subscription is gone ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
 
     test("Appearance opens with the words and why; the chat's box is cleared", async ({ page }) => {
@@ -122,7 +122,7 @@ for (const [size, theme] of [
   });
 }
 
-test.describe("theme command where its subscription is gone and nothing names it 1440 dark", () => {
+test.describe("F-776: theme command where its subscription is gone and nothing names it 1440 dark", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("Appearance still says to choose, with the words in the box", async ({ page }) => {
