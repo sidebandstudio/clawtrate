@@ -32,7 +32,7 @@ for (const [size, theme] of [
   [PHONE, "dark"],
   [WIDE, "light"],
 ] as const) {
-  test.describe(`theme command ${size.name} ${theme}`, () => {
+  test.describe(`F-776: theme command ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
 
     test("the box while a theme is asked for, and the notice once it is saved", async ({

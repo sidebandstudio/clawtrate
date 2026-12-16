@@ -37,7 +37,7 @@ const byLabel = (tree: Renderer, label: string) =>
   tree.root.findAll((node) => node.props["aria-label"] === label && node.type === "button")[0];
 
 describe("the rail's structure", () => {
-  it("lists the bots on top and the open bot's tasks below them, its main conversation among them; no bot unfolds in place", async () => {
+  it("F-767: lists the bots on top and the open bot's tasks below them, its main conversation among them; no bot unfolds in place", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
     const me = await peer(address);
@@ -87,7 +87,7 @@ describe("the rail's structure", () => {
     });
   });
 
-  it("opens a bot where it was left: the task it had open, else its main conversation", async () => {
+  it("F-767: opens a bot where it was left: the task it had open, else its main conversation", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
     const me = await peer(address);
@@ -132,7 +132,7 @@ describe("the rail's structure", () => {
     });
   });
 
-  it(`offers "All N bots" from ${ALL_BOTS_FROM} bots; it shows every bot with a filter, and a bot chosen there shows its tasks again`, async () => {
+  it(`F-766: offers "All N bots" from ${ALL_BOTS_FROM} bots; it shows every bot with a filter, and a bot chosen there shows its tasks again`, async () => {
     storage.clear();
     const { address } = await engine([]);
     const me = await peer(address);
@@ -183,7 +183,7 @@ describe("the rail's structure", () => {
     });
   });
 
-  it("keeps Routines at the rail's foot, and the machine menu has no theme or message controls", async () => {
+  it("F-767: keeps Routines at the rail's foot, and the machine menu has no theme or message controls", async () => {
     storage.clear();
     const { address } = await engine([]);
     const me = await peer(address);

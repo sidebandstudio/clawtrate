@@ -908,6 +908,8 @@ export class AcpSession implements AgentSession {
       reason === "refusal"
         ? `${this.#agent.name} refused to go on`
         : `${this.#agent.name} ended the turn early (${said})`;
+    if (reason === "max_turn_requests")
+      return { failure: { kind: "other", message, requestLimit: true } };
     return { failure: { kind: "other", message } };
   }
 

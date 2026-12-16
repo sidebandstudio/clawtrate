@@ -940,6 +940,24 @@
   gap: 9px;
 }
 
+/* Back and a row's "…" are plain marks: a fill shows only under the pointer. */
+.r-view .r-back,
+.r-view .r-more {
+  background: transparent;
+  box-shadow: none;
+}
+
+.r-view .r-back {
+  color: var(--text-muted);
+}
+
+.r-view .r-back:hover,
+.r-view .r-more:hover,
+.r-view .r-more[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
 .r-schedule .b-switch {
   width: 36px;
   height: 21px;
@@ -1768,6 +1786,16 @@
 @media (max-width: 576px) {
   .r-pair.r-ident {
     grid-template-columns: minmax(0, 1fr) minmax(110px, 40%);
+  }
+
+  /* Every few hours or minutes: Repeats takes the row, so its choice reads whole, and the number
+     and its unit sit side by side under it. */
+  .r-pair:has(.r-unit) {
+    grid-template-columns: 1fr;
+  }
+
+  .r-inline:has(.r-unit) {
+    flex-wrap: nowrap;
   }
 
   .r-editor-foot {

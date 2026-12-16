@@ -142,7 +142,7 @@ test.describe("the Files tab", () => {
     );
   });
 
-  test("Workspace is one row held at the Library's foot: the folder, its word and the chevron, named in full; the lists scroll above it", async ({
+  test("F-771: Workspace is one row held at the Library's foot: the folder, its word and the chevron, named in full; the lists scroll above it", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");

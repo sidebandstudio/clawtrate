@@ -198,6 +198,9 @@ export const PROJECT: Record<string, Projector> = {
           ? (payload.line as Message["line"])
           : null,
       reactions: [],
+      ...(Array.isArray(payload.quotes) && {
+        quotes: payload.quotes as NonNullable<Message["quotes"]>,
+      }),
       ...(typeof payload.replyTo === "object" && payload.replyTo !== null
         ? { replyTo: payload.replyTo as NonNullable<Message["replyTo"]> }
         : {}),

@@ -70,7 +70,9 @@ async function ask(page: Page, words: string, count: number) {
   return engine.asked[count - 1]!;
 }
 
-test("a theme asked for in words is put in use at once, refined, and undone", async ({ page }) => {
+test("F-775: a theme asked for in words is put in use at once, refined, and undone", async ({
+  page,
+}) => {
   await appearance(page);
   const card = designer(page);
   await expect(card.getByText("Uses your plan, like any message.")).toBeVisible();
@@ -121,7 +123,7 @@ test("a theme asked for in words is put in use at once, refined, and undone", as
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 
-test("an answer that isn't a theme is refused and nothing changes", async ({ page }) => {
+test("F-775: an answer that isn't a theme is refused and nothing changes", async ({ page }) => {
   await appearance(page);
   const before = await ground(page);
   const asked = await ask(page, "midnight blue", 1);
@@ -137,7 +139,7 @@ test("an answer that isn't a theme is refused and nothing changes", async ({ pag
   expect(await ground(page)).toBe(before);
 });
 
-test("Stop ends the question and keeps the words", async ({ page }) => {
+test("F-775: Stop ends the question and keeps the words", async ({ page }) => {
   await appearance(page);
   const asked = await ask(page, "midnight blue", 1);
   await designer(page).getByRole("button", { name: "Stop creating theme" }).click();
@@ -147,7 +149,7 @@ test("Stop ends the question and keeps the words", async ({ page }) => {
   await expect(designer(page).getByRole("alert")).toHaveCount(0);
 });
 
-test("a question past the time limit says so and keeps the words", async ({ page }) => {
+test("F-775: a question past the time limit says so and keeps the words", async ({ page }) => {
   // The clock is the page's own only once Appearance is open: opening it under a held clock can
   // leave the app waiting on a timer that never fires. The question's limit is set after this.
   await appearance(page);
@@ -159,7 +161,7 @@ test("a question past the time limit says so and keeps the words", async ({ page
   await expect(box(page)).toHaveValue("midnight blue");
 });
 
-test("an engine from before the call shows no designer, and Appearance is as it was", async ({
+test("F-775: an engine from before the call shows no designer, and Appearance is as it was", async ({
   page,
 }) => {
   engine.forgetTheCall();
@@ -170,7 +172,7 @@ test("an engine from before the call shows no designer, and Appearance is as it 
   await expect(designer(page)).toHaveCount(0);
 });
 
-test("Surprise me asks for a theme of the agent's choosing, and View in chat goes back", async ({
+test("F-775: Surprise me asks for a theme of the agent's choosing, and View in chat goes back", async ({
   page,
 }) => {
   await appearance(page);

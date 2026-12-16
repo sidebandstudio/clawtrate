@@ -7,9 +7,14 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { CheckIcon, CloseIcon, EditIcon, UploadIcon } from "../icons.tsx";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
 import { previewStyle } from "./preview.ts";
-import { appearanceStore, coloursOf, NAME_LINE, type ThemeColours } from "./store.ts";
+import { appearanceStore, coloursOf, NAME_LINE, SESSION_LINE, type ThemeColours } from "./store.ts";
 import { cleanName, colourOf, FILE_LIMIT, NAME_LIMIT, THEME_FILE_LINES } from "./theme-file.ts";
 import type { Theme } from "./themes.ts";
+
+/** What the dialog reports as it closes; `session` when storage didn't keep it. */
+export type DialogNotice = { text: string; session?: true };
+
+const SESSION_NOTICE: DialogNotice = { text: SESSION_LINE, session: true };
 
 export type ThemeDialogView =
   | { kind: "add" }
@@ -48,8 +53,8 @@ export function ThemeDialog({
   onClose,
 }: {
   view: ThemeDialogView;
-  /** With the notice to show, when something was kept. */
-  onClose: (notice?: string) => void;
+  /** With the notice to show, when something was kept or applied for this session. */
+  onClose: (notice?: DialogNotice) => void;
 }) {
   const store = appearanceStore();
   const id = useId();
@@ -105,7 +110,7 @@ export function ThemeDialog({
         return setError(THEME_FILE_LINES.tooLarge);
       const done = store.importTheme(json);
       if (!done.ok) return setError(done.line);
-      return onClose(done.line);
+      return onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
     }
     const clean = cleanName(name);
     if (!clean || clean !== name.trim()) {
@@ -114,7 +119,7 @@ export function ThemeDialog({
       return;
     }
     const kept = store.saveTheme({ ...draft(), name: clean }, side);
-    onClose(`Saved ${kept.theme.name}`);
+    onClose(kept.kept ? { text: `Saved ${kept.theme.name}` } : SESSION_NOTICE);
   };
 
   const readFile = async (file: File) => {

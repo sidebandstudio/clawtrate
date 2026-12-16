@@ -99,7 +99,7 @@
       - button "Afterglow, light"
       - button "Afterglow, dark"
       - button "Options for Afterglow"
-  - text: Your messages
+  - heading "Your messages" [level=4]
   - radiogroup "Your messages":
     - radio "Accent" [checked]
     - radio "Neutral"

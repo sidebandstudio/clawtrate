@@ -49,6 +49,7 @@ import {
   fromSnapshot,
   excerptWithoutOwn,
   runningTurn,
+  shownQuotes,
   shownRecord,
   withEarlier,
   withoutOwn,
@@ -77,6 +78,7 @@ export type Shown = {
   files: readonly ({ content: string } | { fileId: string })[];
   /** The message it replies to, so its thread shows it while it goes. */
   replyToId?: string;
+  quotes?: OutgoingMessage["quotes"];
 };
 
 /** The row a message on its way shows in, which the command that sends it names (`command`). */
@@ -187,6 +189,14 @@ export interface EngineClient extends HostClient {
    * drop, the end of the connection or another engine, it fails with `ReadCutOff`.
    */
   readNow(kind: string, payload: Payload): Promise<unknown> | null;
+  /**
+   * A command that goes now, once, under its own `id`, or not at all: refused, not connected, when
+   * no socket takes it now or a command under that id still waits. It is never sent again: when
+   * its connection ends before the answer, on a drop, a silence, another engine or the end of the
+   * client, it fails with `OutcomeUnknownError`, with the ids it made when only the shell was
+   * lost. Only bringing bots over's start and its settle use it.
+   */
+  commandOnce(kind: string, payload: Payload, id: string): Promise<Committed>;
   call(kind: string, payload: Payload): Promise<unknown>;
   /** Follows a task for one more opener; the first one asks the engine for it. */
   follow(taskId: string): void;
@@ -317,7 +327,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     sendings.clear();
     sendingsNew.clear();
   };
-  let sent = 0;
 
   /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
   let waiting = 0;
@@ -472,7 +481,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const taskId of follows.keys()) send(followFrame(taskId));
         // What waits goes again before anything sees the connection, so a request a listener of
         // the connected state makes is sent once, never again with it.
-        requests.resend(send);
+        requests.resend(send, frame.replyQuotes === true);
         // Connected, and in the same state each task followed behind until its follow on this
         // connection is answered: nothing reads it as in sync in between.
         update((state) => {
@@ -892,6 +901,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
     },
     command(kind, payload, outgoing) {
+      if (kind === "message.send" && Array.isArray(payload.quotes)) {
+        if (!payload.quotes.length) {
+          payload = { ...payload };
+          delete payload.quotes;
+        } else if (!store.get().connection.replyQuotes)
+          return Promise.reject(new Error("Update the engine to send quotes from replies."));
+      }
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
       const went = going?.went;
       const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
@@ -909,7 +925,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return tracked(asked.then(reached));
     },
     sending(taskId, shown, send) {
-      const id = `sending:${++sent}`;
+      // The quote button keeps this key when the recorded message replaces the outgoing row.
+      const id = randomId();
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
@@ -930,10 +947,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         createdAt: clock.now(),
         error: null,
         attachments: shown.attachments,
+        ...(shown.quotes?.length && { quotes: shownQuotes(shown.quotes, hideOwn) }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
         onItsWay: true,
       };
-      const went: Went = { id: null, sends: 0 };
+      const went: Went = { id, sends: 0 };
       const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
       sendings.set(id, going);
       show(taskId);
@@ -993,6 +1011,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     readNow(kind, payload) {
       if (!client.sendsNow()) return null;
       return tracked(requests.add("read", kind, payload, sender(), undefined, true));
+    },
+    commandOnce(kind, payload, id) {
+      if (!client.sendsNow()) return Promise.reject(new Error(NOT_CONNECTED));
+      const asked = requests.addOnce(kind, payload, id, sender()) as Promise<Committed>;
+      return tracked(asked.then(reached));
     },
     call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
     follow(taskId) {

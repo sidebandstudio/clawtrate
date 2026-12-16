@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  renameSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -228,6 +229,76 @@ describe("starting the engine", () => {
       text: "Again",
     });
   });
+
+  it("F-762: a turn discovers a moved folder before the agent starts", async () => {
+    const home = newHome();
+    const bot = scripted([]);
+    const { engine } = await start(home, bot.agents);
+    const peer = await owner(engine.port);
+    const { botId, taskId } = await botAndTask(peer);
+    const folder = join(home, "bots", botId);
+    renameSync(folder, join(home, "away"));
+    await sent(peer, taskId, "Hello");
+    await eventOf(peer, "turn.ended");
+    const reason = `Ada's folder is missing. Put it back at ${folder}, or remove Ada.`;
+    expect(bot.agent.opened).toHaveLength(0);
+    expect((await snapshot(peer, taskId)).turns).toMatchObject([
+      { status: "failed", failureMessage: reason, handed: false },
+    ]);
+    peer.send({ t: "follow", stream: "shell" });
+    expect((await until(peer, (frame) => frame.t === "shell")).bots).toMatchObject([
+      { id: botId, failure: "missing", missingFolder: folder },
+    ]);
+    peer.send({ t: "command", id: "again", kind: "message.send", payload: { taskId, text: "Hi" } });
+    expect(await until(peer, (frame) => frame.id === "again")).toMatchObject({ ok: false, reason });
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it.each(["startup", "instructions"])(
+    "F-762: %s reports a missing folder and checking after its return lets the bot run",
+    async (when) => {
+      const home = newHome();
+      const bot = scripted([say("Back")]);
+      const { engine } = await start(home, bot.agents);
+      let peer = await owner(engine.port);
+      const { botId, taskId } = await botAndTask(peer);
+      const folder = join(home, "bots", botId);
+      const away = join(home, "away");
+      if (when === "startup") await engine.close();
+      renameSync(folder, away);
+      if (when === "startup") {
+        peer = await owner((await start(home, bot.agents)).engine.port);
+      }
+      const read = async () => {
+        const id = `r-${++ids}`;
+        peer.send({ t: "read", id, kind: "bot.file", payload: { botId, name: "AGENTS.md" } });
+        return until(peer, (frame) => frame.id === id);
+      };
+      if (when === "instructions") {
+        expect(await read()).toMatchObject({
+          ok: false,
+          reason: `Ada's folder is missing. Put it back at ${folder}, or remove Ada.`,
+        });
+      }
+      const shown = async () => {
+        peer.send({ t: "follow", stream: "shell" });
+        return (await until(peer, (frame) => frame.t === "shell")).bots;
+      };
+      expect
+        .soft(await shown())
+        .toMatchObject([{ id: botId, failure: "missing", missingFolder: folder }]);
+      expect(existsSync(folder)).toBe(false);
+      renameSync(away, folder);
+      expect(await read()).toMatchObject({ ok: true });
+      const ready = await shown();
+      expect(ready).toMatchObject([{ id: botId, status: "ready", failure: null }]);
+      expect(ready).not.toHaveProperty("0.missingFolder");
+      await snapshot(peer, taskId);
+      await sent(peer, taskId, "Hello");
+      await eventOf(peer, "turn.ended");
+      expect(bot.counts.started).toBe(1);
+    },
+  );
 
   it("gives a turn's session the tool endpoint and a token, which gets no answer once the engine closes", async () => {
     const first = scripted([say("Hello there")]);

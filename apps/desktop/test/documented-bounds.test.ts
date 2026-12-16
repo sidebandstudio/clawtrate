@@ -196,7 +196,11 @@ const items: Row[] = [
   ["Step", [max(STEP, "files.paths")], worstCase(STEP)],
   ["Run without its steps", [], worstCase(RUN, new Map([["steps", 0]]))],
   ["Run", [], worstCase(RUN)],
-  ["Outgoing message", [max(OUTGOING, "attachments")], worstCase(OUTGOING)],
+  [
+    "Outgoing message",
+    [max(OUTGOING, "attachments"), max(OUTGOING, "quotes")],
+    worstCase(OUTGOING),
+  ],
   [
     "Question card",
     [max(QUESTION, "questions"), max(QUESTION, "questions.item.options")],
@@ -217,6 +221,7 @@ const taskParts: Row[] = [
       pool(T, "items", "pictures"),
       pool(T, "items", "files"),
       pool(T, "items", "attachments"),
+      pool(T, "items", "quotes"),
     ],
     size(T, "items"),
   ],
@@ -317,6 +322,7 @@ const each: [string, number][] = [
   ["Picture", size(T, "items.item.pictures.item")],
   ["File a bot handed over", size(T, "items.item.files.item")],
   ["Sent file", size(T, "items.item.attachments.item")],
+  ["Reply quote", size(T, "items.item.quotes.item")],
   ["Inter-session message", size(T, "interSession.item")],
   ["Linked run", size(T, "linkedRuns.value")],
   ["Steer alias", size(T, "steerAliases.value")],

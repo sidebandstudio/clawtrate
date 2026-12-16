@@ -21,6 +21,7 @@ import type { SecretBox } from "@clawtrate/core/node";
 import {
   computerOf,
   createEngineClient,
+  createStartRecovery,
   DEVICE_NAME_INVALID,
   DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
@@ -33,6 +34,7 @@ import {
   type EngineClient,
   type EngineSocket,
   type PairedDevice,
+  type StartRecovery,
 } from "@clawtrate/engine-client";
 import { isDeviceName } from "@clawtrate/engine/wire";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -252,17 +254,21 @@ export async function withOtherComputer(
   };
 
   /** Each window's session, moved to the client in use on a switch. */
-  const sessions = new Set<{ inner: BridgeSession; policy: BridgePolicy }>();
-  const sessionOf = (policy: BridgePolicy) =>
+  const sessions = new Set<{
+    inner: BridgeSession;
+    policy: BridgePolicy;
+    recovery: StartRecovery;
+  }>();
+  const sessionOf = (policy: BridgePolicy, recovery: StartRecovery) =>
     current() === localClient
-      ? local.session(policy)
-      : windowSession(current(), policy, false, retryRemote);
+      ? local.session(policy, recovery)
+      : windowSession(current(), policy, false, retryRemote, recovery);
   /** `reopen`: a fresh client for the same computer, where each window's open tasks are followed again. */
   const switched = (reopen = false) => {
     for (const held of sessions) {
       const open = reopen ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
-      held.inner = sessionOf(held.policy);
+      held.inner = sessionOf(held.policy, held.recovery);
       for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     follow();
@@ -470,8 +476,8 @@ export async function withOtherComputer(
     },
     info: local.info,
     policy: local.policy,
-    session(policy) {
-      const held = { inner: sessionOf(policy), policy };
+    session(policy, recovery = createStartRecovery()) {
+      const held = { inner: sessionOf(policy, recovery), policy, recovery };
       sessions.add(held);
       return {
         apply: (command) => held.inner.apply(command),

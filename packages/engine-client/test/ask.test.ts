@@ -62,11 +62,31 @@ describe("a question asked of a subscription's agent, from the app", () => {
   it("gets the engine's plain words when there is no answer", async () => {
     const me = await asking(async () => ({ answer: '{"accent":7}' }));
     expect(await me.apply({ ...question, prompt: "As JSON?", schema: SHAPE })).toEqual({
+      kind: "wrong-shape",
       refused: "The answer wasn't in the shape asked for.",
     });
     expect(await me.apply({ ...question, model: "gpt-z", prompt: "Hi?" })).toEqual({
+      kind: "model-not-offered",
       refused: "Codex doesn't offer that model.",
     });
+  });
+
+  it("keeps the program's ending beside the engine's sentence", async () => {
+    const answers: AskOnceAnswer[] = [
+      { failure: { kind: "declined", answerChars: 3 } },
+      { failure: { kind: "incomplete" } },
+      { failure: { kind: "program_limit" } },
+      { failure: { kind: "output_cut" } },
+    ];
+    const me = await asking(async () => answers.shift()!);
+    const ask = () => me.apply({ ...question, prompt: "A warm theme?", schema: SHAPE });
+    expect(await ask()).toEqual({
+      kind: "declined",
+      refused: "The answer wasn't in the shape asked for.",
+    });
+    for (const kind of ["incomplete", "program-limit", "answer-too-long"]) {
+      expect(await ask()).toEqual({ kind, refused: "Codex gave no answer." });
+    }
   });
 
   it("stops a question it asked", async () => {
@@ -81,7 +101,7 @@ describe("a question asked of a subscription's agent, from the app", () => {
     const answered = me.apply({ ...question, prompt: "A warm theme?" });
     await expect.poll(() => started).toBe(true);
     await me.apply({ type: "stopAskingAgent" });
-    expect(await answered).toEqual({ refused: "The question was stopped." });
+    expect(await answered).toEqual({ refused: "The question was stopped.", kind: "stopped" });
   });
 
   it("lists the subscriptions that can answer", async () => {

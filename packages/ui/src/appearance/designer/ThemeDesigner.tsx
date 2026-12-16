@@ -12,19 +12,12 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
-import {
-  ArrowUpIcon,
-  CheckIcon,
-  ChevronIcon,
-  EditIcon,
-  PlusIcon,
-  RestoreIcon,
-} from "../../icons.tsx";
+import { ArrowUpIcon, CheckIcon, ChevronIcon, EditIcon, PlusIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings } from "../../settings-close.ts";
 import { askableOf, choiceOf, rememberChoice, type Askable, type Choice } from "./choices.ts";
-import type { ThemeDesignerHost } from "./host.ts";
-import { designerSession, QUESTION_MAX_CHARS, type DesignerSession } from "./session.ts";
+import type { HostPick, ThemeDesignerHost } from "./host.ts";
+import { designerSession, QUESTION_MAX_CHARS, undoable, type DesignerSession } from "./session.ts";
 import "./designer.css";
 
 /** Under the box: what a question costs. */
@@ -73,6 +66,15 @@ function StopMark() {
 
 function useSession(session: DesignerSession) {
   return useSyncExternalStore(session.subscribe, session.get, session.get);
+}
+
+const NO_PICKS: readonly HostPick[] = [];
+const NO_SUBSCRIBE = () => () => {};
+
+/** The picks in the gallery and the mode switch that Undo can step back through. */
+function usePicks(host: ThemeDesignerHost): readonly HostPick[] {
+  const picks = () => host.picks?.() ?? NO_PICKS;
+  return useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, picks, picks);
 }
 
 /** The subscriptions the engine says can be asked, read when the card is shown. */
@@ -168,6 +170,7 @@ export function DesignerCard({
   const { accounts } = useClawtrateState();
   const session = designerSession(bridge);
   const studio = useSession(session);
+  const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Choice | null>(null);
@@ -186,7 +189,18 @@ export function DesignerCard({
   const choice = picked ?? choiceOf(askable);
   const close = useContext(CloseSettings);
   // Refining: the theme in use, by its name, which the next question changes.
-  const refiningName = session.refining() ? host.current().name : undefined;
+  const refiningName = session.refining(host) ? host.current().name : undefined;
+  // A theme this designer made is in use: made now, or kept from before the window opened again.
+  const made = studio.kept.length > 0 || host.designed?.() === true;
+  // Undo steps back through the last thing done here: a pick made after a theme was made comes
+  // off first, since making a theme clears the picks before it. Its tooltip says what comes back.
+  const lastPick = picks.at(-1);
+  const lastKept = undoable(studio).at(-1);
+  const undoTitle = lastPick
+    ? `Back to ${host.backTo?.() ?? ""}`.trim()
+    : lastKept !== undefined
+      ? `Undo ${lastKept.name}`
+      : null;
   const shown = studio.turns.at(-1);
   const choose = (next: Choice) => {
     rememberChoice(next);
@@ -218,25 +232,29 @@ export function DesignerCard({
         <Spark />
         <h4 id="td-title">Theme designer</h4>
         <div className="td-tools">
-          {studio.kept.length > 0 && (
+          {undoTitle !== null && (
             <button
               type="button"
               className="td-link"
               disabled={studio.asking}
-              title={`Undo ${studio.kept.at(-1)!.name}`}
-              onClick={() => session.undo()}
+              title={undoTitle}
+              onClick={() => {
+                if (!lastPick) return session.undo();
+                const done = host.undoPick?.();
+                if (done) session.tell(done.line);
+              }}
             >
-              <RestoreIcon />
+              <UndoIcon />
               Undo
             </button>
           )}
-          {studio.fresh && studio.kept.length > 0 ? (
+          {studio.fresh && made ? (
             <button
               type="button"
               className="td-link"
               title="Refine the current theme"
               onClick={() => {
-                session.refine();
+                session.refine(host);
                 field.current?.focus();
               }}
             >
@@ -244,13 +262,13 @@ export function DesignerCard({
               Refine
             </button>
           ) : (
-            (studio.kept.length > 0 || studio.turns.length > 0 || studio.failure !== "") && (
+            (made || studio.turns.length > 0 || studio.failure !== "") && (
               <button
                 type="button"
                 className="td-link"
                 title="Start a new theme"
                 onClick={() => {
-                  session.startNew();
+                  session.startNew(host);
                   field.current?.focus();
                 }}
               >
@@ -265,7 +283,7 @@ export function DesignerCard({
         <p className="td-none">{NO_AGENT_LINE}</p>
       ) : (
         <>
-          {(shown || studio.failure) && (
+          {(shown || studio.failure || studio.note) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
               {shown && (
                 <div className="td-turn" key={shown.id}>
@@ -285,6 +303,11 @@ export function DesignerCard({
               {studio.failure && (
                 <p role="alert" className="td-error">
                   {studio.failure}
+                </p>
+              )}
+              {studio.note && (
+                <p role="status" className="td-none">
+                  {studio.note}
                 </p>
               )}
             </div>
