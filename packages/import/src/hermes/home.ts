@@ -23,6 +23,7 @@ import {
   stillLeads,
 } from "../files.ts";
 import type {
+  ChatStore,
   OpenClawBot,
   OpenClawFile,
   OpenClawHome,
@@ -183,6 +184,7 @@ function readProfile(context: Context, id: string, profile: Profile, active: boo
   context.schedules.push(...readHermesSchedules(dir, seen, owner, skipped));
   const files = readFiles(profile, skipped);
   const settings = readProfileSettings(dir, seen, skipped);
+  const chatStores: ChatStore[] = [];
   return {
     source: owner,
     id,
@@ -195,7 +197,8 @@ function readProfile(context: Context, id: string, profile: Profile, active: boo
     ...(settings.model === undefined ? {} : { model: settings.model }),
     files,
     skills: readHermesSkills(dir, seen, settings, skipped),
-    chats: readHermesChats(dir, seen, owner, skipped, context.gaveUp),
+    chats: readHermesChats(dir, seen, owner, skipped, context.gaveUp, chatStores),
+    chatStores,
   };
 }
 

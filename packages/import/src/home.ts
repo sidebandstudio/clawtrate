@@ -12,6 +12,7 @@ import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./
 import { readSchedules } from "./schedules.ts";
 import { readSkills } from "./skills.ts";
 import type {
+  ChatStore,
   LeftReason,
   OpenClawBot,
   OpenClawHome,
@@ -378,12 +379,14 @@ function readBot(
   const files = workspace ? readWorkspaceFiles(workspace, skipped) : [];
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
+  const chatStores: ChatStore[] = [];
   // A bot whose settings move its agent folder keeps its database there (`<agentDir>/
   // openclaw-agent.sqlite`), read first; its archive files are looked for in the home's
   // `agents/<id>/sessions/cold`, where the default layout keeps them. The database where OpenClaw
   // keeps it by default is read too, after: a chat both hold comes from the moved one alone.
   const chatOptions = {
     gaveUp: context.gaveUp,
+    stores: chatStores,
     ...(context.options.checkArchives === undefined
       ? {}
       : { checkArchives: context.options.checkArchives }),
@@ -434,6 +437,7 @@ function readBot(
     files,
     skills,
     chats,
+    chatStores,
   };
 }
 

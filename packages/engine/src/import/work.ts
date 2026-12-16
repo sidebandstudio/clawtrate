@@ -231,9 +231,11 @@ function previewSource(product: Product, home: OpenClawHome, bot: OpenClawBot): 
     roots?.homeSkills?.seen,
   ].map((seen) => seen && [seen.real, seen.id]);
   const skills = bot.skills.map((skill) => [skill.dir, skill.dirId]);
-  // A database can gain chats without becoming a different database.
-  const stores = new Map(bot.chats.map(({ sourceFile }) => [sourceFile.path, sourceFile.id]));
-  const identity = hash(JSON.stringify([folders, skills, [...stores]])).slice(0, 16);
+  // A database is the same one while its file is, whatever its chats now: it can gain chats, or be
+  // busy while it is read. A chat file comes only with its chat.
+  const files = bot.chats.filter((chat) => chat.from === "file").map((chat) => chat.sourceFile);
+  const stores = [...bot.chatStores, ...files].map(({ path, id }) => [path, id]);
+  const identity = hash(JSON.stringify([folders, skills, stores])).slice(0, 16);
   return `${product}:${identity}:${bot.id}`;
 }
 

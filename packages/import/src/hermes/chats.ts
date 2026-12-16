@@ -13,6 +13,7 @@ import { WHY } from "../files.ts";
 import { withDatabase, type DatabaseSeen, type GaveUp } from "../database.ts";
 import { ReadFailed, failedRead } from "../streams.ts";
 import type {
+  ChatStore,
   OpenClawChat,
   OpenClawMessage,
   OpenClawToolCall,
@@ -70,7 +71,8 @@ const laterToolCopy = (have: Set<string>) =>
 /**
  * The chats in the `state.db` of the profile folder `profile`, seen as `seen`; their messages are
  * read later, page by page, each page only while the folder still leads where it was seen
- * (`withDatabase`). `gaveUp`: the databases this reading of the home gave up on.
+ * (`withDatabase`). `gaveUp`: the databases this reading of the home gave up on. `stores` gets the
+ * database once it was looked at, whether or not its chats could be read.
  */
 export function readHermesChats(
   profile: string,
@@ -78,6 +80,7 @@ export function readHermesChats(
   owner: Owner,
   skipped: Skipped[],
   gaveUp?: GaveUp,
+  stores?: ChatStore[],
 ): OpenClawChat[] {
   const database: DatabaseSeen = {};
   const read = withDatabase(
@@ -89,6 +92,7 @@ export function readHermesChats(
     gaveUp,
     database,
   );
+  if (database.id !== undefined) stores?.push({ path: join(profile, DB), id: database.id });
   if (!("why" in read)) return read;
   if (read.why !== WHY.missing)
     skipped.push({ what: "database", where: join(profile, DB), why: fromDatabase(read.why) });

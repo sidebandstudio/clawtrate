@@ -189,7 +189,15 @@ export type OpenClawBot = {
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];
+  /**
+   * Each chat database looked at for this bot, by its volume and file id, whether or not its chats
+   * could be read: one mid-write or busy now is still the database a preview saw.
+   */
+  chatStores: ChatStore[];
 };
+
+/** A chat database by its path and its volume and file id. */
+export type ChatStore = { path: string; id: string };
 
 /**
  * Where a folder the reader took as given led when it was read: the folder as the system names it,

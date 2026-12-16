@@ -33,7 +33,7 @@ import { toMessage } from "./message.ts";
 import { storeKey } from "./session-key.ts";
 import { ReadFailed, Refused, failedRead, whyOf } from "./streams.ts";
 import { activeIndexes, scanTree, treeRecordOf, type TreeRecord } from "./transcript-tree.ts";
-import type { OpenClawChat, OpenClawMessage, RootSeen, Skipped } from "./types.ts";
+import type { ChatStore, OpenClawChat, OpenClawMessage, RootSeen, Skipped } from "./types.ts";
 
 const PAGE = 200;
 
@@ -145,7 +145,12 @@ export function readChats(
   ids: DatabaseIds,
   options: ChatOptions = {},
 ): OpenClawChat[] {
-  const { checkArchives = true, cold = { root, seen, rel: coldRel(rel) }, gaveUp } = options;
+  const {
+    checkArchives = true,
+    cold = { root, seen, rel: coldRel(rel) },
+    gaveUp,
+    stores,
+  } = options;
   // A chat whose key or window an earlier database of the bot holds is that one's: read once.
   const known: DatabaseIds = { keys: new Set(ids.keys), windows: new Set(ids.windows) };
   let checks: Check[] = [];
@@ -177,6 +182,7 @@ export function readChats(
     gaveUp,
     database,
   );
+  if (database.id !== undefined) stores?.push({ path: join(root, rel), id: database.id });
   if ("why" in read) {
     if (read.why !== WHY.missing)
       skipped.push({
@@ -206,6 +212,8 @@ export type ChatOptions = {
   cold?: Place;
   /** The databases this reading of the home gave up on (`GaveUp`). */
   gaveUp?: GaveUp;
+  /** Where the database goes once it was looked at, whether or not its chats could be read. */
+  stores?: ChatStore[];
 };
 
 /** An archive file to check once the database is closed, and how to report it. */

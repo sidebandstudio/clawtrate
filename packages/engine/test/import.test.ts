@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   linkSync,
   mkdirSync,
   readdirSync,
@@ -988,6 +989,54 @@ describe("bringing bots over", () => {
       expect(e.record.shell().bots.map((bot) => bot.id)).toEqual(ids);
     },
   );
+
+  it.each([
+    { product: "openclaw", busy: "preview" },
+    { product: "openclaw", busy: "import" },
+    { product: "hermes", busy: "import" },
+  ] as const)(
+    "F-751: brings every chosen $product bot over when one's database is busy at the $busy",
+    async ({ product, busy }) => {
+      const made = product === "openclaw" ? makeHome() : makeHermesHome();
+      const db =
+        product === "openclaw"
+          ? join(made.dir, "agents/main/agent/openclaw-agent.sqlite")
+          : join(made.dir, "state.db");
+      const journal = `${db}-journal`;
+      const midWrite = () => writeFileSync(journal, "a write that never ends");
+      if (busy === "preview") midWrite();
+      const e = await engine({
+        home: made.root,
+        env: product === "openclaw" ? { OPENCLAW_STATE_DIR: made.dir } : {},
+      });
+      const row = await importAfterPreview(e, () =>
+        busy === "preview" ? rmSync(journal) : midWrite(),
+      );
+      expect(row.status).toBe("done");
+      expect(e.record.shell().bots).toHaveLength(row.bots.length);
+      expect(row.bots.length).toBeGreaterThan(1);
+      const [first, ...others] = row.bots;
+      if (busy === "import") {
+        expect(first?.came.chats).toBeUndefined();
+        if (product === "openclaw") expect(first?.left.unreadableStores).toBe(1);
+      } else expect(first?.came.chats).toBeGreaterThan(0);
+      for (const other of others) expect(other.botId).not.toBeNull();
+    },
+    30_000,
+  );
+
+  it("F-751: requires another preview when a busy database was replaced since", async () => {
+    const made = makeHome();
+    const db = join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAfterPreview(e, () => {
+      renameSync(db, `${db}.saved`);
+      cpSync(`${db}.saved`, db);
+      writeFileSync(`${db}-journal`, "a write that never ends");
+    });
+    expect(row).toMatchObject({ status: "failed", failure: "homeNotFound", bots: [] });
+    expect(e.record.shell().bots).toEqual([]);
+  }, 30_000);
 
   it.each(["stable", "replaced"])(
     "uses each bot's own view of a shared workspace and agent folder when they are %s",
