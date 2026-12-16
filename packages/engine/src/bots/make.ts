@@ -113,7 +113,10 @@ export function markClientUse(db: DatabaseSync, command: Command, events: Stored
   ).run(ids(bots), ids(tasks), ids(checkIns));
 }
 
-const NOT_MAIN = "You can make a bot only from your main conversation.";
+/** Shown to the person on the failed card too, so it names the maker rather than addressing it. */
+const notMain = (name: string): string =>
+  `${name} makes new bots only from its main chat. To get there, choose ${name} in the sidebar, ` +
+  `above its tasks, or ${name}'s row on Home on the iPhone, then ask there.`;
 const NOT_ASKED =
   "You can make a bot only in a turn the person's own new message started. Tell them: " +
   '"Ask me again in a new message."';
@@ -148,7 +151,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (maker === undefined || task === undefined || task.botId !== maker.id) {
       return { refused: "That task is not yours." };
     }
-    if (state.mainTask(maker.id)?.id !== task.id) return { refused: NOT_MAIN };
+    if (state.mainTask(maker.id)?.id !== task.id)
+      return { refused: notMain(nameInLine(maker.name)) };
     const turn = state.runningTurn(task.id);
     if (turn === undefined || !state.sentByClient(turn.messageId)) return { refused: NOT_ASKED };
     // The settings it copies are the settled ones, never one side of a change still being made.

@@ -12,7 +12,7 @@
 //   rail-read     the gateway's arrangement on a read-only connection
 
 import {
-  ACTIVE_RUN_MESSAGE,
+  ActiveRunError,
   applySidebarChange,
   emptyActivity,
   INTERACTIVE_SCOPES,
@@ -98,8 +98,25 @@ function withMains(state: ClawtrateState): ClawtrateState {
   };
 }
 
+function withArchivedCounts(
+  state: ClawtrateState,
+  archive: ReadonlyMap<string, ArchivedTask[]>,
+): ClawtrateState {
+  return {
+    ...state,
+    bots: state.bots.map((bot) => {
+      const count = archive.get(bot.id)?.length ?? 0;
+      if (count > 0) return { ...bot, archivedTasks: count };
+      if (bot.archivedTasks === undefined) return bot;
+      const next = { ...bot };
+      delete next.archivedTasks;
+      return next;
+    }),
+  };
+}
+
 export function railScene(name: RailScene, base: ClawtrateState, now: number): ClawtrateState {
-  return withMains(railSceneOf(name, base, now));
+  return withArchivedCounts(withMains(railSceneOf(name, base, now)), initialArchive(now));
 }
 
 function railSceneOf(name: RailScene, base: ClawtrateState, now: number): ClawtrateState {
@@ -327,7 +344,8 @@ export function railCommands(
         return later(() => {
           const found = find(command.key);
           if (!found) return;
-          if (active(found.task) && !command.stop) throw new Error(ACTIVE_RUN_MESSAGE);
+          // Refused as the engine client refuses it: with the refusal's kind, not only its words.
+          if (active(found.task) && !command.stop) throw new ActiveRunError();
           // As the engine reports a run stopped by the archive, on that run's own end event.
           const stoppedRun = !command.stop && race.archive;
           race.archive = false;
@@ -344,15 +362,20 @@ export function railCommands(
             },
             ...(archive.get(found.botId) ?? []),
           ]);
-          set({
-            ...state,
-            tasksByBot: {
-              ...state.tasksByBot,
-              [found.botId]: (state.tasksByBot[found.botId] ?? []).filter(
-                (each) => each.key !== command.key,
-              ),
-            },
-          });
+          set(
+            withArchivedCounts(
+              {
+                ...state,
+                tasksByBot: {
+                  ...state.tasksByBot,
+                  [found.botId]: (state.tasksByBot[found.botId] ?? []).filter(
+                    (each) => each.key !== command.key,
+                  ),
+                },
+              },
+              archive,
+            ),
+          );
           return { stoppedRun };
         });
       case "restoreTask":
@@ -375,38 +398,52 @@ export function railCommands(
               status: "done",
               unread: false,
             };
-            set({
-              ...state,
-              tasksByBot: {
-                ...state.tasksByBot,
-                [botId]: sorted([...(state.tasksByBot[botId] ?? []), task]),
-              },
-              transcripts: {
-                ...state.transcripts,
-                [task.key]: emptyTranscript(task.key, Date.now()),
-              },
-            });
+            set(
+              withArchivedCounts(
+                {
+                  ...state,
+                  tasksByBot: {
+                    ...state.tasksByBot,
+                    [botId]: sorted([...(state.tasksByBot[botId] ?? []), task]),
+                  },
+                  transcripts: {
+                    ...state.transcripts,
+                    [task.key]: emptyTranscript(task.key, Date.now()),
+                  },
+                },
+                archive,
+              ),
+            );
           }
         });
       case "deleteTask":
         return later(() => {
-          for (const [botId, tasks] of archive)
-            archive.set(
-              botId,
-              tasks.filter((each) => each.key !== command.key),
-            );
+          let removedArchived = false;
+          for (const [botId, tasks] of archive) {
+            const next = tasks.filter((each) => each.key !== command.key);
+            if (next.length !== tasks.length) removedArchived = true;
+            archive.set(botId, next);
+          }
           const state = get();
           const found = find(command.key);
-          if (!found) return;
-          set({
-            ...state,
-            tasksByBot: {
-              ...state.tasksByBot,
-              [found.botId]: (state.tasksByBot[found.botId] ?? []).filter(
-                (each) => each.key !== command.key,
-              ),
-            },
-          });
+          if (!found) {
+            if (removedArchived) set(withArchivedCounts(state, archive));
+            return;
+          }
+          set(
+            withArchivedCounts(
+              {
+                ...state,
+                tasksByBot: {
+                  ...state.tasksByBot,
+                  [found.botId]: (state.tasksByBot[found.botId] ?? []).filter(
+                    (each) => each.key !== command.key,
+                  ),
+                },
+              },
+              archive,
+            ),
+          );
         });
       case "listArchived":
         return later(() => ({

@@ -148,10 +148,11 @@ const BARE_BUTTON_SCENES: Record<string, string> = {};
 
 /**
  * Rule 8: a button looks like a button at rest. Every visible `.button` that is not `quiet` has a
- * fill that differs from the surface under it. Colours are compared as they land: each fill from
- * the page down to the element is drawn over the one before, so a transparent or half-transparent
- * fill that lets its surface through counts as that surface, and `color-mix()` and `rgb()` of one
- * grey are the same.
+ * fill that differs from the surface under it, or a line of its own, as a secondary button on a
+ * light screen has (#2817). Colours are compared as they land: each fill from the page down to
+ * the element is drawn over the one before, so a transparent or half-transparent fill that lets
+ * its surface through counts as that surface, and `color-mix()` and `rgb()` of one grey are the
+ * same.
  */
 export async function bareButtons(target: Page | Locator, name: string): Promise<string[]> {
   if (Object.keys(BARE_BUTTON_SCENES).some((scene) => name.startsWith(scene))) return [];
@@ -179,8 +180,16 @@ export async function bareButtons(target: Page | Locator, name: string): Promise
         button.matches(".button:not([data-variant='quiet'])") &&
         button.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
     );
+    /** A ring of the button's own: a shadow whose colour is not fully transparent. */
+    const lined = (element: Element) => {
+      const shadow = getComputedStyle(element).boxShadow;
+      return shadow !== "none" && !/^rgba\([^)]*,\s*0\)/.test(shadow);
+    };
     return buttons
-      .filter((button) => button.parentElement && landed(button) === landed(button.parentElement))
+      .filter(
+        (button) =>
+          button.parentElement && landed(button) === landed(button.parentElement) && !lined(button),
+      )
       .map((button) => (button.textContent || button.getAttribute("aria-label") || "").trim());
   });
   return bare.map((words) => `${name}: the button "${words}" has no fill on its surface (rule 8).`);
@@ -281,6 +290,29 @@ export async function openFixture(page: Page, query: string, theme: Theme = "dar
     .toBe(true);
 }
 
+/**
+ * Press a file's row in the transcript, which opens it in the Work pane. A diagram in a message is
+ * one line until it draws and a picture after, so the rows under it move as it draws, and a press
+ * that began on a row before it moved lands on nothing. So every diagram in the transcript has
+ * drawn, or said why it wasn't, and its picture has its size, before the press.
+ */
+export async function pressFileRow(page: Page, row: Locator): Promise<void> {
+  await row.waitFor();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.locator(".md-diagram-drawing")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      transcript
+        .locator(".md-diagram img")
+        .evaluateAll((all: HTMLImageElement[]) =>
+          all.every((img) => img.complete && img.naturalWidth > 0),
+        ),
+    )
+    .toBe(true);
+  await row.scrollIntoViewIfNeeded();
+  await row.click();
+}
+
 // The fixture's answers are held and then let through by the check, not left to a page timer:
 // on a loaded machine the check can look too late, or the timer can stay unfired for longer than
 // the check waits (#248, #252).
@@ -323,6 +355,27 @@ export async function picture(target: Page | Locator, name: string): Promise<voi
   await page.mouse.move(0, 0);
   await settle(page);
   await expect(target).toHaveScreenshot(name);
+}
+
+/**
+ * Settings as shown: a page in the window, not a dialog. Its list of sections stands in the rail
+ * where the bots were, and its section in the main pane where the chat was; this is both. Use
+ * `.first()` where one element is wanted (is it shown).
+ */
+export const settingsPage = (page: Page): Locator =>
+  page.getByRole("navigation", { name: "Settings" }).or(page.getByTestId("settings"));
+
+/**
+ * Leaves Settings by Escape, as a person would: wide, one press; at phone width, where Escape does
+ * what Back does, one press a level, each drawn before the next, until the chats are back (#2849).
+ */
+export async function escapeSettings(page: Page): Promise<void> {
+  const settings = settingsPage(page);
+  for (let presses = 0; presses < 4 && (await settings.count()) > 0; presses += 1) {
+    await page.keyboard.press("Escape");
+    await settle(page);
+  }
+  await expect(settings).toHaveCount(0);
 }
 
 /**
@@ -512,7 +565,7 @@ export const STATE_SCENES: StateScene[] = [
     query: `scene=offline-unreachable&${OTTO_DISK}`,
     prepare: async (page) => {
       await page.keyboard.press("ControlOrMeta+,");
-      await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+      await expect(settingsPage(page).first()).toBeVisible();
     },
   },
   {

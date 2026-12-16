@@ -233,7 +233,7 @@ export const chatAction = (action: Selector | string): Step[] => [
   tap(action),
 ];
 
-export const chatTasks = (): Step[] => chatAction("Tasks \\(\\d+\\)");
+export const chatTasks = (): Step[] => chatAction("Other tasks \\(\\d+\\)");
 
 /** Open the bot's task list through its conversation. */
 export const openBotTasks = (botId: string): Step[] => [
@@ -380,6 +380,17 @@ export function tapsTaken(
 export const scrollTo = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000): Step => ({
   scrollUntilVisible: { element: selector, direction, timeout: ms },
 });
+
+/**
+ * A bot's row on Home, wholly on screen. On the engine Home leads with Recent, and each bot row
+ * has its line under the name, so a row can sit below the fold: with tasks earlier checks left,
+ * and at the largest text size, several swipes down. This scrolls Home down until the row shows,
+ * and looks first, so a row already in view takes no swipe. It waits as `waitFor` does, for a row
+ * that hasn't come yet or for its words to change, and 180 s fits the swipes the largest text
+ * size takes on a hosted runner. It only scrolls down: where a row may be above, start from the
+ * top of Home.
+ */
+export const homeRow = (selector: Selector, ms = 180_000): Step => scrollTo(selector, "DOWN", ms);
 
 /**
  * Until the screen is still, 5 s at most. After a drag a list glides on, and the keyboard it put
@@ -1836,15 +1847,16 @@ export function frame(): { width: number; data: Uint8Array; pointsWide: number |
 }
 
 // How `moves` tells motion from stillness (#500). Every creature's working pose loops every
-// WORKING_LOOP_MS and never holds a pose (`AVATAR_MOTIONS`), so a frame looks like the first only
-// when it lands at about the same point of the loop, or its mirror. By Marlow's bob alone, 4 px at
+// WORKING_LOOP_MS, and its typing body never holds a pose (`AVATAR_MOTIONS`), so a frame looks like
+// the first only when it lands at about the same point of the loop, or its mirror. Measured by the
+// bob the typing replaced (#3128), which moved about as far: by Marlow's bob alone, 4 px at
 // the iPhone's 3x, where a quarter pixel changes an edge's pixels by more than MOTION_TOLERANCE,
 // that is about one frame in seven. A frame is a whole-screen screenshot, decoded here. On a hosted
 // runner the first of a look took 8 to 19 s and each one after it 3 to 13 s, so the eight seconds
 // `moves` used to look could compare only one frame with the first.
 
 /** A creature's working pose repeats this often, in milliseconds. */
-export const WORKING_LOOP_MS = 600;
+export const WORKING_LOOP_MS = 2650;
 /** More than this in any channel of any pixel of the region is motion. */
 export const MOTION_TOLERANCE = 24;
 /**
@@ -1854,7 +1866,7 @@ export const MOTION_TOLERANCE = 24;
 export const MOVES_FRAMES = 6;
 /**
  * How long `moves` looks at the least after its first frame before it says still, as it did
- * before: thirteen loops, so a hitch in the app shorter than this isn't taken for a still avatar.
+ * before: three loops, so a hitch in the app shorter than this isn't taken for a still avatar.
  */
 export const MOVES_MIN_MS = 8_000;
 /**

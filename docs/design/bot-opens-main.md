@@ -1,5 +1,7 @@
 # A bot's row opens its main conversation
 
+> **Changed since.** The sidebar now lists the bots on top and the open bot's tasks in a block of their own below them; no bot unfolds in place. A bot's row opens the bot where it was left (the task it had open, else its main conversation), and its main conversation is listed among its tasks as Main.
+
 Clicking a bot in the sidebar opens its main conversation at once. "Main" stops being a row in the bot's list; the bot's other tasks stay listed under it. The main conversation is where a person asks the bot to start, check and manage its tasks (issue #791). This is a design for sign-off: it builds nothing. Its prototype is [`prototype/bot-main.html`](prototype/bot-main.html); section 12 lists its states and `tools/checks/bot-main.mjs` checks them.
 
 **Established** marks what the repository or OpenClaw's own source and documentation show today. **Proposed** marks this design's choice. **Not established** marks what could not be shown here (section 14). OpenClaw facts are from the published packages `openclaw@2026.10.6` and `openclaw@2026.11.10`; `<1006>/…` and `<1110>/…` are paths inside each package.
@@ -101,7 +103,7 @@ _Reason for the rail:_ the rail has no room for titles, and a menu that appears 
 
 ## 3. New task
 
-_Decision:_ New task stays as it is: ⌘T (⌥T in a browser) and the bot's menu make an empty task under the open bot and put the cursor in it; "Start as new task" (⇧⌘↵, and the send menu) sends what is in the composer as a new task. The rail's Tasks menu ends with New task. Nothing is added. The empty main conversation says, in one line, "Ask <bot> anything, or to put work in a task." A starter bot's says what to ask it for instead, while its job is still the starter's (F-676).
+_Decision:_ New task stays as it is: ⌘T (⌥T in a browser) and the bot's menu make an empty task under the open bot and put the cursor in it; "Start as new task" (⇧⌘↵, and the send menu) sends what is in the composer as a new task. The rail's Tasks menu ends with New task. Nothing is added. The empty main conversation says, in one line, "Ask <bot> anything. Bigger work can go in its own task." A starter bot's says what to ask it for instead, while its job is still the starter's (F-676).
 
 _Reason:_ the main conversation is the place to ask for a task, but a person who already knows they want a clean task shouldn't have to ask the bot for one. Both ways exist today and work on every gateway with no plugin.
 
@@ -159,7 +161,7 @@ _Reason:_ the main conversation is the place to ask for a task, but a person who
 
 ![Pip, a bot with no main conversation yet: an empty conversation with one line and the composer.](bot-opens-main/no-main-yet-dark.png)
 
-- **No main conversation yet** (a bot made elsewhere, or one whose only conversations are tasks). _Decision:_ opening the bot shows its main conversation empty, "Nothing here yet" and "Ask <bot> anything, or to put work in a task.", with the composer. Nothing is written to the gateway until the person sends; the first message makes the session (`chat.send` to `agent:<bot>:main`). On a read-only connection it is empty with no composer, as any conversation there. _Reason:_ opening must never write; a row that opened something different for these bots would make the rule untrue for most bots people bring.
+- **No main conversation yet** (a bot made elsewhere, or one whose only conversations are tasks). _Decision:_ opening the bot shows its main conversation empty, "Nothing here yet" and "Ask <bot> anything. Bigger work can go in its own task.", with the composer. Nothing is written to the gateway until the person sends; the first message makes the session (`chat.send` to `agent:<bot>:main`). On a read-only connection it is empty with no composer, as any conversation there. _Reason:_ opening must never write; a row that opened something different for these bots would make the rule untrue for most bots people bring.
 - **A brand-new bot.** _Decision:_ New bot keeps making the main conversation and opens it, empty, with the cursor in the composer, but stops writing the label "Main" (`client.ts:1923`). _Reason:_ the label was there to name a row that no longer exists; the gateway's own surfaces then name it their own way.
 - **A long main conversation.** _Decision:_ the same as any conversation: it opens at its end, with the latest 200 messages read (`HISTORY_LIMIT`, `client.ts:669`) and the gateway's compaction lines as today. Cards scrolled away keep their state in the sidebar. _Reason:_ the main conversation is the one that grows longest, but nothing about loading it is new; reading older messages is its own question for every conversation.
 - **The gateway's own default bot, kept out of view** (F-562; #757 adds such a bot, `main`, to the fixture). _Decision:_ nothing changes about when it is shown. When it is opened (a link, a search result, or its row while it waits), it opens its main conversation like any bot, which on many gateways is where its chat apps' direct messages land. _Reason:_ the rule is one rule for every bot.

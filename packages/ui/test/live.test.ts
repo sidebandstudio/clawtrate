@@ -31,6 +31,8 @@ import {
   duration,
   elapsed,
   endingOf,
+  folderExplains,
+  folderWords,
   outgoingBubbles,
   sendName,
   shelfMessages,
@@ -302,6 +304,21 @@ describe("the composer during a run", () => {
     });
     expect(held).toMatchObject({ mode: "hold", modeWord: "Hold", menu: "hold" });
     expect(sendName(held.mode)).toBe("Hold until you answer");
+  });
+
+  it("F-468: an engine question left open after its run ends never holds a later message", () => {
+    const engine = { ...otto, engine: true };
+    for (const state of ["stopped", "failed", "completed"] as const) {
+      const ended = run({ state, pendingCards: [{ id: "q-1", kind: "question", since: NOW }] });
+      const open = transcript([ended], { questions: [question()] });
+      expect(composerFor(open, engine)).toMatchObject({
+        mode: "send",
+        menu: "idle",
+        modeWord: null,
+      });
+      const next = transcript([ended, run({ id: "run-2" })], { questions: [question()] });
+      expect(composerFor(next, engine).mode).toBe("steer");
+    }
   });
 
   it("F-421 F-097: while a run is stopping a message is queued, Stop is gone and the composer says Stopping…", () => {
@@ -939,5 +956,27 @@ describe("#592: once the connection is up, nothing says offline, whatever the lo
       expect(line.phrase).toBe("Reconnecting. Last seen thinking");
     }
     expect(liveFlags(up, "none", null)).toEqual({ connected: true, current: true });
+  });
+});
+
+describe("F-762 a missing folder's refusal", () => {
+  it("is the card's own sentence, as the engine says it and across the desktop's IPC", () => {
+    const words = folderWords({ name: "Otto", missingFolder: "/Volumes/Work/otto" });
+    const sentence = "Otto's folder is missing. Put it back at /Volumes/Work/otto, or remove Otto.";
+    expect(folderExplains(words, sentence)).toBe(true);
+    expect(
+      folderExplains(words, `Error invoking remote method 'clawtrate:command': Error: ${sentence}`),
+    ).toBe(true);
+    expect(
+      folderExplains(words, `Error invoking remote method 'clawtrate:command': ${sentence}`),
+    ).toBe(true);
+    expect(folderExplains(words, `Not connected. ${sentence}`)).toBe(false);
+    expect(
+      folderExplains(
+        words,
+        "Error invoking remote method 'clawtrate:command': Error: Not connected",
+      ),
+    ).toBe(false);
+    expect(folderExplains(folderWords({ name: "Otto" }), sentence)).toBe(false);
   });
 });

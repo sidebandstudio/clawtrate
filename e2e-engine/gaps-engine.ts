@@ -109,6 +109,12 @@ export function gapScript(text: string): ScriptStep[] {
       },
       say("Mapped the trail you chose."),
     ];
+  // Asked outside the bot's main conversation, where the engine refuses it.
+  if (/\bnew bot from this task\b/i.test(text))
+    return [
+      tool("make-here", "make_bot", { name: "Bittern", job: MADE_JOB }),
+      say("I can make a new bot only from my main chat."),
+    ];
   if (/\bmake a bot\b/i.test(text))
     return [
       tool("ask-name", "ask_question", {
@@ -193,6 +199,7 @@ function relayScript(turn: TurnInput): ScriptStep[] | undefined {
     return [
       tool("route", "ask_question", { question: NEEDED.question, options: [...NEEDED.options] }),
       say(NEEDED.waiting),
+      ...(text.includes("keep working") ? [{ type: "pause" as const, ms: 1 }] : []),
     ];
   // A late answer, as the engine sends it (packages/engine/src/turns/commands.ts, answerAsMessage).
   const late = /^Answer to "(.+)": (.+)$/.exec(text);

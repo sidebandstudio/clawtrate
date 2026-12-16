@@ -130,10 +130,9 @@ export function fullWhen(ms: number, now: number, tz: string): string {
     : `${date}, ${time}`;
 }
 
-/** A routine's zone for display: its own, or the gateway's for a cron schedule without one, or UTC for `at`. */
+// The engine keeps only an instant for Once. Read it in the same zone as the editor.
 export function routineZone(schedule: RoutineSchedule): string | null {
-  if (schedule.tz) return schedule.tz;
-  return schedule.kind === "at" ? "UTC" : null;
+  return schedule.tz ?? (schedule.kind === "at" ? viewerZone() : null);
 }
 
 type Field = { values: Set<number>; any: boolean };

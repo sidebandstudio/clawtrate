@@ -231,6 +231,48 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     },
   };
 
+  if (card.action?.computer) {
+    if (card.status !== "pending") {
+      if (card.action.computer !== "consent") return null;
+      return (
+        <p
+          className="request-ended"
+          id={domId}
+          role="status"
+          tabIndex={-1}
+          ref={(node) => {
+            resolvedLine.current = node;
+          }}
+        >
+          {card.status !== "allowed"
+            ? "Mac access closed"
+            : card.decision === "allow-always"
+              ? "Mac access allowed"
+              : "Mac access allowed for this task"}
+        </p>
+      );
+    }
+    return (
+      <section
+        className="card request"
+        data-kind="approval"
+        data-state="pending"
+        id={domId}
+        ref={section}
+        data-testid="approval-card"
+        aria-labelledby={`${domId}-title`}
+        {...track}
+      >
+        <header className="request-head">
+          <h2 className="request-title" id={`${domId}-title`}>
+            {card.plugin?.title}
+          </h2>
+        </header>
+        {env.connection.scopes.includes("owner") && <ComputerActions card={card} />}
+      </section>
+    );
+  }
+
   if (card.status !== "pending") {
     const outcome = resolvedView(card, env.bots, env.bot, run, on);
     const when = card.resolvedAt ?? card.expiresAt;
@@ -284,6 +326,62 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   );
 }
 
+function ComputerActions({ card }: { card: Approval }) {
+  const env = useCardEnv();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const disabled = busy || !env.connected;
+  const send = async (decision: ApprovalDecision) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await env.invoke({
+        type: "resolveApproval",
+        key: env.taskKey,
+        approvalId: card.id,
+        decision,
+        expiresInDays: null,
+        shownDigest: null,
+      });
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const consent = card.action?.computer === "consent";
+  return (
+    <>
+      <div className="request-actions">
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          disabled={disabled}
+          onClick={() => void send("allow-once")}
+        >
+          {consent ? "Allow for this task" : "Open System Settings"}
+        </button>
+        {consent && (
+          <button
+            type="button"
+            className="button"
+            disabled={disabled}
+            onClick={() => void send("allow-always")}
+          >
+            Always allow
+          </button>
+        )}
+      </div>
+      {failed && (
+        <p className="request-ended" role="alert">
+          This request couldn't go through.
+        </p>
+      )}
+    </>
+  );
+}
+
 function PendingApproval({
   card,
   view,
@@ -318,7 +416,8 @@ function PendingApproval({
   const sendable = sendableDecisions(card, whole !== null && fullOpen);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
-  const mayDecide = env.connection.canApprove;
+  const away = env.connection.engine === true && !env.connected;
+  const mayDecide = env.connection.canApprove && !away;
   const readOnly = env.connected && !mayDecide;
 
   const daysValue = days.trim() === "" ? null : Number(days);
@@ -397,6 +496,7 @@ function PendingApproval({
       className="button"
       data-size="sm"
       data-decision="deny"
+      disabled={away}
       aria-disabled={decisionRefusal(card, "deny") !== null || undefined}
       onClick={() => decide("deny")}
     >
@@ -438,7 +538,7 @@ function PendingApproval({
         type="button"
         className="button"
         data-variant="primary"
-        disabled={checking}
+        disabled={away || checking}
         onClick={checkAgain}
       >
         {checking ? "Checking…" : "Check again"}
@@ -449,12 +549,18 @@ function PendingApproval({
           type="button"
           className="button"
           data-variant="primary"
+          disabled={away}
           onClick={() => decide(chosen)}
         >
           Try again
         </button>
         {chosen === "allow-always" && sendable.has("allow-once") && (
-          <button type="button" className="button" onClick={() => decide("allow-once")}>
+          <button
+            type="button"
+            className="button"
+            disabled={away}
+            onClick={() => decide("allow-once")}
+          >
             Allow once instead
           </button>
         )}
@@ -467,6 +573,7 @@ function PendingApproval({
       className="button"
       data-variant="primary"
       data-decision="allow-once"
+      disabled={away}
       aria-disabled={sending || undefined}
       onClick={() => decide("allow-once")}
     >
@@ -479,6 +586,7 @@ function PendingApproval({
       type="button"
       className="button"
       aria-expanded={formOpen}
+      disabled={away}
       aria-disabled={sending || undefined}
       onClick={() => !sending && openForm()}
     >
@@ -497,6 +605,7 @@ function PendingApproval({
       data-kind="approval"
       data-state="pending"
       data-pending="true"
+      data-cut={(card.decisionCut && !(whole && fullOpen)) || undefined}
       id={domId}
       tabIndex={-1}
       role="region"
@@ -506,7 +615,7 @@ function PendingApproval({
       {...track}
     >
       <header className="request-head">
-        <h3 className="request-title">{view.title}</h3>
+        <h2 className="request-title">{view.title}</h2>
         <span className="tag" data-tone="warn">
           Needs approval
         </span>
@@ -520,8 +629,9 @@ function PendingApproval({
         )}
         {view.summary.middle}
         {view.summary.machine && <b>{view.summary.machine}</b>}
-        {view.summary.code ? "." : ""}
+        {view.summary.code && view.summary.lead ? "." : ""}
       </p>
+      {view.reason && <p className="request-reason">{view.reason}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
         <ul className="request-warnings">
@@ -571,7 +681,7 @@ function PendingApproval({
                   type="button"
                   className="unfold"
                   aria-expanded={false}
-                  disabled={reading === "loading"}
+                  disabled={away || reading === "loading"}
                   onClick={readWhole}
                 >
                   {reading === "loading" ? "Reading…" : "Read the whole request"}
@@ -645,7 +755,7 @@ function PendingApproval({
                     type="button"
                     className="button"
                     data-variant="primary"
-                    disabled={daysInvalid}
+                    disabled={away || daysInvalid}
                     aria-disabled={sending || undefined}
                     onClick={() => decide("allow-always")}
                   >

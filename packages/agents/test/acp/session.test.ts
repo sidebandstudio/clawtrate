@@ -832,15 +832,29 @@ describe("a turn that cannot finish", () => {
       "not ready",
     );
   });
+
+  it("fails in plain words when the program was ended for too long a line", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await acp.next("session/prompt");
+    acp.exit({ status: "error", error: { code: null, signal: "SIGTERM" }, lineTooLong: true });
+    expect(await heard.ended("t1")).toMatchObject({
+      outcome: "failed",
+      failure: {
+        kind: "process_ended",
+        message: "OpenCode sent more than the engine will read in one line, and was stopped",
+      },
+    });
+  });
 });
 
 describe("what OpenCode is not offered", () => {
-  it("has no folder of its own to be given, a permission mode, or steering", async () => {
+  it("has no folder of its own to be given, a mode it can't hold, or steering", async () => {
     await expect(open(new ScriptedAcp(), { home: "/elsewhere" })).rejects.toThrow(
       "OpenCode has no setting for a folder of its own",
     );
-    await expect(open(new ScriptedAcp(), { permissionMode: "ask" })).rejects.toThrow(
-      'does not offer the permission mode "ask"',
+    await expect(open(new ScriptedAcp(), { permissionMode: "read-only" })).rejects.toThrow(
+      'does not offer the permission mode "read-only"',
     );
     const { session } = await open();
     await expect(session.steerTurn({ text: "more" })).rejects.toThrow();

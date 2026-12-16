@@ -156,9 +156,9 @@ describe("F-307: the pane's words for each state", () => {
 
     const unsupported = view({ status: "unsupported" });
     expect(words(unsupported)).toContain(
-      "The gateway lists this item, but not its content, so it can't be opened or downloaded here.",
+      "The gateway lists this item, but not its content, so it can't be opened or saved here.",
     );
-    expect(unsupported).not.toContain("Download reviews.txt");
+    expect(unsupported).not.toContain("Save reviews.txt");
 
     const elsewhere = view({
       status: "elsewhere",
@@ -169,24 +169,32 @@ describe("F-307: the pane's words for each state", () => {
       "This file is at help.library.example, outside the gateway. Opening it leaves the app, and it may have changed since it was sent. Open in your browser",
     );
     expect(words(elsewhere)).toContain("Type Text · from help.library.example");
-    expect(elsewhere).not.toContain("Download reviews.txt");
+    expect(elsewhere).not.toContain("Save reviews.txt");
 
     const large = view({ status: "too-large", size: 9_437_184 }, { ...pdf, sizeBytes: 9_437_184 });
     expect(words(large)).toContain(
-      "reviews-draft.pdf is 9 MB. Clawtrate opens and saves files a bot hands over up to 5 MB, Clawtrate's limit, so it can't be shown or downloaded here.",
+      "reviews-draft.pdf is 9 MB. Clawtrate opens and saves files a bot hands over up to 5 MB, Clawtrate's limit, so it can't be shown or saved here.",
     );
-    expect(large).not.toContain("Download reviews-draft.pdf");
+    expect(large).not.toContain("Save reviews-draft.pdf");
     expect(large).not.toContain("pdf-pages");
 
     const notGiven = view({ status: "not-handed-over" });
     expect(words(notGiven)).toContain(
-      "The gateway didn't hand this file over, so it can't be opened or downloaded here.",
+      "The gateway didn't hand this file over, so it can't be opened or saved here.",
     );
 
     const zip = file("trail-photos.zip", "application/zip");
     const none = view(contentPhase(zip, "application/zip", bytes("PK\u0003\u0004")), zip);
-    expect(words(none)).toContain("There's no preview for this kind of file. Download");
+    expect(words(none)).toContain("There's no preview for this kind of file. Save");
     expect(words(none)).toContain("Name trail-photos.zip Type ZIP archive Size 861 B");
+
+    const badPng = file("broken.png", "application/octet-stream");
+    const broken = view(
+      contentPhase(badPng, "application/octet-stream", new Uint8Array([0x00, 0xff, 0x10, 0x20])),
+      badPng,
+    );
+    expect(words(broken)).toContain("This picture couldn't be drawn. Save");
+    expect(words(broken)).not.toContain("There's no preview for this kind of file.");
   });
 
   it('F-307 #1370: the head names the file on one line, its facts behind an "i", one Show in chat, and the whole-window button', () => {
@@ -207,12 +215,12 @@ describe("F-307: the pane's words for each state", () => {
     expect(wide).toContain('title="Show beside the conversation (Esc)"');
   });
 
-  it("F-307: text shows in the code view with line numbers, Copy and Download; Markdown shows rendered with Source beside it", () => {
+  it("F-307: text shows in the code view with line numbers, Copy and Save; Markdown shows rendered with Source beside it", () => {
     const code = view(contentPhase(note, "text/plain", bytes("one\ntwo\n")));
     expect(code).toContain('class="code-view"');
     expect(words(code)).toContain("1 one 2 two");
     expect(code).toContain('aria-label="Copy the text of reviews.txt"');
-    expect(code).toContain('aria-label="Download reviews.txt"');
+    expect(code).toContain('aria-label="Save reviews.txt"');
 
     const md = file("disk-report.md", "text/markdown");
     const rendered = view(
@@ -249,7 +257,7 @@ describe("F-307: the pane's words for each state", () => {
   it("F-307: a PDF is its pages' list; Copy is only for text", () => {
     const html = view(contentPhase(pdf, "application/pdf", bytes("%PDF-1.4\n%%EOF")), pdf);
     expect(html).toContain("pdf-skeleton");
-    expect(html).toContain('aria-label="Download reviews-draft.pdf"');
+    expect(html).toContain('aria-label="Save reviews-draft.pdf"');
     expect(html).not.toContain("Copy the text");
   });
 });
@@ -342,7 +350,7 @@ describe("F-307: highlighting never changes the text", () => {
     expect(colourLines(text, () => ({ children: [broken as Node] }))).toEqual(plain);
   });
 
-  it("F-307: Copy and Download take the text and bytes as they came, whatever the colours", () => {
+  it("F-307: Copy and Save take the text and bytes as they came, whatever the colours", () => {
     const data = bytes("x = 1  \r\n\ty = 2\n");
     const phase = contentPhase(file("a.py", "text/x-python"), "text/x-python", data);
     expect(phase.status === "content" && phase.text).toBe("x = 1  \r\n\ty = 2\n");
@@ -621,7 +629,7 @@ describe("F-307: what a PDF may make the app hold", () => {
       expect(items).toBe(Math.min(total, MAX_PDF_PAGES));
       if (total > MAX_PDF_PAGES)
         expect(words(html)).toContain(
-          `This preview shows the first ${MAX_PDF_PAGES} of ${total.toLocaleString("en-US")} pages, the most it shows; Download gives the whole file.`,
+          `This preview shows the first ${MAX_PDF_PAGES} of ${total.toLocaleString("en-US")} pages, the most it shows; Save gives the whole file.`,
         );
     }
   });
@@ -700,7 +708,7 @@ describe("F-307: what a PDF may make the app hold", () => {
 });
 
 describe("F-307: what a text file may make the app hold", () => {
-  it("F-307: a file of the size limit made of line breaks builds no more lines than the bound, says so, and Copy and Download keep it whole", () => {
+  it("F-307: a file of the size limit made of line breaks builds no more lines than the bound, says so, and Copy and Save keep it whole", () => {
     const whole = "\n".repeat(5_242_880);
     const data = bytes(whole);
     const phase = contentPhase(note, "text/plain", data);
@@ -711,7 +719,7 @@ describe("F-307: what a text file may make the app hold", () => {
     const html = view(phase);
     expect(html.match(/class="code-line"/g)?.length).toBe(MAX_PREVIEW_LINES);
     expect(words(html)).toContain(
-      `This preview shows the first 5,000 of 5,242,880 lines, the most it shows; Download and Copy give the whole file.`,
+      `This preview shows the first 5,000 of 5,242,880 lines, the most it shows; Save and Copy give the whole file.`,
     );
   });
 
@@ -730,7 +738,7 @@ describe("F-307: what a text file may make the app hold", () => {
     const html = view(phase, md);
     expect(html).not.toContain("tail");
     expect(words(html)).toContain(
-      `This preview shows the first 262,143 of ${long.length.toLocaleString("en-US")} characters, the most it shows; Download and Copy give the whole file.`,
+      `This preview shows the first 262,143 of ${long.length.toLocaleString("en-US")} characters, the most it shows; Save and Copy give the whole file.`,
     );
     // Within both bounds, nothing is said and the preview is the whole text.
     const small = contentPhase(note, "text/plain", bytes("one\ntwo\n"));
@@ -806,14 +814,14 @@ describe("F-307: the last limits on what a handed-over file may make the app do"
       const html = view(phase);
       expect(html.match(/class="code-line"/g)?.length).toBe(MAX_PREVIEW_LINES);
       expect(words(html)).toContain(
-        "This preview shows the first 5,000 of 6,000 lines, the most it shows; Download and Copy give the whole file.",
+        "This preview shows the first 5,000 of 6,000 lines, the most it shows; Save and Copy give the whole file.",
       );
       // Copy keeps the file's own line ends.
       expect(phase.text).toBe(lines.join(end) + end);
     }
   });
 
-  it("F-307: Markdown nested past the bound shows its source at once, with its sentence, and Download still works", () => {
+  it("F-307: Markdown nested past the bound shows its source at once, with its sentence, and Save still works", () => {
     const md = file("quotes.md", "text/markdown");
     // A 32 KB line of nested quotation markers.
     const deep = "> ".repeat(16_384);
@@ -827,7 +835,7 @@ describe("F-307: the last limits on what a handed-over file may make the app do"
     expect(html).toContain('class="code-view"');
     expect(html).not.toContain("<blockquote");
     expect(html).not.toContain('role="tab"');
-    expect(html).toContain('aria-label="Download quotes.md"');
+    expect(html).toContain('aria-label="Save quotes.md"');
     // At the bound, and lists by their markers and indent, the count is right.
     const at = contentPhase(md, "text/markdown", bytes("> ".repeat(MAX_MARKDOWN_NESTING) + "x"));
     expect(at.status === "content" && at.sourceOnly).toBe(false);

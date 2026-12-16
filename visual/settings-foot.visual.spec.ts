@@ -4,14 +4,22 @@
 // value OpenClaw refused; and the two lines a save leaves when no read shows it running. Dark, at the widest desktop size and at phone width: light differs only
 // in colour.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 
 /** Settings › Accounts › Default model, one of the two pages the foot waits under. */
 async function openClaw(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await settings.getByRole("button", { name: /^Default model/ }).click();
   await expect(settings.getByRole("heading", { name: "Default model", level: 3 })).toBeVisible();

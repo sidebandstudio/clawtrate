@@ -898,6 +898,35 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN from_task TEXT;
     `,
   },
+  {
+    version: 47,
+    // What an approval asks to do, as its agent's call showed it, and when the person answered a
+    // request. Both null on a request kept before.
+    sql: `
+      ALTER TABLE requests ADD COLUMN action_json TEXT;
+      ALTER TABLE requests ADD COLUMN answered_at INTEGER;
+    `,
+  },
+  {
+    version: 48,
+    // A person's answer to a bot's question is their own message, in its place in the task: the
+    // question it answers, by its turn and its id, is kept with it. Null on every other message.
+    sql: `ALTER TABLE messages ADD COLUMN answers_json TEXT;`,
+  },
+  {
+    version: 49,
+    sql: `
+      ALTER TABLE bots ADD COLUMN can_use_mac INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN can_use_mac INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 50,
+    // What a refusal is about, when a client acts on it, so a repeat answers with it too. Null on
+    // every receipt from before, which answers with its sentence alone, as it did.
+    sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
+  },
+  { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

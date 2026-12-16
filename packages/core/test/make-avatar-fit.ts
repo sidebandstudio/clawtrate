@@ -37,6 +37,8 @@ import {
 export const FIT_RADIUS = 19.5;
 
 const round = (n: number) => Math.round(n * 1000) / 1000 + 0;
+// What a creature has beside it on the grid has no say in its fit (`avatar-bounds.ts`). The
+// body's motion plays on the grid, about the fit read from the table: run this twice.
 const scenes = (choice: AvatarChoice) =>
   AVATAR_STATES.map((state) => avatarScene(choice, state, avatarVariation("fit")));
 

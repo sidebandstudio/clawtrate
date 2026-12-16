@@ -5,9 +5,11 @@ import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
+  escapeSettings,
   expect,
   openFixture,
   OTTO_DISK,
+  settingsPage,
   settle,
   showList,
   SIZES,
@@ -88,7 +90,7 @@ for (const size of [DESKTOP, PHONE])
         await expect(gear).toBeFocused();
         await expect(gear).not.toHaveCSS("outline-style", "none");
         await page.keyboard.press("Enter");
-        await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+        await expect(settingsPage(page).first()).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(gear).toBeFocused();
       });
@@ -202,7 +204,7 @@ for (const size of [DESKTOP, PHONE])
             await expect(button).toHaveAccessibleName(/\. Open Updates$/);
             await button.click();
             await expect(page.locator(".updates-section")).toBeVisible();
-            await page.keyboard.press("Escape");
+            await escapeSettings(page);
             await expect(button).toBeFocused();
           } else {
             // The update's panel under the button, with one action; Escape gives focus back.
@@ -357,9 +359,9 @@ test.describe("1440 dark", () => {
       // Nothing has focus, so Settings has no opener to give it back to.
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await page.keyboard.press("ControlOrMeta+,");
-      await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+      await expect(settingsPage(page).first()).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+      await expect(settingsPage(page)).toHaveCount(0);
       await expect
         .poll(() =>
           page.evaluate(() => {
@@ -500,3 +502,108 @@ test.describe("window dragging", () => {
     });
   });
 });
+
+// The Mac app's window controls stay the same size in points at any zoom. The full title row
+// keeps the first 80 × 40 points of the window for them, so no control a press reaches may show
+// there. Each CSS px of that corner is pressed in turn, as hit testing sees it, so a row
+// scrolled out of sight under a header doesn't count.
+const CONTROLS = { width: 80, height: 40 };
+const inControls = (page: Page, zoom: number) =>
+  page.evaluate(
+    ({ width, height }) => {
+      const found = new Set<string>();
+      for (let x = 0; x < width; x++)
+        for (let y = 0; y < height; y++) {
+          const hit = document
+            .elementFromPoint(x, y)
+            ?.closest(
+              'a[href], button, input, select, textarea, summary, [role="button"], [tabindex]:not([tabindex="-1"])',
+            );
+          if (hit) found.add(hit.getAttribute("aria-label") ?? hit.textContent!.trim());
+        }
+      return [...found];
+    },
+    { width: CONTROLS.width / zoom, height: CONTROLS.height / zoom },
+  );
+
+// A 600 × 560 point window at 100%, and a 900 × 560 one zoomed in to 200%: both one pane.
+for (const [zoom, points] of [
+  [1, { width: 600, height: 560 }],
+  [2, { width: 900, height: 560 }],
+] as const)
+  test.describe(`Mac app at ${zoom * 100}%`, () => {
+    test.use(
+      contextFor({ name: "mac", width: points.width / zoom, height: points.height / zoom }, "dark"),
+    );
+
+    test("F-738: one pane keeps a title row for the window controls and drags by it", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&host=mac&zoom=${zoom}`);
+      const bar = page.getByTestId("titlebar");
+      await expect(page.getByRole("button", { name: "Back to bots" })).toBeVisible();
+      await expect(bar).toHaveCSS("-webkit-app-region", "drag");
+      expect(await bar.boundingBox()).toEqual({
+        x: 0,
+        y: 0,
+        width: points.width / zoom,
+        height: CONTROLS.height / zoom,
+      });
+      expect(await inControls(page, zoom)).toEqual([]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`titlebar/mac-one-pane-${zoom * 100}-chat-dark.png`);
+
+      await showList(page);
+      await expect(page.getByTestId("bot-list")).toBeVisible();
+      expect(await inControls(page, zoom)).toEqual([]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`titlebar/mac-one-pane-${zoom * 100}-list-dark.png`);
+    });
+  });
+
+for (const size of [DESKTOP, PHONE])
+  test.describe(`${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+
+    for (const updates of ["offered", "nothing-newer", "failcheck"])
+      test(`F-748: the engine is behind when the app reports ${updates}`, async ({ page }) => {
+        await openFixture(
+          page,
+          `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=${updates}`,
+          "dark",
+        );
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              engine: true,
+              computer: "Devbox",
+              scopes: ["read", "operate", "manage"],
+              serverVersion: "0.0.9",
+            },
+          }));
+        });
+        await showList(page);
+        const button = updateButton(page);
+        await button.click();
+        const surface = updates === "failcheck" ? page.locator(".updates-section") : panel(page);
+        await expect(surface).toBeVisible();
+        await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
+        await expect(surface).toContainText("Run clawtrate-engine update on Devbox.");
+        if (updates === "nothing-newer") {
+          await expect(button).toHaveAccessibleName("Engine update");
+          await expect(surface.getByRole("button")).toHaveCount(0);
+        }
+        if (updates === "offered")
+          await expect(surface.getByRole("button")).toHaveText(["Download"]);
+        await settle(page);
+        await expect(surface).toHaveScreenshot(`titlebar/engine-${updates}-${size.name}-dark.png`);
+        if (updates === "failcheck") await escapeSettings(page);
+        else await page.keyboard.press("Escape");
+        await expect(button).toBeFocused();
+      });
+  });

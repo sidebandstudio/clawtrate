@@ -88,8 +88,6 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         ],
       },
     ];
-  if (text === "Please attach the original file “report.docx” here, including its comments.")
-    return scriptFor("Please hand over out/report.docx");
   // Refer back to an exact file the test has just read from this engine's record.
   if (text.startsWith("Show the report again: ")) {
     const url = text.slice("Show the report again: ".length);

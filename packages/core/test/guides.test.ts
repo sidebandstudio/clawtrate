@@ -12,6 +12,7 @@ import {
   GUIDES_SECTION,
   GUIDES_TEXT,
   GUIDES_VERSION,
+  guideReading,
   guidesLimit,
   guidesWouldBeCut,
   keepGuidesCurrent,
@@ -295,6 +296,34 @@ describe("the section", () => {
       ),
     );
     expect(GUIDES_VERSION).toBe(10);
+  });
+});
+
+describe("F-772: the section as a person reads it", () => {
+  it("is the guides alone: no markers, no notice, nothing after the end marker", () => {
+    const reading = guideReading(`${GUIDES_SECTION}\nThe person's own rules.\n`)!;
+    expect(reading).toBe(GUIDES_TEXT.trim());
+    expect(reading).not.toContain("<!--");
+    expect(reading.startsWith("## How you talk to your person")).toBe(true);
+    expect(reading).not.toContain("The person's own rules.");
+  });
+
+  it("reads an older section's notice, Windows line breaks and a byte-order mark the same way", () => {
+    const older = GUIDES_SECTION.replace(GUIDES_NOTICE, SECTION_FIRST_LINES[1]!);
+    expect(guideReading(older)).toBe(GUIDES_TEXT.trim());
+    expect(guideReading(`\uFEFF${GUIDES_SECTION.replaceAll("\n", "\r\n")}`)).toBe(
+      GUIDES_TEXT.trim(),
+    );
+  });
+
+  it("gives nothing for a text out of shape, so it is shown as it is", () => {
+    const begin = GUIDES_SECTION.split("\n")[0]!;
+    expect(
+      guideReading("<!-- clawtrate:guides -->\nKeep keys out.\n<!-- /clawtrate:guides -->\n"),
+    ).toBeNull();
+    expect(guideReading(`${begin}\nNo end marker.\n`)).toBeNull();
+    expect(guideReading(`Above it.\n${GUIDES_SECTION}`)).toBeNull();
+    expect(guideReading("")).toBeNull();
   });
 });
 

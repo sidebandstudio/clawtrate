@@ -10,12 +10,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AttachmentStore, type BridgeCommand } from "@clawtrate/core";
-import { createElement, useSyncExternalStore } from "react";
+import { AttachmentStore, type Bot, type BridgeCommand } from "@clawtrate/core";
+import { createElement, Fragment, useState, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { engine, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
+import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
 import { engineClient } from "../src/engine.ts";
 import { createProfileReader } from "../src/profile-read.ts";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
@@ -31,6 +32,8 @@ vi.mock("react-native", async () => ({
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   RefreshControl: "RefreshControl",
+  Modal: "Modal",
+  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -38,7 +41,10 @@ vi.mock("react-native", async () => ({
     announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+  useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
+}));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -145,27 +151,46 @@ async function pip(options: { skills?: boolean } = {}) {
   /** The engine reads the phone asked for, of `kind`. */
   const reads = (kind: string) =>
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
-  return { client, botId, stamp, sent, reads };
+  return { client, engine: engineOf, botId, stamp, sent, reads };
 }
 
-/** The bot's profile, drawn with the engine's state as it is at each update. */
+/**
+ * The bot's profile, drawn with the engine's state as it is at each update, and its Delete bot…
+ * sheet held beside it, as `App.tsx` holds it.
+ */
 async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
   const { client, botId, stamp } = chosen;
   function Live() {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
-    return createElement(BotProfile, {
-      bot: state.bots.find((each) => each.id === botId)!,
-      state,
-      stamp,
-      left: 0,
-      reader: createProfileReader(),
-      visible: true,
-      preview: null,
-      onBack: vi.fn(),
-      onRoutines: vi.fn(),
-      onUsage: vi.fn(),
-      onFiles: vi.fn(),
-    });
+    const [deleting, setDeleting] = useState<{ bot: Bot; name: string } | null>(null);
+    const bot = state.bots.find((each) => each.id === botId);
+    return createElement(
+      Fragment,
+      null,
+      // The app leaves a profile whose bot the engine no longer lists (`navigation.ts`).
+      bot &&
+        createElement(BotProfile, {
+          bot,
+          state,
+          stamp,
+          left: 0,
+          reader: createProfileReader(),
+          visible: true,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+          onDelete: (name: string) => setDeleting({ bot, name }),
+        }),
+      deleting &&
+        createElement(DeleteBotSheet, {
+          bot: deleting.bot,
+          name: deleting.name,
+          state,
+          onClose: () => setDeleting(null),
+        }),
+    );
   }
   let view!: ReactTestRenderer;
   await act(async () => {
@@ -279,5 +304,68 @@ describe("a bot's profile on the engine", () => {
       .reads("bot.file")
       .filter((read) => (read as { name: string }).name.startsWith("skills/"));
     expect(skillFiles).toEqual([]);
+  });
+
+  it("F-050: Delete bot… is the profile's last button, and deleting from its sheet takes the bot off the engine", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-delete"));
+    expect(
+      ids(view)
+        .filter((id) => id.startsWith("profile-"))
+        .at(-1),
+    ).toBe("profile-delete");
+    const press = (testID: string) =>
+      act(async () =>
+        view.root
+          .find((node) => node.type === "Pressable" && node.props.testID === testID)
+          .props.onPress({ nativeEvent: {} }),
+      );
+    await press("profile-delete");
+    await waitFor(() => ids(view).includes("bot-delete-type"));
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-delete-type" }).props.onChangeText("Pip"),
+    );
+    await press("bot-delete-confirm");
+    await waitFor(() => !chosen.client.state.bots.some((bot) => bot.id === chosen.botId));
+    expect(chosen.sent).toContainEqual(
+      expect.objectContaining({ type: "deleteBot", botId: chosen.botId, deleteFiles: false }),
+    );
+    await waitFor(() => ids(view).includes("bot-delete-result"));
+    expect(ids(view)).not.toContain("profile-delete");
+  });
+
+  it("F-276: the sheet stays after the bot leaves the list, and says so when its folder's removal never answers", async () => {
+    const chosen = await pip();
+    const command = chosen.engine.command.bind(chosen.engine);
+    vi.spyOn(chosen.engine, "command").mockImplementation((kind, ...rest) =>
+      kind === "bot.purge"
+        ? Promise.reject(new Error("The connection dropped."))
+        : command(kind, ...rest),
+    );
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-delete"));
+    const press = (testID: string) =>
+      act(async () =>
+        view.root
+          .find((node) => node.type === "Pressable" && node.props.testID === testID)
+          .props.onPress({ nativeEvent: {} }),
+      );
+    await press("profile-delete");
+    await waitFor(() => ids(view).includes("bot-delete-type"));
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-delete-folder" }).props.onValueChange(true),
+    );
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-delete-type" }).props.onChangeText("Pip"),
+    );
+    await press("bot-delete-confirm");
+    await waitFor(() => ids(view).includes("bot-delete-result"));
+    expect(chosen.sent).toContainEqual(
+      expect.objectContaining({ type: "deleteBot", botId: chosen.botId, deleteFiles: true }),
+    );
+    expect(chosen.client.state.bots.some((bot) => bot.id === chosen.botId)).toBe(false);
+    expect(ids(view)).not.toContain("profile-delete");
+    expect(tree(view)).toContain("didn't confirm the delete: The connection dropped.");
   });
 });

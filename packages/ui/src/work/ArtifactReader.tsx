@@ -3,7 +3,7 @@
 // made on this device from the bytes the gateway sent, or one sentence saying
 // why there is none. The bytes are read through the host, from the gateway
 // that drew the file's row and the task it belongs to; an answer that comes
-// after the pane moved on is dropped. Download saves the bytes as they came,
+// after the pane moved on is dropped. Save keeps the bytes as they came,
 // and Copy copies the text as it came, whatever the body draws.
 
 import {
@@ -52,6 +52,7 @@ import {
   bytesAddress,
   contentDigest,
   delimiterOf,
+  isPreviewedPicture,
   kindOf,
   languageOf,
   nestingOf,
@@ -248,19 +249,27 @@ export function contentPhase(
       json?.status === "too-deep",
     table: body === "table" ? table : null,
     layout: json?.status === "formatted" ? json.preview : null,
-    // A Word document or a spreadsheet whose bytes are no zip says so in its own words, as one
-    // that can't be read.
-    ...(body === "none" ? unreadableWhy(kindOf(file.name, type), kindOf(file.name, null)) : {}),
+    // A Word document or a spreadsheet whose bytes are no zip, or a damaged picture of a previewed
+    // kind, says so in its own words instead of blaming its kind.
+    ...(body === "none"
+      ? unreadableWhy(file.name, type, kindOf(file.name, type), kindOf(file.name, null))
+      : {}),
   };
 }
 
 /**
- * The sentence an Office file that can't be read gives, by its kind, or by its name's when the
- * type it was served as says otherwise (`report.docx` served as a picture); none for another kind.
+ * The sentence an unreadable file gives when its kind ordinarily previews, by its kind or name;
+ * none for a kind that never previews.
  */
-function unreadableWhy(kind: Kind, named: Kind): { why: string } | Record<string, never> {
+function unreadableWhy(
+  name: string,
+  mimeType: string | null,
+  kind: Kind,
+  named: Kind,
+): { why: string } | Record<string, never> {
   if (kind === "word" || named === "word") return { why: DOCX_WORDS.unreadable };
   if (kind === "sheet" || named === "sheet") return { why: XLSX_WORDS.unreadable };
+  if (isPreviewedPicture(name, mimeType)) return { why: ARTIFACT_WORDS.pictureNotDrawn };
   return {};
 }
 
@@ -701,6 +710,9 @@ export function ArtifactReader({
                     sourceOnly: false,
                     table: null,
                     layout: null,
+                    ...(now.body === "picture" || now.body === "svg"
+                      ? { why: ARTIFACT_WORDS.pictureNotDrawn }
+                      : {}),
                   }
                 : now,
             )
@@ -868,14 +880,14 @@ export function ArtifactView({
           type="button"
           className="icon-button"
           data-variant="quiet"
-          aria-label={`Download ${name}`}
-          title="Download"
+          aria-label={`Save ${name}`}
+          title="Save"
           onClick={onDownload}
         >
           <DownloadIcon />
         </button>
       ),
-      entries: [{ kind: "item", label: "Download", onSelect: onDownload }],
+      entries: [{ kind: "item", label: "Save", onSelect: onDownload }],
     });
   if (content?.text != null)
     headActions.push({
@@ -927,8 +939,8 @@ export function ArtifactView({
       type="button"
       className="icon-button"
       data-variant="quiet"
-      aria-label={`Download ${name}`}
-      title="Download"
+      aria-label={`Save ${name}`}
+      title="Save"
       onClick={onDownload}
     >
       <DownloadIcon />
@@ -970,18 +982,23 @@ export function ArtifactView({
             </h3>
             <InfoTip id={factsId} about={name} describes={false} />
             <HeadActions actions={headActions} width={headWidth} />
-            <button
-              type="button"
-              className="icon-button"
-              data-variant="quiet"
-              aria-label={wideName}
-              aria-pressed={wide}
-              title={wide ? `${wideName} (Esc)` : wideName}
-              onClick={() => onWide(!wide)}
-              data-testid="artifact-wide"
-            >
-              {wide ? <CollapseIcon /> : <ExpandIcon />}
-            </button>
+            {/* A file with nothing to show has only its facts: the whole window adds nothing. */}
+            {(phase.status === "loading" ||
+              phase.status === "failed" ||
+              (content && content.body !== "none")) && (
+              <button
+                type="button"
+                className="icon-button"
+                data-variant="quiet"
+                aria-label={wideName}
+                aria-pressed={wide}
+                title={wide ? `${wideName} (Esc)` : wideName}
+                onClick={() => onWide(!wide)}
+                data-testid="artifact-wide"
+              >
+                {wide ? <CollapseIcon /> : <ExpandIcon />}
+              </button>
+            )}
           </div>
           {/* Its facts, one press away: what it is, its size, who sent it and when. */}
           <InfoCard id={factsId} block>
@@ -1149,7 +1166,7 @@ function ArtifactState({
           <p className="reader-why">{phase.why ?? ARTIFACT_WORDS.noPreview}</p>
           <p className="reader-why">
             <button type="button" className="button" data-variant="default" onClick={onDownload}>
-              Download
+              Save
             </button>
           </p>
         </div>
@@ -1317,7 +1334,7 @@ export function ArtifactBodyView({
   const { body, data, mimeType } = phase;
   // JSON's preview is its layout; every other text shows the preview of the text as it came.
   const laidOut = body === "json" && view === "preview" && phase.layout !== null;
-  // Only the preview is drawn; the whole text stays for Copy and the bytes for Download.
+  // Only the preview is drawn; the whole text stays for Copy and the bytes for Save.
   const text = (laidOut ? phase.layout?.text : phase.preview?.text) ?? null;
   const cut = (laidOut ? phase.layout?.cut : phase.preview?.cut) ?? null;
   const language =

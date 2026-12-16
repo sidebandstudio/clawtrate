@@ -9,6 +9,9 @@ const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.m
 const releases = JSON.parse(read("packages/engine/test/older-releases.json")) as {
   tag: string;
   commit: string;
+  /** Checked only for the agent kinds it is sent: the connected test's agent cases. */
+  kindsOnly?: true;
+  asks?: true;
 }[];
 
 describe("the released apps checked against this engine", () => {
@@ -37,11 +40,20 @@ describe("the released apps checked against this engine", () => {
     expect(step).toContain(
       'CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients',
     );
-    // Each release's cases, as many as the connected test has for one.
-    const each = read("packages/engine/test/older-clients.connected.ts").match(
-      /^ {4}it\(/gm,
-    )?.length;
-    const expected = releases.length * (each ?? 0);
+    // Each group runs only against the releases that exercise that behaviour.
+    const source = read("packages/engine/test/older-clients.connected.ts");
+    const kinds = source.indexOf("describe.each(BEFORE_RETRIES)");
+    const questions = source.indexOf("describe.each(DESIGNERS)");
+    expect(kinds).toBeGreaterThan(0);
+    expect(questions).toBeGreaterThan(kinds);
+    const count = (text: string) => text.match(/^ {4}it\(/gm)?.length ?? 0;
+    const earlier = releases.filter((each) => !each.asks);
+    const designers = releases.filter((each) => each.asks);
+    expect(designers.length).toBeGreaterThan(0);
+    const expected =
+      earlier.filter((each) => !each.kindsOnly).length * count(source.slice(0, kinds)) +
+      earlier.length * count(source.slice(kinds, questions)) +
+      designers.length * count(source.slice(questions));
     expect(expected).toBeGreaterThan(0);
     expect(step).toContain(
       `ran.numTotalTests !== ${expected} || ran.numPassedTests !== ${expected}`,

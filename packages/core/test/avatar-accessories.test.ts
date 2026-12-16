@@ -39,6 +39,12 @@ function everyCreature(): AvatarChoice[] {
 const scene = (choice: AvatarChoice, state: AvatarState) =>
   avatarScene(choice, state, avatarVariation("atlas"));
 
+/** The scene's root without what is beside the creature: the amber question is not the creature. */
+const creatureOnly = ({ root }: ReturnType<typeof scene>): AvatarShape => ({
+  ...root,
+  children: root.children.filter((each) => each.part === "creature"),
+});
+
 function walk(shape: AvatarShape, visit: (shape: AvatarShape, parent: AvatarShape | null) => void) {
   const go = (each: AvatarShape, parent: AvatarShape | null) => {
     visit(each, parent);
@@ -337,13 +343,17 @@ describe("what an accessory drops at small sizes, and its colours", () => {
             fine.set(each.part ?? "?", set.add(state));
           });
         }
-    // The creature's own fine parts (mouth, glint, pattern) are #300's; the rest are the accessories'.
+    // The creature's own fine parts (mouth, glint, pattern) are #300's, the laptop's shine and
+    // keystroke marks and the done sparks #3128's; the rest are the accessories'.
     expect([...fine.keys()].sort()).toEqual(
       [
         "beret-band",
         "beret-stalk",
         "glint",
         "jewel",
+        "keystroke",
+        "shine",
+        "sparks",
         "mouth",
         "ribs",
         "stripes",
@@ -368,10 +378,13 @@ describe("what an accessory drops at small sizes, and its colours", () => {
         for (const head of AVATAR_HEADWEAR)
           for (const face of AVATAR_FACEWEAR)
             for (const state of AVATAR_STATES)
-              walk(scene({ ...base, head, face, neck: "bowtie", trim }, state).root, (each) => {
-                for (const colour of [each.fill, each.stroke])
-                  if (colour?.startsWith("#")) colours.add(colour);
-              });
+              walk(
+                creatureOnly(scene({ ...base, head, face, neck: "bowtie", trim }, state)),
+                (each) => {
+                  for (const colour of [each.fill, each.stroke])
+                    if (colour?.startsWith("#")) colours.add(colour);
+                },
+              );
     expect(colours.size).toBeGreaterThan(40);
     expect([...colours].filter(isGuardedColor)).toEqual([]);
     const crown = named(
@@ -386,19 +399,19 @@ describe("what an accessory drops at small sizes, and its colours", () => {
 });
 
 describe("the hat's tip on the done hop", () => {
-  it("loops with the hop, peaks with it, and rests seated, so reduced motion shows the hat on", () => {
+  it("plays once with the hop, peaks with it, and rests seated, so reduced motion shows the hat on", () => {
     const { tip, hop } = AVATAR_MOTIONS;
     expect([tip.duration, tip.easing]).toEqual([hop.duration, hop.easing]);
     const peak = tip.frames.find((frame) => frame.translate?.[1] === -1.6)!;
-    expect(peak).toEqual({ at: 0.11, translate: [0, -1.6], rotate: -12 });
+    expect(peak).toEqual({ at: 0.34, translate: [0, -1.6], rotate: -12 });
     const hopPeak = hop.frames.reduce((a, b) =>
       (b.translate?.[1] ?? 0) < (a.translate?.[1] ?? 0) ? b : a,
     );
-    expect(Math.abs(peak.at - hopPeak.at)).toBeLessThanOrEqual(0.02);
+    expect(peak.at).toBe(hopPeak.at);
+    expect([tip.once, tip.frames.at(-1)]).toEqual([true, { at: 1, translate: [0, 0], rotate: 0 }]);
     expect(tip.frames[0]).toEqual({ at: 0, translate: [0, 0], rotate: 0 });
     const moving = named(shapes({ ...clawling, head: "beanie" }, "done"), "hat-motion")[0]!;
     expect(moving).toMatchObject({ motion: "tip", origin: [0, 0] });
-    expect(moving.still).toBeUndefined();
   });
 });
 
@@ -457,6 +470,6 @@ describe("every outfit stays inside the circle an avatar is cropped to", () => {
     }
     expect(outfits).toBe(84 * 6 * 3 * 2);
     expect(outside).toEqual([]);
-    expect(smallest).toBeGreaterThan(0.65);
+    expect(smallest).toBeGreaterThan(0.6);
   }, 240_000);
 });

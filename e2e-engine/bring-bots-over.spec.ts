@@ -2,7 +2,7 @@
 // run, open by itself, says what it found, the sheet brings both bots over, and both are in the rail, the first one's
 // main chat ending in the line where it was brought over. The host is the web host on an engine of
 // its own in this process, which looks only in that home; its scripted agents look signed in.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,29 +21,30 @@ const signedIn = () =>
     ]),
   );
 
-/**
- * The window's bridge, its state frames passed on except those that show an import running other
- * than the first: as a busy window's bridge, which writes only the newest state, can skip them.
- */
-async function missingSecondImport(page: Page) {
-  let first: string | null = null;
+/** A busy window can miss every state that showed the import running. */
+async function missingProgress(page: Page) {
   await page.routeWebSocket(/\/bridge/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => server.send(message));
     server.onMessage((message) => {
       if (typeof message === "string") {
         const frame = JSON.parse(message) as { state?: { engineImport?: { id: string } } };
-        const id = frame.state?.engineImport?.id;
-        if (id !== undefined) first ??= id;
-        if (id !== undefined && id !== first) return;
+        if (frame.state?.engineImport !== undefined) return;
       }
       ws.send(message);
     });
   });
 }
 
-/** Brings the made-up home's two bots over, with the window's bridge as `bridge` makes it. */
-async function bringsBoth(page: Page, bridge?: (page: Page) => Promise<void>) {
+/**
+ * Brings the made-up home's two bots over, with the window's bridge as `bridge` makes it; `landed`
+ * looks at the sheet once both are here, and leaves it where it found it.
+ */
+async function bringsBoth(
+  page: Page,
+  bridge?: (page: Page) => Promise<void>,
+  landed?: (sheet: Locator) => Promise<void>,
+) {
   const made = makeHome();
   const dir = mkdtempSync(join(tmpdir(), "bring-"));
   const stops: (() => Promise<unknown>)[] = [];
@@ -84,11 +85,25 @@ async function bringsBoth(page: Page, bridge?: (page: Page) => Promise<void>) {
     await sheet.getByRole("button", { name: "Bring over" }).click();
     await expect(sheet.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
     await expect(sheet.getByTestId("bring-bot")).toHaveText([/^Pebble/, /^Scout/]);
+    await sheet.getByRole("combobox", { name: "Runs on, Pebble" }).selectOption("codex");
+    await sheet.getByRole("combobox", { name: "Runs on, Scout" }).selectOption("claude");
     await sheet.getByRole("button", { name: "Bring 2 bots over" }).click();
     await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible({
       timeout: 30_000,
     });
     await expect(sheet.getByTestId("bring-here")).toHaveText([/^Pebble.*Open$/, /^Scout.*Open$/]);
+    const { bots, accounts } = runtime.client.state;
+    expect(
+      bots.map((bot) => [
+        bot.name,
+        accounts.bindings.find((each) => each.botId === bot.id)?.provider,
+      ]),
+    ).toEqual([
+      ["Pebble", "codex"],
+      ["Scout", "claude"],
+    ]);
+    await expect(sheet.getByRole("button", { name: "Undo" })).toHaveCount(1);
+    await landed?.(sheet);
     await sheet.getByTestId("bring-here").first().getByRole("button", { name: "Open" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(page.getByTestId("first-run")).toHaveCount(0);
@@ -107,12 +122,52 @@ async function bringsBoth(page: Page, bridge?: (page: Page) => Promise<void>) {
   }
 }
 
-test("brings a home's two bots over, and the main chat ends in its line", async ({ page }) => {
-  await bringsBoth(page);
-});
-
-test("ends the bringing over when the window never sees the second bot's import running", async ({
+test("F-751: brings two bots over on different agents in one run and keeps the main chat's closing line", async ({
   page,
 }) => {
-  await bringsBoth(page, missingSecondImport);
+  let starts = 0;
+  page.on("websocket", (socket) => {
+    if (!socket.url().includes("/bridge")) return;
+    socket.on("framesent", ({ payload }) => {
+      const frame = JSON.parse(payload.toString()) as { command?: { type: string } };
+      if (frame.command?.type === "importStart") starts++;
+    });
+  });
+  await bringsBoth(page);
+  expect(starts).toBe(1);
+});
+
+test("F-727: shows every item that stayed behind, where it was, under why", async ({ page }) => {
+  await bringsBoth(page, undefined, async (sheet) => {
+    await sheet.getByRole("button", { name: /things stayed behind$/ }).click();
+    await expect(sheet.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
+    await sheet.getByRole("button", { name: "Show every item" }).click();
+    await expect(sheet.getByRole("heading", { name: "Every item" })).toBeVisible();
+    // The made-up home's links out of Pebble's workspace, by their paths in the home, each with
+    // its bot's name, as two bots came over.
+    const links = sheet
+      .getByTestId("bring-items")
+      .filter({ has: page.getByRole("heading", { name: "Links to files kept elsewhere" }) });
+    await expect(links.getByTestId("bring-item")).toHaveText(
+      [
+        `${join("workspace", "memory", "linked.md")}\nPebble`,
+        `${join("workspace", "secret.md")}\nPebble`,
+      ],
+      { useInnerText: true },
+    );
+    // A chat's pictures by the chat's title.
+    await expect(
+      sheet
+        .getByTestId("bring-items")
+        .filter({ has: page.getByRole("heading", { name: "Pictures and files inside messages" }) })
+        .getByTestId("bring-item"),
+    ).toHaveText(["Morning plans\nPebble"], { useInnerText: true });
+    await sheet.getByRole("button", { name: "Back" }).click();
+    await sheet.getByRole("button", { name: "Back" }).click();
+    await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+  });
+});
+
+test("ends the bringing over when the window never sees the import running", async ({ page }) => {
+  await bringsBoth(page, missingProgress);
 });

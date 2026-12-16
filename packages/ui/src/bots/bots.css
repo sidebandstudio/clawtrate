@@ -53,6 +53,11 @@
   width: min(380px, calc(100vw - 32px));
 }
 
+.b-dialog[data-kind="copy"],
+.b-dialog[data-kind="picture"] {
+  max-height: calc(100dvh - 48px);
+}
+
 .b-sheet {
   display: flex;
   flex: 1;
@@ -244,9 +249,26 @@
   padding-block: 11px;
 }
 
-/* Its field, while it is changed, takes the rest of the row. */
+/* Its field, while it is changed, goes under the name on a line of its own, its focus ring
+   whole, and grows to its text or its example. */
 .b-job-fact dd:has(> .b-job-field) {
-  flex: 1;
+  flex-basis: 100%;
+  overflow: visible;
+}
+
+.b-job-field {
+  text-align: left;
+}
+
+.b-job-field .b-job {
+  width: 100%;
+  field-sizing: content;
+}
+
+.in-place-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
 }
 
 .b-job-text {
@@ -269,24 +291,13 @@ button.b-job-text {
   color: var(--text-faint);
 }
 
-/* The offer under a first job (#1743): its own line, Ask and a quiet Not now at its end. */
-.b-job-fact dd.b-job-offer-row {
-  flex-basis: 100%;
-  overflow: visible;
-}
-
+/* The offer in the line above the composer (#1743): Ask and a quiet Not now. */
 .b-job-offer {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
   justify-content: flex-end;
-}
-
-.b-job-offer-note {
-  flex-basis: 100%;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
 }
 
 /* new: what the bot is for, in a sentence or two, under its name. */
@@ -317,8 +328,8 @@ button.b-job-text {
 /* new: the body and colour pickers. One radio group each; the chosen item has
    a neutral fill and a ring, never the accent. */
 .b-shapes {
-  display: grid;
-  grid-template-columns: repeat(4, 56px);
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 6px 14px;
 }
@@ -751,6 +762,12 @@ button.b-choice[data-state="unready"]:hover {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* In a narrow pane a task's model name wraps rather than losing its end. */
+.task-model-pair .b-select span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .b-select {
   display: grid;
   gap: 1px;
@@ -767,7 +784,7 @@ button.b-choice[data-state="unready"]:hover {
 }
 
 .b-select:hover {
-  background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
+  background-color: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
 }
 
 .b-select small {
@@ -1200,6 +1217,36 @@ button.b-choice[data-state="unready"]:hover {
   height: 44px;
 }
 
+/* First-bot setup fits whole in a 1440×900 window (#2913): its job field starts one line tall,
+   like Name, and grows as the person types, and its gaps are a step tighter. A phone scrolls. */
+@media (min-width: 688px) {
+  .b-sheet[data-first] .b-job {
+    height: auto;
+    min-height: 44px;
+    field-sizing: content;
+  }
+
+  /* Empty, it stays one line: its example, longer than the field, doesn't widen it to two. */
+  .b-sheet[data-first] .b-job:placeholder-shown {
+    field-sizing: fixed;
+  }
+
+  .b-sheet[data-first] .b-job::placeholder {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .b-sheet[data-first] .b-field,
+  .b-sheet[data-first] .b-group {
+    margin-top: var(--space-3);
+  }
+
+  .b-sheet[data-first] .b-copy-checks > li + li {
+    margin-top: var(--space-2);
+  }
+}
+
 /* Settings → Advanced: a switch kept on this device and its name on one line. */
 .b-field-error {
   margin: 0;
@@ -1223,7 +1270,8 @@ button.b-choice[data-state="unready"]:hover {
   visibility: hidden;
 }
 
-select.input {
+select.input,
+select.b-select {
   appearance: none;
   padding-right: 36px;
   background-image:
@@ -1516,48 +1564,90 @@ button.b-open > .icon {
 
 /* Settings ------------------------------------------------------------------------ */
 
-/* new: Settings is two panes: the section list on the rail's surface, and the
-   section. On a phone it is one pane at a time. */
-.b-settings {
-  display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
+/* Settings is a page of two parts: the list of sections, in the rail where the bots were, and the
+   section, over the chat in the main pane (Settings.tsx). Where there is no rail (the connection
+   screen) the page draws both over the whole window. */
+.rail-settings {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+}
+
+.bot-list[hidden] {
+  display: none;
+}
+
+/* The chat and Work stay as they were under Settings, out of sight and out of reach. */
+.main-pane[data-settings] > :not(.settings-pane) {
+  visibility: hidden;
+}
+
+.settings-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  display: flex;
+  background: var(--bg);
+}
+
+.settings-pane > .b-section {
+  flex: 1;
+}
+
+/* One column, centred in the pane: the cards don't stretch across a wide window. */
+:is(.settings-pane, .b-settings-page) .b-section-head,
+:is(.settings-pane, .b-settings-page) .b-section-body,
+:is(.settings-pane, .b-settings-page) .b-section-foot {
+  width: 100%;
+  max-width: calc(760px + 2 * var(--space-6));
+  margin-inline: auto;
+}
+
+:is(.settings-pane, .b-settings-page) .b-section-head {
+  padding-top: calc(var(--header-height) - 12px);
+}
+
+.b-settings-page {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.b-settings-page > .b-nav {
+  padding-top: var(--header-height);
+  background: var(--bg-rail);
 }
 
 .b-nav {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
-  padding: 16px 10px;
-  background: var(--bg-rail);
-}
-
-.b-nav-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-/* The list's own Close shows only where the list stands alone (the phone). */
-.b-nav-head .b-close {
-  display: none;
+  padding: 0 8px 12px;
 }
 
 .b-nav h2 {
-  margin: 4px 10px 12px;
-  font-size: var(--text-lg);
+  margin: 14px 12px 12px;
+  font-size: var(--text-title-sm);
   font-weight: var(--weight-medium);
+  line-height: 1.25;
 }
 
+.b-nav-back,
 .b-nav-item {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
   height: 36px;
   padding: 0 12px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-md);
@@ -1566,6 +1656,7 @@ button.b-open > .icon {
   cursor: pointer;
 }
 
+.b-nav-back:hover,
 .b-nav-item:hover {
   background: var(--bg-hover);
   color: var(--text);
@@ -1576,7 +1667,13 @@ button.b-open > .icon {
   color: var(--text);
 }
 
+.b-nav-back .icon,
 .b-nav-item .icon {
+  flex: none;
+}
+
+/* A section's chevron shows only where the list stands alone (one pane). */
+.b-nav-item .b-nav-chevron {
   display: none;
   margin-left: auto;
   color: var(--text-faint);
@@ -1588,6 +1685,12 @@ button.b-open > .icon {
   padding-top: 12px;
   font-size: var(--text-sm);
   color: var(--text-faint);
+}
+
+/* Settings comes in quietly where the bots and the chat were; still under reduced motion. */
+.rail-settings > .b-nav,
+.settings-pane > .b-section {
+  animation: b-view-cross var(--dur-quick) var(--ease-out);
 }
 
 /* What the pane shows: a section's first level, or a page one level down. A page slides in a few
@@ -1639,20 +1742,13 @@ button.b-open > .icon {
   min-height: 0;
 }
 
-.b-section > .b-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 1;
-}
-
 .b-section-head {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: none;
   min-height: 56px;
-  padding: 12px 60px 0 var(--space-6);
+  padding: 12px var(--space-6) 0;
 }
 
 .b-section-head h3 {
@@ -1751,6 +1847,7 @@ button.b-open > .icon {
 
 .button[data-tone="danger"] {
   background: var(--danger-soft);
+  box-shadow: none;
   color: var(--danger);
 }
 
@@ -1868,20 +1965,22 @@ button.b-open > .icon {
 .b-copy-checks > li {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: 0 4px;
 }
 
 .b-copy-checks > li > .b-copy-check {
   flex: 1;
   min-width: 0;
+  margin-top: 0;
 }
 
-.b-copy-checks > li + li .b-copy-check {
+.b-copy-checks > li + li {
   margin-top: 12px;
 }
 
-.b-copy-checks > li > .info-card {
+.b-copy-checks > li > .info-tip-card,
+.b-copy-checks > li > .b-export-text {
   flex-basis: 100%;
 }
 
@@ -1924,10 +2023,6 @@ button.b-open > .icon {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.b-starters .b-copy-checks > li:first-child > .b-starter {
-  margin-top: 0;
 }
 
 .b-starter input {
@@ -2182,10 +2277,9 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
-/* A card of one row that carries the card's name has no label above it (rule 14): it keeps the
-   room a label would have made between it and what comes before. */
+.facts + .b-job-fact,
 .facts.b-solo {
-  margin-top: 18px;
+  margin-top: 8px;
 }
 
 .b-tab > .b-tabgroup:first-child {
@@ -2289,8 +2383,9 @@ button.b-open > .icon {
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
 
-  /* A confirmation stays a card, as tall as its content, at the foot of the screen.
-     A modal dialog is pinned top and bottom, so its height must be fit-content. */
+  /* A modal dialog is pinned top and bottom, so its height must be fit-content. */
+  .b-dialog[data-kind="copy"],
+  .b-dialog[data-kind="picture"],
   .b-dialog[data-kind="confirm"] {
     width: calc(100vw - 24px);
     height: fit-content;
@@ -2311,34 +2406,38 @@ button.b-open > .icon {
     padding-right: var(--space-4);
   }
 
-  .b-settings {
-    grid-template-columns: 1fr;
+  .b-settings-page {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .b-settings[data-pane="nav"] .b-section,
-  .b-settings[data-pane="section"] .b-nav {
+  .b-settings-page[data-pane="nav"] > .b-section,
+  .b-settings-page[data-pane="section"] > .b-nav {
     display: none;
   }
 
+  .b-settings-page > .b-nav {
+    padding-top: 12px;
+  }
+
   .b-nav {
-    padding: 16px var(--space-4);
-    background: var(--bg-pane);
+    gap: 6px;
+    padding: 0 var(--space-4) 16px;
   }
 
   .b-nav h2 {
-    margin: 2px 0 16px;
-    font-size: var(--text-title-sm);
+    margin: 10px 0 10px;
   }
 
-  .b-nav-head .b-close {
-    display: grid;
-    margin-top: -14px;
+  .b-nav-back {
+    align-self: flex-start;
+    margin-left: -8px;
+    padding: 0 8px;
   }
 
+  /* The list alone is rows that open a page: a card each, with a chevron. */
   .b-nav-item {
     height: 52px;
     padding: 0 16px;
-    border-radius: var(--radius-md);
     background: var(--bg-bubble);
     color: var(--text);
     font-size: var(--text-base);
@@ -2348,8 +2447,12 @@ button.b-open > .icon {
     background: var(--bg-bubble);
   }
 
-  .b-nav-item .icon {
+  .b-nav-item .b-nav-chevron {
     display: block;
+  }
+
+  :is(.settings-pane, .b-settings-page) .b-section-head {
+    padding-top: 12px;
   }
 
   .b-section-head,
@@ -2357,10 +2460,6 @@ button.b-open > .icon {
   .b-section-foot {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
-  }
-
-  .b-section-head {
-    padding-right: 56px;
   }
 
   .b-section-head [data-b="to-nav"] {
@@ -2420,10 +2519,6 @@ button.b-open > .icon {
   height: 56px;
 }
 
-[data-input="touch"] .b-shapes {
-  grid-template-columns: repeat(4, 60px);
-}
-
 [data-input="touch"] .b-shape {
   width: 60px;
   height: 60px;
@@ -2473,7 +2568,9 @@ button.b-open > .icon {
   }
 
   .b-found,
-  .b-view[data-move] {
+  .b-view[data-move],
+  .rail-settings > .b-nav,
+  .settings-pane > .b-section {
     animation: none;
   }
 }
@@ -2484,7 +2581,9 @@ button.b-open > .icon {
 }
 
 [data-motion="reduce"] .b-found,
-[data-motion="reduce"] .b-view {
+[data-motion="reduce"] .b-view,
+[data-motion="reduce"] .rail-settings > .b-nav,
+[data-motion="reduce"] .settings-pane > .b-section {
   animation: none;
 }
 
@@ -2941,6 +3040,21 @@ button.b-open > .icon {
   height: 44px;
 }
 
+/* At phone width the two times stack: their fields line up, one under the other. */
+@media (max-width: 687px) {
+  .b-settings .settings-card > .quiet-hours-times {
+    display: grid;
+    grid-template-columns: max-content max-content;
+    justify-content: start;
+  }
+
+  .quiet-hours-time {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+  }
+}
+
 /* A bot's instructions (bots.md section 25): each file in a mono field of its own, its text drawn
    as text. A file shown, not edited (too long, or below admin), keeps its line breaks and scrolls
    inside its block. */
@@ -2948,6 +3062,10 @@ button.b-open > .icon {
   display: grid;
   gap: 6px;
   margin-top: 14px;
+}
+
+.instructions-file + .b-actions {
+  margin-top: var(--space-4);
 }
 
 .instructions-file > label.b-group {

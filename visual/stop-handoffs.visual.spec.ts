@@ -1,14 +1,15 @@
 // The runs a run's messages to other bots started, each as the engine's record says what a person's
 // Stop did to it (#2619), dark at desktop and phone width. Under a stopped run's note: two stopped
 // with it, one cancelled before it started and one that had already ended. Beside a run that
-// completed or failed instead: each run's own line, the reply or the failed card as ever. Two runs
-// of one bot as each settles, a bot with no name, and runs with none recorded as before.
+// completed or failed instead: each run's own line, the reply or the failed card as ever, which on
+// the engine says why from the failure's kind (#3031). Two runs of one bot as each settles, a bot
+// with no name, and runs with none recorded as before.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, paintedFinal, SIZES } from "./fixture.ts";
 
 const KEY = "agent:otto:disk-space";
 type Handoff = { taskId: string; botId: string; stop: string };
-type Change = { state?: string; error?: { message: string; kind: null } | null };
+type Change = { state?: string; error?: { message: string; kind: string | null } | null };
 
 /** The fixture's stopped run, changed: its handoffs (null for none), and how it ended. */
 async function change(page: Page, handoffs: Handoff[] | null, ended: Change = {}) {
@@ -35,9 +36,24 @@ async function change(page: Page, handoffs: Handoff[] | null, ended: Change = {}
   );
 }
 
+/** The connection put on the engine: the scene's own is a gateway's. */
+async function onEngine(page: Page) {
+  await page.evaluate(() => {
+    type State = { connection: Record<string, unknown> };
+    type Fixture = { clawtrateFixture: { setState(change: (state: State) => State): void } };
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, engine: true, computer: "this Mac" },
+    }));
+  });
+}
+
 const open = (page: Page) =>
   openFixture(page, `scene=run-stopped-handoffs&${OTTO_DISK}&panel=closed`, "dark");
-const FAILED = { state: "failed", error: { message: "The agent's program ended.", kind: null } };
+const FAILED = {
+  state: "failed",
+  error: { message: "claude exited with code 1", kind: "process-ended" },
+};
 const pip = (taskId: string, stop: string) => ({ taskId, botId: "pip", stop });
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
@@ -122,8 +138,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       page,
     }) => {
       await open(page);
+      await onEngine(page);
       await change(page, [pip("task-1", "stopped"), pip("task-2", "uncertain")], FAILED);
-      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await expect(page.getByTestId("turn-error")).toContainText(
+        "The agent program stopped before the turn finished.",
+      );
       await expect(page.getByTestId("stop-note")).toHaveCount(0);
       const note = page.getByTestId("handoff-note");
       await expect(note).toHaveCount(1);
@@ -183,6 +202,18 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       ).toBe(false);
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`stop-handoffs-no-name-dark-${size.name}.png`);
+    });
+
+    test("beside a failure of another kind: its reason is under Details", async ({ page }) => {
+      await open(page);
+      await onEngine(page);
+      await change(page, [pip("task-1", "stopped")], {
+        state: "failed",
+        error: { message: "Codex ended the turn early (max_tokens)", kind: "other" },
+      });
+      await expect(page.getByTestId("turn-error")).toContainText("The reason is under Details.");
+      await paintedFinal(page);
+      await expect(page).toHaveScreenshot(`stop-handoffs-failed-other-dark-${size.name}.png`);
     });
 
     test("runs with none recorded end as before: stopped, failed, completed", async ({ page }) => {

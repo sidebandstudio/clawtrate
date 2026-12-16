@@ -7,8 +7,9 @@
 
 import { userInfo } from "node:os";
 import { posix, win32 } from "node:path";
-import type { RequestAnswer, RequestOption } from "../adapter.ts";
+import type { AgentModel, PermissionMode, RequestAnswer, RequestOption } from "../adapter.ts";
 import type { LaunchHost } from "../codex/launch.ts";
+import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { cleanText, NOT_ONE_LINE } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
 import type { AcpAgent } from "./launch.ts";
@@ -133,27 +134,88 @@ export const OPENCODE_AGENTS: readonly string[] = [
  * model, each of its own agents, only that provider, and only that model of it, so an agent of the
  * person's that names another model finds none. Nothing in the person's files changes.
  */
-export function openCodeBinding(model: string): Record<string, string> | undefined {
+export function openCodeBinding(
+  model: string,
+  permissionMode?: PermissionMode,
+): Record<string, string> | undefined {
   // OpenCode reads `{env:…}` and `{file:…}` in its configuration, this one included: an id is
   // untrusted text, and one with a brace (or a character that is not one line) is not bound.
   if (/[{}]/u.test(model) || NOT_ONE_LINE.test(model)) return undefined;
   const slash = model.indexOf("/");
   if (slash <= 0 || slash === model.length - 1) return undefined;
   const provider = model.slice(0, slash);
-  const agent = Object.fromEntries(OPENCODE_AGENTS.map((name) => [name, { model }]));
+  const permission =
+    permissionMode === undefined ? undefined : OPENCODE_PERMISSIONS[permissionMode];
+  if (permissionMode !== undefined && permission === undefined) return undefined;
+  const held = { model, ...(permission === undefined ? {} : { permission }) };
+  const agent = Object.fromEntries(OPENCODE_AGENTS.map((name) => [name, held]));
   // OpenCode merges an older `mode` table into its agents after this binding: its own primary
   // agents are named there too, so a person's `mode` entry for one of them keeps the model.
-  const mode = Object.fromEntries(OPENCODE_PRIMARY_AGENTS.map((name) => [name, { model }]));
+  const mode = Object.fromEntries(OPENCODE_PRIMARY_AGENTS.map((name) => [name, held]));
   const binding = {
     model,
     small_model: model,
     enabled_providers: [provider],
     provider: { [provider]: { whitelist: [model.slice(slash + 1)] } },
+    ...(permission === undefined ? {} : { permission }),
     agent,
     mode,
   };
-  return { [OPENCODE_BINDING_VARIABLE]: JSON.stringify(binding) };
+  return {
+    [OPENCODE_BINDING_VARIABLE]: JSON.stringify(binding),
+    // Nothing in the folder it works in is read as its setup: not its settings, agents, commands
+    // or plugins, which could undo the binding or what it asks.
+    [OPENCODE_NO_FOLDER_SETUP]: "1",
+  };
 }
+
+/** The variable that keeps OpenCode from reading any setup from the folder it works in. */
+export const OPENCODE_NO_FOLDER_SETUP = "OPENCODE_DISABLE_PROJECT_CONFIG";
+
+/**
+ * The tools that change something, or reach out, each named so that a person's own rule for it
+ * is replaced, never kept beside the bot's.
+ */
+const OPENCODE_ACTING_TOOLS = [
+  "bash",
+  "edit",
+  "write",
+  "patch",
+  "multiedit",
+  "webfetch",
+  "websearch",
+  "codesearch",
+  "task",
+  "lsp",
+] as const;
+
+/**
+ * What OpenCode asks, for each mode it is given. Its rules are read in order and the last that
+ * matches decides. `ask`: everything asks but reading and its own lists, as the engine's asks-first
+ * mode says. `full-access`: nothing asks.
+ */
+export const OPENCODE_PERMISSIONS: Partial<Record<PermissionMode, Record<string, string>>> = {
+  ask: {
+    "*": "ask",
+    ...Object.fromEntries(OPENCODE_ACTING_TOOLS.map((tool) => [tool, "ask"])),
+    read: "allow",
+    glob: "allow",
+    grep: "allow",
+    list: "allow",
+    skill: "allow",
+    todoread: "allow",
+    todowrite: "allow",
+    question: "allow",
+    external_directory: "allow",
+    // The engine's own tools that reach only the person or the bot itself, as OpenCode names a
+    // tool server's tools; any other of its tools asks.
+    ...Object.fromEntries([...OWN_TOOLS].map((tool) => [`${TOOL_SERVER_NAME}_${tool}`, "allow"])),
+  },
+  "full-access": {
+    "*": "allow",
+    ...Object.fromEntries(OPENCODE_ACTING_TOOLS.map((tool) => [tool, "allow"])),
+  },
+};
 
 /** A variable by its name: exactly on POSIX, where names are case-sensitive; any case on Windows. */
 const variable = (env: Readonly<Record<string, string>>, name: string, windows: boolean) =>
@@ -199,6 +261,50 @@ export function openCodeOverride(
   return files.find((file) => host.exists(file));
 }
 
+/** The most lines of `opencode models` read; a list past it is cut there. */
+const MODEL_LINES_MAX = 500;
+
+/**
+ * `opencode models`, read: one model a line, as "provider/model". Every line must be one, and
+ * only a model the binding can hold OpenCode to is kept; none is OpenCode's own default, which a
+ * bot never runs on unchosen. Undefined when a line is anything else.
+ */
+export function openCodeModels(stdout: string): readonly AgentModel[] | undefined {
+  const lines = stdout
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const models: AgentModel[] = [];
+  const seen = new Set<string>();
+  for (const id of lines.slice(0, MODEL_LINES_MAX)) {
+    if (!/^[^\s/]+\/\S+$/u.test(id)) return undefined;
+    if (openCodeBinding(id) === undefined || seen.has(id)) continue;
+    seen.add(id);
+    models.push({ id, name: id, isDefault: false, efforts: [], fast: false });
+  }
+  return models;
+}
+
+/** A terminal's escape sequence, taken out whole. */
+// eslint-disable-next-line no-control-regex
+const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
+
+/**
+ * `opencode auth list`, read: whether it lists any provider, a credential it keeps or one its
+ * environment gives, each a line marked `●`. Only those marks are counted; nothing of a line is
+ * kept. Undefined when the output isn't that list: no credentials heading, or no count of them.
+ */
+export function openCodeSignedIn(stdout: string): boolean | undefined {
+  const lines = stdout
+    .replace(ESCAPE, "")
+    .split(/\r?\n/u)
+    .map((line) => line.trim());
+  const heading = lines.some((line) => /^\S+\s+Credentials(\s|$)/u.test(line));
+  const counted = lines.some((line) => /^\S+\s+\d+ credentials?$/u.test(line));
+  if (!heading || !counted) return undefined;
+  return lines.some((line) => line.startsWith("●"));
+}
+
 export const OPENCODE: AcpAgent = {
   kind: "opencode",
   name: "OpenCode",
@@ -208,6 +314,12 @@ export const OPENCODE: AcpAgent = {
   // The binding and everything else here were proven on OpenCode 1.x; 2.x shares its name.
   majors: [1],
   bind: openCodeBinding,
+  permissionModes: ["ask", "full-access"],
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
+  signInList: { args: ["auth", "list"], read: openCodeSignedIn },
+  modelList: { args: ["models"], read: openCodeModels },
+  // Only an id of OpenCode's own shape, as one argument; never anything that reads as an option.
+  removeConversation: (id) =>
+    /^ses_[A-Za-z0-9]+$/u.test(id) ? ["session", "delete", id] : undefined,
 };

@@ -104,7 +104,8 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(online("awaiting-access")).toBe("waiting | Sending");
     expect(online("sent")).toBe("yours");
     expect(online("sent", { mode: "steer" })).toBe("yours | Steer requested");
-    expect(online("sent", { mode: "steer", steer: "joined" })).toBe("yours | Steer");
+    // Once it joined the run it is your message like any other, with no caption.
+    expect(online("sent", { mode: "steer", steer: "joined" })).toBe("yours");
     expect(online("checking")).toBe(
       "waiting | No answer from the gateway yet. Checking whether it was sent…",
     );
@@ -128,6 +129,10 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     // The phone draws no question: the row says where it is answered.
     expect(online("held")).toBe(
       "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Edit=takeBackMessage,Cancel=cancelQueued",
+    );
+    // On its way to the engine, which has never seen its id: nothing to press until it has it.
+    expect(online("held", { id: "sending:1", onItsWay: true })).toBe(
+      "waiting | Held until you answer | Answer it in Clawtrate on your computer.",
     );
   });
 

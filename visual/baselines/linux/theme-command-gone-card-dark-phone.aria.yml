@@ -1,0 +1,10 @@
+- region "Theme designer":
+  - heading "Theme designer" [level=4]
+  - log "Theme conversation":
+    - status: Claude Code · Work isn't available now, so choose where to design this.
+  - textbox "Describe a theme":
+    - /placeholder: Describe a new theme…
+    - text: midnight blue with soft gold accents
+  - 'button "Choose theme model: Claude Code, Sonnet"': Sonnet
+  - button "Surprise me"
+  - button "Apply and save theme"

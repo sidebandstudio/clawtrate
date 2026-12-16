@@ -19,7 +19,15 @@ import {
 } from "../presentation/connect-words.ts";
 import { MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AppState, Image, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import {
+  AppState,
+  Image,
+  Linking,
+  ScrollView,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import MARK from "../../assets/logo-mark.png";
 import { Creature } from "../components/Creature.tsx";
@@ -431,6 +439,27 @@ export function Welcome({
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
         {C.hint}
       </Txt>
+      {!onBack && (
+        <Txt
+          testID="get-mac"
+          size={S["text-sm"]}
+          color="text-muted"
+          style={{ textAlign: "center" }}
+        >
+          {C.getMac}
+          <Txt
+            size={S["text-sm"]}
+            color="accent"
+            accessibilityRole="link"
+            style={{ textDecorationLine: "underline" }}
+            onPress={() => void Linking.openURL(C.macDownload).catch(() => {})}
+            testID="get-mac-link"
+          >
+            {C.macSite}
+          </Txt>
+          .
+        </Txt>
+      )}
       {onSample && (
         <View style={{ gap: S["space-1"] }}>
           <Button label="Try sample bots" large onPress={onSample} testID="try-sample-bots" />
@@ -719,20 +748,20 @@ export function SetupCodeEntry({
   const address = page.name === "review" ? page.engine.host : null;
   const here = page.name === "review" && page.engine.loopback;
   const back = page.name === "review" ? restart : () => leave(onBack);
-  const paste = page.name === "paste";
+  const scanPage = page.name === "scan";
   const content = (
     <Column
       testID={`setup-code-${page.name}`}
       onAccessibilityEscape={back}
       header={
-        paste && (
+        !scanPage && (
           <RoundButton label="Back" onPress={back} testID="setup-code-back">
             <BackIcon color={c.text} />
           </RoundButton>
         )
       }
     >
-      {!paste && (
+      {scanPage && (
         <Button label="Back" variant="quiet" large onPress={back} testID="setup-code-back" />
       )}
       <Txt
@@ -741,7 +770,7 @@ export function SetupCodeEntry({
         size={S["text-title"]}
         // As large as a header grows: larger, no part of an address fits on a line.
         maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
-        style={paste && { textAlign: "center" }}
+        style={!scanPage && { textAlign: "center" }}
         {...(address && { accessibilityLabel: C.connectTo(address) })}
       >
         {address ? C.connectTo(breakableAddress(address)) : page.name === "scan" ? C.scan : C.paste}
@@ -806,6 +835,7 @@ export function SetupCodeEntry({
           <Txt
             testID="setup-code-address"
             accessibilityLabel={(here ? C.addressHere : C.address)(address)}
+            style={{ textAlign: "center" }}
           >
             {(here ? C.addressHere : C.address)(breakableAddress(address))}
           </Txt>
@@ -815,13 +845,6 @@ export function SetupCodeEntry({
             large
             onPress={() => void connect()}
             testID="connect-setup-code"
-          />
-          <Button
-            label="Cancel"
-            variant="quiet"
-            large
-            onPress={() => leave(onBack)}
-            testID="cancel-setup-code"
           />
         </>
       )}

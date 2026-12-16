@@ -419,8 +419,8 @@ describe("Settings › Providers", () => {
   it("F-477: is titled Providers, a row each subscription with its plan and bots, amber signed out", () => {
     const html = settings();
     expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Providers<\/h3>/);
-    expect(html).toMatch(/class="b-nav-item"[^>]*>Providers</);
-    expect(html).not.toMatch(/class="b-nav-item"[^>]*>Accounts</);
+    expect(html).toMatch(/class="b-nav-item"[^>]*>.*?<span>Providers</);
+    expect(html).not.toMatch(/class="b-nav-item"[^>]*>.*?<span>Accounts</);
     const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
     const rows = [...list.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
     expect(rows).toEqual([
@@ -607,6 +607,32 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(html).toContain(
       'aria-label="Claude Code\u00a0·\u00a0Work, Team · 1 bot · New bots start here. Open."',
     );
+  });
+
+  it("says it only where its agent has another subscription to start on", () => {
+    const state = folded();
+    const accounts = {
+      ...state.accounts,
+      accounts: state.accounts.accounts.filter(
+        (each) => each.id === "claude:claude" || each.id === "codex:codex",
+      ),
+    };
+    const html = draw(
+      { ...state, accounts },
+      createElement(Settings, {
+        connection,
+        info,
+        accounts,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    expect(accounts.accounts.find((each) => each.id === "claude:claude")?.startsHere).toBe(true);
+    expect(html).toContain('aria-label="Claude Code\u00a0·\u00a0Max, 1 bot. Open."');
+    expect(html).not.toContain(RUNS_ON_WORDS.startsHere);
   });
 
   it("moves them to the one new bots start on, named in its words", () => {

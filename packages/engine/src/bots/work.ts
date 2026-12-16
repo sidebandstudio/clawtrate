@@ -2,6 +2,7 @@
 // start, what a turn needs to know of a bot, and the direct requests an app makes of a bot's own
 // files, which are answered at once and never stored in the record.
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { EngineRecord } from "../record.ts";
 import type { DirectCall } from "../server.ts";
@@ -11,6 +12,7 @@ import type { Payload, StateView } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
 import {
   isOffered,
+  missingFolderWords,
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
   type BotCommand,
@@ -218,6 +220,15 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   });
 }
 
+function folderChanged(record: EngineRecord, botId: string, missing: boolean): void {
+  record.commit({
+    id: `bot-folder:${randomUUID()}`,
+    kind: "bot.folder",
+    payload: { botId, missing },
+    at: Date.now(),
+  });
+}
+
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
 export type BotSettings = Pick<
   BotSetup,
@@ -245,10 +256,20 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
   };
 }
 
+/**
+ * The agents whose program reads the bot's `AGENTS.md` from its folder itself: Claude Code through
+ * the engine's `CLAUDE.md`, which imports it, and Codex, Kiro and GitHub Copilot in the folder
+ * they work in. OpenCode reads no setup from its folder, so the engine hands it the file with the
+ * bot's instructions.
+ */
+const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro", "copilot"];
+
 /** A bot resolver; with `current`, the record's settings for a bot now, which a setup is held to. */
 export interface BotResolver {
   (botId: string): Promise<BotSetup | undefined>;
   current?(botId: string): BotSettings | undefined;
+  /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
+  missing?(botId: string): string | undefined;
 }
 
 /**
@@ -260,7 +281,7 @@ export function createBotResolver(options: {
   record: EngineRecord;
   botsRoot: string;
   rules: string;
-}): BotResolver & Required<Pick<BotResolver, "current">> {
+}): BotResolver & Required<Pick<BotResolver, "current" | "missing">> {
   const { record, botsRoot, rules } = options;
   const current = (botId: string) => record.view((state) => botSettingsOf(state, botId));
   const resolve = async (botId: string): Promise<BotSetup | undefined> => {
@@ -268,8 +289,12 @@ export function createBotResolver(options: {
     if (settings === undefined) return undefined;
     let instructions: string;
     try {
-      instructions = turnText(botsRoot, botId);
-    } catch {
+      instructions = turnText(botsRoot, botId, {
+        agentsMd: !READS_OWN_INSTRUCTIONS.includes(settings.agent),
+      });
+    } catch (error) {
+      if (error instanceof BotError && error.code === "not-found")
+        folderChanged(record, botId, true);
       return undefined;
     }
     return {
@@ -279,7 +304,14 @@ export function createBotResolver(options: {
       ...(rules === "" ? {} : { rules }),
     };
   };
-  return Object.assign(resolve, { current });
+  const missing = (botId: string) => {
+    const row = record.view((state) => state.bot(botId));
+    const folder = join(botsRoot, botId);
+    if (row?.status !== "ready" || existsSync(folder)) return undefined;
+    const { title, reason } = missingFolderWords(row.name, folder);
+    return `${title} ${reason}`;
+  };
+  return Object.assign(resolve, { current, missing });
 }
 
 export const isReady = (record: EngineRecord, botId: string): boolean =>
@@ -377,7 +409,7 @@ export function folderFile(
 /** Why `bot.skill` refuses a skill whose file is not in the bot's own folder, or a command. */
 const AGENTS_OWN_SKILL = "that skill is the agent's own; its text stays with the agent";
 
-/** The reads of a ready bot's own files. A read writes nothing. */
+/** A read never writes in a bot's folder. A file read can change the record of whether it is there. */
 export function botReaders(options: {
   record: EngineRecord;
   botsRoot: string;
@@ -417,9 +449,32 @@ export function botReaders(options: {
   });
   return {
     "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
-    "bot.file": aboutReadyBot(record, (botId, payload) =>
-      readBotFile(botsRoot, botId, payloadText(payload, "name")),
-    ),
+    "bot.file"(payload: Payload) {
+      const { botId } = payload;
+      if (typeof botId !== "string") return { refused: BAD_READ };
+      const row = record.view((state) => state.bot(botId));
+      if (row?.status !== "ready" && row?.failure !== "missing") return { refused: NO_SUCH_BOT };
+      // Queued file work can defer the change to the record, but the read already knows the path.
+      const missing = () => {
+        const { title, reason } = missingFolderWords(row.name, join(botsRoot, botId));
+        return { refused: `${title} ${reason}` };
+      };
+      try {
+        // A folder put back under the same name must still belong to this bot.
+        if (row.failure === "missing" && readBot(botsRoot, botId).createdAt !== row.createdAt) {
+          return missing();
+        }
+        const value = readBotFile(botsRoot, botId, payloadText(payload, "name"));
+        if (row.failure === "missing") folderChanged(record, botId, false);
+        return { value };
+      } catch (error) {
+        if (error instanceof BotError && error.code === "not-found") {
+          if (row.status === "ready") folderChanged(record, botId, true);
+          return missing();
+        }
+        return refusalOf(error);
+      }
+    },
     "bot.commands": commands,
     // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
     "bot.skill": aboutReadyBot(record, (botId, payload) => {

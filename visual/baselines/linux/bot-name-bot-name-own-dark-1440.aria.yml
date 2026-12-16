@@ -1,24 +1,37 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
-      - button "Johnny"
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Johnny"
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
+      - button "Show all 6 bots": All 6 bots
     - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - heading "Tasks" [level=2]
+      - button "New task"
+      - list "Johnny's tasks":
+        - listitem:
+          - button "Main"
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
@@ -28,26 +41,30 @@
   - region "Transcript":
     - heading "Johnny" [level=1]
     - text: Today 5:35 PM
-    - paragraph: can i name u
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: Yes. What would you like to call me?
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: Johnny
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: Johnny it is.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - group "You":
+      - paragraph: can i name u
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Johnny":
+      - paragraph: Yes. What would you like to call me?
+    - toolbar "Actions for Johnny's message":
+      - button "Add a reaction to Johnny's message"
+      - button "Reply in a thread to Johnny's message"
+      - button "More for Johnny's message"
+    - group "You":
+      - paragraph: Johnny
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Johnny":
+      - paragraph: Johnny it is.
+    - toolbar "Actions for Johnny's message":
+      - button "Add a reaction to Johnny's message"
+      - button "Reply in a thread to Johnny's message"
+      - button "More for Johnny's message"
     - group: Worked 2 actions
     - status
   - region "Johnny's name":

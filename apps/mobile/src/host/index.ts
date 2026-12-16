@@ -25,7 +25,15 @@ import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
-import { pushSender, tapOf, type PushHost, type PushSystem, type Taps } from "./push.ts";
+import {
+  apnsEnvironment,
+  pushSender,
+  tapOf,
+  type Briefs,
+  type PushHost,
+  type PushSystem,
+  type Taps,
+} from "./push.ts";
 import { createSecrets, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -112,7 +120,7 @@ function iosShareSystem(native: NativeShare): ShareSystem {
 }
 
 /** Alerts, sounds and the badge: not provisional, time-sensitive or critical (design 4.1). */
-const iosPushSystem: PushSystem = {
+const iosPushSystem = (device: SimulatorCheck): PushSystem => ({
   permission: async () => (await getPermissionsAsync()).status,
   ask: async () =>
     (
@@ -121,12 +129,11 @@ const iosPushSystem: PushSystem = {
       })
     ).status,
   registration: async () => {
-    const environment = await getIosPushNotificationServiceEnvironmentAsync();
-    if (environment === null) return null;
+    const entitlement = await getIosPushNotificationServiceEnvironmentAsync();
     const { data } = await getDevicePushTokenAsync();
-    return { apnsToken: String(data), environment };
+    return { apnsToken: String(data), environment: apnsEnvironment(entitlement, device) };
   },
-};
+});
 
 // A remote notification's own keys are in its trigger's payload; `data` holds only a `body` key.
 const tapIn = (response: NotificationResponse | null) => {
@@ -169,7 +176,17 @@ export function createIosHost(): IosHost {
   const fetch = requireNativeModule<SimulatorCheck & { deviceModel(): string }>("ClawtrateFetch");
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   return {
-    push: sender === null ? null : { sender, system: iosPushSystem },
+    push:
+      sender === null
+        ? null
+        : {
+            sender,
+            system: iosPushSystem(fetch),
+            briefs:
+              process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1"
+                ? requireNativeModule<Briefs>("ClawtrateBriefs")
+                : null,
+          },
     taps: iosTaps,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
     randomId: randomUUID,

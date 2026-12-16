@@ -15,7 +15,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import type { ColorToken } from "../theme/tokens.ts";
+import type { ColorToken, Palette } from "../theme/tokens.ts";
 
 /**
  * The ways a sheet may turn: whatever its window allows. A `Modal` that names none is upright only on
@@ -132,6 +132,14 @@ export function Choice({
   );
 }
 
+/**
+ * A secondary button's line, drawn as an outline inside its edge: it takes no layout space, so a
+ * button keeps its size in both themes. Transparent in dark, where the grey fill shows alone.
+ */
+export function secondaryLine(c: Palette): ViewStyle {
+  return { outlineWidth: 1, outlineOffset: -1, outlineColor: c["button-line"] };
+}
+
 export type ButtonVariant = "primary" | "default" | "quiet";
 
 /** A pill button. Disabled, it takes the raised fill and faint text, never a faded fill. */
@@ -198,6 +206,7 @@ export function Button({
           paddingHorizontal: small ? S["space-4"] : S["space-5"],
           borderRadius: 999,
           backgroundColor: pressed && !disabled ? c["bg-selected"] : fill,
+          ...(variant === "default" && !disabled && secondaryLine(c)),
           alignItems: "center",
           justifyContent: "center",
           alignSelf: large ? "stretch" : "flex-start",
@@ -243,7 +252,7 @@ export function RoundButton({
   small?: boolean;
   fill?: "bg-raised" | "button-fill";
 }) {
-  const { c, scheme } = useTheme();
+  const theme = useTheme();
   const size = small ? 28 : TOUCH.roundButton;
   return (
     <Pressable
@@ -257,24 +266,41 @@ export function RoundButton({
       onPress={() => onPress()}
       hitSlop={(TOUCH.taskRow - size) / 2}
       style={({ pressed }) => ({
-        width: size,
-        height: size,
-        borderRadius: size / 2,
+        ...roundFill(theme, fill, size),
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: pressed ? c["bg-selected"] : c[fill],
-        // --shadow-button: a hairline ring and, in light, a soft drop.
-        borderWidth: 1,
-        borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.06)" : "rgba(17, 18, 19, 0.06)",
-        shadowColor: "#111213",
-        shadowOpacity: scheme === "dark" ? 0 : 0.06,
-        shadowRadius: 2,
-        shadowOffset: { width: 0, height: 1 },
+        ...(pressed && { backgroundColor: theme.c["bg-selected"] }),
       })}
     >
       {children}
     </Pressable>
   );
+}
+
+/** A round control's circle at rest, for a control that draws its own press, such as a menu. */
+export function roundFill(
+  { c, scheme }: Pick<ReturnType<typeof useTheme>, "c" | "scheme">,
+  fill: "bg-raised" | "button-fill" = "bg-raised",
+  size: number = TOUCH.roundButton,
+): ViewStyle {
+  return {
+    width: size,
+    height: size,
+    borderRadius: size / 2,
+    backgroundColor: c[fill],
+    // --shadow-button: a hairline ring and, in light, a soft drop.
+    borderWidth: 1,
+    borderColor:
+      scheme === "dark"
+        ? "rgba(255, 255, 255, 0.06)"
+        : fill === "button-fill"
+          ? c["button-line"]
+          : "rgba(17, 18, 19, 0.06)",
+    shadowColor: "#111213",
+    shadowOpacity: scheme === "dark" ? 0 : 0.06,
+    shadowRadius: 2,
+    shadowOffset: { width: 0, height: 1 },
+  };
 }
 
 export function EmptyPane({

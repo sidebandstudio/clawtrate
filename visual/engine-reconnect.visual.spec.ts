@@ -219,8 +219,17 @@ test.describe("This Mac's own engine away", () => {
         await expect(page.getByTestId("transcript-turn")).not.toHaveCount(0);
         await picture(page, `engine-reconnect-this-mac-stopped-dark-${size.name}.png`);
         // The existing restart, at once: a new wait from the press, and then the engine is back.
+        // The fixture's answer held, to look at the new wait before it ends.
+        await page.evaluate(() =>
+          (window as unknown as { clawtrateFixture: { hold(): void } }).clawtrateFixture.hold(),
+        );
         await strip(page).getByRole("button", { name: "Restart engine" }).click();
         await waiting(page, "Connecting to this Mac…");
+        await page.evaluate(() =>
+          (
+            window as unknown as { clawtrateFixture: { release(): void } }
+          ).clawtrateFixture.release(),
+        );
         await page.clock.runFor(1_000);
         await expect(page.locator(".app")).not.toHaveAttribute("data-connection", "lost");
         await expect(page.locator('[data-testid="status-strip"][data-scene]')).toHaveCount(0);

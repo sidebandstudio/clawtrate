@@ -13,6 +13,7 @@ import type {
   LinkState,
   Message,
   Payload,
+  RefusalKind,
   StoredEvent,
   Task,
   Turn,
@@ -92,6 +93,8 @@ export interface Receipt {
   made: string[];
   /** For a refusal of one of the ids the command sent, that id; null otherwise. */
   refusedFor: string | null;
+  /** For a refusal a client acts on, what it is about (`RefusalKind`); null otherwise. */
+  refusedKind: RefusalKind | null;
 }
 
 /** What a decider may read. */
@@ -165,13 +168,23 @@ export interface StateView
   personWrote(id: string): boolean;
   /** Whether the message was given to the agent's program: it has the handover mark. */
   given(id: string): boolean;
+  /**
+   * The replies that came back to the task with no turn of their own and that no turn has given
+   * the agent's program yet, before the message at `ordinal`, oldest first.
+   */
+  lateReplies(taskId: string, ordinal: number): Message[];
   request(turnId: string, id: string): AgentRequest | undefined;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
+  canUseMac(botId: string, taskId: string): boolean;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
+  /** The first file the task's bot handed over in it with these bytes, by their hash. */
+  handedFile(taskId: string, hash: string): string | undefined;
+  /** The delivery most recently handed or linked at this path in the task. */
+  handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /**
@@ -200,6 +213,11 @@ export interface Handoff {
   stop: HandoffStop | null;
   /** Its first turn's reply goes back to the source task: the call that made it did not wait. */
   replyBack: boolean;
+  /**
+   * Its first turn's reply goes back to the source task with no turn of its own: the call waited,
+   * and its wait ended before the reply came.
+   */
+  replyLate: boolean;
 }
 
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */
@@ -216,8 +234,11 @@ export type Decision =
    * that gives one fails its commit, and nothing of it is written.
    */
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
-  /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
-  | { refused: string; refusedFor?: string };
+  /**
+   * `refusedFor`: when it is refused for one of the ids the command sent, that id. `refusedKind`:
+   * when it is a refusal a client acts on, what it is about.
+   */
+  | { refused: string; refusedFor?: string; refusedKind?: RefusalKind };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;

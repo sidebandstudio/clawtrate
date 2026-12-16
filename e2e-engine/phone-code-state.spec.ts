@@ -47,6 +47,7 @@ import {
 } from "../apps/desktop/src/main/phone-wifi-commands.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { lookingAgents } from "./machine-box.ts";
+import { settingsPage } from "./settings-page.ts";
 
 /** Made up: the secure address the person types, which only names the code's host. */
 const ADDRESS = "server.example.com";
@@ -122,8 +123,8 @@ async function joinWith(link: string, name: string): Promise<Phone> {
 /** Settings › Machines, on this computer's page. */
 async function thisMacPage() {
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings).toBeVisible();
+  const settings = settingsPage(page);
+  await expect(settings.first()).toBeVisible();
   await settings
     .getByRole("button", { name: /^Machines/ })
     .first()

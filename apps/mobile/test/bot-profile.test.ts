@@ -319,6 +319,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
           onFiles: vi.fn(),
+          onDelete: vi.fn(),
         }),
       );
       await act(async () => {
@@ -454,6 +455,7 @@ it("F-038: the profile shows confirmed and unfinished rename warnings for the cu
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
           onFiles: vi.fn(),
+          onDelete: vi.fn(),
         }),
       );
     await act(async () => {
@@ -567,6 +569,7 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
         onRoutines,
         onUsage,
         onFiles,
+        onDelete: vi.fn(),
       });
     }
     await act(async () => {
@@ -700,7 +703,7 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
 });
 
 it.each([true, false])(
-  "F-043: a mounted profile edits advertised effort with catalogue available=%s and preserves the configured account",
+  "F-043 F-042: a mounted profile edits advertised effort with catalogue available=%s, shows the model as information and preserves the configured account",
   checkProfileEffort,
 );
 
@@ -769,6 +772,7 @@ async function checkProfileEffort(available: boolean) {
       onRoutines: vi.fn(),
       onUsage: vi.fn(),
       onFiles: vi.fn(),
+      onDelete: vi.fn(),
     };
     const draw = async (props: Partial<typeof normal> = {}) => {
       const tree = createElement(
@@ -830,6 +834,12 @@ async function checkProfileEffort(available: boolean) {
       expect(send.mock.calls.filter(([c]) => c.type === "setBotEffort")).toEqual([]);
     }
     await draw();
+    // #2805: the phone has no picker for a bot's model, so its row reads as information: a muted
+    // name, as read-only rows have, and nothing to press.
+    const modelLabel = hosts("profile-model-label")[0]!;
+    expect(JSON.stringify(modelLabel.props.style)).toContain(themeFor("light").c["text-muted"]);
+    for (let up = modelLabel.parent; up; up = up.parent)
+      expect(up.props.accessibilityRole === "button" || !!up.props.onPress).toBe(false);
     await press(change()[0]!);
     expect(modelName()).toBe(available ? "Demo One" : "one");
     const reads = client.readProfileSettings.mock.calls.length;
@@ -964,6 +974,7 @@ it.each([true, false])(
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
           onFiles: vi.fn(),
+          onDelete: vi.fn(),
         });
       }
       await act(async () => {
@@ -1090,6 +1101,7 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
               onRoutines: vi.fn(),
               onUsage: vi.fn(),
               onFiles: vi.fn(),
+              onDelete: vi.fn(),
             }),
           ),
         );
@@ -1229,6 +1241,7 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
         onRoutines: vi.fn(),
         onUsage: vi.fn(),
         onFiles: vi.fn(),
+        onDelete: vi.fn(),
       });
     }
     await act(async () => {
@@ -1330,6 +1343,7 @@ it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, hold
         onRoutines: vi.fn(),
         onUsage: vi.fn(),
         onFiles: vi.fn(),
+        onDelete: vi.fn(),
       });
     }
     await act(async () => {
@@ -1418,6 +1432,7 @@ it("F-717: a profile lists the bot's tasks first, main conversation and pinned o
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
           onFiles: vi.fn(),
+          onDelete: vi.fn(),
           tasks: writes ? actions : { ...actions, onNew: undefined },
         }),
       );

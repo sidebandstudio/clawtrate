@@ -1,11 +1,8 @@
-// Apps released before retries, each connected to this engine as it is: that release's own engine
+// Released apps, each connected to this engine as it is: that release's own engine
 // client, from its own sources, says its own hello, follows a task and folds it with its own code.
-// A retry of a turn stopped on a usage limit must leave it a truthful conversation: the original
-// message once, in its place, never waiting to be sent; no queued run left behind a cancellation;
-// the retry's run, once begun, with its Stop on that run alone; its Try again refused by the app
-// itself before anything is sent; and a message queued in the ordinary way waiting with its controls as ever. The pinned
-// releases are only checked here: no promise is made of which apps pair. What is read is each
-// client's own record (history, outbox, runs, a Stop asked), not where the app draws its controls.
+// Earlier releases exercise retries and the agent kinds they can read. A release with the theme
+// designer asks questions and gets the same sentences even when the engine sends a code too.
+// The pins are checks, not a promise of which apps pair.
 //
 // Not part of `pnpm test`: it needs each release's sources prepared first, which needs the network.
 // CI prepares them and runs this once (the `test` job's first shard). To run it here:
@@ -28,19 +25,25 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import type { EngineRecord } from "../src/index.ts";
+import { createAsker, type EngineRecord } from "../src/index.ts";
+import { REPORT_ID_PREFIX } from "../src/worker.ts";
+import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** The latest release when this was written, and an older one, by tag and full commit. */
-const RELEASES = JSON.parse(
+/** Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. */
+const PINNED = JSON.parse(
   readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
-) as { tag: string; commit: string }[];
+) as { tag: string; commit: string; kindsOnly?: true; asks?: true }[];
+const BEFORE_RETRIES = PINNED.filter((each) => !each.asks);
+const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
+const DESIGNERS = PINNED.filter((each) => each.asks);
 
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
@@ -121,8 +124,9 @@ async function app(dir: string, port: number, taskId: string) {
       });
     });
   expect(await read()).toEqual({ ready: true });
+  const send = (line: string) => child.stdin.write(`${line}\n`);
   const ask = async (line: string) => {
-    child.stdin.write(`${line}\n`);
+    send(line);
     return read();
   };
   /** What the conversation draws, once `ready` holds of it. */
@@ -134,7 +138,7 @@ async function app(dir: string, port: number, taskId: string) {
       await new Promise((done) => setTimeout(done, 25));
     }
   };
-  return { ask, look };
+  return { ask, send, read, look, errors: () => errors };
 }
 
 /** A record with Ada on Codex's own subscription, and each command as its maker commits it. */
@@ -188,7 +192,7 @@ function engine(path = recordPath()) {
     record = testRecord(path, { newId: randomUUID });
     return record;
   };
-  return { record: () => record, ok, turns, stopOnLimit, failed, retry, written, reopen };
+  return { record: () => record, ok, turns, stopOnLimit, failed, retry, written, reopen, path };
 }
 
 const once = (ids: string[], id: string) => ids.filter((each) => each === id).length;
@@ -294,6 +298,468 @@ describe.each(RELEASES)(
       expect(await frames()).toBe(commands);
       expect(e.written()).toBe(written);
       expect(once(ended.history, f.messageId)).toBe(1);
+    });
+  },
+);
+
+/** What the app holds of the bots, as the driver's `state` line says it. */
+interface Held {
+  bots: string[];
+  accounts: string[];
+  tasks: Record<string, string[]>;
+  agents: string[];
+  thrown: string[];
+}
+
+/** What a conversation holds that names another task or bot, as the driver's `details` says it. */
+interface Details {
+  calls: { tool: string; card: boolean; messaged: unknown }[];
+  links: { key: string; title: string; state: string }[];
+  senders: { label: string | null; agent: string | null; from: string | null }[];
+  listedUnder: string | null;
+  thrown: string[];
+}
+
+type App = Awaited<ReturnType<typeof app>>;
+
+/** What the app holds of the bots once it holds the shell: a bot listed, or something thrown. */
+async function holding(older: App): Promise<Held> {
+  for (let tries = 0; ; tries++) {
+    const { state } = (await older.ask("state")) as { state: Held };
+    if (state.bots.length > 0 || state.thrown.length > 0 || tries > 200) return state;
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+/** The conversation's details once `ready` holds of them, or something thrown. */
+async function details(older: App, ready: (got: Details) => boolean): Promise<Details> {
+  for (let tries = 0; ; tries++) {
+    const got = ((await older.ask("details")) as { details: Details }).details;
+    if (ready(got) || got.thrown.length > 0) return got;
+    if (tries > 200) throw new Error(`Never held as wanted: ${JSON.stringify(got)}`);
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+/** A ready bot of `agent`, on that agent's own subscription with a model chosen, as a newer app made it. */
+function addBot(path: string, id: string, agent: string) {
+  const db = new DatabaseSync(path);
+  db.prepare(
+    `INSERT INTO bots (id, name, picture_json, agent, model, model_subscription, permissions,
+       created_at, status, subscription)
+     VALUES (?, ?, 'null', ?, 'bravo/small', ?, 'full', 0, 'ready', ?)`,
+  ).run(id, id, agent, agent, agent);
+  db.close();
+}
+
+// No app released before the engine named the kinds it reads knows any but Codex and Claude Code:
+// on an engine offering every kind it knows, with a bot of each, such an app is sent nothing of the
+// others and goes on with its own bots: it lists them, opens one and sends in it, and throws nothing.
+describe.each(BEFORE_RETRIES)(
+  "the app released as $tag, on an engine offering every agent it knows",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("lists, opens and sends on its own bots, and is sent nothing of a kind it can't read", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const dir = release(tag, commit);
+      const e = engine();
+      const db = new DatabaseSync(e.path);
+      for (const [id, agent] of [
+        ["otto", "opencode"],
+        ["kira", "kiro"],
+        ["cody", "copilot"],
+      ] as const)
+        db.prepare(
+          `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+           VALUES (?, ?, 'null', ?, 'full', 0, 'ready', ?)`,
+        ).run(id, id, agent, agent);
+      db.close();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      for (const botId of ["otto", "kira", "cody"]) e.ok("task.create", { botId });
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+
+      // Once it holds the shell: its own bot listed, or something thrown.
+      let state: Held | undefined;
+      for (let tries = 0; tries < 200; tries++) {
+        state = ((await older.ask("state")) as { state: Held }).state;
+        if (state.bots.length > 0 || state.thrown.length > 0) break;
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      state = state!;
+      expect(state.thrown).toEqual([]);
+      expect(state.bots).toContain("ada");
+      for (const left of ["otto", "kira", "cody"]) expect(state.bots).not.toContain(left);
+      expect(state.accounts).toEqual(["codex:codex", "claude:claude"]);
+      for (const left of ["otto", "kira", "cody"]) expect(state.tasks).not.toHaveProperty(left);
+      expect(state.tasks.ada).toContain(own);
+      expect(state.agents.every((agent) => agent === "codex" || agent === "claude")).toBe(true);
+
+      // It opens its own bot's task and sends in it, as ever.
+      await older.look(() => true);
+      const answered = (await older.ask("send Hello there")) as { sent?: { messageId: string } };
+      expect(answered.sent?.messageId).toEqual(expect.any(String));
+      const messages = e
+        .record()
+        .snapshot(own)
+        .messages.map((message) => message.text);
+      expect(messages).toContain("Hello there");
+      expect(((await older.ask("state")) as { state: Held }).state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+
+    it("a bot of its own closed to a bot it isn't sent: nothing thrown, its own bot listed and used, the rule kept", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "otto", "opencode");
+      // Ada is closed to Otto alone.
+      e.ok("bot.update", { botId: "ada", closedTo: ["otto"] });
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      const state = await holding(older);
+      expect(state.thrown).toEqual([]);
+      expect(state.bots).toContain("ada");
+      expect(state.bots).not.toContain("otto");
+      const answered = (await older.ask("send Still here")) as { sent?: { messageId: string } };
+      expect(answered.sent?.messageId).toEqual(expect.any(String));
+      // The rule is kept as it was, never opened to everyone by what the app is sent.
+      expect(
+        e
+          .record()
+          .shell()
+          .bots.find((bot) => bot.id === "ada")?.closedTo,
+      ).toEqual(["otto"]);
+      expect(((await older.ask("state")) as { state: Held }).state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+
+    it("a task of a bot it isn't sent, reached from its own: no card or chip opens it; opened anyway, it follows, sends and stops, nothing thrown", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "otto", "opencode");
+      // Ada messages Otto with message_bot, which starts Otto's task, and the reply comes back.
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: own, text: "Ask Otto" });
+      const adaTurn = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: adaTurn, subscriptionId: "codex" });
+      const startedBy = { botId: "ada", taskId: own, turnId: adaTurn, tool: "message_bot" };
+      const left = String(
+        e.ok("task.start", { botId: "otto", text: "Help", startedBy, replyBack: true }).events[0]
+          ?.taskId,
+      );
+      e.ok("turn.item", {
+        turnId: adaTurn,
+        itemId: "call-1",
+        kind: "tool_call",
+        status: "completed",
+        title: "message_bot",
+        startedTaskId: left,
+      });
+      e.ok("turn.end", { turnId: adaTurn, status: "finished" });
+      // A person's message linking Otto's task, answered.
+      e.ok("message.send", { taskId: own, text: "See that one", links: [left] });
+      const linking = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: linking, subscriptionId: "codex" });
+      e.ok("turn.end", { turnId: linking, status: "finished" });
+      const ottoTurn = e.turns(left)[0]!.id;
+      e.ok("turn.begin", { turnId: ottoTurn, subscriptionId: "opencode" });
+      e.ok("turn.message", { turnId: ottoTurn, messageId: "otto-1", text: "Done.", whole: true });
+      e.ok("turn.end", { turnId: ottoTurn, status: "finished" });
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const seen = await details(older, (got) => got.links.length > 0);
+      expect(seen.thrown).toEqual([]);
+      // The call is drawn as an ordinary call, never as a Messaged card.
+      expect(seen.calls.length).toBeGreaterThan(0);
+      for (const call of seen.calls) expect(call.card).toBe(false);
+      // The link names Otto's task as the engine served it; the app lists no such task, so its
+      // chip opens nothing.
+      expect(seen.links).toEqual([expect.objectContaining({ key: left })]);
+      const listed = ((await older.ask("state")) as { state: Held }).state.tasks;
+      expect(Object.values(listed).flat()).not.toContain(left);
+      // A reply that came back is never named as a bot the app has.
+      expect(seen.senders.every((each) => each.label === null)).toBe(true);
+
+      // Opened anyway, by its id: it follows, sends and stops, and throws nothing.
+      const opened = await app(dir, port, left);
+      const shown = await opened.look((got) => got.history.length > 0);
+      expect(shown.history.length).toBeGreaterThan(0);
+      const there = await details(opened, () => true);
+      expect(there.listedUnder).toBeNull();
+      expect(there.thrown).toEqual([]);
+      const sent = (await opened.ask("send One more thing")) as { sent?: { messageId: string } };
+      expect(sent.sent?.messageId).toEqual(expect.any(String));
+      expect(
+        e
+          .record()
+          .snapshot(left)
+          .messages.map((each) => each.text),
+      ).toContain("One more thing");
+      const queued = e.turns(left).at(-1)!;
+      e.ok("turn.begin", { turnId: queued.id, subscriptionId: "opencode" });
+      await opened.look((got) => got.runs.some((run) => run.id === queued.id));
+      expect(await opened.ask("stopall")).toEqual({ stopped: [queued.id] });
+      expect(e.turns(left).find((turn) => turn.id === queued.id)?.stopRequested).toBe(true);
+      expect((await details(opened, () => true)).thrown).toEqual([]);
+      expect(older.errors() + opened.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+const question = {
+  subscription: "codex",
+  model: "small",
+  prompt: "A warm theme?",
+  schema: { type: "object", properties: { accent: { type: "string" } }, required: ["accent"] },
+};
+const askLine = `ask ${JSON.stringify(question)}`;
+
+/** One subscription with a scripted answer. With no script it waits for Stop. */
+async function designer(
+  tag: string,
+  commit: string,
+  answers: (AskOnceAnswer | Promise<AskOnceAnswer>)[] = [],
+  deadlineMs?: number,
+  kinds: readonly string[] = ["codex"],
+) {
+  const e = engine();
+  const task = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+  const record = e.record();
+  const { receipt } = record.commit({
+    id: `${REPORT_ID_PREFIX}models`,
+    kind: "subscription.models",
+    payload: {
+      subscriptionId: "codex",
+      models: [
+        {
+          id: question.model,
+          name: "Small",
+          isDefault: true,
+          efforts: [],
+          defaultEffort: null,
+          fast: false,
+        },
+      ],
+      seen: { version: "1.0.0", signedIn: true, plan: null },
+      chosen: true,
+    },
+    at: 5000,
+  });
+  expect(receipt.status).toBe("accepted");
+  const inputs: AskOnceInput[] = [];
+  const started = Promise.withResolvers<void>();
+  const agent = new ScriptedAgent({
+    turns: [],
+    async askOnce(input) {
+      inputs.push(input);
+      started.resolve();
+      const next = answers.shift();
+      if (next) return next;
+      return new Promise<AskOnceAnswer>((_, reject) => {
+        input.signal?.addEventListener("abort", () => reject(new Error("stopped")), { once: true });
+      });
+    },
+  });
+  Object.assign(agent, { reportsFirstOutput: true });
+  const asker = createAsker({
+    record,
+    agents: new Map(kinds.map((kind) => [kind, agent])),
+    ...(deadlineMs === undefined ? {} : { deadlineMs }),
+  });
+  onTestFinished(() => asker.close());
+  const { port } = await serve(record, { callers: asker.callers });
+  const older = await app(release(tag, commit), port, task);
+  // The driver starts following before the socket is ready to take a call.
+  expect((await holding(older)).bots).toContain("ada");
+  return { older, inputs, asker, started: started.promise };
+}
+
+describe.each(DESIGNERS)(
+  "the app released as $tag, asking a question",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("lists just the subscriptions that can answer", async () => {
+      const { older } = await designer(tag, commit);
+      expect(await older.ask("askable")).toEqual({ subscriptions: ["codex"] });
+      expect((await older.ask("sent")).asks).toEqual({
+        codex: { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
+      });
+    });
+
+    it("lists only kinds this release reads and asks on one when all are offered", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const { older } = await designer(
+        tag,
+        commit,
+        [{ answer: '{"accent":"amber"}' }],
+        undefined,
+        KNOWN_AGENTS,
+      );
+      const { subscriptions } = await older.ask("askable");
+      const { reads, asks } = await older.ask("sent");
+      const visible = KNOWN_AGENTS.filter((agent) => (reads as string[]).includes(agent)).sort();
+      expect((subscriptions as string[]).sort()).toEqual(visible);
+      expect(Object.keys(asks as object).sort()).toEqual(visible);
+      expect(await older.ask(askLine)).toEqual({ answer: { accent: "amber" } });
+      expect((await holding(older)).thrown).toEqual([]);
+    });
+
+    it("gets its checked answer on the usual model settings and deadline", async () => {
+      const answer = { accent: "#d08a2c" };
+      const { older, inputs } = await designer(tag, commit, [{ answer: JSON.stringify(answer) }]);
+      expect(await older.ask(askLine)).toEqual({ answer });
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0]).toMatchObject({
+        model: question.model,
+        prompt: question.prompt,
+        schema: question.schema,
+        deadlineMs: 120_000,
+      });
+      expect(inputs[0]).not.toHaveProperty("effort");
+    });
+
+    it("accepts the released question fields with or without a schema", async () => {
+      const answer = { accent: "amber" };
+      const { older, inputs } = await designer(tag, commit, [
+        { answer: JSON.stringify(answer) },
+        { answer: "Amber" },
+      ]);
+      expect(await older.ask(askLine)).toEqual({ answer });
+      const plain = { ...question, schema: undefined };
+      expect(await older.ask(`ask ${JSON.stringify(plain)}`)).toEqual({ answer: "Amber" });
+      expect(inputs.map((input) => input.schema)).toEqual([question.schema, undefined]);
+      expect((await older.ask("sent")).refusalKinds).toEqual([]);
+    });
+
+    it("stops a question and gets the same stop sentence", async () => {
+      const { older, inputs } = await designer(tag, commit);
+      older.send(askLine);
+      await expect.poll(() => inputs.length).toBe(1);
+      older.send("askstop");
+      expect([await older.read(), await older.read()]).toEqual(
+        expect.arrayContaining([{ done: true }, { refused: "The question was stopped." }]),
+      );
+      expect(inputs[0]!.signal?.aborted).toBe(true);
+      expect((await older.ask("sent")).refusalKinds).toEqual(["stopped"]);
+    });
+
+    it("drops a late answer after Stop even when the next question is under way", async () => {
+      const late = Promise.withResolvers<AskOnceAnswer>();
+      const next = Promise.withResolvers<AskOnceAnswer>();
+      const { older, inputs } = await designer(tag, commit, [late.promise, next.promise]);
+      older.send(askLine);
+      await expect.poll(() => inputs.length).toBe(1);
+      older.send("askstop");
+      expect([await older.read(), await older.read()]).toEqual(
+        expect.arrayContaining([{ done: true }, { refused: "The question was stopped." }]),
+      );
+      older.send(askLine);
+      await expect.poll(() => inputs.length).toBe(2);
+      late.resolve({ answer: '{"accent":"late"}' });
+      next.resolve({ answer: '{"accent":"amber"}' });
+      expect(await older.read()).toEqual({ answer: { accent: "amber" } });
+      expect((await older.ask("sent")).refusalKinds).toEqual(["stopped"]);
+    });
+
+    it("gets the usual sentence at the short time limit", async () => {
+      const { older, inputs, started } = await designer(tag, commit, [], 500);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      older.send(askLine);
+      await started;
+      vi.advanceTimersByTime(500);
+      vi.useRealTimers();
+      expect(await older.read()).toEqual({ refused: "Codex didn't answer in time." });
+      expect(inputs[0]!.signal?.aborted).toBe(true);
+      expect((await older.ask("sent")).refusalKinds).toEqual(["timed-out"]);
+    });
+
+    it("settles every refusal with the sentence alone", async () => {
+      const cases: [AskOnceAnswer, string][] = [
+        [{ answer: "{}" }, "The answer wasn't in the shape asked for."],
+        [{ answer: "a".repeat(32_001) }, "The answer was too long."],
+        [{ answer: " " }, "Codex gave no answer."],
+        [{ failure: { kind: "other" } }, "Codex gave no answer."],
+        [
+          { failure: { kind: "declined", answerChars: 3 } },
+          "The answer wasn't in the shape asked for.",
+        ],
+        [{ failure: { kind: "declined", answerChars: 0 } }, "Codex gave no answer."],
+        [
+          { failure: { kind: "incomplete", answerChars: 5 } },
+          "The answer wasn't in the shape asked for.",
+        ],
+        [{ failure: { kind: "incomplete" } }, "Codex gave no answer."],
+        [{ failure: { kind: "program_limit" } }, "Codex gave no answer."],
+        [{ failure: { kind: "output_cut" } }, "Codex gave no answer."],
+        [
+          { failure: { kind: "usage_limit" } },
+          "Codex has reached its usage limit. Try again once it resets.",
+        ],
+      ];
+      const { older, inputs } = await designer(
+        tag,
+        commit,
+        cases.map(([end]) => end),
+      );
+      for (const [, refused] of cases) expect(await older.ask(askLine)).toEqual({ refused });
+      expect(inputs).toHaveLength(cases.length);
+      expect((await older.ask("sent")).refusalKinds).toEqual([
+        "wrong-shape",
+        "answer-too-long",
+        "no-answer",
+        "failed",
+        "declined",
+        "declined",
+        "incomplete",
+        "incomplete",
+        "program-limit",
+        "answer-too-long",
+        "usage-limit",
+      ]);
+      expect((await holding(older)).thrown).toEqual([]);
+    });
+
+    it("settles as the fourth caller with the engine's busy sentence alone", async () => {
+      const { older, inputs, asker } = await designer(tag, commit);
+      const pending = Array.from({ length: 3 }, () =>
+        asker.callers["agent.ask"]!(question, new AbortController().signal),
+      );
+      try {
+        await expect.poll(() => inputs.length).toBe(3);
+        expect(await older.ask(askLine)).toEqual({
+          refused: "The engine is busy with 3 other requests. Try again when one finishes.",
+        });
+        expect((await older.ask("sent")).refusalKinds).toEqual(["engine-busy"]);
+        expect(inputs).toHaveLength(3);
+      } finally {
+        asker.close();
+        await Promise.all(pending);
+      }
+    });
+
+    it("gets the busy sentence on a second question while the first waits", async () => {
+      const { older, inputs } = await designer(tag, commit);
+      older.send(askLine);
+      await expect.poll(() => inputs.length).toBe(1);
+      expect(await older.ask(askLine)).toEqual({
+        refused: "A question is already being answered here. Wait for it, or stop it.",
+      });
+      expect(inputs).toHaveLength(1);
+      expect((await older.ask("sent")).refusalKinds).toEqual(["busy"]);
+      older.send("askstop");
+      expect([await older.read(), await older.read()]).toContainEqual({
+        refused: "The question was stopped.",
+      });
     });
   },
 );

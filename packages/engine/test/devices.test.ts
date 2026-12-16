@@ -184,6 +184,55 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
+  const macCalls = ["computer.set", "computer.settings", "computer.view", "computer.control"];
+
+  it("F-721 a paired device gets the same refusal when Mac access is unavailable", async () => {
+    const { port, me } = await setUp();
+    const { peer } = await pair(port, (await makeCode(me)).code);
+    for (const kind of macCalls) {
+      expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
+      expect(await ask(me, "call", kind)).toEqual({ refused: "unknown call" });
+    }
+    expect(await ask(peer, "call", "no.such.call")).toEqual({ refused: "unknown call" });
+  });
+
+  it("F-721 a paired device cannot grant access, open settings, see or control the Mac", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 3000 });
+    record.commit({
+      id: "ask",
+      kind: "turn.request",
+      payload: {
+        turnId,
+        requestId: "mac",
+        status: "open",
+        kind: "approval",
+        prompt: "Use this Mac",
+        action: { kind: "access", computer: "consent" },
+        options: [{ id: "always_allow", label: "Always allow" }],
+      },
+      at: 4000,
+    });
+    const available = () => ({ value: null });
+    const { port } = await serve(record, {
+      callers: Object.fromEntries(macCalls.map((kind) => [kind, available])),
+    });
+    const me = await owner(port);
+    const { peer } = await pair(port, (await makeCode(me)).code);
+    for (const kind of macCalls) {
+      expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
+    }
+    peer.send({
+      t: "command",
+      kind: "request.answer",
+      id: "give-access",
+      payload: { requestId: "mac", turnId, answer: { optionId: "always_allow" } },
+    });
+    expect(await peer.next()).toMatchObject({ ok: false, reason: "not allowed" });
+  });
   it("may install an agent but never start or stop its sign-in: that is the owner's", async () => {
     const calls: string[] = [];
     const answer = (kind: string) => () => {

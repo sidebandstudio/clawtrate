@@ -54,7 +54,8 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
         await page.getByRole("button", { name: "Updates", exact: true }).click();
         if (state === "confirmation")
           await page.getByRole("button", { name: "Restart to Update", exact: true }).click();
-        const panel = page.getByRole(state === "confirmation" ? "alertdialog" : "dialog");
+        const panel =
+          state === "confirmation" ? page.getByRole("alertdialog") : page.getByTestId("settings");
         await expect(panel).toBeVisible();
         // No row of the page under the pointer the clicks left behind.
         await settle(page);
@@ -84,7 +85,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
         await openFixture(page, "scene=main&updates=inspection-failed", theme);
         await showList(page);
         await page.getByRole("button", { name: "Open Updates" }).click();
-        const panel = page.getByRole("dialog");
+        const panel = page.getByTestId("settings");
         await expect(panel).toContainText(
           "The update checker stopped while checking this app's signature: it couldn't read a signature.",
         );

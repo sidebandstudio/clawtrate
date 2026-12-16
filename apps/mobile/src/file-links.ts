@@ -1,0 +1,36 @@
+// A link in a bot's reply never reads a path. The engine points a reply's link to a file in the
+// bot's folder at the file it handed this task, `clawtrate://file/<engine>/<task>/<file>`. Each
+// file card in the chat offers its own open under that exact reference, so the link opens the
+// file as its card does. Any other reference is the link's words alone.
+import { createContext } from "react";
+
+export const FILE_LINK = "clawtrate://file/";
+
+export const fileReference = (engine: string, task: string, file: string) =>
+  FILE_LINK + [engine, task, file].map(encodeURIComponent).join("/");
+
+export function createFileLinks() {
+  const opens = new Map<string, () => void>();
+  const listeners = new Set<() => void>();
+  const changed = () => listeners.forEach((listener) => listener());
+  return {
+    offer(reference: string, open: () => void) {
+      opens.set(reference, open);
+      changed();
+      return () => {
+        if (opens.get(reference) !== open) return;
+        opens.delete(reference);
+        changed();
+      };
+    },
+    opener: (reference: string) => opens.get(reference) ?? null,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
+export type FileLinks = ReturnType<typeof createFileLinks>;
+
+export const FileLinksContext = createContext<FileLinks | null>(null);

@@ -37,8 +37,9 @@ async function ownTask(page: Page, first: string) {
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Otto\b/ })
     .click();
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Otto" }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Otto /);
+  await page.getByTestId("new-task-row").click();
   // The main chat's composer has focus too: only the new task's row says it has opened.
   await expect(
     page
@@ -71,13 +72,15 @@ test("F-071 F-070: / lists the bot's skills by name and its agent's commands, a 
   await expect(composer(page)).toBeFocused();
   await page.keyboard.type("/");
   const rows = slashRows(page);
-  await expect(rows).toHaveCount(3);
-  // The skills, by name and in the agent's order, then its commands.
-  await expect(rows).toHaveText([/^\/weather/, /^\/tide-table/, /^\/status/]);
+  await expect(rows).toHaveCount(4);
+  // The app's own /theme first, on an engine that can ask a question; then the skills, by name
+  // and in the agent's order, then its commands.
+  await expect(rows).toHaveText([/^\/theme/, /^\/weather/, /^\/tide-table/, /^\/status/]);
   const kinds = await rows.evaluateAll((all) =>
     all.map((each) => [each.getAttribute("data-kind"), each.getAttribute("data-name")]),
   );
   expect(kinds).toEqual([
+    ["command", "theme"],
     ["skill", "weather"],
     ["skill", "tide-table"],
     ["command", "status"],

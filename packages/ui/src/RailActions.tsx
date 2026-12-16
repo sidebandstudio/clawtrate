@@ -1,7 +1,8 @@
 // What the rail does to tasks and to its arrangement (visual-language.md,
 // section 7; parity F-054 to F-060, F-277, F-278, F-424, F-014, F-016, F-022):
-// new, rename in place, pin, mark unread or read, archive into the bot's
-// Archived group, restore, delete, and the dialogs that confirm or name.
+// new, rename in place, pin, mark unread or read, settle into the bot's
+// Settled group (the engine's archive), reopen (its restore), delete, and the
+// dialogs that confirm or name.
 // Every action is the engine's (`task-actions.ts`), asked only when the person
 // chooses it; on a read-only connection the rail offers none of them.
 
@@ -20,8 +21,9 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
-import { ChevronIcon } from "./icons.tsx";
-import { ARCHIVED_WORDS, couldnt, NOTICE_MS } from "./task-menu.ts";
+import { CheckIcon, ChevronIcon, RestoreIcon } from "./icons.tsx";
+import { revealInTaskBlock } from "./task-block-scroll.ts";
+import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
 
@@ -296,12 +298,12 @@ export function RenameField({
   );
 }
 
-// The Archived group ---------------------------------------------------------------
+// The Settled group ----------------------------------------------------------------
 
 /**
- * A bot's archived tasks (F-277), read from the gateway when the group opens
- * and again when the bot's task list changes; nothing of them is kept. Each
- * row opens its menu: Restore and Delete, when the connection writes.
+ * A bot's settled tasks (F-277: its archived ones), read from the engine when the group opens
+ * and again when the bot's task list changes; nothing of them is kept. A row reopens its task
+ * when pressed; its menu, from a right-click or the keyboard, has Reopen and Delete.
  */
 export function ArchivedGroup({
   bot,
@@ -310,6 +312,7 @@ export function ArchivedGroup({
   open,
   onToggle,
   onMenu,
+  onReopen,
   shown: drawnOn,
   now,
 }: {
@@ -320,6 +323,8 @@ export function ArchivedGroup({
   gone: ReadonlyMap<string, number | null>;
   open: boolean;
   onToggle: () => void;
+  /** A row reopens its task. */
+  onReopen: (task: ArchivedTask) => void;
   /** A row's menu gets the stamp of the read the row came from (`ShownStamp`). */
   onMenu: (
     task: ArchivedTask,
@@ -363,7 +368,7 @@ export function ArchivedGroup({
     return () => {
       live = false;
     };
-  }, [open, bridge, bot.id, keys, goneKeys, shownKinds, target]);
+  }, [open, bridge, bot.id, bot.archivedTasks, keys, goneKeys, shownKinds, target]);
   // Hidden only while the gateway still lists that same archive of the task.
   const shown = list && {
     ...list,
@@ -385,29 +390,53 @@ export function ArchivedGroup({
     );
   };
 
+  // Opened, the group comes into view with its rows whole, at once (no scroll motion), once per
+  // opening.
+  const groupRef = useRef<HTMLLIElement>(null);
+  const revealed = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) {
+      revealed.current = false;
+      return;
+    }
+    if (revealed.current || list === null) return;
+    revealed.current = true;
+    if (groupRef.current) revealInTaskBlock(groupRef.current);
+  }, [open, list]);
+
+  // How many the bot has settled: the engine's count, and while the group is open, its rows.
+  const listed = open && shown !== null;
+  const count = listed ? shown.tasks.length : (bot.archivedTasks ?? 0);
+
   return (
-    <li className="archived-group" data-testid="archived-group">
+    <li className="archived-group" data-testid="archived-group" ref={groupRef}>
       <button
         type="button"
         className="task task-more archived-toggle"
         aria-expanded={open}
+        aria-description={count > 0 ? SETTLED_WORDS.count(count) : undefined}
         onClick={onToggle}
       >
         <ChevronIcon />
-        <span className="task-title">{ARCHIVED_WORDS.group}</span>
+        <span className="task-title">{SETTLED_WORDS.group}</span>
+        {count > 0 && (
+          <span className="settled-count" aria-hidden="true">
+            {listed && shown.more ? `${count}+` : count}
+          </span>
+        )}
       </button>
       {open && (
-        <ul className="task-list archived-list" aria-label={ARCHIVED_WORDS.list(bot.name)}>
+        <ul className="task-list archived-list" aria-label={SETTLED_WORDS.list(bot.name)}>
           {error ? (
             <li className="archived-note" role="alert">
-              {ARCHIVED_WORDS.failed(error)}
+              {SETTLED_WORDS.failed(error)}
             </li>
           ) : shown === null ? (
             <li className="archived-note" aria-busy="true">
-              {ARCHIVED_WORDS.loading}
+              {SETTLED_WORDS.loading}
             </li>
           ) : shown.tasks.length === 0 ? (
-            <li className="archived-note">{ARCHIVED_WORDS.none}</li>
+            <li className="archived-note">{SETTLED_WORDS.none}</li>
           ) : (
             shown.tasks.map((task) => (
               <li key={task.key}>
@@ -416,28 +445,23 @@ export function ArchivedGroup({
                   className="task archived-task"
                   data-testid="archived-task"
                   data-key={task.key}
-                  aria-haspopup="menu"
-                  aria-label={ARCHIVED_WORDS.row(task.title)}
+                  aria-label={SETTLED_WORDS.row(task.title)}
                   aria-description={
                     task.archivedAt === null
                       ? undefined
-                      : ARCHIVED_WORDS.at(rowTime(task.archivedAt, now))
+                      : SETTLED_WORDS.at(rowTime(task.archivedAt, now))
                   }
-                  onClick={menuAt(task)}
+                  onClick={() => onReopen(task)}
                   onContextMenu={menuAt(task)}
                 >
+                  <CheckIcon className="settled-mark" />
                   <span className="task-title">{task.title}</span>
-                  {task.archivedAt !== null && (
-                    <time className="task-time" aria-hidden="true">
-                      {rowTime(task.archivedAt, now)}
-                    </time>
-                  )}
-                  <span className="task-mark" aria-hidden="true" />
+                  <RestoreIcon className="settled-reopen" />
                 </button>
               </li>
             ))
           )}
-          {shown?.more && <li className="archived-note">{ARCHIVED_WORDS.more}</li>}
+          {shown?.more && <li className="archived-note">{SETTLED_WORDS.more}</li>}
         </ul>
       )}
     </li>
@@ -482,5 +506,7 @@ export function useActionRunner(announce: (text: string) => void) {
     },
     [announce],
   );
-  return { notice, dismiss: () => setNotice(null), run, tell };
+  /** Show a notice that is its own announcement: an ordinary one is a status, said once. */
+  const show = useCallback((next: RailNotice) => setNotice(next), []);
+  return { notice, dismiss: () => setNotice(null), run, tell, show };
 }

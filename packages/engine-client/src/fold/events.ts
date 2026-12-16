@@ -7,6 +7,7 @@ import {
   type HandoffStop,
   type Message,
   type Payload,
+  type RequestAction,
   type StoredEvent,
   type TaskChange,
   type TaskLink,
@@ -98,14 +99,34 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
 /** Where a message came into its turn among the calls (`Message.callsBefore`), when the engine says. */
 const callsBeforeOf = (value: unknown) => (typeof value === "number" ? { callsBefore: value } : {});
 
-/** A turn for the message; a message that could not steer the turn it was sent to has its own. */
+/** The question a person's answer answers, by its turn and its id, as the engine sent it. */
+function answersOf(value: unknown): Pick<Message, "answers"> {
+  if (typeof value !== "object" || value === null) return {};
+  const { turnId, requestId } = value as Record<string, unknown>;
+  return typeof turnId === "string" && typeof requestId === "string"
+    ? { answers: { turnId, requestId } }
+    : {};
+}
+
+/** A steer or answer the running turn couldn't take gets a turn of its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
+  const { forwardedAnswer, ordinal } = event.payload;
+  const forwarded = typeof forwardedAnswer === "string";
   const messages = change(
     record.messages,
-    (message) => message.id === messageId && message.status === "steered",
-    ({ callsBefore: _, ...message }) => ({ ...message, status: "sent", turnId: null }),
+    (message) => message.id === messageId && (forwarded || message.status === "steered"),
+    ({ callsBefore: _, ...message }) => ({
+      ...message,
+      status: "sent",
+      turnId: null,
+      ...(forwarded && { text: forwardedAnswer, ordinal: Number(ordinal) }),
+    }),
   );
-  return { ...record, messages, turns: [...record.turns, queuedTurn(event, turnId, messageId)] };
+  return {
+    ...record,
+    messages: forwarded ? [...messages].sort(byOrdinal) : messages,
+    turns: [...record.turns, queuedTurn(event, turnId, messageId)],
+  };
 }
 
 const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): TaskRecord => ({
@@ -177,6 +198,9 @@ export const PROJECT: Record<string, Projector> = {
           ? (payload.line as Message["line"])
           : null,
       reactions: [],
+      ...(Array.isArray(payload.quotes) && {
+        quotes: payload.quotes as NonNullable<Message["quotes"]>,
+      }),
       ...(typeof payload.replyTo === "object" && payload.replyTo !== null
         ? { replyTo: payload.replyTo as NonNullable<Message["replyTo"]> }
         : {}),
@@ -185,6 +209,7 @@ export const PROJECT: Record<string, Projector> = {
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
       ...callsBeforeOf(payload.callsBefore),
+      ...answersOf(payload.answers),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -216,7 +241,7 @@ export const PROJECT: Record<string, Projector> = {
       role: "bot",
       text: text(payload, "text"),
       status: "whole",
-      turnId: null,
+      turnId: typeof payload.turnId === "string" ? payload.turnId : null,
       fromBot: null,
       file: payload.file as Message["file"],
       files: [],
@@ -382,6 +407,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(typeof payload.failureChoice === "string" && payload.failureChoice !== ""
         ? { failureChoice: payload.failureChoice }
         : {}),
+      ...(typeof payload.failureDetail === "string" && payload.failureDetail !== ""
+        ? { failureDetail: payload.failureDetail }
+        : {}),
       ...ranOn(payload, turn),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
@@ -411,8 +439,18 @@ export const PROJECT: Record<string, Projector> = {
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
     const messageId = text(event.payload, "messageId");
+    const answers = record.messages.find((message) => message.id === messageId)?.answers;
+    // An answer the agent never had: its question is open again, as the engine's projector keeps it.
+    const reopened =
+      answers === undefined
+        ? record
+        : editRequest(record, { ...answers }, (request) => {
+            if (request.status !== "answered") return request;
+            const { answeredAt: _, ...open } = request;
+            return { ...open, status: "open", answer: null };
+          });
     return {
-      ...record,
+      ...reopened,
       turns: record.turns.filter((turn) => turn.id !== turnId),
       messages: record.messages.filter((message) => message.id !== messageId),
     };
@@ -541,6 +579,7 @@ export const PROJECT: Record<string, Projector> = {
         status: "open",
         answer: null,
         createdAt: event.occurredAt,
+        ...(payload.action === undefined ? {} : { action: payload.action as RequestAction }),
       };
       next = { ...record, requests: [...record.requests, request] };
     }
@@ -558,6 +597,7 @@ export const PROJECT: Record<string, Projector> = {
       ...request,
       status: "answered",
       answer: event.payload.answer,
+      answeredAt: event.occurredAt,
     })),
   "request.closed": (record, event) =>
     editRequest(record, event.payload, (request) =>

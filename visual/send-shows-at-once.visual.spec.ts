@@ -5,6 +5,7 @@
 // sent from, dark, at 1440 and at phone width.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { onEngine } from "./link-chips-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const KEY = "agent:otto:disk-space";
@@ -104,6 +105,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(line.getByTestId("status-phrase")).toHaveText("Thinking");
       await expect(line).toHaveAccessibleName("Otto, thinking.");
       await picture(page, `send-confirmed-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`A message sent while a question waits, on its way, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("F-468: is held with nothing to press until the engine's own message replaces it", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=run-question&${OTTO_DISK}&panel=closed`);
+      await onEngine(page);
+      const row = page.getByTestId("shelf-row");
+      await expect(row.getByRole("button", { name: "Edit" })).toHaveCount(1);
+      for (const unanswered of [false, true]) {
+        await page.evaluate(
+          ({ key, unanswered }) => {
+            const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+            fixture.setState((state) => {
+              const transcript = state.transcripts[key]!;
+              const outbox = transcript.outbox.map((message) =>
+                message.status === "held"
+                  ? {
+                      ...message,
+                      id: "sending:1",
+                      onItsWay: true as const,
+                      ...(unanswered && { unanswered: true as const }),
+                    }
+                  : message,
+              );
+              return {
+                ...state,
+                transcripts: { ...state.transcripts, [key]: { ...transcript, outbox } },
+              };
+            });
+          },
+          { key: KEY, unanswered },
+        );
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText(unanswered ? "Send unconfirmed" : "Sending");
+        await expect(row.getByRole("button")).toHaveCount(0);
+        const name = unanswered ? "send-unconfirmed-question" : "send-held-question";
+        await picture(page, `${name}-dark-${size.name}.png`);
+      }
     });
   });
 }
@@ -305,6 +351,35 @@ test.describe("A send whose answer never came", () => {
     await expect(notices(page)).toContainText("Couldn't start a new task.");
     await expect(notices(page)).not.toContainText(UNCONFIRMED);
     await expect(field(page)).toHaveValue("Never went");
+  });
+
+  test("F-745: a send error comes before the restored draft's missing file when folded", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 450 });
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+    await onEngine(page);
+    await page.locator('.composer input[type="file"]').setInputFiles({
+      name: "schedule.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Friday"),
+    });
+    await field(page).fill("Check the schedule");
+    await expect(page.getByTestId("send")).toBeEnabled();
+    await page.reload();
+    await onEngine(page);
+    const missing = page.getByText(/schedule.txt wasn't kept/);
+    await expect(missing).toBeVisible();
+    await refuse(page, "sendMessage", {});
+    await field(page).press("Enter");
+    const more = page.getByRole("button", { name: "1 more notice" });
+    await expect(more).toBeVisible();
+    await expect(notices(page)).toContainText("Couldn't send this message.");
+    await expect(notices(page)).toBeVisible();
+    await expect(missing).toBeHidden();
+    await more.click();
+    await expect(missing).toBeVisible();
+    await expect(notices(page)).toBeVisible();
   });
 
   test("F-081 F-073: is told by its mark, never its words: the same words unmarked are given back", async ({

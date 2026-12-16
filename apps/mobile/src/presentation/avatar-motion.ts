@@ -4,6 +4,7 @@ import {
   type AvatarScene,
   type AvatarShape,
 } from "@clawtrate/core";
+import { avatarValues } from "./avatar.ts";
 
 function partMotion(shape: AvatarShape, ...names: AvatarMotionName[]): AvatarShape | undefined {
   if (shape.motion && names.includes(shape.motion)) return shape;
@@ -14,41 +15,36 @@ function partMotion(shape: AvatarShape, ...names: AvatarMotionName[]): AvatarSha
     }
 }
 
+/** The body of a shared scene: it carries the whole-body motion, about a point on the grid. */
+export function avatarBody(scene: AvatarScene): AvatarShape {
+  return scene.root.children.find((child) => child.part === "creature") ?? scene.root;
+}
+
 /** Body motion and eyelid from the shared scene. Small faces can move as a single layer. */
 export function avatarLayers(scene: AvatarScene, animate: boolean, reduce: boolean) {
   if (!animate || reduce) return {};
   return {
-    body: scene.root.motion ?? partMotion(scene.root, "tilt", "lure-sway")?.motion,
+    body: avatarBody(scene).motion ?? partMotion(scene.root, "tilt", "lure-sway")?.motion,
     lid: partMotion(scene.root, "blink", "blink-large"),
   };
 }
 
 /** Interpolation samples for one native-driven pass through the shared easing intervals. */
 export function motionTrack(name: AvatarMotionName, ease: (t: number) => number) {
-  const frames = AVATAR_MOTIONS[name].frames;
-  return [
-    ...frames.slice(0, -1).flatMap((from, i) => {
-      const to = frames[i + 1]!;
-      return Array.from({ length: 12 }, (_, step) => {
-        const t = step / 12;
-        const mix = (a: number, b: number) => a + (b - a) * ease(t);
-        return {
-          at: from.at + (to.at - from.at) * t,
-          x: mix(from.translate?.[0] ?? 0, to.translate?.[0] ?? 0),
-          y: mix(from.translate?.[1] ?? 0, to.translate?.[1] ?? 0),
-          rotate: mix(from.rotate ?? 0, to.rotate ?? 0),
-          scale: mix(from.scale ?? 1, to.scale ?? 1),
-        };
-      });
-    }),
-    {
-      at: 1,
-      x: frames.at(-1)?.translate?.[0] ?? 0,
-      y: frames.at(-1)?.translate?.[1] ?? 0,
-      rotate: frames.at(-1)?.rotate ?? 0,
-      scale: frames.at(-1)?.scale ?? 1,
-    },
+  const ats = AVATAR_MOTIONS[name].frames.map((frame) => frame.at);
+  const times = [
+    ...ats
+      .slice(0, -1)
+      .flatMap((at, i) =>
+        Array.from({ length: 12 }, (_, step) => at + ((ats[i + 1]! - at) * step) / 12),
+      ),
+    1,
   ];
+  return times.map((at) => {
+    const { translate, rotate, scale } = avatarValues(name, at, ease);
+    const [sx, sy] = typeof scale === "object" ? scale : [scale ?? 1, scale ?? 1];
+    return { at, x: translate?.[0] ?? 0, y: translate?.[1] ?? 0, rotate: rotate ?? 0, sx, sy };
+  });
 }
 
 export function replyMotion(

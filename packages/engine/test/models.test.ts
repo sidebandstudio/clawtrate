@@ -222,10 +222,13 @@ describe("what a turn runs on", () => {
       status: "failed",
       failureKind: "model-refused",
       failureMessage: MODEL_REFUSED_LINE,
+      failureChoice: "nope",
     });
+    // The model the turn asked for is kept, so an app can name it.
     expect(e.record.snapshot(e.taskId).turns[0]).toMatchObject({
       failureKind: "model-refused",
       failureMessage: MODEL_REFUSED_LINE,
+      failureChoice: "nope",
     });
     expect(e.record.snapshot(e.taskId).turns[0]).not.toHaveProperty("failureDetail");
   });

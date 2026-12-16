@@ -5,11 +5,12 @@
 // (gaps-engine.ts) plays the script each message picks; every state is read back from the
 // engine's record, through a viewer of the host or a page that reads it fresh.
 
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { stopChild } from "../e2e/global-setup.ts";
 import { solidPng } from "../packages/core/test/sent-attachments-rows.ts";
 import { NOTE_OPEN } from "../packages/engine/src/situation.ts";
 import { briefTurnText } from "../packages/engine/src/turns/handoff.ts";
+import { answeredAs, answerRow } from "./answers.ts";
 import { briefWords } from "./brief-words.ts";
 import { CODER_LINK, MADE_JOB, startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
@@ -35,6 +36,11 @@ const botRow = (page: Page, bot: string) =>
 async function openMain(page: Page, bot: string, url = own.url): Promise<void> {
   await page.goto(url);
   await botRow(page, bot).click();
+  // The bot opens where it was left; Main in its tasks is its main conversation.
+  await page
+    .getByRole("list", { name: `${bot}'s tasks` })
+    .getByTestId("main-task")
+    .click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 
@@ -185,45 +191,53 @@ test.describe("approvals", () => {
 });
 
 test.describe("questions", () => {
-  test("F-112 F-113 F-303: a typed answer is sent as typed, and the answered card is read back from the record after a reload and on a page that never saw it", async ({
+  test("F-112 F-113 F-303: a typed answer is sent as typed; the card leaves for the person's own message under its question, read back from the record after a reload and on a page that never saw it", async ({
     page,
     browser,
   }) => {
     const botId = await seedBot(own.url, "Godwit");
     const { viewer, key } = await watching(botId);
+    const QUESTION = "Which trail should I map?";
     try {
       await openMain(page, "Godwit");
       await send(page, "Please pick a trail with me");
       const question = page.getByTestId("question-card");
       await expect(question).toHaveAttribute("data-state", "pending");
-      await expect(question.locator(".request-title")).toHaveText("Which trail should I map?");
+      await expect(question.locator(".request-title")).toHaveText(QUESTION);
       await expect(question.getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
-      const own = question.getByPlaceholder("Type your own answer");
-      await own.fill("Coast path");
-      await own.press("Enter");
-      await expect(question).toHaveAttribute("data-state", "answered");
-      await expect(question.locator(".answer")).toHaveText(["Coast path"]);
-      await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
+      const typed = question.getByPlaceholder("Type your own answer");
+      await typed.fill("Coast path");
+      await typed.press("Enter");
+      const reply = said(page, "Mapped the trail you chose.");
+      await expect(reply).toHaveCount(1);
+      await answeredAs(page, QUESTION, "Coast path");
+      // Given while the turn ran: above the reply it led to.
+      const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+      expect(await top(reply)).toBeGreaterThan(await top(answerRow(page, "Coast path")));
+      // The record's answer is the words typed, and its card is settled.
       await expect
-        .poll(() => folded(viewer, key)?.questions.map((card) => answerOf(card.raw)))
-        .toEqual([{ text: "Coast path" }]);
+        .poll(() =>
+          folded(viewer, key)?.items.flatMap((item) =>
+            item.answers ? [[item.answers.question, item.blocks]] : [],
+          ),
+        )
+        .toEqual([[QUESTION, [{ kind: "text", text: "Coast path" }]]]);
+      expect(
+        folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]),
+      ).toEqual([["answered", { text: "Coast path" }]]);
 
       await page.reload();
       await botRow(page, "Godwit").click();
-      await expect(page.getByTestId("question-card")).toHaveAttribute("data-state", "answered");
-      await expect(page.getByTestId("question-card").locator(".answer")).toHaveText(["Coast path"]);
+      await answeredAs(page, QUESTION, "Coast path");
       const fresh = await freshPage(browser, "Godwit");
-      await expect(fresh.getByTestId("question-card")).toHaveAttribute("data-state", "answered");
-      await expect(fresh.getByTestId("question-card").locator(".answer")).toHaveText([
-        "Coast path",
-      ]);
+      await answeredAs(fresh, QUESTION, "Coast path");
       await fresh.context().close();
     } finally {
       viewer.close();
     }
   });
 
-  test("F-302: dismissed: no answer is sent, the record says it was skipped, and the bot carries on to the end of its turn", async ({
+  test("F-302: dismissed: no answer is sent, the card leaves nothing, the record says it was skipped, and the bot carries on to the end of its turn", async ({
     page,
   }) => {
     const botId = await seedBot(own.url, "Whimbrel");
@@ -234,11 +248,21 @@ test.describe("questions", () => {
       const question = page.getByTestId("question-card");
       await expect(question).toHaveAttribute("data-state", "pending");
       await question.getByRole("button", { name: "Dismiss Whimbrel's question" }).click();
-      await expect(question.locator(".answer")).toHaveText(["Dismissed"]);
-      await expect(page.getByRole("status").filter({ hasText: "Whimbrel finished" })).toBeVisible();
+      await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
+      await expect(page.getByTestId("status-line")).toHaveCount(0);
+      await expect(question).toHaveCount(0);
+      await expect(page.getByTestId("question-quote")).toHaveCount(0);
+      await expect(userRows(page)).toHaveCount(1);
       await expect
-        .poll(() => folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]))
-        .toEqual([["dismissed", null]]);
+        .poll(() =>
+          folded(viewer, key)?.runs.flatMap((run) =>
+            run.closedCards.map((card) => [card.kind, card.reason]),
+          ),
+        )
+        .toEqual([["question", "dismissed"]]);
+      expect(
+        folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]),
+      ).toEqual([["dismissed", null]]);
     } finally {
       viewer.close();
     }
@@ -301,7 +325,7 @@ test.describe("a message to another bot", () => {
     await expect(messaged).toHaveAttribute("open", "");
   });
 
-  test("F-119 F-124: a Messaged card keeps the send when its task is archived or deleted, live and after a reload", async ({
+  test("F-119 F-124: a Messaged card keeps the send when its task is settled or deleted, live and after a reload", async ({
     page,
   }) => {
     await seedBot(own.url, "Skimmer");
@@ -336,7 +360,7 @@ test.describe("a message to another bot", () => {
       await check(state);
     };
     await seedArchive(own.url, key);
-    await checkAgain("Archived");
+    await checkAgain("Settled");
     await seedCommand(own.url, (stamp) => ({ type: "restoreTask", key, stamp }));
     await expect(open).toBeVisible();
     await seedDelete(own.url, key);
@@ -394,13 +418,14 @@ test.describe("a message to another bot", () => {
     await messaged.getByRole("button", { name: "Open this message in Shrike's task" }).click();
     const question = page.getByTestId("question-card");
     await expect(question).toHaveAttribute("data-state", "pending");
+    const asked = await question.locator(".request-title").textContent();
     await question.getByRole("radio", { name: /Ridge trail/ }).click();
-    await expect(question).toHaveAttribute("data-state", "answered");
+    await answeredAs(page, asked!, "Ridge trail");
     await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
   });
 });
 
-test("F-628: a bot makes a bot with the person in its main conversation: two question cards, Made, Open, and Undo, each read from the engine", async ({
+test("F-628: a bot makes a bot with the person in its main conversation: two question cards, each answer the person's message, Made, Open, and Undo, each read from the engine", async ({
   page,
 }) => {
   await seedBot(own.url, "Brambling");
@@ -414,7 +439,7 @@ test("F-628: a bot makes a bot with the person in its main conversation: two que
     const card = page.getByTestId("question-card").filter({ hasText: prompt });
     await expect(card).toHaveAttribute("data-state", "pending");
     await card.getByRole("radio", { name: answer }).click();
-    await expect(card).toHaveAttribute("data-state", "answered");
+    await answeredAs(page, prompt, answer);
   }
   const line = page.getByTestId("engine-line").filter({ hasText: "Bittern" });
   await expect(line.getByRole("status")).toContainText("Bittern");
@@ -441,6 +466,38 @@ test("F-628: a bot makes a bot with the person in its main conversation: two que
   } finally {
     viewer.close();
   }
+});
+
+test("F-726: a bot asked for a new bot in another of its tasks makes none, and the failed card opens its main chat", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Chiffchaff");
+  await openMain(page, "Chiffchaff");
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
+    "title",
+    /^New task for Chiffchaff /,
+  );
+  await page.getByTestId("new-task-row").click();
+  const current = page
+    .getByRole("list", { name: "Chiffchaff's tasks" })
+    .locator('[data-testid="task"][aria-current="true"]');
+  await expect(current).toHaveCount(1);
+  await send(page, "Please make a new bot from this task");
+  await expect(said(page, "I can make a new bot only from my main chat.")).toHaveCount(1);
+  await expect(botRow(page, "Bittern")).toHaveCount(0);
+
+  // Commands are hidden by default: the call is listed under its run's line.
+  const line = transcript(page).getByTestId("run-line").last();
+  await line.locator(":scope > summary").click();
+  const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-here"]');
+  await expect(card).toHaveAttribute("data-status", "failed");
+  await card.locator(":scope > summary").click();
+  await card.getByRole("button", { name: "Open chat with Chiffchaff" }).click();
+  await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Chiffchaff\b/);
+  await expect(current).toHaveCount(0);
+  // Its main chat offers nothing of the kind.
+  await expect(page.getByTestId("open-main-chat")).toHaveCount(0);
 });
 
 test.describe("calls of another tool server's tools", () => {
@@ -638,8 +695,9 @@ test("F-282: #666 #743 the agent's copy of a message has the engine's note ahead
   await expect(said(page, HELLO)).toHaveCount(2);
 
   // A task's first message, from New task and from Start as new task, has the note too.
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Twite" }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Twite /);
+  await page.getByTestId("new-task-row").click();
   await expect(
     page
       .getByRole("list", { name: "Twite's tasks" })

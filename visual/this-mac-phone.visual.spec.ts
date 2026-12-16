@@ -14,17 +14,18 @@ import {
   OTTO_DISK,
   picture,
   release,
+  settingsPage,
   SIZES,
-  THEMES,
   type Theme,
+  THEMES,
 } from "./fixture.ts";
 
 /** Settings › Machines › This Mac, its machine page. */
 async function computer(page: Page, wifi: string, theme: Theme) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&wifi=${wifi}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings).toBeVisible();
+  const settings = settingsPage(page);
+  await expect(settings.first()).toBeVisible();
   await settings
     .getByRole("button", { name: /^Machines/ })
     .first()

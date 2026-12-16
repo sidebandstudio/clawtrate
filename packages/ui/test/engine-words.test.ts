@@ -20,6 +20,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { copyUnavailable, elsewhereLine, unconfirmedLine } from "../src/bots/copy-words.ts";
 import {
   changedLine,
+  deleteLines,
   finalLine,
   folderOption,
   keepsHeading,
@@ -127,6 +128,71 @@ describe("the not-run line on the engine", () => {
   });
 });
 
+describe("F-102: a failed turn's card on the engine words what its record says", () => {
+  const transcript = {
+    ...emptyActivity,
+    sessionKey: "agent:otto:task",
+    status: "ready",
+    items: [],
+    runs: [],
+    outbox: [],
+    error: null,
+    hasMore: false,
+  } as unknown as Transcript;
+  /** The card's reason for a turn handed to the agent that failed with `kind` and `message`. */
+  const reason = (
+    kind: string | null,
+    message: string,
+    /** Null: on a gateway. */
+    connection: { engine: true; computer: string } | null = MAC,
+  ) => {
+    const run: Run = {
+      ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
+      state: "failed",
+      outcomeKnown: true,
+      reportedStartAt: NOW,
+      endedAt: NOW + 300,
+      error: { message, kind },
+    };
+    const on = connection ?? undefined;
+    const ending = endingOf(run, transcript, on)!;
+    expect(ending.kind).toBe("failed");
+    return turnErrorOf(run, ending as never, transcript, "agent:otto:task", "Otto", on).reason;
+  };
+
+  it("says each kind as the record types it, never a refusal", () => {
+    expect(reason("process-ended", "claude exited with code 1")).toBe(
+      "The agent program stopped before the turn finished.",
+    );
+    expect(reason("usage-limit", "You've hit your limit")).toBe("This turn hit a usage limit.");
+    expect(reason("not-found", "spawn claude ENOENT")).toBe("The agent program isn't on this Mac.");
+    expect(reason("not-signed-in", "Invalid API key", { engine: true, computer: "studio" })).toBe(
+      "The agent program isn't signed in on studio.",
+    );
+    expect(reason("auth-required", "Authentication required")).toBe(
+      "This model needs a sign-in with its provider.",
+    );
+  });
+
+  it("says the reason is under Details for another failure, and none was given with no words", () => {
+    expect(reason("other", "Codex ended the turn early (max_tokens)")).toBe(
+      "The reason is under Details.",
+    );
+    expect(reason(null, "The agent's program ended.")).toBe("The reason is under Details.");
+    expect(reason("other", "")).toBe("No reason was given.");
+    // Words that say more still say it.
+    expect(reason("other", "Connection error: socket hang up")).toBe(
+      "The connection to the model's provider dropped.",
+    );
+  });
+
+  it("keeps a gateway's words", () => {
+    expect(reason("process-ended", "claude exited with code 1", null)).toBe(
+      "The model's provider refused the request.",
+    );
+  });
+});
+
 describe("the machine's name", () => {
   it("is this Mac, its name, or your machine; at a sentence's head, capitalised only as words", () => {
     expect(machineName({ computer: "this Mac" })).toBe("this Mac");
@@ -149,10 +215,16 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(removesHeading()).toBe("The gateway removes");
     expect(keepsHeading("this Mac")).toBe("Clawtrate asks this Mac to keep");
     // Nothing goes to a Trash on the engine: the line says only what doesn't come back.
-    expect(finalLine("Otto", true, "this Mac")).toBe(
-      "This can't be undone. Otto and its tasks won't come back.",
-    );
+    expect(finalLine("Otto", true, "this Mac")).toBe("Otto and its tasks won't come back.");
     expect(finalLine("Otto", true)).toMatch(/folders the gateway removes/);
+    // Kept on disk, and still gone for the app: the keep list doesn't contradict the line above.
+    const own = { ...read, workspace: null };
+    expect(deleteLines("Otto", own, false, "this Mac").stays[0]).toBe(
+      "Its tasks and routines stay on this computer's disk; the app can't bring them back",
+    );
+    expect(deleteLines("Otto", own, false).stays[0]).toBe(
+      "Its workspace folder, with its files and memory",
+    );
     const gone = { kind: "changed", reason: "gone", read: {} } as unknown as BotDeleteOutcome;
     expect(changedLine("Otto", gone, "this Mac")).toBe(
       "Otto is no longer on this Mac. Nothing was sent.",
@@ -336,10 +408,10 @@ describe("each changed line, on the engine and on a gateway", () => {
       cron: "",
       locked: true,
     } as unknown as Draft;
-    expect(problems(draft, NOW, "this Mac").text).toBe(
+    expect(problems(draft, NOW).text).toBe(
       "This instruction is longer than a routine can hold. Shorten it to save a change.",
     );
-    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW, "this Mac").text).toBe(undefined);
+    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW).text).toBe(undefined);
   });
 
   it("search, usage and an update's restart", () => {
@@ -484,7 +556,7 @@ describe("no engine screen says gateway", () => {
     const version = drawn("this Mac's version");
     const otherVersion = drawn("another machine's version");
     const title = (html: string) => /<h2[^>]*>([^<]*)<\/h2>/.exec(html)?.[1];
-    const lede = (html: string) => /<p class="panel-lede">([^<]*)<\/p>/.exec(html)?.[1];
+    const lede = (html: string) => /<p class="panel-lede"[^>]*>([^<]*)<\/p>/.exec(html)?.[1];
     expect(title(starting)).toBe("Starting Clawtrate on this Mac…");
     expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
     expect(lede(failed)).toBe("Press Try again.");

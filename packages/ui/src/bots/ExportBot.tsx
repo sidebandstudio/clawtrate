@@ -210,7 +210,7 @@ export function ExportBot({
     );
     foot = (
       <div className="b-actions b-delete-actions">
-        <button type="button" className="button" data-variant="quiet" onClick={close}>
+        <button type="button" className="button" onClick={close}>
           Cancel
         </button>
       </div>
@@ -225,7 +225,7 @@ export function ExportBot({
     );
     foot = (
       <div className="b-actions b-delete-actions">
-        <button type="button" className="button" data-variant="quiet" onClick={close}>
+        <button type="button" className="button" onClick={close}>
           Cancel
         </button>
         <button
@@ -251,7 +251,7 @@ export function ExportBot({
           </button>
         ) : (
           <>
-            <button type="button" className="button" data-variant="quiet" onClick={close}>
+            <button type="button" className="button" onClick={close}>
               Close
             </button>
             <button
@@ -370,7 +370,6 @@ export function ExportBot({
         <button
           type="button"
           className="button"
-          data-variant="quiet"
           disabled={busy}
           onClick={() => load({ key: shownBytesKey(read, [...chosen]) })}
         >
@@ -379,6 +378,7 @@ export function ExportBot({
         <button
           type="button"
           className="button"
+          data-variant="primary"
           disabled={busy}
           data-testid="export-save"
           onClick={() => {

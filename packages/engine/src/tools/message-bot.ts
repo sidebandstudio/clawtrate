@@ -33,7 +33,8 @@ export const messageBot = defineTool({
     "what it needs. With wait, holds until that bot's first turn ends and returns its reply; " +
     "without, returns the new task's id at once (read_task reads it), and the reply comes back " +
     "to this task as a message from that bot. When too many calls already wait, it returns the " +
-    "id at once, says it did not wait, and the reply comes back the same way. A reply does not " +
+    "id at once, says it did not wait, and the reply comes back the same way. A reply that comes " +
+    "after a wait ended comes back to this task too, and you see it on your next turn. A reply does not " +
     "come back to a turn that is itself answering a reply: wait for it there. Counts " +
     `against the ${MAX_TASKS_PER_TURN} tasks one turn can start; tasks started from tasks go at ` +
     `most ${MAX_TASK_CHAIN} deep.`,
@@ -79,7 +80,13 @@ export const messageBot = defineTool({
     } finally {
       release();
     }
-    if (ended === undefined) return naming(`${started} Its reply did not come in time.`);
+    if (ended === undefined) {
+      // The reply still comes back here when it comes, with no turn of its own.
+      context.commit("handoff.late", { taskId });
+      return naming(
+        `${started} Its reply did not come in time. It comes back to this task when it does.`,
+      );
+    }
     if (ended.kind === "turn.cancelled") {
       return naming(`${started} Its turn was cancelled before it started, so there is no reply.`);
     }

@@ -93,7 +93,11 @@ export type CardCloseReason =
   /** "Cancelled": the user pressed Stop. */
   | "cancelled";
 
-export type ClosedCard = PendingCard & { reason: CardCloseReason };
+export type ClosedCard = PendingCard & {
+  reason: CardCloseReason;
+  /** When the person answered it, where the engine recorded that. */
+  answeredAt?: number;
+};
 
 export type StepKind = "tool" | "reasoning";
 /**
@@ -482,9 +486,12 @@ export type RunError = {
   subscription?: string;
   /**
    * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
-   * It is about that choice alone; no subscription is signed out by it.
+   * It is about that choice alone; no subscription is signed out by it. For a `model-refused` run:
+   * the model the run asked its agent for, by the agent's id for it.
    */
   choice?: string;
+  /** On the engine, for a `model-refused` run: its program's own words, when it gave any. */
+  detail?: string;
 };
 
 /** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */
@@ -696,6 +703,8 @@ export type Run = {
    * otherwise.
    */
   gaveBack?: true;
+  /** On the engine, the engine stopped the run because it restarted while the run was working. */
+  restarted?: true;
   /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run
@@ -892,6 +901,7 @@ export type OutgoingMessage = {
   attachments: OutgoingAttachmentInfo[];
   /** The gateway's id of the message this one replies to (`chat.send` `replyToId`, F-067). */
   replyToId?: string;
+  quotes?: TranscriptItem["quotes"];
   /**
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the
@@ -919,6 +929,12 @@ export type OutgoingMessage = {
    * again, nor waits for a connection: the engine's own message takes its place if it has one.
    */
   unanswered?: true;
+  /**
+   * On the engine: drawn by this client while its command is on its way, under an id of its own
+   * that the engine has never seen, until the engine's own message replaces it. Nothing can be
+   * done to it before then.
+   */
+  onItsWay?: true;
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.

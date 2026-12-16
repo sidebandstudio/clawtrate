@@ -389,7 +389,8 @@
   background: var(--warn-soft);
 }
 
-/* No limits reported: a state, in regular weight like memory's "Nothing saved yet." */
+/* No limits reported, or the agents that never report them: a state, in regular weight like
+   memory's "Nothing saved yet." */
 .c-limit-which.c-limit-none {
   font-weight: var(--weight-regular, 400);
 }

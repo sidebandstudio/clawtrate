@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   closeSync,
   constants,
   copyFileSync,
@@ -37,6 +38,8 @@ import { botPathFacts } from "../src/bots/index.ts";
 import {
   createBot,
   ENGINE_PROTOCOL,
+  FILE_GONE,
+  FILE_NOT_ALLOWED,
   FOLDER_FILE_MAX_BYTES,
   FOLDER_PAGE,
   READ_SCOPES,
@@ -2873,6 +2876,18 @@ describe("a bot's folder", () => {
     expect(await read(e.peer, "bot.workspace.file", { botId, path: "out" })).toEqual({
       refused: "Not a plain file.",
     });
+    expect(await read(e.peer, "bot.workspace.file", { botId, path: "out/gone.txt" })).toEqual({
+      refused: FILE_GONE,
+    });
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const locked = join(folder, "out/locked.txt");
+      writeFileSync(locked, "secret");
+      chmodSync(locked, 0o000);
+      onTestFinished(() => chmodSync(locked, 0o644));
+      expect(await read(e.peer, "bot.workspace.file", { botId, path: "out/locked.txt" })).toEqual({
+        refused: FILE_NOT_ALLOWED,
+      });
+    }
   });
 
   it("gives a page at a time, never past its limit", async () => {
@@ -4054,7 +4069,7 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     }
     for (const path of trailing) {
       expect(await read(e.peer, "bot.workspace.file", { botId, path })).toEqual({
-        refused: "No such file.",
+        refused: FILE_GONE,
       });
     }
     expect(await read(e.peer, "bot.workspace", { botId, path: "nul" })).toEqual(notInside);

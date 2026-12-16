@@ -61,6 +61,14 @@ describe("check-ins on the wire", () => {
       ok: true,
       value: { runs: [{ status: "sent" }], next: null },
     });
+    // Every routine's runs read at the same scope as one routine's.
+    operator.send({ t: "read", id: "r4", kind: "checkins.runs", payload: {} });
+    expect(await operator.next()).toMatchObject({
+      t: "answer",
+      id: "r4",
+      ok: true,
+      value: { runs: [{ checkInId, name: "Morning", botId: "bot-1", status: "sent" }], next: null },
+    });
     // The scheduler's own read is not open to a client.
     operator.send({ t: "read", id: "r3", kind: "checkins.due", payload: { now: 0 } });
     expect(await operator.next()).toEqual({

@@ -38,6 +38,6 @@ export const USAGE_COMMANDS = {
     const subscriptions = await subscriptionsOf(client);
     // What came may be another engine's: the screen's stamp is checked again.
     heldTo(client, command.stamp);
-    return limitsOf(subscriptions);
+    return limitsOf(subscriptions, (agent) => client.offers(agent));
   },
 } satisfies Handlers;

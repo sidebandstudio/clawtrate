@@ -13,9 +13,19 @@ import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
+import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { olderEvent, olderTurns } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
-import { isSettleId, isStartId, LINK_NOT_YOURS, settleIdOf } from "./wire/frames.ts";
+import {
+  AGENTS,
+  isKnown,
+  isSettleId,
+  isStartId,
+  KINDS_READ_UNNAMED,
+  KNOWN_AGENTS,
+  LINK_NOT_YOURS,
+  settleIdOf,
+} from "./wire/frames.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -28,6 +38,7 @@ import {
   type ServerFrame,
 } from "./wire/protocol.ts";
 import type {
+  AskEndKind,
   BotPurged,
   DevicePaired,
   Sharing,
@@ -149,7 +160,7 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
 }
 
-type Answered = { value: unknown } | { refused: string };
+type Answered = { value: unknown } | { refused: string; kind?: AskEndKind };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -221,7 +232,16 @@ interface Connection {
   retries: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
+  /**
+   * The agent kinds its app reads, as it named them (`connection.understands` with `agents`), or
+   * `KINDS_READ_UNNAMED`: it is sent nothing of another (`kinds-view.ts`).
+   */
+  kinds: ReadonlySet<string>;
 }
+
+/** The most agent kinds a connection may name, and the longest name of one. */
+const MAX_KINDS_NAMED = 64;
+const MAX_KIND_CHARS = 64;
 
 const STATUS_TEXT: Record<number, string> = {
   400: "Bad Request",
@@ -357,25 +377,32 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * The shell; `full` for the owner and a device on the local network, which are told its port and
    * the computer's addresses there. Any other device is told only whether it is on.
    */
-  const shellFrame = (full: boolean): ServerFrame => {
-    const shell = record.shell(clock.now());
-    return {
-      t: "shell",
-      ...shell,
-      // Each subscription with its own sign-in, from the looks of it alone.
-      subscriptions: shell.subscriptions.map((each) => ({
-        ...each,
-        ...programs?.signInOf(each),
-      })),
-      ...(programs === undefined ? {} : { agents: programs.list() }),
-      runsOnItsOwn: options.runsOnItsOwn === true,
-      sharing: devices.sharing(),
-      ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
-      ...(lan === undefined ? {} : { lan: lan.shell(full) }),
-    };
+  const shellFrame = (full: boolean, kinds: ReadonlySet<string>): ServerFrame => {
+    const shell = record.shell(clock.now(), tools?.computer !== undefined);
+    return shellForKinds(
+      {
+        t: "shell" as const,
+        ...shell,
+        // Each subscription with its own sign-in, from the looks of it alone.
+        subscriptions: shell.subscriptions.map((each) => ({
+          ...each,
+          ...programs?.signInOf(each),
+        })),
+        ...(programs === undefined ? {} : { agents: programs.list() }),
+        offered: [...AGENTS],
+        runsOnItsOwn: options.runsOnItsOwn === true,
+        sharing: devices.sharing(),
+        ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
+        ...(lan === undefined ? {} : { lan: lan.shell(full) }),
+      },
+      kinds,
+    );
   };
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
+  /** Which shell a connection is sent: what it sees of the network, and the kinds it reads. */
+  const shellKey = (connection: Connection): string =>
+    `${seesLan(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -386,15 +413,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       shellQueued = false;
       const followers = [...connections].filter((connection) => connection.shell);
       if (followers.length === 0 || closing !== undefined) return;
-      const texts = new Map<boolean, string>();
+      const texts = new Map<string, string>();
       try {
-        for (const full of new Set(followers.map(seesLan))) {
-          texts.set(full, JSON.stringify(shellFrame(full)));
+        for (const connection of followers) {
+          const key = shellKey(connection);
+          if (!texts.has(key))
+            texts.set(key, JSON.stringify(shellFrame(seesLan(connection), connection.kinds)));
         }
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
       }
-      for (const connection of followers) sendText(connection, texts.get(seesLan(connection))!);
+      for (const connection of followers) sendText(connection, texts.get(shellKey(connection))!);
     });
   };
 
@@ -429,6 +458,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
+      if (kind === "request.answer") {
+        const { turnId, requestId } = payload;
+        if (typeof turnId === "string" && typeof requestId === "string") {
+          const permission = record.view(
+            (state) => state.request(turnId, requestId)?.action?.computer,
+          );
+          if (permission && (permission !== "consent" || !scopes.includes("owner")))
+            return { t: "result", id, ok: false, reason: "not allowed" };
+        }
+      }
       const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
@@ -442,7 +481,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
       }
       if (receipt.status === "refused") {
-        const { refusedFor } = receipt;
+        const { refusedFor, refusedKind } = receipt;
         const reason = receipt.error ?? "refused";
         return {
           t: "result",
@@ -450,6 +489,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ok: false,
           reason,
           ...(refusedFor !== null && { taskId: refusedFor }),
+          ...(refusedKind !== null && { kind: refusedKind }),
         };
       }
       const { resultSequence: sequence, made } = receipt;
@@ -470,6 +510,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     const [needs, table] =
       frame.t === "read" ? [readScope(kind), readTable] : [callScope(kind), callers];
+    // A session without the scope must get the same refusal with or without the feature.
+    if (needs !== undefined && !scopes.includes(needs))
+      return { t: "answer", id, ok: false, reason: "not allowed" };
     const answer =
       frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
         ? (given: Payload) => deviceCallTable[kind]!(given, caller)
@@ -479,14 +522,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
-    if (!scopes.includes(needs)) return { t: "answer", id, ok: false, reason: "not allowed" };
     const failed = (error: unknown): ServerFrame => {
       lastError = error;
       return { t: "answer", id, ok: false, reason: "failed" };
     };
     const framed = (answered: Answered): ServerFrame =>
       "refused" in answered
-        ? { t: "answer", id, ok: false, reason: answered.refused }
+        ? {
+            t: "answer",
+            id,
+            ok: false,
+            reason: answered.refused,
+            ...(answered.kind !== undefined && { kind: answered.kind }),
+          }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
       const answered = (answer as DirectCall)(payload, gone, caller);
@@ -499,8 +547,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /**
    * `connection.understands`: what this connection's app understands, said once before anything of
    * a task is sent to it. `retries`: it folds a retry's own turn as kept. Answered with what the
-   * connection is sent from here on, which, once a task has been sent, stays what it was. It gives
-   * no permission; a new connection starts again without it.
+   * connection is sent from here on, which, once a task has been sent, stays what it was. `agents`:
+   * the agent kinds it reads, which it may name at any time; a shell it follows goes again at once
+   * when that changes. It gives no permission; a new connection starts again without it.
    */
   const understands = (
     connection: Connection,
@@ -514,16 +563,44 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.retries !== undefined && typeof payload.retries !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    const named = payload.agents;
+    if (
+      named !== undefined &&
+      !(
+        Array.isArray(named) &&
+        named.length <= MAX_KINDS_NAMED &&
+        named.every((each) => typeof each === "string" && each.length <= MAX_KIND_CHARS)
+      )
+    ) {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (!connection.delivered && payload.retries !== undefined) {
       connection.retries = payload.retries;
     }
-    return { t: "answer", id, ok: true, value: { retries: connection.retries } };
+    if (named !== undefined) {
+      // Only kinds this engine knows: a newer app's others are never sent anyway.
+      const kinds = new Set((named as string[]).filter(isKnown));
+      const changed =
+        kinds.size !== connection.kinds.size ||
+        [...kinds].some((each) => !connection.kinds.has(each));
+      connection.kinds = kinds;
+      if (changed && connection.shell) send(connection, shellFrame(seesLan(connection), kinds));
+    }
+    return {
+      t: "answer",
+      id,
+      ok: true,
+      value: {
+        retries: connection.retries,
+        ...(named === undefined ? {} : { agents: [...connection.kinds] }),
+      },
+    };
   };
 
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
-      send(connection, shellFrame(seesLan(connection)));
+      send(connection, shellFrame(seesLan(connection), connection.kinds));
       tunnel?.followed();
       return programs?.followed();
     }
@@ -673,6 +750,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
     send(connection, {
       t: "welcome",
+      replyQuotes: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -709,10 +787,31 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
         if (history) connection.delivered = true;
+        // An app that reads every kind this engine knows is sent each answer as it is.
+        const listed =
+          listsByKind(frame.kind) && !KNOWN_AGENTS.every((kind) => connection.kinds.has(kind));
+        // The bots of a kind this connection's app doesn't read, looked up only when needed.
+        const left = () =>
+          new Set(
+            record
+              .shell(clock.now(), false)
+              .bots.filter((bot) => !connection.kinds.has(bot.agent))
+              .map((bot) => bot.id),
+          );
+        // Each subscription's agent, by its id, looked up only when needed.
+        const agentOf = () =>
+          new Map(
+            record.shell(clock.now(), false).subscriptions.map((each) => [each.id, each.agent]),
+          );
         const viewed = (answer: ServerFrame): ServerFrame =>
           history && !connection.retries && answer.t === "answer" && answer.ok
             ? { ...answer, value: olderTurns(answer.value as { turns: Turn[] }) }
-            : answer;
+            : listed && answer.t === "answer" && answer.ok
+              ? {
+                  ...answer,
+                  value: answerForKinds(frame.kind, answer.value, connection.kinds, left, agentOf),
+                }
+              : answer;
         const reply = (answer: ServerFrame): void => {
           const text = JSON.stringify(viewed(answer));
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
@@ -761,6 +860,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       bufferedAtPing: 0,
       retries: false,
       delivered: false,
+      kinds: new Set(KINDS_READ_UNNAMED),
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {

@@ -24,8 +24,8 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS } from "./artifact.ts";
-import { collect, isShown, type Shown } from "./content.ts";
+import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
+import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
@@ -41,7 +41,11 @@ import {
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
-import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
+import { drawnKind, drawnPdf, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
+import { ArtifactBodyView } from "./ArtifactReader.tsx";
+import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
+import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
+import { keepZoom, keptZoom } from "./read-places.ts";
 
 /** Where the file is read from. */
 /**
@@ -251,7 +255,9 @@ export function Reader({
         : "";
   // A newer modified time in the list (a command changed it): read it again.
   const listedAt = listed?.updatedAt ?? null;
-  const loadedFor = shown?.facts.updatedAt ?? null;
+  // A file nothing here draws still has its bytes, when the reader sent them: read again too.
+  const held = (outcome as Unshown | null)?.data ? (outcome as Unshown) : null;
+  const loadedFor = shown?.facts.updatedAt ?? held?.facts.updatedAt ?? null;
   useEffect(() => {
     if (listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
       queueMicrotask(() =>
@@ -275,6 +281,17 @@ export function Reader({
 
   const kind = shown?.kind ?? null;
   const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
+  // A PDF the reader sent whole is drawn by the viewer a handed-over PDF is, until it can't be:
+  // then it is the file nothing here draws, with Save, as before.
+  const pdf = useMemo(() => drawnPdf(name, held), [name, held]);
+  const [undrawnPdf, setUndrawnPdf] = useState<typeof pdf>(null);
+  const pdfShown = pdf !== null && undrawnPdf !== pdf ? pdf : null;
+  // Its zoom: Fit width until the person chooses another, and the scale it draws at; its page
+  // field and zoom in the head when the viewer is wide enough, else in the bar under its pages.
+  const [zoom, setZoom] = useState<Zoom>("fit");
+  const [scale, setScale] = useState(1);
+  const [pdfPlace, setPdfPlace] = useState<"head" | "row">("head");
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   // Why a Markdown file shows only its source: nested past the bound, or not parsed.
   const markdownWhy = markdown && "why" in markdown ? markdown.why : null;
   const views: View[] = [];
@@ -283,22 +300,59 @@ export function Reader({
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
-  // Where it was read last in this session, and in which view (F-634).
+  // Where it was read last in this session, and in which view (F-634). A PDF's content is its
+  // digest, as a handed-over PDF's is: its page and zoom are kept for that content only.
+  const where = useFileWhere(bridge, source);
+  const pdfVersion = useMemo(() => (pdfShown ? contentDigest(pdfShown.data) : null), [pdfShown]);
   const [view, setView] = useReadPlace(
-    useFileWhere(bridge, source),
+    where,
     null,
     initialView,
-    shown?.hash ?? null,
+    shown?.hash ?? pdfVersion,
     bodyRef,
   );
+  // A PDF reopens at the zoom it was read at, for the same content, as a handed-over one does:
+  // set as its content arrives, in the same render, so no page is drawn at another zoom first.
+  const [zoomOf, setZoomOf] = useState<string | null>(null);
+  if (where && pdfVersion !== null && zoomOf !== pdfVersion) {
+    const reopened = reopenedZoom(keptZoom(where, pdfVersion));
+    setZoomOf(pdfVersion);
+    setZoom(reopened);
+    if (reopened !== "fit") setScale(reopened);
+  }
+  useEffect(() => {
+    if (!where || pdfVersion === null || zoomOf !== pdfVersion) return;
+    keepZoom(where, pdfVersion, { kind: "pdf", zoom });
+  }, [where, pdfVersion, zoomOf, zoom]);
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
   const tools = useReaderTools({
     scope: kindScope(drawn, shown, current, name),
+    pdf: pdfShown !== null,
     view: current ?? "",
-    drawn: shown,
+    drawn: pdfShown ?? shown,
     bodyRef,
     headingRef,
   });
+  const pdfOpen = tools.pdf?.open ?? null;
+  const pdfField = tools.pdf?.fieldRef ?? null;
+  const pdfClose = tools.pdf?.onClose ?? null;
+  const pdfZoom = useMemo<PdfZoom>(
+    () => ({
+      zoom,
+      onZoom: setZoom,
+      onScale: setScale,
+      slot,
+      find:
+        pdfOpen !== null && pdfField && pdfClose
+          ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
+          : null,
+      onPlace: setPdfPlace,
+      // The page it was read at, for the same content.
+      place: where && pdfVersion !== null ? { where, version: pdfVersion } : null,
+    }),
+    [zoom, slot, pdfOpen, pdfField, pdfClose, where, pdfVersion],
+  );
+  const pdfControls = pdfShown ? headPdfControls(pdfPlace) : [];
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
@@ -321,9 +375,10 @@ export function Reader({
       announce("Couldn't copy. The text is selected.");
     }
   };
-  const download = async () => {
-    if (!shown) return;
-    const result = await downloadBytes(bridge, name, shown.data);
+  const bytes = shown?.data ?? held?.data ?? null;
+  const save = async () => {
+    if (!bytes) return;
+    const result = await downloadBytes(bridge, name, bytes);
     if (!result) return;
     setActionNote(
       result.ok
@@ -334,7 +389,21 @@ export function Reader({
   };
 
   return (
-    <div className="reader" data-testid="file-reader" onKeyDown={(event) => tools.onKeyDown(event)}>
+    <div
+      className="reader"
+      data-testid="file-reader"
+      onKeyDown={(event) => {
+        // A PDF's zoom keys, from anywhere in the reader, as for a PDF handed over: ⌘ or Ctrl with
+        // +, - and 0.
+        const key = pdfShown ? zoomKey(event) : null;
+        if (key) {
+          event.preventDefault();
+          setZoom((now) => zoomAfter(now, scale, key));
+          return;
+        }
+        tools.onKeyDown(event);
+      }}
+    >
       <div className="files-head">
         <button
           type="button"
@@ -349,15 +418,17 @@ export function Reader({
         <h3 tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>
+        {pdfControls.includes("page") && <span className="pdf-where-slot" ref={setSlot} />}
+        {pdfControls.includes("zoom") && <ZoomGroup zoom={pdfZoom} scale={scale} />}
         {tools.button}
-        {shown && (
+        {bytes && (
           <button
             type="button"
             className="icon-button"
             data-variant="quiet"
-            aria-label={`Download ${name}`}
-            title="Download"
-            onClick={() => void download()}
+            aria-label={`Save ${name}`}
+            title="Save"
+            onClick={() => void save()}
           >
             <DownloadIcon />
           </button>
@@ -441,7 +512,7 @@ export function Reader({
       )}
       {tools.bar}
       <Outcome
-        outcome={outcome}
+        outcome={pdfShown ? null : outcome}
         name={name}
         bot={bot}
         loadedAt={loadedAt}
@@ -452,6 +523,7 @@ export function Reader({
         facts={facts}
         folder={folder}
         engine={engine}
+        onSave={bytes ? () => void save() : null}
       />
       {outside && (
         <div className="reader-cannot" data-testid="reader-cannot">
@@ -472,6 +544,21 @@ export function Reader({
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
           <div className="skeleton-row" />
           <div className="skeleton-row" />
+        </div>
+      )}
+      {pdfShown && (
+        <div className="reader-body" ref={bodyRef} tabIndex={0} aria-label={`${name}, content`}>
+          {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
+              that keeps its place for that version, as a file opened afresh does. */}
+          <ArtifactBodyView
+            key={pdfVersion}
+            phase={pdfShown}
+            name={name}
+            view="preview"
+            wrap={false}
+            onCannotDraw={() => setUndrawnPdf(pdfShown)}
+            pdfZoom={pdfZoom}
+          />
         </div>
       )}
       {shown && (
@@ -581,6 +668,7 @@ function Outcome({
   facts,
   folder,
   engine,
+  onSave,
 }: {
   outcome: FileRead | null;
   name: string;
@@ -601,17 +689,21 @@ function Outcome({
   folder: string | null;
   /** The limits' sentences name a gateway's readers: the engine has its own. */
   engine: boolean;
+  /** Saves the bytes the reader sent, when it sent them. */
+  onSave: (() => void) | null;
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
     return (
       <div className="files-alert" role="alert" data-testid="reader-failed">
         <span>
-          Couldn't open {name}. {outcome.message}
+          {ARTIFACT_WORDS.failed(name)} {outcome.message}
         </span>
-        <button type="button" className="button" onClick={onRetry}>
-          Try again
-        </button>
+        {outcome.retryable !== false && (
+          <button type="button" className="button" onClick={onRetry}>
+            Try again
+          </button>
+        )}
       </div>
     );
   }
@@ -630,10 +722,21 @@ function Outcome({
     <div className="reader-cannot" data-testid="reader-cannot">
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
       <p className="reader-why">
-        {engine
-          ? engineLimitSentence(name, outcome.limit)
-          : limitSentence(name, outcome.limit, bot)}
+        {onSave
+          ? isPreviewedPicture(name, (facts ?? outcome.facts).mimeType)
+            ? ARTIFACT_WORDS.pictureNotDrawn
+            : ARTIFACT_WORDS.noPreview
+          : engine
+            ? engineLimitSentence(name, outcome.limit)
+            : limitSentence(name, outcome.limit, bot)}
       </p>
+      {onSave && (
+        <p className="reader-why">
+          <button type="button" className="button" data-variant="default" onClick={onSave}>
+            Save
+          </button>
+        </p>
+      )}
       {sourceStep && (
         <p className="reader-why">
           <button
@@ -668,7 +771,7 @@ function FactsBlock({
     ["Size", facts.size === null ? "Not reported" : formatSize(facts.size)],
     ["Modified", facts.updatedAt ? stampTime(facts.updatedAt) : "Not reported"],
   ];
-  if (facts.mimeType) rows.push(["Type", facts.mimeType]);
+  if (facts.mimeType) rows.push(["Type", typeWords(facts.name, facts.mimeType)]);
   rows.push(["Folder", folder === null ? "Outside the workspace" : folder || "The task's folder"]);
   return (
     <dl className="facts reader-facts">
@@ -726,16 +829,18 @@ export function CodeView({
 function MediaView({ shown, name, from }: { shown: Shown; name: string; from: string }) {
   // A data: address: the pages' policies admit it for pictures and media, and it needs no revoking.
   const url = useMemo(() => `data:${shown.mimeType};base64,${toBase64(shown.data)}`, [shown]);
-  // The reader sent it; this device could not draw or play it. Download still saves it.
+  // The reader sent it; this device could not draw or play it. Save still keeps it.
   const [broken, setBroken] = useState(false);
   if (broken)
     return (
       <p className="reader-why" data-testid="reader-unrendered">
-        {`${name} arrived from ${from}, but this device can't ${
-          shown.kind === "image"
-            ? "display this picture"
-            : `play this ${shown.kind === "audio" ? "recording" : "video"}`
-        }. It is ${shown.mimeType}, ${formatSize(shown.bytes)}; Download saves it as it is.`}
+        {shown.kind === "image" && isPreviewedPicture(name, shown.mimeType)
+          ? ARTIFACT_WORDS.pictureNotDrawn
+          : `${name} arrived from ${from}, but this device can't ${
+              shown.kind === "image"
+                ? "display this picture"
+                : `play this ${shown.kind === "audio" ? "recording" : "video"}`
+            }. It is ${shown.mimeType}, ${formatSize(shown.bytes)}; Save gives the file as it is.`}
       </p>
     );
   const fail = () => setBroken(true);

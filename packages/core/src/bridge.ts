@@ -4,6 +4,7 @@
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { LateChoice } from "./late-questions.ts";
+import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import { asRecord } from "./mapping.ts";
 import type {
   TaskModelPatch,
@@ -46,6 +47,7 @@ import { shownOf } from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
+  instructionsTooLong,
   MAX_INSTRUCTION_EDIT_BYTES,
   type InstructionRead,
   type InstructionWrite,
@@ -111,7 +113,10 @@ import {
   MAX_PHONE_CODE_ID_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
+import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "./types.ts";
 import type {
+  AgentAskEnd,
+  AskableSubscriptions,
   AgentInstallEnd,
   AgentSignInStart,
   EngineAgentKind,
@@ -148,6 +153,7 @@ import {
   type BotRoutines,
   type CalendarRuns,
   type RoutineRuns,
+  type RoutineHistory,
   type NewRoutine,
   type Routine,
   type RoutineFields,
@@ -221,6 +227,11 @@ import {
   type CopyRow,
   type CopyRowStatus,
 } from "./bot-copy.ts";
+
+export type MacView = {
+  working: boolean;
+  control: boolean;
+} & ({ status: "frame"; jpeg: string } | { status: "locked" | "display" | "recording" | "failed" });
 
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
@@ -359,6 +370,7 @@ export type BridgeCommand =
       attachmentIds: string[];
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
+      quotes?: ReplyQuote[];
       /**
        * The keys of the tasks the composer's chips link. A host that lets a message's bot read
        * what it links reads them here, never from the text; a gateway ignores them.
@@ -423,7 +435,7 @@ export type BridgeCommand =
   | { type: "cancelQueued"; key: string; messageId: string }
   | { type: "sendQueuedNow"; key: string; messageId: string }
   /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
-  | { type: "takeBackMessage"; key: string; messageId: string }
+  | { type: "takeBackMessage"; key: string; messageId: string; replyQuotes?: true }
   /**
    * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
@@ -568,6 +580,8 @@ export type BridgeCommand =
   | { type: "readBotRoutines"; botId: string }
   /** A page of a routine's runs in the gateway's order, newest finished first, from `offset`. */
   | { type: "readRoutineRuns"; id: string; offset: number }
+  /** On the engine: a page of every routine's runs, or one bot's, newest first, from `offset`. */
+  | { type: "readRoutineHistory"; botId: string | null; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
   | { type: "readCalendarRuns"; from: number; to: number }
   /** One run's conversation, when the gateway keeps it; the run by its id, else its start. */
@@ -625,9 +639,10 @@ export type BridgeCommand =
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
-   * engine, each added subscription is also looked at on its own folder.
+   * engine, each added subscription is also looked at on its own folder. `fresh`, from a person's
+   * Check again: on the engine, the agents are looked at again however recent the last look.
    */
-  | { type: "refreshAccounts"; named?: true }
+  | { type: "refreshAccounts"; named?: true; fresh?: true }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -644,6 +659,22 @@ export type BridgeCommand =
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
   /**
+   * On the engine, one question asked of a subscription's own agent outside any bot or task, on
+   * the model named, with the shape its answer must have when one is given; no task is made and
+   * nothing is kept. One at a time on a connection: `stopAskingAgent` stops it. Which
+   * subscriptions can answer one: `listAskableSubscriptions`.
+   */
+  | {
+      type: "askAgent";
+      wait?: "short" | "long";
+      subscription: string;
+      model: string;
+      prompt: string;
+      schema?: Record<string, unknown>;
+    }
+  | { type: "stopAskingAgent" }
+  | { type: "listAskableSubscriptions" }
+  /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
    * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
    * and undo: remove the bots of `sources` that import made, and the chats it made for the others.
@@ -658,12 +689,25 @@ export type BridgeCommand =
       home: string;
       path?: string;
       bots: string[];
-      agent: EngineAgentKind;
+      /** One agent for all bots, or one per source. */
+      agent: EngineAgentKind | Record<string, EngineAgentKind>;
       /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
       pictures?: Record<string, string>;
       stamp?: ReadStamp;
     }
   | { type: "importStop"; importId: string; stamp?: ReadStamp }
+  /**
+   * What became of a start whose answer never came (`importStart`'s `ref`), read once on the
+   * connection `stamp` names, on the engine it went to.
+   */
+  | { type: "importStarted"; ref: string; stamp: HelloStamp }
+  /**
+   * Keeps that start from starting later, on the connection `stamp` names. Only a read after it
+   * says what became of the start.
+   */
+  | { type: "importSettle"; ref: string; stamp: HelloStamp }
+  /** The window is done with that start's `ref`: the host forgets it. */
+  | { type: "importRelease"; ref: string }
   | { type: "importResult"; importId: string }
   | { type: "importUndo"; importId: string; sources: string[]; stamp?: ReadStamp }
   /**
@@ -901,6 +945,7 @@ export type BridgeCommand =
       effort: string;
       stamp: GatewayStamp;
     }
+  | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
@@ -1023,6 +1068,8 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
+  | { type: "viewMac"; key: string; full: boolean; stamp: HelloStamp }
+  | { type: "controlMac"; take: boolean; stamp: HelloStamp }
   /**
    * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
    * about one of its open tasks and answers the pane's id in
@@ -1334,6 +1381,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   refreshRoutines: void;
   readBotRoutines: BotRoutines;
   readRoutineRuns: RoutineRuns;
+  readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
@@ -1360,14 +1408,33 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   signInAgent: AgentSignInStart;
   stopAgentSignIn: void;
   sendAgentSignInCode: void;
+  askAgent: AgentAskEnd;
+  stopAskingAgent: void;
+  listAskableSubscriptions: AskableSubscriptions;
   importHomes: ImportHome[];
   importPreview: ImportPreview;
   /**
    * The import started, by its id. `unconfirmed` when the engine's answer never fully came: with
    * an id, the engine took it and made that import; with none, whether it started is unknown.
    */
-  importStart: { importId: string; unconfirmed?: true } | { importId: null; unconfirmed: true };
+  importStart:
+    | { importId: string; unconfirmed?: true }
+    /**
+     * `ref`: the host's reference to that start, private to this window, by which it reads what
+     * became of it (`importStarted`) and keeps it from starting later (`importSettle`).
+     */
+    | { importId: null; unconfirmed: true; ref?: string };
   importStop: void;
+  /**
+   * The engine's answer for that start: its import, refused, kept from starting, or no word yet;
+   * or `gone` when this window can never know from here (the host no longer holds the start for
+   * it, or its engine can't say).
+   */
+  importStarted:
+    | { state: "started"; importId: string }
+    | { state: "refused" | "settled" | "no-receipt" | "gone" };
+  importSettle: void;
+  importRelease: void;
   importResult: ImportResult;
   /**
    * Of the run's bots, how many went (or were already gone), how many it stopped before, and how
@@ -1416,6 +1483,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   settleGatewaySetting: void;
   putBackModel: void;
   setBotEffort: void;
+  setBotComputer: void;
   setBotFastMode: void;
   setBotPermissions: void;
   allowBotModel: void;
@@ -1453,6 +1521,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
+  viewMac: MacView;
+  controlMac: boolean;
   computerShow: { viewer: string };
   computerLeave: void;
   computerTabs: void;
@@ -1659,6 +1729,15 @@ export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
 /** How opening a picture in the default app ended: opened, or refused with the reason. */
 export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
 
+/** What a host's reference to a start whose answer never came looks like: random, and nothing else. */
+export const START_REF = /^[0-9a-f]{32}$/;
+
+/**
+ * The starts whose answer never came that one window keeps, each with its notice. At the limit, a
+ * newer one removes the oldest, its notice with it.
+ */
+export const MAX_UNRESOLVED_STARTS = 3;
+
 /** Messages a web host sends over its bridge socket. */
 export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
@@ -1675,6 +1754,8 @@ export type BridgeServerMessage =
       error: string;
       taskId?: string;
       linkState?: RefusedLinkState;
+      /** An archive refused because its task is working (`refusedActiveRun`). */
+      kind?: "active-run";
       /** A send that went, whose answer never came (`unansweredSend`). */
       unanswered?: true;
       /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
@@ -1703,6 +1784,19 @@ export function refusedLinkState(error: unknown): RefusedLinkState | null {
 }
 
 /**
+ * An archive refused because its task is working: a turn running or a question open. Said by the
+ * error's own field (`ActiveRunError`'s, or one an engine's refusal carried across a host), never
+ * by its words.
+ */
+export function refusedActiveRun(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "active-run"
+  );
+}
+
+/**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
  * way there (`OutgoingMessage.unanswered`), so the composer never gives it back to be sent twice.
  * Said by the error's own field, never by its words; a gateway's errors never carry it.
@@ -1726,12 +1820,14 @@ export function newTaskMade(error: unknown): boolean {
 }
 
 /**
- * A refusal's task and, with it, its link state, and whether it is an unanswered send (and of a
- * task made), as fields to copy onto what crosses a host.
+ * A refusal's task and, with it, its link state, whether it is an archive refused for a working
+ * task, and whether it is an unanswered send (and of a task made), as fields to copy onto what
+ * crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
   linkState?: RefusedLinkState;
+  kind?: "active-run";
   unanswered?: true;
   taskMade?: true;
 } {
@@ -1740,10 +1836,13 @@ export function refusalFields(error: unknown): {
     : newTaskMade(error)
       ? { unanswered: true as const, taskMade: true as const }
       : { unanswered: true as const };
+  const others = refusedActiveRun(error)
+    ? { kind: "active-run" as const, ...unanswered }
+    : unanswered;
   const taskId = refusedTaskId(error);
-  if (taskId === null) return unanswered;
+  if (taskId === null) return others;
   const linkState = refusedLinkState(error);
-  return linkState === null ? { taskId, ...unanswered } : { taskId, linkState, ...unanswered };
+  return linkState === null ? { taskId, ...others } : { taskId, linkState, ...others };
 }
 
 /**
@@ -1756,21 +1855,26 @@ export type CrossedRefusal = {
     error: string;
     taskId?: string;
     linkState?: RefusedLinkState;
+    kind?: "active-run";
     unanswered?: true;
     taskMade?: true;
   };
 };
 
-/** On such a host: a refusal that names its task, or an unanswered send, as a value; any other error thrown as it is. */
+/**
+ * On such a host: a refusal that names its task, an archive refused for a working task, or an
+ * unanswered send, as a value; any other error thrown as it is.
+ */
 export function crossedRefusal(error: unknown): CrossedRefusal {
   const fields = refusalFields(error);
-  if (fields.taskId === undefined && fields.unanswered === undefined) throw error;
+  if (Object.keys(fields).length === 0) throw error;
   return { refusedFor: { error: (error as Error).message, ...fields } };
 }
 
 /**
- * A bridge error as it arrives: its words, the task it is for (and why) when one is named, and
- * whether it is an unanswered send (and of a task made).
+ * A bridge error as it arrives: its words, the task it is for (and why) when one is named, whether
+ * it is an unanswered send (and of a task made), and whether it is an archive refused for a
+ * working task.
  */
 export function bridgeError(
   error: string,
@@ -1778,8 +1882,9 @@ export function bridgeError(
   linkState?: unknown,
   unanswered?: unknown,
   taskMade?: unknown,
+  kind?: unknown,
 ): Error {
-  const fields = refusalFields({ taskId, linkState, unanswered, taskMade });
+  const fields = refusalFields({ taskId, linkState, unanswered, taskMade, kind });
   return Object.keys(fields).length === 0
     ? new Error(error)
     : Object.assign(new Error(error), fields);
@@ -2181,6 +2286,20 @@ function sidebarChange(value: unknown): SidebarChange {
   }
 }
 
+function replyQuotes(value: unknown): ReplyQuote[] {
+  if (!Array.isArray(value) || value.length > MAX_QUOTES) throw new Error("invalid quotes");
+  return value.map((entry: unknown) => {
+    const quote = record(entry, "quote");
+    return {
+      messageId: id(quote.messageId, "message id"),
+      at: count(quote.at, Number.MAX_SAFE_INTEGER, "quote start"),
+      text: shortText(quote.text, MAX_QUOTE_CHARS, "quote"),
+      comment: shortText(quote.comment, MAX_QUOTE_CHARS, "comment"),
+      ...(quote.cut === true && { cut: true }),
+    };
+  });
+}
+
 function messageText(value: unknown): string {
   if (typeof value !== "string" || value.length > MAX_MESSAGE_CHARS)
     throw new Error("invalid text");
@@ -2361,6 +2480,12 @@ function phoneStampOf(value: unknown): PhoneStamp {
   };
 }
 
+/** A host's reference to a start whose answer never came (`START_REF`). */
+function startRefOf(value: unknown): string {
+  if (typeof value !== "string" || !START_REF.test(value)) throw new Error("invalid start");
+  return value;
+}
+
 /** A host without a dialog of its own (the web host's included) makes and follows no codes. */
 const NO_PHONE_CODES = "This host doesn't make codes for phones.";
 
@@ -2501,6 +2626,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
       };
+    case "readRoutineHistory":
+      return {
+        type: "readRoutineHistory",
+        botId: command.botId === null ? null : botId(command.botId),
+        offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
+      };
     case "readRunConversation":
       return {
         type: "readRunConversation",
@@ -2637,7 +2768,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "refreshAccounts":
-      return { type: command.type, ...(command.named === true ? { named: true as const } : {}) };
+      return {
+        type: command.type,
+        ...(command.named === true ? { named: true as const } : {}),
+        ...(command.fresh === true ? { fresh: true as const } : {}),
+      };
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };
@@ -2653,27 +2788,77 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         return { type: command.type, agent };
       return { type: command.type, agent, away: true };
     }
+    case "askAgent": {
+      const { schema, wait } = command;
+      if (wait !== undefined && wait !== "short" && wait !== "long")
+        throw new Error("invalid wait");
+      if (
+        schema !== undefined &&
+        (schema === null ||
+          typeof schema !== "object" ||
+          Array.isArray(schema) ||
+          JSON.stringify(schema).length > ASK_AGENT_SCHEMA_MAX_CHARS)
+      )
+        throw new Error("invalid shape");
+      return {
+        type: "askAgent",
+        ...(wait === undefined ? {} : { wait }),
+        subscription: id(command.subscription, "subscription"),
+        model: id(command.model, "model"),
+        prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),
+        ...(schema === undefined
+          ? {}
+          : { schema: JSON.parse(JSON.stringify(schema)) as Record<string, unknown> }),
+      };
+    }
+    case "stopAskingAgent":
+    case "listAskableSubscriptions":
+      return { type: command.type };
     case "importHomes":
       return { type: "importHomes", ...importPath(command.path) };
     case "importPreview":
       return { type: "importPreview", home: importHome(command.home), ...importPath(command.path) };
-    case "importStart":
-      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
+    case "importStart": {
+      const bots = importSources(command.bots);
+      let agent: EngineAgentKind | Record<string, EngineAgentKind>;
+      if (command.agent === "claude" || command.agent === "codex") agent = command.agent;
+      else {
+        const choices = record(command.agent, "agent");
+        if (Object.keys(choices).length !== new Set(bots).size) throw new Error("invalid agent");
+        agent = Object.fromEntries(
+          bots.map((source) => {
+            const choice = choices[source];
+            if (!Object.hasOwn(choices, source) || (choice !== "claude" && choice !== "codex"))
+              throw new Error("invalid agent");
+            return [source, choice];
+          }),
+        );
+      }
       return {
         type: "importStart",
         home: importHome(command.home),
         ...importPath(command.path),
-        bots: importSources(command.bots),
-        agent: command.agent,
+        bots,
+        agent,
         ...(command.pictures === undefined ? {} : { pictures: importPictures(command.pictures) }),
         ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),
       };
+    }
     case "importStop":
       return {
         type: "importStop",
         importId: id(command.importId, "import"),
         ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),
       };
+    case "importStarted":
+    case "importSettle":
+      return {
+        type: command.type,
+        ref: startRefOf(command.ref),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "importRelease":
+      return { type: command.type, ref: startRefOf(command.ref) };
     case "importResult":
       return { type: command.type, importId: id(command.importId, "import") };
     case "importUndo":
@@ -2796,10 +2981,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         effort: id(command.effort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotComputer":
     case "setBotFastMode":
-      if (typeof command.on !== "boolean") throw new Error("invalid fast mode");
+      if (typeof command.on !== "boolean")
+        throw new Error(
+          command.type === "setBotComputer" ? "invalid Mac access" : "invalid fast mode",
+        );
       return {
-        type: "setBotFastMode",
+        type: command.type,
         botId: botId(command.botId),
         on: command.on,
         stamp: gatewayStampOf(command.stamp),
@@ -2846,8 +3035,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "writeBotInstruction": {
       const name = oneOf(command.name, INSTRUCTION_FILES, "instruction file");
       const { content, expectedHash } = command;
-      if (typeof content !== "string" || utf8Length(content) > MAX_INSTRUCTION_EDIT_BYTES)
-        throw new Error("The instructions exceed the edit limit.");
+      if (typeof content !== "string") throw new Error("invalid instruction content");
+      const contentBytes = utf8Length(content);
+      if (contentBytes > MAX_INSTRUCTION_EDIT_BYTES)
+        throw new Error(instructionsTooLong(contentBytes, MAX_INSTRUCTION_EDIT_BYTES));
       if (
         expectedHash !== null &&
         (typeof expectedHash !== "string" || !/^[a-f0-9]{64}$/i.test(expectedHash))
@@ -3210,6 +3401,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
+        ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
         ...linkKeysOf(command.linkKeys),
       };
     }
@@ -3346,6 +3538,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         messageId: id(command.messageId, "message id"),
+        ...(command.type === "takeBackMessage" &&
+          command.replyQuotes === true && { replyQuotes: true as const }),
       };
     case "unlinkThread":
       return {
@@ -3700,6 +3894,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
+    case "viewMac":
+      if (typeof command.full !== "boolean") throw new Error("invalid view");
+      return {
+        type: "viewMac",
+        key: sessionKey(command.key),
+        full: command.full,
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "controlMac":
+      if (typeof command.take !== "boolean") throw new Error("invalid control");
+      return { type: "controlMac", take: command.take, stamp: phoneStampOf(command.stamp) };
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
@@ -4066,6 +4271,8 @@ export type BridgeSession = {
 
 /** The refusal of a reread from a view that doesn't hold the task, so the view can open it instead. */
 export const NOT_OPEN_IN_VIEW = "That task isn't open in this view.";
+/** A gateway reads runs a routine at a time: every routine's runs together are the engine's. */
+export const HISTORY_ON_ENGINE = "Run history across routines needs the Clawtrate engine.";
 
 export function createBridgeSession(
   client: ClawtrateClient,
@@ -4179,7 +4386,9 @@ class ViewerSession implements BridgeSession {
     return { ...read, files };
   }
 
-  private routineResult(result: BotRoutines | RoutineRuns | CalendarRuns | RunConversation) {
+  private routineResult(
+    result: BotRoutines | RoutineRuns | RoutineHistory | CalendarRuns | RunConversation,
+  ) {
     const max = this.policy.maxResultChars;
     if (max !== undefined && JSON.stringify(result).length > max)
       throw new RangeError("The gateway returned more routine data than this view can receive.");
@@ -4292,6 +4501,8 @@ class ViewerSession implements BridgeSession {
         return this.routineResult(await client.readRoutineRuns(command.id, command.offset));
       case "readCalendarRuns":
         return this.routineResult(await client.readCalendarRuns(command.from, command.to));
+      case "readRoutineHistory":
+        throw new Error(HISTORY_ON_ENGINE);
       case "readRunConversation":
         return this.routineResult(
           await client.readRunConversation(command.id, {
@@ -4376,13 +4587,19 @@ class ViewerSession implements BridgeSession {
       case "signInAgent":
       case "stopAgentSignIn":
       case "sendAgentSignInCode":
+      case "askAgent":
+      case "stopAskingAgent":
+      case "listAskableSubscriptions":
       case "importHomes":
       case "importPreview":
       case "importStart":
       case "importStop":
+      case "importStarted":
+      case "importSettle":
+      case "importRelease":
       case "importResult":
       case "importUndo":
-        // Only the engine sets its agents' programs up, and brings bots over.
+        // Only the engine sets its agents' programs up, asks them a question, and brings bots over.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));
@@ -4532,8 +4749,11 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotFastMode":
         return client.setBotFastMode(command.botId, command.on, command.stamp);
+      case "viewMac":
+      case "controlMac":
+      case "setBotComputer":
       case "setBotPermissions":
-        // Only the engine keeps whether a bot asks first.
+        // Only the engine keeps these permissions.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
         return client.allowBotModel(
@@ -4599,6 +4819,8 @@ class ViewerSession implements BridgeSession {
       case "dismissCheckInSave":
         return client.dismissCheckInSave(command.saveId);
       case "sendMessage": {
+        if (command.quotes?.length)
+          throw new Error("This connection cannot send quotes from replies.");
         const key = this.mine(command.key);
         if (command.attachmentIds.length > 0 && !policy.attachments) {
           throw new Error("This host does not take files.");

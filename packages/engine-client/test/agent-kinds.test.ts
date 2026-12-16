@@ -3,7 +3,7 @@
 // missing, and an agent that is there with nothing said of its sign-in reads as unknown, neither
 // signed out nor missing. A turn the agent refused for one model choice carries that choice.
 import { initialState, type ClawtrateState } from "@clawtrate/core";
-import type { Shell, StoredEvent } from "@clawtrate/engine/wire";
+import { offeredBy, type Shell, type StoredEvent } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { importModel } from "../src/commands/bot-copy.ts";
 import { foldAccounts } from "../src/fold/accounts.ts";
@@ -64,20 +64,25 @@ const bot = (id: string, agent: string) => ({
   pictureRev: 0,
 });
 
-/** A newer engine's shell: Codex unknown, Claude Code ready, and OpenCode with a bot on it. */
+/**
+ * A newer engine's shell: Codex unknown, Claude Code ready, OpenCode with a bot on it, and GitHub
+ * Copilot, which no released build offers, with a bot on it too.
+ */
 const SHELL = {
   sequence: 1,
   tasks: [],
-  bots: [bot("ada", "codex"), bot("otto", "opencode")],
+  bots: [bot("ada", "codex"), bot("otto", "opencode"), bot("cora", "copilot")],
   agents: [
     agentRow("codex", "unknown"),
     agentRow("claude", "ready", { checkFailed: "timed-out" }),
     agentRow("opencode", "ready"),
+    agentRow("copilot", "ready"),
   ],
   subscriptions: [
     subscription("codex", "codex"),
     subscription("claude", "claude"),
     subscription("opencode", "opencode"),
+    subscription("copilot", "copilot"),
   ],
 } as unknown as Shell;
 
@@ -92,29 +97,57 @@ const folded = (): ClawtrateState => {
 describe("an engine that knows an agent this app doesn't offer", () => {
   it("never lists its row or its subscription", () => {
     const state = folded();
-    expect(state.engineAgents?.map((each) => each.agent)).toEqual(["codex", "claude"]);
+    expect(state.engineAgents?.map((each) => each.agent)).toEqual(["codex", "claude", "opencode"]);
     expect(state.accounts.accounts.map((each) => each.id)).toEqual([
       "codex:codex",
       "claude:claude",
+      "opencode:opencode",
     ]);
-    expect(JSON.stringify(state.accounts.models)).not.toContain("opencode");
+    expect(JSON.stringify(state.accounts.models)).not.toContain("copilot");
   });
 
   it("keeps a bot on it, shown with its account missing", () => {
     const state = folded();
-    expect(state.bots.map((each) => each.id)).toEqual(["ada", "otto"]);
-    const binding = state.accounts.bindings.find((each) => each.botId === "otto");
-    expect(binding).toMatchObject({ provider: "opencode", accountMissing: true });
+    expect(state.bots.map((each) => each.id)).toEqual(["ada", "otto", "cora"]);
+    const binding = state.accounts.bindings.find((each) => each.botId === "cora");
+    expect(binding).toMatchObject({ provider: "copilot", accountMissing: true });
+    // OpenCode is released: from an engine that names none, its bot's account is there.
+    const otto = state.accounts.bindings.find((each) => each.botId === "otto");
+    expect(otto).toMatchObject({ provider: "opencode", accountMissing: false });
+  });
+});
+
+describe("an engine that offers it", () => {
+  const offering = { ...SHELL, offered: ["codex", "claude", "opencode", "copilot"] } as Shell;
+  const start: ClawtrateState = {
+    ...initialState,
+    connection: { ...initialState.connection, engine: true as const },
+  };
+
+  it("lists its row, its subscription and its bot's account, and Usage lists it", () => {
+    const state = foldAccounts(foldShell(start, offering, READ), offering, READ, 10);
+    expect(state.engineAgents?.map((each) => each.agent)).toEqual([
+      "codex",
+      "claude",
+      "opencode",
+      "copilot",
+    ]);
+    expect(state.accounts.accounts.map((each) => each.id)).toContain("copilot:copilot");
+    const binding = state.accounts.bindings.find((each) => each.botId === "cora");
+    expect(binding).toMatchObject({ provider: "copilot", accountMissing: false });
+    expect(
+      limitsOf(offering.subscriptions, offeredBy(offering)).providers.map((each) => each.provider),
+    ).toContain("copilot");
   });
 });
 
 describe("Usage, on an engine that knows an agent this app doesn't offer", () => {
   it("lists only the offered agents' subscriptions, each by its own name", () => {
     const limits = limitsOf(SHELL.subscriptions);
-    expect(limits.providers.map((each) => each.provider)).toEqual(["codex", "claude"]);
+    expect(limits.providers.map((each) => each.provider)).toEqual(["codex", "claude", "opencode"]);
     const state = foldUsage(folded(), SHELL.subscriptions);
     const providers = state.usage?.limits?.providers ?? [];
-    expect(providers.map((each) => each.provider)).toEqual(["codex", "claude"]);
+    expect(providers.map((each) => each.provider)).toEqual(["codex", "claude", "opencode"]);
     expect(providers.every((each) => typeof each.displayName === "string")).toBe(true);
   });
 });
@@ -188,6 +221,23 @@ describe("a turn the agent refused for one model choice", () => {
     });
   });
 
+  it("names a refused model on the run, with its program's own words", () => {
+    expect(
+      ended({
+        failureKind: "model-refused",
+        failureMessage: "The agent would not run this model or effort.",
+        failureChoice: "bravo/large",
+        failureDetail: "model 'bravo/large' is not available",
+      }),
+    ).toEqual({
+      message: "The agent would not run this model or effort.",
+      kind: "model-refused",
+      choice: "bravo/large",
+      detail: "model 'bravo/large' is not available",
+      subscription: "codex",
+    });
+  });
+
   it("keeps an untyped refusal's words, for that turn and subscription, with no choice", () => {
     expect(
       ended({
@@ -203,14 +253,37 @@ describe("a turn the agent refused for one model choice", () => {
   });
 });
 
-describe("a bot brought in from a file, on an engine that knows an agent this app doesn't offer", () => {
+describe("a bot brought in from a file, on an engine that knows an agent it doesn't offer", () => {
   it("runs on the first offered agent's subscription, never that agent's", () => {
     const client = {
-      subscriptions: () => [subscription("opencode", "opencode"), subscription("claude", "claude")],
+      subscriptions: () => [subscription("copilot", "copilot"), subscription("claude", "claude")],
+      offers: offeredBy({ offered: ["codex", "claude", "opencode"] }),
       state: folded(),
     } as unknown as Parameters<typeof importModel>[0];
     expect(importModel(client, null, null).agent).toBe("claude");
-    const none = { ...client, subscriptions: () => [subscription("opencode", "opencode")] };
+    const none = { ...client, subscriptions: () => [subscription("copilot", "copilot")] };
     expect(importModel(none as typeof client, null, null).agent).toBe("codex");
+  });
+
+  it("runs on it once the engine offers it", () => {
+    const client = {
+      subscriptions: () => [subscription("opencode", "opencode"), subscription("claude", "claude")],
+      offers: offeredBy({ offered: ["codex", "claude", "opencode"] }),
+      state: folded(),
+    } as unknown as Parameters<typeof importModel>[0];
+    expect(importModel(client, null, null).agent).toBe("opencode");
+    expect(importModel(client, "opencode/bravo", null).agent).toBe("opencode");
+  });
+});
+
+describe("what the engine offers", () => {
+  it("is what its shell lists of the kinds this app knows; from an engine before it, the released ones", () => {
+    expect(offeredBy({ offered: ["codex", "opencode", "newer"] as never })("opencode")).toBe(true);
+    expect(offeredBy({ offered: ["codex", "opencode", "newer"] as never })("newer")).toBe(false);
+    expect(offeredBy({ offered: ["codex"] })("claude")).toBe(false);
+    expect(offeredBy({})("claude")).toBe(true);
+    expect(offeredBy({})("opencode")).toBe(true);
+    expect(offeredBy({})("kiro")).toBe(true);
+    expect(offeredBy({})("copilot")).toBe(false);
   });
 });

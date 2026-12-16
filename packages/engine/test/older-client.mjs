@@ -1,11 +1,21 @@
 // An app's engine client as it was released, run from that release's own sources (copied beside
 // them by older-clients.connected.ts): it says hello as that app did, follows one task, and answers
 // lines on stdin with JSON lines on stdout. Nothing here is the current client's.
+//   askable      the subscriptions the app can ask
+//   ask <json>   the app's answer or refusal, leaving stdin open for another question or Stop
+//   askstop      stop the question on this connection
 //   look         what the conversation draws: history, the outbox, and each run
 //   stop <run>   the app's Stop of a run
 //   again <id>   the app's Try again of a message; refused by the app itself before anything is
 //                sent, it says so by the release's own refusal (`NOT_TO_RETRY`), not by its words
-//   sent         every frame the app has sent, by `t` and `kind`
+//   sent         frames the app sent and the codes the engine sent back on refused questions
+//   state        what the app holds of the bots: their ids, the accounts, each bot's tasks, the
+//                agents' rows, and any error its code threw
+//   send <text>  the app's send of a message in the task it follows; answered with its id
+//   details      what its conversation holds that names another task or bot: each call's tool and
+//                whether it is drawn as a Messaged card, each message's linked threads, each
+//                message from another bot with the sender it names, and whether the app lists the
+//                task it follows, and under which bot
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -13,13 +23,31 @@ import { createEngineClient, createEngineSession } from "./packages/engine-clien
 
 const [url, credential, taskId] = process.argv.slice(2);
 const sent = [];
+const refusalKinds = [];
+let reads, asks;
+// What the app's own code threw where nothing caught it: an app that throws shows nothing more.
+const thrown = [];
+process.on("uncaughtException", (error) => thrown.push(String(error)));
+process.on("unhandledRejection", (error) => thrown.push(String(error)));
 const client = createEngineClient({
   credential,
   open(at) {
     const socket = new WebSocket(at);
+    // Observe the codes on the wire without changing what the released client receives.
+    const questions = new Set();
+    const lists = new Set();
+    socket.on("message", (data) => {
+      const frame = JSON.parse(String(data));
+      if (frame.t === "answer" && lists.delete(frame.id) && frame.ok) asks = frame.value.asks;
+      if (frame.t === "answer" && questions.delete(frame.id) && !frame.ok)
+        refusalKinds.push(frame.kind);
+    });
     const send = socket.send.bind(socket);
     socket.send = (data) => {
       const frame = JSON.parse(data);
+      if (frame.kind === "agent.ask") questions.add(frame.id);
+      if (frame.kind === "agent.ask.subscriptions") lists.add(frame.id);
+      if (frame.kind === "connection.understands") reads = frame.payload.agents;
       sent.push({ t: frame.t, ...(frame.kind === undefined ? {} : { kind: frame.kind }) });
       send(data);
     };
@@ -48,9 +76,85 @@ out({ ready: true });
 for await (const line of createInterface({ input: process.stdin })) {
   const [what, arg] = line.split(" ");
   try {
-    if (what === "look") out({ look: look() });
-    else if (what === "sent") out({ sent });
-    else if (what === "stop") {
+    if (what === "askable") out(await session.apply({ type: "listAskableSubscriptions" }));
+    else if (what === "ask") {
+      const question = JSON.parse(line.slice("ask ".length));
+      void session.apply({ type: "askAgent", ...question }).then(
+        (end) => out(end),
+        (error) => out({ error: String(error) }),
+      );
+    } else if (what === "askstop") {
+      await session.apply({ type: "stopAskingAgent" });
+      out({ done: true });
+    } else if (what === "look") out({ look: look() });
+    else if (what === "sent") out({ sent, refusalKinds, reads, asks });
+    else if (what === "state") {
+      const { state } = client;
+      out({
+        state: {
+          bots: state.bots.map((bot) => bot.id),
+          accounts: state.accounts.accounts.map((account) => account.id),
+          tasks: Object.fromEntries(
+            Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+              botId,
+              tasks.map((task) => task.key),
+            ]),
+          ),
+          agents: (state.engineAgents ?? []).map((row) => row.agent),
+          thrown,
+        },
+      });
+    } else if (what === "details") {
+      const transcript = client.state.transcripts[taskId];
+      const calls = [];
+      const walk = (value) => {
+        if (Array.isArray(value)) return value.forEach(walk);
+        if (value === null || typeof value !== "object") return;
+        if (typeof value.toolName === "string")
+          calls.push({
+            tool: value.toolName,
+            card: value.raw !== null && value.raw !== undefined,
+            messaged: value.messaged ?? null,
+          });
+        Object.values(value).forEach(walk);
+      };
+      walk(transcript?.runs ?? []);
+      const listedUnder = Object.entries(client.state.tasksByBot).find(([, tasks]) =>
+        tasks.some((task) => task.key === taskId),
+      )?.[0];
+      out({
+        details: {
+          calls,
+          links: [...(transcript?.items ?? []), ...(transcript?.outbox ?? [])].flatMap(
+            (item) => item.links ?? [],
+          ),
+          senders: (transcript?.interSession ?? []).map((each) => ({
+            label: each.senderLabel,
+            agent: each.senderAgentId,
+            from: each.sourceSessionKey,
+          })),
+          listedUnder: listedUnder ?? null,
+          thrown,
+        },
+      });
+    } else if (what === "stopall") {
+      const running = (client.state.transcripts[taskId]?.runs ?? []).filter(
+        (run) => run.state === "running" || run.state === "queued",
+      );
+      for (const run of running)
+        await session.apply({ type: "stopRun", key: taskId, runId: run.id });
+      out({ stopped: running.map((run) => run.id) });
+    } else if (what === "send") {
+      const text = line.slice("send ".length);
+      const sentMessage = await session.apply({
+        type: "sendMessage",
+        key: taskId,
+        text,
+        mode: "auto",
+        attachmentIds: [],
+      });
+      out({ sent: sentMessage });
+    } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });
     } else if (what === "again") {

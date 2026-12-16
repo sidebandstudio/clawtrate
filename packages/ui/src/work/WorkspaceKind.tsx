@@ -3,11 +3,14 @@
 // bounded and drawn by the handed-over reader's own code (`contentPhase`, `ArtifactBodyView`),
 // from the text the gateway's file readers already sent: nothing more is read, and nothing here
 // gets more reach than the same file handed over. Markdown and other text stay the reader's own.
+// A PDF the reader sent whole (the engine sends one for Save) is drawn by the same PDF viewer,
+// within the same size a handed-over file is opened at.
 
+import { MAX_CHAT_FILE_BYTES } from "@clawtrate/core";
 import { useState } from "react";
 import { ARTIFACT_WORDS, type ArtifactBody } from "./artifact.ts";
 import { ArtifactBodyView, contentPhase, hasViews, type ArtifactPhase } from "./ArtifactReader.tsx";
-import type { Shown } from "./content.ts";
+import type { Shown, Unshown } from "./content.ts";
 import { findScope, workspaceScope, type FindScope } from "./reader-find.ts";
 
 type Content = Extract<ArtifactPhase, { status: "content" }>;
@@ -20,6 +23,17 @@ export function drawnKind(name: string, shown: Shown | null): Content | null {
   if (shown?.kind !== "text" || shown.text === null) return null;
   const phase = contentPhase({ name, mimeType: shown.mimeType }, shown.mimeType, shown.data);
   return phase.status === "content" && DRAWN.has(phase.body) ? phase : null;
+}
+
+/**
+ * How the handed-over reader would draw a file the reader sent whole but draws nothing of, when it
+ * is a PDF within the size a handed-over file is opened at; null otherwise.
+ */
+export function drawnPdf(name: string, file: Unshown | null): Content | null {
+  const data = file?.data;
+  if (!file || !data || data.length > MAX_CHAT_FILE_BYTES) return null;
+  const phase = contentPhase({ name, mimeType: file.facts.mimeType }, file.facts.mimeType, data);
+  return phase.status === "content" && phase.body === "pdf" ? phase : null;
 }
 
 /** Whether it has a Preview beside its Source, as handed over. */
@@ -56,7 +70,14 @@ export function WorkspaceKind({
   wrap: boolean;
 }) {
   const [undrawn, setUndrawn] = useState<Content | null>(null);
-  if (undrawn === phase) return <p className="reader-why">{ARTIFACT_WORDS.noPreview}</p>;
+  if (undrawn === phase)
+    return (
+      <p className="reader-why">
+        {phase.body === "svg" || phase.body === "picture"
+          ? ARTIFACT_WORDS.pictureNotDrawn
+          : ARTIFACT_WORDS.noPreview}
+      </p>
+    );
   return (
     <ArtifactBodyView
       phase={phase}

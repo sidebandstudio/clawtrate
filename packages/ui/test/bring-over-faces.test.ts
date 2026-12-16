@@ -93,8 +93,10 @@ const idle: BringOver = {
   undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
-  startUnsure: false,
-  dismissStartUnsure: () => {},
+  starts: [],
+  prevent: async () => {},
+  closeStart: () => {},
+  retryStart: () => {},
   checkAgain: () => {},
   dismissNotice: () => {},
 };
@@ -103,24 +105,20 @@ const run: BringRun = {
   home: HOME,
   product: "openclaw",
   bots: LISTED.map((each) => ({ ...each, agent: "codex" })),
-  queue: [],
-  imports: ["i1"],
   current: null,
   stopped: false,
   undoing: false,
-  results: [
-    {
-      id: "i1",
-      status: "done",
-      bots: LISTED.map((each) => ({
-        source: each.source,
-        botId: IDS[each.source] as string,
-        came: { chats: 1 },
-        left: {},
-        paused: 0,
-      })),
-    },
-  ],
+  result: {
+    id: "i1",
+    status: "done",
+    bots: LISTED.map((each) => ({
+      source: each.source,
+      botId: IDS[each.source] as string,
+      came: { chats: 1 },
+      left: {},
+      paused: 0,
+    })),
+  },
 };
 
 /** The sheet at the list to choose from, landed, or at a run as it goes, with what it lists. */
@@ -250,95 +248,60 @@ describe("a bot's face in Bring your bots over, beside the bots list's, by id", 
   });
 });
 
-/**
- * A bringing over of `previews` in two groups, from the press to the end: Pebble and Scout run on
- * one agent first, the rest on the other. Each step is a render of the sheet, the list to choose
- * from first; `ids` gives the id each result names.
- */
+/** Both agents share progress in the order the home listed the bots. */
 function steps(previews: ImportBotPreview[], ids: Record<string, string>): At[] {
-  const first = new Set([PEBBLE.source, SCOUT.source]);
-  const bots = previews.map((each) => ({
+  const bots = previews.map((each, at) => ({
     ...each,
-    agent: first.has(each.source) ? ("claude" as const) : ("codex" as const),
+    agent: at % 2 === 0 ? ("claude" as const) : ("codex" as const),
   }));
-  const result = (id: string, group: boolean) => ({
-    id,
+  const base = {
+    home: HOME,
+    product: "openclaw" as const,
+    bots,
+    stopped: false,
+    undoing: false,
+    current: null,
+  };
+  const result = {
+    id: "i1",
     status: "done" as const,
-    bots: bots
-      .filter((each) => first.has(each.source) === group)
-      .map((each) => ({
-        source: each.source,
-        botId: ids[each.source] as string,
-        came: { chats: 1 },
-        left: {},
-        paused: 0,
-      })),
-  });
-  const base = { home: HOME, product: "openclaw" as const, bots, stopped: false, undoing: false };
-  const going = (id: string, done: number, total: number): EngineImport => ({
-    id,
-    product: "openclaw",
-    bots: { done, total },
-    chats: { done, total },
-    messages: { done: 0 },
-  });
-  const one = [result("i1", true)];
+    bots: bots.map((each) => ({
+      source: each.source,
+      botId: ids[each.source] as string,
+      came: { chats: 1 },
+      left: {},
+      paused: 0,
+    })),
+  };
   return [
     "choose",
-    {
-      run: {
-        ...base,
-        queue: ["claude", "codex"],
-        imports: [],
-        current: null,
-        results: [],
-        starting: true,
+    { run: { ...base, starting: true } },
+    ...[0, 1, 2, 3].map((done) => ({
+      run: { ...base, current: "i1" },
+      running: {
+        id: "i1",
+        product: "openclaw" as const,
+        bots: { done, total: bots.length },
+        chats: { done, total: bots.length },
+        messages: { done: 0 },
       },
-    },
-    {
-      run: { ...base, queue: ["codex"], imports: ["i1"], current: "i1", results: [] },
-      running: going("i1", 0, 2),
-    },
-    {
-      run: { ...base, queue: ["codex"], imports: ["i1"], current: "i1", results: [] },
-      running: going("i1", 1, 2),
-    },
-    {
-      run: {
-        ...base,
-        queue: ["codex"],
-        imports: ["i1"],
-        current: null,
-        results: one,
-        starting: true,
-      },
-    },
-    {
-      run: { ...base, queue: [], imports: ["i1", "i2"], current: "i2", results: one },
-      running: going("i2", 1, 3),
-    },
-    {
-      run: {
-        ...base,
-        queue: [],
-        imports: ["i1", "i2"],
-        current: null,
-        results: [...one, result("i2", false)],
-      },
-    },
+    })),
+    { run: { ...base, result } },
   ];
 }
 
-/**
- * Two ends a run can have short of every result: stopped after its first group, the second never
- * run; and a start the engine never confirmed, with no result at all.
- */
 function shortEnds(previews: ImportBotPreview[], ids: Record<string, string>): At[] {
-  const all = steps(previews, ids);
-  const first = all[4] as { run: BringRun };
+  const { run } = steps(previews, ids).at(-1) as { run: BringRun };
+  const { result, ...base } = run;
   return [
-    { run: { ...first.run, queue: [], starting: false, stopped: true } },
-    { run: { ...first.run, queue: [], starting: false, results: [], unconfirmed: true } },
+    {
+      run: {
+        ...base,
+        stopped: true,
+        result: { id: "i1", status: "stopped", bots: result!.bots.slice(0, 2) },
+      },
+    },
+    { run: { ...base, unconfirmed: true } },
   ];
 }
 
@@ -414,14 +377,8 @@ describe("a bot's face from the press to the end of the run", () => {
           : await listedFace(each),
       ),
     );
-    // Before any result, and for the second group until its own.
-    for (const step of [0, 1, 2, 3])
+    for (const step of [0, 1, 2, 3, 4, 5])
       expect([step, seen[step]!.map((row) => row.face)]).toEqual([step, listed]);
-    for (const step of [4, 5])
-      expect([step, seen[step]!.map((row) => row.face)]).toEqual([
-        step,
-        [...rail.slice(0, 2), ...listed.slice(2)],
-      ]);
     expect([6, seen[6]!.map((row) => row.face)]).toEqual([6, rail]);
   });
 
@@ -437,8 +394,8 @@ describe("a bot's face from the press to the end of the run", () => {
       before,
       before,
       before,
-      after,
-      after,
+      before,
+      before,
       after,
     ]);
   });
@@ -452,7 +409,7 @@ describe("a bot's face from the press to the end of the run", () => {
     // No Open while the run is under way, and Open for each bot once it is here.
     expect(said.map((step) => step.opens)).toEqual([0, 0, 0, 0, 0, 0, 5]);
 
-    // Stopped after the first group: only its two bots are here to open. Never confirmed: none.
+    // Stopped after two bots: only those two are here to open. Never confirmed: none.
     const ends = await walk(ALL, LISTED, IDS, shortEnds(LISTED, IDS));
     expect(ends.said).toEqual((await walk(ALL, older, IDS, shortEnds(older, IDS))).said);
     expect(ends.map((shown) => shown.map((row) => row.name))).toEqual([

@@ -162,7 +162,8 @@
     linear-gradient(#000 0 0);
 }
 
-.presence[data-state="working"]::before {
+/* A creature at work sits at its laptop (avatar.ts); only a bot's own picture keeps the ring. */
+.presence[data-kind="image"][data-state="working"]::before {
   opacity: 1;
   animation: orbit var(--loop-work) linear infinite;
 }
@@ -179,6 +180,11 @@
   top: -3px;
   right: -3px;
   box-shadow: 0 0 0 2px var(--presence-surface, var(--bg));
+}
+
+/* A waiting creature asks with its own question, where the badge would cover it. */
+.presence:has([data-part="question"]) > .glyph[data-state="waiting"] {
+  display: none;
 }
 
 /* The status line ----------------------------------------------------------- */
@@ -651,6 +657,59 @@ div.status-line:hover {
 }
 
 /* The shelf above the pill. */
+.conversation .notice-shelf:not([data-folded]) :is(.c-composer-notes, .saved-wait) {
+  width: auto;
+  margin-inline: calc(-1 * var(--composer-gutter));
+}
+
+.notice-shelf[data-folded] .c-composer-notes {
+  padding-inline: 0;
+}
+
+.notice-shelf[data-folded] {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.notice-shelf[data-folded] .notice-stack {
+  min-width: 0;
+  flex: 1;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.notice-shelf[data-folded] .composer-shelf {
+  margin-bottom: 0;
+}
+
+.notice-shelf[data-folded] > .unfold {
+  flex: none;
+  min-height: 40px;
+}
+
+.notice-shelf[data-folded="true"] {
+  :is(.c-composer-notes, .composer-shelf, .shelf-notices):not(:has([data-newest])),
+  :is(.c-composer-note, .saved-wait, .shelf-row):not([data-newest]),
+  .shelf-clear {
+    display: none;
+  }
+
+  .c-composer-note {
+    flex-wrap: nowrap;
+  }
+
+  .c-composer-note p,
+  .saved-wait .other-wrap,
+  .shelf-row .shelf-text {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .composer-shelf {
   display: flex;
   flex-direction: column;
@@ -866,6 +925,40 @@ div.status-line:hover {
   box-shadow:
     inset 0 0 0 2px var(--accent-line),
     0 0 0 3px var(--accent-soft);
+}
+
+/* A file held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
+.file-drop {
+  position: absolute;
+  inset: 8px;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--bg-scrim);
+  box-shadow:
+    inset 0 0 0 2px var(--accent-line),
+    0 0 0 3px var(--accent-soft);
+  pointer-events: none;
+  animation: wait-in 120ms var(--ease-out);
+}
+
+.file-drop p {
+  margin: 0 16px;
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  color: var(--text);
+  font-size: var(--text-md);
+  text-align: center;
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-drop {
+    animation: none;
+  }
 }
 
 @keyframes thread-in {
@@ -1328,6 +1421,8 @@ div.status-line:hover {
   left: 50%;
   z-index: 70;
   width: min(420px, calc(100vw - 32px));
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
   padding: 16px 18px;
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
@@ -1342,6 +1437,7 @@ div.status-line:hover {
 
 .shortcuts-title {
   margin: 0 0 10px;
+  font-size: inherit;
   font-weight: var(--weight-strong);
 }
 
@@ -1607,6 +1703,18 @@ button.reaction {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The question above an answer, pressed open: all of it. */
+.reply-quote[data-open] {
+  align-items: flex-start;
+}
+
+.reply-quote[data-open] > span {
+  min-width: 0;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .reply-quote .icon {
@@ -2381,6 +2489,7 @@ button.reaction {
 }
 
 /* A page or code a bot handed over, under its file's row (#1370). */
+.bot-files .bot-file:has(+ .handed-page),
 .handed {
   width: min(100%, 640px);
 }
@@ -2388,11 +2497,17 @@ button.reaction {
 /* A page's frame: a fixed, modest height with its own scroll. The page is drawn on white, as
    pages expect, in either theme. */
 .handed-stage {
-  height: 320px;
+  height: 448px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-inset);
+}
+
+@container main (max-width: 560px) {
+  .handed-stage {
+    height: 480px;
+  }
 }
 
 .page-frame {
@@ -2513,4 +2628,138 @@ button.reaction {
 .fresh-start > small {
   font-size: inherit;
   color: var(--text-faint);
+}
+
+.quote-action {
+  position: absolute;
+  z-index: 5;
+  max-width: calc(100% - 8px);
+}
+
+.quote-back {
+  align-self: flex-start;
+  margin: 6px 16px 10px;
+}
+
+.transcript-wrap:has(.quote-back) .jump-latest {
+  bottom: 54px;
+}
+
+.quote-action > .button,
+.quote-box {
+  box-shadow: var(--shadow-pop);
+}
+
+.quote-box {
+  width: 320px;
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+.quote-box textarea,
+.quoted-passage textarea {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.quote-box textarea:focus,
+.quoted-passage textarea:focus {
+  outline: 2px solid var(--accent-line);
+}
+
+.quote-buttons,
+.quote-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quote-buttons {
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+::highlight(quoting),
+::highlight(quoted) {
+  background: color-mix(in srgb, var(--accent-line) 34%, transparent);
+}
+
+.composer-quotes:has(.quoted-passage) {
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.quoted-passage {
+  min-width: 0;
+  flex-basis: 100%;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chips .quoted-passage {
+  padding-left: 8px;
+  border-left: 2px solid var(--accent-line);
+}
+
+.quote-row .unfold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.quote-row .unfold b {
+  flex: none;
+  max-width: 45%;
+  text-align: left;
+}
+
+.quote-row .unfold span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+
+.quoted-passage p {
+  margin: 3px 0;
+}
+
+.sent-quotes .quoted-passage > button {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  box-shadow: inset 3px 0 var(--accent-line);
+  background: var(--bg-selected);
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.sent-quotes .quoted-passage b {
+  display: block;
+  font-size: var(--text-xs);
+}
+
+.sent-quotes .quoted-passage p {
+  padding: 3px 10px;
+  font-size: var(--text-base);
 }

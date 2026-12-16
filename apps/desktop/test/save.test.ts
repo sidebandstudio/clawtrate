@@ -50,7 +50,7 @@ vi.mock("electron", () => {
   class BrowserWindow {
     static getAllWindows = () => [];
     static fromWebContents = () => null;
-    webContents = { send() {}, isDestroyed: () => false };
+    webContents = { send() {}, on() {}, isDestroyed: () => false };
     on() {}
     once() {}
     loadFile() {}
@@ -73,7 +73,7 @@ vi.mock("electron", () => {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
-    Menu: { buildFromTemplate: () => ({}) },
+    Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
     Tray: class {
       setTitle() {}
       setContextMenu() {}

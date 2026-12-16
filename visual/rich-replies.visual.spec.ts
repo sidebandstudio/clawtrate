@@ -112,8 +112,25 @@ async function reply(page: Page, text: string, attach = false, theme: "light" | 
   await settle(page);
 }
 
+// A drawing with only a viewBox and its title at the top edge: a wide one, and a square one
+// with a line of words before it, as tall as its frame allows.
+const ridge = (width: number) =>
+  `<svg viewBox="0 0 ${width} 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The ridge trail">
+<rect width="${width}" height="300" fill="#142733"/>
+<text x="${width / 2}" y="44" text-anchor="middle" font-size="32" fill="#f4fbff">North ridge</text>
+<path fill="#375d61" d="M0 220 240 150 495 230 690 170 900 190V300H0Z"/>
+</svg>`;
+const drawing = fence("svg preview", ridge(900));
+const captioned = fence("svg preview", "From the car park\n" + ridge(300));
+
 const missing =
   "## Take the ridge trail\n\nThe bridges are closed for repairs. The ridge takes **20 minutes** longer. I saved the report with the trail crew’s notes.\n\n[Open the Word draft](sandbox:/out/trail-report.docx)";
+
+const workspaceLinks = [
+  "## Router and deploy paths",
+  "Check [the router config](src/router/config.ts#L42), the [retry window](src/router/config.ts#L42-L50), [deploy notes](./docs/deploy.md), and [the old draft](file:///other/trail-report.docx).",
+  "Already named: [`src/router/config.ts:42`](src/router/config.ts#L42) and [See ./docs/deploy.md](./docs/deploy.md).",
+].join("\n\n");
 
 for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
   test.describe(`Rich replies at ${size.name}`, () => {
@@ -124,28 +141,130 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       await expect(frame.contentFrame().getByText("North ridge", { exact: true })).toBeVisible();
       await expect(page).toHaveScreenshot(`rich-reply-dark-${size.name}.png`);
     });
-    test("F-115: a draft shared as a path", async ({ page }) => {
-      await reply(page, missing);
-      const ask = page.getByRole("button", { name: "Ask for file" });
-      await expect(ask).toBeVisible();
-      await expect(page).toHaveScreenshot(`rich-path-dark-${size.name}.png`);
-      const field = page.getByTestId("composer-input");
-      await field.fill("Keep the second paragraph.");
-      await ask.click();
-      await expect(field).toBeFocused();
-      const request =
-        "Keep the second paragraph.\n\nPlease attach the original file “trail-report.docx” here, including its comments.";
-      await expect(field).toHaveValue(request);
-      await ask.click();
-      await expect(field).toHaveValue(request);
-      await expect(page.locator('[data-role="user"].turn')).toHaveCount(1);
-      const commands = await page.evaluate(() =>
-        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.map(
-          (command) => command.type,
+    test("F-065: a drawing with only a viewBox fits its frame, title included", async ({
+      page,
+    }) => {
+      await reply(page, drawing + "\n\n" + captioned);
+      const frames = page.getByTestId("page-frame");
+      await expect(frames).toHaveCount(2);
+      for (const frame of await frames.all()) {
+        const svg = frame.contentFrame().locator("svg");
+        await expect(svg).toBeVisible();
+        const fits = await svg.evaluate((svg) => {
+          const box = svg.getBoundingClientRect();
+          const view = svg.ownerDocument.documentElement;
+          return (
+            box.top >= 0 &&
+            box.left >= 0 &&
+            box.bottom <= view.clientHeight &&
+            box.right <= view.clientWidth
+          );
+        });
+        expect(fits).toBe(true);
+      }
+      await expect(page).toHaveScreenshot(`rich-drawing-dark-${size.name}.png`);
+    });
+    test("F-065: in dark mode a drawing shorter than its frame sits on its card, white only behind its own box, and words beside it read light", async ({
+      page,
+    }) => {
+      await reply(page, drawing);
+      const frame = page.getByTestId("page-frame");
+      const svg = frame.contentFrame().locator("svg");
+      await expect(svg).toBeVisible();
+      const [drawn, framed] = await Promise.all([svg.boundingBox(), frame.boundingBox()]);
+      expect(drawn!.height).toBeLessThan(framed!.height - 20);
+      const behind = await Promise.all(
+        [frame, frame.contentFrame().locator("html"), frame.contentFrame().locator("body")].map(
+          (box) => box.evaluate((box) => getComputedStyle(box).backgroundColor),
         ),
       );
-      expect(commands).not.toContain("sendMessage");
-      expect(commands).not.toContain("readChatFile");
+      expect(behind).not.toContain("rgb(255, 255, 255)");
+      await expect(svg).toHaveCSS("background-image", /rgb\(255, 255, 255\)/);
+      await expect(frame.contentFrame().locator("body")).not.toHaveCSS("color", "rgb(0, 0, 0)");
+    });
+    test("F-065: in dark mode a drawing with no fill or background of its own stays black on white", async ({
+      page,
+    }) => {
+      await reply(
+        page,
+        fence(
+          "svg preview",
+          '<svg viewBox="0 0 300 100" xmlns="http://www.w3.org/2000/svg"><text x="20" y="60">North ridge</text></svg>',
+        ),
+      );
+      const svg = page.getByTestId("page-frame").contentFrame().locator("svg");
+      await expect(svg.locator("text")).toHaveCSS("fill", "rgb(0, 0, 0)");
+      await expect(svg).toHaveCSS("background-image", /rgb\(255, 255, 255\)/);
+    });
+    test("F-065: a drawing's own background wins over the white behind its box", async ({
+      page,
+    }) => {
+      await reply(
+        page,
+        fence(
+          "svg preview",
+          '<svg viewBox="0 0 300 100" xmlns="http://www.w3.org/2000/svg"><style>svg{background:#142733}</style><text x="20" y="60" fill="#fff">North ridge</text></svg>',
+        ),
+      );
+      const svg = page.getByTestId("page-frame").contentFrame().locator("svg");
+      await expect(svg).toHaveCSS("background-color", "rgb(20, 39, 51)");
+      await expect(svg).toHaveCSS("background-image", "none");
+    });
+    test("F-115: a path the engine didn't hand keeps its label and shows its path in code, with no card and nothing to press", async ({
+      page,
+    }) => {
+      await reply(page, missing);
+      const answer = page.locator('[data-item="answer"]');
+      await expect(
+        answer.getByText("Open the Word draft (sandbox:/out/trail-report.docx)", { exact: true }),
+      ).toBeVisible();
+      await expect(answer.locator("code")).toHaveText("sandbox:/out/trail-report.docx");
+      await expect(answer.getByRole("link")).toHaveCount(0);
+      await expect(answer.getByRole("button", { name: /Word draft|trail-report/ })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Ask for file" })).toHaveCount(0);
+      await expect(answer).not.toContainText("Path only");
+      await expect(page).toHaveScreenshot(`rich-path-dark-${size.name}.png`);
+    });
+    test("F-115: a workspace file link keeps its label and shows its path in code", async ({
+      page,
+    }) => {
+      await reply(page, workspaceLinks);
+      const md = page.locator('[data-item="answer"] [data-markdown]');
+      await expect(md.getByRole("link")).toHaveCount(0);
+      await expect(md.getByRole("button")).toHaveCount(0);
+      await expect(md).not.toContainText("file://");
+      const paragraphs = md.locator("p");
+      await expect(paragraphs.nth(0)).toHaveText(
+        "Check the router config (src/router/config.ts:42), the retry window (src/router/config.ts:42-50), deploy notes (./docs/deploy.md), and the old draft (/other/trail-report.docx).",
+      );
+      await expect(paragraphs.nth(1)).toHaveText(
+        "Already named: src/router/config.ts:42 and See ./docs/deploy.md.",
+      );
+      const measured = await md.evaluate((root) => {
+        const box = root.getBoundingClientRect();
+        const bodyFont = getComputedStyle(root.querySelector("p")!).fontFamily;
+        return [...root.querySelectorAll("code")].map((code) => {
+          const style = getComputedStyle(code);
+          const rects = [...code.getClientRects()];
+          return {
+            text: code.textContent,
+            lines: rects.length,
+            mono: style.fontFamily !== bodyFont,
+            hasFill: style.backgroundColor !== "rgba(0, 0, 0, 0)",
+            inside:
+              rects.length > 0 &&
+              rects.every((r) => r.left >= box.left - 0.5 && r.right <= box.right + 0.5),
+          };
+        });
+      });
+      expect(measured).toEqual([
+        { text: "src/router/config.ts:42", lines: 1, mono: true, hasFill: true, inside: true },
+        { text: "src/router/config.ts:42-50", lines: 1, mono: true, hasFill: true, inside: true },
+        { text: "./docs/deploy.md", lines: 1, mono: true, hasFill: true, inside: true },
+        { text: "/other/trail-report.docx", lines: 1, mono: true, hasFill: true, inside: true },
+        { text: "src/router/config.ts:42", lines: 1, mono: true, hasFill: true, inside: true },
+      ]);
+      await expect(page).toHaveScreenshot(`rich-workspace-links-dark-${size.name}.png`);
     });
   });
 }
@@ -449,25 +568,19 @@ test.describe("Using rich replies", () => {
         };
       });
     }, TASK);
-    await expect(page.getByTestId("reply-path")).toHaveCount(3);
-    await expect(page.getByText("File unavailable in this task")).toHaveCount(2);
+    // Unmatched handoffs stay words alone; an unhanded file path keeps its label and path in code.
+    for (const words of ["wrong machine", "wrong task"])
+      await expect(page.getByText(words, { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("old draft (/other/trail-report.docx)", { exact: true }),
+    ).toBeVisible();
+    await expect(page.locator('[data-item="again"] code')).toHaveText("/other/trail-report.docx");
+    await expect(page.getByText("File unavailable in this task")).toHaveCount(0);
     const open = page.locator("button.reply-file-link");
+    await expect(open).toHaveCount(1);
     await expect(open).toHaveAccessibleName("trail-report.docx");
     await open.click();
     await expect(page.getByTestId("artifact-reader")).toHaveAttribute("data-body", "docx");
     await expect(page.getByRole("heading", { name: "Trail maintenance report" })).toBeVisible();
-  });
-
-  test("F-115: a read-only conversation never offers to ask for a file", async ({ page }) => {
-    await reply(page, missing);
-    await page.evaluate(() => {
-      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-      clawtrateFixture.setState((state) => ({
-        ...state,
-        connection: { ...state.connection, canWrite: false },
-      }));
-    });
-    await expect(page.getByTestId("reply-path")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Ask for file" })).toHaveCount(0);
   });
 });

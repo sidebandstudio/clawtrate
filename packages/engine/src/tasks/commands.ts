@@ -3,7 +3,16 @@ import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
-import type { Command, Decider, Decision, NewEffect, NewEvent, StateView, Task } from "../types.ts";
+import type {
+  Command,
+  Decider,
+  Decision,
+  Message,
+  NewEffect,
+  NewEvent,
+  StateView,
+  Task,
+} from "../types.ts";
 
 /** A title made from a message is cut to this many characters. */
 export const TITLE_MAX_CHARS = 60;
@@ -38,6 +47,20 @@ export function titleFrom(text: string): string {
     .map((each) => each.trim())
     .find((each) => /[\p{L}\p{N}]/u.test(each));
   return line === undefined ? UNTITLED : cutAtWord(line, TITLE_MAX_CHARS);
+}
+
+/**
+ * The person's messages a task is named from: the first this many. While the task keeps its
+ * first-message name, its bot's agent is asked again at each of them.
+ */
+export const NAME_FROM_MESSAGES = 3;
+
+/**
+ * In a task holding a conversation brought over, only what came after its last `fresh-start` line
+ * counts; every other line is passed over, as the engine's and never the person's or the bot's.
+ */
+export function ownMessages(all: readonly Message[]): readonly Message[] {
+  return all.slice(all.findLastIndex((message) => message.line?.kind === "fresh-start") + 1);
 }
 
 /** Named from the message being sent, when it has no name yet. */
@@ -161,8 +184,9 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
       if (state.activeTurns(task.id).length > 0)
-        return { refused: "That task has a turn running." };
-      if (open.length > 0) return { refused: "That task has a question open." };
+        return { refused: "That task has a turn running.", refusedKind: "active-run" };
+      if (open.length > 0)
+        return { refused: "That task has a question open.", refusedKind: "active-run" };
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
     const stopped = stopTurns(state, task.id);

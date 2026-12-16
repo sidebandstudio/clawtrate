@@ -34,7 +34,9 @@ export const SHARED_COLOR_TOKENS = [
   "danger-line",
 ] as const;
 
-export type ColorToken = (typeof SHARED_COLOR_TOKENS)[number] | "button-fill";
+// A secondary button's fill and line. Grey reads as disabled on light, so there the button
+// takes the surface and a hairline; on dark its grey shows on every surface and needs no line.
+export type ColorToken = (typeof SHARED_COLOR_TOKENS)[number] | "button-fill" | "button-line";
 export type Palette = Record<ColorToken, string>;
 
 export const LIGHT: Palette = {
@@ -42,13 +44,14 @@ export const LIGHT: Palette = {
   "bg-rail": "#f6f6f5",
   "bg-raised": "#ffffff",
   "bg-bubble": "#f0f0ee",
-  "bg-inset": "#f0f0ee",
+  "bg-inset": "#e0e0dd",
   "bg-code": "rgba(17, 18, 19, 0.06)",
   "bg-hover": "rgba(17, 18, 19, 0.05)",
   "bg-selected": "rgba(17, 18, 19, 0.08)",
   "bg-inverse": "#111213",
   "bg-scrim": "rgba(17, 18, 19, 0.22)",
-  "button-fill": "#cececc",
+  "button-fill": "#ffffff",
+  "button-line": "rgba(17, 18, 19, 0.16)",
   border: "rgba(17, 18, 19, 0.09)",
   "border-strong": "rgba(17, 18, 19, 0.16)",
   text: "#111213",
@@ -80,6 +83,7 @@ export const DARK: Palette = {
   "bg-inverse": "#f3f3f2",
   "bg-scrim": "rgba(0, 0, 0, 0.5)",
   "button-fill": "#3e3f41",
+  "button-line": "transparent",
   border: "rgba(255, 255, 255, 0.08)",
   "border-strong": "rgba(255, 255, 255, 0.16)",
   text: "#f3f3f2",

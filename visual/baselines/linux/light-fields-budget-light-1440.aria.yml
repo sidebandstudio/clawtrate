@@ -1,0 +1,129 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+        - listitem:
+          - button "Disk almost full on the media box"
+          - button "Settle Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+          - button "Settle Weekly backup check"
+        - listitem:
+          - button "Certificate renewal warning"
+          - button "Settle Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+          - button "Settle Router firmware"
+        - listitem:
+          - button "Main"
+        - listitem:
+          - button "Show all 15"
+        - listitem:
+          - button "Settled"
+  - status
+  - button "Routines"
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Back"
+  - heading "Settings" [level=2]
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - region "Bot settings":
+    - button "Back to settings"
+    - heading "Usage" [level=3]
+    - heading "Budget" [level=4]
+    - group "Otto's budget":
+      - radiogroup "Period":
+        - radio "Daily"
+        - radio "Weekly" [checked]
+      - text: Tokens
+      - button "About Tokens"
+      - textbox "Tokens": 2,500,000
+      - paragraph: "A warning only: nothing on the gateway stops a bot at its budget."
+      - button "Save budget"
+      - button "Cancel"
+      - button "Remove budget"
+    - heading "Usage" [level=4]
+    - radiogroup "Period":
+      - radio "Today"
+      - radio "This week" [checked]
+      - radio "30 days"
+    - term: Input
+    - definition: 322,000 tokens
+    - term: Output
+    - definition: 51,000 tokens
+    - term: Cache read
+    - definition: 1,244,900 tokens
+    - term: Cache write
+    - definition: 22,100 tokens
+    - term: Total
+    - definition: 1,640,000 tokens
+    - term: Cost
+    - definition: About $3.29
+    - heading "By source" [level=4]
+    - list:
+      - 'listitem "Messages from people: 1,240,000 tokens"': Messages from people
+      - 'listitem "Routines: 312,000 tokens"': Routines
+      - 'listitem "Messages from other bots: 41,200 tokens"': Messages from other bots
+      - 'listitem "Not attributed: 46,800 tokens"': Not attributed
+    - paragraph: "Messages from people: runs a person's message started. Routines: runs whose task is a routine's. Messages from other bots: runs a send's result names. The rest is not attributed, never charged to one message."
+    - heading "By task" [level=4]
+    - term: Disk almost full on the media box
+    - definition: 787,200 tokens
+    - term: Weekly backup check
+    - definition: 360,800 tokens
+    - term: Weekly cleanup
+    - definition: 311,600 tokens
+    - term: Certificate renewal warning
+    - definition: 82,000 tokens
+    - term: 2 more tasks
+    - definition: Not listed
+    - heading "Context" [level=4]
+    - term: "'Main'"
+    - definition: Unavailable
+    - paragraph: "The latest prompt the gateway reported for this task, against the model's context window; a reply's output isn't part of it. Breakdown unavailable: what fills it, history, memory or tools, isn't reported."
+  - status
+- status

@@ -673,3 +673,78 @@ h2.wbl-title {
 .bring-stack > .creature + .creature {
   margin-left: -9px;
 }
+
+/* More agents: the agents that aren't on the computer, folded under one quiet row at the end of
+   the card. Its words carry a small chevron that turns, and no fill. */
+.fr-more {
+  border-top: 1px solid var(--border);
+}
+
+.fr-more-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fr-more-toggle:hover {
+  color: var(--text);
+}
+
+.fr-more-toggle svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transition: transform 160ms ease-out;
+}
+
+.fr-more-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.fr-more + .fr-agent {
+  border-top: 1px solid var(--border);
+}
+
+/* The folded rows come in and go on opacity and a small lift, nothing else. */
+.fr-agent[data-fold="in"] {
+  animation: fr-fold-in 160ms ease-out;
+}
+
+.fr-agent[data-fold="out"] {
+  animation: fr-fold-out 140ms ease-in forwards;
+}
+
+@keyframes fr-fold-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes fr-fold-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fr-more-toggle svg {
+    transition: none;
+  }
+
+  .fr-agent[data-fold] {
+    animation: none;
+  }
+}

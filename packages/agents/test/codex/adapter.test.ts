@@ -220,6 +220,20 @@ describe("the Codex adapter", () => {
     play.player.finish();
   });
 
+  it("F-721: a file change's approval names the files its item is changing", async () => {
+    const play = playCodex("file_change_declined");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Write hello to notes.txt."));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    expect(request.action).toEqual({
+      kind: "file_change",
+      paths: [expect.stringMatching(/\/notes\.txt$/)],
+    });
+    await session.respond({ requestId: request.id, answer: { optionId: "decline" } });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
   it("reports each file a patch made, changed, removed or moved, one outside the folder too", async () => {
     // Hand-made: no recording has a patch that does all of these.
     const play = playCodex("file_changes");

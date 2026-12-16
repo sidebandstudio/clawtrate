@@ -10,7 +10,7 @@ import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
 import { IMPORT_COMMANDS, IMPORT_MOVED, IMPORT_STILL_RUNNING } from "../src/commands/imports.ts";
-import { RETRY_FIRST_MS } from "../src/index.ts";
+import { createStartRecovery, RETRY_FIRST_MS } from "../src/index.ts";
 import type { Viewer } from "../src/session.ts";
 import { engine, peer, stamp, until } from "./engine.ts";
 
@@ -115,6 +115,29 @@ describe("bringing bots over through the client", () => {
     ]);
   });
 
+  it("gives each thing that stayed behind, item by item, as the engine lists it", async () => {
+    const { result } = await broughtOver();
+    const pebble = result.bots[0]!;
+    expect(pebble.items).toContainEqual({
+      code: "linkedFiles",
+      where: join("workspace", "secret.md"),
+    });
+    const listed: Record<string, number> = {};
+    for (const item of pebble.items ?? [])
+      listed[item.code] = (listed[item.code] ?? 0) + (item.count ?? 1);
+    expect(listed).toEqual(pebble.left);
+  });
+
+  it("reads no routines for a run that brought none over", async () => {
+    const { me, second } = await addedLater();
+    expect(second.bots[0]!.came.schedules).toBeUndefined();
+    const read = vi.spyOn(me.client, "read");
+    await me.apply({ type: "importResult", importId: second.importId });
+    expect(read.mock.calls.map(([kind]) => kind)).toEqual(["import.result"]);
+    // Pebble's routines from the first run are still paused: not read, so not said as none.
+    expect(second.bots[0]).not.toHaveProperty("paused");
+  });
+
   it("says which routines came over paused by their reason, and draws the main chat's line", async () => {
     const { me, result } = await broughtOver();
     // Pebble's routines came over, each paused because it came over (`pausedReason`).
@@ -149,6 +172,38 @@ describe("bringing bots over through the client", () => {
     // Nor is it a search result.
     const found = await me.apply({ type: "searchMessages", query: "brought over", botId: null });
     expect(found.hits).toEqual([]);
+  });
+
+  it("F-751: one Undo removes both bots of a run across two agents", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [found] = await me.apply({ type: "importHomes" });
+    const home = found!.id;
+    const preview = await me.apply({ type: "importPreview", home });
+    const bots = preview.bots.map((bot) => bot.source);
+    const { importId } = await me.apply({
+      type: "importStart",
+      home,
+      bots,
+      agent: { [bots[0]!]: "codex", [bots[1]!]: "claude" },
+    });
+    if (importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    const result = await me.apply({ type: "importResult", importId });
+    expect(result.bots.map((bot) => bot.source)).toEqual(bots);
+    expect(me.client.state.accounts.bindings.map((binding) => binding.provider)).toEqual([
+      "codex",
+      "claude",
+    ]);
+    expect(await me.apply({ type: "importUndo", importId, sources: bots })).toEqual({
+      removed: 2,
+      notRemoved: 0,
+      unsure: 0,
+    });
+    await until(me.client, (state) => state.bots.length === 0);
   });
 
   it("undoes only the bots that run made", async () => {
@@ -570,18 +625,18 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     },
   );
 
-  it("is the same import when the transport sends a cut-off start again under its id", async () => {
+  it("F-782: sends a cut-off start once, never again under its id, and finds the import it made by a read", async () => {
     const made = makeHome();
     const { address } = await engine([], {
       importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
     });
-    const me = await peer(address);
+    const me = await peer(address, { recovery: createStartRecovery() });
     const [home] = await me.apply({ type: "importHomes" });
     const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
       (bot) => bot.source,
     );
-    // Cut right after the start goes: the engine may have taken it, the answer is lost.
-    me.cut.after = (frame) => frame.kind === "import.start";
+    // The engine takes it; its answer is held, and the socket cut: the answer is lost.
+    me.hold.when = (frame) => frame.t === "result" && String(frame.id).startsWith("import-start:");
     const starting = me.apply({
       type: "importStart",
       home: home!.id,
@@ -589,23 +644,38 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
       agent: "codex",
       stamp: stampOf(me.client.state),
     });
+    await vi.waitFor(() => expect(me.hold.frames).toHaveLength(1));
+    me.hold.when = null;
+    me.sockets.at(-1)!.socket.terminate();
     await until(me.client, (state) => state.connection.status === "reconnecting");
     me.clock.advance(2 * RETRY_FIRST_MS);
-    const { importId } = await starting;
-    // Sent twice under one id; the engine's record gives back its one receipt: one import.
-    const ids = me.sockets
+    await until(me.client, (state) => state.connection.status === "connected");
+    const started = await starting;
+    // One frame: it never goes again, under its id or any other.
+    const frames = me.sockets
       .flatMap(({ sent }) => sent)
-      .filter((frame) => frame.kind === "import.start")
-      .map((frame) => frame.id);
-    expect(ids).toHaveLength(2);
-    expect(ids[1]).toBe(ids[0]);
-    expect(importId).not.toBeNull();
+      .filter((frame) => frame.kind === "import.start");
+    expect(frames).toHaveLength(1);
+    expect(started).toMatchObject({ importId: null, unconfirmed: true });
+    const { connection } = me.client.state;
+    const found = await me.apply({
+      type: "importStarted",
+      ref: (started as { ref: string }).ref,
+      stamp: {
+        gatewayId: connection.gatewayId,
+        target: connection.target,
+        hello: connection.hello,
+      },
+    });
+    if (found.state !== "started") throw new Error(`read as ${found.state}`);
     await until(me.client, (state) => state.engineImport === undefined && state.bots.length === 2);
-    expect((await me.apply({ type: "importResult", importId: importId! })).status).toBe("done");
+    expect((await me.apply({ type: "importResult", importId: found.importId })).status).toBe(
+      "done",
+    );
     expect(me.client.state.bots).toHaveLength(2);
   });
 
-  it("sends a cut-off start to no other engine at the same address, and says it is unconfirmed", async () => {
+  it("F-782: sends a cut-off start to no other engine at the same address, and says it is unconfirmed", async () => {
     const made = makeHome();
     const importFrom = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
     const old = await engine([], { importFrom });
@@ -626,7 +696,7 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     await old.close();
     await engine([], { port: old.port, importFrom });
     me.clock.advance(2 * RETRY_FIRST_MS);
-    expect(await starting).toEqual({ importId: null, unconfirmed: true });
+    expect(await starting).toMatchObject({ importId: null, unconfirmed: true });
     expect(me.sockets.at(-1)!.sent.some((frame) => frame.kind === "import.start")).toBe(false);
   });
 

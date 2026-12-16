@@ -1,5 +1,6 @@
 // A followed task's record as the transcript an open task draws.
 import {
+  type AnsweredQuestion,
   cleanFileName,
   emptyActivity,
   type EngineLine,
@@ -17,7 +18,8 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
-import { approvalCard, drawnAs, questionCard } from "./cards.ts";
+import { RESTARTED_LINE } from "@clawtrate/engine/wire";
+import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { type Messaged, runOf } from "./runs.ts";
 
@@ -77,7 +79,16 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
         ],
       }
     : {
-        files: [{ artifactId: file.id, name, mimeType: file.type, sizeBytes: file.size, ...sent }],
+        files: [
+          {
+            artifactId: file.id,
+            name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            ...sent,
+            ...(file.updates && { updates: file.updates }),
+          },
+        ],
       };
 }
 
@@ -159,10 +170,42 @@ function followsOf(record: TaskRecord, message: Message): string | undefined {
   return callsOf(record, message.turnId)[before - 1]?.id;
 }
 
-/** `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's. */
-function itemOf(message: Message, brief: boolean, followsCall: string | undefined): TranscriptItem {
+/**
+ * A person's answer to a bot's question (`Message.answers`), as its item draws it: the question,
+ * and the answer in the person's words, both from the question's record. Null when the message
+ * answers none, or the record doesn't hold that question: then the message is drawn as it is.
+ */
+function answerOf(
+  record: TaskRecord,
+  message: Message,
+): { answers: AnsweredQuestion; words: string } | null {
+  const answers = message.answers;
+  if (message.role !== "person" || answers === undefined) return null;
+  const request = record.requests.find(
+    (each) => each.turnId === answers.turnId && each.id === answers.requestId,
+  );
+  if (request === undefined) return null;
+  const words = answerWords(request) ?? message.text;
+  return { answers: { id: cardId(request), question: request.prompt }, words };
+}
+
+/**
+ * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
+ * `answer`: the question it answers and the answer's words (`answerOf`).
+ */
+function itemOf(
+  message: Message,
+  brief: boolean,
+  followsCall: string | undefined,
+  answer: ReturnType<typeof answerOf> = null,
+): TranscriptItem {
   const known = items.get(message);
-  if (known !== undefined && (known.brief === true) === brief && known.followsCall === followsCall)
+  if (
+    known !== undefined &&
+    (known.brief === true) === brief &&
+    known.followsCall === followsCall &&
+    alike(known.answers, answer?.answers)
+  )
     return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
@@ -175,7 +218,7 @@ function itemOf(message: Message, brief: boolean, followsCall: string | undefine
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: message.text },
+        : { kind: "text", text: answer?.words ?? message.text },
     ],
     model: null,
     messageId: message.id,
@@ -186,14 +229,58 @@ function itemOf(message: Message, brief: boolean, followsCall: string | undefine
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.quotes && { quotes: message.quotes }),
+    ...(message.quotes && message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
+    ...(answer === null ? {} : { answers: answer.answers }),
   };
   items.set(message, item);
   return item;
+}
+
+/**
+ * The answers to the bot's questions that no message of the record holds, as an engine from before
+ * it kept them (schema 48) leaves them: each the person's own item, at the time it was given, or
+ * the question's where that engine kept no time for the answer (before schema 47).
+ */
+function unkeptAnswers(record: TaskRecord): TranscriptItem[] {
+  const kept = new Set(
+    record.messages.flatMap(({ answers }) =>
+      answers ? [cardId({ turnId: answers.turnId, id: answers.requestId })] : [],
+    ),
+  );
+  return record.requests.flatMap((request) => {
+    const words = request.status === "answered" ? answerWords(request) : null;
+    if (request.kind !== "question" || words === null || kept.has(cardId(request))) return [];
+    const id = cardId(request);
+    return [
+      {
+        id: `answer:${id}`,
+        role: "user",
+        timestamp: request.answeredAt ?? request.createdAt,
+        blocks: [{ kind: "text", text: words }],
+        model: null,
+        answers: { id, question: request.prompt },
+      } satisfies TranscriptItem,
+    ];
+  });
+}
+
+/** `shown` with each of `more` in time order: before the first item stamped after it. */
+function inTime(shown: TranscriptItem[], more: readonly TranscriptItem[]): TranscriptItem[] {
+  const all = [...shown];
+  for (const each of more) {
+    const at = all.findIndex(
+      (item) =>
+        item.timestamp !== null && each.timestamp !== null && item.timestamp > each.timestamp,
+    );
+    all.splice(at === -1 ? all.length : at, 0, each);
+  }
+  return all;
 }
 
 /** A bot by its id and name, as the state lists it. */
@@ -289,11 +376,18 @@ export function wordsOf(message: Message): string {
   return chips ? message.text.slice(0, tail.index) : message.text;
 }
 
-/** A person's message waiting for the turn before it to end: it can still be taken back. */
-function outgoing(message: Message, turn: Turn): OutgoingMessage {
+/**
+ * A person's message waiting for the turn before it to end: it can still be taken back. An answer
+ * to a question is its words alone (`answerOf`).
+ */
+function outgoing(
+  message: Message,
+  turn: Turn,
+  answer: ReturnType<typeof answerOf>,
+): OutgoingMessage {
   return {
     id: message.id,
-    text: wordsOf(message),
+    text: answer?.words ?? wordsOf(message),
     mode: "queue",
     status: "queued",
     runId: turn.id,
@@ -302,6 +396,7 @@ function outgoing(message: Message, turn: Turn): OutgoingMessage {
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && { replyToId: message.replyTo.messageId }),
   };
 }
@@ -472,12 +567,21 @@ export function transcriptOf(
     // another bot's never does: it is theirs, in place.
     const own = message.role === "person" && senderOf(message) === null && message.id !== brief;
     if (from !== null) incoming.push(from);
-    if (turn !== undefined && own) outbox.push(outgoing(message, turn));
+    if (turn !== undefined && own) outbox.push(outgoing(message, turn, answerOf(record, message)));
     // A system line is drawn from its fields, in place: one of a kind this build does not draw
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;
+    // The run an earlier engine's restart stopped says so itself (`restarted`).
+    else if (message.role === "system" && message.text === RESTARTED_LINE) continue;
     else if (message.role !== "bot" || message.status !== "streaming")
-      shown.push(itemOf(message, message.id === brief, followsOf(record, message)));
+      shown.push(
+        itemOf(
+          message,
+          message.id === brief,
+          followsOf(record, message),
+          answerOf(record, message),
+        ),
+      );
   }
   const drawn = new Set(shown.map((item) => item.id));
   // The tasks whose reply came back here, by each reply's own record of where it was written.
@@ -510,6 +614,7 @@ export function transcriptOf(
   );
   const botId = record.task?.botId ?? null;
   const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
+  const unkept = unkeptAnswers(record);
   return {
     ...emptyActivity,
     runs,
@@ -520,7 +625,7 @@ export function transcriptOf(
     approvalSources: { exec: "ready", plugin: "ready", "system-agent": "ready" },
     sessionKey: key,
     status: record.task === null ? "error" : "ready",
-    items: shown,
+    items: unkept.length === 0 ? shown : inTime(shown, unkept),
     error: record.task === null ? NO_SUCH_TASK : null,
     hasMore: record.earlier,
     // Older messages there are, but no room to keep them: the screen stops asking and says so.

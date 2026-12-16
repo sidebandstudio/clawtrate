@@ -28,7 +28,7 @@ import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChevronIcon } from "../components/icons.tsx";
 import { StatusStrip } from "../components/Strip.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
-import { Txt } from "../components/ui.tsx";
+import { secondaryLine, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presentation/composer.ts";
 import { creationRow } from "../presentation/outbox.ts";
@@ -94,6 +94,7 @@ export function NewTask({
             >
               {!vertical && backMenu && (
                 <ChatMenuButton
+                  round
                   back
                   buttonLabel={back}
                   tint={c.text}
@@ -108,8 +109,6 @@ export function NewTask({
                     top: S["space-2"],
                     width: 44,
                     height: 44,
-                    borderRadius: 22,
-                    backgroundColor: c["button-fill"],
                   }}
                 />
               )}
@@ -130,6 +129,7 @@ export function NewTask({
                   paddingHorizontal: S["space-2"],
                   paddingVertical: S["space-1"],
                   backgroundColor: c["button-fill"],
+                  ...secondaryLine(c),
                   borderRadius: 999,
                 }}
               >

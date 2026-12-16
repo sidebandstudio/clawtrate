@@ -17,6 +17,7 @@ import type {
 } from "../adapter.ts";
 import { isoFromSeconds } from "../codex/failure.ts";
 import { startedTaskOf } from "../engine-tools.ts";
+import { resultText } from "../text.ts";
 import type { Secrets } from "../codex/scrub.ts";
 
 /** The tool whose call is a question to the person; it is shown as a request, not a work item. */
@@ -198,15 +199,6 @@ function describeTool(
       return { kind: "tool_call", title: name, ...(detail ? { detail } : {}) };
     }
   }
-}
-
-function resultText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((part: unknown) => (typeof part === "object" && part ? Reflect.get(part, "text") : null))
-    .filter((text): text is string => typeof text === "string")
-    .join("\n");
 }
 
 const finite = (value: unknown): value is number =>

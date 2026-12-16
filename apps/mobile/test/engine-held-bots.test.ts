@@ -30,6 +30,9 @@ const native = vi.hoisted(() => ({
   /** Times the app put an open sheet away. */
   dismissed: 0,
   reduceMotion: false,
+  splash: vi.fn(),
+  motion: new Set<(reduce: boolean) => void>(),
+  tracking: false,
   /** What moved a swiped row: set at once, or a spring. */
   moves: [] as Array<{ how: "set" | "spring"; to: number }>,
   /** Where Home's list was asked to scroll. */
@@ -63,6 +66,11 @@ vi.mock("react-native", async () => {
     Animated: {
       View: "Animated.View",
       Value,
+      timing: () => ({ start: native.splash }),
+      attachNativeEvent: () => {
+        native.tracking = true;
+        return { detach: () => (native.tracking = false) };
+      },
       spring: (value: Value, config: { toValue: number }) => ({
         start: () => {
           value.value = config.toValue;
@@ -79,7 +87,10 @@ vi.mock("react-native", async () => {
     StyleSheet: { hairlineWidth: 0.5 },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
-      addEventListener: () => ({ remove: () => {} }),
+      addEventListener: (name: string, listener: (reduce: boolean) => void) => {
+        if (name === "reduceMotionChanged") native.motion.add(listener);
+        return { remove: () => native.motion.delete(listener) };
+      },
       isReduceMotionEnabled: async () => native.reduceMotion,
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
@@ -109,6 +120,7 @@ beforeEach(() => {
   native.sheets = [];
   native.dismissed = 0;
   native.reduceMotion = false;
+  native.splash.mockClear();
   native.moves = [];
   native.scrolls = [];
 });
@@ -184,7 +196,11 @@ async function home(
         onSearch: () => {},
       });
     },
-    { runtime },
+    {
+      runtime,
+      createNodeMock: (element) =>
+        element.type === "ScrollView" ? { getNativeScrollRef: () => element } : null,
+    },
   );
   return { renderer, chat, arrangements };
 }
@@ -223,6 +239,39 @@ const where = (drawn: Drawn) => {
   return { pinned: ids("pin"), rows: ids("bot") };
 };
 describe("Home on the engine", () => {
+  it("F-707: one pull retries once, releases even on failure and lets you pull again", async () => {
+    const drawn = await home();
+    const control = () => one(drawn, "home").props.refreshControl.props;
+    const retry = Promise.withResolvers<never>();
+    vi.spyOn(drawn.chat.session, "apply").mockReturnValueOnce(retry.promise);
+    await act(async () => {
+      void control().onRefresh();
+      void control().onRefresh();
+    });
+    expect(drawn.chat.commands).toEqual([{ type: "retry" }]);
+    expect(control().refreshing).toBe(true);
+    expect(native.splash).toHaveBeenCalledTimes(1);
+    await act(async () => retry.reject(new Error("Offline")));
+    expect(control().refreshing).toBe(false);
+    await act(async () => control().onRefresh());
+    expect(drawn.chat.commands).toEqual([{ type: "retry" }, { type: "retry" }]);
+    expect(control().refreshing).toBe(false);
+    expect(native.splash).toHaveBeenCalledTimes(2);
+  });
+
+  it("F-553 F-707: Reduce Motion stops the wave without losing the open chat", async () => {
+    const drawn = await home([], undefined, false, true);
+    expect(native.tracking).toBe(true);
+    await act(async () => native.motion.forEach((change) => change(true)));
+    expect(native.tracking).toBe(false);
+    await act(async () => one(drawn, "home").props.refreshControl.props.onRefresh());
+    expect(drawn.chat.commands).toEqual([{ type: "retry" }]);
+    expect(native.splash).not.toHaveBeenCalled();
+    expect(one(drawn, `recent-${drawn.chat.key}`).props.accessibilityState.selected).toBe(true);
+    await act(async () => native.motion.forEach((change) => change(false)));
+    expect(native.tracking).toBe(true);
+  });
+
   it("F-553: the open task has a rounded selection with neither adjacent divider", async () => {
     const drawn = await home([], undefined, false, true);
     const selected = one(drawn, `recent-${drawn.chat.key}`);

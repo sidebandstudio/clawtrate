@@ -1,0 +1,283 @@
+import { existsSync, lstatSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { EventEmitter } from "node:events";
+import { describe, expect, it, vi } from "vitest";
+import type { ComputerHost } from "@clawtrate/engine";
+import { computerOnPort, serveComputer } from "../src/engine/computer.ts";
+import { screenPreview } from "../src/main/computer/preview.ts";
+import { macComputer } from "../src/main/computer/mac.ts";
+import { startDriver, type Driver } from "../src/main/computer/driver.ts";
+
+function channel(host: ComputerHost) {
+  const a = new EventEmitter();
+  const b = new EventEmitter();
+  const port = (self: EventEmitter, peer: EventEmitter) =>
+    Object.assign(self, {
+      postMessage: (data: unknown) => queueMicrotask(() => peer.emit("message", { data })),
+    });
+  const end = serveComputer(port(a, b), host);
+  return { engine: computerOnPort(port(b, a)), end };
+}
+
+describe("Mac computer", () => {
+  it.each([
+    ["accessibility", "Privacy_Accessibility"],
+    ["recording", "Privacy_ScreenCapture"],
+  ] as const)(
+    "F-721 opens only the missing %s pane without starting input",
+    async (permission, pane) => {
+      const open = vi.fn(async () => {});
+      const start = vi.fn<() => Promise<Driver>>();
+      const host = macComputer(async () => permission, start, open);
+      const signal = new AbortController().signal;
+      await host.perform(
+        {
+          action: "settings",
+          permission: permission === "recording" ? "accessibility" : "recording",
+        },
+        signal,
+      );
+      expect(open).not.toHaveBeenCalled();
+      await host.perform({ action: "settings", permission }, signal);
+      expect(open).toHaveBeenCalledWith(
+        `x-apple.systempreferences:com.apple.preference.security?${pane}`,
+      );
+      expect(start).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["locked", "display", "recording", "accessibility"] as const)(
+    "F-141 %s starts no driver",
+    async (status) => {
+      const start = vi.fn<() => Promise<Driver>>();
+      const host = macComputer(async () => status, start);
+      expect(await host.perform({ action: "screenshot" }, new AbortController().signal)).toEqual({
+        status,
+      });
+      expect(start).not.toHaveBeenCalled();
+    },
+  );
+
+  it("F-143 uses the latest picture and refuses points after a display change or disconnect", async () => {
+    const size = { width: 1800, height: 1100, scale_factor: 2 };
+    const call = vi.fn<Driver["call"]>(async (name) => {
+      if (name === "get_desktop_state")
+        return {
+          details: {
+            screenshot_width: 1440,
+            screenshot_height: 880,
+            screen_width: 1800,
+            screen_height: 1100,
+            scale_factor: 2,
+          },
+          png: "cG5n",
+        };
+      if (name === "get_screen_size") return { details: size };
+      return { details: { effect: "unverifiable" } };
+    });
+    const close = vi.fn();
+    const { engine, end } = channel(
+      macComputer(
+        async () => "ready",
+        async () => ({ call, close }),
+      ),
+    );
+    const signal = new AbortController().signal;
+    const click = { action: "click", x: 720, y: 440 } as const;
+    expect(await engine.perform(click, signal)).toEqual({ status: "stale" });
+    expect(await engine.perform({ action: "screenshot" }, signal)).toMatchObject({
+      status: "picture",
+      png: "cG5n",
+    });
+    expect(await engine.perform({ ...click, x: 1440 }, signal)).toEqual({ status: "stale" });
+    expect(await engine.perform(click, signal)).toEqual({ status: "sent" });
+    expect(call.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+      "click",
+      {
+        x: 720,
+        y: 440,
+        button: "left",
+        count: 1,
+        target: { kind: "desktop", display_id: "primary" },
+      },
+    ]);
+    size.scale_factor = 1;
+    expect(await engine.perform(click, signal)).toEqual({ status: "stale" });
+    expect(call.mock.calls.filter(([name]) => name === "click")).toHaveLength(1);
+    end();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("F-140 the owner's preview stays separate from the screenshot being sent to a bot", async () => {
+    const bot = Promise.withResolvers<Awaited<ReturnType<ComputerHost["perform"]>>>();
+    const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({
+      status: "frame",
+      jpeg: "view",
+    }));
+    const { engine, end } = channel({ perform: () => bot.promise, preview, close: vi.fn() });
+    const shot = engine.perform({ action: "screenshot" }, new AbortController().signal);
+    expect(await engine.preview!(true)).toEqual({ status: "frame", jpeg: "view" });
+    expect(preview).toHaveBeenCalledWith(true);
+    bot.resolve({ status: "picture", width: 800, height: 600, png: "agent" });
+    expect(await shot).toMatchObject({ png: "agent" });
+    end();
+  });
+
+  it("F-141 discards a picture if the Mac locks during capture", async () => {
+    let locked = false;
+    const close = vi.fn();
+    const host = macComputer(
+      async () => (locked ? "locked" : "ready"),
+      async () => ({
+        close,
+        async call() {
+          locked = true;
+          return {
+            details: {
+              screenshot_width: 100,
+              screenshot_height: 100,
+              screen_width: 100,
+              screen_height: 100,
+              scale_factor: 1,
+            },
+            png: "cG5n",
+          };
+        },
+      }),
+    );
+    expect(await host.perform({ action: "screenshot" }, new AbortController().signal)).toEqual({
+      status: "locked",
+    });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("F-143 cancellation during startup reaches the app and never posts delayed input", async () => {
+    const starting = Promise.withResolvers<Driver>();
+    const began = Promise.withResolvers<void>();
+    const driver = { call: vi.fn(), close: vi.fn() };
+    const { engine, end } = channel(
+      macComputer(
+        async () => "ready",
+        async () => {
+          began.resolve();
+          return starting.promise;
+        },
+      ),
+    );
+    const stop = new AbortController();
+    const work = engine.perform({ action: "type", text: "example" }, stop.signal);
+    await began.promise;
+    stop.abort();
+    starting.resolve(driver);
+    expect(await work).toEqual({ status: "failed" });
+    await vi.waitFor(() => expect(driver.close).toHaveBeenCalled());
+    expect(driver.call).not.toHaveBeenCalled();
+    end();
+  });
+});
+
+it.skipIf(process.platform === "win32")(
+  "F-140 the preview drops old pictures on resize, lock, or close",
+  async () => {
+    const binary = join(tempDir("mac-view-"), "preview");
+    writeFileSync(
+      binary,
+      `#!${process.execPath}
+let first=true;
+process.stdin.on("data",()=>{
+  console.log(first?"/9j/"+process.argv[2]:"locked");
+  first=false;
+});`,
+      { mode: 0o755 },
+    );
+    const view = screenPreview(binary);
+    try {
+      expect(await view.read(false)).toEqual({ status: "frame", jpeg: "/9j/mini" });
+      expect(await view.read(true)).toEqual({ status: "frame", jpeg: "/9j/full" });
+      expect(await view.read(true)).toEqual({ status: "locked" });
+      const late = view.read(true);
+      view.close();
+      expect(await late).toEqual({ status: "failed" });
+    } finally {
+      view.close();
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "F-143 the driver refuses a link in place of its socket",
+  async () => {
+    const binary = join(tempDir("test-driver-"), "driver");
+    writeFileSync(
+      binary,
+      `#!${process.execPath}
+const socket = process.argv[process.argv.indexOf("--socket") + 1];
+require("node:fs").symlinkSync("missing", socket);
+process.stdin.resume();
+`,
+      { mode: 0o700 },
+    );
+    await expect(startDriver(binary, new AbortController().signal)).rejects.toThrow(
+      "Computer socket is not private.",
+    );
+  },
+);
+
+// Exercise both child lifetimes without ever launching a program that can see the real desktop.
+it.skipIf(process.platform === "win32")(
+  "F-143 a private daemon and proxy share just one session",
+  async () => {
+    const folder = tempDir("test-driver-");
+    const binary = join(folder, "driver");
+    writeFileSync(
+      binary,
+      `#!${process.execPath}
+const net = require("node:net");
+const fs = require("node:fs");
+const { dirname } = require("node:path");
+const args = process.argv.slice(2);
+const socket = args[args.indexOf("--socket") + 1];
+if (!args.includes("--embedded") || dirname(socket) !== process.env.HOME) process.exit(1);
+if (args[0] === "serve") {
+  if (!args.includes("--parent-liveness-stdio") || !args.includes("--host-bundle-id")) process.exit(1);
+  // Leave enough time for several readiness checks between bind and chmod.
+  process.umask(0o022);
+  const server = net.createServer(connection => {
+    if ((fs.lstatSync(socket).mode & 0o777) !== 0o600) process.exit(1);
+    connection.end();
+  });
+  server.listen(socket, () => setTimeout(() => fs.chmodSync(socket, 0o600), 160));
+  process.stdin.resume().once("end", () => server.close());
+} else if (args[0] === "mcp") {
+  if ((fs.lstatSync(socket).mode & 0o777) !== 0o600) process.exit(1);
+  let session;
+  require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+    const {id, method, params} = JSON.parse(line);
+    if (id === undefined) return;
+    let result = {protocolVersion:params.protocolVersion, capabilities:{tools:{}},
+      serverInfo:{name:"fake", version:"1"}};
+    if (method === "tools/call") {
+      if (params.name === "start_session") session = params.arguments.session;
+      if (!session || session !== params.arguments.session) process.exit(1);
+      result = {content:[], structuredContent:{socket}};
+    }
+    console.log(JSON.stringify({jsonrpc:"2.0", id, result}));
+  });
+} else process.exit(1);
+`,
+      { mode: 0o700 },
+    );
+    const signal = new AbortController().signal;
+    const driver = await startDriver(binary, signal);
+    try {
+      const { details } = await driver.call("get_screen_size", {}, signal);
+      const socket = String(details.socket);
+      expect(lstatSync(socket).mode & 0o777).toBe(0o600);
+      driver.close();
+      await vi.waitFor(() => expect(existsSync(dirname(socket))).toBe(false), { timeout: 5000 });
+    } finally {
+      driver.close();
+    }
+  },
+  20000,
+);

@@ -295,7 +295,7 @@ test.describe("the gateway's own bot", () => {
       .filter({ hasText: "Plan the week" })
       .locator(".r-row-main")
       .click();
-    await view.getByTestId("routine-actions").getByRole("button", { name: "Edit" }).click();
+    // With admin a routine's row opens its editor.
     const editor = page.getByTestId("routine-editor");
     await expect(editor.getByRole("heading", { name: "Edit routine" })).toBeVisible();
     // Deleted elsewhere while it is edited.
@@ -453,7 +453,9 @@ test.describe("the gateway's own bot", () => {
     // gateway has none of yet (docs/design/bot-opens-main.md).
     await expect(transcript).not.toContainText(OWN_WORDS);
     await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Nothing here yet");
+    await expect(page.locator(".main-pane").getByRole("heading", { level: 2 })).toHaveText(
+      "Nothing here yet",
+    );
     // A message found in one of its tasks opens that task. Opened, the bot is in the rail until
     // another is opened.
     const found = await palette(page, "porch");

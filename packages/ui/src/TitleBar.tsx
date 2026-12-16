@@ -9,6 +9,7 @@ import { ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { keepWorkingLine, restartCapability } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
+import { EngineUpdate } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
 import "./styles/titlebar.css";
 
@@ -47,10 +48,12 @@ const PANEL_LINES = 4;
  */
 function UpdatePanel({
   id,
+  engineOnly,
   reading,
   onRestart,
 }: {
   id: string;
+  engineOnly: boolean;
   reading: Reading;
   onRestart: (offerId: string) => void;
 }) {
@@ -58,7 +61,7 @@ function UpdatePanel({
   const state = s.state;
   const capability = restartCapability(s);
   const action = useRef<HTMLButtonElement>(null);
-  if (state.kind !== "offered" && state.kind !== "verified") return null;
+  const app = !engineOnly && (state.kind === "offered" || state.kind === "verified");
   const coming = s.whatsNew?.coming ?? [];
   const lines = coming.flatMap((build) => build.items).slice(0, PANEL_LINES);
   const keepWorking = capability && keepWorkingLine();
@@ -68,49 +71,57 @@ function UpdatePanel({
       popover="auto"
       className="update-panel"
       role="dialog"
-      aria-labelledby={`${id}-title`}
+      aria-label={app ? undefined : "Engine update"}
+      aria-labelledby={app ? `${id}-title` : undefined}
+      tabIndex={app ? undefined : -1}
       data-testid="update-panel"
       style={{ positionAnchor: `--${id}` } as CSSProperties}
       onToggle={(event) => {
-        if ((event.nativeEvent as ToggleEvent).newState === "open") action.current?.focus();
+        if ((event.nativeEvent as ToggleEvent).newState === "open")
+          (action.current ?? event.currentTarget).focus();
       }}
     >
-      <h2 id={`${id}-title`}>Clawtrate {versionLabel(state.version, s.selectedTrack)}</h2>
-      {coming.length > 1 && (
-        <p className="update-panel-behind">{coming.length} updates newer than yours</p>
+      {app && (
+        <>
+          <h2 id={`${id}-title`}>Clawtrate {versionLabel(state.version, s.selectedTrack)}</h2>
+          {coming.length > 1 && (
+            <p className="update-panel-behind">{coming.length} updates newer than yours</p>
+          )}
+          {lines.length > 0 && (
+            <ul className="update-panel-lines">
+              {lines.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ul>
+          )}
+          <div className="update-panel-foot">
+            {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
+            <button
+              ref={action}
+              type="button"
+              className="button"
+              data-variant="primary"
+              aria-disabled={reading.working || undefined}
+              onClick={(event) => {
+                if (reading.working) return;
+                (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
+                if (capability) onRestart(capability.offerId);
+                else if (state.kind === "offered") void reading.download(state.offerId);
+              }}
+            >
+              {capability ? "Restart" : "Download"}
+            </button>
+          </div>
+        </>
       )}
-      {lines.length > 0 && (
-        <ul className="update-panel-lines">
-          {lines.map((line, index) => (
-            <li key={index}>{line}</li>
-          ))}
-        </ul>
-      )}
-      <div className="update-panel-foot">
-        {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
-        <button
-          ref={action}
-          type="button"
-          className="button"
-          data-variant="primary"
-          aria-disabled={reading.working || undefined}
-          onClick={(event) => {
-            if (reading.working) return;
-            (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
-            if (capability) onRestart(capability.offerId);
-            else if (state.kind === "offered") void reading.download(state.offerId);
-          }}
-        >
-          {capability ? "Restart" : "Download"}
-        </button>
-      </div>
+      <EngineUpdate engine={reading.engine} />
     </div>
   );
 }
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the update's panel under it; Restarting can't be pressed; every other state
+ * to Update" open the panel, as does "Engine update". Restarting can't be pressed. Every other state
  * opens Updates. Restart asks first only while something unsent would be lost: a message, a file or a passage.
  */
 export function UpdateButton({
@@ -128,7 +139,7 @@ export function UpdateButton({
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const entry = updateEntry(reading.snapshot, reading.pending);
+  const entry = updateEntry(reading.snapshot, reading.pending, !!reading.engine);
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
   const confirming = !!capability && capability.offerId === confirmId;
@@ -182,6 +193,7 @@ export function UpdateButton({
       {panelled && (
         <UpdatePanel
           key={entry.state}
+          engineOnly={entry.state === "engine"}
           id={panel}
           reading={reading}
           onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
@@ -210,7 +222,7 @@ export function UpdateButton({
  * button is shown. Progress is left to Settings → Updates.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
-  const entry = updateEntry(reading.snapshot, reading.pending);
+  const entry = updateEntry(reading.snapshot, reading.pending, !!reading.engine);
   const state = entry?.state ?? null;
   const [said, setSaid] = useState<{ state: string | null; text: string }>({
     state,
