@@ -167,6 +167,10 @@ export class AcpSession implements AgentSession {
   } | null = null;
   /** The session is closing, or a restore failed: no turn starts from here. */
   #notReady = false;
+  /** A close can come during retirement, after the program has already sent its exit. */
+  #windowsExit?: Promise<true>;
+  /** All callers closing the session wait for the same process. */
+  #closing?: Promise<void>;
   /** How many `config_option_update`s arrived: an answer to a set they overtook is older. */
   #configUpdates = 0;
   /** The session's mode as the person chose it, set again before each prompt. */
@@ -193,10 +197,12 @@ export class AcpSession implements AgentSession {
   }
 
   /** The protocol over `process`; it reaches the session only while it is the current one. */
-  #connect(process: AgentProcess): AcpRpc {
+  #connect(program: AgentProcess): AcpRpc {
+    if (process.platform === "win32" && this.#agent.kind === "opencode")
+      this.#windowsExit = exitOf(program);
     return new AcpRpc(
       this.#agent.name,
-      process.transport,
+      program.transport,
       {
         notification: (method, params) => this.#onNotification(method, params),
         request: (id, method, params) => this.#onRequest(id, method, params),
@@ -308,7 +314,7 @@ export class AcpSession implements AgentSession {
     if (this.#restoring || this.#state.status === "closed") return;
     const old = this.#process;
     // Heard from before it is asked to stop: an exit can come at once.
-    const ended = exitOf(old);
+    const ended = this.#windowsExit ?? exitOf(old);
     this.#generation += 1;
     this.#writes = 0;
     this.#rpc.detach();
@@ -373,6 +379,7 @@ export class AcpSession implements AgentSession {
         ...(model === undefined ? {} : { model }),
       });
     } catch {
+      if (this.#closing) return;
       this.#rpc.detach();
       this.#process.stop();
       // No turn may start from here: the one waiting ends, and the session closes.
@@ -385,7 +392,7 @@ export class AcpSession implements AgentSession {
 
   /** Read afresh: a listener may have closed the session during a call. */
   #isClosed(): boolean {
-    return this.#state.status === "closed";
+    return this.#notReady || this.#state.status === "closed";
   }
 
   #notRestored(why?: "exit"): TurnFailure {
@@ -583,7 +590,7 @@ export class AcpSession implements AgentSession {
   /** Resolves once the turn has ended: its agent answered, or was ended for not answering. */
   async interruptTurn(): Promise<void> {
     const turn = this.#turn;
-    if (!turn) return;
+    if (!turn) return this.#closing;
     if (!turn.dispatched) turn.stopWanted = true;
     if (!turn.dispatched && this.#writes > 0) {
       // What has already arrived is read first: a write answered by now was answered.
@@ -602,7 +609,6 @@ export class AcpSession implements AgentSession {
       for (const reply of this.#asks.cancel(turn.id)) this.#rpc.respond(reply.id, reply.result);
       void this.#clock.sleep(CANCEL_WAIT_MS).then(() => {
         if (this.#turn !== turn) return;
-        this.#end(turn, { outcome: "stopped" });
         void this.close();
       });
     }
@@ -630,18 +636,27 @@ export class AcpSession implements AgentSession {
   }
 
   async close(): Promise<void> {
-    if (this.#state.status === "closed" || this.#notReady) return;
+    if (this.#state.status === "closed" || this.#notReady) return this.#closing;
     // Before anything a listener hears: no turn starts from here, and a restore under way finds
     // the session closed and ends its new process.
     this.#notReady = true;
+    // Windows can still hold OpenCode's folder and database after stop() returns. Listen before
+    // stopping, even for an unanswered cancel, before another session can open the same history.
+    if (this.#windowsExit)
+      this.#closing = Promise.race([
+        this.#windowsExit.then(() => {}),
+        this.#clock.sleep(RETIRED_EXIT_MS),
+      ]);
     this.#dropModeWaiting();
     const turn = this.#turn;
     if (turn) {
-      if (turn.dispatched) this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
+      if (turn.dispatched && !turn.stopping)
+        this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
       this.#end(turn, { outcome: "stopped" });
     }
     this.#rpc.detach();
     this.#process.stop();
+    if (this.#closing) await this.#closing;
     this.#emit({ ...this.#state, status: "closed" });
   }
 
@@ -939,7 +954,7 @@ export class AcpSession implements AgentSession {
     const turn = this.#turn;
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the
     // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
-    if (!turn?.dispatched) return;
+    if (!turn?.dispatched || !this.#rpc.promptPending) return;
     for (const event of turn.updates.apply(update)) this.#emit(event);
   }
 
@@ -952,7 +967,11 @@ export class AcpSession implements AgentSession {
     else return this.#rpc.respondError(id, ACP_ERRORS.methodNotFound, `${method} is not supported`);
     const turn = this.#turn;
     const sessionId = isRecord(params) ? params.sessionId : undefined;
-    if (!turn?.dispatched || (sessionId !== undefined && sessionId !== this.#sessionId)) {
+    if (
+      !turn?.dispatched ||
+      !this.#rpc.promptPending ||
+      (sessionId !== undefined && sessionId !== this.#sessionId)
+    ) {
       // Nobody can answer it outside the running turn: declined at once, and said.
       this.#rpc.respond(id, ask.cancelled);
       const text = `${this.#agent.name} asked something outside a turn: "${ask.parts[0]!.prompt}". It was declined.`;
@@ -991,12 +1010,17 @@ export class AcpSession implements AgentSession {
     for (const event of turn.updates.finish()) this.#emit(event);
     this.#turn = null;
     for (const event of this.#open.settle(turn.id)) this.#emit(event);
-    this.#emit(
-      "failure" in ending
-        ? { type: "turn_ended", turnId: turn.id, outcome: "failed", failure: ending.failure }
-        : { type: "turn_ended", turnId: turn.id, outcome: ending.outcome },
-    );
-    turn.settle();
+    // The listener can open the same task again as soon as it hears the turn ended.
+    const finish = () => {
+      this.#emit(
+        "failure" in ending
+          ? { type: "turn_ended", turnId: turn.id, outcome: "failed", failure: ending.failure }
+          : { type: "turn_ended", turnId: turn.id, outcome: ending.outcome },
+      );
+      turn.settle();
+    };
+    if (this.#closing) void this.#closing.then(finish);
+    else finish();
   }
 
   /** An error for the caller, without a secret. A missed deadline keeps its kind and step. */

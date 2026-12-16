@@ -32,7 +32,7 @@ import { COPILOT } from "../../src/acp/copilot.ts";
 import { acpLaunch, findAcpProgram } from "../../src/acp/launch.ts";
 import { OPENCODE, openCodeSignedIn } from "../../src/acp/opencode.ts";
 import { CANCEL_WAIT_MS } from "../../src/acp/session.ts";
-import { Heard, ManualClock } from "./scripted.ts";
+import { flush, Heard, ManualClock, ScriptedAcp } from "./scripted.ts";
 
 /** npm 11's shim for a package bin that is a program, as its cmd-shim 8 writes it. */
 const NPM_SHIM = [
@@ -151,7 +151,7 @@ describe("F-753: OpenCode installed with npm on Windows, found", () => {
  * input closing does not end it: it stands for a program that has not ended when it is cut off.
  */
 const AGENT = String.raw`
-const { appendFileSync } = require("node:fs");
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
 const { createInterface } = require("node:readline");
 appendFileSync(process.env.STAND_IN_IDS, process.pid + " " + process.ppid + "\n");
 setInterval(() => {}, 1 << 30);
@@ -168,18 +168,29 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (method === "initialize")
     send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: "stand-in", version: "1.0.0" }, authMethods: [] } });
-  else if (method === "session/new") send({ id, result: { sessionId: "ses_standin", configOptions: settings() } });
-  else if (method === "session/load") send({ id, result: { configOptions: settings() } });
+  else if (method === "session/new") {
+    writeFileSync("ses_standin", "");
+    send({ id, result: { sessionId: "ses_standin", configOptions: settings() } });
+  } else if (method === "session/load") {
+    if (params.sessionId !== "ses_standin")
+      return send({ id, error: { code: -32602, message: "Unknown conversation" } });
+    const history = readFileSync("ses_standin", "utf8");
+    say(params.sessionId, history);
+    writeFileSync("loaded", history);
+    send({ id, result: { configOptions: settings() } });
+  }
   else if (method === "session/cancel") {
     if (process.env.STAND_IN_DEAF) return;
     for (const [promptId] of held) send({ id: promptId, result: { stopReason: "cancelled" } });
     held.clear();
+    say(params.sessionId, "Too late");
   } else if (method === "session/prompt") {
     const words = params.prompt.map((block) => block.text).join(" ");
     say(params.sessionId, "Hello ");
     if (words.includes("die")) process.exit(3);
     if (words.includes("hold")) return void held.set(id, true);
     say(params.sessionId, "there");
+    appendFileSync("ses_standin", words + "\nHello there\n");
     send({ id, result: { stopReason: "end_turn" } });
   }
 });
@@ -283,6 +294,58 @@ describe.runIf(process.platform === "win32")(
       return { session, heard: new Heard(session) };
     };
 
+    it("F-754: concurrent closes wait for exit and ignore late replies", async () => {
+      const acp = new ScriptedAcp();
+      acp.exitsOnStop = false;
+      const adapter = new AcpAdapter({ agent: OPENCODE, version: "1", start: () => acp.process });
+      const session = await adapter.openSession({
+        cwd: work,
+        instructions: "",
+        env,
+        model: "local/small",
+      });
+      const heard = new Heard(session);
+      await session.startTurn({ turnId: "waiting", text: "hold", files: [] });
+      const prompt = await acp.next("session/prompt");
+      let closed = 0;
+      const close = () => session.close().then(() => closed++);
+      const both = Promise.all([close(), close()]);
+      acp.say("Too late");
+      prompt.answer({ stopReason: "end_turn" });
+      await flush();
+      expect(acp.stops).toBe(1);
+      expect(closed).toBe(0);
+      expect(heard.of("turn_ended")).toEqual([]);
+      acp.exit({ status: "cancelled" });
+      await both;
+      expect(closed).toBe(2);
+      expect(heard.of("turn_ended")).toEqual([
+        { type: "turn_ended", turnId: "waiting", outcome: "stopped" },
+      ]);
+      expect(heard.of("message")).toEqual([]);
+    });
+
+    it("F-754: drops a late reply in the same read as the cancellation answer", async () => {
+      const acp = new ScriptedAcp();
+      const adapter = new AcpAdapter({ agent: OPENCODE, version: "1", start: () => acp.process });
+      const session = await adapter.openSession({
+        cwd: work,
+        instructions: "",
+        env,
+        model: "local/small",
+      });
+      const heard = new Heard(session);
+      await session.startTurn({ turnId: "waiting", text: "hold", files: [] });
+      const prompt = await acp.next("session/prompt");
+      const stopping = session.interruptTurn();
+      acp.say("Last words");
+      acp.send({ jsonrpc: "2.0", id: prompt.id, result: { stopReason: "cancelled" } });
+      acp.say("Too late");
+      await stopping;
+      expect(heard.of("message").at(-1)).toMatchObject({ text: "Last words", streaming: false });
+      await session.close();
+    });
+
     it("F-754: answers a first turn as its own program, and opens the same conversation again", async () => {
       const { session, heard } = await open();
       expect(heard.events[0]).toMatchObject({ status: "ready", agentSessionId: "ses_standin" });
@@ -291,13 +354,21 @@ describe.runIf(process.platform === "win32")(
       expect(heard.of("message").at(-1)).toMatchObject({ text: "Hello there", streaming: false });
       // Started by this process itself: no cmd.exe between.
       expect(started()).toEqual([{ pid: expect.any(Number), parent: process.pid }]);
+      await session.startTurn({ turnId: "stop", text: "hold", files: [] });
+      await heard.next((event) => event.type === "message" && event.turnId === "stop");
+      await session.interruptTurn();
+      expect(await heard.ended("stop")).toMatchObject({ outcome: "stopped" });
       await session.close();
-      await gone(started()[0]!.pid, 5_000);
+      expect(alive(started()[0]!.pid)).toBe(false);
 
       const { session: again, heard: reheard } = await open({ resumeSessionId: "ses_standin" });
       expect(reheard.events[0]).toMatchObject({ status: "ready", agentSessionId: "ses_standin" });
+      expect(readFileSync(join(work, "loaded"), "utf8")).toBe("hi\nHello there\n");
+      expect(reheard.of("message")).toEqual([]);
+      expect(JSON.stringify(heard.events)).not.toContain("Too late");
       await again.startTurn({ turnId: "t2", text: "again", files: [] });
       expect(await reheard.ended("t2")).toMatchObject({ outcome: "finished" });
+      expect(reheard.of("message").at(-1)).toMatchObject({ text: "Hello there" });
       await again.close();
     }, 30_000);
 
@@ -321,7 +392,7 @@ describe.runIf(process.platform === "win32")(
       expect(alive(program!.pid)).toBe(true);
       await session.close();
       // Ended by its own handle, not left to notice that its input has closed.
-      await gone(program!.pid, 3_000);
+      expect(alive(program!.pid)).toBe(false);
     }, 30_000);
 
     it("F-754: a stop the program never answers ends the program itself when the wait is over", async () => {
@@ -334,7 +405,7 @@ describe.runIf(process.platform === "win32")(
       await stopping;
       expect(await heard.ended("t1")).toMatchObject({ outcome: "stopped" });
       expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
-      await gone(started()[0]!.pid, 3_000);
+      expect(alive(started()[0]!.pid)).toBe(false);
     }, 30_000);
 
     it("F-754: a program that ends mid-turn ends the turn as the program's end", async () => {
