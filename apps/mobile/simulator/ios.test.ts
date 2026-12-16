@@ -9613,18 +9613,40 @@ describe("the iOS app", () => {
         id: `question-option-${letter}`,
         text: lit(`${letter}, ${label}`),
       });
-      /** A row brought to the middle of the transcript, scrolling the way it lies. */
-      const centred = (choice: (typeof choices)[number], direction: "UP" | "DOWN"): Step[] => [
-        {
-          scrollUntilVisible: {
-            element: option(choice),
-            direction,
-            timeout: 30_000,
-            centerElement: true,
-          },
-        },
-        still,
-      ];
+      /**
+       * Drags the chat a third of what shows of it at a time, toward the choice, until its row
+       * shows whole. A drag starts in what shows of the chat: with the keyboard up on the folded
+       * Duo that is a strip above the composer, and the middle of the screen, where Maestro's
+       * scrolls start, is the composer. The first drag puts the keyboard away, as for a person.
+       */
+      const reach = async (choice: (typeof choices)[number]) => {
+        for (let drag = 0; ; drag++) {
+          const at = await layout();
+          const row = at.get(option(choice).id)?.[0];
+          const transcript = at.get("transcript")?.[0];
+          const header = at.get("chat-header-overlay")?.[0];
+          const below = at.get("answer-bar")?.[0] ?? at.get("composer")?.[0];
+          if (!row || !transcript || !below) throw new Error(`No choice ${choice.letter} to reach`);
+          const top = header ? header.y2 + CHAT_HEADER_FADE : transcript.y1;
+          const bottom = Math.min(transcript.y2, below.y1);
+          if (row.y1 >= top - 1 && row.y2 <= bottom + 1) return;
+          if (drag === 12)
+            throw new Error(`Choice ${choice.letter} out of reach: ${JSON.stringify(row)}`);
+          const x = Math.round((transcript.x1 + transcript.x2) / 2);
+          const middle = (top + bottom) / 2;
+          const half = ((bottom - top) / 6) * (row.y2 > bottom ? 1 : -1);
+          await steps(`choices-drag-${choice.letter}-${drag}`, [
+            {
+              swipe: {
+                start: `${x}, ${Math.round(middle + half)}`,
+                end: `${x}, ${Math.round(middle - half)}`,
+                duration: 600,
+              },
+            },
+            still,
+          ]);
+        }
+      };
       /**
        * The option's row wholly between the header's fade and the composer, and Jump to latest
        * over none of the choices.
@@ -9685,7 +9707,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("question-choices-closed");
       for (const choice of choices) {
-        await steps(`choices-closed-${choice.letter}`, centred(choice, "DOWN"));
+        await reach(choice);
         await inView(choice, "keyboard closed");
       }
       await shoot("question-choices-closed-end");
@@ -9699,15 +9721,8 @@ describe("the iOS app", () => {
       ]);
       await shoot("question-choices-keyboard");
       for (const choice of [...choices].reverse()) {
-        // On the folded Duo the keyboard leaves the chat a strip above the composer, and the
-        // middle of the screen, where Maestro scrolls, is the composer. A drag in the strip
-        // scrolls the chat and puts the keyboard away, as it does for a person.
-        await steps(`choices-keyboard-${choice.letter}`, [
-          { swipe: { from: { id: "transcript" }, direction: "DOWN", duration: 400 } },
-          still,
-          ...centred(choice, "UP"),
-          see(draft),
-        ]);
+        await reach(choice);
+        await steps(`choices-keyboard-${choice.letter}`, [see(draft)]);
         await inView(choice, "after a drag with the keyboard open");
         await steps(`choices-keyboard-${choice.letter}-again`, [
           tap({ id: "composer-field" }),
@@ -9719,10 +9734,9 @@ describe("the iOS app", () => {
 
       // The fifth choice answers the question like any other.
       const last = choices[4]!;
-      await steps("choices-press-last", [
-        dismissKeyboard,
-        still,
-        ...centred(last, "DOWN"),
+      await steps("choices-press-last", [dismissKeyboard, still]);
+      await reach(last);
+      await steps("choices-press-last-tap", [
         tap(option(last)),
         waitFor({ id: "turn-user", text: said(last.label) }, 60_000),
         notSee({ id: "question-card" }),
