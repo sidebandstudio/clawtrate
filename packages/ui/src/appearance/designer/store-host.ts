@@ -60,19 +60,16 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         ? { id: theme.wallpaper, generated: wasGenerated(theme.id, theme.wallpaper) }
         : undefined;
     },
-    async illustrationPreview(id) {
-      const theme = of().shownTheme();
+    async illustrationPreview(id, theme = of().shownTheme()) {
       if (theme.wallpaper !== id || !wasGenerated(theme.id, id)) throw new Error(SELECTION_CHANGED);
       const { url } = await loadWallpaper(id, theme);
       return artworkPreview(photoFile(url));
     },
-    async prepareArtwork(theme, url, active, saving) {
+    async prepareArtwork(theme, url, active, saving, source) {
       return saveWallpaper(
         url,
         {
-          ...(of().shownTheme().look && !theme.artwork?.look
-            ? { look: of().shownTheme().look! }
-            : {}),
+          ...(source?.look ? { look: source.look } : {}),
           ...theme.artwork,
           light: paletteOf("light", theme.light),
           dark: paletteOf("dark", theme.dark),

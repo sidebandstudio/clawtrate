@@ -1,4 +1,5 @@
 import type { AgentAskEnd, ClawtrateBridge } from "@clawtrate/core";
+import type { Theme } from "../themes.ts";
 import type { Askable, Choice } from "./choices.ts";
 import type { DesignedTheme, ThemeDesignerHost } from "./host.ts";
 import { readArtwork } from "./answer.ts";
@@ -69,6 +70,7 @@ export async function illustrateTheme(
   request: ArtworkChoice,
   answer: unknown,
   current: DesignedTheme | undefined,
+  source: Theme | undefined,
   previews: string[],
   active: () => boolean,
   progress: (at: ArtworkProgress) => void,
@@ -88,7 +90,7 @@ export async function illustrateTheme(
   try {
     stage(request.edit || request.references ? "Editing artwork" : "Creating artwork");
     const images = request.edit
-      ? [await host.illustrationPreview!(request.edit)]
+      ? [await host.illustrationPreview!(request.edit, source)]
       : request.references
         ? previews
         : [];
@@ -110,7 +112,13 @@ export async function illustrateTheme(
     if (!active()) return { refused: FAILED };
     stage("Checking theme contrast");
     try {
-      const picture = await host.prepareArtwork(theme, url, active, () => stage("Saving artwork"));
+      const picture = await host.prepareArtwork(
+        theme,
+        url,
+        active,
+        () => stage("Saving artwork"),
+        source,
+      );
       return { theme: { ...theme, artwork: { ...theme.artwork, ...picture } } };
     } catch (error) {
       return { refused: error instanceof Error ? error.message : FAILED };

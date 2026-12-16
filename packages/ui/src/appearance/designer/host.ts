@@ -57,12 +57,13 @@ export interface ThemeDesignerHost {
   checkContrast?(id?: string): boolean;
   hasWallpaper?(): boolean;
   picture?(): { id: string; generated: boolean } | undefined;
-  illustrationPreview?(id: string): Promise<string>;
+  illustrationPreview?(id: string, source?: Theme): Promise<string>;
   prepareArtwork?(
     theme: DesignedTheme,
     url: string,
     active: () => boolean,
     saving: () => void,
+    source?: Theme,
   ): Promise<ThemeSettings>;
   /** The picture stays on this device. Commit only while its draft is still current. */
   wallpaper?(

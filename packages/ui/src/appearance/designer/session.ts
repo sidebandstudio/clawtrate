@@ -421,6 +421,7 @@ export function createDesignerSession(
                   artwork,
                   first.answer,
                   current,
+                  source,
                   images,
                   () => out === asked,
                   (at) => {

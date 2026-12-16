@@ -2734,3 +2734,34 @@ describe("Studio waits for artwork", () => {
     expect(did).toEqual([]);
   });
 });
+
+it("a finished illustration saved aside keeps its checked picture and leaves the later selection alone", () => {
+  const { store, storage } = realStore();
+  const host = storeHost(store);
+  const source = store.shownTheme();
+  store.chooseTheme("ocean");
+  const choice = store.shownTheme();
+  const wallpaper = "a".repeat(64);
+  vi.stubGlobal("localStorage", {
+    getItem: storage.get.bind(storage),
+    setItem: storage.set.bind(storage),
+  });
+  try {
+    const result = host.saveAside!(
+      { ...MIDNIGHT, artwork: { scene: "night", wallpaper, wallpaperContrast: "quiet" } },
+      source,
+    );
+    if ("refused" in result) throw new Error(result.refused);
+    expect(store.shownTheme()).toEqual(choice);
+    expect(store.get().saved[0]).toMatchObject({
+      id: result.target,
+      scene: "night",
+      wallpaper,
+      wallpaperContrast: "quiet",
+    });
+    store.chooseTheme(result.target);
+    expect(host.picture?.()).toEqual({ id: wallpaper, generated: true });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -101,6 +101,58 @@ const request = (page: Page) =>
   );
 const scene = SCENE + "&illustration=on";
 
+const illustration = (page: Page) =>
+  page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1536;
+    canvas.height = 1024;
+    const g = canvas.getContext("2d")!;
+    g.fillStyle = "#1c354b";
+    g.fillRect(0, 0, 1536, 1024);
+    g.fillStyle = "#eab660";
+    g.beginPath();
+    g.arc(1080, 300, 130, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#142538";
+    g.beginPath();
+    g.moveTo(0, 1024);
+    g.lineTo(360, 250);
+    g.lineTo(990, 960);
+    g.lineTo(1450, 320);
+    g.lineTo(1536, 1024);
+    g.fill();
+    return canvas.toDataURL("image/jpeg");
+  });
+
+test("a later selection keeps the finished illustration in its own gallery entry when Studio is closed", async ({
+  page,
+}) => {
+  await openFixture(page, scene);
+  const card = await designer(page);
+  await card.getByRole("button", { name: "Yes", exact: true }).click();
+  await ask(card, "Gold over mountains");
+  await answer(page, plan);
+  await expect(card.getByText("Creating artwork", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Ocean", exact: true }).click();
+  await escapeSettings(page);
+  await answer(page, { model: "gpt-image", route: "chatgpt", photo: await illustration(page) });
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toContainText("Studio finished “Midnight Gold”.");
+  await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  expect((await themeInUse(page)).palette).toBe("ocean");
+  await notice.getByRole("button", { name: "Open" }).click();
+  const saved = page.getByRole("button", { name: plan.name, exact: true });
+  await expect(saved).toBeFocused();
+  await saved.click();
+  await expect(card.getByText(/Artwork edits share this illustration with OpenAI/)).toBeVisible();
+  await ask(card, "Move the moon");
+  await page.getByRole("button", { name: "Ocean", exact: true }).click();
+  await answer(page, { ...plan, change: "art" });
+  await expect.poll(async () => (await request(page)).images?.length).toBe(1);
+  await card.getByRole("button", { name: "Stop creating theme" }).click();
+  expect((await themeInUse(page)).palette).toBe("ocean");
+});
+
 for (const [size, theme] of [
   [WIDE, "dark"],
   [WIDE, "light"],
@@ -132,27 +184,7 @@ for (const [size, theme] of [
         illustration: true,
         prompt: plan.imageBrief,
       });
-      const photo = await page.evaluate(() => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 1536;
-        canvas.height = 1024;
-        const g = canvas.getContext("2d")!;
-        g.fillStyle = "#1c354b";
-        g.fillRect(0, 0, 1536, 1024);
-        g.fillStyle = "#eab660";
-        g.beginPath();
-        g.arc(1080, 300, 130, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = "#142538";
-        g.beginPath();
-        g.moveTo(0, 1024);
-        g.lineTo(360, 250);
-        g.lineTo(990, 960);
-        g.lineTo(1450, 320);
-        g.lineTo(1536, 1024);
-        g.fill();
-        return canvas.toDataURL("image/jpeg");
-      });
+      const photo = await illustration(page);
       await answer(page, { model: "gpt-image", route: "chatgpt", photo });
       await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
       await expect(
