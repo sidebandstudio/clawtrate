@@ -1471,6 +1471,8 @@ export type ServerFrame =
   | {
       t: "welcome";
       replyQuotes?: true;
+      /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
+      pushKinds?: true;
       protocol: number;
       engineId: string;
       startId: string;

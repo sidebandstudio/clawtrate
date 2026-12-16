@@ -129,6 +129,8 @@ export type ConnectionState = {
   /** True while the connection holds `operator.write`, so sending and stopping work. */
   canWrite: boolean;
   replyQuotes?: boolean;
+  /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
+  pushKinds?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */

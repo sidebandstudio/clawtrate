@@ -747,7 +747,11 @@ describe("the shell and the connection", () => {
       canAdmin: false,
       connectedAt: 9,
       hello: 1,
+      pushKinds: false,
     });
+    expect(
+      welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
+    ).toBe(true);
     expect(refusal("protocol")).toMatchObject({
       code: "PROTOCOL_MISMATCH",
       protocol: { gateway: null, client: 1 },

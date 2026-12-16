@@ -131,7 +131,7 @@ The phone's Settings gets a group, "Notifications", after Appearance:
 | iOS says          | The group shows                                                                                                                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Not asked yet     | A row "Notifications", "Not asked yet". Pressing it shows the system's dialog.                                                                         |
-| Allowed           | A row "Notifications", "On". Under it, "Show what bots say" (in a build with briefs) and "Quiet hours" (4.5).                                          |
+| Allowed           | A row "Notifications", "On", which opens the Notifications page (4.5).                                                                                 |
 | Off for Clawtrate | "Notifications are off" and a button "Open Settings", which opens Clawtrate's notification page in iOS Settings (`openNotificationSettingsURLString`). |
 
 The app reads the system's answer again each time it comes to the foreground. Off calls `device.push.clear`. On again sets the address again. Nothing nags: there is no banner elsewhere and no repeated request, as on the desktop.
@@ -161,6 +161,8 @@ An extension cannot drop a notification without Apple's filtering entitlement (`
 - `device.push.set` takes the phone's choices with its address: `{ address, quiet?: { from, to, timeZone }, off?: botIds, tasks?: { taskId, on }[] }`. They are kept on the device's row, as the address is, and checked at the moment of sending, by the phone's time zone.
 - They mean what they mean on the desktop ([notifications.md](notifications.md), sections 5, 7 and 8). Quiet hours run from a start to an end and may span midnight. During them nothing is sent, and nothing is kept for later. A task's own On or Off takes precedence over its bot's switch. The app's own marks change as always.
 - The phone's Settings holds the choices and sends them again on each change and each connection.
+- The Notifications page, opened from the "Notifications" row once iOS allows them, has "Show what bots say" first in a build with briefs. Below it are five switches, all on until switched off: Task completed, Bot asks a question, Approval required, Task failed and Scheduled routines, sent as `offKinds`. An engine whose welcome lacks `pushKinds` would refuse `offKinds`, so the phone doesn't send them there. The page shows the five switches with the saved values, unable to change, and one grey line, "Choosing by kind isn't available yet." A newer engine gets the saved kinds when it connects.
+- Each bot's profile has a "Notifications" switch under "Ask before changes", on until switched off, with the grey line "On this iPhone." It shows only once iOS allows notifications, and a bot switched off goes in `off`.
 - iOS's Focus and Scheduled Summary are the person's and apply on top.
 - On an OpenClaw gateway, the gateway's own device preferences apply: `quietHours {enabled, startMinute, endMinute, timeZone}` and an `agentIds` allow list. A task has no setting there.
 - Sending what was silenced once quiet hours end (F-368's second half) comes later.
