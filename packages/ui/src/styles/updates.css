@@ -150,3 +150,17 @@
 .engine-update code {
   font-family: var(--font-mono);
 }
+
+.engine-update .settings-card-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.engine-update .settings-actions {
+  margin-top: var(--space-2);
+}
+
+.engine-update .settings-actions + small {
+  margin-top: var(--space-1);
+}
