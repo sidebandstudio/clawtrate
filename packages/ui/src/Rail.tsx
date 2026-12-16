@@ -15,6 +15,7 @@ import {
   MAX_BOT_NAME_CHARS,
   MAX_GATEWAY_NAME_CHARS,
   namedInAutoLabel,
+  refusedActiveRun,
   taskLinkMarkdown,
   threadLinkMarkdown,
   THREAD_DRAG_TYPE,
@@ -1177,17 +1178,17 @@ export function Rail({
       else askStop();
       return;
     }
-    // The task may have started working since its row was drawn: the engine sends nothing then.
-    // From the menu the person gets the same question as for a task that was already working.
+    // The task may have started working since its row was drawn: the engine sends nothing then,
+    // and refuses with its kind (`refusedActiveRun`), never told by its words. From the circle the
+    // person gets the same ordinary notice, from the menu the same question, as for a task that
+    // was already working. Any other refusal is a failure.
     void runner.run(SETTLE_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
-        // From the circle a refusal is an ordinary failure: the app tells a working task's refusal
-        // apart only by the engine's words today, and a notice is never chosen by words.
-        if (!fromCircle && failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE))
-          askStop();
-        else throw failure;
+        if (!refusedActiveRun(failure)) throw failure;
+        if (fromCircle) busy();
+        else askStop();
       }
     });
   };

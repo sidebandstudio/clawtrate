@@ -414,10 +414,12 @@ test("Settle: the circle on a running, waiting or queued task settles nothing, s
   }
 });
 
-test("Settle: a task that starts working as the circle's settle goes out is refused as a failure, and nothing stops", async ({
+test("Settle: a task that starts working as the circle's settle goes out says why in the ordinary notice, and nothing stops", async ({
   page,
 }) => {
+  await page.clock.install({ time: NOW });
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
   await page.evaluate(() => {
     const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     const invoke = bridge.invoke.bind(bridge);
@@ -442,17 +444,28 @@ test("Settle: a task that starts working as the circle's settle goes out is refu
     .getByRole("list", { name: "Otto's tasks" })
     .getByRole("button", { name: /^Settle Certificate renewal/ })
     .click();
-  // The app can tell this refusal apart only by the engine's words today, so it is not chosen
-  // for the ordinary notice: it shows as the failure it is reported as.
+  // The fixture answers after 120 ms: the refusal, with its kind, as the engine client gives it.
+  await page.clock.runFor(200);
+  // Told apart by the refusal's kind, never its words: the same ordinary notice as a task the app
+  // already knew was working. The line alone, a status said once, no Undo.
   const notice = page.getByTestId("rail-notice");
-  await expect(notice).toHaveRole("alert");
-  await expect(notice).toContainText(`Couldn't settle Certificate renewal warning. ${BUSY}`);
+  await expect(notice).toHaveText(BUSY);
+  await expect(notice).toHaveRole("status");
+  await expect(notice).toHaveAttribute("data-tone", "info");
+  await expect(notice.getByRole("button")).toHaveCount(1);
+  await expect(notice.getByRole("button")).toHaveAccessibleName("Dismiss");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: BUSY })).toHaveCount(1);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(1);
+  // Only the one settle went, and nothing was stopped.
   expect(await sent(page, "archiveTask")).toEqual([
     { type: "archiveTask", key: "agent:otto:cert-renewal", stop: false, stamp: expect.any(Object) },
   ]);
   expect(await sent(page, "stopRun")).toEqual([]);
+  // It goes by itself after the ordinary notice's time.
+  await page.clock.runFor(NOTICE_MS);
+  await expect(notice).toHaveCount(0);
 });
 
 test("Settle: a settle that really fails keeps the red notice with the task's name, and the row stays", async ({
