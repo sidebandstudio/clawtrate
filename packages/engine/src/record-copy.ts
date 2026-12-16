@@ -287,25 +287,35 @@ export function copyRecord(home: string, now: number): Copy {
   const temp = join(home, tempName);
   const until = now + KEPT_MS;
   let schema: number;
+  // A name goes on the list only once the file is there and is this run's own: made exclusively,
+  // so nothing that was there before is ever taken for one. A run killed in between leaves a file
+  // of its own off the list, which is never removed: the safe way round.
+  let made = false;
   try {
-    // On the list before it exists, so a run killed while writing it leaves one the next removes.
-    noteWritten(home, [{ name: tempName, until, kind: "temp" }]);
     schema = schemaOf(db);
     // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file.
     closeSync(openSync(temp, "wx", 0o600));
+    made = true;
+    noteWritten(home, [{ name: tempName, until, kind: "temp" }]);
     db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
     flush(temp);
-    // On the list by its own name before the rename, so the copy is never there unlisted.
-    noteWritten(home, [{ name: copyName(schema, until), until, kind: "copy" }]);
-    renameSync(temp, join(home, copyName(schema, until)));
+    // A second name, which fails on a file there already, then the first one goes: never over a
+    // file this run did not make.
+    const final = copyName(schema, until);
+    linkSync(temp, join(home, final));
+    noteWritten(home, [{ name: final, until, kind: "copy" }], [tempName]);
+    made = false;
+    rmSync(temp, { force: true });
     flush(home);
-    noteWritten(home, [], [tempName]);
   } catch (error) {
-    try {
-      rmSync(temp, { force: true });
-    } catch {
-      // Removed by the next copy, from the list.
+    if (made) {
+      try {
+        rmSync(temp, { force: true });
+        noteWritten(home, [], [tempName]);
+      } catch {
+        // On the list: removed by the next copy.
+      }
     }
     throw error;
   } finally {
@@ -413,32 +423,41 @@ export function restoreRecord(home: string, name: string, migrated: number, at: 
   // a record in the home at every moment, so a run killed here leaves one an engine can start on.
   const until = at + KEPT_MS;
   const aside = asideName(migrated, until);
-  const asideFiles = [aside, `${aside}-wal`, `${aside}-shm`];
-  // On the list before they exist, so none is ever there unlisted.
-  noteWritten(
-    home,
-    asideFiles.map((each) => ({ name: each, until, kind: "aside" as const })),
-  );
+  // Each second name is made exclusively, failing on a file there already, and goes on the list
+  // only once made: a file of that name that is not this run's is never taken, kept or removed.
   linkSync(path, join(home, aside));
+  const made: string[] = [aside];
   const moved: [string, string][] = [];
   try {
+    noteWritten(home, [{ name: aside, until, kind: "aside" }]);
     // A write-ahead file left goes with the record it belongs to, never onto the copy.
     for (const suffix of ["-wal", "-shm"]) {
-      if (!exists(`${path}${suffix}`)) continue;
-      renameSync(`${path}${suffix}`, join(home, `${aside}${suffix}`));
-      moved.push([`${path}${suffix}`, join(home, `${aside}${suffix}`)]);
+      const from = `${path}${suffix}`;
+      if (!exists(from)) continue;
+      const to = join(home, `${aside}${suffix}`);
+      linkSync(from, to);
+      made.push(`${aside}${suffix}`);
+      noteWritten(home, [{ name: `${aside}${suffix}`, until, kind: "aside" }]);
+      rmSync(from);
+      moved.push([from, to]);
     }
     renameSync(copy, path);
   } catch (error) {
     // As it was: the migrated record in place with its files, and no second name for it.
     for (const [from, to] of moved.reverse()) {
       try {
-        renameSync(to, from);
+        linkSync(to, from);
       } catch {
-        // Left under the name it was given; the record set aside names it.
+        // Kept under the name it was given, which the record set aside names.
+        made.splice(made.indexOf(to.slice(home.length + 1)), 1);
       }
     }
-    rmSync(join(home, aside), { force: true });
+    for (const each of made) rmSync(join(home, each), { force: true });
+    try {
+      noteWritten(home, [], made);
+    } catch {
+      // Names of files that are gone: removing them again is nothing.
+    }
     throw error;
   }
   flush(home);

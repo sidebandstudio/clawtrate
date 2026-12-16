@@ -2,12 +2,13 @@
 // date in each one's name, 7 days after it was made, never while a switch is unfinished. Only the
 // files the update wrote, by the exact names on its list, are ever removed, by the update's own
 // runs and by the engine, at its start and once a day.
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  asideName,
   copyName,
   copyRecord,
   EXPIRED_LOOK_MS,
@@ -132,6 +133,47 @@ describe("what is removed", () => {
       expect(files(folder)).toEqual(all);
       expect(all).toContain(copy);
     }
+  });
+});
+
+describe("a name already taken", () => {
+  const theirs = (folder: string, name: string) => readFileSync(join(folder, name), "utf8");
+
+  it("is never written over by a copy, and never removed after", () => {
+    const folder = home();
+    const taken = copyName(50, MADE + KEPT_MS);
+    writeFileSync(join(folder, taken), "theirs");
+    expect(() => copyRecord(folder, MADE)).toThrow(expect.objectContaining({ code: "EEXIST" }));
+    expect(theirs(folder, taken)).toBe("theirs");
+    expect(files(folder)).toEqual([taken, "record.sqlite"]);
+    removeCopies(folder);
+    removeExpired(folder, MADE + 365 * DAY);
+    expect(theirs(folder, taken)).toBe("theirs");
+  });
+
+  it("is never taken for a record set aside, and never removed after", () => {
+    const folder = home();
+    const copy = copyRecord(folder, MADE - DAY);
+    const taken = asideName(51, MADE + KEPT_MS);
+    writeFileSync(join(folder, taken), "theirs");
+    expect(() => restoreRecord(folder, copy.name, 51, MADE)).toThrow(
+      expect.objectContaining({ code: "EEXIST" }),
+    );
+    expect(theirs(folder, taken)).toBe("theirs");
+    expect(files(folder)).toEqual([copy.name, taken, "record.sqlite"].sort());
+    removeExpired(folder, MADE + 365 * DAY);
+    expect(files(folder)).toEqual([taken, "record.sqlite"].sort());
+    expect(theirs(folder, taken)).toBe("theirs");
+  });
+
+  it("of a write-ahead file the restore never made, made later by another, is kept", () => {
+    const folder = home();
+    const copy = copyRecord(folder, MADE);
+    const { aside } = restoreRecord(folder, copy.name, 51, MADE);
+    writeFileSync(join(folder, `${aside}-wal`), "theirs");
+    removeExpired(folder, MADE + KEPT_MS);
+    expect(files(folder)).toEqual([`${aside}-wal`, "record.sqlite"]);
+    expect(theirs(folder, `${aside}-wal`)).toBe("theirs");
   });
 });
 
