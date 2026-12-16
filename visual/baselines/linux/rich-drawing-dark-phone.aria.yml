@@ -1,0 +1,45 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, North ridge trail. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "North ridge trail" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Which route should we take? Send the trail report, too.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: 3 updates
+    - group "Otto":
+      - group "SVG":
+        - tablist "View":
+          - tab "Source"
+          - tab "Preview" [selected]
+        - button "Copy the code"
+        - button "Save source"
+        - button "Expand preview"
+        - tabpanel "Preview":
+          - iframe
+      - group "SVG":
+        - tablist "View":
+          - tab "Source"
+          - tab "Preview" [selected]
+        - button "Copy the code"
+        - button "Save source"
+        - button "Expand preview"
+        - tabpanel "Preview":
+          - iframe
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: code code"
+- status
