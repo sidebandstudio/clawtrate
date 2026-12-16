@@ -79,3 +79,50 @@ test("on a gateway, which sends no PDF, it opens as before", async ({ page }) =>
   );
   await expect(reader(page).locator(".pdf-viewer")).toHaveCount(0);
 });
+
+// Where a task's PDF was read: kept in this session as a handed-over PDF's is, for its content.
+const pageField = (page: Page) => reader(page).getByRole("textbox", { name: "Go to page" });
+const zoomLevel = (page: Page) => reader(page).getByTestId("pdf-zoom-level");
+async function openPdf(page: Page, name: string) {
+  await row(page, name).click();
+  await expect(reader(page).locator(".pdf-page[data-drawn]").first()).toBeVisible({
+    timeout: 20_000,
+  });
+}
+/** Read the ledger at page 4, zoomed in once, and go Back: the zoom it was read at. */
+async function readLedger(page: Page): Promise<string> {
+  await openFixture(page, ENGINE);
+  await openPdf(page, "ledger.pdf");
+  await reader(page).locator(".pdf-scroll").focus();
+  await page.keyboard.press("ControlOrMeta+=");
+  await expect(zoomLevel(page)).not.toHaveAccessibleName("Zoom: fit width");
+  const zoom = (await zoomLevel(page).getAttribute("aria-label"))!;
+  await pageField(page).fill("4");
+  await pageField(page).press("Enter");
+  await expect(pageField(page)).toHaveValue("4");
+  await reader(page).getByRole("button", { name: /^Back/ }).click();
+  await expect(reader(page)).toHaveCount(0);
+  return zoom;
+}
+
+test("a task's PDF reopens at the page and zoom it was read at", async ({ page }) => {
+  const zoom = await readLedger(page);
+  await openPdf(page, "ledger.pdf");
+  await expect(pageField(page)).toHaveValue("4");
+  await expect(zoomLevel(page)).toHaveAccessibleName(zoom);
+});
+
+test("another PDF of the task opens at its first page, at fit width", async ({ page }) => {
+  await readLedger(page);
+  await openPdf(page, "minutes.pdf");
+  await expect(pageField(page)).toHaveValue("1");
+  await expect(zoomLevel(page)).toHaveAccessibleName("Zoom: fit width");
+});
+
+test("a new version of a task's PDF opens at its first page, at fit width", async ({ page }) => {
+  await readLedger(page);
+  await page.evaluate(() => ((globalThis as { ledgerChanged?: boolean }).ledgerChanged = true));
+  await openPdf(page, "ledger.pdf");
+  await expect(pageField(page)).toHaveValue("1");
+  await expect(zoomLevel(page)).toHaveAccessibleName("Zoom: fit width");
+});
