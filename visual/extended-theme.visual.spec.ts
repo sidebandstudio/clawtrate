@@ -65,7 +65,13 @@ test("switching while designing stops the question and Undo restores the style",
     await expect(
       studio.getByText(on ? "Designing theme" : "Designing colors", { exact: true }),
     ).toBeVisible();
+    const taps = () =>
+      page.evaluate(() =>
+        (window as unknown as { clawtrateHaptics: string[] }).clawtrateHaptics.splice(0),
+      );
+    await taps();
     await toggle(page).click();
+    expect(await taps()).toEqual(["align"]);
     await expect(studio.getByText("Stopped designing the theme")).toBeVisible();
     await expect(studio.getByRole("button", { name: "Stop creating theme" })).toHaveCount(0);
     await expect(prompt).toHaveValue("a quiet shoreline");

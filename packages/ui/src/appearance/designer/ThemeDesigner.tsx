@@ -121,6 +121,13 @@ export function stopFromCard(session: DesignerSession, progress: DesignerProgres
   progress.stopped();
 }
 
+export function toggleExtended(session: DesignerSession, host: ThemeDesignerHost, next: boolean) {
+  if (session.get().asking) stopFromCard(session, designerProgress(session));
+  const result = host.chooseExtended?.(next);
+  if (host.extended?.() === next) haptic("align");
+  return result?.line ?? "";
+}
+
 function useSession(session: DesignerSession) {
   return useSyncExternalStore(session.subscribe, session.get, session.get);
 }
@@ -288,10 +295,7 @@ function ExtendedSwitch({
           role="switch"
           aria-checked={on}
           aria-describedby="td-extended-help"
-          onClick={() => {
-            if (session.get().asking) stopFromCard(session, designerProgress(session));
-            setLine(host.chooseExtended?.(!on)?.line ?? "");
-          }}
+          onClick={() => setLine(toggleExtended(session, host, !on))}
         >
           <span className="td-track" aria-hidden="true" />
           Extended theme
