@@ -79,8 +79,18 @@ function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
     const theme = before.saved[index];
     if (!theme) return { reply: note ?? "There's nothing to undo." };
     const replacement = after.saved.find((t) => t.id === theme.id);
-    const prior = { mode: before.mode, light: before.light, dark: before.dark };
-    const restored = { mode: after.mode, light: after.light, dark: after.dark };
+    const prior = {
+      extended: before.extended,
+      mode: before.mode,
+      light: before.light,
+      dark: before.dark,
+    };
+    const restored = {
+      extended: after.extended,
+      mode: after.mode,
+      light: after.light,
+      dark: after.dark,
+    };
     undo = reversal(
       store,
       "Undo going back to " + store.shownTheme().name,

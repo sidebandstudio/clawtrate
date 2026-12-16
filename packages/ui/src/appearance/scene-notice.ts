@@ -79,8 +79,8 @@ export function useSceneNotice(
         void navigator.locks.request("clawtrate.scene-notice", offer).catch(offer);
       else offer();
     };
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) ready();
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.at(-1)?.isIntersecting) ready();
     });
     observer.observe(node);
     document.addEventListener("visibilitychange", ready);

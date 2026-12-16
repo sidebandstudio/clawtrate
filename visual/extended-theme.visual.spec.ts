@@ -398,6 +398,26 @@ test("a picture wins over a scene, Colors only hides both, and only the restored
   await expect(notice(page)).toContainText("My wallpaper now shows its scene behind your chats.");
 });
 
+test("a scene comes back when Settings hides and reveals it in one observer delivery", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const Observer = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Observer {
+      constructor(report: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super((entries, observer) => {
+          const last = entries.at(-1);
+          if (last?.isIntersecting && last.target.matches(".chat-landscape")) {
+            report([{ ...last, isIntersecting: false }, last], observer);
+          } else report(entries, observer);
+        }, options);
+      }
+    };
+  });
+  await openFixture(page, scene);
+  await expect(wallpaper(page)).toBeVisible();
+});
+
 test("Undo removes the local picture and shows the previous theme's scene again", async ({
   page,
 }) => {

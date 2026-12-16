@@ -6,6 +6,7 @@ import {
   UNREADABLE,
 } from "../src/appearance/designer/picture.ts";
 import { createDesignerSession } from "../src/appearance/designer/session.ts";
+import { localThemeReply } from "../src/appearance/designer/theme-chat.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import { chooseArtContrast } from "../src/appearance/art-contrast.ts";
 import * as paint from "../src/appearance/paint.ts";
@@ -287,6 +288,23 @@ describe("local application", () => {
       expect(store.get().saved).toEqual([]);
       if (!blocked) expect(storage.get("extended")).toBe("off");
     }
+  });
+  it("reversing a wallpaper Undo in chat also restores the switch and keeps later mode picks", async () => {
+    drawing();
+    const { store, host } = device();
+    store.chooseExtended(false);
+    const session = createDesignerSession({ invoke: vi.fn() });
+    const installed = await host.wallpaper!(photo, () => true);
+    if (!installed || "refused" in installed) throw Error("Missing wallpaper");
+    session.installed(installed);
+    const undone = localThemeReply("undo", store, session)!;
+    expect(store.get().extended).toBe(false);
+    store.chooseMode("light");
+    undone.undo!.run();
+    expect(store.shownTheme().wallpaper).toBe(wallpaper);
+    expect(store.get()).toMatchObject({ mode: "light", extended: true });
+    store.undoPick();
+    expect(store.get()).toMatchObject({ mode: "dark", extended: true });
   });
   it("a cancelled local wallpaper leaves Extended off and the current theme untouched", async () => {
     drawing();

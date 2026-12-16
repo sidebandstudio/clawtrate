@@ -973,7 +973,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       return replay(picks[0]?.before ?? read(), steps);
     },
     /** Bring back just the saved theme that a chat undo removed or changed. */
-    restoreDesign(theme: Theme, index: number, before: InUse, after: InUse): boolean | Refusal {
+    restoreDesign(
+      theme: Theme,
+      index: number,
+      before: Selection,
+      after: Selection,
+    ): boolean | Refusal {
       const at = read();
       const saved = at.saved.filter((each) => each.id !== theme.id);
       if (saved.length === at.saved.length) {
@@ -985,7 +990,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       const base = picks[0]?.before ?? at;
       return replay(
         {
-          extended: base.extended,
+          extended: base.extended === after.extended ? before.extended : base.extended,
           mode: base.mode === after.mode ? before.mode : base.mode,
           light: base.light === after.light ? before.light : base.light,
           dark: base.dark === after.dark ? before.dark : base.dark,

@@ -15,6 +15,7 @@ export function Wallpaper() {
     const plain = matchMedia(
       "(prefers-contrast: more), (forced-colors: active), (prefers-reduced-transparency: reduce)",
     );
+    let active = true;
     let visible = false;
     let frame = 0;
     function show() {
@@ -41,14 +42,17 @@ export function Wallpaper() {
       layer.replaceChildren(picture.canvas);
       sceneShown(theme);
     }
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = !!entry?.isIntersecting;
+    const observer = new IntersectionObserver((entries) => {
+      // Closing Settings just after Undo can deliver both visibility changes at once.
+      if (!active) return;
+      visible = !!entries.at(-1)?.isIntersecting;
       show();
     });
     observer.observe(layer);
     document.addEventListener("visibilitychange", show);
     plain.addEventListener("change", show);
     return () => {
+      active = false;
       cancelAnimationFrame(frame);
       observer.disconnect();
       document.removeEventListener("visibilitychange", show);
