@@ -728,6 +728,8 @@ export function createAppearanceStore(host: AppearanceHost) {
       // Choosing an unsaved size again retries its save. A theme picked again stays no change (F-786).
       if (sidebarPictures === read().sidebarPictures && base?.sidebarPictures !== sidebarPictures) {
         const kept = save();
+        // A save can take in what another window wrote before its event came.
+        paint();
         for (const listener of listeners) listener();
         return kept;
       }
