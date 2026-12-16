@@ -1,7 +1,7 @@
 // The theme designer: the question it asks, how it reads the answer (untrusted, like an imported
 // file), its conversation's states, and the card as each state draws it. The appearance store is a
 // stand-in here (`host`): the designer works out no colours and keeps no themes of its own.
-import { scriptedAnswer } from "../../../test/studio-design.ts";
+import { scriptedAnswer } from "./studio-design.ts";
 import {
   initialAccountsState,
   initialState,

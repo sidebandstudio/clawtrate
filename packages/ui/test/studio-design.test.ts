@@ -1,6 +1,6 @@
 import type { BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
 import { expect, it, vi } from "vitest";
-import { fullDesign, interfaceDesign } from "../../../test/studio-design.ts";
+import { fullDesign, interfaceDesign } from "./studio-design.ts";
 import { THEME_SCHEMA, extendedThemeSchema } from "../src/appearance/designer/answer.ts";
 import { createDesignerSession, NO_THEME } from "../src/appearance/designer/session.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
@@ -197,6 +197,7 @@ it("a failed drawing never reaches storage and retrying in Colors only keeps jus
   const { store, sent, ask, checkScene, open } = device();
   checkScene.mockReturnValueOnce(DRAW_FAILURE);
   await expect(ask("an inlet", design)).resolves.toEqual({ failure: DRAW_FAILURE });
+  expect(checkScene.mock.calls[0]?.[0]).toMatchObject({ art: design.art });
   expect(open().get().saved).toEqual([]);
   store.chooseExtended(false);
   await expect(ask("an inlet", null)).resolves.toHaveProperty("kept");

@@ -3,7 +3,7 @@
 // the other without opening it again; and a change storage refuses applies in its window for the
 // session and says so, and the other window hears of it only once a change is kept. No pictures:
 // what a person sees here is the theme designer's and the gallery's own.
-import { fullDesign, interfaceDesign } from "../test/studio-design.ts";
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 

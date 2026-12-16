@@ -2,7 +2,7 @@
 // question as the check says: a theme asked for and put in use across the app, refined, undone,
 // a question stopped, one past the time limit, and an engine from before the call, which shows no
 // designer at all.
-import { fullDesign, interfaceDesign } from "../test/studio-design.ts";
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { command } from "./seed.ts";

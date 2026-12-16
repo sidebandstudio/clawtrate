@@ -3,7 +3,7 @@
 // pointer however far it moves; a bot's row dragged lifts once, steps once at each place it passes and
 // returns once when let go there, and Escape puts it back with no return; ⌘B's fold is a step.
 // Reduced motion keeps every one of them: feedback moves nothing on screen. No picture is taken.
-import { fullDesign, interfaceDesign } from "../test/studio-design.ts";
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,

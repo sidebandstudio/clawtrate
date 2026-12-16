@@ -2,7 +2,7 @@
 // window, for this session, and the person is told so, until a later change is kept with
 // everything else; and two windows on one device, each its own store over the same storage, where
 // each saved change carries a stamp the other window follows once.
-import { scriptedAnswer } from "../../../test/studio-design.ts";
+import { scriptedAnswer } from "./studio-design.ts";
 import {
   initialAccountsState,
   initialState,

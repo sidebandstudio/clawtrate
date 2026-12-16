@@ -1,4 +1,4 @@
-import { interfaceDesign } from "../../../test/studio-design.ts";
+import { interfaceDesign } from "./studio-design.ts";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {

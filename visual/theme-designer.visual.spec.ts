@@ -7,7 +7,7 @@
 // Appearance, and the moving light's frame loop, which runs only while it is seen and never after
 // the answer. A scene without `designer=on` answers none of its commands,
 // so its Appearance offers only the local wallpaper picker.
-import { fullDesign, interfaceDesign } from "../test/studio-design.ts";
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,

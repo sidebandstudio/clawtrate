@@ -3,7 +3,7 @@
 // theme is saved, with Undo. No message goes to the bot. And where the
 // subscription the designer last used can't be asked now: Appearance opens with the words in the
 // designer's box and a line saying why, the chat's box is cleared, and nothing is asked.
-import { fullDesign } from "../test/studio-design.ts";
+import { fullDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -244,5 +244,48 @@ for (const [size, theme] of [
         );
       });
     }
+  });
+}
+
+for (const rate of [6, 30]) {
+  test(`a drawn theme appears without a fade and stays still under Reduce Motion at ${rate}x CPU`, async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    const canvas = page.locator(".conversation .chat-landscape canvas");
+    await expect(canvas).toBeVisible();
+    const field = page.getByTestId("composer-input");
+    await field.fill("/theme an inlet with a golden sun");
+    await field.press("Enter");
+    await expect(page.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+    await answer(page, MIDNIGHT);
+    await expect(page.getByTestId("theme-exchange")).toContainText("Midnight Gold");
+    await expect(canvas).toBeVisible();
+    const still = () =>
+      canvas.evaluate((node: HTMLCanvasElement) => {
+        const layer = node.parentElement!;
+        return {
+          motion: [layer, node].map((element) => {
+            const style = getComputedStyle(element);
+            return [style.animationName, style.transitionDuration, style.opacity];
+          }),
+          playing: layer.getAnimations({ subtree: true }).length,
+          // The sun in this drawing is at (944, 303) on a 1200 by 800 page.
+          sun: Array.from(node.getContext("2d")!.getImageData(1416, 455, 1, 1).data),
+        };
+      });
+    const first = await still();
+    expect(first.motion).toEqual([
+      ["none", "0s", "1"],
+      ["none", "0s", "1"],
+    ]);
+    expect(first.playing).toBe(0);
+    expect(first.sun[0]).toBeGreaterThan(230);
+    expect(first.sun[1]).toBeGreaterThan(200);
+    expect(first.sun[2]).toBeLessThan(180);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await still()).toEqual(first);
   });
 }

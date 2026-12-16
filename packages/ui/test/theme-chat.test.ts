@@ -1,4 +1,4 @@
-import { fullDesign, interfaceDesign } from "../../../test/studio-design.ts";
+import { fullDesign, interfaceDesign } from "./studio-design.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";

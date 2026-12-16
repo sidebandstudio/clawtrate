@@ -4,7 +4,7 @@
 // wins over the agent's own command of that name; a Copilot bot shows no refusal; Stop, the time
 // limit and a refused answer keep the words; bare `/theme` opens Appearance; and on an engine from
 // before the question call, `/theme x` is sent as a message, as it always was.
-import { fullDesign } from "../test/studio-design.ts";
+import { fullDesign } from "../packages/ui/test/studio-design.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
