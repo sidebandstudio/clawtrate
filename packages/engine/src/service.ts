@@ -213,10 +213,11 @@ interface System {
   restart: string[][];
   stop: string[];
   /**
-   * Stops the service for now, leaving whether it starts with the system as it was; `restart`
-   * starts it again.
+   * Starts the service's program again in one step the service manager carries out by itself, so
+   * a kill of the program that asked can't leave it stopped with nothing set to start it; how it
+   * starts with the system is left as it was. Its first command fails for a job not loaded.
    */
-  halt: string[][];
+  again: string[][];
   /** Asks the system, read only, whether the service is loaded and running. */
   state: string[];
   stateOf(run: ServiceRun): ServiceState;
@@ -370,8 +371,8 @@ function macSystem(folder: string, uid: number): System {
     // Taking out a job that is not loaded fails, and is no failure here.
     restart: [["launchctl", "bootout", target], bootstrap],
     stop: ["launchctl", "bootout", target],
-    // The unit stays in place, so the job is loaded again at the next login as before.
-    halt: [["launchctl", "bootout", target]],
+    // launchd ends the running program and starts the job again itself.
+    again: [["launchctl", "kickstart", "-k", target]],
     state: ["launchctl", "print", target],
     stateOf: (run) =>
       run.code === 0
@@ -453,8 +454,9 @@ function linuxSystem(folder: string): System {
     start,
     restart: start,
     stop: user("disable", "--now", SYSTEMD_UNIT),
-    // Not `disable`: whether it starts with the person's session stays as it was.
-    halt: [user("stop", SYSTEMD_UNIT)],
+    // One job for systemd, which carries it out whether or not the program that asked is there.
+    // Not `enable`: whether it starts with the person's session stays as it was.
+    again: [user("reset-failed", SYSTEMD_UNIT), user("restart", SYSTEMD_UNIT)],
     state: user(
       "show",
       SYSTEMD_UNIT,
@@ -617,16 +619,14 @@ export function stableProgram(
   return { node: join(named, "node"), entry: join(named, "engine.mjs"), current: true };
 }
 
-/** The service of a packaged engine: the home it serves, its restart and its stop. */
+/** The service of a packaged engine: the home it serves, and its restart. */
 export interface PackagedService {
   home: string;
-  /** Stops the service and starts it again, as `install` does after an update. */
-  restart(): Promise<void>;
   /**
-   * Stops the service and resolves once its engine is gone, so nothing holds the record; how it
-   * starts with the system is left as it was, and `restart` starts it again.
+   * Starts its program again in one step of the service manager's own (`System.again`); a job
+   * not loaded is loaded, as `install` would.
    */
-  stop(): Promise<void>;
+  restart(): Promise<void>;
 }
 
 /**
@@ -647,8 +647,11 @@ export function packagedService(
   }
   return {
     home: program.at(-1)!,
-    restart: () => runAll(starter, system, system.restart, stopWaitMs),
-    stop: () => runAll(starter, system, system.halt, stopWaitMs),
+    restart: async () => {
+      const ran = await starter(system.again[0]!);
+      if (ran.code !== 0) return runAll(starter, system, system.restart, stopWaitMs);
+      await runAll(starter, system, system.again.slice(1), stopWaitMs);
+    },
   };
 }
 

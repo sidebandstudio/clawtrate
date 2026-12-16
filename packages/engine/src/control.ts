@@ -70,7 +70,9 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
 };
 
 export type ControlAnswer =
-  ({ ok: true } & Record<string, unknown>) | { ok: false; reason: string };
+  | ({ ok: true } & Record<string, unknown>)
+  /** A refusal; an engine closed to apps says more with it (`ClosedControl`). */
+  | ({ ok: false; reason: string } & Record<string, unknown>);
 
 /**
  * What the control socket answers with: the server's owner calls and the engine's own facts; or,

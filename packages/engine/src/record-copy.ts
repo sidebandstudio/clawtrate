@@ -164,6 +164,21 @@ function removeWritten(home: string, pick: (entry: Written) => boolean): void {
   }
 }
 
+/** The last file of `kind` on the list of files written in `home` that is there, and when it goes. */
+function latest(home: string, kind: "copy" | "aside"): { name: string; until: number } | undefined {
+  const found = (readWritten(home) ?? []).filter(
+    (entry) =>
+      entry.kind === kind && entry.name.endsWith(".sqlite") && exists(join(home, entry.name)),
+  );
+  const last = found.sort((a, b) => a.until - b.until).at(-1);
+  return last === undefined ? undefined : { name: last.name, until: last.until };
+}
+
+/** The record a restore set aside last in `home`. */
+export const latestAside = (home: string) => latest(home, "aside");
+/** The copy of the record kept last in `home`. */
+export const latestCopy = (home: string) => latest(home, "copy");
+
 /** Whether `name` is a copy on the list of files written, and there. */
 export function isOwnCopy(home: string, name: string): boolean {
   const listed = readWritten(home)?.some((entry) => entry.kind === "copy" && entry.name === name);
