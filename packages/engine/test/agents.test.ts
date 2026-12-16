@@ -73,7 +73,7 @@ import {
 import { MODEL_DESCRIPTION_MAX_CHARS } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { windowsPrepared } from "./setup-fixtures.ts";
+import { countingClock, windowsPrepared } from "./setup-fixtures.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 /** Something a check printed that must never be passed on. */
@@ -168,33 +168,6 @@ function gate() {
   let open!: () => void;
   const promise = new Promise<void>((resolve) => (open = resolve));
   return { promise, open };
-}
-
-/** A clock that moves only when the test says, and counts the timers armed on it. */
-function countingClock() {
-  const clock = manualClock();
-  let armed = 0;
-  return {
-    now: clock.now,
-    advance: clock.advance,
-    armed: () => armed,
-    after(ms: number, fn: () => void) {
-      armed += 1;
-      let done = false;
-      const settle = () => {
-        if (done) return false;
-        done = true;
-        armed -= 1;
-        return true;
-      };
-      const cancel = clock.after(ms, () => {
-        if (settle()) fn();
-      });
-      return () => {
-        if (settle()) cancel();
-      };
-    },
-  };
 }
 
 /**
@@ -1963,6 +1936,33 @@ describe("a look cut short", () => {
     expect(await installing).toEqual({ value: { result: "failed", reason: "cannot-start" } });
     expect(fetcher.asked).toEqual([]);
     expect(stand.launches).toEqual([]);
+  });
+
+  it("reports still not found when the look after a successful install times out", async () => {
+    const { claude, stand, clock, call, place, attempts, records, home, windows, entry } =
+      installWork();
+    const installing = call("agent.install", { agent: "claude" });
+    const answered = vi.fn();
+    void installing.then(answered);
+    await until(() => expect(stand.children).toHaveLength(1));
+    // Only the verification after the successful exit stalls.
+    place("claude");
+    claude.state.signed = "slow";
+    stand.children[0]!.exit(0);
+    await until(() => expect(claude.state.calls).toHaveLength(2));
+    clock.advance(LOOK_DEADLINE_MS - 1);
+    expect(answered).not.toHaveBeenCalled();
+    expect(clock.armed()).toBe(1);
+    clock.advance(1);
+    expect(clock.armed()).toBe(0);
+    expect(await installing).toEqual({ value: { result: "failed", reason: "still-not-found" } });
+    expect(entry("claude")).toMatchObject({ installing: false, checkFailed: "timed-out" });
+    expect(clock.armed()).toBe(0);
+    expect(claude.state.calls).toHaveLength(2);
+    expect(stand.children.map((child) => child.ends)).toEqual([0]);
+    expect(attempts()).toEqual([]);
+    if (windows) expect(readdirSync(home)).toEqual([".local"]);
+    else expect(records("claude").names()).toEqual([]);
   });
 });
 

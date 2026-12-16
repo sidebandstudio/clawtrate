@@ -1,9 +1,37 @@
-// The engine's Windows install with nothing run, for the tests that follow it from a client.
+// Stand-ins for agent setup in the engine and client tests.
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import { MARKER } from "../src/agents/install-attempt-windows.ts";
 import type { StartSetUpProgram } from "../src/agents/setup.ts";
+import { manualClock } from "./socket.ts";
+
+/** A clock that moves only when the test says, and counts the timers armed on it. */
+export function countingClock() {
+  const clock = manualClock();
+  let armed = 0;
+  return {
+    now: clock.now,
+    advance: clock.advance,
+    armed: () => armed,
+    after(ms: number, fn: () => void) {
+      armed += 1;
+      let done = false;
+      const settle = () => {
+        if (done) return false;
+        done = true;
+        armed -= 1;
+        return true;
+      };
+      const cancel = clock.after(ms, () => {
+        if (settle()) fn();
+      });
+      return () => {
+        if (settle()) cancel();
+      };
+    },
+  };
+}
 
 /**
  * A starter for the Windows install: its preparation, the one start given the installer's digest,

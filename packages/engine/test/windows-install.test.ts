@@ -29,6 +29,7 @@ import { PROGRAM } from "../../agents/test/windows-host.ts";
 import {
   createAgentWork,
   INSTALL_LIMIT_MS,
+  LOOK_DEADLINE_MS,
   spawnSetUpProgram,
   type SetUpChild,
   type SetUpEnd,
@@ -42,7 +43,7 @@ import { REFUSED, UNHELD } from "../src/agents/install-job-windows.ts";
 import { INTERNET_ZONE } from "../src/agents/install-windows.ts";
 import { ownEnvironment, subscriptionDeciders } from "../src/index.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock } from "./socket.ts";
+import { countingClock } from "./setup-fixtures.ts";
 
 const until = (test: () => void) => vi.waitFor(test, { timeout: 5000, interval: 10 });
 
@@ -72,7 +73,7 @@ function computer(
   );
   const folder = env.Path!.split(";")[agent === "claude" ? 0 : 1]!;
   const program = join(folder, agent + ".exe");
-  const clock = manualClock();
+  const clock = countingClock();
   const record = testRecord(recordPath(), { deciders: subscriptionDeciders({ engineHome: cwd }) });
   const look = vi.fn(async (): Promise<AgentLook> =>
     (await sessionProgram(agent, env)) === undefined
@@ -948,15 +949,32 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
   });
 
   it("requires a finished look even with the intended file in place", async () => {
-    const pc = computer("codex");
-    const pending = pc.install();
-    await pc.prepare();
-    await until(() => expect(pc.row().installing).toBe(true));
-    pc.place();
-    pc.look.mockRejectedValueOnce(Error("look failed"));
-    pc.answer(0);
-    expect(await pending).toEqual(failure("still-not-found"));
-    expect(pc.attempts()).toEqual([]);
+    for (const failureKind of ["failed", "timed-out"]) {
+      const pc = computer("codex");
+      const pending = pc.install();
+      const answered = vi.fn();
+      void pending.then(answered);
+      await pc.prepare();
+      await until(() => expect(pc.row().installing).toBe(true));
+      pc.place();
+      const looks = pc.look.mock.calls.length;
+      if (failureKind === "timed-out") pc.look.mockImplementationOnce(() => new Promise(() => {}));
+      else pc.look.mockRejectedValueOnce(Error("look failed"));
+      pc.answer(0);
+      if (failureKind === "timed-out") {
+        await until(() => expect(pc.look).toHaveBeenCalledTimes(looks + 1));
+        pc.clock.advance(LOOK_DEADLINE_MS - 1);
+        expect(answered).not.toHaveBeenCalled();
+        expect(pc.clock.armed()).toBe(1);
+        pc.clock.advance(1);
+        expect(pc.clock.armed()).toBe(0);
+      }
+      expect(await pending).toEqual(failure("still-not-found"));
+      expect(pc.look).toHaveBeenCalledTimes(looks + 1);
+      expect(pc.clock.armed()).toBe(0);
+      expect(pc.attempts()).toEqual([]);
+      expect(pc.row()).toMatchObject({ installing: false, checkFailed: failureKind });
+    }
   });
 
   it("does not run the file when the private folder or interpreter cannot start", async () => {
