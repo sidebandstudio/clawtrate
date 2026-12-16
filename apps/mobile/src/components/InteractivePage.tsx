@@ -283,6 +283,7 @@ export function InteractivePage({
       )}
       {running && (
         <View
+          testID="interactive-page-box"
           style={{
             height: fallback ? 0 : height,
             opacity: started ? 1 : 0,

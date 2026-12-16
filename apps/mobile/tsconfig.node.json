@@ -5,9 +5,16 @@
     "lib": ["ES2024", "DOM"],
     "types": ["node"]
   },
-  "include": ["test/**/*.ts", "scripts/**/*.ts", "scripts/**/*.mts", "simulator/**/*.ts", "simulator/**/*.mts"],
+  "include": [
+    "test/**/*.ts",
+    "scripts/**/*.ts",
+    "scripts/**/*.mts",
+    "simulator/**/*.ts",
+    "simulator/**/*.mts"
+  ],
   "exclude": [
     "test/settings.test.ts",
+    "test/interactive-page.test.ts",
     "test/composer.test.ts",
     "test/chat-header.test.ts",
     "test/held-tasks.test.ts",
