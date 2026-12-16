@@ -33,6 +33,7 @@ import type { HostPick, ThemeDesignerHost } from "./host.ts";
 import { designerProgress, STOPPED_LINE, type DesignerProgress } from "./progress.ts";
 import { useReferences } from "./References.tsx";
 import {
+  canSuggest,
   designerSession,
   picturePrompt,
   QUESTION_MAX_CHARS,
@@ -303,7 +304,8 @@ export function DesignerCard({
     void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (asked && !studio.asking) void progress.asking("new", () => session.surprise(host, asked));
+    if (asked && canSuggest(studio) && !refs.reading)
+      void progress.asking("new", () => session.surprise(host, asked));
   };
   useLayoutEffect(() => {
     if (!studio.asking) return;
@@ -485,7 +487,7 @@ export function DesignerCard({
                 className="td-link td-surprise"
                 aria-label="Surprise me"
                 title="Generate a surprise theme"
-                disabled={studio.asking || count > 0 || refs.reading}
+                disabled={!canSuggest(studio) || refs.reading}
                 onClick={surprise}
               >
                 <DieMark />

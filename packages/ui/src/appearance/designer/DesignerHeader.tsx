@@ -305,7 +305,7 @@ export function DesignerHeader({
           <span
             className="td-swatches"
             role="img"
-            aria-label={`Designer palette ${swatches.join(", ")}`}
+            aria-label={`Studio palette ${swatches.join(", ")}`}
           >
             {swatches.map((colour, index) => (
               <span key={index} style={{ background: colour }} />

@@ -328,8 +328,8 @@ for (const [size, theme] of [
 
 /** The six swatches the header shows for Midnight Gold, in its order, on each appearance. */
 const SWATCHES = {
-  dark: "Designer palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1",
-  light: "Designer palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433",
+  dark: "Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1",
+  light: "Studio palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433",
 };
 
 const headerOf = (card: Locator) => card.locator(".td-header");
@@ -692,4 +692,48 @@ test("Studio accepts a picked, pasted or dropped reference and names the recipie
   await expect(card.getByRole("button", { name: "Remove image 1" })).toBeDisabled();
   await card.getByRole("button", { name: "Stop creating theme" }).click();
   await expect(card.getByText("Sending shares previews with OpenAI.")).toBeVisible();
+});
+
+test("Surprise me from empty Refine leaves New's words and picture intact after Stop", async ({
+  page,
+}) => {
+  await openFixture(page, SCENE, "dark");
+  const card = await designer(page);
+  const box = await ask(card, "midnight blue");
+  await answer(page, MIDNIGHT);
+  await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+  const fresh = card.getByRole("button", { name: "New", exact: true });
+  const refine = card.getByRole("button", { name: "Refine", exact: true });
+  const surprise = card.getByRole("button", { name: "Surprise me" });
+  await fresh.click();
+  await box.fill("a foggy morning");
+  const chooser = page.waitForEvent("filechooser");
+  await card.getByRole("button", { name: "Attach image" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "sky.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  const picture = card.getByRole("img", { name: "Attached reference" });
+  await expect(picture).toBeVisible();
+  const src = await picture.getAttribute("src");
+  await refine.click();
+  await expect(box).toHaveValue("");
+  await expect(picture).toHaveCount(0);
+  await surprise.click();
+  await card.getByRole("button", { name: "Stop creating theme" }).click();
+  await refine.click();
+  await fresh.click();
+  await expect(box).toHaveValue("a foggy morning");
+  await expect(picture).toHaveAttribute("src", src!);
+  await card.getByRole("button", { name: "Remove image" }).click();
+  await expect(picture).toHaveCount(0);
+  await expect(surprise).toBeDisabled();
+  await box.fill("");
+  await expect(surprise).toBeEnabled();
 });

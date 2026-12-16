@@ -100,6 +100,9 @@ export type DesignerState = Draft & {
   kept: (KeptTheme & { turn: number })[];
 };
 
+export const canSuggest = (state: DesignerState) =>
+  !state.asking && !state.question && !state.references.length;
+
 export type DesignerClock = {
   after(ms: number, run: () => void): () => void;
 };
@@ -430,12 +433,11 @@ export function createDesignerSession(
     ask,
     /** A named suggestion starts a new theme. */
     surprise(host: ThemeDesignerHost, choice: Choice) {
-      if (out || state.references.length) return Promise.resolve({ busy: true } as const);
+      if (out || !canSuggest(state)) return Promise.resolve({ busy: true } as const);
       const choices = INSPIRATION.filter((item) => item !== previousSuggestion);
       previousSuggestion = choices[Math.floor(Math.random() * choices.length)]!;
-      if (refining(host)) parked = { fresh: blank, refine: { ...draft(), mark: host.mark() } };
-      change({ fresh: true, turns: [], question: previousSuggestion });
-      return ask(host, choice, { fresh: true });
+      // Send the suggestion directly. Neither draft belongs to this question.
+      return ask(host, choice, { words: previousSuggestion, fresh: true });
     },
     stop,
     /**

@@ -352,15 +352,16 @@ describe("F-775: the conversation", () => {
     const { bridge, sent, answer } = heldBridge();
     const { host, did } = fakeHost();
     const session = createDesignerSession(bridge);
-    session.type("half typed");
     const asking = session.surprise(host, CHOICE);
     expect(sent[0]).toMatchObject({
       type: "askAgent",
       prompt: expect.stringContaining("called "),
       schema: THEME_SCHEMA,
     });
-    const first = session.get().question;
-    expect(INSPIRATION).toContain(first);
+    const first = INSPIRATION.find(
+      (words) => sent[0]?.type === "askAgent" && sent[0].prompt.includes(words),
+    );
+    expect(first).toBeDefined();
     answer({ answer: { ...MIDNIGHT, name: "Tidepool" } });
     await asking;
     expect(did).toEqual(["keep Tidepool"]);
@@ -369,8 +370,8 @@ describe("F-775: the conversation", () => {
       turns: [{ text: first, reply: "Created and saved Tidepool." }],
     });
     const next = session.surprise(host, CHOICE);
-    expect(session.get().question).not.toBe(first);
-    expect(session.get().fresh).toBe(true);
+    expect(sent[1]).toMatchObject({ type: "askAgent", prompt: expect.stringContaining("called ") });
+    expect(sent[1]).not.toEqual(sent[0]);
     session.stop();
     await next;
   });
@@ -1337,7 +1338,13 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
 
   const ends: [string, (session: DesignerSession, host: ThemeDesignerHost) => unknown][] = [
     ["a question sent", (session, host) => session.ask(host, CHOICE)],
-    ["Surprise me", (session, host) => session.surprise(host, CHOICE)],
+    [
+      "Surprise me with an empty box",
+      (session, host) => {
+        session.type("");
+        return session.surprise(host, CHOICE);
+      },
+    ],
     ["New pressed", (session, host) => session.startNew(host)],
   ];
   for (const [how, end] of ends)
@@ -2026,7 +2033,7 @@ describe("the theme designer's header", () => {
     expect(html).toContain('<span role="status" aria-atomic="true">Current theme</span>');
     expect(html).toContain('<strong title="Midnight Gold">Midnight Gold</strong>');
     expect(html).toContain(
-      'role="img" aria-label="Designer palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"',
+      'role="img" aria-label="Studio palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"',
     );
     expect([...html.matchAll(/background:(#[0-9a-f]{6})/g)].map((found) => found[1])).toEqual(
       swatchesOf(MIDNIGHT, "dark"),
@@ -2121,6 +2128,63 @@ describe("Studio references", () => {
     { preview: "full", wire: "first" },
     { preview: "second full", wire: "second" },
   ];
+  it("Surprise me leaves a half typed question or an attached picture alone and asks nothing", async () => {
+    const { bridge, sent } = heldBridge();
+    const { host } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("half typed");
+    const before = session.get();
+    const attempt = session.surprise(host, choice);
+    expect(sent).toEqual([]);
+    expect(session.get()).toBe(before);
+    expect(session.get()).toMatchObject({ question: "half typed" });
+    await attempt;
+    session.type("");
+    session.attach(references.slice(0, 1));
+    const attached = session.get();
+    await session.surprise(host, choice);
+    expect(sent).toEqual([]);
+    expect(session.get()).toBe(attached);
+  });
+
+  for (const outcome of ["Stop", "refusal", "answer"]) {
+    it(`Surprise me preserves New's parked question and picture after ${outcome}`, async () => {
+      const { host, session, sent, answer } = await designed();
+      session.startNew(host);
+      session.type("a foggy morning");
+      const picture = references.slice(0, 1);
+      session.attach(picture);
+      session.refine(host);
+      expect(session.get()).toMatchObject({ question: "", references: [] });
+      const asking = session.surprise(host, choice);
+      expect(sent[1]).toMatchObject({
+        type: "askAgent",
+        prompt: expect.stringContaining("called "),
+      });
+      expect(sent[1]).not.toHaveProperty("images");
+      expect(JSON.stringify(sent[1])).not.toContain("a foggy morning");
+      if (outcome === "Stop") session.stop();
+      else answer(outcome === "answer" ? { answer: MIDNIGHT } : { refused: "Try again." });
+      await asking;
+      session.refine(host);
+      session.startNew(host);
+      expect(session.get()).toMatchObject({ question: "a foggy morning", references: picture });
+    });
+  }
+
+  it("Surprise me leaves Refine's parked words and picture tied to their original theme on Stop", async () => {
+    const { host, session, sent } = await designed();
+    session.type("a warmer sidebar");
+    session.attach(references);
+    session.startNew(host);
+    const asking = session.surprise(host, choice);
+    expect(sent[1]).not.toHaveProperty("images");
+    session.stop();
+    await asking;
+    session.refine(host);
+    expect(session.get()).toMatchObject({ question: "a warmer sidebar", references });
+  });
+
   it("uses only an explicit image offer from the current agent, even with a remembered choice", () => {
     const offered = askableOf(askableAccounts(), {
       subscriptions: ["claude", "work", "codex"],

@@ -1,7 +1,7 @@
 - region "Studio":
   - status: Current theme
   - strong: Midnight Gold
-  - 'img "Designer palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433"'
+  - 'img "Studio palette #f7f3ea, #ece4d3, #53689c, #9a6b12, #e8dcc0, #1d2433"'
   - heading "Studio" [level=4]
   - button "Undo"
   - group "Theme action":

@@ -16,6 +16,6 @@
   - button "Faster, set quality to Low": Faster
   - slider "Quality": "2"
   - button "More detail, set quality to Max": More detail
-  - button "Surprise me"
+  - button "Surprise me" [disabled]
   - button "Apply and save theme"
   - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
