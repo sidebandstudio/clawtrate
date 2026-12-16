@@ -29,11 +29,8 @@ export type KeptTheme = {
    * store's line when that is put back for this session only.
    */
   undo(): void | { line: string };
-  /**
-   * Whether Undo still applies: false once another window changed or removed the theme, so an
-   * Undo here never puts back something older over what was done there.
-   */
-  live?(): boolean;
+  /** Whether this turn's saved version is still present. On a press, check pending writes too. */
+  live?(sync?: boolean): boolean;
 };
 
 /** A theme picked in the gallery or a mode chosen, which Undo puts back. */

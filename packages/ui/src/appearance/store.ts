@@ -279,6 +279,9 @@ const selectionChanged = (was: Appearance, now: Appearance) =>
 export function createAppearanceStore(host: AppearanceHost) {
   // A switch away and back still invalidates a design that was already in flight.
   let themeRevision = 0;
+  // A chat reversal can replay later local picks. A new save or a selection from another
+  // window starts a different history, even if the same theme is eventually chosen again.
+  let reversalRevision = 0;
   let state: Appearance | null = null;
   const listeners = new Set<() => void>();
   const backgroundListeners = new Set<(color: string) => void>();
@@ -626,7 +629,10 @@ export function createAppearanceStore(host: AppearanceHost) {
       saved,
     };
     if (sameThemes(saved, was.saved)) merged.saved = was.saved;
-    if (selectionChanged(was, merged)) themeRevision++;
+    if (selectionChanged(was, merged)) {
+      themeRevision++;
+      reversalRevision++;
+    }
     return merged;
   }
 
@@ -716,6 +722,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     };
     const saved =
       editing >= 0 ? at.saved.map((each, i) => (i === editing ? kept : each)) : [kept, ...at.saved];
+    reversalRevision++;
     const done = change({
       ...at,
       saved,
@@ -925,8 +932,19 @@ export function createAppearanceStore(host: AppearanceHost) {
         dark: known(before.dark),
       });
     },
-    /** How many times another window changed or removed saved theme `id` since this one opened. */
-    changedElsewhere: (id: string) => elsewhere.get(id) ?? 0,
+    reversalRevision: () => reversalRevision,
+    /** A refinement can be undone back to this version. An edit in another window ends
+     * the original Undo permanently, even if it later puts the same colors back. */
+    savedVersion(theme: Theme) {
+      const mark = elsewhere.get(theme.id);
+      const record = recordOf(theme);
+      return (sync = false) => {
+        if (sync) follow(STAMP_KEY);
+        if (elsewhere.get(theme.id) !== mark) return false;
+        const current = read().saved.find((each) => each.id === theme.id);
+        return current === theme || (current !== undefined && recordOf(current) === record);
+      };
+    },
     /**
      * Whether storage holds saved theme `id`: counted and marked as saved. One made here that
      * storage didn't keep is not, until a later change is kept with it.

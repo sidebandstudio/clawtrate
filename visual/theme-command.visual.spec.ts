@@ -6,6 +6,7 @@
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
+  escapeSettings,
   expect,
   openFixture,
   OTTO_DISK,
@@ -71,6 +72,65 @@ for (const [size, theme] of [
     });
   });
 }
+
+test.describe("Studio Undo after a later save", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  async function send(page: Page, words: string, create?: string) {
+    const field = page.getByTestId("composer-input");
+    await field.fill("/theme " + words);
+    await field.press("Enter");
+    if (create) {
+      await expect(page.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+      await answer(page, { ...MIDNIGHT, name: create });
+    }
+    await expect(field).toHaveValue("");
+  }
+
+  test("editing a design in Appearance retires its inline and typed Undo", async ({ page }) => {
+    await openFixture(page, SCENE, "dark");
+    await send(page, "a winter night", "Winter Sky");
+    const undo = page.getByRole("button", { name: "Undo creating Winter Sky" });
+    await expect(undo).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+    await settings.getByRole("button", { name: "Options for Winter Sky" }).click();
+    await page.getByRole("menuitem", { name: "Edit theme" }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit theme" });
+    await dialog.getByRole("textbox", { name: "Theme name" }).fill("Winter Sky Edited");
+    await dialog.getByLabel("Accent color").fill("#aabbcc");
+    await dialog.getByRole("button", { name: "Save theme" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      settings.getByRole("button", { name: "Winter Sky Edited", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await escapeSettings(page);
+    await expect(undo).toHaveCount(0);
+    const edited = await themeInUse(page);
+    await send(page, "undo");
+    await expect(page.getByTestId("theme-exchange").last()).toContainText(
+      "There's nothing to undo.",
+    );
+    expect(await themeInUse(page)).toEqual(edited);
+    await send(page, "current");
+    await expect(page.getByTestId("theme-exchange").last()).toContainText("Winter Sky Edited uses");
+  });
+
+  test("a new design retires the button that would replay a reset", async ({ page }) => {
+    await openFixture(page, SCENE, "dark");
+    await send(page, "blue with soft gold accents", "Midnight Gold");
+    await send(page, "reset");
+    await send(page, "undo");
+    const back = page.getByRole("button", { name: "Undo going back to Midnight Gold" });
+    await expect(back).toBeVisible();
+    await send(page, "a winter night", "Winter Sky");
+    await expect(page.getByRole("button", { name: "Undo creating Winter Sky" })).toBeVisible();
+    await expect(back).toHaveCount(0);
+    await send(page, "current");
+    await expect(page.getByTestId("theme-exchange").last()).toContainText("Winter Sky uses");
+  });
+});
 
 /** The designer last used an added subscription, Work, which this engine no longer has. */
 const GONE = { subscription: "work", model: "sonnet", name: "Claude Code · Work" };

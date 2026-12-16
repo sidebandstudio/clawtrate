@@ -8,17 +8,20 @@ import { undoable, type DesignerSession } from "./session.ts";
 type ReplyUndo = { label: string; available: () => boolean; run: () => string | undefined };
 type Answer = { reply: string; failed?: boolean; undo?: ReplyUndo; saved?: boolean };
 
-function once(
+function reversal(
+  store: AppearanceStore,
   label: string,
   valid: () => boolean,
   apply: () => boolean | { refused: string },
 ): ReplyUndo {
+  const revision = store.reversalRevision();
   let used = false;
-  const available = () => !used && valid();
+  const available = () => !used && revision === store.reversalRevision() && valid();
   return {
     label,
     available,
     run() {
+      store.themeRevision();
       if (!available()) return;
       used = true;
       const result = apply();
@@ -38,13 +41,7 @@ export function savedUndo(
   const theme = store.shownTheme();
   return {
     label: "Undo creating " + theme.name,
-    available: () =>
-      undoable(session.get()).some((each) => each.turn === turn) &&
-      store
-        .get()
-        .saved.some(
-          (t) => t === theme || (t.id === theme.id && JSON.stringify(t) === JSON.stringify(theme)),
-        ),
+    available: () => undoable(session.get()).some((each) => each.turn === turn),
     run: () => session.undoTurn(turn),
   };
 }
@@ -52,6 +49,7 @@ export function savedUndo(
 const line = (kept: boolean) => (kept ? undefined : SESSION_LINE);
 
 function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
+  store.themeRevision();
   const pick = store.picks().at(-1);
   const saved = undoable(session.get()).at(-1);
   const before = store.get();
@@ -61,7 +59,8 @@ function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
   if (pick) {
     action = pick.kind === "mode" ? "appearance change" : "theme switch";
     note = line(store.undoPick());
-    undo = once(
+    undo = reversal(
+      store,
       "Undo going back to " + store.shownTheme().name,
       () =>
         [pick.set.light, pick.set.dark].every(
@@ -80,10 +79,10 @@ function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
     const replacement = after.saved.find((t) => t.id === theme.id);
     const prior = { mode: before.mode, light: before.light, dark: before.dark };
     const restored = { mode: after.mode, light: after.light, dark: after.dark };
-    undo = once(
+    undo = reversal(
+      store,
       "Undo going back to " + store.shownTheme().name,
       () =>
-        saved.live?.() !== false &&
         store.get().saved.find((t) => t.id === theme.id) === replacement &&
         store.uniqueName(theme.name, theme.id) === theme.name,
       () => {
@@ -151,7 +150,10 @@ export function localThemeReply(
     undo: {
       label,
       available: () => store.hasPick(pick.id),
-      run: () => line(store.undoPick(pick.id)),
+      run: () => {
+        store.themeRevision();
+        return line(store.undoPick(pick.id));
+      },
     },
   };
 }

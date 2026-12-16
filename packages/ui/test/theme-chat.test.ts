@@ -291,3 +291,75 @@ describe("Theme exchanges in this window", () => {
     expect(themeChat({}).get()).toEqual([]);
   });
 });
+
+it("typed Undo after a manual edit keeps the newer name and colors", async () => {
+  const { session, host, store, answer } = setup();
+  session.type("Winter Sky");
+  await session.ask(host, { subscription: "work", model: "sonnet" });
+  const original = store.shownTheme();
+  const undo = savedUndo(store, session, session.get().turns[0]!.id);
+  store.saveTheme({
+    ...original,
+    name: "Winter Sky Edited",
+    dark: { ...original.dark, accent: "#aabbcc" },
+  });
+  expect(undo.available()).toBe(false);
+  const actual = answer("undo");
+  expect({ names: store.get().saved.map((t) => t.name), reply: actual?.reply }).toEqual({
+    names: ["Winter Sky Edited"],
+    reply: "There's nothing to undo.",
+  });
+});
+it("undoing a reset Undo after a new creation preserves the new theme", async () => {
+  const { session, host, store, answer, theme } = setup();
+  host.keep({ ...theme, name: "Start" });
+  answer("reset");
+  const back = answer("undo")!;
+  session.type("Winter Sky");
+  await session.ask(
+    host,
+    { subscription: "work", model: "sonnet" },
+    { words: "Winter Sky", fresh: true },
+  );
+  expect(store.shownTheme().name).toBe("Winter Sky");
+  expect(back.undo?.available()).toBe(false);
+  back.undo!.run();
+  expect(store.shownTheme().name).toBe("Winter Sky");
+});
+
+it("a manual color edit after a refinement survives typed Undo and stale buttons", async () => {
+  const { session, host, store, answer, invoke } = setup();
+  const choice = { subscription: "work", model: "sonnet" };
+  session.type("Winter Sky");
+  await session.ask(host, choice);
+  const creation = savedUndo(store, session, session.get().turns[0]!.id);
+  invoke.mockResolvedValueOnce({
+    answer: { ...host.current(), dark: { ...host.current().dark, accent: "#f2bc75" } },
+  });
+  session.type("make the accent amber");
+  await session.ask(host, choice);
+  const refined = store.shownTheme();
+  expect(refined.dark.accent).toBe("#f2bc75");
+  expect(creation.available()).toBe(false);
+  const edit = session.get().turns.at(-1)!;
+  store.saveTheme({ ...refined, dark: { ...refined.dark, accent: "#aabbcc" } });
+  const manual = store.shownTheme();
+  expect(answer("undo")).toEqual({ reply: "There's nothing to undo." });
+  creation.run();
+  session.undoTurn(edit.id);
+  session.undo();
+  expect(store.shownTheme()).toBe(manual);
+  expect(store.get().saved).toEqual([manual]);
+});
+
+it("restoring an undone creation expires after a new theme is saved", async () => {
+  const { session, host, store, answer, theme } = setup();
+  session.type("Winter Sky");
+  await session.ask(host, { subscription: "work", model: "sonnet" });
+  const undo = answer("undo")!.undo!;
+  expect(undo.available()).toBe(true);
+  host.keep({ ...theme, name: "Spring" });
+  expect(undo.available()).toBe(false);
+  undo.run();
+  expect(store.get().saved.map((t) => t.name)).toEqual(["Spring"]);
+});

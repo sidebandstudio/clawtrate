@@ -450,11 +450,8 @@ export function createDesignerSession(
   function undoTurn(turn: number): string | undefined {
     const kept = state.kept.find((each) => each.turn === turn);
     if (kept === undefined || out !== null) return undefined;
-    // Changed in another window since: its Undo is gone, and nothing is put back over that.
-    if (kept.live?.() === false) {
-      change({ kept: state.kept.filter((each) => each !== kept) });
-      return undefined;
-    }
+    // A stale button must not take away an edit. A later refinement may itself be undone.
+    if (kept.live?.(true) === false) return undefined;
     const done = kept.undo();
     change({
       kept: state.kept.filter((each) => each !== kept),
