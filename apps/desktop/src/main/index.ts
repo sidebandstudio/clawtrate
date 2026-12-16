@@ -353,7 +353,10 @@ function createWindow(): BrowserWindow {
     win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
   });
   rememberWindowBounds(win, boundsPath);
-  if (process.platform === "win32") followCaptionColors(win);
+  if (process.platform === "win32") {
+    followCaptionColors(win);
+    followFullScreen(win);
+  }
   win.on("closed", () => {
     if (window === win) window = null;
   });
@@ -389,6 +392,20 @@ function followCaptionColors(win: BrowserWindow): void {
   });
   nativeTheme.on("updated", apply);
   win.on("closed", () => nativeTheme.off("updated", apply));
+}
+
+/**
+ * Whether the window is in full screen, for the page's title row: Windows draws no caption buttons
+ * there but still says where they would be (titlebar.css). Told on each change, and to a page that
+ * has just loaded.
+ */
+function followFullScreen(win: BrowserWindow): void {
+  const tell = () => {
+    if (!win.isDestroyed()) win.webContents.send("clawtrate:full-screen", win.isFullScreen());
+  };
+  win.on("enter-full-screen", tell);
+  win.on("leave-full-screen", tell);
+  win.webContents.on("did-finish-load", tell);
 }
 
 /**

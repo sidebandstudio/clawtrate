@@ -21,7 +21,13 @@ async function boot() {
     });
     // The window opens on the chosen theme's background next time, and shows it while resizing.
     appearanceStore().onBackground((color) => api.setBackground(color));
-    if (api.platform === "win32") keepCaptionColor();
+    if (api.platform === "win32") {
+      keepCaptionColor();
+      // In full screen Windows draws no caption buttons, though it still says where they would be.
+      api.onFullScreen((full) =>
+        document.documentElement.toggleAttribute("data-full-screen", full),
+      );
+    }
   }
   try {
     const bridge = api ? await createDesktopBridge(api) : await createWebBridge();

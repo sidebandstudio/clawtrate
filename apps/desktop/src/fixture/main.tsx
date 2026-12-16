@@ -104,12 +104,15 @@ if (params.get("host") === "mac") {
 }
 // The Windows app's title row at the zoom `zoom` names: its caption buttons, 137 × 40 DIP at the
 // right as Chromium reports them, in CSS px as env(titlebar-area-*) gives them; `caption=left`
-// for a window laid out right to left, which has them at the left, `caption=none` for a
-// full-screen window, which has none, and `caption=system` for a window whose env() is left to
-// say. Each request for the window's menu is kept in `windowMenus`, and the caption buttons'
-// colour is named in the theme-color meta tag, as the app names it.
+// for a window laid out right to left, which has them at the left, and `caption=system` for a
+// window whose env() is left to say. `fullScreen=true` opens in full screen, where Windows still
+// gives the buttons' place, and `windowFullScreen` enters and leaves it, as the main process
+// tells the page. Each request for the window's menu is kept in `windowMenus`, and the caption
+// buttons' colour is named in the theme-color meta tag, as the app names it.
 const windowMenus: { x: number; y: number; keyboard: boolean }[] = [];
 const keepWindowMenu = (at: (typeof windowMenus)[number]) => void windowMenus.push(at);
+const windowFullScreen = (full: boolean) =>
+  document.documentElement.toggleAttribute("data-full-screen", full);
 const onWindows = params.get("host") === "windows";
 if (onWindows) {
   const zoom = Number(params.get("zoom") ?? "1");
@@ -120,12 +123,10 @@ if (onWindows) {
   keepCaptionColor();
   if (caption !== "system") {
     root.style.setProperty("--titlebar-area-x", `${caption === "left" ? 137 / zoom : 0}px`);
-    root.style.setProperty(
-      "--titlebar-area-width",
-      caption === "none" ? "100vw" : `calc(100vw - ${137 / zoom}px)`,
-    );
+    root.style.setProperty("--titlebar-area-width", `calc(100vw - ${137 / zoom}px)`);
     root.style.setProperty("--titlebar-area-height", `${40 / zoom}px`);
   }
+  windowFullScreen(params.get("fullScreen") === "true");
 }
 const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
@@ -205,6 +206,7 @@ Object.assign(window, {
   releaseRoutineReads,
   clawtrateNotifications: notifications,
   windowMenus,
+  windowFullScreen,
 });
 
 // The sheet has no app around it to apply the theme from the address.

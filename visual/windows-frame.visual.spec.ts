@@ -324,8 +324,26 @@ test.describe("Windows title row at other zooms", () => {
     test("F-523: on Windows in full screen, with no caption buttons, the row runs to its end", async ({
       page,
     }) => {
-      await openFixture(page, `${onWindows(CHAT)}&caption=none`);
+      // Windows still gives the buttons' place in full screen, and the fixture keeps it there.
+      await openFixture(page, `${onWindows(CHAT)}&fullScreen=true`);
       await expect(bar(page)).toHaveCSS("height", "40px");
+      await expect(bar(page)).toHaveCSS("padding-right", "12px");
+      await expect(bar(page)).toHaveCSS("padding-left", "4px");
+      // Leaving gives the buttons their room back, and entering again takes it away.
+      const fullScreen = (full: boolean) =>
+        page.evaluate(
+          (full) =>
+            (window as unknown as { windowFullScreen(full: boolean): void }).windowFullScreen(full),
+          full,
+        );
+      await fullScreen(false);
+      await expect(bar(page)).toHaveCSS("padding-right", `${CAPTION.width + 12}px`);
+      expect(await underCaption(page, 1)).toEqual([]);
+      await fullScreen(true);
+      await expect(bar(page)).toHaveCSS("padding-right", "12px");
+      // With the buttons' place at the left, the row starts at the window's edge too.
+      await openFixture(page, `${onWindows(CHAT)}&caption=left&fullScreen=true`);
+      await expect(bar(page)).toHaveCSS("padding-left", "4px");
       await expect(bar(page)).toHaveCSS("padding-right", "12px");
     });
   });
