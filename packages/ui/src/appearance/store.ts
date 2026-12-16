@@ -234,12 +234,15 @@ const recordIn = (at: Appearance, id: string) => {
   return theme ? recordOf(theme) : null;
 };
 
-/** Whether two lists hold the same saved themes, in any order. */
-function sameThemes(a: readonly Theme[], b: readonly Theme[]): boolean {
-  if (a.length !== b.length) return false;
-  const records = new Set(b.map(recordOf));
-  return a.every((theme) => records.has(recordOf(theme)));
+/** Every earlier theme is still present and unedited, in any order. */
+function retainsThemes(before: readonly Theme[], after: readonly Theme[]): boolean {
+  if (before.length > after.length) return false;
+  const records = new Set(after.map(recordOf));
+  return before.every((theme) => records.has(recordOf(theme)));
 }
+
+const sameThemes = (a: readonly Theme[], b: readonly Theme[]) =>
+  a.length === b.length && retainsThemes(a, b);
 
 /** Whether two appearances hold the same choices and the same saved themes. */
 const same = (a: Appearance, b: Appearance) =>
@@ -549,7 +552,7 @@ export function createAppearanceStore(host: AppearanceHost) {
    */
   function change(
     next: Appearance,
-    how?: { pick: ThemePick["kind"]; set: Partial<Selection> } | { undo: true },
+    how?: { pick: ThemePick["kind"]; set: Partial<Selection> } | { undo: true } | { gallery: true },
   ): boolean {
     const was = read();
     const used = selectionChanged(was, next);
@@ -557,7 +560,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       return true;
     if (used) themeRevision++;
     state = next;
-    preview = null;
+    if (!how || !("gallery" in how)) preview = null;
     const kept = save();
     if (was.saved !== next.saved) sweepPictures();
     if (how && "pick" in how)
@@ -658,11 +661,16 @@ export function createAppearanceStore(host: AppearanceHost) {
       sidebarPictures: pick("sidebarPictures"),
       saved,
     };
-    if (sameThemes(saved, was.saved)) merged.saved = was.saved;
-    if (choiceChanged(was, merged)) choiceElsewhere++;
-    if (selectionChanged(was, merged)) {
-      themeRevision++;
+    const retained = retainsThemes(was.saved, saved);
+    if (retained && saved.length === was.saved.length) merged.saved = was.saved;
+    if (selectionChanged(was, merged)) themeRevision++;
+    // A separate design adds to the gallery without changing the history of choices.
+    const changedChoice = choiceChanged(was, merged);
+    if (changedChoice) choiceElsewhere++;
+    if (changedChoice || !retained) {
       reversalRevision++;
+      picks = [];
+      earlierModes = [];
     }
     return merged;
   }
@@ -671,8 +679,7 @@ export function createAppearanceStore(host: AppearanceHost) {
    * Another window's change, followed once, and only when storage holds one this window hasn't
    * taken in (`behind`), so one that comes late never puts back an older state. What this window
    * holds that storage now doesn't (a save the other window never saw, or a change not kept yet)
-   * is written again. What another window did clears the picks here, as a theme kept, edited or
-   * removed here would.
+   * is written again. A changed choice, edit or removal clears this window's picks.
    */
   function follow(key: string | null) {
     if (key !== null && key !== STAMP_KEY) return;
@@ -686,10 +693,6 @@ export function createAppearanceStore(host: AppearanceHost) {
     const now = state;
     const used = selectionChanged(was, now);
     if (!used && now.bubbles === was.bubbles && now.sidebarPictures === was.sidebarPictures) return;
-    if (used) {
-      picks = [];
-      earlierModes = [];
-    }
     paint();
     for (const listener of listeners) listener();
   }
@@ -722,11 +725,12 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   /**
    * Keep `theme` among the saved ones (a new one first, an edited one where it was) and use it for
-   * both appearances. `show` shows that appearance unless System is chosen.
+   * both appearances. A late design goes into the gallery alone, keeping even the Undo picks
+   * for the newer selection. It never paints a temporary switch or writes one for other windows.
    */
   function saveTheme(
     theme: Omit<Theme, "saved">,
-    show?: Mode,
+    show?: Mode | "gallery",
     source?: "studio" | "wallpaper",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
@@ -769,15 +773,18 @@ export function createAppearanceStore(host: AppearanceHost) {
     }
     const saved =
       editing >= 0 ? at.saved.map((each, i) => (i === editing ? kept : each)) : [kept, ...at.saved];
-    reversalRevision++;
-    const done = change({
-      ...at,
-      saved,
-      extended: source === "wallpaper" || at.extended,
-      light: kept.id,
-      dark: kept.id,
-      mode: show && at.mode !== "system" ? show : at.mode,
-    });
+    if (show !== "gallery") reversalRevision++;
+    const done =
+      show === "gallery"
+        ? change({ ...at, saved }, { gallery: true })
+        : change({
+            ...at,
+            saved,
+            extended: source === "wallpaper" || at.extended,
+            light: kept.id,
+            dark: kept.id,
+            mode: show && at.mode !== "system" ? show : at.mode,
+          });
     return {
       theme: kept,
       ...(source === "wallpaper" && !at.extended ? { enabledExtended: true as const } : {}),

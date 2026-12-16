@@ -4,6 +4,7 @@
 
 import {
   AttachmentStore,
+  BRIDGE_PATCHES_PARAM,
   createRemoteBridge,
   MAX_VIEWER_OPEN_TASKS,
   createStore,
@@ -126,6 +127,72 @@ describe("browser reconnect (F-104)", () => {
       attachmentIds: [],
     });
     expect(sent).toEqual({ messageId: "m-1" });
+    sockets[1]!.close();
+  });
+});
+
+describe("what a viewer is sent after its hello, through a reconnect", () => {
+  /** A viewer's bridge whose sockets keep every frame type the host sent them, in order. */
+  const viewer = async (base: string, query: string) => {
+    const sockets: WebSocket[] = [];
+    const frames: string[][] = [];
+    const bridge = await createRemoteBridge({
+      open: () => {
+        const socket = new WebSocket(`${base.replace("http", "ws")}/bridge${query}`, {
+          headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
+        });
+        const types: string[] = [];
+        socket.on("message", (data) =>
+          types.push((JSON.parse(String(data)) as { type: string }).type),
+        );
+        sockets.push(socket);
+        frames.push(types);
+        return socket as unknown as WebSocketLike;
+      },
+      attach: async () => {
+        throw new Error("unused");
+      },
+    });
+    return { bridge, sockets, frames };
+  };
+  const marked = (marker: string) => (state: ClawtrateState) => ({
+    ...state,
+    discovery: { ...state.discovery, error: marker },
+  });
+
+  it("gives a viewer that did not ask for patches, as an older release, each update whole", async () => {
+    const { base, store } = await host();
+    const { bridge, sockets, frames } = await viewer(base, "");
+    store.update(marked("before"));
+    await until(() => bridge.getState().discovery.error === "before");
+    // The host goes away and comes back as a new socket, as after a restart: still whole states.
+    sockets[0]!.terminate();
+    await until(() => sockets.length === 2 && sockets[1]!.readyState === WebSocket.OPEN);
+    await until(() => frames[1]!.includes("hello"));
+    store.update(marked("after"));
+    await until(() => bridge.getState().discovery.error === "after");
+    expect(frames.map((types) => types.filter((type) => type !== "result"))).toEqual([
+      ["hello", "state"],
+      ["hello", "state"],
+    ]);
+    sockets[1]!.close();
+  });
+
+  it("gives a viewer that asked for patches each update as a patch, after a reconnect too", async () => {
+    const { base, store } = await host();
+    const { bridge, sockets, frames } = await viewer(base, `?${BRIDGE_PATCHES_PARAM}=1`);
+    store.update(marked("before"));
+    await until(() => bridge.getState().discovery.error === "before");
+    sockets[0]!.terminate();
+    await until(() => sockets.length === 2 && sockets[1]!.readyState === WebSocket.OPEN);
+    await until(() => frames[1]!.includes("hello"));
+    store.update(marked("after"));
+    await until(() => bridge.getState().discovery.error === "after");
+    expect(bridge.getState()).toEqual(store.get());
+    expect(frames.map((types) => types.filter((type) => type !== "result"))).toEqual([
+      ["hello", "patch"],
+      ["hello", "patch"],
+    ]);
     sockets[1]!.close();
   });
 });

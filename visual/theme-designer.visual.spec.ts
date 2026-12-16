@@ -255,7 +255,7 @@ for (const size of [WIDE, PHONE]) {
 test.describe("F-775: theme designer 1440 dark, its other states", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("a late refinement leaves a newly selected theme in use and the prompt ready to edit", async ({
+  test("a late refinement is saved separately and leaves the newly selected theme in use", async ({
     page,
   }) => {
     await openFixture(page, SCENE);
@@ -270,13 +270,11 @@ test.describe("F-775: theme designer 1440 dark, its other states", () => {
     await expect(ocean).toHaveAttribute("aria-pressed", "true");
     const chosen = await themeInUse(page);
     await answer(page, { ...MIDNIGHT, dark: { ...MIDNIGHT.dark, sidebar: "#05080f" } });
-    await expect(card.getByRole("alert")).toHaveText(
-      "The selection changed. I kept your latest theme.",
-    );
-    await expect(box).toHaveValue("a darker sidebar");
+    await expect(card.getByText("The selection changed. I kept your latest theme.")).toBeVisible();
+    await expect(box).toHaveValue("");
     await expect(box).toBeEditable();
     expect(await themeInUse(page)).toEqual(chosen);
-    await expect(page.getByRole("button", { name: "Saved themes" })).toHaveText("1 saved");
+    await expect(page.getByRole("button", { name: "Saved themes" })).toHaveText("2 saved");
   });
 
   test("the picker, a question out, and a refused answer", async ({ page }) => {
@@ -452,11 +450,11 @@ for (const [size, theme] of [
       await expect(top.locator("strong")).toHaveText("Midnight Gold");
       await expect(top.getByRole("timer")).toHaveText("0:00");
       await expect(top.locator("canvas.td-moving")).toHaveAttribute("data-frames", "running");
-      // New is off while the question is out: only Stop or Escape ends it.
+      // New is off while the question is out: only Stop ends it.
       await expect(card.getByRole("button", { name: "New", exact: true })).toBeDisabled();
       await picture(card, `theme-designer-header-refine-${theme}-${size.name}.png`);
 
-      await box.press("Escape");
+      await card.getByRole("button", { name: "Stop creating theme" }).click();
       await expect(card.getByText("Stopped designing the theme")).toBeVisible();
       await expect(
         card.getByRole("status").filter({ hasText: "Stopped designing the theme" }),
@@ -827,3 +825,154 @@ for (const size of [WIDE, PHONE]) {
     });
   });
 }
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [WIDE, "light"],
+  [PHONE, "dark"],
+] as const) {
+  test.describe(`Studio away from Appearance ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+    test("Escape leaves the question running, chat is editable and Open shows the saved turn", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE + "&access=admin", theme);
+      const card = await designer(page);
+      await ask(card, "midnight blue");
+      await page.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+      await escapeSettings(page);
+      await expect(page.getByTestId("composer-input")).toBeEditable();
+      const composer = page.getByTestId("composer");
+      const before = await composer.boundingBox();
+      await answer(page, MIDNIGHT);
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText("Studio finished “Midnight Gold”.");
+      await expect(notice.getByRole("button", { name: "Undo" })).toBeVisible();
+      if (size.phone) {
+        const box = await notice.boundingBox();
+        expect(box!.y + box!.height).toBeLessThanOrEqual(before!.y);
+        expect(await composer.boundingBox()).toEqual(before);
+      }
+      await page.getByTestId("composer-input").click();
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      await notice.getByRole("button", { name: "Open" }).click();
+      await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Midnight Gold", exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(notice).toHaveCount(0);
+    });
+
+    test("a failure away opens the same draft and Stop still works after returning", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE + "&access=admin", theme);
+      let card = await designer(page);
+      const field = await ask(card, "midnight blue");
+      await escapeSettings(page);
+      await page.clock.setFixedTime(new Date(NOW.getTime() + 75000));
+      card = await designer(page);
+      await expect(headerOf(card).getByRole("timer")).toHaveText("1:15");
+      const stop = card.getByRole("button", { name: "Stop creating theme" });
+      await expect(stop).toBeVisible();
+      await stop.click();
+      await expect(card.getByText("Stopped designing the theme")).toBeVisible();
+      await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+      await ask(card, "midnight blue");
+      await escapeSettings(page);
+      await answer(page, "Incomplete");
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText(
+        "Studio couldn't finish “New theme”. Your theme is unchanged.",
+      );
+      await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+      await notice.getByRole("button", { name: "Open" }).click();
+      await expect(field).toHaveValue("midnight blue");
+      await expect(card.getByRole("alert")).toBeVisible();
+    });
+
+    test("a newer choice wins, even when Open finds the separate gallery result", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE + "&access=admin", theme);
+      const card = await designer(page);
+      await ask(card, "midnight blue");
+      await escapeSettings(page);
+      const other = await page.context().newPage();
+      await openFixture(other, SCENE, theme);
+      await designer(other);
+      await other.getByRole("button", { name: "Ocean", exact: true }).click();
+      const chosen = await themeInUse(other);
+      expect(chosen.palette).toBe("ocean");
+      await expect.poll(() => themeInUse(page)).toEqual(chosen);
+      await other.close();
+      const ocean = page.getByRole("button", { name: "Ocean", exact: true });
+      await answer(page, MIDNIGHT);
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText("Studio finished “Midnight Gold”.");
+      await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+      // The gallery opens before Studio knows which subscriptions can answer.
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        const waiting = new Promise<void>((resolve) => {
+          window.addEventListener("release-subscriptions", () => resolve(), { once: true });
+        });
+        fixture.invoke = async (command) => {
+          if (command.type === "listAskableSubscriptions") await waiting;
+          return invoke(command);
+        };
+      });
+      await notice.getByRole("button", { name: "Open" }).click();
+      const result = page.getByRole("button", { name: "Midnight Gold", exact: true });
+      await expect(result).toBeFocused();
+      await expect(card).toHaveCount(0);
+      await ocean.focus();
+      await page.evaluate(() => window.dispatchEvent(new Event("release-subscriptions")));
+      await expect(card).toBeVisible();
+      await expect(ocean).toBeFocused();
+      await expect(result).toHaveAttribute("aria-pressed", "false");
+      await expect(ocean).toHaveAttribute("aria-pressed", "true");
+      expect(await themeInUse(page)).toEqual(chosen);
+      await result.click();
+      await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+    });
+  });
+}
+
+test.describe("Studio after closing the window", () => {
+  test.use(contextFor(WIDE, "dark"));
+  test("another section gets the notice and its Undo restores the earlier theme", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    const initial = await themeInUse(page);
+    await ask(await designer(page), "midnight blue");
+    await settingsPage(page).getByRole("button", { name: "General", exact: true }).click();
+    await expect(page.locator("#b-section-title")).toHaveText("General");
+    await answer(page, MIDNIGHT);
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toContainText("Studio finished “Midnight Gold”.");
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(notice).toHaveCount(0);
+    expect((await themeInUse(page)).palette).toBe(initial.palette);
+    await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+    await expect(page.getByText("Midnight Gold")).toHaveCount(0);
+  });
+
+  test("shows an interrupted design as stopped on the next launch without restoring the prompt", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    const card = await designer(page);
+    await ask(card, "midnight blue");
+    await escapeSettings(page);
+    await page.reload();
+    await designer(page);
+    await expect(card.getByText("Stopped designing the theme")).toBeVisible();
+    await expect(card.getByRole("textbox", { name: "Describe a theme" })).toHaveValue("");
+  });
+});

@@ -979,7 +979,7 @@ describe("F-775: the card", () => {
       expect(html).toContain('<span role="status" aria-atomic="true">Designing theme</span>');
       expect(html).not.toContain("Designing…");
       expect(html).toContain(COST_LINE);
-      expect(html).not.toContain('alt="Clawtrate"');
+      expect(html).not.toContain('aria-label="Clawtrate"');
       expect(html).not.toContain('aria-label="Apply and save theme"');
       session.stop();
     },
@@ -1299,10 +1299,13 @@ describe("F-775: the theme designer's New and Refine drafts", () => {
     session.startNew(host);
     session.type("a foggy morning");
     const fresh = session.ask(host, CHOICE);
-    // Going back to Refine ends the question out, as New does.
+    // A stray navigation event cannot interrupt the question or swap the drafts.
     session.refine(host);
+    expect(session.get()).toMatchObject({ asking: true, question: "a foggy morning" });
+    session.stop();
     answer(stopped);
     await fresh;
+    session.refine(host);
     expect(sent.filter((command) => command.type === "stopAskingAgent")).toHaveLength(2);
     expect(session.get()).toMatchObject({ asking: false, question: "a warmer sidebar" });
     session.startNew(host);

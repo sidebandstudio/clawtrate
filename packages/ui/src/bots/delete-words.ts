@@ -443,17 +443,3 @@ export function changedLine(name: string, outcome: BotDeleteOutcome, on?: string
       return `Clawtrate can't remove ${name}'s folder now. Nothing was sent. Check what goes, then delete again.`;
   }
 }
-
-/**
- * New bot, when the gateway refused the bot because a bot of the same id is still being removed
- * (#1648): what stands in the way, and what ends it. Trying again changes nothing, so it is never
- * offered.
- */
-export const removalPendingLead = (name: string) =>
-  `A bot named ${name} is still being removed from the gateway.`;
-export const removalPendingLine = (name: string) =>
-  `Finish removing it, and Clawtrate creates ${name} once it is gone.`;
-export const FINISH_AND_CREATE = "Finish removing and create";
-/** Finish removing failed the same way: only a start of OpenClaw ends it. */
-export const removalAgainLine = (name: string) =>
-  `The gateway still couldn't finish removing the earlier ${name}. OpenClaw has to restart to finish; restart it on the gateway's machine, then create ${name} again.`;

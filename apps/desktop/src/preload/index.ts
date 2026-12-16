@@ -17,6 +17,7 @@ import type {
   NotificationsSnapshot,
   OpenPictureResult,
   SaveResult,
+  StatePatch,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import type { MenuShortcut } from "../main/application-menu.ts";
@@ -30,6 +31,7 @@ export type DesktopHostApi = {
   /** Resolves with the command's answer (see `BridgeResultFor`). */
   send(command: BridgeCommand): Promise<unknown>;
   onState(listener: (state: ClawtrateState) => void): () => void;
+  onStatePatch(listener: (patch: StatePatch) => void): () => void;
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
@@ -216,6 +218,11 @@ const api: DesktopHostApi = {
     const handler = (_event: IpcRendererEvent, state: ClawtrateState) => listener(state);
     ipcRenderer.on("clawtrate:state", handler);
     return () => ipcRenderer.removeListener("clawtrate:state", handler);
+  },
+  onStatePatch(listener) {
+    const handler = (_event: IpcRendererEvent, patch: StatePatch) => listener(patch);
+    ipcRenderer.on("clawtrate:state-patch", handler);
+    return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),

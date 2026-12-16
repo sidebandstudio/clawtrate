@@ -957,13 +957,6 @@ export interface BotCommand {
   source: "bot" | "agent";
 }
 
-/** What `bot.skill` answers: a skill of the bot's own folder, its instruction file's text. */
-export interface BotSkill {
-  name: string;
-  description: string;
-  text: string;
-}
-
 /** What `bot.commands` answers: the last list its agent reported, and when; null before any. */
 export interface BotCommands {
   commands: BotCommand[];

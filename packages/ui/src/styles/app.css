@@ -464,6 +464,14 @@ textarea {
   -webkit-app-region: drag;
 }
 
+.rail-top .icon-button {
+  position: relative;
+}
+
+.rail-top .icon-button[aria-current="page"] {
+  background: var(--bg-selected);
+}
+
 .bot-list {
   display: flex;
   flex: 1 1 0;
@@ -5727,4 +5735,44 @@ button.settings-card-open:hover {
 .help-fix {
   grid-column: 2;
   margin-top: var(--space-2);
+}
+
+/* Studio can offer both Open and Undo. Give a long theme name its own line. */
+.rail-notice[data-studio] {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  padding: 10px 12px;
+}
+
+.rail-notice[data-studio] > span {
+  grid-column: 1 / -1;
+  padding-top: 0;
+  overflow-wrap: anywhere;
+}
+
+.rail-notice[data-studio] > .icon-button {
+  grid-column: 3;
+  justify-self: end;
+}
+
+/* Only the transcript gives up space for a notice. The field stays under the person's thumb. */
+.conversation > .rail-notice[data-studio] {
+  flex: none;
+}
+
+/* A phone showing Settings or Routines has no composer. Use the top of that pane. */
+.shell[data-notice-slot] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* The first row collapses to zero when Studio has nothing to show. */
+.shell[data-notice-slot] > .main-pane {
+  grid-row: 2;
+}
+
+.shell > .rail-notice[data-studio] {
+  grid-column: 1;
+  grid-row: 1;
+  margin-top: var(--space-3);
 }

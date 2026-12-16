@@ -25,6 +25,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -81,6 +82,7 @@ import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   ArchivedGroup,
   RailDialog,
+  RailNoticeLine,
   RenameField,
   useActionRunner,
   type DialogSpec,
@@ -686,7 +688,7 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
   );
 }
 
-export function Rail({
+export const Rail = memo(function Rail({
   id,
   pictures = false,
   bots,
@@ -2838,39 +2840,7 @@ export function Rail({
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {runner.notice && (
-        <div
-          className="rail-notice"
-          role={runner.notice.tone === "danger" ? "alert" : "status"}
-          data-tone={runner.notice.tone === "info" ? "info" : undefined}
-          data-testid="rail-notice"
-        >
-          <span>{runner.notice.text}</span>
-          {runner.notice.action && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={() => {
-                const action = runner.notice?.action;
-                runner.dismiss();
-                action?.onSelect();
-              }}
-            >
-              {runner.notice.action.label}
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label="Dismiss"
-            onClick={runner.dismiss}
-          >
-            <CloseIcon />
-          </button>
-        </div>
-      )}
+      {runner.notice && <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} />}
       {notice}
       {onOpenRoutines && !settings && (
         <div className="rail-routines">
@@ -3016,4 +2986,4 @@ export function Rail({
       )}
     </nav>
   );
-}
+});

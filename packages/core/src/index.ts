@@ -170,3 +170,4 @@ export * from "./nothing-new.ts";
 export * from "./notifications.ts";
 export * from "./claude-code.ts";
 export * from "./drafts.ts";
+export * from "./state-patch.ts";
