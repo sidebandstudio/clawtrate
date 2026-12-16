@@ -776,6 +776,172 @@ test.describe("the bot list fills the room there is", () => {
     });
   });
 
+  test.describe("short windows and backing out", () => {
+    test.use(contextFor(WIDE, "dark"));
+
+    test("three bot rows are three bots, whatever section names sit above them: five bots each in a section of its own, 800 by 620", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 800, height: 620 });
+      await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: object) => object): void };
+        };
+        const ids = ["otto", "clawtrate-main-bot", "marlow", "pip", "quartermaster"];
+        const names = ["Home", "Work", "Garden", "Travel", "Errands"];
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          sidebar: {
+            status: "ok",
+            prefs: {
+              pins: [],
+              sections: ids.map((id, index) => ({ name: names[index], bots: [id] })),
+              hidden: [],
+              order: [],
+            },
+          },
+        }));
+      });
+      await expect(page.locator(".rail-section")).toHaveCount(5);
+      await settled(page);
+      const cut = await cutOf(page);
+      expect(cut.whole.length).toBeGreaterThanOrEqual(3);
+      expect(cut.cutWords).toEqual([]);
+      expect(cut.openWhole).toBe(true);
+    });
+
+    test("in a window 550 px tall or less, All N bots gives the list the rail's room: 800 by 540", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 800, height: 540 });
+      await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
+      await settled(page);
+      const before = await cutOf(page);
+      expect(before.whole).toHaveLength(3);
+      const height = () => roster(page).evaluate((list) => list.clientHeight);
+      const capped = await height();
+      await allRow(page).click();
+      await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
+      await settled(page);
+      expect(await height()).toBeGreaterThan(capped);
+      expect((await cutOf(page)).whole.length).toBeGreaterThan(before.whole.length);
+    });
+
+    test("backing out of All N bots keeps the list's place; a bot chosen there is brought into view", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
+      await settled(page);
+      // Otto, the open bot, is at the top.
+      expect((await cutOf(page)).openWhole).toBe(true);
+      await allRow(page).click();
+      await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
+      await railStill(page);
+      await roster(page).evaluate((list) => (list.scrollTop = list.scrollHeight));
+      await settled(page);
+      const scrolled = await roster(page).evaluate((list) => list.scrollTop);
+      expect(scrolled).toBeGreaterThan(0);
+      const inAll = await onScreen(page);
+      await back(page).click();
+      await expect(page.locator(".rail-tasks")).toBeVisible();
+      await settled(page);
+      expect(await roster(page).evaluate((list) => list.scrollTop)).toBe(scrolled);
+      // Every row still on screen is where it was.
+      const after = await onScreen(page);
+      expect(Object.keys(after).length).toBeGreaterThan(0);
+      for (const [id, at] of Object.entries(after)) {
+        expect(inAll[id], `row ${id} was on screen`).toBeDefined();
+        expect(at.top).toBe(inAll[id]!.top);
+      }
+      // Chosen there, a bot far down the list opens in view.
+      await allRow(page).click();
+      await railStill(page);
+      await roster(page).evaluate((list) => (list.scrollTop = list.scrollHeight));
+      await settled(page);
+      const last = roster(page).locator("button[data-bot]").last();
+      await last.click();
+      await expect(page.locator(".rail-tasks")).toBeVisible();
+      await settled(page);
+      expect((await cutOf(page)).openWhole).toBe(true);
+    });
+
+    test("Settled's rows arriving while it rises are brought into view from its resting place: its header at or under the Tasks heading, its first row in view, 1440 by 1300", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 1300 });
+      await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+      await settled(page);
+      // Twenty-four settled rows, held back until the test lets them through.
+      await page.evaluate(() => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: {
+              invoke(command: { type: string; botId?: string }): Promise<unknown>;
+            };
+          }
+        ).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        const held: Array<() => void> = [];
+        (window as unknown as { letRowsThrough: () => void }).letRowsThrough = () => {
+          for (const go of held.splice(0)) go();
+        };
+        fixture.invoke = (command) => {
+          if (command.type !== "listArchived") return invoke(command);
+          const tasks = Array.from({ length: 24 }, (_, index) => ({
+            key: `agent:otto:settled-${index + 1}`,
+            botId: "otto",
+            sessionId: `otto-settled-${index + 1}`,
+            title: `Settled task ${index + 1}`,
+            preview: "",
+            archivedAt: Date.now() - (index + 1) * 3_600_000,
+            updatedAt: Date.now() - (index + 2) * 3_600_000,
+          }));
+          return new Promise((done) => held.push(() => done({ tasks, more: false })));
+        };
+        // The move held part-way as it is made.
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (frames, options) {
+          const animation = animate.call(this, frames, options);
+          if (animation.id === "settled-move") {
+            animation.pause();
+            animation.currentTime = 12;
+          }
+          return animation;
+        };
+      });
+      const group = page.getByTestId("archived-group");
+      await page.getByRole("button", { name: /^Settled/ }).click();
+      expect(
+        await group.evaluate(
+          (element) =>
+            element
+              .getAnimations()
+              .filter((each) => each.id === "settled-move" && each.playState === "paused").length,
+        ),
+      ).toBe(1);
+      await page.evaluate(() =>
+        (window as unknown as { letRowsThrough: () => void }).letRowsThrough(),
+      );
+      await expect(page.getByTestId("archived-task")).toHaveCount(24);
+      await group.evaluate((element) => {
+        for (const each of element.getAnimations()) each.finish();
+      });
+      const place = () =>
+        page.locator(".rail-tasks").evaluate((block) => {
+          const heading = block.querySelector(".rail-tasks-head")!.getBoundingClientRect();
+          const view = block.getBoundingClientRect();
+          const header = block.querySelector(".archived-toggle")!.getBoundingClientRect();
+          const first = block.querySelector(".archived-task")!.getBoundingClientRect();
+          return {
+            headerUnderHeading: header.top >= heading.bottom - 0.5,
+            firstInView: first.top >= heading.bottom - 0.5 && first.bottom <= view.bottom + 0.5,
+          };
+        });
+      await expect.poll(place).toEqual({ headerUnderHeading: true, firstInView: true });
+    });
+  });
+
   test.describe("under reduced motion", () => {
     test.use({ ...contextFor(WIDE, "dark"), reducedMotion: "reduce" });
 

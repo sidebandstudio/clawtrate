@@ -405,7 +405,17 @@ export function ArchivedGroup({
     }
     if (revealed.current || list === null) return;
     revealed.current = true;
-    if (groupRef.current) revealInTaskBlock(groupRef.current);
+    const group = groupRef.current;
+    if (!group) return;
+    // Rows that arrive while the group still rises to its place are brought into view once it is
+    // there: measured mid-way, the block would scroll to where the group is not.
+    const rising = group.getAnimations().find((animation) => animation.id === SETTLED_MOVE);
+    if (rising)
+      void rising.finished.then(
+        () => revealInTaskBlock(group),
+        () => {},
+      );
+    else revealInTaskBlock(group);
   }, [open, list]);
 
   // Over a short list, the group opens from the block's foot by rising to its place after the

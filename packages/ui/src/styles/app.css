@@ -5527,11 +5527,15 @@ button.settings-card-open:hover {
   }
 }
 
-/* A very short window: the whole rail scrolls instead of each list, and the bot list shows three
-   rows before it scrolls (rail-room.ts reads the cap). */
+/* A very short window: the whole rail scrolls instead of each list, and under the tasks the bot
+   list shows three rows before it scrolls (rail-room.ts reads the cap); every bot's view has the
+   rail's room. */
 @media (max-height: 550px) {
-  .rail:not([data-width="pictures"]) {
+  .rail:not([data-width="pictures"], [data-all]) {
     --rail-roster-cap: calc((var(--rail-row) + 2px) * 3 + var(--rail-roster-fade));
+  }
+
+  .rail:not([data-width="pictures"]) {
     overflow-y: auto;
     overscroll-behavior: contain;
   }

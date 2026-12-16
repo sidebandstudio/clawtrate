@@ -9,7 +9,13 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** The rows a list's cut can fall between: each bot's row, a pinned bot, a section's name. */
-const ROWS = ".bot-group, .pin-grid > li, .rail-section, .hidden-toggle, .rail-empty";
+const ROWS = ".bot-group, .pin-grid > li, .rail-section, .rail-hidden, .rail-empty";
+
+/**
+ * Rows whose words start at the top of their box, a section's name and the hidden bots: each starts
+ * where the room above it does, so the faded top the list ends on is that room, never their words.
+ */
+const WORDS_AT_TOP = ".rail-section, .rail-hidden";
 
 /** A length the stylesheet sets on `element`, in px; NaN while it sets none. */
 function length(element: Element, name: string): number {
@@ -61,12 +67,29 @@ function contentTop(element: HTMLElement, roster: HTMLElement): number {
   );
 }
 
-/** Where each row starts in the list's content, top first. */
-function rowTops(roster: HTMLElement): number[] {
+/** Where each row of `selector` starts in the list's content, top first. */
+function rowTops(roster: HTMLElement, selector = ROWS): number[] {
   const tops = new Set<number>();
-  for (const row of roster.querySelectorAll<HTMLElement>(ROWS))
-    if (row.offsetHeight > 0) tops.add(Math.round(contentTop(row, roster)));
+  for (const row of roster.querySelectorAll<HTMLElement>(selector)) {
+    if (row.offsetHeight === 0) continue;
+    const above = row.matches(WORDS_AT_TOP) ? parseFloat(getComputedStyle(row).marginTop) || 0 : 0;
+    tops.add(Math.round(contentTop(row, roster) - above));
+  }
   return [...tops].sort((a, b) => a - b);
+}
+
+/** The rows that hold bots: a bot's row, a row of pinned bots. Not a section's name. */
+const BOT_ROWS = ".bot-group, .pin-grid > li";
+
+/**
+ * The room three bot rows take, with whatever section names sit above them, and the top of the next
+ * row fading under them while there are more; the whole list when it holds no more than that.
+ */
+function threeBotRows(roster: HTMLElement, tops: number[], fade: number, content: number): number {
+  const bots = rowTops(roster, BOT_ROWS);
+  if (bots.length <= 3) return content;
+  const next = tops.find((top) => top > bots[2]!);
+  return next === undefined ? content : next + fade;
 }
 
 /** An element's height with its margins: what it takes of a column. */
@@ -130,13 +153,17 @@ function noteOpen(roster: HTMLElement, all: boolean, openInView: { current: bool
   openInView.current = open === null || scrollToShow(roster, open) === 0;
 }
 
-/** Measure the list's room and apply it (`useRosterRoom`). */
+/**
+ * Measure the list's room and apply it (`useRosterRoom`). `closing`: every bot's view has just
+ * closed on the same open bot, which leaves the list's place as it is.
+ */
 function measureRoom(
   roster: HTMLElement | null,
   list: HTMLElement | null,
   { enabled, all: every }: RoomState,
   openInView: { current: boolean },
   setCrowded: (crowded: boolean) => void,
+  closing = false,
 ): void {
   const view = roster?.parentElement;
   if (!roster || !list || !view) return;
@@ -154,17 +181,18 @@ function measureRoom(
   const cap = length(roster, "--rail-roster-cap") || 0;
   const capped = cap > 0;
   const room = capped ? cap : roomOf(list, view, every);
-  // Three bot rows show whatever the room, the top of a fourth fading under them while there are
-  // more: past the room, they take it from the tasks.
-  const least = capped || every ? 0 : tops.length > 3 ? tops[3]! + fade : content;
+  // Three bot rows show whatever the room, the top of the next row fading under them while there
+  // are more: past the room, they take it from the tasks. A short window's cap too.
+  const least = every ? 0 : threeBotRows(roster, tops, fade, content);
   if (!every) setCrowded(content > Math.max(room, least) + 0.5);
   // The room once "All N bots" takes its own, while it shows.
   const row = list.querySelector<HTMLElement>(":scope > .rail-all-row");
   const own = room - (row && !capped ? outer(row) : 0);
   const avail = Math.max(own, least);
-  // The open bot in view stays in view as the room changes.
+  // The open bot in view stays in view as the room changes; backing out of every bot's view keeps
+  // the list's place instead.
   const open = every ? null : openRow(roster);
-  const kept = open !== null && openInView.current;
+  const kept = open !== null && openInView.current && !closing;
   let fit: number | null = null;
   if (content > avail + 0.5) {
     const cut = tops.filter((top) => top > 0 && top + fade <= avail + 0.5).at(-1);
@@ -222,9 +250,13 @@ export function useRosterRoom(
     state.current = { enabled, all };
   });
 
-  // "All N bots" coming or going changes the room too.
+  // "All N bots" coming or going changes the room too. Closing it is told apart: the list keeps
+  // its place, and a bot chosen there is brought into view by the open bot's own reveal.
+  const wasAll = useRef(all);
   useLayoutEffect(() => {
-    measureRoom(roster.current, list.current, state.current, openInView, setCrowded);
+    const closing = wasAll.current && !all;
+    wasAll.current = all;
+    measureRoom(roster.current, list.current, state.current, openInView, setCrowded, closing);
   }, [list, roster, enabled, all, change, crowded, shown]);
 
   useLayoutEffect(() => {
