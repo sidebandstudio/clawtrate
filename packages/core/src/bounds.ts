@@ -53,8 +53,8 @@ export const map = (max: number, key: number, value: Bound): Bound => ({
   value,
 });
 
-/** Fields of `T` excluding the `cut` marker, each with its bound. */
-type FieldBounds<T> = { [K in Exclude<keyof T, "cut">]-?: Bound };
+/** Each field of `T` with its bound. */
+type FieldBounds<T> = { [K in keyof T]-?: Bound };
 
 /**
  * An object bound that names every field of `T`. A field added to `T`
@@ -71,7 +71,7 @@ export function object<T>() {
 
 /** Like `object`, for a type that records what was cut beneath it in `cut`. */
 export function flagged<T extends { cut?: string[] }>() {
-  return (fields: FieldBounds<T>): Bound => ({
+  return (fields: FieldBounds<Omit<T, "cut">>): Bound => ({
     kind: "object",
     fields: { ...(fields as Record<string, Bound>), cut: CUT_PATHS },
     flags: true,

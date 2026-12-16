@@ -1,6 +1,7 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
@@ -127,6 +128,7 @@ export type ConnectionState = {
   requestedScopes: string[];
   /** True while the connection holds `operator.write`, so sending and stopping work. */
   canWrite: boolean;
+  replyQuotes?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -615,6 +617,7 @@ export type TranscriptItem = {
    * with its preview of it. A bot's turn carries none here: each of its bubbles has its own.
    */
   replyTo?: ReplyReference;
+  quotes?: ReplyQuote[];
   /**
    * The key the gateway stored this user row under (`__openclaw.idempotencyKey`): what ties it to a
    * message this client sent (`namesOutgoing`).

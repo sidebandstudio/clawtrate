@@ -1,6 +1,7 @@
 // A person's files on a message: each file the host holds goes up to the engine a piece at a time,
 // then one `message.send` names them all. A picture sent is read back with `task.file`.
 import {
+  type ReplyQuote,
   fromBase64,
   isShownPictureType,
   type AttachmentStore,
@@ -132,6 +133,7 @@ export async function sendWithFiles(
   ids: readonly string[],
   linkKeys?: readonly string[],
   replyTo?: string,
+  quotes?: ReplyQuote[],
 ): Promise<string> {
   const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
@@ -153,7 +155,13 @@ export async function sendWithFiles(
   });
   const attachments = shown.map(({ info }) => info);
   const sources = shown.map(({ from }) => from);
-  const going = { text, attachments, files: sources, ...(replyTo && { replyToId: replyTo }) };
+  const going = {
+    text,
+    attachments,
+    files: sources,
+    ...(quotes?.length && { quotes }),
+    ...(replyTo && { replyToId: replyTo }),
+  };
   // Taken, or sent with no answer: either way the composer keeps nothing to send again.
   const letGo = () => {
     store.release(own);
@@ -173,7 +181,14 @@ export async function sendWithFiles(
       }
       const sent = ids.map((id) => putAs.get(id) ?? id);
       const reply = replyTo === undefined ? {} : { replyTo };
-      const payload = { taskId, text, files: sent, ...links, ...reply };
+      const payload = {
+        taskId,
+        text,
+        files: sent,
+        ...links,
+        ...reply,
+        ...(quotes?.length && { quotes }),
+      };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
     } catch (error) {
@@ -260,7 +275,11 @@ export const FILE_COMMANDS = {
         return { status: "gone" };
       }
     }
-    const message = client.record(key)?.messages.find((each) => each.id === command.messageKey);
+    const message = client
+      .record(key)
+      ?.messages.find(
+        (each) => each.id === command.messageKey || each.commandId === command.messageKey,
+      );
     const file = message?.files[command.index];
     if (file === undefined) return { status: "gone" };
     if (!isShownPictureType(file.type) || file.size > MAX_PICTURE_BYTES) {

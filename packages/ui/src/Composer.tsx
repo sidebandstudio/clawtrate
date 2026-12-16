@@ -79,6 +79,7 @@ import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
   bindQuotes,
+  editQuote,
   bringBack,
   onQuotes,
   recalled,
@@ -86,6 +87,7 @@ import {
   takeQuotes,
   useQuotes,
 } from "./quotes.ts";
+import { QuoteAction } from "./ReplyQuotes.tsx";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 import {
   askAboutFile,
@@ -255,9 +257,10 @@ export const composedText = (
   quotes: readonly Quote[],
   words: string,
 ): string => {
-  if (quotes.length === 0) return sentText(chips, words);
+  const work = quotes.filter((quote) => !("reply" in quote));
+  if (work.length === 0) return sentText(chips, words);
   const lead = leadingCommand(chips, words);
-  return lead ? quotedMessage(quotes, lead.rest, lead.line) : quotedMessage(quotes, words);
+  return lead ? quotedMessage(work, lead.rest, lead.line) : quotedMessage(work, words);
 };
 
 /**
@@ -419,6 +422,7 @@ export function Composer({
   bot,
   gateway,
   gatewayId,
+  quoteWrap,
   taskKey,
   transcript,
   connected,
@@ -441,6 +445,7 @@ export function Composer({
   gateway: string | null;
   /** The gateway's identity: passages quoted with "Ask about this" are kept per gateway and task. */
   gatewayId: string | null;
+  quoteWrap?: HTMLElement | null;
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
@@ -734,7 +739,8 @@ export function Composer({
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
-  const canSend = hasContent && !refused && !uploading && !attaching && holding === null;
+  const ready = !refused && !uploading && !attaching && holding === null;
+  const canSend = hasContent && ready;
   const refusalReason =
     holding ??
     (refused
@@ -763,7 +769,7 @@ export function Composer({
    * refuses it, the words and files come back, ahead of anything typed since.
    */
   const sendAs = useCallback(
-    async (how: SendMode | "new-task") => {
+    async (how: SendMode | "new-task", quoteOnly = false) => {
       // `/theme` at the very start of the box, with nothing else to send, where the engine can
       // ask a question: never a message. Anywhere else it is sent as any message is.
       const theme =
@@ -787,7 +793,7 @@ export function Composer({
         focusRef.current?.focus();
         return;
       }
-      if (!canSend) {
+      if (!ready || (!hasContent && !quoteOnly)) {
         // Waiting for the chat's own read: nothing is sent, and the draft stays as it is.
         if (holding !== null) return;
         // A refused file already says why beside it; a file on its way says nothing else.
@@ -917,6 +923,9 @@ export function Composer({
       const sentKeys = sent.map(({ link }) => link.key);
       const linkedWords = withThreadLinks(words, sent);
       const composed = composedText(chips, send.quotes, linkedWords);
+      const replies = send.quotes.flatMap(({ reply, text, cut }) =>
+        reply ? [{ ...reply, text, ...(cut && { cut }) }] : [],
+      );
       // What is sent leaves the field now, before any wait: anything typed or added while the
       // reading view's file is handed over stays for the next message. A send that doesn't go
       // puts what it took back in front of it.
@@ -985,6 +994,7 @@ export function Composer({
           text: body,
           mode: how === "queue" ? "queue" : "auto",
           attachmentIds,
+          ...(replies.length && { quotes: replies }),
           ...links,
         });
         // The reading view gives way to this conversation, at its latest message, where the reply
@@ -1031,7 +1041,7 @@ export function Composer({
       themeCommand,
       focusRef,
       reading,
-      canSend,
+      ready,
       holding,
       hasContent,
       uploading,
@@ -1483,19 +1493,20 @@ export function Composer({
     ) {
       // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
       const shelf = shelfMessages(transcript);
+      const pending = transcript?.outbox.findLast((message) => !shelf.includes(message));
+      const item = transcript?.items.findLast((item) =>
+        isPersonsOwn(item, transcript.interSession),
+      );
       const last = (
-        transcript?.outbox.filter((message) => !shelf.includes(message)).at(-1)?.text ??
-        transcript?.items
-          .findLast((item) => isPersonsOwn(item, transcript.interSession))
-          ?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []))
-          .join("\n")
+        pending?.text ??
+        item?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n")
       )?.trim();
-      if (last) {
+      const replies = pending ? pending.quotes : item?.quotes;
+      if (last || replies?.length) {
         event.preventDefault();
-        // Its passages come back as chips, so they stay this task's (Start as new task refuses them).
-        const back = recalled(last);
+        const back = recalled(last ?? "");
         setText(back.words);
-        bringBack(place, back.quotes);
+        bringBack(place, back.quotes, replies);
         const field = event.currentTarget;
         const end = back.words.length;
         requestAnimationFrame(() => field.setSelectionRange(end, end));
@@ -1659,7 +1670,7 @@ export function Composer({
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
-          bringBack(place, taken.quotes);
+          bringBack(place, taken.quotes, message.quotes);
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
           setTextState((current) => {
@@ -1927,6 +1938,16 @@ export function Composer({
 
   return (
     <footer className="composer" data-testid="composer">
+      {connected && quoteWrap && gatewayId && !reading && (
+        <QuoteAction
+          wrap={quoteWrap}
+          place={place}
+          bot={bot.name}
+          empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
+          full={quotes.length >= MAX_QUOTES}
+          send={() => void sendAs(view.mode, true)}
+        />
+      )}
       <div className="composer-inner">
         <NoticeShelf notesHost={notesHost}>
           <div className="composer-shelf" aria-label="Waiting to send">
@@ -1996,6 +2017,7 @@ export function Composer({
           <QuoteChips
             quotes={quotes}
             refusal={quotesRefused}
+            onEdit={(id, comment) => editQuote(place, id, comment)}
             onRemove={(id) => {
               removeQuote(place, id);
               focusRef.current?.focus();
@@ -2467,7 +2489,12 @@ export function ShelfRow({
         !offline &&
         act(() =>
           bridge
-            .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
+            .invoke({
+              type: "takeBackMessage",
+              key: taskKey,
+              messageId: message.id,
+              ...(message.quotes?.length && { replyQuotes: true }),
+            })
             .then(onTakenBack, (error: unknown) =>
               onNotice({
                 title: "Couldn't take this message back.",
@@ -2484,7 +2511,10 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
-        <b>{label}</b> <span>{message.text}</span>
+        <b>{label}</b>{" "}
+        <span>
+          {message.quotes?.map((q) => q.comment || q.text).join(" ")} {message.text}
+        </span>
       </span>
       {!going && (engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (

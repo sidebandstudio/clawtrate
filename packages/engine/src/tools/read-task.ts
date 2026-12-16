@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cutAtWord } from "../tasks/commands.ts";
+import { withQuotes } from "../turns/quotes.ts";
 import { linkRefusal } from "../turns/commands.ts";
 import { LINK_GONE } from "../wire/frames.ts";
 import type { Message } from "../types.ts";
@@ -79,7 +80,7 @@ export const readTask = defineTool({
     };
     const shown = messages.map((message) => ({
       ...whose(message),
-      text: cutAtWord(message.text, READ_TASK_MESSAGE_CHARS),
+      text: cutAtWord(withQuotes(message.text, message.quotes), READ_TASK_MESSAGE_CHARS),
       at: message.createdAt,
     }));
     // The newest messages that fit whole, so the result is valid JSON under the result limit; the

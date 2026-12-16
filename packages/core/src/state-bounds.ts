@@ -5,6 +5,7 @@
 // `docs/decisions.md` states the same numbers. All lengths are JSON
 // characters (`bounds.ts`).
 
+import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
@@ -389,6 +390,7 @@ export const MAX_HISTORY_FILES = 40;
 /** Files a person's message names (`SentAttachment`), and across a task's history page. */
 export const MAX_ATTACHMENTS_PER_ITEM = 20;
 export const MAX_HISTORY_ATTACHMENTS = 40;
+export const MAX_HISTORY_QUOTES = 40;
 /** Threads a person's message links (`SentThreadLink`): the most the engine lets one link. */
 export const MAX_SENT_LINKS_PER_ITEM = 8;
 
@@ -661,6 +663,14 @@ const attachmentInfo = object<OutgoingAttachmentInfo>()({
   mimeType: text(MAX_FILE_NAME_CHARS),
   sizeBytes: NUMBER,
 });
+const replyQuote = object<ReplyQuote>()({
+  messageId: ID,
+  at: NUMBER,
+  text: text(MAX_QUOTE_CHARS * 6 + 2),
+  comment: text(MAX_QUOTE_CHARS * 6 + 2),
+  cut: FLAG,
+  from: NAME,
+});
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
@@ -675,6 +685,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   error: text(MAX_ERROR_JSON_CHARS),
   attachments: list(MAX_FILES_PER_MESSAGE, attachmentInfo),
   replyToId: ID,
+  quotes: list(MAX_QUOTES, replyQuote),
   sessionId: ID,
   steer: ENUM,
   earlierDelivery: ENUM,
@@ -911,6 +922,7 @@ const item = flagged<TranscriptItem>()({
   files: list(MAX_FILES_PER_ITEM, chatFile, { pool: "files" }),
   attachments: list(MAX_ATTACHMENTS_PER_ITEM, sentAttachment, { pool: "attachments" }),
   links: list(MAX_SENT_LINKS_PER_ITEM, sentLink),
+  quotes: list(MAX_QUOTES, replyQuote, { pool: "quotes" }),
   truncated: FLAG,
   messageId: ID,
   replyTo: object<ReplyReference>()({
@@ -985,6 +997,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
       pictures: MAX_HISTORY_PICTURES,
       files: MAX_HISTORY_FILES,
       attachments: MAX_HISTORY_ATTACHMENTS,
+      quotes: MAX_HISTORY_QUOTES,
     },
   }),
   error: text(MAX_MESSAGE_LINE_CHARS),
@@ -1045,6 +1058,7 @@ const connection = object<ConnectionState>()({
   scopes: list(MAX_SCOPES, NAME),
   requestedScopes: list(MAX_SCOPES, NAME),
   canWrite: FLAG,
+  replyQuotes: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,

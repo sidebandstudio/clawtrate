@@ -10,6 +10,7 @@ import type {
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
+import { QuoteNavigation, SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
@@ -194,7 +195,9 @@ function Turn({
       data-item={item.id}
       // A turn with words: one a machine's kept view keeps, so a reader's place can be held by it.
       data-words={
-        item.blocks.some((block) => block.kind === "text" && block.text !== "") || undefined
+        !!item.quotes?.length ||
+        item.blocks.some((block) => block.kind === "text" && block.text !== "") ||
+        undefined
       }
       data-testid="transcript-turn"
     >
@@ -218,6 +221,9 @@ function Turn({
               : null
           }
         >
+          {item.quotes && (
+            <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
+          )}
           <SentLinksContext.Provider
             value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
           >
@@ -828,10 +834,15 @@ function TranscriptView({
   const firstShown = itemIdentity(items[0]?.id);
   const lastShown = itemIdentity(items.at(-1)?.id);
   const askEarlier = useCallback(
-    (byItself: boolean) => {
+    (source: "scroll" | "auto" | "quote") => {
       const element = scroller.current;
-      if (!element || asking.current || !wantsEarlier(transcript, element.scrollTop)) return;
-      if (byItself && askedFor.current === firstShown) return;
+      if (
+        !element ||
+        asking.current ||
+        !wantsEarlier(transcript, source === "quote" ? 0 : element.scrollTop)
+      )
+        return false;
+      if (source === "auto" && askedFor.current === firstShown) return false;
       askedFor.current = firstShown;
       asking.current = true;
       setLoadingEarlier(true);
@@ -841,6 +852,7 @@ function TranscriptView({
           asking.current = false;
           setLoadingEarlier(false);
         });
+      return true;
     },
     [send, task.key, transcript, firstShown],
   );
@@ -853,7 +865,7 @@ function TranscriptView({
     if (top !== null) element.scrollTop = top;
   }, [firstShown, lastShown, loadingEarlier]);
   useEffect(() => {
-    if (!loadingEarlier) askEarlier(true);
+    if (!loadingEarlier) askEarlier("auto");
   }, [askEarlier, loadingEarlier]);
 
   // On another machine's engine, where the reader is goes to the host once they stop scrolling: the
@@ -926,7 +938,7 @@ function TranscriptView({
     if (!element) return;
     keepPlace();
     fromEnd.current = element.scrollHeight - element.scrollTop;
-    askEarlier(false);
+    askEarlier("scroll");
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     const kept =
       following.current && followTop.current !== null && element.scrollTop >= followTop.current - 1;
@@ -1134,10 +1146,16 @@ function TranscriptView({
               <TaskContext task={task} />
               {note}
               <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
-              {rows}
-              <BudgetLine bot={bot} />
-              <TrailingCards except={live.drawsCards} />
-              {live.foot}
+              <QuoteNavigation
+                transcript={transcript}
+                loadingEarlier={loadingEarlier}
+                askEarlier={askEarlier}
+              >
+                {rows}
+                <BudgetLine bot={bot} />
+                <TrailingCards except={live.drawsCards} />
+                {live.foot}
+              </QuoteNavigation>
               {/* Where this view is in the task's transcript: never drawn, never read. */}
               <span hidden ref={mark} />
             </MessageProvider>
@@ -2519,6 +2537,7 @@ export function Conversation({
               key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
               notesHost={notesHost}
+              quoteWrap={connection.replyQuotes ? transcriptWrap : null}
               gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
