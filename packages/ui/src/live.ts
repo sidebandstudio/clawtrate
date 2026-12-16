@@ -72,9 +72,16 @@ export function folderWords(
   };
 }
 
-/** A refusal the bot's one missing-folder card already explains. */
+/**
+ * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
+ * Electron's words and the host's error name ("Error invoking remote method '…': Error: …").
+ */
 export function folderExplains(words: FolderWords | undefined, message: string | null | undefined) {
-  return words !== undefined && message === `${words.title} ${words.reason}`;
+  return (
+    words !== undefined &&
+    message?.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "") ===
+      `${words.title} ${words.reason}`
+  );
 }
 
 /**
