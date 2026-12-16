@@ -1,6 +1,7 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
+import fs from "node:fs/promises";
 import { win32 } from "node:path";
 import type { AgentModel, OpenSessionInput, PermissionMode, ProgramLaunch } from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
@@ -171,7 +172,7 @@ export async function findAcpProgram(
   if (host.platform === "win32") {
     const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
     if (!host.exists(resolved)) return undefined;
-    return behindNpmShim(agent, resolved, host) ?? resolved;
+    return (await behindNpmShim(agent, resolved, host)) ?? resolved;
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
   return programOnPath(agent.program, env);
@@ -181,11 +182,44 @@ export async function findAcpProgram(
  * The program npm's `<program>.cmd` at `shim` runs, in the `node_modules` beside it, as a global
  * npm install leaves it on Windows; undefined for any other file, or when it is not there.
  */
-function behindNpmShim(agent: AcpAgent, shim: string, host: LaunchHost): string | undefined {
+async function behindNpmShim(
+  agent: AcpAgent,
+  shim: string,
+  host: LaunchHost,
+): Promise<string | undefined> {
   if (agent.npmProgram === undefined) return undefined;
   if (win32.basename(shim).toLowerCase() !== `${agent.program}.cmd`) return undefined;
-  const program = win32.join(win32.dirname(shim), "node_modules", ...agent.npmProgram);
-  return host.exists(program) ? program : undefined;
+  const target = win32.join("node_modules", ...agent.npmProgram);
+  const program = win32.join(win32.dirname(shim), target);
+  if (!host.exists(program)) return undefined;
+  // Only cmd-shim 8's plain executable forwarder. A wrapper can set up a profile, change the
+  // arguments or run a different program even when npm's executable is still there.
+  const expected = [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    `"%dp0%\\${target}"   %*`,
+    "",
+  ].join("\r\n");
+  try {
+    const file = await fs.open(shim, "r");
+    try {
+      const bytes = Buffer.alloc(expected.length + 1);
+      const { bytesRead } = await file.read(bytes);
+      return bytesRead === expected.length && bytes.toString("utf8", 0, bytesRead) === expected
+        ? program
+        : undefined;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 /**

@@ -21,9 +21,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentSession, OpenSessionInput } from "../../src/index.ts";
 import type { LaunchHost } from "../../src/codex/launch.ts";
 import type { ProgramCall } from "../../src/name.ts";
@@ -64,6 +66,32 @@ const ENV = {
 };
 
 describe("F-753: OpenCode installed with npm on Windows, found", () => {
+  let shim: string;
+  beforeEach(() => {
+    shim = join(tempDir("npm-shim-"), "opencode.cmd");
+    writeFileSync(shim, NPM_SHIM);
+    const open = fs.open;
+    vi.spyOn(fs, "open").mockImplementation((path, ...args) =>
+      open(String(path).toLowerCase() === SHIM.toLowerCase() ? shim : path, ...args),
+    );
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("F-753: keeps a changed or unreadable opencode.cmd even beside npm's program", async () => {
+    const host = windows(SHIM, PROGRAM);
+    for (const custom of [
+      NPM_SHIM.replace("SETLOCAL", "SETLOCAL\r\nSET PROFILE=work"),
+      NPM_SHIM.replace("opencode.exe", "portable.exe"),
+      NPM_SHIM + "echo done\r\n",
+      NPM_SHIM.replace("%*", "--profile work %*"),
+    ]) {
+      writeFileSync(shim, custom);
+      expect(await findAcpProgram(OPENCODE, ENV, SHIM, host)).toBe(SHIM);
+    }
+    rmSync(shim);
+    expect(await findAcpProgram(OPENCODE, ENV, SHIM, host)).toBe(SHIM);
+  });
+
   it("F-753: reads Windows credentials and environment entries, and an empty list", () => {
     const heading = "T  Credentials \u001b[90mD:\\profile\\auth.json\n|\n";
     const empty = heading + "—  0 credentials\n\n";
@@ -275,6 +303,51 @@ describe.runIf(process.platform === "win32")(
     });
 
     const sessions: AgentSession[] = [];
+
+    it("F-753: Check again, deletion and sessions all use a custom target and profile", async () => {
+      const shim = join(root, "npm", "opencode.cmd");
+      const custom = join(work, "custom.cjs");
+      writeFileSync(
+        shim,
+        [
+          "@echo off",
+          "set STAND_IN_PROFILE=work",
+          '"' + process.execPath + '" "' + custom + '" %*',
+          "",
+        ].join("\r\n"),
+      );
+      writeFileSync(
+        custom,
+        [
+          'const args = process.argv.slice(2).join(" ");',
+          'require("node:fs").appendFileSync("calls", process.env.STAND_IN_PROFILE + " " + args + "\\n");',
+          'if (args === "auth list") console.log("T  Credentials\\n•  Bravo api\\n—  1 credentials");',
+          'if (args === "models") console.log("local/small");',
+          'if (args === "acp") { process.stdin.on("end", () => process.exit(0));',
+          AGENT,
+          "}",
+        ].join("\n"),
+      );
+      const adapter = new AcpAdapter({ agent: OPENCODE, version: "1" });
+      expect((await findAcpProgram(OPENCODE, env))?.toLowerCase()).toBe(shim.toLowerCase());
+      const look = await adapter.look({ env, cwd: work, signal: new AbortController().signal });
+      expect(look).toMatchObject({ found: true, signedIn: true });
+      const session = await adapter.openSession({
+        cwd: work,
+        instructions: "",
+        env,
+        model: "local/small",
+      });
+      sessions.push(session);
+      await session.close();
+      expect(readFileSync(join(work, "calls"), "utf8").trim().split("\n")).toEqual([
+        "work auth list",
+        "work models",
+        "work acp",
+        "work session delete ses_standin",
+        "work acp",
+      ]);
+    }, 30_000);
 
     /** A session of OpenCode found on the PATH, as the engine finds it, in the test's folder. */
     const open = async (input: Partial<OpenSessionInput> = {}, clock?: ManualClock) => {
