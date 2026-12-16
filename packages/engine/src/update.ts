@@ -1129,6 +1129,9 @@ async function switchTo(
     service !== undefined && migrates
       ? { from, to, kept, home: service.home, schema: options.schema }
       : undefined;
+  // Whether the switch ended in a state the answer says: only then does the record of it go. One
+  // that broke off another way keeps it, so the next run finishes the job (`finishSwitch`).
+  let ended = false;
   try {
     if (service !== undefined && pending !== undefined) {
       writeSwitch(pending);
@@ -1144,6 +1147,7 @@ async function switchTo(
         // goes.
         const upAgain = await cameUp(service, from, options, waits);
         tidy(root);
+        ended = true;
         if (upAgain) throw refuse("no-copy");
         throw new Refusal(
           `${to} changes the engine's record, and a copy of it could not be made first, so nothing was switched; but ${from} did not come up again: the engine is not running. ${START_AGAIN}`,
@@ -1152,18 +1156,50 @@ async function switchTo(
       }
     }
     // `previous` first: once `current` moves, the version it leaves is already kept.
-    swapLink(root, PREVIOUS_LINK, from);
-    swapLink(root, CURRENT_LINK, to);
+    try {
+      swapLink(root, PREVIOUS_LINK, from);
+      swapLink(root, CURRENT_LINK, to);
+    } catch (error) {
+      // A link that could not be swapped. While `current` still names `from`, nothing was
+      // switched: `previous` goes back to what it named, and a service stopped for the copy
+      // starts again on `from`. Otherwise the record of the switch stays for the next run.
+      if (!sameFolder(join(root, CURRENT_LINK), join(root, from))) throw error;
+      try {
+        if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
+        else swapLink(root, PREVIOUS_LINK, kept);
+      } catch {
+        // Left as it is: `current` is what decides.
+      }
+      if (service !== undefined && pending !== undefined) {
+        const upAgain = await cameUp(service, from, options, waits);
+        tidy(root);
+        ended = true;
+        if (!upAgain) {
+          throw new Refusal(
+            `The update could not be finished: a link of the engine's could not be changed, so nothing was switched; but ${from} did not come up again: the engine is not running. ${START_AGAIN}`,
+            "not-running",
+          );
+        }
+      }
+      throw refuse("failed");
+    }
     if (service === undefined) return { running: false };
     if (await cameUp(service, to, options, waits)) {
       // A copy is kept from the last update that migrated, until its date or until one that
       // doesn't migrate succeeds.
       if (!migrates) removeCopies(service.home);
+      ended = true;
       return { running: true, ...(copy && { copy }) };
     }
-    return await rollBack(options, root, service, waits, { from, to, kept, back, pending });
+    try {
+      return await rollBack(options, root, service, waits, { from, to, kept, back, pending });
+    } catch (error) {
+      // A rollback that said how it ended has ended; one that broke off is the next run's.
+      if (error instanceof Refusal) ended = true;
+      throw error;
+    }
   } finally {
-    if (pending !== undefined) clearSwitch(pending.home);
+    if (pending !== undefined && ended) clearSwitch(pending.home);
   }
 }
 

@@ -1531,18 +1531,18 @@ function seedRecord(home: string): string {
  * A layout on 1.0.0, which reads the record from before the last migration, with its service
  * installed and its engine running on that record; the feed offers 2.0.0, whose schema is `schema`.
  */
-async function migrating(schema = SCHEMA_VERSION) {
-  const s = stand();
+async function migrating(schema = SCHEMA_VERSION, platform: "linux" | "darwin" = "linux") {
+  const s = stand(["1.0.0"], platform);
   s.reads.set("1.0.0", BEFORE);
   s.reads.set("2.0.0", schema);
   // 1.0.0's own program says the schema it reads, as `--back` asks it.
   writeFileSync(join(s.root, "1.0.0", "lib", "node"), standInNode("1.0.0", BEFORE));
   const path = seedRecord(s.home);
   const before = rowsAt(path);
-  await installService(s);
+  await installService(s, platform);
   s.engine = engineOn(s, "1.0.0");
   onTestFinished(() => s.held?.close());
-  serve(s, systemPackage("2.0.0", SYSTEM, schema));
+  serve(s, systemPackage("2.0.0", platform === "darwin" ? "darwin-arm64" : SYSTEM, schema));
   return { s, path, before };
 }
 
@@ -1999,4 +1999,48 @@ describe("the copy's date", () => {
     expect(copies()).toEqual([]);
     expect(homeFiles(s)).toEqual(["record.sqlite"]);
   });
+});
+
+describe("a swap that fails once the service has stopped for the copy", () => {
+  /** launchd as it is: `print` says a job not loaded is not there, `bootout` of one fails. */
+  function launchd(s: Stand) {
+    const engine = s.starter;
+    let loaded = true;
+    s.starter = (command) => {
+      if (command[1] === "print") {
+        s.service.push([...command]);
+        return Promise.resolve(
+          loaded
+            ? { code: 0, stdout: "\tstate = running\n", stderr: "" }
+            : { code: 113, stdout: "", stderr: "Could not find service\n" },
+        );
+      }
+      if (command[1] === "bootout") {
+        if (!loaded) {
+          s.service.push([...command]);
+          return Promise.resolve({ code: 3, stdout: "", stderr: "Boot-out failed\n" });
+        }
+        loaded = false;
+      }
+      if (command[1] === "bootstrap") loaded = true;
+      return engine(command);
+    };
+  }
+
+  for (const platform of ["linux", "darwin"] as const) {
+    it(`starts the engine again as it was and keeps nothing pending, on ${platform}`, async () => {
+      const { s, before } = await migrating(SCHEMA_VERSION, platform);
+      if (platform === "darwin") launchd(s);
+      // Something of another's where `previous` goes: the swap of that link fails.
+      mkdirSync(join(s.root, "previous", "theirs"), { recursive: true });
+      expect(await s.update(["--json"])).toBe("failed");
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+      expect(readdirSync(join(s.root, "previous"))).toEqual(["theirs"]);
+      expect(s.engine).toBe("1.0.0");
+      expect(heldRows(s)).toEqual(before);
+      // Nothing was switched, so nothing is left to finish.
+      expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
+      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current", "previous"]);
+    });
+  }
 });
