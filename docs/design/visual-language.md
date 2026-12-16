@@ -251,35 +251,15 @@ Two containers carry the layout, so the same rules serve a narrow window, a spli
 
 ### Structure
 
-```
-rail-top        search and new, top right; the left part drags the window (the one-pane layout leads with the brand)
-bot-list
-  pin-grid      pinned bots as large tiles, three per row (when any are pinned)
-  pin-tasks     the grid's one task block: its owner's name, then that bot's tasks
-  rail-section  a small grey word, for the user's own sections
-  bot-group     a bot, and its tasks when it is unfolded
-    bot
-    bot-toggle  folds or unfolds the tasks without opening the bot
-    task-list
-rail-footer     the gateway: a status dot, its name, its address or state; opens the gateway menu. Then the Settings gear
-```
-
-There is no heading above the bots. The product's mark and name are in the title row above the shell, or at the start of `.rail-top` in the one-pane layout ([titlebar.md](titlebar.md)).
-
-**Order.** Bots keep the order the shell has today: the gateway's default bot first, then the gateway's order. They are not re-sorted by activity, so a row never moves while it is being read. Tasks under a bot are ordered by latest activity, newest first, which is also what the shell does today. A sort control for bots (recent activity, name, manual) belongs to the later sidebar flow; when it lands, "recent activity" becomes its default.
+Search and Collapse sidebar sit above one scrolling list. Pinned bots come first under Pinned, as full rows. The Bots heading carries Sort and Add a bot. Fold all bots sits on the first heading and becomes Show all chats when every bot is folded. Named sections and Hidden bots follow the other bots. All bots opens the searchable list. Routines, the machine and Settings stay at the foot.
 
 **What the rail shows depends on what the connection may do.** Every control that creates something ("+", "New task" in all its places) is shown only when the connection may write (section 8, "May this connection write?"). On a read-only connection those controls are absent, not disabled: there is nothing the user can do in the app to enable them, and the reason is given once, in the composer's place. Search is shown once search exists.
 
 ### Bot row
 
-A bot's row is its picture and its name, nothing else (#790): no preview line and no time.
+A row starts with the fold button, the picture and the bot's name. The picture defaults to 32 px. In Settings → Appearance, Sidebar pictures offers Small (28 px), Medium (32 px) and Large (40 px). The choice stays on this device and leaves the folded rail alone.
 
-- 64 px tall (68 on touch), padded 8 px, radius 18; the right 36 px stay free for the fold chevron.
-- Picture 48 px (52 on touch, `--avatar-bot`), 12 px gap, then one line, centred on the picture.
-- The line: the name (15/500), the label pill when the bot has one, and the unread dot 8 px after them.
-- Eight bots take 526 px at the default width, so the list fits a 700 px window under the header; at phone width the rows are 68 px.
-- Hover: `--bg-hover`. Selected: `--bg-selected`. Both are neutral.
-- Task rows under a bot keep their time (below).
+The plus on the right starts a new task with that bot. It appears on hover or focus and stays visible for the open bot. More opens the bot's menu.
 
 **What a row says about a bot with several tasks.** A folded bot must not hide work in its older tasks, so its row is a summary of all of them, and its three signals are independent:
 
@@ -292,75 +272,13 @@ So a bot whose newest task has been read still shows the dot for an older unread
 
 ### Tasks under a bot
 
-A bot has many tasks. The arrangement keeps a single list of bots and puts each bot's tasks inside it. Three things are tracked separately: the selected bot, the selected task, and which bots are unfolded.
+Press a bot's name to return to its last task, or Main on the first visit. Its tasks unfold beneath it and fold again when another bot opens. Use the chevron to look at another bot's tasks without leaving the conversation. Bots unfolded this way stay open until folded, even after a restart. The chevron tells a screen reader whose chats it controls and whether they are expanded.
 
-**A bot with one task** looks and behaves like a plain row. Clicking it opens the task, and the row takes the selection. No task rows are shown. A new bot starts this way, so the simple case stays simple.
+Main comes first, then pinned tasks, then the rest by latest activity. The first four rows always include the open task. Show N more reveals the rest and becomes Show less. Folding the open bot leaves its current task visible. Settled starts closed at the end of each unfolded list.
 
-**A bot with several tasks:**
+A thin grey line runs down from the centre of the picture. Each task shows its title, a house for Main or a pin for a pinned task, then its state, unread dot or time. The current task has a neutral fill, heavier text and `aria-current="true"`. The open bot's row stays in view while its tasks scroll.
 
-- Clicking it opens it and unfolds its tasks under it. The task opened is the one last opened for that bot; when there is none, the most recent. The most recent task never overrides a remembered one.
-- The bot and its tasks sit in one faint block (55% of `--bg-hover`, radius 18). Only the current task is strongly filled (`--bg-selected`, radius 10, medium weight). The bot row inside the block has no fill.
-- Opening another bot folds the one that was unfolded by being open. A bot the user unfolded by hand stays unfolded until they fold it, so two bots' tasks can be in view at once.
-- Folding does not change the selection. A folded selected bot shows the selection on its row.
-- The fold control is a small chevron at the row's right end, shown while the row is hovered or has focus. Clicking the open bot's row also folds and unfolds it. From the keyboard, Right unfolds and Left folds.
-- Which bots the user unfolded or folded by hand persists across restarts.
-
-**A task row** is one line, 34 px (44 on touch), indented 20 px from the block's edge:
-
-- The title (14, muted; `--text` when current, unread or running), which takes the room the other two parts leave.
-- The time of the task's last activity (12, faint, tabular), in the same short form as a bot's time: "now", "5:36 PM", "Mon", "Nov 9".
-- At most one mark at the right, only when there is something to say: the working mark, the failed mark, or the unread dot. `conversation.md` adds the remaining states.
-- A truncated title is available in full: a tooltip on hover and on keyboard focus, touch and hold on the phone, and always at the start of the task's transcript and in Details. The row's accessible name is the title, the time and the state.
-
-**How many.** Tasks are ordered by latest activity. Six are shown; the next row reads "Show all 14", with the total, and becomes "Show fewer". The current task is always among the six. Archived tasks are not listed here.
-
-**New task** creates an empty task under a bot, selects it and focuses the composer. It has four entry points, and each is shown only when the connection may write:
-
-| Entry point                                                           | Where                                                                                  | Serves                                     |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------ |
-| The last row of an unfolded bot's tasks (a plus and the words, faint) | The rail                                                                               | A bot with several tasks                   |
-| "New task for <Bot>" in the "+" menu                                  | The top of the rail                                                                    | The open bot, whatever its number of tasks |
-| "New task" in a bot's own menu                                        | Right-click, Shift+F10 or the Menu key on its row or tile; touch and hold on the phone | Any bot, open or not                       |
-| The shortcut                                                          | ⌘T in the desktop app; ⌥T in a browser, which keeps ⌘T for itself                      | The open bot                               |
-
-A bot with one task shows no task rows, so its routes are the last three. When its second task is created the row becomes a group in place: it unfolds, the new task is its first row and is selected, and the composer has focus. The user never leaves the list to do it. "The rail's menus", below, specifies both menus.
-
-**Pinned bots** are tiles and have no room for rows. Their tasks show in one block directly under the pin grid; "Pinned bots", below, says which bot's.
-
-**One pane (a narrow window).** This is the desktop app in a window too narrow for two panes; the iPhone app has its own route, in section 12. The list is the same. Tapping a bot with one task opens it. Tapping a bot with several tasks unfolds them in place; tapping it again folds them; tapping a task opens it. There is no separate task-list screen, and Back from a conversation ("Back to bots") returns to this list.
-
-**Semantics.** The bot is a `button` with `aria-expanded` when it has several tasks. Its name includes the number of tasks and what the summary shows: "Otto, 14 tasks, working, unread". The task list is a `ul` labelled "Otto's tasks". The current task has `aria-current="true"`. A single-task bot has `aria-current` itself.
-
-### Pinned bots
-
-Pinned bots are a three-column grid of tiles at the top of the list. A tile is a 56 px avatar with the name under it (13, centred, one line), radius 18.
-
-**One task block, one owner.** Tiles have no room for rows, so the grid has a single task block directly under it, and at any moment it belongs to at most one pinned bot, its **owner**. The owner is tracked by itself, apart from the selected bot and from the bots unfolded in the list below. The block is the faint group fill (55% of `--bg-hover`, radius 18) and starts with a label, the owner's avatar at 16 px and its name (13, faint), so its rows are never read as another bot's. After the label come ordinary task rows with the same cap, "Show all" and "New task".
-
-**What a tile shows.** These are independent, and all of them can be true at once:
-
-| The bot is                                            | The tile shows                                                                                                                   |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Open (its task is in the conversation)                | The `--bg-selected` fill, and `aria-current="true"`                                                                              |
-| The block's owner, but not open                       | The faint group fill, the same as the block under the grid                                                                       |
-| Running a task, or has a failed one                   | A state mark on the avatar's top-right corner, on a disc of the rail's colour: failed before working, the same priority as a row |
-| Holding an unread task (other than the one on screen) | The accent dot beside its name                                                                                                   |
-| Idle and read                                         | Nothing but the avatar and the name                                                                                              |
-
-So a pinned bot that is working and has an older unread task shows the mark and the dot together, and a failed one shows the failed mark with or without the dot. Only the owner's tile reports `aria-expanded="true"`; every other tile with several tasks reports `"false"`; a tile for a bot with one task has no `aria-expanded`. A tile's name is the same sentence as a row's: "Otto, 14 tasks, working, unread".
-
-**What happens.**
-
-| Action                                                             | Two panes                                                                                                                   | One pane (the phone)                                                                            |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Click or tap a pinned bot with one task                            | Its task opens and the tile takes the selection. A block that was following the selection closes; one opened by hand stays. | The same, and the conversation is shown                                                         |
-| Click or tap a pinned bot with several tasks that is not the owner | Its remembered task opens (or else its most recent), it becomes the owner, and the block switches to its tasks              | It becomes the owner and the block switches to its tasks. Nothing opens until a task is tapped. |
-| Click or tap the owner's tile again                                | The block folds; there is no owner. The selection does not change. Clicking it again unfolds it.                            | The block folds                                                                                 |
-| Right on a focused tile, or "Show tasks" in its menu               | That bot becomes the owner without being opened; the conversation does not change                                           | (tapping does this)                                                                             |
-| Click or tap a task in the block                                   | That task opens; its bot becomes the selected bot if it was not                                                             | The same, and the conversation is shown                                                         |
-| Open a bot from the list below                                     | A block that was following the selection closes; one opened by hand stays, labelled with its owner                          | The same                                                                                        |
-
-"Opened by hand" means unfolded with Right, with the menu, by tapping on the phone, or by clicking an open tile that had been folded. A block opened by hand stays until the user folds it or gives it to another pinned bot, the same rule as a bot unfolded by hand in the list. Because the block has a single owner, two pinned bots' tasks are never shown at once, and no tile can claim to be expanded while its tasks are missing.
+In a narrow window, pressing a different bot shows its tasks. Press again or choose a task to open the conversation. Back to bots returns to the same list.
 
 ### Sections
 
@@ -368,9 +286,9 @@ A small grey word (13, faint, in the user's own casing) with 14 px above and 6 p
 
 ### The rail's menus
 
-**The "+" menu.** The round "+" at the top of the rail is a menu button (`aria-haspopup="menu"`, `aria-expanded`). Its items: "New task for <Bot>", for the open bot, with ⌘T beside it; and "New bot", with ⌘N. With no bot open the first item is absent. On a read-only connection the button itself is absent.
+**New task.** Press the plus beside a bot, choose New task in its menu, or use ⌘T (⌥T in a browser) for the open bot. The new task opens with the composer focused.
 
-**A bot's menu** opens on right-click on its row or tile, with Shift+F10 or the Menu key while the row has focus, and with touch and hold on the phone. Its items: "New task" (when the connection may write); "Show tasks" or "Hide tasks" (a bot with several tasks); "Pin" or "Unpin".
+**A bot's menu** opens on right-click on its row, with Shift+F10 or the Menu key while the row has focus, and with touch and hold on the phone. Its items: "New task" (when the connection may write); "Show tasks" or "Hide tasks" (a bot with several tasks); "Pin" or "Unpin".
 
 Both are `.menu` surfaces, 232 px wide, `--bg-raised` with `--shadow-pop`, radius 14, items 34 px (44 on touch), role `menu` with `menuitem`s. A menu opens with focus on its first item. Up and Down move, wrapping; Home and End go to the ends; Enter or Space chooses. Escape closes it and returns focus to the "+" or to the row; Tab or a click outside closes it.
 
@@ -569,9 +487,9 @@ The shell stays mounted with its cached content when the connection drops. One c
 **One pane (a window narrower than 688).** The rail is the list and the main pane is the detail.
 
 - The list fills the width. The footer row and its gear stay at the foot of the list. The top band starts with the mark, the Beta pill on a Beta build and the round update button; Routines, Sort, Search and New stay top right.
-- Rows are 68 px with 44 px avatars; task rows are 44 px; text is one step larger (17 px names and messages).
-- Tasks unfold in place, as in section 7. A pinned tile with several tasks gives the pin grid's one block to its bot when tapped and folds it when tapped again; the block's label says whose tasks they are (section 7, "Pinned bots").
-- A bot's menu opens with touch and hold. "+" opens the same menu as on the desktop.
+- Pinned and unpinned bots unfold in place. Task rows are 44 px on touch screens.
+
+- A bot's menu opens with touch and hold. The plus beside a bot starts a new task.
 - In the conversation, Back ("Back to bots") is a round button at the top left and the Work pane button stays at the top right. The title pill between them is the avatar and the bot's name; the task is named at the start of the transcript and in Details.
 - The Work pane is a full-width sheet with the same frame, and is modal.
 - The composer keeps its form; its buttons are 40 px.
@@ -615,7 +533,7 @@ Text fading under the floating controls and anything behind the drawer's scrim i
 | Where          | Keys                                                                                                                                                                                                                                                           |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Anywhere       | ⌘\ toggles the Work pane. ⌘K search, ⌘N new bot, ⌘T new task for the open bot (⌥T in a browser), ⌘I focus the composer. The "new" shortcuts do nothing on a read-only connection.                                                                              |
-| Rail           | Tab reaches every row. Up and Down move between rows; Home and End go to the ends. Right unfolds a bot (for a pinned tile, gives it the task block), Left folds it; Left on a task goes to its bot. Enter opens. Shift+F10 or the Menu key opens a bot's menu. |
+| Rail           | Tab reaches every row. Up and Down move between rows; Home and End go to the ends. Right unfolds a bot or moves to its first task. Left folds a bot or returns from a task to its bot. Enter opens. Shift+F10 or the Menu key opens a bot's menu. |
 | Menus          | The gateway menu opens from its trigger with Enter, Space, Up or Down. In any menu, Up and Down move, Home and End go to the ends, Enter or Space chooses, Escape closes and returns focus to the trigger. Section 7.                                          |
 | Work pane tabs | Left, Right, Home, End.                                                                                                                                                                                                                                        |
 | Drawer         | Focus is kept inside. Escape closes it.                                                                                                                                                                                                                        |
