@@ -61,20 +61,9 @@ export function ScreenFrame({
 }: FrameProps) {
   const host = useContext(VerticalBarHost);
   const shape = host?.shape;
-  const [local, setLocal] = useState<{
-    left: number;
-    right: number;
-    x: number;
-    width: number;
-  } | null>(null);
+  const [local, setLocal] = useState<{ left: number; right: number; width: number } | null>(null);
   const measure = !rail && shape?.hasHinge === true;
-  // UIKit measures through an ancestor's transform, and nothing measures again once it ends: a
-  // reading taken while Back slides a page, or a swipe's preview moves the page under it, counts the
-  // part pushed off the display as an inset (#3217). At rest a frame lies within the display.
-  const measured =
-    measure && local && local.x >= -0.5 && local.x + local.width <= (shape?.width ?? 0) + 0.5
-      ? local
-      : null;
+  const measured = measure ? local : null;
   const edges: Edge[] = [];
   if (top) edges.push("top");
   if (bottom) edges.push("bottom");
@@ -133,14 +122,11 @@ export function ScreenFrame({
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          onChange={({ insets: { left, right }, frame: { x, width } }) => {
+          onChange={({ insets: { left, right }, frame: { width } }) => {
             setLocal((previous) =>
-              previous?.left === left &&
-              previous.right === right &&
-              previous.x === x &&
-              previous.width === width
+              previous?.left === left && previous.right === right && previous.width === width
                 ? previous
-                : { left, right, x, width },
+                : { left, right, width },
             );
           }}
         />

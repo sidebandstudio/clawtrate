@@ -4863,7 +4863,22 @@ describe("the iOS app", () => {
           waitFor({ id: "settings" }, 20_000),
           still,
         ]);
-        expect(await placed(), "Settings after a swipe back from Notifications").toEqual(before);
+        expect
+          .soft(await placed(), "Settings after a swipe back from Notifications")
+          .toEqual(before);
+        // A swipe let go before halfway leaves the page, and Back then shows Settings.
+        await steps("duo-settings-short-swipe", [
+          tap({ id: "notifications" }),
+          waitFor({ id: "notifications-settings" }, 20_000),
+          { swipe: { start: "1%,50%", end: "25%,50%", duration: 400 } },
+          still,
+          see({ id: "notifications-settings" }),
+          tap({ id: "notifications-back" }),
+          waitFor({ id: "settings" }, 20_000),
+          still,
+        ]);
+        await shoot("duo-settings-back-after-short-swipe");
+        expect.soft(await placed(), "Settings after a short swipe, then Back").toEqual(before);
       },
     );
 

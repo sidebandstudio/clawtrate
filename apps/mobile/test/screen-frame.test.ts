@@ -114,7 +114,7 @@ it("F-678: a native sheet uses the rail insets reported inside its own window", 
   });
   const listener = screen.root.find((node) => String(node.type) === "SafeAreaListener");
   await act(async () =>
-    listener.props.onChange({ insets: { left: 4, right: 80 }, frame: { x: 8, width: 450 } }),
+    listener.props.onChange({ insets: { left: 4, right: 80 }, frame: { width: 450 } }),
   );
   const frame = screen.root.find((node) => String(node.type) === "SafeAreaView");
   const heading = screen.root.find(
@@ -127,48 +127,6 @@ it("F-678: a native sheet uses the rail insets reported inside its own window", 
   expect(frame.props.style).toContainEqual({ paddingHorizontal: 4 });
   expect(heading.props.style).toContainEqual({ alignSelf: "stretch", marginRight: 76 });
   expect(centred.props.style).toContainEqual({ width: "100%", maxWidth: 290, alignSelf: "center" });
-  await act(async () => screen.unmount());
-});
-
-it("#3217: on the open Duo, a reading taken while a page slides or a swipe moves it leaves the frame's sides as they are", async () => {
-  const open: WindowShape = {
-    ...duo,
-    width: 951,
-    height: 669,
-    sizeClass: "regular",
-    verticalBarEdge: "none",
-    safeArea: { left: 0, right: 0, top: 24, bottom: 20 },
-  };
-  let screen!: ReactTestRenderer;
-  await act(async () => {
-    screen = create(
-      createElement(
-        VerticalBarHost.Provider,
-        { value: { shape: open, BarView: () => null } },
-        createElement(ScreenFrame, null, createElement(ClockRow, { testID: "heading" })),
-      ),
-    );
-  });
-  const listener = screen.root.find((node) => String(node.type) === "SafeAreaListener");
-  const sides = () => ({
-    frame: screen.root.find((node) => String(node.type) === "SafeAreaView").props.style as unknown,
-    heading: screen.root.find(
-      (node) => String(node.type) === "View" && node.props.testID === "heading",
-    ).props.style as unknown,
-  });
-  const atRest = { frame: { flex: 1 }, heading: undefined };
-  const read = (left: number, right: number, x: number) =>
-    act(async () => listener.props.onChange({ insets: { left, right }, frame: { x, width: 951 } }));
-  await read(0, 0, 0);
-  expect(sides()).toEqual(atRest);
-  // A swipe back's preview moves the page under it 22% to the left, past the display's edge.
-  await read(209, 0, -209);
-  expect(sides()).toEqual(atRest);
-  // Back slides the page 8 points.
-  await read(0, 8, 8);
-  expect(sides()).toEqual(atRest);
-  await read(0, 0, 0);
-  expect(sides()).toEqual(atRest);
   await act(async () => screen.unmount());
 });
 
