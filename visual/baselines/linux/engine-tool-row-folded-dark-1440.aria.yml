@@ -67,17 +67,16 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - group:
-      - img "Clawtrate"
-      - text: Read task “Harbour notes”
-    - group:
-      - img "Clawtrate"
-      - text: Rendering “Tide tables” 0:02
-    - 'button "Otto, working: Rendering “Tide tables”. Show the action."': Rendering “Tide tables” 2 actions
+    - group "Otto":
+      - paragraph: The tide tables are on the page, high and low water for tonight.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group: 2 actions 0:04
     - status
   - button "Attach files"
   - textbox "Message Otto"
-  - button "Stop Otto"
-  - button "Request a steer" [disabled]
-  - status: Otto is working
+  - button "Send" [disabled]
+  - status: "Otto: The tide tables are on the page, high and low water for tonight."
 - status

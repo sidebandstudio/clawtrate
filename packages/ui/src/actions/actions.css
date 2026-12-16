@@ -767,3 +767,137 @@
 .step-detail .mono {
   font-size: var(--text-xs);
 }
+
+/* A run that called a Clawtrate tool (feed.tsx, `Feeds.toolRuns`): its line is its fold, its
+   actions and the time it worked in one quiet pill, ending in a chevron that points down and turns
+   up as it opens. The tool row's live pill (conversation.css) is the same pill. */
+.run-line[data-fold] > summary.tool-fold {
+  padding: 0;
+  gap: 8px;
+}
+
+.run-line[data-fold] > summary.tool-fold:hover {
+  background: transparent;
+}
+
+/* A fold of one action is its finished row: the mark, its words, then the time and chevron. */
+.tool-fold[data-single] > .clawtrate-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.run-single {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.tool-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent-line) 5%, var(--bg-hover));
+  font-size: 12.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.tool-fold:hover > .tool-pill,
+.run-line[data-fold][open] > summary > .tool-pill {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.tool-pill > i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--accent-line);
+  opacity: 0.9;
+}
+
+.run-line[data-fold] > summary .tool-pill > .chevron {
+  margin-left: -2px;
+  transform: rotate(90deg);
+}
+
+.run-line[data-fold][open] > summary .tool-pill > .chevron {
+  transform: rotate(-90deg);
+}
+
+/* A live row opened (StatusLine.tsx): the action it is on, its name in bold and one plain
+   sentence beside a quiet rule, then the run's earlier actions. */
+.action-now {
+  margin: 2px 0 0;
+}
+
+.action-now > summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  border-left: 1px solid var(--border-strong);
+  list-style: none;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text-faint);
+}
+
+.action-now > summary::-webkit-details-marker {
+  display: none;
+}
+
+.action-now > summary:hover {
+  color: var(--text-muted);
+}
+
+.action-now-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.action-now-name {
+  font-weight: var(--weight-strong);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.action-now-sentence {
+  overflow-wrap: anywhere;
+}
+
+.action-now > summary > .chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+  color: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.action-now[open] > summary > .chevron {
+  transform: rotate(90deg);
+}
+
+.live-earlier {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-now > summary > .chevron {
+    transition: none;
+  }
+}
