@@ -100,7 +100,7 @@ for (const [size, theme] of [
       await expect(card.getByRole("alert")).toHaveCount(0);
       const box = card.getByRole("textbox", { name: "Describe a theme" });
       await expect(box).toHaveValue(words);
-      await expect(box).toHaveAttribute("placeholder", "Describe a new theme…");
+      await expect(box).toHaveAttribute("placeholder", "Describe a color palette…");
       // The picker shows what it fell back to; nothing was asked.
       await expect(card.getByRole("button", { name: /^Choose theme model/ })).toHaveAttribute(
         "aria-label",

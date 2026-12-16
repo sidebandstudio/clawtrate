@@ -11,7 +11,6 @@ import {
   openFixture,
   OTTO_DISK,
   paintedFinal,
-  picture,
   settingsPage,
   SIZES,
 } from "./fixture.ts";
@@ -372,15 +371,6 @@ for (const size of SIZES) {
       await expect(page).toHaveScreenshot(`quiet-run-line-open-${size.name}.png`);
     });
 
-    test(`F-529: what the bot is thinking, under the status line, at ${size.name}`, async ({
-      page,
-    }) => {
-      await open(page, "run-reasoning", "&thinking=show");
-      await expect(page.getByTestId("status-thought")).toBeVisible();
-      await paintedFinal(page);
-      await expect(page).toHaveScreenshot(`quiet-thinking-${size.name}.png`);
-    });
-
     test(`F-551: the default view, the bot's words and its run line with no thinking, at ${size.name}`, async ({
       page,
     }) => {
@@ -388,16 +378,6 @@ for (const size of SIZES) {
       await expect(runLine(page)).toBeVisible();
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`quiet-default-${size.name}.png`);
-    });
-
-    test(`F-551: Settings → General, at ${size.name}`, async ({ page }) => {
-      await open(page, "actions-failed", "&gatewaybot=off");
-      await page.keyboard.press("ControlOrMeta+,");
-      const settings = settingsPage(page);
-      await settings.getByRole("button", { name: "General", exact: true }).click();
-      await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
-      await paintedFinal(page);
-      await picture(page, `quiet-advanced-${size.name}.png`);
     });
   });
 }

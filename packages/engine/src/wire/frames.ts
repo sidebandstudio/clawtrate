@@ -1143,7 +1143,10 @@ export interface AgentAskStop {
 export interface AgentAskSubscriptions {
   subscriptions: string[];
   /** By agent, shared by all of its subscriptions. Older engines give only the ids. */
-  asks?: Record<string, { effort: true; long?: { firstReplyMs: number; totalMs: number } }>;
+  asks?: Record<
+    string,
+    { effort: true; images?: true; long?: { firstReplyMs: number; totalMs: number } }
+  >;
 }
 
 /**

@@ -2,8 +2,11 @@
 // (`keepDraft`), and a refinement is saved over the theme in use as Edit theme saves it, or over a
 // copy of a built-in theme, made first as Customize a copy makes one. Nothing is stored here.
 
-import { paletteFrom, type Mode } from "../colour.ts";
+import { contrastOf, paletteFrom, type Mode } from "../colour.ts";
 import { appearanceStore, coloursOf, SESSION_LINE, type AppearanceStore } from "../store.ts";
+import { themeTokens } from "../paint.ts";
+import { loadWallpaper, saveWallpaper } from "../wallpaper.ts";
+import { SELECTION_CHANGED } from "./session.ts";
 import { NAME_LIMIT } from "../theme-file.ts";
 import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
 
@@ -34,18 +37,78 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
     },
     mark() {
       const theme = of().shownTheme();
-      return JSON.stringify([theme.id, theme.name, coloursOf(theme.light), coloursOf(theme.dark)]);
+      return JSON.stringify(theme);
+    },
+    themeId: () => of().shownTheme().id,
+    checkContrast() {
+      const store = of();
+      const theme = store.shownTheme();
+      return (["light", "dark"] as const).every((mode) => {
+        const tokens = themeTokens(theme[mode], mode, store.get().bubbles);
+        return (
+          ["--text", "--text-muted", "--text-faint", "--accent", "--warn", "--danger"].every(
+            (ink) =>
+              ["--bg-pane", "--bg-bubble", "--bg-raised"].every(
+                (bed) => contrastOf(tokens[ink]!, tokens[bed]!) >= 4.5,
+              ),
+          ) && contrastOf(tokens["--bubble-user-text"]!, tokens["--bubble-user"]!) >= 4.5
+        );
+      });
+    },
+    hasWallpaper: () => !!of().shownTheme().wallpaper,
+    async wallpaper(url, active) {
+      const store = of();
+      const revision = store.themeRevision();
+      const current = store.shownTheme();
+      const picture = await saveWallpaper(url, current);
+      if (!active()) return;
+      if (revision !== store.themeRevision()) return { refused: SELECTION_CHANGED };
+      const kept = store.saveTheme({
+        id: "",
+        name: "My wallpaper",
+        light: current.light,
+        dark: current.dark,
+        ...(current.look ? { look: current.look } : {}),
+        designed: true,
+        ...picture,
+        layout: {
+          frame: "full",
+          shot: "close",
+          effect: "none",
+          aura: "none",
+          motion: "slow",
+          emblem: "none",
+          heading: "sans",
+          trim: "quiet",
+          composer: "plain",
+          leftFocus: 16,
+          rightFocus: 84,
+          heightFocus: 40,
+        },
+      });
+      if ("refused" in kept) return kept;
+      return {
+        name: kept.theme.name,
+        session: !kept.kept,
+        undo: () => (store.undoKeep(kept) ? undefined : { line: SESSION_LINE }),
+        live: liveWhile(store, kept.theme.id),
+      };
+    },
+    checkRefinement(theme) {
+      const current = of().shownTheme();
+      if (!current.wallpaper) return;
+      return loadWallpaper(current.wallpaper, {
+        ...current,
+        light: paletteOf("light", theme.light),
+        dark: paletteOf("dark", theme.dark),
+      }).then(({ wallpaperContrast }) => wallpaperContrast);
     },
     designed: () => of().shownTheme().designed === true,
     picks: () => of().picks(),
     backTo: () => of().backTo(),
     undoPick: () => (of().undoPick() ? undefined : { line: SESSION_LINE }),
     mode: () => of().shownMode(),
-    inUse: () => of().shownTheme().id,
-    has: (id) =>
-      of()
-        .catalog()
-        .some((theme) => theme.id === id),
+    revision: () => of().themeRevision(),
     subscribe: (listener) => of().subscribe(listener),
     keep(theme) {
       const store = of();
@@ -58,7 +121,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         live: liveWhile(store, kept.theme.id),
       };
     },
-    refine(theme) {
+    refine(theme, pictureContrast) {
       const store = of();
       const side = store.shownMode();
       const inUse = store.shownTheme();
@@ -75,6 +138,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           { id: "", name: store.uniqueName(stem), ...colours, designed: true },
           side,
         );
+        if ("refused" in kept) return kept;
         return {
           name: kept.theme.name,
           copied: true,
@@ -83,15 +147,32 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           live: liveWhile(store, kept.theme.id),
         };
       }
-      const earlier = { id: inUse.id, name: inUse.name, light: inUse.light, dark: inUse.dark };
-      const kept = store.saveTheme({ ...earlier, ...colours }, side);
+      const earlier = {
+        id: inUse.id,
+        name: inUse.name,
+        light: inUse.light,
+        dark: inUse.dark,
+        ...(inUse.wallpaper
+          ? { wallpaper: inUse.wallpaper, wallpaperContrast: inUse.wallpaperContrast ?? "original" }
+          : {}),
+      };
+      const kept = store.saveTheme(
+        {
+          ...earlier,
+          ...colours,
+          ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),
+        },
+        side,
+      );
+      if ("refused" in kept) return kept;
       return {
         name: kept.theme.name,
         copied: false,
         session: !kept.kept,
         undo() {
-          const colours = store.saveTheme(earlier, side).kept;
-          if (!store.putBack(kept.before) || !colours) return { line: SESSION_LINE };
+          const restored = store.saveTheme(earlier, side);
+          if ("refused" in restored) return { line: restored.refused };
+          if (!store.putBack(kept.before) || !restored.kept) return { line: SESSION_LINE };
         },
         live: liveWhile(store, kept.theme.id),
       };

@@ -42,7 +42,7 @@ import { useBridge, useCommand } from "./bridge.tsx";
 import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
 import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
-import { createRailClock, railAge, runDuration } from "./railTime.ts";
+import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
   ArchiveIcon,
@@ -189,11 +189,9 @@ function presenceDot(
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 
-const clock = createRailClock();
-
 function RunTime({ start }: { start: number }) {
-  const read = () => runDuration(start, clock.second());
-  const duration = useSyncExternalStore(clock.seconds, read, read);
+  const read = () => runDuration(start, railClock.second());
+  const duration = useSyncExternalStore(railClock.seconds, read, read);
   return (
     <time className="task-time" aria-hidden="true">
       {duration}
@@ -813,7 +811,7 @@ export function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
-  const now = useSyncExternalStore(clock.minutes, clock.minute, clock.minute);
+  const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
    * A bot's routine runs listed under it: every recent one with "Show sessions from other tools"
    * on, and otherwise only one whose latest run failed, which the person needs to know about and

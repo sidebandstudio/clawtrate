@@ -279,3 +279,23 @@ describe("a question asked of a subscription's agent, from the app", () => {
     });
   });
 });
+
+it("never sends a preview until this engine offers images for this subscription", async () => {
+  const me = await asking(async () => ({ answer: "Amber" }));
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const request = { ...question, prompt: "Colors", images: [png] };
+  expect(parseBridgeCommand(request)).toEqual(request);
+  for (const images of [
+    [],
+    [png, png, png, png, png],
+    ["https://example.invalid"],
+    [png.repeat(3000), png, png, png],
+  ]) {
+    expect(() => parseBridgeCommand({ ...request, images })).toThrow();
+  }
+  expect(await me.apply(request)).toMatchObject({ kind: "unsupported" });
+  await me.apply({ type: "listAskableSubscriptions" });
+  expect(await me.apply(request)).toMatchObject({ kind: "unsupported" });
+  expect(me.sockets[0]!.sent.some((frame) => frame.kind === "agent.ask")).toBe(false);
+});
