@@ -13,6 +13,7 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type ConnectionState,
+  type EngineUpdateState,
   type AccountsState,
   type Bot,
   type BotBinding,
@@ -21,7 +22,7 @@ import {
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
-import { createElement, type ReactNode } from "react";
+import { createElement, useSyncExternalStore, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -1911,5 +1912,358 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(texts(renderer)).not.toContain("Notifications are off");
     expect(texts(renderer)).toContain("On");
     act(() => renderer.unmount());
+  });
+});
+
+describe("F-791: Update engine in iPhone Settings", () => {
+  const session = { computer: "Garden Mac", host: "garden.example:4410", name: "Pip's iPhone" };
+  const managing: ConnectionState = {
+    ...initialState.connection,
+    status: "connected",
+    computer: "Garden Mac",
+    scopes: ["read", "operate", "manage"],
+    canAdmin: true,
+    serverVersion: "1.0.0",
+  };
+  const bots = ["Pip", "Otto", "Ada", "Bram"].map((name) => ({ id: name.toLowerCase(), name }));
+
+  /** Settings on an engine whose state the test changes, with what Settings sent. */
+  function open(engineUpdate?: EngineUpdateState, connection = managing) {
+    const send = vi.fn(async (_command: BridgeCommand) => {});
+    const shown = createStore<Partial<ClawtrateState>>({
+      connection,
+      bots: bots as Bot[],
+      ...(engineUpdate && { engineUpdate }),
+    });
+    const redact = (text: string) => text;
+    const runtime = {
+      engine: true,
+      engineSession: { ...session, forget: vi.fn() },
+      send,
+      redact,
+      saves: createSwitchSaves(send, redact),
+    } as unknown as Runtime;
+    const store = { get: () => null, set: () => {} };
+    function Sheet({ visible }: { visible: boolean }) {
+      const appearance = useBubbleChoice(store);
+      const extra = useSyncExternalStore(shown.subscribe, shown.get);
+      return createElement(
+        RuntimeContext.Provider,
+        { value: runtime },
+        createElement(
+          VerticalBarHost.Provider,
+          { value: { shape: null, BarView: NativeBar } },
+          createElement(Settings, {
+            appearance,
+            state: { ...initialState, ...OFF, ...extra },
+            now: 0,
+            visible,
+            onClose: () => {},
+            onOpenBot: () => {},
+          }),
+        ),
+      );
+    }
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(createElement(Sheet, { visible: true }), {
+        createNodeMock: (node) => (node.props as { testID?: string }).testID ?? null,
+      });
+    });
+    const sent = () => send.mock.calls.map(([command]) => command);
+    return {
+      renderer,
+      sent,
+      checks: () => sent().filter((command) => command.type === "checkEngineUpdate").length,
+      set: (change: Partial<ClawtrateState>) =>
+        act(() => shown.update((state) => ({ ...state, ...change }))),
+      show: (visible: boolean) => act(() => renderer.update(createElement(Sheet, { visible }))),
+    };
+  }
+  const visible = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
+    );
+  const said = (renderer: ReactTestRenderer, id: string) =>
+    visible(renderer, id).map((node) => textOf(node));
+  const working = (...names: string[]) => ({
+    tasksByBot: Object.fromEntries(
+      names.map((name) => [name.toLowerCase(), [{ key: name, status: "running" } as never]]),
+    ),
+  });
+  /** The sheet's buttons, as VoiceOver names them, in order. */
+  const buttons = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll(
+        (node) =>
+          (node.type as string) === "Pressable" &&
+          node.props.accessibilityRole === "button" &&
+          typeof node.props.testID === "string" &&
+          node.props.testID.startsWith("engine-update-") &&
+          node.props.testID !== "engine-update-open" &&
+          node.props.testID !== "engine-update-close",
+      )
+      .map((node) => node.props.accessibilityLabel);
+  const available: EngineUpdateState = { phase: "available", current: "1.0.0", newest: "1.2.0" };
+
+  it("asks the engine once each time Settings opens, and not over a check, a wait or an update under way", () => {
+    const view = open();
+    expect(view.sent()).toEqual([{ type: "checkEngineUpdate" }]);
+    view.set({ engineUpdate: { phase: "checking" } });
+    view.set({ engineUpdate: available });
+    view.set({ connection: { ...managing, status: "reconnecting" } });
+    view.set({ connection: managing });
+    expect(view.checks()).toBe(1);
+    view.show(false);
+    view.show(true);
+    expect(view.checks()).toBe(2);
+    for (const phase of ["checking", "waiting", "updating", "restarting"] as const) {
+      const busy = open({ phase });
+      expect(busy.checks(), phase).toBe(0);
+      act(() => busy.renderer.unmount());
+    }
+    // Not connected yet: it asks once the engine has let the phone in.
+    const late = open(undefined, { ...managing, status: "connecting" });
+    expect(late.checks()).toBe(0);
+    late.set({ connection: managing });
+    expect(late.checks()).toBe(1);
+    act(() => view.renderer.unmount());
+  });
+
+  it("shows Update engine with the newer version under the machine, and nothing while checking, on the newest or after a failed check", () => {
+    const view = open(available);
+    expect(byRole(view.renderer, "button", "Update engine, 1.2.0")).toHaveLength(1);
+    const rows = view.renderer.root
+      .findAll((node) => (node.type as string) === "Pressable" && !hidden(node))
+      .map((node) => node.props.testID);
+    expect(rows.indexOf("engine-update-open")).toBe(rows.indexOf("gateway-details-open") + 1);
+    for (const engineUpdate of [
+      { phase: "checking" },
+      { phase: "current", current: "1.2.0" },
+      { phase: "failed", reason: "not-packaged" },
+      { phase: "failed", reason: "not-available" },
+    ] as EngineUpdateState[]) {
+      view.set({ engineUpdate });
+      expect(visible(view.renderer, "engine-update-open"), engineUpdate.phase).toEqual([]);
+    }
+    act(() => view.renderer.unmount());
+  });
+
+  it("a device without manage asks nothing and shows nothing", () => {
+    const view = open(available, {
+      ...managing,
+      scopes: ["read", "operate"],
+      canAdmin: false,
+    });
+    expect(view.sent()).toEqual([]);
+    expect(visible(view.renderer, "engine-update-open")).toEqual([]);
+    act(() => view.renderer.unmount());
+  });
+
+  type Case = {
+    name: string;
+    update: EngineUpdateState;
+    state?: Partial<ClawtrateState>;
+    title: string;
+    line?: string;
+    buttons: [string, BridgeCommand][];
+  };
+  const again: [string, BridgeCommand] = ["Try again", { type: "updateEngine" }];
+  const now: [string, BridgeCommand] = ["Update now", { type: "updateEngine", now: true }];
+  const cases: Case[] = [
+    {
+      name: "ready",
+      update: available,
+      title: "Engine 1.2.0 is available",
+      line: "Updating restarts the engine on Garden Mac for about a minute.",
+      buttons: [["Update engine", { type: "updateEngine" }]],
+    },
+    {
+      name: "a bot working",
+      update: available,
+      state: working("Pip"),
+      title: "Engine 1.2.0 is available",
+      line: "Pip is working, so updating now stops it.",
+      buttons: [now, ["Update when it finishes", { type: "updateEngine" }]],
+    },
+    {
+      name: "two bots working",
+      update: available,
+      state: working("Pip", "Otto"),
+      title: "Engine 1.2.0 is available",
+      line: "Pip and Otto are working, so updating now stops them.",
+      buttons: [now, ["Update when they finish", { type: "updateEngine" }]],
+    },
+    {
+      name: "four bots working",
+      update: available,
+      state: working("Pip", "Otto", "Ada", "Bram"),
+      title: "Engine 1.2.0 is available",
+      line: "Pip, Otto and 2 more are working, so updating now stops them.",
+      buttons: [now, ["Update when they finish", { type: "updateEngine" }]],
+    },
+    {
+      name: "waiting for a bot",
+      update: { phase: "waiting" },
+      state: working("Pip"),
+      title: "The engine updates once Pip finishes.",
+      buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
+    },
+    {
+      name: "waiting for two bots",
+      update: { phase: "waiting" },
+      state: working("Pip", "Otto"),
+      title: "The engine updates once Pip and Otto finish.",
+      buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
+    },
+    {
+      name: "waiting for bots it doesn't see",
+      update: { phase: "waiting" },
+      title: "The engine updates once the bots finish.",
+      buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
+    },
+    {
+      name: "updating",
+      update: { phase: "updating" },
+      title: "Updating the engine on Garden Mac…",
+      line: "Downloading and checking the new version.",
+      buttons: [],
+    },
+    {
+      name: "restarting",
+      update: { phase: "restarting" },
+      state: { connection: { ...managing, status: "reconnecting" } },
+      title: "Restarting the engine…",
+      buttons: [],
+    },
+    {
+      name: "updated",
+      update: { phase: "updated", from: "1.0.0", to: "1.2.0" },
+      state: { connection: { ...managing, serverVersion: "1.2.0" } },
+      title: "Engine updated to 1.2.0.",
+      buttons: [],
+    },
+    {
+      name: "installed for the next start",
+      update: { phase: "updated", from: "1.0.0", to: "1.2.0", atNextStart: true },
+      title: "1.2.0 is installed. The engine starts on it the next time it restarts.",
+      buttons: [],
+    },
+    {
+      name: "rolled back",
+      update: { phase: "rolled-back", version: "1.0.0" },
+      title: "The new engine didn't start, so Garden Mac went back to 1.0.0.",
+      buttons: [again],
+    },
+    {
+      name: "failed: not packaged",
+      update: { phase: "failed", reason: "not-packaged" },
+      title: "Couldn't update the engine.",
+      line: "This engine wasn't installed from a release, so update it the way it was installed.",
+      buttons: [],
+    },
+    {
+      name: "failed: an engine from before updates from the app",
+      update: { phase: "failed", reason: "not-available" },
+      title: "Couldn't update the engine.",
+      line: "This engine is too old to update from the app, so run clawtrate-engine update on Garden Mac once.",
+      buttons: [],
+    },
+    {
+      name: "failed: a computer that can't run the update outside the engine",
+      update: { phase: "failed", reason: "not-supported" },
+      title: "Couldn't update the engine.",
+      line: "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
+      buttons: [],
+    },
+    {
+      name: "failed: no update server",
+      update: { phase: "failed", reason: "no-feed" },
+      title: "Couldn't update the engine.",
+      line: "Couldn't reach the update server.",
+      buttons: [again],
+    },
+    {
+      name: "failed: run as an administrator",
+      update: { phase: "failed", reason: "root" },
+      title: "Couldn't update the engine.",
+      line: "The engine runs as an administrator account, so it can't update itself.",
+      buttons: [],
+    },
+    {
+      name: "failed: not back",
+      update: { phase: "failed", reason: "not-running" },
+      state: { connection: { ...managing, status: "reconnecting" } },
+      title: "Couldn't update the engine.",
+      line: "The engine hasn't come back after 5 minutes.",
+      buttons: [again],
+    },
+  ];
+  for (const each of cases)
+    it(`the sheet, ${each.name}: its words and buttons, and what each button sends`, () => {
+      // Opened from the offer, then followed to the case's state, as an update the person asked.
+      const view = open(available);
+      press(view.renderer, "engine-update-open");
+      expect(said(view.renderer, "engine-update-heading")).toEqual(["Update engine"]);
+      if (each.update !== available) press(view.renderer, "engine-update-start");
+      view.set({ ...each.state, engineUpdate: each.update });
+      expect(said(view.renderer, "engine-update-title")).toEqual([each.title]);
+      expect(
+        visible(view.renderer, "engine-update-line").map((node) => node.props.accessibilityLabel),
+      ).toEqual(each.line ? [each.line] : []);
+      expect(buttons(view.renderer)).toEqual(each.buttons.map(([label]) => label));
+      expect(visible(view.renderer, "engine-update-title")[0]!.props.accessibilityState).toEqual({
+        busy: each.update.phase === "updating" || each.update.phase === "restarting",
+      });
+      // The row says the state too, with the sheet closed.
+      if (each.update !== available)
+        expect(said(view.renderer, "engine-update-row-line")).toEqual([each.title]);
+      for (const [label, command] of each.buttons) {
+        const before = view.sent().length;
+        act(() => byRole(view.renderer, "button", label)[0]!.props.onPress({ nativeEvent: {} }));
+        expect(view.sent().slice(before), label).toEqual([command]);
+      }
+      act(() => view.renderer.unmount());
+    });
+
+  it("a command in the sentence keeps its hyphen whole on screen, and is read as typed", () => {
+    const view = open(available);
+    press(view.renderer, "engine-update-open");
+    press(view.renderer, "engine-update-start");
+    view.set({ engineUpdate: { phase: "failed", reason: "not-supported" } });
+    const line = visible(view.renderer, "engine-update-line")[0]!;
+    expect(textOf(line)).toBe(
+      "Garden Mac can't update its engine from the app, so run clawtrate\u2011engine update there.",
+    );
+    expect(line.props.accessibilityLabel).toBe(
+      "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
+    );
+    act(() => view.renderer.unmount());
+  });
+
+  it("an end, once seen, is put away when the sheet or Settings closes; an offer or a wait stays", () => {
+    const view = open(available);
+    press(view.renderer, "engine-update-open");
+    press(view.renderer, "engine-update-close");
+    expect(view.sent()).not.toContainEqual({ type: "dismissEngineUpdate" });
+    press(view.renderer, "engine-update-open");
+    press(view.renderer, "engine-update-start");
+    view.set({ engineUpdate: { phase: "waiting" } });
+    press(view.renderer, "engine-update-close");
+    expect(view.sent()).not.toContainEqual({ type: "dismissEngineUpdate" });
+    view.set({ engineUpdate: { phase: "updated", from: "1.0.0", to: "1.2.0" } });
+    expect(said(view.renderer, "engine-update-row-line")).toEqual(["Engine updated to 1.2.0."]);
+    press(view.renderer, "engine-update-open");
+    press(view.renderer, "engine-update-close");
+    expect(view.sent().filter((command) => command.type === "dismissEngineUpdate")).toHaveLength(1);
+    act(() => view.renderer.unmount());
+
+    // An end shown on the row goes when Settings closes, and the next opening asks again.
+    const closed = open({ phase: "updated", from: "1.0.0", to: "1.2.0" });
+    expect(closed.checks()).toBe(0);
+    expect(said(closed.renderer, "engine-update-row-line")).toEqual(["Engine updated to 1.2.0."]);
+    press(closed.renderer, "settings-close");
+    expect(closed.sent()).toContainEqual({ type: "dismissEngineUpdate" });
+    act(() => closed.renderer.unmount());
   });
 });
