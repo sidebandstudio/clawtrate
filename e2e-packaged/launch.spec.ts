@@ -500,7 +500,7 @@ test("names its window Clawtrate, as Windows sees it", async () => {
   await expect.poll(() => mainWindowTitle(APP_PID), { timeout: 20_000 }).toBe("Clawtrate");
 });
 
-test("F-523: on Windows the caption buttons stand over the title row's end, in its colour", async () => {
+test("F-523: the Windows menu stays clear of the caption buttons at launch and after reload", async () => {
   test.skip(!WINDOWS, "only the Windows window draws its caption buttons over the page");
   // Windows' own buttons, where Chromium's Window Controls Overlay says they are, in CSS px.
   const frame = () =>
@@ -512,30 +512,41 @@ test("F-523: on Windows the caption buttons stand over the title row's end, in i
       ).windowControlsOverlay;
       const area = overlay?.getTitlebarAreaRect();
       const row = document.querySelector<HTMLElement>(".titlebar");
+      const menu = row?.querySelector('button[aria-label="Menu"]')?.getBoundingClientRect();
       return {
         visible: overlay?.visible ?? null,
-        // The room left of the buttons: from the window's left edge, as tall as they are.
-        area: area ? { x: area.x, y: area.y, height: area.height } : null,
-        caption: area ? innerWidth - area.x - area.width : null,
+        // The free area starts after the buttons in a right-to-left window.
+        area: area ? { x: area.x, y: area.y, right: area.right, height: area.height } : null,
+        caption: area ? innerWidth - area.width : null,
         row: row
           ? {
               height: row.getBoundingClientRect().height,
               padding: parseFloat(getComputedStyle(row).paddingRight),
               fill: getComputedStyle(row).backgroundColor,
-              menu: row.querySelector('button[aria-label="Menu"]') !== null,
+              menu: menu ? { left: menu.left, right: menu.right, bottom: menu.bottom } : null,
             }
           : null,
         named: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null,
       };
     });
-  await expect.poll(async () => (await frame()).visible).toBe(true);
-  const { area, caption, row, named } = await frame();
-  expect(area).toEqual({ x: 0, y: 0, height: 40 });
-  // Three buttons, 137 DIP in all on Windows 11, at the page's zoom of 100%.
-  expect(caption).toBeGreaterThanOrEqual(130);
-  expect(row).toMatchObject({ height: 40, menu: true });
-  expect(row!.padding).toBeCloseTo(caption! + 12, 1);
-  expect(named).toBe(row!.fill);
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
+    const menu = page.getByTestId("titlebar").getByRole("button", { name: "Menu", exact: true });
+    await expect(menu).toHaveAttribute("aria-haspopup", "menu");
+    await expect.poll(async () => (await frame()).visible).toBe(true);
+    const { area, caption, row, named } = await frame();
+    expect(area).toMatchObject({ y: 0, height: 40 });
+    // Three buttons, 137 DIP in all on Windows 11, at the page's zoom of 100%.
+    expect(caption).toBeGreaterThanOrEqual(130);
+    expect([0, caption]).toContain(area!.x);
+    expect(row!.height).toBe(40);
+    expect(row!.padding).toBeCloseTo(caption! - area!.x + 12, 1);
+    expect(row!.menu!.left).toBeCloseTo(area!.x + 4, 1);
+    expect(row!.menu!.right).toBeLessThanOrEqual(area!.right);
+    expect(row!.menu!.bottom).toBeCloseTo(36, 1);
+    expect(named).toBe(row!.fill);
+  }
 });
 
 test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {
