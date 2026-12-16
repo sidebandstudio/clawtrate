@@ -353,6 +353,24 @@ describe("#1370: a file opens at a reading width", () => {
       store.set("clawtrate.readingWidth", "4097");
       expect(readReadingWidth()).toBeNull();
     });
+
+    it("a narrow reading width kept from when the pane could be 360 px is kept, brought up to its narrowest now", () => {
+      for (const [stored, read] of [
+        ["360", PANEL_DEFAULT],
+        ["375", PANEL_DEFAULT],
+        ["391", PANEL_DEFAULT],
+        ["392", 392],
+        ["420", 420],
+      ] as const) {
+        store.set("clawtrate.readingWidth", stored);
+        expect(readReadingWidth()).toBe(read);
+      }
+      // Narrower than the pane ever was is not a width it kept; nothing kept is still automatic.
+      store.set("clawtrate.readingWidth", "359");
+      expect(readReadingWidth()).toBeNull();
+      store.delete("clawtrate.readingWidth");
+      expect(readReadingWidth()).toBeNull();
+    });
   });
 });
 

@@ -96,6 +96,7 @@ export function WorkPanel({
   panelRef,
   tab,
   onTab,
+  settingsBack = "files",
   online,
   connectedAt,
   fileRequest,
@@ -138,6 +139,8 @@ export function WorkPanel({
   /** The chosen tab belongs to the pane: the shell keeps it across tasks and bots. */
   tab: WorkTab;
   onTab: (tab: WorkTab) => void;
+  /** Where Back on the Settings page goes, kept by the shell with the pane. */
+  settingsBack?: Exclude<WorkTab, "settings">;
   online: boolean;
   connectedAt: number | null;
   fileRequest: FileRequest | null;
@@ -301,14 +304,10 @@ export function WorkPanel({
   // The instructions editor, widened: only while its tab shows.
   const [editorWide, setEditorWide] = useState(false);
   const widened = editorWide && tab === "instructions";
-  // The bot's settings: a page with Back, which returns to the tab it was opened from (Library
-  // when it opened on its own). Focus goes to its title on the way in and to the gear on the way
-  // back, when the gear or Back was the way.
+  // The bot's settings: a page with Back, which returns to the tab its gear was pressed on
+  // (`settingsBack`). Focus goes to its title on the way in and to the gear on the way back, when
+  // the gear or Back was the way.
   const onSettings = Boolean(bot) && tab === "settings";
-  const lastTab = useRef<Exclude<WorkTab, "settings">>("files");
-  useEffect(() => {
-    if (tab !== "settings") lastTab.current = tab;
-  }, [tab]);
   const focusAfter = useRef<"title" | "gear" | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const gearRef = useRef<HTMLButtonElement>(null);
@@ -363,7 +362,7 @@ export function WorkPanel({
               title="Back"
               onClick={() => {
                 focusAfter.current = "gear";
-                onTab(lastTab.current);
+                onTab(settingsBack);
               }}
             >
               <BackIcon />
