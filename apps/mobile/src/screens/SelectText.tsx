@@ -119,84 +119,88 @@ export function SelectText({
               gap: S["space-3"],
             }}
           >
-            <View
-              testID="quote-excerpt"
-              accessible
-              accessibilityLabel={`${quote!.bot}: ${quoting.passage.text}`}
-              style={{
-                borderLeftWidth: 2,
-                borderLeftColor: c["accent-line"],
-                paddingLeft: S["space-2"],
-              }}
-            >
-              <Txt size={S["text-sm"]} weight="medium" color="text-muted">
-                {quote!.bot}
-              </Txt>
-              <Txt size={S["text-sm"]} color="text-muted" numberOfLines={6}>
-                {quoting.passage.text}
-              </Txt>
-            </View>
-            {quoteNote && (
-              <Txt testID="quote-note" size={S["text-sm"]} color="text-muted">
-                {quoteNote}
-              </Txt>
-            )}
-            <TextInput
-              testID="quote-comment"
-              autoFocus
-              multiline
-              value={comment}
-              maxLength={MAX_QUOTE_CHARS}
-              placeholder={QUOTE_WORDS.comment}
-              placeholderTextColor={c["text-faint"]}
-              accessibilityLabel="Comment"
-              keyboardAppearance={scheme}
-              onChangeText={setComment}
-              style={{
-                maxHeight: 120,
-                fontFamily: FONTS.regular,
-                fontSize: TOUCH.bodyText,
-                lineHeight: lineHeight(TOUCH.bodyText),
-                color: c.text,
-                borderRadius: S["radius-lg"],
-                borderWidth: 1,
-                borderColor: c.border,
-                paddingHorizontal: S["space-3"],
-                paddingVertical: S["space-2"],
-              }}
-            />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-              <Button
-                testID="quote-add"
-                label={QUOTE_WORDS.add}
-                variant="primary"
-                disabled={quoteSending}
-                style={{ minHeight: TOUCH.taskRow }}
-                onPress={() => {
-                  if (canUse?.() === false) return;
-                  if (quote!.onAdd(quoting.passage, comment)) onClose();
-                  else setQuoteNote(QUOTE_WORDS.full);
+            {/* On iPhone Duo folded the clock and connection mark run down one side: the rows
+                keep clear of them. */}
+            <ClockRow style={{ gap: S["space-3"] }}>
+              <View
+                testID="quote-excerpt"
+                accessible
+                accessibilityLabel={`${quote!.bot}: ${quoting.passage.text}`}
+                style={{
+                  borderLeftWidth: 2,
+                  borderLeftColor: c["accent-line"],
+                  paddingLeft: S["space-2"],
+                }}
+              >
+                <Txt size={S["text-sm"]} weight="medium" color="text-muted">
+                  {quote!.bot}
+                </Txt>
+                <Txt size={S["text-sm"]} color="text-muted" numberOfLines={6}>
+                  {quoting.passage.text}
+                </Txt>
+              </View>
+              {quoteNote && (
+                <Txt testID="quote-note" size={S["text-sm"]} color="text-muted">
+                  {quoteNote}
+                </Txt>
+              )}
+              <TextInput
+                testID="quote-comment"
+                autoFocus
+                multiline
+                value={comment}
+                maxLength={MAX_QUOTE_CHARS}
+                placeholder={QUOTE_WORDS.comment}
+                placeholderTextColor={c["text-faint"]}
+                accessibilityLabel="Comment"
+                keyboardAppearance={scheme}
+                onChangeText={setComment}
+                style={{
+                  maxHeight: 120,
+                  fontFamily: FONTS.regular,
+                  fontSize: TOUCH.bodyText,
+                  lineHeight: lineHeight(TOUCH.bodyText),
+                  color: c.text,
+                  borderRadius: S["radius-lg"],
+                  borderWidth: 1,
+                  borderColor: c.border,
+                  paddingHorizontal: S["space-3"],
+                  paddingVertical: S["space-2"],
                 }}
               />
-              {quoting.sends && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
                 <Button
-                  testID="quote-send"
-                  label={QUOTE_WORDS.send}
+                  testID="quote-add"
+                  label={QUOTE_WORDS.add}
+                  variant="primary"
                   disabled={quoteSending}
                   style={{ minHeight: TOUCH.taskRow }}
                   onPress={() => {
                     if (canUse?.() === false) return;
-                    setQuoteSending(true);
-                    setQuoteNote(null);
-                    void quote!.onSend(quoting.passage, comment).then((refused) => {
-                      setQuoteSending(false);
-                      if (refused === null) onClose();
-                      else setQuoteNote(refused);
-                    });
+                    if (quote!.onAdd(quoting.passage, comment)) onClose();
+                    else setQuoteNote(QUOTE_WORDS.full);
                   }}
                 />
-              )}
-            </View>
+                {quoting.sends && (
+                  <Button
+                    testID="quote-send"
+                    label={QUOTE_WORDS.send}
+                    disabled={quoteSending}
+                    style={{ minHeight: TOUCH.taskRow }}
+                    onPress={() => {
+                      if (canUse?.() === false) return;
+                      setQuoteSending(true);
+                      setQuoteNote(null);
+                      void quote!.onSend(quoting.passage, comment).then((refused) => {
+                        setQuoteSending(false);
+                        if (refused === null) onClose();
+                        else setQuoteNote(refused);
+                      });
+                    }}
+                  />
+                )}
+              </View>
+            </ClockRow>
           </ScrollView>
         </ScreenFrame>
       </Modal>
