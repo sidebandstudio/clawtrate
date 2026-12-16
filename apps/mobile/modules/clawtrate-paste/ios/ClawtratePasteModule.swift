@@ -42,9 +42,9 @@ public final class ClawtratePasteModule: Module {
     if let method = class_getInstanceMethod(field, paste) {
       let previous = unsafeBitCast(method_getImplementation(method), to: Paste.self)
       let block: @convention(block) (AnyObject, AnyObject?) -> Void = { view, sender in
-        if !takeImages() { previous(view, paste, sender) }
+        if !ClawtratePasteModule.takeImages() { previous(view, paste, sender) }
       }
-      replace(field, method, imp_implementationWithBlock(block))
+      ClawtratePasteModule.replace(field, method, imp_implementationWithBlock(block))
     }
 
     typealias CanPerform = @convention(c) (AnyObject, Selector, Selector, AnyObject?) -> Bool
@@ -53,9 +53,10 @@ public final class ClawtratePasteModule: Module {
       let block: @convention(block) (AnyObject, Selector, AnyObject?) -> Bool = {
         view, action, sender in
         previous(view, canPerform, action, sender)
-          || (action == paste && listening && UIPasteboard.general.hasImages)
+          || (action == paste && ClawtratePasteModule.listening
+            && UIPasteboard.general.hasImages)
       }
-      replace(field, method, imp_implementationWithBlock(block))
+      ClawtratePasteModule.replace(field, method, imp_implementationWithBlock(block))
     }
   }()
 
@@ -85,7 +86,7 @@ public final class ClawtratePasteModule: Module {
         .compactMap { UTType($0) }
         .filter { $0.conforms(to: .image) }
       guard let first = images.first else { continue }
-      var form = images.first(where: kept.contains) ?? first
+      var form = images.first(where: { kept.contains($0) }) ?? first
       guard var data = board.data(forPasteboardType: form.identifier, inItemSet: item)?.first
       else {
         unread += 1
