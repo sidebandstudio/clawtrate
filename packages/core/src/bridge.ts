@@ -2254,7 +2254,7 @@ function replyQuotes(value: unknown): ReplyQuote[] {
       messageId: id(quote.messageId, "message id"),
       at: count(quote.at, Number.MAX_SAFE_INTEGER, "quote start"),
       text: shortText(quote.text, MAX_QUOTE_CHARS, "quote"),
-      comment: messageText(quote.comment),
+      comment: shortText(quote.comment, MAX_QUOTE_CHARS, "comment"),
       ...(quote.cut === true && { cut: true }),
     };
   });

@@ -428,7 +428,7 @@ function messageQuotes(state: StateView, task: Task, value: unknown): MessageQuo
       typeof comment !== "string"
     )
       return "That quote is incomplete.";
-    if (comment.length > 32_000) return "Shorten the comment to 32,000 characters.";
+    if (comment.length > 1_000) return "Shorten the comment to 1,000 characters.";
     const passage = text.slice(0, 1_000).replace(/[\ud800-\udbff]$/, "");
     quotes.push({
       messageId: source.id,

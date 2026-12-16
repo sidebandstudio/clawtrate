@@ -57,7 +57,7 @@ describe("passages quoted from a reply", () => {
       [{ ...quote, at: -1 }],
       [{ ...quote, at: 0.5 }],
       [{ ...quote, text: " " }],
-      [{ ...quote, comment: "x".repeat(32_001) }],
+      [{ ...quote, comment: "x".repeat(1_001) }],
       Array(6).fill(quote),
       null,
     ]) {
