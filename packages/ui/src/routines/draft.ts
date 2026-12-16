@@ -599,3 +599,37 @@ export function schedulePreview(
     hasNext: true,
   };
 }
+
+/**
+ * The desktop editor's line under the schedule: its next run, short ("Next run · Tue Nov 17 at
+ * 8:00 AM"), with the time here beside it when the routine keeps another zone. With no next run,
+ * what it does in words, as `schedulePreview` says it.
+ */
+export function nextRunLine(
+  draft: Draft,
+  now: number,
+  on: string,
+): { text: string; hasNext: boolean } {
+  const tz = zoneOf(draft);
+  const viewer = viewerZone();
+  const schedule = scheduleOf(draft);
+  const [next] = nextRuns(draft, now);
+  if (next === undefined) return schedulePreview(draft, now, on);
+  const zone = schedule.kind === "every" ? viewer : tz;
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  })
+    .format(next)
+    .replace(",", "");
+  const clock = (place: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: place,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(next);
+  const here = zone !== viewer ? ` (${clock(viewer)} your time)` : "";
+  return { text: `Next run · ${day} at ${clock(zone)}${here}`, hasNext: true };
+}

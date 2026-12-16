@@ -614,8 +614,7 @@ describe("the card", () => {
 });
 
 /** The window's store on a page and storage of the test's own. */
-function realStore() {
-  const storage = new Map<string, string>();
+function realStore(storage = new Map<string, string>()) {
   const style = new Map<string, string>();
   const host: AppearanceHost = {
     read: (key) => storage.get(key) ?? null,
@@ -636,7 +635,7 @@ function realStore() {
   };
   const store = createAppearanceStore(host);
   store.start();
-  return { store, style };
+  return { store, style, storage };
 }
 
 describe("the designer's host on the appearance store", () => {
@@ -691,6 +690,53 @@ describe("the designer's host on the appearance store", () => {
     refined.undo();
     expect(store.get().saved).toEqual([]);
     expect(store.shownTheme().id).toBe("ocean");
+  });
+});
+
+describe("the card after a pick, and after the window opens again", () => {
+  it("offers Undo after a theme picked in the gallery or a mode chosen, and one press puts back what was in use", () => {
+    const { store } = realStore();
+    const host = storeHost(store);
+    const bridge = heldBridge().bridge;
+    expect(render(bridge, ["claude"], host)).not.toContain("Undo");
+    store.chooseTheme("ocean");
+    // Its tooltip says what comes back: the theme shown before, then the mode before.
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Clawtrate"');
+    store.chooseTheme("ember");
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Ocean"');
+    store.chooseMode("light");
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Dark"');
+    store.chooseMode("system");
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Light"');
+    host.undoPick!();
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Dark"');
+    host.undoPick!();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "ember", dark: "ember" });
+    host.undoPick!();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "ocean", dark: "ocean" });
+    host.undoPick!();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "clawtrate", dark: "clawtrate" });
+    expect(render(bridge, ["claude"], host)).not.toContain("Undo");
+  });
+
+  it("after a restart, offers Refine for a theme it made, and New; never for one it didn't", () => {
+    const first = realStore();
+    const kept = storeHost(first.store).keep(MIDNIGHT);
+    if ("refused" in kept) throw new Error(kept.refused);
+    // The window opens again: a new store on the same storage, and a designer with no turns.
+    const again = realStore(new Map(first.storage));
+    const host = storeHost(again.store);
+    const html = render(heldBridge().bridge, ["claude"], host);
+    expect(html).toContain("Refine Midnight Gold…");
+    expect(html).toContain(">New<");
+    expect(createDesignerSession(heldBridge().bridge).refining(host)).toBe(true);
+    // A theme of the same name that was imported, not made here: a new theme, as before.
+    const imported = realStore();
+    imported.store.keepDraft(MIDNIGHT);
+    const plain = storeHost(realStore(new Map(imported.storage)).store);
+    const other = render(heldBridge().bridge, ["claude"], plain);
+    expect(other).not.toContain("Refine Midnight Gold…");
+    expect(other).toContain("Describe a theme, like");
   });
 });
 

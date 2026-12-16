@@ -376,6 +376,60 @@ describe("themes made on this device", () => {
   });
 });
 
+describe("Undo for a pick", () => {
+  it("steps back through themes picked and modes chosen, one write each, newest first", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    expect(store.picks()).toEqual([]);
+    store.chooseTheme("ember");
+    store.chooseMode("light");
+    store.chooseTheme("ocean", "dark");
+    expect(store.picks().map((each) => each.kind)).toEqual(["theme", "mode", "theme"]);
+    const writes: string[] = [];
+    const listen = store.subscribe(() => writes.push(JSON.stringify(store.get())));
+    store.undoPick();
+    expect(store.get()).toMatchObject({ mode: "light", light: "ember", dark: "ember" });
+    expect(writes).toHaveLength(1);
+    store.undoPick();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "ember", dark: "ember" });
+    store.undoPick();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "clawtrate", dark: "clawtrate" });
+    expect(store.picks()).toEqual([]);
+    listen();
+    expect(here.storage.get("theme")).toBe("dark");
+  });
+
+  it("is cleared by a theme kept, edited, imported or removed, whose own Undo it then is", () => {
+    const store = createAppearanceStore(device().host().host);
+    store.chooseTheme("ember");
+    const kept = store.keepDraft(DRAFT);
+    if (!kept.ok) throw new Error(kept.line);
+    expect(store.picks()).toEqual([]);
+    // Your messages' fill isn't a pick, and leaves the picks as they are.
+    store.chooseTheme("ocean");
+    store.chooseBubbles("neutral");
+    expect(store.picks()).toHaveLength(1);
+  });
+
+  it("keeps whether the theme designer made a theme, across a restart", () => {
+    const here = device();
+    const store = createAppearanceStore(here.host().host);
+    const made = store.keepDraft(DRAFT, undefined, { designed: true });
+    const plain = store.keepDraft({ ...DRAFT, name: "Plain" });
+    if (!made.ok || !plain.ok) throw new Error("not kept");
+    // Edited by hand, it is still the designer's.
+    const { designed: _made, ...edited } = made.theme;
+    store.saveTheme({ ...edited, name: "Harbour edited" });
+    const restarted = createAppearanceStore(here.host().host);
+    const saved = restarted.get().saved;
+    expect(saved.find((theme) => theme.id === made.theme.id)).toMatchObject({
+      name: "Harbour edited",
+      designed: true,
+    });
+    expect(saved.find((theme) => theme.id === plain.theme.id)?.designed).toBeUndefined();
+  });
+});
+
 describe("keeping a theme from outside the dialog", () => {
   it("refuses a palette colour that isn't one, and keeps nothing", () => {
     const store = createAppearanceStore(device().host().host);
