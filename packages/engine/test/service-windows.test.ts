@@ -68,7 +68,7 @@ import {
   type TaskFound,
   type WindowsTasks,
 } from "../src/service-windows.ts";
-import { LAUNCHER_EXIT, launcherImage } from "../src/service-windows/launcher.ts";
+import { LAUNCHER_EXIT, launcherImage, launcherStandIn } from "../src/service-windows/launcher.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
 import { connect, type Frame, type Peer } from "./socket.ts";
@@ -184,6 +184,9 @@ describe("the launcher's arguments", () => {
     const image = launcherImage(MARKER, LAUNCHER_VERSION);
     // The same bytes each time, on every computer: nothing in it is stamped where it is made.
     expect(launcherImage(MARKER, LAUNCHER_VERSION).equals(image)).toBe(true);
+    // The tests' stand-in, with no token check, is a smaller program than the launcher.
+    expect(launcherStandIn(MARKER, LAUNCHER_VERSION).length).toBeLessThanOrEqual(image.length);
+    expect(launcherStandIn(MARKER, LAUNCHER_VERSION).equals(image)).toBe(false);
     expect(LAUNCHER_VERSION).toBe(
       createHash("sha256")
         .update(launcherImage("", "0".repeat(16)))
@@ -522,7 +525,9 @@ describe.runIf(process.platform === "win32")(
         taskXml(MARKER, { program: launcher, args: launcherArgs(wantedSpec(s)), folder: s.person }),
       );
       expect(s.task).toMatchObject({ enabled: true, running: true });
-      // Its launcher: ours, of this text, this user's, with one name, reached through no link.
+      // Its launcher: the launcher's own bytes, never its stand-in's; ours, of this version, this
+      // user's, with one name, reached through no link.
+      expect(readFileSync(launcher).equals(launcherImage(MARKER, LAUNCHER_VERSION))).toBe(true);
       expect(await windowsLaunchers().look(launcher)).toMatchObject({
         kind: "file",
         ours: true,
@@ -1186,6 +1191,21 @@ async function lowered(
   };
 }
 
+/**
+ * What a case can start in place of the launcher at `launcher`: that launcher, or, where this
+ * test's own token is elevated and no token cut from it reads otherwise, as on a GitHub-hosted
+ * runner, the launcher's stand-in beside it, the same program without its token check, under the
+ * launcher's own file name. The launcher itself is seen to start nothing there.
+ */
+async function runnable(launcher: string): Promise<string> {
+  if (!(await ownElevation())) return launcher;
+  const standIn = join(win32.dirname(launcher), "stand-in", LAUNCHER_FILE);
+  mkdirSync(win32.dirname(standIn));
+  writeFileSync(standIn, launcherStandIn(MARKER, LAUNCHER_VERSION));
+  console.log(`This test's own token is elevated, so the cases start ${standIn}.`);
+  return standIn;
+}
+
 /** Whether this process's own token is elevated, as TokenElevation says. */
 async function ownElevation(): Promise<boolean> {
   const said = await runWindowsPowerShell(
@@ -1245,17 +1265,20 @@ describe.runIf(process.platform === "win32")(
   () => {
     let folder = "";
     let launcher = "";
+    /** What the cases start: the launcher, or its stand-in where this test's token is elevated. */
+    let runs = "";
     beforeAll(async () => {
       folder = join(realpathSync.native(tempDir("service-launcher-")), "Zoë launch ü");
       mkdirSync(folder, { recursive: true });
       launcher = join(folder, LAUNCHER_FILE);
       const built = await windowsLaunchers().build(launcher);
       expect(built).toMatchObject({ kind: "file", ours: true, current: true, links: 1 });
+      runs = await runnable(launcher);
     }, 120_000);
 
     /** Starts the launcher on `spec`, never elevated, with `env` as its own environment. */
     async function launch(spec: LauncherSpec, env: NodeJS.ProcessEnv = process.env) {
-      const child = await lowered(launcher, launcherArgs(spec), env);
+      const child = await lowered(runs, launcherArgs(spec), env);
       onTestFinished(() => {
         child.kill();
       });
@@ -1390,13 +1413,13 @@ describe.runIf(process.platform === "win32")(
         // A word of no text at all.
         [node, line, "k"],
       ]) {
-        expect(await exitOf(await lowered(launcher, args)), args.join(" ")).toEqual({
+        expect(await exitOf(await lowered(runs, args)), args.join(" ")).toEqual({
           code: LAUNCHER_EXIT.unreadable,
           signal: null,
         });
       }
       // Read as written, the same words run the program, which Node can't do without SystemRoot.
-      expect(await exitOf(await lowered(launcher, [node, line, word("k", "SystemRoot")]))).toEqual({
+      expect(await exitOf(await lowered(runs, [node, line, word("k", "SystemRoot")]))).toEqual({
         code: 0,
         signal: null,
       });
@@ -1477,8 +1500,10 @@ describe.runIf(process.platform === "win32")(
     beforeAll(async () => {
       folder = join(realpathSync.native(tempDir("service-stop-")), "Zoë stop ü");
       mkdirSync(folder, { recursive: true });
-      launcher = join(folder, LAUNCHER_FILE);
-      await windowsLaunchers().build(launcher);
+      const built = join(folder, "built", LAUNCHER_FILE);
+      mkdirSync(join(folder, "built"));
+      await windowsLaunchers().build(built);
+      launcher = await runnable(built);
     }, 120_000);
 
     /** The launcher running a Node program that runs until it is ended; gives both processes. */

@@ -71,16 +71,9 @@ const at = (name: string, disp = 0) => ({ at: name, disp });
 const SPACE_CHAR = 0x20;
 const TAB = 0x09;
 
-/** The launcher's code. */
-function code(): Assembler {
-  const a = new Assembler();
-  const fail = (cc: Cc, why: keyof typeof LAUNCHER_EXIT) => a.j(cc, why);
-
-  a.sub(R.rsp, 0x68);
-  // No dialog for a failure, here or in what it starts, which inherits this.
-  a.set(R.rcx, 0x8003);
-  a.callAt("SetErrorMode");
-
+/** Starts nothing unless the launcher's own token reads as not elevated. */
+function tokenCheck(a: Assembler): void {
+  const fail = (cc: Cc) => a.j(cc, "elevated");
   // Elevated until its token says otherwise: a failed read starts nothing.
   a.put(at("elevation"), 1, 4);
   a.put(at("got"), 0, 4);
@@ -90,7 +83,7 @@ function code(): Assembler {
   a.lea(R.r8, at("token"));
   a.callAt("OpenProcessToken");
   a.test(R.rax, R.rax);
-  fail(Cc.e, "elevated");
+  fail(Cc.e);
   a.load(R.rcx, at("token"));
   a.set(R.rdx, 20); // TokenElevation
   a.lea(R.r8, at("elevation"));
@@ -102,11 +95,24 @@ function code(): Assembler {
   a.load(R.rcx, at("token"));
   a.callAt("CloseHandle");
   a.test(R.rbx, R.rbx);
-  fail(Cc.e, "elevated");
+  fail(Cc.e);
   a.cmp(at("got"), 4);
-  fail(Cc.ne, "elevated");
+  fail(Cc.ne);
   a.cmp(at("elevation"), 0);
-  fail(Cc.ne, "elevated");
+  fail(Cc.ne);
+}
+
+/** The launcher's code; with no `checksToken`, the stand-in's, which leaves out its token check. */
+function code(checksToken: boolean): Assembler {
+  const a = new Assembler();
+  const fail = (cc: Cc, why: keyof typeof LAUNCHER_EXIT) => a.j(cc, why);
+
+  a.sub(R.rsp, 0x68);
+  // No dialog for a failure, here or in what it starts, which inherits this.
+  a.set(R.rcx, 0x8003);
+  a.callAt("SetErrorMode");
+
+  if (checksToken) tokenCheck(a);
 
   // Its own name first, in quotes to the next quote mark, or to the first space or tab.
   a.callAt("GetCommandLineW");
@@ -419,7 +425,20 @@ function code(): Assembler {
 
 /** The launcher's bytes, saying in its version resource that it is `marker`'s, and `version`. */
 export function launcherImage(marker: string, version: string): Buffer {
-  return program(code(), IMPORTS, SPACE, {
+  return image(code(true), marker, version);
+}
+
+/**
+ * A stand-in for the launcher, for tests on a computer where every process is elevated, as on a
+ * GitHub-hosted runner, where the launcher starts nothing: the same program without its token
+ * check. `install` never writes it.
+ */
+export function launcherStandIn(marker: string, version: string): Buffer {
+  return image(code(false), marker, version);
+}
+
+function image(code: Assembler, marker: string, version: string): Buffer {
+  return program(code, IMPORTS, SPACE, {
     strings: [
       ["Comments", marker],
       ["FileDescription", "clawtrate-engine service launcher"],
