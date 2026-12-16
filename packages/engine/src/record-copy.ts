@@ -393,23 +393,53 @@ export interface Restored {
 }
 
 /**
- * Puts the copy `name` back as the record in `home`, which no engine holds: the record there,
- * schema `migrated`, is set aside with its write-ahead and shared-memory files under
- * `asideName(migrated, <until>)`, kept `KEPT_MS` from `at`. Devices removed and machines ended since the copy stay
- * removed and ended, and the events' counter never goes back, so no sequence is given out twice.
+ * A point inside a restore, between its checks and the record's replacement, where a test puts a
+ * competing start: it must find the home's lock held.
+ */
+export const restoreSeam: { beforeReplace?: (() => void) | undefined } = {};
+
+/** A file's identity on disk, so a file put in another's place is never taken for it. */
+export interface FileId {
+  dev: number;
+  ino: number;
+  size: number;
+}
+
+/** The identity of the file at `path`, followed through no link. */
+export function fileId(path: string): FileId {
+  const { dev, ino, size } = lstatSync(path);
+  return { dev, ino, size };
+}
+
+/**
+ * Puts the copy `name` back as the record in `home`, which no engine holds, and which the caller
+ * holds the home's lock on (`record-switch.ts`) for all of it. Before anything moves, under the
+ * record's exclusive lock: `check` looks at the record in place, and throws to stop it; the copy
+ * must still be the file `copyId` says. The copy is worked on under a name of this restore's own,
+ * a second link to it made fresh, so no write-ahead or shared-memory file by the copy's name is
+ * ever opened, read or removed. The record in place, schema `migrated`, is set aside with its
+ * write-ahead and shared-memory files under `asideName(migrated, <until>)`, kept `KEPT_MS` from
+ * `at`. Devices removed and machines ended since the copy stay removed and ended, and the events'
+ * counter never goes back, so no sequence is given out twice.
  */
 export function restoreRecord(
   home: string,
   name: string,
   migrated: number,
   at: number,
-  /** Looked at under the record's exclusive lock before anything moves; what it throws stops it. */
-  check?: (db: DatabaseSync) => void,
+  check: (db: DatabaseSync) => void,
+  copyId?: FileId,
 ): Restored {
   const path = join(home, RECORD);
   const copy = join(home, name);
-  if (!exists(copy)) throw new Error("No copy to put back.");
-  if (check !== undefined) {
+  if (!isOwnCopy(home, name)) throw new Error("No copy of this home's to put back.");
+  if (copyId !== undefined) {
+    const found = fileId(copy);
+    if (found.dev !== copyId.dev || found.ino !== copyId.ino || found.size !== copyId.size) {
+      throw new Error("The copy is not the one made.");
+    }
+  }
+  {
     const db = openStopped(path);
     try {
       db.exec("BEGIN IMMEDIATE; COMMIT");
@@ -430,54 +460,83 @@ export function restoreRecord(
   } catch {
     // Set aside as it is.
   }
-  // What carries over is written into the copy while the migrated record is still in its place.
-  let lost: number;
-  const db = openStopped(copy);
-  try {
-    db.prepare("ATTACH DATABASE ? AS aside").run(path);
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      if (hasTable(db, "main", "devices") && hasTable(db, "aside", "devices")) {
-        db.exec("DELETE FROM main.devices WHERE id NOT IN (SELECT id FROM aside.devices)");
-      }
-      if (hasTable(db, "main", "machines_ended") && hasTable(db, "aside", "machines_ended")) {
-        db.exec(
-          "INSERT OR IGNORE INTO main.machines_ended (token_hash, id) SELECT token_hash, id FROM aside.machines_ended",
-        );
-      }
-      const [before, after] = [headOf(db, "main"), headOf(db, "aside")];
-      lost = Math.max(after - before, 0);
-      // A record that gave out no event yet has no row for it: one is made, so no number the
-      // migrated record gave out is given out again.
-      if (after > before && hasTable(db, "main", "sqlite_sequence")) {
-        db.prepare("DELETE FROM main.sqlite_sequence WHERE name = 'events'").run();
-        db.prepare("INSERT INTO main.sqlite_sequence (name, seq) VALUES ('events', ?)").run(after);
-      }
-      db.exec("COMMIT");
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
-    db.exec("DETACH DATABASE aside");
-    // Folded into its one file before it is renamed: a write-ahead file would keep its old name.
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-  } finally {
-    db.close();
+  // A name of this restore's own for the copy, with nothing beside it: its write-ahead file is
+  // this restore's too.
+  const workName = `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`;
+  const work = join(home, workName);
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    if (exists(`${work}${suffix}`)) throw new Error("A name of this restore's is taken.");
   }
-  for (const suffix of ["-wal", "-shm"]) rmSync(`${copy}${suffix}`, { force: true });
-  flush(copy);
+  linkSync(copy, work);
+  const workFiles = () => {
+    for (const suffix of ["", "-wal", "-shm", "-journal"])
+      rmSync(`${work}${suffix}`, { force: true });
+  };
+  let lost: number;
+  try {
+    noteWritten(home, [{ name: workName, until: at + KEPT_MS, kind: "temp" }]);
+    // What carries over is written into it while the migrated record is still in its place.
+    const db = openStopped(work);
+    try {
+      db.prepare("ATTACH DATABASE ? AS aside").run(path);
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (hasTable(db, "main", "devices") && hasTable(db, "aside", "devices")) {
+          db.exec("DELETE FROM main.devices WHERE id NOT IN (SELECT id FROM aside.devices)");
+        }
+        if (hasTable(db, "main", "machines_ended") && hasTable(db, "aside", "machines_ended")) {
+          db.exec(
+            "INSERT OR IGNORE INTO main.machines_ended (token_hash, id) SELECT token_hash, id FROM aside.machines_ended",
+          );
+        }
+        const [before, after] = [headOf(db, "main"), headOf(db, "aside")];
+        lost = Math.max(after - before, 0);
+        // A record that gave out no event yet has no row for it: one is made, so no number the
+        // migrated record gave out is given out again.
+        if (after > before && hasTable(db, "main", "sqlite_sequence")) {
+          db.prepare("DELETE FROM main.sqlite_sequence WHERE name = 'events'").run();
+          db.prepare("INSERT INTO main.sqlite_sequence (name, seq) VALUES ('events', ?)").run(
+            after,
+          );
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      db.exec("DETACH DATABASE aside");
+      // Folded into its one file before it is renamed: a write-ahead file would keep its name.
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(`${work}${suffix}`, { force: true });
+    flush(work);
+  } catch (error) {
+    workFiles();
+    try {
+      noteWritten(home, [], [workName]);
+    } catch {
+      // On the list: removed by the next copy.
+    }
+    throw error;
+  }
   // The migrated record is kept by a second name first, then the copy is renamed over it: there is
   // a record in the home at every moment, so a run killed here leaves one an engine can start on.
   // Each second name is made exclusively, failing on a file there already, and goes on the list
   // only once made: a file of that name that is not this run's is never taken, kept or removed. A
   // name taken goes a millisecond on, a few times, before the restore gives up.
+  restoreSeam.beforeReplace?.();
   let until = at + KEPT_MS;
   for (let tries = 1; ; tries += 1) {
     try {
       linkSync(path, join(home, asideName(migrated, until)));
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries === 10) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries === 10) {
+        workFiles();
+        throw error;
+      }
       until += 1;
     }
   }
@@ -497,7 +556,7 @@ export function restoreRecord(
       rmSync(from);
       moved.push([from, to]);
     }
-    renameSync(copy, path);
+    renameSync(work, path);
   } catch (error) {
     // As it was: the migrated record in place with its files, and no second name for it.
     for (const [from, to] of moved.reverse()) {
@@ -509,19 +568,21 @@ export function restoreRecord(
       }
     }
     for (const each of made) rmSync(join(home, each), { force: true });
+    workFiles();
     try {
-      noteWritten(home, [], made);
+      noteWritten(home, [], [...made, workName]);
     } catch {
       // Names of files that are gone: removing them again is nothing.
     }
     throw error;
   }
   flush(home);
-  // The copy is the record now: its name is no longer a file of ours.
+  // The copy is the record now: its own name, a second link to it, goes, and only that name.
   try {
-    noteWritten(home, [], [name]);
+    rmSync(copy);
+    noteWritten(home, [], [name, workName]);
   } catch {
-    // A name of a file that is gone: removing it again is nothing.
+    // On the list: removed at its date.
   }
   return { aside, until, lost };
 }

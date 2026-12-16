@@ -30,13 +30,17 @@ import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import {
   backFromNewer,
   clearAttempt,
+  HOME_LOCK,
+  linksAgree,
   markOpened,
   NewerVersionError,
   openedFor,
   openForStart,
   readSwitch,
   retireSwitch,
+  takeHomeLock,
   writeSwitch,
+  type HomeLock,
   type Opened,
 } from "../src/record-switch.ts";
 import { runBounded, runService, type ServiceRun } from "../src/service.ts";
@@ -259,8 +263,9 @@ interface Stand {
    * another refuses a record newer than it reads, as `RecordTooNewError` does.
    */
   reads: Map<string, number>;
-  /** The record held by the engine running now. */
+  /** The record held by the engine running now, and the home's lock it holds. */
   held: DatabaseSync | undefined;
+  lock: HomeLock | undefined;
   /** What the engine on `version` does with its record once open, before it comes up or not. */
   onOpen: (db: DatabaseSync, version: string) => void;
   /** The versions that refused the record as newer than they read, in order. */
@@ -326,6 +331,7 @@ function stand(
     up: () => true,
     reads: new Map(),
     held: undefined,
+    lock: undefined,
     onOpen: () => {},
     refusedNewer: [],
     marks: false,
@@ -437,6 +443,8 @@ function stand(
       if (stops) {
         s.held?.close();
         s.held = undefined;
+        s.lock?.release();
+        s.lock = undefined;
         s.engine = undefined;
         s.heldOn = undefined;
         s.settling = undefined;
@@ -466,6 +474,8 @@ function stand(
 function engineOn(s: Stand, version: string): string | undefined {
   s.held?.close();
   s.held = undefined;
+  s.lock?.release();
+  s.lock = undefined;
   s.heldOn = undefined;
   s.settling = undefined;
   s.starts += 1;
@@ -485,7 +495,9 @@ function engineOn(s: Stand, version: string): string | undefined {
         peek.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value,
       );
       peek.close();
-      if (found > reads) backFromNewer(s.home, { version, now: s.now, reads, root: s.root });
+      s.lock = takeHomeLock(s.home);
+      if (found > reads)
+        backFromNewer(s.home, { version, now: s.now, reads, root: s.root }, s.lock);
       db = new DatabaseSync(path, { timeout: 0 });
       db.exec("PRAGMA locking_mode = EXCLUSIVE");
       // Held from here, as the engine holds it.
@@ -493,6 +505,8 @@ function engineOn(s: Stand, version: string): string | undefined {
       const pending = readSwitch(s.home);
       if (pending?.from === version) retireSwitch(s.home, pending);
     } catch (error) {
+      s.lock?.release();
+      s.lock = undefined;
       if (error instanceof NewerVersionError) {
         // It ends, and its service starts the version `current` names now.
         return engineOn(s, readlinkSync(join(s.root, "current")));
@@ -508,6 +522,7 @@ function engineOn(s: Stand, version: string): string | undefined {
     } catch {
       return undefined;
     }
+    s.lock = opened.lock;
     if (opened.mode === "held") {
       s.held = opened.db;
       s.heldOn = { version, schema: opened.schema };
@@ -519,6 +534,8 @@ function engineOn(s: Stand, version: string): string | undefined {
     // can't catch: its record stays migrated and unmarked.
     if (!s.up(version)) {
       db.close();
+      s.lock?.release();
+      s.lock = undefined;
       return undefined;
     }
     if (opened.mode === "closed") {
@@ -536,6 +553,8 @@ function engineOn(s: Stand, version: string): string | undefined {
   s.onOpen(db, version);
   if (!s.up(version)) {
     db.close();
+    s.lock?.release();
+    s.lock = undefined;
     return undefined;
   }
   s.held = db;
@@ -547,7 +566,7 @@ function commit(s: Stand, db: DatabaseSync, version: string): void {
   markOpened(db, SCHEMA_VERSION);
   clearAttempt(s.home);
   const pending = readSwitch(s.home);
-  if (pending?.to === version) retireSwitch(s.home, pending);
+  if (pending?.to === version && linksAgree(s.root, version)) retireSwitch(s.home, pending);
 }
 
 /** Installs the service from the layout's running version, as a person would have. */
@@ -1659,7 +1678,8 @@ const heldRows = (s: Stand) => rowsOf(s.held!);
 const homeFiles = (s: Stand) =>
   readdirSync(s.home)
     .filter(
-      (name) => !["bots", "record.sqlite-wal", "record.sqlite-shm", WRITTEN_FILE].includes(name),
+      (name) =>
+        !["bots", "record.sqlite-wal", "record.sqlite-shm", WRITTEN_FILE, HOME_LOCK].includes(name),
     )
     .sort();
 

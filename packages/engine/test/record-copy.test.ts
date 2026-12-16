@@ -49,7 +49,7 @@ function home(): string {
 /** A copy made at `copied`, and a record set aside by a restore at `restored`, in `folder`. */
 function copyAndAside(folder: string, copied: number, restored: number) {
   const first = copyRecord(folder, restored);
-  const { aside } = restoreRecord(folder, first.name, 51, restored);
+  const { aside } = restoreRecord(folder, first.name, 51, restored, () => {});
   const copy = copyRecord(folder, copied);
   return { copy: copy.name, aside };
 }
@@ -157,7 +157,7 @@ describe("a name already taken", () => {
     const taken = asideName(51, MADE + KEPT_MS);
     writeFileSync(join(folder, taken), "theirs");
     // The restore takes the next free name, a millisecond on, and leaves that one as it is.
-    const { aside } = restoreRecord(folder, copy.name, 51, MADE);
+    const { aside } = restoreRecord(folder, copy.name, 51, MADE, () => {});
     expect(aside).toBe(asideName(51, MADE + KEPT_MS + 1));
     expect(theirs(folder, taken)).toBe("theirs");
     expect(files(folder)).toEqual([aside, taken, "record.sqlite"].sort());
@@ -169,7 +169,7 @@ describe("a name already taken", () => {
   it("of a write-ahead file the restore never made, made later by another, is kept", () => {
     const folder = home();
     const copy = copyRecord(folder, MADE);
-    const { aside } = restoreRecord(folder, copy.name, 51, MADE);
+    const { aside } = restoreRecord(folder, copy.name, 51, MADE, () => {});
     writeFileSync(join(folder, `${aside}-wal`), "theirs");
     removeExpired(folder, MADE + KEPT_MS);
     expect(files(folder)).toEqual([`${aside}-wal`, "record.sqlite"]);
@@ -189,7 +189,7 @@ describe("putting a copy back", () => {
     const migrated = new DatabaseSync(path);
     migrated.exec("INSERT INTO sqlite_sequence (name, seq) VALUES ('events', 5)");
     migrated.close();
-    const { lost } = restoreRecord(folder, copy.name, 52, MADE);
+    const { lost } = restoreRecord(folder, copy.name, 52, MADE, () => {});
     expect(lost).toBe(5);
     const back = new DatabaseSync(path);
     expect(back.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get()).toEqual({

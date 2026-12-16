@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import {
   mkdirSync,
+  rmSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -20,7 +21,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
-import { isOwnCopy, WRITTEN_FILE } from "../src/record-copy.ts";
+import { HomeInUseError } from "../src/home.ts";
+import { isOwnCopy, restoreSeam, WRITTEN_FILE } from "../src/record-copy.ts";
 import {
   ATTEMPT_FILE,
   backFromNewer,
@@ -30,8 +32,12 @@ import {
   OPENED_KEY,
   openedFor,
   readAttempt,
+  openForStart,
   readSwitch,
+  restoreOwn,
+  takeHomeLock,
   writeSwitch,
+  type StartOpen,
 } from "../src/record-switch.ts";
 import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
 import { runStatus } from "../src/serve.ts";
@@ -157,6 +163,16 @@ async function killedAt(home: string, mode: "settling" | "marked"): Promise<void
   }
   child.kill("SIGKILL");
   await ended;
+}
+
+/** The start of an older version, under the home's lock as every start holds it. */
+function backAt(home: string, options: StartOpen): "restored" {
+  const lock = takeHomeLock(home);
+  try {
+    return backFromNewer(home, options, lock);
+  } finally {
+    lock.release();
+  }
 }
 
 describe("a start that migrates", () => {
@@ -301,7 +317,7 @@ describe("a start killed before it opened", () => {
     expect(markAt(record)).toBe(BEFORE);
     // The version it came from puts the copy back: the record was never opened to apps.
     writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
-    expect(backFromNewer(home, { version: "1.0.0", now: 1, reads: BEFORE })).toBe("restored");
+    expect(backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toBe("restored");
     expect(rowsAt(record)).toEqual(before);
     expect(readSwitch(home)).toBeUndefined();
     expect(first.failures).toBe(1);
@@ -329,7 +345,7 @@ describe("a start killed just after its mark", () => {
     expect(markAt(record)).toBe(SCHEMA_VERSION);
     writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
     const rows = rowsAt(record);
-    expect(() => backFromNewer(home, { version: "1.0.0", now: 1, reads: BEFORE })).toThrow(
+    expect(() => backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toThrow(
       RecordTooNewError,
     );
     // With the program's folders, `current` goes to the version that reads it, and both stay.
@@ -337,7 +353,7 @@ describe("a start killed just after its mark", () => {
     mkdirSync(join(root, "1.0.0"), { recursive: true });
     mkdirSync(join(root, "2.0.0"));
     symlinkSync("1.0.0", join(root, "current"));
-    expect(() => backFromNewer(home, { version: "1.0.0", now: 1, reads: BEFORE, root })).toThrow(
+    expect(() => backAt(home, { version: "1.0.0", now: 1, reads: BEFORE, root })).toThrow(
       NewerVersionError,
     );
     expect(readlinkSync(join(root, "current"))).toBe("2.0.0");
@@ -381,5 +397,88 @@ describe("the mark", () => {
     db.close();
     expect(JSON.parse(readFileSync(path).length > 0 ? "{}" : "{}")).toEqual({});
     expect(WRITTEN_FILE).toBe("record-copies.json");
+  });
+});
+
+describe("putting a copy back, against everything else in the home", () => {
+  it("holds the home's lock through the record's replacement: a start in between is refused, and the record comes back whole", async () => {
+    const { home, record, before } = oldHome();
+    await killedAt(home, "settling");
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+    let between: unknown;
+    restoreSeam.beforeReplace = () => {
+      try {
+        // A start of the newer version, just before the record is replaced.
+        const opened = openForStart(home, { version: "2.0.0", now: 1 });
+        opened.db.close();
+        opened.lock.release();
+      } catch (error) {
+        between = error;
+      }
+    };
+    onTestFinished(() => (restoreSeam.beforeReplace = undefined));
+    expect(backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toBe("restored");
+    expect(between).toBeInstanceOf(HomeInUseError);
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("refuses to put back a copy once the record is marked, from any path, even a start's own", async () => {
+    const { home, record } = oldHome();
+    await killedAt(home, "settling");
+    const made = readAttempt(home)!;
+    const db = new DatabaseSync(record);
+    db.exec(
+      `INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${SCHEMA_VERSION}')`,
+    );
+    db.close();
+    const rows = rowsAt(record);
+    const lock = takeHomeLock(home);
+    try {
+      expect(() => restoreOwn(home, made, SCHEMA_VERSION, 1)).toThrow("never put back");
+    } finally {
+      lock.release();
+    }
+    expect(rowsAt(record)).toEqual(rows);
+  });
+
+  it("never touches a write-ahead or shared-memory file someone put beside the copy", async () => {
+    const { home, record, before } = oldHome();
+    await killedAt(home, "settling");
+    const made = readAttempt(home)!;
+    for (const suffix of ["-wal", "-shm"])
+      writeFileSync(join(home, `${made.copy}${suffix}`), "theirs");
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+    expect(backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+    for (const suffix of ["-wal", "-shm"]) {
+      expect(readFileSync(join(home, `${made.copy}${suffix}`), "utf8")).toBe("theirs");
+    }
+  });
+
+  it("refuses a copy put in place of the one made", async () => {
+    const { home, record } = oldHome();
+    await killedAt(home, "settling");
+    const made = readAttempt(home)!;
+    // Another file under the copy's name: same name, another file.
+    const copy = join(home, made.copy);
+    const bytes = readFileSync(copy);
+    rmSync(copy);
+    writeFileSync(copy, bytes, { mode: 0o600 });
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+    const rows = rowsAt(record);
+    expect(() => backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toThrow(
+      RecordTooNewError,
+    );
+    expect(rowsAt(record)).toEqual(rows);
+  });
+
+  it("is done by a protected older version with no switch, when the newer one never opened", async () => {
+    // As after an update by a release before the switch file: only the newer version's own note.
+    const { home, record, before } = oldHome();
+    await killedAt(home, "settling");
+    expect(readSwitch(home)).toBeUndefined();
+    expect(backAt(home, { version: "1.0.0", now: 1, reads: BEFORE })).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+    expect(readAttempt(home)).toBeUndefined();
   });
 });

@@ -24,6 +24,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -32,12 +33,15 @@ import { DatabaseSync } from "node:sqlite";
 import { openHomeRecord } from "./home.ts";
 import {
   copyWith,
+  fileId,
   isOwnCopy,
   RECORD,
   restoreRecord,
   schemaOf,
   SWITCH_FILE,
+  type FileId,
 } from "./record-copy.ts";
+import { HomeInUseError } from "./home.ts";
 import { readMeta, RecordTooNewError, SCHEMA_VERSION, transaction, writeMeta } from "./schema.ts";
 
 /**
@@ -79,8 +83,15 @@ export interface Attempt {
   failures: number;
   /** The copy this version made before its first migration: the one it, and only it, puts back. */
   copy: string;
+  /** That copy's identity on disk: a file put in its place is never taken for it. */
+  copyId?: FileId;
   /** Why the last start failed, when it could say. */
   reason?: string;
+  /**
+   * Set when a start held the record closed: the next start is a deliberate one (a restart, by a
+   * person or the app), and tries again from a count of none.
+   */
+  held?: boolean;
 }
 
 /** Writes a small file whole, or not at all: beside it, flushed, renamed over it. */
@@ -119,16 +130,22 @@ const isVersion = (value: unknown): value is string =>
 export function readAttempt(home: string): Attempt | undefined {
   const said = readJson(join(home, ATTEMPT_FILE));
   if (said === undefined) return undefined;
-  const { version, from, to, failures, copy, reason } = said;
+  const { version, from, to, failures, copy, copyId, reason, held } = said;
   if (!isVersion(version) || typeof copy !== "string") return undefined;
   if (![from, to, failures].every((each) => Number.isSafeInteger(each))) return undefined;
+  const id = copyId as Partial<FileId> | undefined;
+  const identified =
+    id !== undefined &&
+    [id.dev, id.ino, id.size].every((each) => typeof each === "number" && Number.isFinite(each));
   return {
     version,
     from: from as number,
     to: to as number,
     failures: failures as number,
     copy,
+    ...(identified && { copyId: { dev: id.dev!, ino: id.ino!, size: id.size! } }),
     ...(typeof reason === "string" && { reason: reason.slice(0, 500) }),
+    ...(held === true && { held: true }),
   };
 }
 
@@ -197,7 +214,12 @@ export class NewerVersionError extends Error {
   }
 }
 
-export type Opened =
+export type Opened = Decided & {
+  /** The home's lock, held by this start for as long as it runs (`takeHomeLock`). */
+  lock: HomeLock;
+};
+
+type Decided =
   /** Open to apps from the start: no migration now, none uncommitted. */
   | { mode: "open"; db: DatabaseSync }
   /** Migrated, or a migration of an earlier start of this version not committed: closed until it commits. */
@@ -211,6 +233,78 @@ export type Opened =
       detail: string;
       schema: number;
     };
+
+/** The file every start and every restore in a home holds for all it does there. */
+export const HOME_LOCK = "engine.lock";
+
+export interface HomeLock {
+  release(): void;
+}
+
+/**
+ * Takes the home's lock: a small file of SQLite's, opened exclusively and written, so the system
+ * holds its lock for this process until it is let go of, or the process ends however it ends.
+ * Another start, or a restore, in this process or another, is refused `HomeInUseError` meanwhile.
+ * Every start takes it before it looks at the record, and keeps it while it runs; every restore
+ * happens under it, from its checks to the record's replacement.
+ */
+export function takeHomeLock(home: string): HomeLock {
+  const path = join(home, HOME_LOCK);
+  if (!existsSync(path)) {
+    try {
+      writeFileSync(path, "", { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  const db = new DatabaseSync(path, { timeout: 0 });
+  try {
+    db.exec("PRAGMA locking_mode = EXCLUSIVE");
+    db.exec("BEGIN IMMEDIATE; COMMIT");
+  } catch (error) {
+    db.close();
+    const code = (error as { errcode?: unknown }).errcode;
+    if (code === 5 || code === 6) throw new HomeInUseError(home);
+    throw error;
+  }
+  let held = true;
+  return {
+    release: () => {
+      if (!held) return;
+      held = false;
+      db.close();
+    },
+  };
+}
+
+/** Whether `current` in `root` names `version`'s folder; true where no root is known. */
+export function linksAgree(root: string | undefined, version: string): boolean {
+  if (root === undefined) return true;
+  try {
+    const [named, own] = [statSync(join(root, "current")), statSync(join(root, version))];
+    return named.dev === own.dev && named.ino === own.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Puts back the copy `attempt` made, over the record in `home` at `schema`, under the home's lock
+ * the caller holds: only the very file it made, and only while the record has not been opened to
+ * apps, both looked at again under the record's own lock as it moves.
+ */
+export function restoreOwn(home: string, attempt: Attempt, schema: number, now: number): void {
+  restoreRecord(
+    home,
+    attempt.copy,
+    schema,
+    now,
+    (held) => {
+      if (openedFor(held) >= schemaOf(held)) throw new Error("Opened to apps: never put back.");
+    },
+    attempt.copyId,
+  );
+}
 
 export interface StartOpen {
   /** This engine's version. */
@@ -249,34 +343,71 @@ function pointLink(root: string, name: string, target: string): void {
 }
 
 /**
- * Opens the home's record for a start of `version`, deciding how it starts: open, closed until it
- * commits, or held. A record too new for this version is put back from its switch's copy when that
- * is allowed (see the top of this file), or answered by pointing `current` at the newer version
- * that opened it; otherwise refused as it always was (`RecordTooNewError`).
+ * Opens the home's record for a start of `version`, under the home's lock, which it keeps, and
+ * decides how it starts: open, closed until it commits, or held. A record too new for this version
+ * is put back from the copy its newer version made when that is allowed (`backFromNewer`), or
+ * answered by pointing `current` at the newer version that opened it; otherwise refused as it
+ * always was (`RecordTooNewError`).
  */
 export function openForStart(home: string, options: StartOpen): Opened {
+  const lock = takeHomeLock(home);
+  try {
+    return { ...openLocked(home, options, lock), lock };
+  } catch (error) {
+    lock.release();
+    throw error;
+  }
+}
+
+const sameId = (a: FileId | undefined, b: FileId): boolean =>
+  a !== undefined && a.dev === b.dev && a.ino === b.ino && a.size === b.size;
+
+/** Whether the copy `attempt` names is still the very file it made. */
+const ownCopy = (home: string, attempt: Attempt): boolean =>
+  isOwnCopy(home, attempt.copy) && sameId(attempt.copyId, fileId(join(home, attempt.copy)));
+
+function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
   const found = readAttempt(home);
-  const mine = found?.version === version && found.to === reads ? found : undefined;
+  let mine = found?.version === version && found.to === reads ? found : undefined;
+  // A start after one that held the record closed is a deliberate restart: it tries again.
+  if (mine?.held === true) {
+    mine = { ...mine, failures: 0, held: false };
+    writeAttempt(home, mine);
+  }
   const peek = peekSchema(recordPath);
   if (peek !== undefined && peek > reads) {
-    backFromNewer(home, options);
-    return openForStart(home, options);
+    backFromNewer(home, options, lock);
+    return openLocked(home, options, lock);
   }
+  const held = (why: "failing" | "no-copy", detail: string): Decided => {
+    if (why === "failing" && mine !== undefined) writeAttempt(home, { ...mine, held: true });
+    const db = holdRaw(recordPath);
+    return {
+      mode: "held",
+      db,
+      why,
+      failures: mine?.failures ?? 0,
+      detail,
+      schema: schemaOf(db),
+    };
+  };
   let attempt: Attempt | undefined;
   let db: DatabaseSync;
   try {
-    db = openHomeRecord(home, recordPath, (held, schema) => {
+    db = openHomeRecord(home, recordPath, (record, schema) => {
       if (mine !== undefined && mine.failures >= MAX_FAILED_STARTS) {
         throw new HeldStart("failing", mine.reason ?? "");
       }
       // A start that repeats reuses the copy from before the first migration, never a newer one.
-      let copy = mine !== undefined && isOwnCopy(home, mine.copy) ? mine.copy : undefined;
+      let copy = mine !== undefined && ownCopy(home, mine) ? mine.copy : undefined;
+      let copyId = copy === undefined ? undefined : mine!.copyId;
       if (copy === undefined) {
         try {
-          copy = copyWith(held, home, now).name;
+          copy = copyWith(record, home, now).name;
+          copyId = fileId(join(home, copy));
         } catch (error) {
           const code = (error as { code?: unknown }).code;
           throw new HeldStart(
@@ -291,21 +422,14 @@ export function openForStart(home: string, options: StartOpen): Opened {
         to: reads,
         failures: (mine?.failures ?? 0) + 1,
         copy,
+        ...(copyId && { copyId }),
         ...(mine?.reason !== undefined && { reason: mine.reason }),
       };
       writeAttempt(home, attempt);
     });
   } catch (error) {
     if (!(error instanceof HeldStart)) throw error;
-    const held = holdRaw(recordPath);
-    return {
-      mode: "held",
-      db: held,
-      why: error.why,
-      failures: mine?.failures ?? 0,
-      detail: error.message,
-      schema: schemaOf(held),
-    };
+    return held(error.why, error.message);
   }
   if (attempt !== undefined) return { mode: "closed", db, attempt };
   const schema = schemaOf(db);
@@ -313,16 +437,8 @@ export function openForStart(home: string, options: StartOpen): Opened {
     // An earlier start of this version migrated it and ended before it committed.
     if (mine.failures >= MAX_FAILED_STARTS) {
       db.close();
-      restoreRecord(home, mine.copy, schema, now);
-      const held = holdRaw(recordPath);
-      return {
-        mode: "held",
-        db: held,
-        why: "failing",
-        failures: mine.failures,
-        detail: mine.reason ?? "",
-        schema: schemaOf(held),
-      };
+      restoreOwn(home, mine, schema, now);
+      return held("failing", mine.reason ?? "");
     }
     attempt = { ...mine, failures: mine.failures + 1 };
     writeAttempt(home, attempt);
@@ -330,10 +446,14 @@ export function openForStart(home: string, options: StartOpen): Opened {
   }
   if (found !== undefined && (mine === undefined || openedFor(db) >= schema)) clearAttempt(home);
   if (openedFor(db) < schema) markOpened(db, schema);
-  // A switch that named this version and is over: it came back from it with the record its own,
-  // or it opened it already.
+  // A switch that named this version and is over, its links agreeing: it came back to it with the
+  // record its own, or it opened it already.
   const pending = readSwitch(home);
-  if (pending !== undefined && (pending.from === version || pending.to === version)) {
+  if (
+    pending !== undefined &&
+    (pending.from === version || pending.to === version) &&
+    linksAgree(options.root, version)
+  ) {
     retireSwitch(home, pending);
   }
   return { mode: "open", db };
@@ -354,14 +474,16 @@ function peekSchema(path: string): number | undefined {
 }
 
 /**
- * At the start of `version`, a record newer than it reads. Put back when its switch named this
- * version as the one it came from, the copy is the one that switch's new version made before it
- * migrated, and the record has not been opened to apps: then it answers `restored`, the switch
- * retired. Opened by that newer version, it points `current` at it and throws `NewerVersionError`,
- * keeping the switch and both versions. Otherwise refused as before (`RecordTooNewError`). The
- * record is looked at under its exclusive lock, its write-ahead file included.
+ * At the start of `version`, under the home's lock it holds, a record newer than it reads. Put back
+ * when it has not been opened to apps and the copy is the very one the newer version made before
+ * it migrated it (`ATTEMPT_FILE`), from a schema this version reads; with a switch in the home, only
+ * when that switch named this version as the one it came from and the newer one as its `to`. Then
+ * it answers `restored`, the switch retired. Opened by the newer version the switch named, it
+ * points `current` at that version, keeping the switch and both versions, and throws
+ * `NewerVersionError`. Otherwise refused as before (`RecordTooNewError`). The record is looked at
+ * under its exclusive lock, its write-ahead file included, and again as anything moves.
  */
-export function backFromNewer(home: string, options: StartOpen): "restored" {
+export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock): "restored" {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
@@ -376,26 +498,27 @@ export function backFromNewer(home: string, options: StartOpen): "restored" {
   }
   const pending = readSwitch(home);
   const made = readAttempt(home);
-  if (pending?.from === version && schema > reads) {
-    if (
-      !marked &&
-      made?.version === pending.to &&
-      made.from <= reads &&
-      isOwnCopy(home, made.copy)
-    ) {
-      // Looked at again under the lock, as it moves: a record marked meanwhile is never put back.
-      restoreRecord(home, made.copy, schema, now, (held) => {
-        if (openedFor(held) >= schemaOf(held)) throw new Error("Opened to apps meanwhile.");
-      });
-      clearAttempt(home);
-      retireSwitch(home, pending);
-      return "restored";
-    }
-    if (marked && options.root !== undefined) {
-      pointLink(options.root, "previous", version);
-      pointLink(options.root, "current", pending.to);
-      throw new NewerVersionError(recordPath, pending.to);
-    }
+  const switched =
+    pending === undefined || (pending.from === version && pending.to === made?.version);
+  if (
+    schema > reads &&
+    !marked &&
+    switched &&
+    made !== undefined &&
+    made.version !== version &&
+    made.to === schema &&
+    made.from <= reads &&
+    ownCopy(home, made)
+  ) {
+    restoreOwn(home, made, schema, now);
+    clearAttempt(home);
+    if (pending !== undefined) retireSwitch(home, pending);
+    return "restored";
+  }
+  if (schema > reads && marked && pending?.from === version && options.root !== undefined) {
+    pointLink(options.root, "previous", version);
+    pointLink(options.root, "current", pending.to);
+    throw new NewerVersionError(recordPath, pending.to);
   }
   // As `openDatabase` refuses it, for a record no switch of this version's explains.
   throw new RecordTooNewError(recordPath, schema);

@@ -19,15 +19,18 @@ import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
 import { prepareHome } from "./home.ts";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
-import { restoreRecord } from "./record-copy.ts";
+
 import {
   clearAttempt,
   CLOSED_MS,
   markOpened,
+  linksAgree,
   openForStart,
   readSwitch,
+  restoreOwn,
   retireSwitch,
   writeAttempt,
+  type HomeLock,
   type Opened,
 } from "./record-switch.ts";
 import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
@@ -344,6 +347,7 @@ async function holdClosed(
     }
   } catch (error) {
     held.db.close();
+    held.lock.release();
     throw error;
   }
   let closing: Promise<void> | undefined;
@@ -354,6 +358,7 @@ async function holdClosed(
       (closing ??= (async () => {
         await control?.close();
         held.db.close();
+        held.lock.release();
       })()),
   };
 }
@@ -389,6 +394,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   const start = randomUUID();
   let running = false;
   let stopLooking = (): void => {};
+  // The home's lock, held from the start's first look at the record to its close.
+  let homeLock: HomeLock | undefined;
 
   const shutDown = async (): Promise<void> => {
     running = false;
@@ -428,6 +435,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       cancel();
     } finally {
       record?.close();
+      homeLock?.release();
     }
   };
 
@@ -444,6 +452,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       now: clock.now(),
       ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
     });
+    homeLock = opened.lock;
     if (opened.mode === "held") return await holdClosed(folder, opened, version, options, clock);
     record = new EngineHomeRecord(opened.db, { deciders, botsRoot });
     // A start that migrated stays closed until it commits: see `record-switch.ts`.
@@ -479,7 +488,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record = undefined;
         // Never opened to apps: the record goes back to as it was before this version migrated it.
         try {
-          restoreRecord(folder, attempt.copy, SCHEMA_VERSION, clock.now());
+          restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
           writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
         } catch {
           // Put back by the version it came from, or held at a later start.
@@ -490,7 +499,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await closeServer(probe);
       clearAttempt(folder);
       const pending = readSwitch(folder);
-      if (pending?.to === version) retireSwitch(folder, pending);
+      // Retired only with the links agreeing: an update that pointed `current` back meanwhile needs
+      // it, so the version it came from points `current` here again.
+      if (pending?.to === version && linksAgree(options.programRoot, version)) {
+        retireSwitch(folder, pending);
+      }
     }
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
