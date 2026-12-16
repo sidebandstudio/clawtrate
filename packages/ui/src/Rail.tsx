@@ -116,7 +116,7 @@ import {
   SETTLE_MENU_WORDS,
   SETTLE_SAID,
   SETTLED_WORDS,
-  settleBusy,
+  SETTLE_BUSY,
   settleNote,
   settleWords,
   sortTasksPinnedFirst,
@@ -1170,22 +1170,24 @@ export function Rail({
         onConfirm: () => act(true),
         returnTo: trigger,
       });
-    const busy = () => runner.tell({ tone: "danger", text: settleBusy(task.title) });
+    // Nothing failed: the ordinary notice, which is its own status, says why and goes by itself.
+    const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
     if (isActive(task)) {
       if (fromCircle) busy();
       else askStop();
       return;
     }
-    // The task may have started working since its row was drawn: the engine sends nothing then,
-    // and the person gets the same answer as for a task that was already working.
+    // The task may have started working since its row was drawn: the engine sends nothing then.
+    // From the menu the person gets the same question as for a task that was already working.
     void runner.run(SETTLE_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
-        if (failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE)) {
-          if (fromCircle) busy();
-          else askStop();
-        } else throw failure;
+        // From the circle a refusal is an ordinary failure: the app tells a working task's refusal
+        // apart only by the engine's words today, and a notice is never chosen by words.
+        if (!fromCircle && failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE))
+          askStop();
+        else throw failure;
       }
     });
   };
