@@ -271,6 +271,31 @@ describe("local application", () => {
     });
     return { store, host: storeHost(store), storage };
   }
+  it("setting a local wallpaper enables Extended in the same save and Undo restores Colors only", async () => {
+    drawing();
+    for (const blocked of [false, true]) {
+      const { store, host, storage } = device(blocked);
+      store.chooseExtended(false);
+      const kept = await host.wallpaper!(photo, () => true);
+      if (!kept || "refused" in kept) throw Error("Missing wallpaper");
+      expect(store.get().extended).toBe(true);
+      expect(store.shownTheme().wallpaper).toBe(wallpaper);
+      expect(store.picks()).toEqual([]);
+      kept.undo();
+      expect(store.get().extended).toBe(false);
+      expect(store.shownTheme()).toBe(builtIn);
+      expect(store.get().saved).toEqual([]);
+      if (!blocked) expect(storage.get("extended")).toBe("off");
+    }
+  });
+  it("a cancelled local wallpaper leaves Extended off and the current theme untouched", async () => {
+    drawing();
+    const { store, host } = device();
+    store.chooseExtended(false);
+    const before = store.get();
+    await host.wallpaper!(photo, () => false);
+    expect(store.get()).toBe(before);
+  });
   it("copies the palette and gives each local save a name and Undo, including session-only saves", async () => {
     drawing();
     for (const blocked of [false, true]) {

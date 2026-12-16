@@ -101,6 +101,7 @@ function device(start: Record<string, string> = {}) {
       let changes = 0;
       store.subscribe(() => (changes += 1));
       return {
+        host,
         store,
         style,
         dataset,
@@ -223,6 +224,7 @@ function ask(
 
 describe("a late Studio reply", () => {
   for (const action of [
+    "switch Extended off in another window",
     "switch to a saved theme",
     "switch away and back",
     "switch to light mode",
@@ -260,6 +262,10 @@ describe("a late Studio reply", () => {
         else page.deliver();
       };
       switch (action) {
+        case "switch Extended off in another window":
+          other.store.chooseExtended(false);
+          page.deliver();
+          break;
         case "switch to a saved theme":
         case "switch during New":
           store.chooseTheme(harbour.id);
@@ -1292,4 +1298,67 @@ describe("the saved theme limit", () => {
       expect(store.shownTheme()).toMatchObject({ name, designed: true });
       checkBoth(here.storage, store);
     });
+});
+
+describe("Extended theme on this device", () => {
+  it("starts on, follows other windows and can be undone independently of a gallery pick", () => {
+    const { here, page, harbour } = withHarbour();
+    const other = here.window();
+    const host = storeHost(page.store);
+    expect(host.extended?.()).toBe(true);
+    page.store.chooseTheme("ocean");
+    host.chooseExtended?.(false);
+    expect(host.backTo?.()).toBe("colors only");
+    expect(here.window().store.get().extended).toBe(false);
+    other.deliver();
+    expect(other.store.get().extended).toBe(false);
+    host.undoPick?.();
+    expect(host.extended?.()).toBe(true);
+    expect(host.backTo?.()).toBe("Harbour");
+    host.undoPick?.();
+    expect(page.store.shownTheme()).toEqual(harbour);
+    other.deliver();
+    expect(other.store.get().extended).toBe(true);
+    other.store.chooseExtended(false);
+    page.deliver();
+    expect(host.picks?.()).toEqual([]);
+    host.chooseExtended?.(true);
+    expect(host.backTo?.()).toBe("extended style");
+    host.undoPick?.();
+    expect(page.store.get().extended).toBe(false);
+  });
+  it("reports a session-only switch and retries it on the next save", () => {
+    const here = device();
+    const { store } = here.window();
+    here.fail((key) => (key === "extended" ? "throw" : undefined));
+    expect(store.chooseExtended(false)).toEqual({ line: SESSION_LINE });
+    expect(store.get().extended).toBe(false);
+    expect(here.window().store.get().extended).toBe(true);
+    here.fail(null);
+    store.chooseMode("light");
+    expect(here.window().store.get().extended).toBe(false);
+  });
+});
+
+it("keeps a refused wallpaper draft and retries the same answer in Colors only", async () => {
+  const { store, host } = device().window();
+  const line =
+    "Studio couldn’t render this wallpaper. Your theme is unchanged. Try a simpler scene or turn Extended theme off.";
+  host.checkScene = () => line;
+  const studio = storeHost(store);
+  const { bridge, answer } = heldBridge();
+  const session = createDesignerSession(bridge);
+  const words = "a calm harbour";
+  session.type(words);
+  const pending = session.ask(studio, CHOICE);
+  answer({ answer: DRAFT } as AgentAskEnd);
+  expect(await pending).toEqual({ failure: line });
+  expect(session.get()).toMatchObject({ failure: line, question: words, asking: false });
+  expect(store.get().saved).toEqual([]);
+  expect(store.shownTheme().name).toBe("Clawtrate");
+  studio.chooseExtended?.(false);
+  const retry = session.ask(studio, CHOICE);
+  expect(bridge.invoke).toHaveBeenCalledTimes(1);
+  expect(await retry).toMatchObject({ kept: { name: "Harbour" } });
+  expect(store.get().saved).toHaveLength(1);
 });

@@ -269,7 +269,11 @@ export function DesignerHeader({
     return () => clearTimeout(timer);
   }, [arrived, moving, record]);
 
-  const scope = designer.asking ? statusOf(progress.making) : fresh ? null : CURRENT_THEME;
+  const scope = designer.asking
+    ? statusOf(progress.making, host.extended?.())
+    : fresh
+      ? null
+      : CURRENT_THEME;
   const title = fresh ? NEW_THEME : theme.name;
   const swatches = arrived ? swatchesOf(theme, mode) : null;
   const run = progress.run;

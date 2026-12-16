@@ -139,6 +139,23 @@ describe("Local theme commands", () => {
     expect(store.get().mode).toBe("dark");
     expect(store.picks()).toEqual([]);
   });
+  it("replays an Extended switch independently of earlier and later chat mode picks", () => {
+    const { store, answer } = setup();
+    const light = answer("light")!;
+    store.chooseExtended(false);
+    light.undo!.run();
+    expect(store.get()).toMatchObject({ extended: false, mode: "dark" });
+    const back = answer("undo")!;
+    expect(back.reply).toBe("Undid the appearance change. Clawtrate is active.");
+    expect(store.get().extended).toBe(true);
+    const mode = answer("system")!;
+    back.undo!.run();
+    expect(store.get()).toMatchObject({ extended: false, mode: "system" });
+    mode.undo!.run();
+    expect(store.get()).toMatchObject({ extended: false, mode: "dark" });
+    store.undoPick();
+    expect(store.get().extended).toBe(true);
+  });
   it("keeps a mode reply reversible after another design takes over the header Undo", () => {
     const { host, theme, store, answer } = setup();
     const light = answer("light")!;

@@ -57,29 +57,34 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       const picture = await saveWallpaper(url, current);
       if (!active()) return;
       if (revision !== store.themeRevision()) return { refused: SELECTION_CHANGED };
-      const kept = store.saveTheme({
-        id: "",
-        name: "My wallpaper",
-        light: current.light,
-        dark: current.dark,
-        ...(current.look ? { look: current.look } : {}),
-        designed: true,
-        ...picture,
-        layout: {
-          frame: "full",
-          shot: "close",
-          effect: "none",
-          aura: "none",
-          motion: "slow",
-          emblem: "none",
-          heading: "sans",
-          trim: "quiet",
-          composer: "plain",
-          leftFocus: 16,
-          rightFocus: 84,
-          heightFocus: 40,
+      const kept = store.saveTheme(
+        {
+          id: "",
+          name: "My wallpaper",
+          light: current.light,
+          dark: current.dark,
+          ...(current.scene ? { scene: current.scene } : {}),
+          ...(current.look ? { look: current.look } : {}),
+          designed: true,
+          ...picture,
+          layout: {
+            frame: "full",
+            shot: "close",
+            effect: "none",
+            aura: "none",
+            motion: "slow",
+            emblem: "none",
+            heading: "sans",
+            trim: "quiet",
+            composer: "plain",
+            leftFocus: 16,
+            rightFocus: 84,
+            heightFocus: 40,
+          },
         },
-      });
+        undefined,
+        "wallpaper",
+      );
       if ("refused" in kept) return kept;
       return {
         name: kept.theme.name,
@@ -98,9 +103,15 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       }).then(({ wallpaperContrast }) => wallpaperContrast);
     },
     designed: () => of().shownTheme().designed === true,
+    extended: () => of().get().extended,
+    chooseExtended: (on) => of().chooseExtended(on),
     picks: () => of().picks(),
     backTo: () => of().backTo(),
-    undoPick: () => (of().undoPick() ? undefined : { line: SESSION_LINE }),
+    undoPick() {
+      const result = of().undoPick();
+      if (typeof result !== "boolean") return { line: result.refused };
+      if (!result) return { line: SESSION_LINE };
+    },
     mode: () => of().shownMode(),
     revision: () => of().themeRevision(),
     subscribe: (listener) => of().subscribe(listener),
@@ -131,6 +142,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         const kept = store.saveTheme(
           { id: "", name: store.uniqueName(stem), ...colours, designed: true },
           side,
+          "studio",
         );
         if ("refused" in kept) return kept;
         return {
@@ -157,6 +169,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),
         },
         side,
+        "studio",
       );
       if ("refused" in kept) return kept;
       return {

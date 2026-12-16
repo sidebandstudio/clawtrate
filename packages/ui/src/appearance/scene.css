@@ -1,0 +1,124 @@
+.chat-landscape {
+  contain: strict;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+/* Settings keeps the chat laid out with visibility:hidden. Remove the decorative
+   layer from layout so its intersection observer pauses until the chat returns. */
+.main-pane[data-settings] .conversation > .chat-landscape {
+  display: none;
+}
+.chat-landscape canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 71% 52%;
+}
+.chat-landscape::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--bg-pane) 49%, transparent),
+      transparent 27%,
+      transparent 67%,
+      color-mix(in srgb, var(--bg-pane) 62%, transparent)
+    ),
+    color-mix(in srgb, var(--bg-pane) var(--scene-tint, 46%), transparent);
+}
+/* Keep the same measure while the scene is drawing or the window is hidden. */
+.conversation:has(> .chat-landscape) .msg .bubble {
+  padding: 10px 15px;
+  border-radius: 24px;
+  box-shadow:
+    0 6px 25px #0002,
+    0 1px 2px #0001,
+    inset 0 0 0 1px color-mix(in srgb, var(--text) 17%, transparent);
+}
+.conversation:has(> .chat-landscape) .msg[data-role="assistant"] .bubble {
+  background-color: var(--bg-bubble);
+}
+.conversation:has(> .chat-landscape) .composer-box {
+  background-color: var(--bg-raised);
+  border-radius: 29px;
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    0 8px 32px #0003,
+    0 2px 4px #0001;
+}
+.conversation:has(> .chat-landscape) .composer-box:focus-within {
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    0 0 0 3px var(--bg);
+}
+.conversation:has(> .chat-landscape > canvas) {
+  isolation: isolate;
+}
+.conversation:has(> .chat-landscape:not([data-solid]) > canvas)
+  .msg[data-role="assistant"]
+  .bubble {
+  background-color: color-mix(in srgb, var(--bg-bubble) 94%, transparent);
+}
+.conversation:has(> .chat-landscape:not([data-solid]) > canvas) .composer-box {
+  background-color: color-mix(in srgb, var(--bg-raised) 98%, transparent);
+}
+.conversation:has(> .chat-landscape > canvas) :is(.conversation-header button, .title-pill) {
+  background-color: var(--bg-raised);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.conversation:has(> .chat-landscape > canvas) :is(.conversation-header button, .title-pill):hover {
+  background-color: color-mix(in srgb, var(--bg-raised), var(--text) 6%);
+}
+.conversation:has(> .chat-landscape > canvas)
+  :is(
+    .stamp,
+    .msg-caption,
+    .turn-note,
+    .task-line,
+    .status-line,
+    .event-line,
+    .run-line,
+    .thought,
+    .load-note,
+    .composer-status,
+    .status-thought,
+    .saved-wait,
+    .task-context
+  ) {
+  background: var(--bg-pane);
+  border-radius: 16px;
+  width: fit-content;
+  box-shadow: 0 0 0 3px var(--bg-pane);
+}
+.conversation:has(> .chat-landscape > canvas)
+  :is(.stamp, .task-line, .event-line[data-side="center"]) {
+  margin-inline: auto;
+}
+.conversation:has(> .chat-landscape > canvas) .turn[data-role="user"] .msg-caption {
+  margin-left: auto;
+}
+.conversation:has(> .chat-landscape > canvas) .empty > div {
+  border-radius: 20px;
+  background: var(--bg-pane);
+  box-shadow: 0 0 32px 28px var(--bg-pane);
+}
+
+.conversation:has(> .chat-landscape > canvas)
+  .notice-shelf:has(:is(.shelf-row, .c-composer-notes > *)) {
+  background: var(--bg-pane);
+  border-radius: 12px;
+}
+
+/* At the narrowest width the preview tabs and the three touch targets need the
+   entire reply width. Give the preview its own edge and keep the text inset. */
+@media (max-width: 370px) {
+  .conversation:has(> .chat-landscape) .msg[data-role="assistant"] .md > .reply-code[data-page] {
+    margin-inline: -15px;
+    max-width: none;
+  }
+}

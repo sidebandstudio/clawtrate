@@ -232,14 +232,16 @@ export function ThemeDesigner({ host }: { host: ThemeDesignerHost }) {
     <DesignerCard host={host} listed={listed} />
   ) : host.wallpaper ? (
     <LocalWallpaper host={host} />
-  ) : null;
+  ) : (
+    <ExtendedSwitch host={host} session={session} standalone />
+  );
 }
 
 function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
   const session = designerSession(useBridge());
   const studio = useSession(session);
   const refs = useReferences(session, studio, host);
-  const last = undoable(studio).at(-1);
+  const last = usePicks(host).length ? undefined : undoable(studio).at(-1);
   return (
     <div className="td-card">
       <form className="td-composer" ref={refs.anchor} onSubmit={(event) => event.preventDefault()}>
@@ -259,7 +261,60 @@ function LocalWallpaper({ host }: { host: ThemeDesignerHost }) {
           )}
         </div>
       </form>
+      <ExtendedSwitch host={host} session={session} standalone />
     </div>
+  );
+}
+
+function ExtendedSwitch({
+  host,
+  session,
+  standalone = false,
+}: {
+  host: ThemeDesignerHost;
+  session: DesignerSession;
+  standalone?: boolean;
+}) {
+  const extended = host.extended ?? (() => false);
+  const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
+  const picks = usePicks(host);
+  const [line, setLine] = useState("");
+  if (!host.chooseExtended) return null;
+  return (
+    <>
+      <div className="td-extended">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-describedby="td-extended-help"
+          onClick={() => {
+            if (session.get().asking) stopFromCard(session, designerProgress(session));
+            setLine(host.chooseExtended?.(!on)?.line ?? "");
+          }}
+        >
+          <span className="td-track" aria-hidden="true" />
+          Extended theme
+        </button>
+        <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
+        {standalone && picks.at(-1)?.kind === "extended" && (
+          <button
+            type="button"
+            className="td-link"
+            title={`Undo ${host.backTo?.()}`}
+            onClick={() => setLine(host.undoPick?.()?.line ?? "")}
+          >
+            <UndoIcon />
+            Undo
+          </button>
+        )}
+      </div>
+      {line && (
+        <p role="alert" className="td-none">
+          {line}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -327,7 +382,9 @@ export function DesignerCard({
   const lastPick = picks.at(-1);
   const lastKept = undoable(studio).at(-1);
   const undoTitle = lastPick
-    ? `Back to ${host.backTo?.() ?? ""}`.trim()
+    ? lastPick.kind === "extended"
+      ? `Undo ${host.backTo?.()}`
+      : `Back to ${host.backTo?.() ?? ""}`.trim()
     : lastKept !== undefined
       ? `Undo ${lastKept.name}`
       : null;
@@ -646,6 +703,7 @@ export function DesignerCard({
           <p className="td-cost">{costLine(scale !== null)}</p>
         </>
       )}
+      <ExtendedSwitch host={host} session={session} />
     </section>
   );
 }

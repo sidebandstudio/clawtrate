@@ -3,11 +3,18 @@ import { appearanceStore, useAppearance } from "./store.ts";
 import type { Theme } from "./themes.ts";
 import { artStrength, ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
 import { loadWallpaper } from "./wallpaper.ts";
+import { Wallpaper } from "./Wallpaper.tsx";
 import "./wallpaper.css";
 
-export function ConversationWallpaper() {
-  useAppearance();
+export function ConversationWallpaper({ sceneAllowed }: { sceneAllowed: boolean }) {
+  const { extended } = useAppearance();
   const theme = appearanceStore().shownTheme();
+  if (!extended) return null;
+  if (theme.wallpaper) return <LocalPicture theme={theme} />;
+  return sceneAllowed ? <Wallpaper /> : null;
+}
+
+function LocalPicture({ theme }: { theme: Theme }) {
   const [drawing, setDrawing] = useState<{ theme: Theme; url: string; step: ArtContrast }>();
   useEffect(() => {
     let current = true;
