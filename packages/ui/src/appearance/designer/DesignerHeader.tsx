@@ -220,9 +220,14 @@ function Elapsed({ since, now }: { since: number; now: () => number }) {
     return () => clearInterval(timer);
   }, []);
   return (
-    <span role="timer" aria-live="off" className="td-duration">
-      {elapsedText(since, now())}
-    </span>
+    <>
+      <span className="td-dot" aria-hidden="true">
+        {" · "}
+      </span>
+      <span role="timer" aria-live="off" className="td-duration">
+        {elapsedText(since, now())}
+      </span>
+    </>
   );
 }
 

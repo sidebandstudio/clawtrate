@@ -136,9 +136,10 @@
   white-space: nowrap;
 }
 
-.td-duration::before {
-  content: " · ";
+/* Between the status and the time; not part of what the timer says. */
+.td-dot {
   padding-left: 2px;
+  white-space: pre;
 }
 
 .td-header-words strong {

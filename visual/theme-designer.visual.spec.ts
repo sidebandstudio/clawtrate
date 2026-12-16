@@ -171,6 +171,8 @@ for (const size of [WIDE, PHONE]) {
         expect(await sentLevel(page)).toBe("low");
         await answer(page, MIDNIGHT);
         await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+        // The header's reveal is over before anything else is pictured: it rests on the name.
+        await expect(card.locator(".td-header")).toHaveAttribute("data-phase", "rest");
 
         // Luna lists no levels: no scale, the plan line alone under the box, and nothing sent.
         await card.getByRole("button", { name: /^Choose theme model/ }).click();
@@ -398,6 +400,17 @@ for (const [size, theme] of [
       await expect(top.locator("strong")).toHaveText("Midnight Gold");
       await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES[theme]);
       await page.clock.runFor(500);
+      // The clock holds the reveal; the swatches' rise, which the clock doesn't hold, has ended.
+      await expect
+        .poll(() =>
+          top
+            .locator(".td-swatches")
+            .evaluate((strip) =>
+              strip.getAnimations({ subtree: true }).every((each) => each.playState === "finished"),
+            ),
+        )
+        .toBe(true);
+      await expect(top).toHaveAttribute("data-phase", "arrived");
       await picture(card, `theme-designer-header-arrived-${theme}-${size.name}.png`);
 
       // Once the reveal has run, the header rests on the name with no swatches.
