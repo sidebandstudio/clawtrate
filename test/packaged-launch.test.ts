@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { debuggingPort } from "../e2e-packaged/desktop-driver.ts";
 import { exitOf, reportedExit, type AppExit } from "../e2e-packaged/overlay-diagnostics.ts";
 import { FIRST_SCREEN_MS, firstScreen, machineNow } from "../e2e-packaged/window-ready.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -72,6 +73,14 @@ afterEach(() => {
 });
 
 describe("the launch check's wait for the app's first screen", () => {
+  it("#311: reports a signal while waiting for the debugging port, even if a port appears later", async () => {
+    const dir = tempDir("packaged-launch-");
+    const ended = { exitCode: null, signalCode: "SIGTERM" } as ChildProcess;
+    const port = debuggingPort(dir, ended);
+    writeFileSync(join(dir, "DevToolsActivePort"), "42000\n");
+    await expect(port).rejects.toThrow("the app ended by SIGTERM");
+  });
+
   it("#311: reads one clock in every process, so the runner's deadline holds in its worker", () => {
     const before = machineNow();
     const child = Number(

@@ -29,6 +29,7 @@ export async function debuggingPort(userData: string, app: ChildProcess): Promis
       if (code !== "ENOENT" && code !== "EBUSY") throw error;
     }
     if (app.exitCode !== null) throw new Error(`the app exited with ${app.exitCode}`);
+    if (app.signalCode !== null) throw new Error(`the app ended by ${app.signalCode}`);
     if (Date.now() > deadline) throw new Error("the app did not open its debugging port");
     await sleep(200);
   }
