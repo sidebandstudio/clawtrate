@@ -1,9 +1,8 @@
 // Kiro on the ACP adapter, against stand-ins only: a scripted agent, and a made-up program
 // (`fake-kiro.mjs`) shaped as a real run of `kiro-cli acp` and `kiro-cli whoami` showed them. No
 // real Kiro runs here, and nothing reads or writes a Kiro folder or sign-in.
-import { chmodSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   COULD_NOT_LOOK,
@@ -16,11 +15,17 @@ import { AcpAdapter } from "../../src/acp/adapter.ts";
 import type { AcpSession } from "../../src/acp/session.ts";
 import { KIRO, kiroModels, kiroSignedIn } from "../../src/acp/kiro.ts";
 import { acpLaunch } from "../../src/acp/launch.ts";
+import { spawnCodex } from "../../src/codex/transport.ts";
 import { spawnProgram } from "../../src/name.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-kiro.mjs", import.meta.url));
-const PATH = process.env.PATH ?? "";
+// Start Node directly on every platform. Windows cannot execute a .mjs file by itself.
+const FAKE_KIRO = {
+  ...KIRO,
+  args: [FAKE, ...KIRO.args],
+  signInList: { ...KIRO.signInList!, args: [FAKE, ...KIRO.signInList!.args] },
+};
 
 /** Kiro's model setting as its V3 engine gives it. */
 const MODEL_SETTING = {
@@ -330,23 +335,23 @@ describe("a Kiro session", () => {
  * signed out when asked. With `noSession`, a session's program is never started.
  */
 function onFake(signedOut = false, noSession = false) {
-  chmodSync(FAKE, 0o755);
-  const env = { PATH, ...(signedOut ? { FAKE_KIRO_SIGNED_OUT: "1" } : {}) };
+  const env: Record<string, string> = signedOut ? { FAKE_KIRO_SIGNED_OUT: "1" } : {};
   const runs: ProgramCall[] = [];
   let sessions = 0;
   const adapter = new AcpAdapter({
-    agent: KIRO,
+    agent: FAKE_KIRO,
     version: "1",
-    programPath: FAKE,
+    programPath: process.execPath,
     startProgram: (call) => (runs.push(call), spawnProgram(call)),
-    ...(noSession
-      ? {
-          start: () => {
-            sessions += 1;
-            throw new Error("no session is opened");
-          },
-        }
-      : {}),
+    start(launch) {
+      sessions += 1;
+      if (noSession) throw new Error("no session is opened");
+      const child = spawnCodex(launch);
+      // Closing the session asks the child to stop. Windows holds its working folder until exit.
+      const exited = new Promise<void>((resolve) => child.transport.onExit(() => resolve()));
+      onTestFinished(() => exited);
+      return child;
+    },
   });
   return { adapter, env, runs, sessions: () => sessions };
 }
@@ -360,9 +365,8 @@ const lookOf = (env: Record<string, string>, more: Partial<LookInput> = {}): Loo
 
 describe("Kiro's stand-in program, run for real", () => {
   it("a look: signed in by whoami, and its models from a session it opens, deletes and closes", async () => {
-    chmodSync(FAKE, 0o755);
-    const adapter = new AcpAdapter({ agent: KIRO, version: "1", programPath: FAKE });
-    const look = await adapter.look(lookOf({ PATH }));
+    const { adapter, env } = onFake();
+    const look = await adapter.look(lookOf(env));
     expect(look).toEqual({
       found: true,
       signedIn: true,
@@ -381,7 +385,7 @@ describe("Kiro's stand-in program, run for real", () => {
     );
     expect(look).toEqual({ found: true, signedIn: true });
     expect(asked).toEqual([{ signedIn: true }]);
-    expect(runs.map((run) => run.args)).toEqual([["whoami"]]);
+    expect(runs.map((run) => run.args)).toEqual([[FAKE, "whoami"]]);
     expect(sessions()).toBe(0);
   });
 
@@ -398,17 +402,16 @@ describe("Kiro's stand-in program, run for real", () => {
   it("a look deletes the empty session it opened from Kiro's own list", async () => {
     const acp = scriptedKiro();
     const adapter = new AcpAdapter({
-      agent: KIRO,
+      agent: FAKE_KIRO,
       version: "1",
-      programPath: FAKE,
+      programPath: process.execPath,
       startProgram: () => ({
         ended: Promise.resolve({ code: 0, stdout: "Logged in with Builder ID\n" }),
         stop() {},
       }),
       start: () => acp.process,
     });
-    chmodSync(FAKE, 0o755);
-    const look = await adapter.look(lookOf({ PATH }));
+    const look = await adapter.look(lookOf({}));
     expect(look).toMatchObject({ found: true, signedIn: true });
     expect(acp.sentOf("session/delete").map((frame) => frame.params)).toEqual([
       { sessionId: SESSION },
@@ -417,26 +420,24 @@ describe("Kiro's stand-in program, run for real", () => {
 
   it("a look whose whoami says nothing, and whose session won't open, could not look", async () => {
     const adapter = new AcpAdapter({
-      agent: KIRO,
+      agent: FAKE_KIRO,
       version: "1",
-      programPath: FAKE,
+      programPath: process.execPath,
       startProgram: () => ({ ended: Promise.resolve({ code: 1, stdout: "" }), stop() {} }),
       start: () => {
         const acp = scriptedKiro().on("session/new", (call) => call.fail(-32603, "broken"));
         return acp.process;
       },
     });
-    chmodSync(FAKE, 0o755);
-    expect(await adapter.look(lookOf({ PATH }))).toBe(COULD_NOT_LOOK);
+    expect(await adapter.look(lookOf({}))).toBe(COULD_NOT_LOOK);
   });
 
   it("a turn on the model chosen, and a permission answered with Allow", async () => {
-    chmodSync(FAKE, 0o755);
-    const adapter = new AcpAdapter({ agent: KIRO, version: "1", programPath: FAKE });
+    const { adapter, env } = onFake();
     const session = await adapter.openSession({
       cwd: tempDir("kiro-work-"),
       instructions: "",
-      env: { PATH },
+      env,
       model: "claude-sonnet",
     });
     const heard = new Heard(session);
