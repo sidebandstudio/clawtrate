@@ -414,7 +414,9 @@ function stand(
             done();
           },
         }),
-        waits: { up: 200, settle: 2000, version: 2000 },
+        // `up` and `settle` pass on the stand's clock. The version answer is a real program's,
+        // so it keeps the command's own wait, which no busy machine comes near.
+        waits: { up: 200, settle: 2000 },
         clock: {
           now: () => s.now,
           sleep: (ms) =>
