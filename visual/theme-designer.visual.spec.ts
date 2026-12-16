@@ -84,7 +84,7 @@ for (const size of [WIDE, PHONE]) {
 
 for (const size of [WIDE, PHONE]) {
   for (const theme of ["dark", "light"] as const) {
-    test.describe(`theme designer ${size.name} ${theme}, New and Refine drafts`, () => {
+    test.describe(`F-775: theme designer ${size.name} ${theme}, New and Refine drafts`, () => {
       test.use(contextFor(size, theme));
 
       test("New and Refine each keep their own words, by keyboard, until the theme in use changes", async ({
