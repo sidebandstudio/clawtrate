@@ -39,7 +39,7 @@ const STOPPED: AgentAskEnd = { refused: "The question was stopped." };
 
 export function withThemeDesigner(
   bridge: ClawtrateBridge & { setState(change: (state: ClawtrateState) => ClawtrateState): void },
-  illustration = false,
+  illustration: string | null = null,
 ) {
   bridge.setState((state) => ({
     ...state,
@@ -48,7 +48,10 @@ export function withThemeDesigner(
       accounts: [
         ...state.accounts.accounts,
         subscription("claude", "Your Claude plan"),
-        subscription("codex", "Your ChatGPT plan"),
+        {
+          ...subscription("codex", "Your ChatGPT plan"),
+          ...(illustration === "on" ? { plan: "plus" } : {}),
+        },
       ],
       models: [
         ...state.accounts.models,
@@ -71,7 +74,7 @@ export function withThemeDesigner(
             codex: {
               effort: true,
               images: true,
-              ...(illustration
+              ...(illustration === "on" || illustration === "no-plan"
                 ? { illustration: true, long: { firstReplyMs: 600000, totalMs: 3600000 } }
                 : {}),
             },

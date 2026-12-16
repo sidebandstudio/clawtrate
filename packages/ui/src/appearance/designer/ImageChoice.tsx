@@ -1,5 +1,5 @@
 import { haptic } from "../../haptics.ts";
-import { rememberImages, type ImagePlan, type ImagePreference } from "./image-plan.ts";
+import type { ImagePlan, ImagePreference } from "./image-plan.ts";
 
 export function ImageChoice({
   plan,
@@ -23,7 +23,6 @@ export function ImageChoice({
             disabled={busy}
             aria-pressed={on === (choice === "yes")}
             onClick={() => {
-              rememberImages(choice);
               choose(choice);
               haptic("align");
             }}

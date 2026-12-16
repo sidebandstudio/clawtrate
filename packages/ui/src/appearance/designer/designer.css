@@ -1348,6 +1348,11 @@
   line-height: 1.4;
   padding-top: 10px;
 }
+.td-image-billing a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 @container ap (max-width: 545px) {
   .td-image-choice {
     order: 3;

@@ -116,13 +116,13 @@ for (const [size, theme] of [
       const control = card.getByRole("group", { name: "Use GPT Image Gen" });
       const yes = control.getByRole("button", { name: "Yes", exact: true });
       const no = control.getByRole("button", { name: "No", exact: true });
+      await expect(no).toHaveAttribute("aria-pressed", "true");
+      await expect(card.getByText("Only Claude Code Sonnet will design the theme.")).toBeVisible();
+      await yes.click();
       await expect(yes).toHaveAttribute("aria-pressed", "true");
       await expect(
         card.getByText("GPT Image uses your ChatGPT plan.", { exact: true }),
       ).toBeVisible();
-      await no.click();
-      await expect(card.getByText("Only Sonnet will design the theme.")).toBeVisible();
-      await yes.click();
       await ask(card, "Blue mountains at night");
       await expect(yes).toBeDisabled();
       await answer(page, plan);
@@ -201,6 +201,7 @@ test("a refused illustration leaves the palette, gallery and prompt unchanged", 
 }) => {
   await openFixture(page, scene);
   const card = await designer(page);
+  await card.getByRole("button", { name: "Yes", exact: true }).click();
   const initial = await themeInUse(page);
   const box = await ask(card, "Night over blue hills");
   await answer(page, plan);
@@ -261,4 +262,51 @@ test("No remains in force for Surprise me and never asks for artwork", async ({ 
     "aria-pressed",
     "true",
   );
+});
+
+test("Yes survives reopening and Surprise me asks for artwork on that choice", async ({ page }) => {
+  await openFixture(page, scene);
+  const card = await designer(page);
+  const yes = card.getByRole("button", { name: "Yes", exact: true });
+  await yes.click();
+  await escapeSettings(page);
+  await page.reload();
+  await designer(page);
+  await expect(yes).toHaveAttribute("aria-pressed", "true");
+  await card.getByRole("button", { name: "Surprise me" }).click();
+  await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+  await answer(page, plan);
+  await expect(card.getByText("Creating artwork", { exact: true })).toBeVisible();
+  expect(await request(page)).toMatchObject({ illustration: true, prompt: plan.imageBrief });
+  await card.getByRole("button", { name: "Stop creating theme" }).click();
+  await expect(yes).toHaveAttribute("aria-pressed", "true");
+});
+
+test("No names the model in the picker after switching programs", async ({ page }) => {
+  await openFixture(page, scene);
+  const card = await designer(page);
+  await expect(card.getByText("Only Claude Code Sonnet will design the theme.")).toBeVisible();
+  await card.getByRole("button", { name: /^Choose theme model/ }).click();
+  await page.getByRole("menuitemradio", { name: "Luna" }).click();
+  await expect(card.getByText("Only Codex Luna will design the theme.")).toBeVisible();
+});
+
+test("without a ChatGPT plan Yes keeps No, offers Accounts and sends nothing", async ({ page }) => {
+  await openFixture(page, SCENE + "&illustration=no-plan");
+  const card = await designer(page);
+  const yes = card.getByRole("button", { name: "Yes", exact: true });
+  const no = card.getByRole("button", { name: "No", exact: true });
+  const billing = card.locator(".td-image-billing");
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+  await yes.click();
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+  await expect(billing).toHaveText(
+    "GPT Image needs a ChatGPT plan. Connect one in Accounts, or continue without it.",
+  );
+  expect(await request(page)).toBeNull();
+  await no.click();
+  await expect(billing).toHaveText("Only Claude Code Sonnet will design the theme.");
+  await yes.click();
+  await billing.getByRole("link", { name: "Accounts" }).click();
+  await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Accounts");
 });

@@ -870,6 +870,68 @@ const askableAccounts = (): AccountsState => ({
   ],
 });
 
+describe("Studio image opt-in", () => {
+  const listed = {
+    subscriptions: ["claude", "codex"],
+    asks: {
+      codex: {
+        effort: true,
+        images: true,
+        illustration: true,
+        long: { firstReplyMs: 60000, totalMs: 600000 },
+      },
+    },
+  } as const;
+
+  it("only offers an illustration on a connected ChatGPT plan, regardless of the account title", () => {
+    const accounts = askableAccounts();
+    const codex = accounts.accounts[0]!;
+    const eligible = (change: Partial<typeof codex>) =>
+      askableOf(
+        { ...accounts, accounts: [{ ...codex, plan: "plus", ...change }] },
+        { ...listed, subscriptions: [...listed.subscriptions] },
+      )[0]?.illustration;
+    expect(eligible({})).toBe(true);
+    expect(eligible({ plan: "free" })).toBeUndefined();
+    expect(eligible({ plan: "unknown" })).toBeUndefined();
+    expect(eligible({ type: "api_key" })).toBeUndefined();
+    expect(eligible({ status: "missing" })).toBeUndefined();
+    expect(eligible({ ownSignIn: "not-signed-in" })).toBeUndefined();
+    expect(eligible({ ownSignIn: "ready", status: "missing" })).toBe(true);
+    expect(eligible({ homeChanged: true })).toBeUndefined();
+  });
+
+  it("names the picker choice and refuses Yes without storing it when Codex has no plan or models", async () => {
+    const write = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: write });
+    const host = {
+      ...fakeHost().host,
+      extended: () => true,
+      chooseExtended: () => undefined,
+      prepareArtwork: vi.fn(),
+    };
+    const view = await mountTheme(createElement(ThemeDesigner, { host }), askableAccounts(), [], {
+      reply: { ...listed, ownModels: { codex: [] } },
+    });
+    try {
+      const button = (text: string) =>
+        view.tree.root.findAll((node) => node.type === "button" && node.children[0] === text)[0]!
+          .props;
+      expect(view.picker()).toBe("Choose theme model: Claude Code, Sonnet");
+      expect(JSON.stringify(view.tree.toJSON())).toContain(
+        "Only Claude Code Sonnet will design the theme.",
+      );
+      await act(() => (button("Yes").onClick as () => void)());
+      expect(button("No")["aria-pressed"]).toBe(true);
+      expect(JSON.stringify(view.tree.toJSON())).toContain("GPT Image needs a ChatGPT plan.");
+      expect(write).not.toHaveBeenCalledWith("clawtrate.studio.imageGeneration", "yes");
+    } finally {
+      await view.close();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("F-775: the picker", () => {
   it("uses a subscription's own models even when none are listed, else its agent's", () => {
     const accounts = askableAccounts();

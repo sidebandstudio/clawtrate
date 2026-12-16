@@ -34,15 +34,22 @@ describe("Studio's choice of artwork", () => {
     expect(imagePlan({ ...fresh, available: false, preference: "yes" })).toBeUndefined();
   });
 
-  it("offers a new illustration by default but keeps drawing an existing vector scene", () => {
-    expect(imagePlan(fresh)).toEqual({ kind: "paint", source: "none", line: plan });
+  it("starts at No for new themes, references and edits until the person chooses Yes", () => {
+    expect(imagePlan(fresh)).toEqual(vector);
+    expect(imagePlan({ ...fresh, references: 1 })).toEqual(vector);
+    expect(imagePlan({ ...fresh, base: "illustration" })).toEqual(keep);
+    expect(imagePlan({ ...fresh, preference: "yes" })).toEqual({
+      kind: "paint",
+      source: "none",
+      line: plan,
+    });
     expect(imagePlan({ ...fresh, base: "vector" })).toEqual(vector);
     expect(imagePlan({ ...fresh, base: "vector", preference: "yes" })?.kind).toBe("paint");
   });
 
   it("names the previews being shared, even when they replace an earlier illustration", () => {
     for (const base of ["illustration", "vector", { wallpaper: "local" }] as const) {
-      expect(imagePlan({ ...fresh, base, references: 4 })).toEqual({
+      expect(imagePlan({ ...fresh, base, references: 4, preference: "yes" })).toEqual({
         kind: "paint",
         source: "references",
         line: plan + " Reference previews go to OpenAI.",
@@ -52,7 +59,7 @@ describe("Studio's choice of artwork", () => {
   });
 
   it("only an illustration Studio made can be sent back for editing", () => {
-    expect(imagePlan({ ...fresh, base: "illustration" })).toEqual({
+    expect(imagePlan({ ...fresh, base: "illustration", preference: "yes" })).toEqual({
       kind: "revise",
       source: "illustration",
       line: plan + " Artwork edits share this illustration with OpenAI.",
@@ -91,7 +98,15 @@ describe("Studio's choice of artwork", () => {
 it("names the Yes and No buttons, shows the actual decision and locks both during a design", () => {
   const view = (base: "illustration" | "vector", busy: boolean) =>
     renderToStaticMarkup(
-      createElement(ImageChoice, { plan: imagePlan({ ...fresh, base })!, busy, choose() {} }),
+      createElement(ImageChoice, {
+        plan: imagePlan({
+          ...fresh,
+          base,
+          preference: base === "illustration" ? "yes" : undefined,
+        })!,
+        busy,
+        choose() {},
+      }),
     );
   const yes = view("illustration", false);
   expect(yes).toContain('role="group" aria-label="Use GPT Image Gen"');

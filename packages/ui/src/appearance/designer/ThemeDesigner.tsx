@@ -3,9 +3,9 @@
 // Without the question call, Appearance still offers the local wallpaper picker.
 
 import { ImageChoice } from "./ImageChoice.tsx";
-import { imagePlan, imagePreference } from "./image-plan.ts";
+import { imagePlan, imagePreference, rememberImages } from "./image-plan.ts";
 import { painterFor, artworkChoice } from "./illustration.ts";
-import type { AskableSubscriptions } from "@clawtrate/core";
+import { readAskCapabilities, type AskableSubscriptions } from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -20,7 +20,7 @@ import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
-import { CloseSettings } from "../../settings-close.ts";
+import { CloseSettings, OpenSettings } from "../../settings-close.ts";
 import {
   askableKey,
   askableOf,
@@ -164,6 +164,12 @@ function useAskable() {
   return read?.key === key ? read.listed : undefined;
 }
 
+function pickerLabels(askable: readonly Askable[], choice: Choice) {
+  const subscription = askable.find((each) => each.subscription === choice.subscription);
+  const model = subscription?.models.find((each) => each.id === choice.model);
+  return { agent: subscription?.name ?? "", model: model?.name ?? choice.model };
+}
+
 function Picker({
   askable,
   choice,
@@ -177,8 +183,7 @@ function Picker({
 }) {
   const [open, setOpen] = useState(false);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
-  const subscription = askable.find((each) => each.subscription === choice.subscription);
-  const model = subscription?.models.find((each) => each.id === choice.model);
+  const { agent, model } = pickerLabels(askable, choice);
   const entries: MenuEntry[] = askable.flatMap((each) => [
     { kind: "label", text: each.name } as const,
     ...each.models.map((listed): MenuEntry => ({
@@ -197,12 +202,12 @@ function Picker({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Choose theme model: ${subscription?.name ?? ""}, ${model?.name ?? ""}`}
-        title={subscription?.name}
+        aria-label={`Choose theme model: ${agent}, ${model}`}
+        title={agent}
         onClick={() => setOpen(!open)}
       >
-        <span className="td-agent">{subscription?.name}</span>
-        <span>{model?.name}</span>
+        <span className="td-agent">{agent}</span>
+        <span>{model}</span>
         <ChevronIcon />
       </button>
       {open && (
@@ -436,6 +441,8 @@ export function DesignerCard({
   };
   const count = studio.references.length;
   const [preference, prefer] = useState(imagePreference);
+  const [needsPlan, showPlanHelp] = useState(false);
+  const openSettings = useContext(OpenSettings);
   const [replace, allowReplace] = useState<string>();
   const extended = useSyncExternalStore(
     host.subscribe ?? NO_SUBSCRIBE,
@@ -446,14 +453,14 @@ export function DesignerCard({
   const local = picture && !picture.generated && !count ? picture.id : undefined;
   useEffect(() => allowReplace(undefined), [local, target, extended]);
   const painter = designer && painterFor(askable, designer);
+  const labels = designer && pickerLabels(askable, designer);
   const plan =
-    designer &&
-    painter &&
+    labels &&
     imagePlan({
       extended,
-      available: !!host.prepareArtwork,
-      model: designer.modelName ?? designer.model,
-      preference,
+      available: !!host.prepareArtwork && !!readAskCapabilities(listed.asks)?.codex?.illustration,
+      model: `${labels.agent} ${labels.model}`,
+      preference: painter ? preference : "no",
       references: count,
       ...(picture ? { base: picture.generated ? "illustration" : { wallpaper: picture.id } } : {}),
       ...(replace ? { replace } : {}),
@@ -762,6 +769,10 @@ export function DesignerCard({
               plan={plan}
               busy={studio.asking}
               choose={(value) => {
+                const missing = value === "yes" && !painter;
+                showPlanHelp(missing);
+                if (missing) return;
+                rememberImages(value);
                 prefer(value);
                 allowReplace(value === "yes" ? local : undefined);
               }}
@@ -769,7 +780,27 @@ export function DesignerCard({
           ) : undefined
         }
       />
-      {plan && <div className="td-image-billing">{plan.line}</div>}
+      {plan && (
+        <div className="td-image-billing" aria-live="polite">
+          {needsPlan && !painter ? (
+            <>
+              GPT Image needs a ChatGPT plan. Connect one in{" "}
+              <a
+                href="#accounts"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openSettings?.("accounts");
+                }}
+              >
+                Accounts
+              </a>
+              , or continue without it.
+            </>
+          ) : (
+            plan.line
+          )}
+        </div>
+      )}
     </section>
   );
 }

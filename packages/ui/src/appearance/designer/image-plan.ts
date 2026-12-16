@@ -38,11 +38,7 @@ export function imagePlan(request: ImageRequest): ImagePlan | undefined {
   const { references, preference, model } = request;
   const base = references ? undefined : request.base;
   const local = typeof base === "object";
-  const on = local
-    ? request.replace === base.wallpaper && preference === "yes"
-    : preference
-      ? preference === "yes"
-      : base !== "vector";
+  const on = preference === "yes" && (!local || request.replace === base.wallpaper);
   if (!on) {
     return local || base === "illustration"
       ? { kind: "preserve", source: "none", line: "Keeps the current image. No image request." }

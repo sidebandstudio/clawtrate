@@ -144,6 +144,20 @@ function pickerName(account: GatewayAccount): string {
   return named ? `${agent} · ${account.label}` : agent;
 }
 
+/** Codex reports a plan only for a ChatGPT sign-in. A named subscription has its own
+ * sign-in state. The program checks the plan again immediately before each illustration. */
+function canIllustrate(account: GatewayAccount): boolean {
+  return (
+    account.provider === "codex" &&
+    account.type !== "api_key" &&
+    !account.homeChanged &&
+    !!account.plan &&
+    account.plan !== "free" &&
+    account.plan !== "unknown" &&
+    (account.ownSignIn ? account.ownSignIn === "ready" : account.status === "ok")
+  );
+}
+
 /** The subscriptions `askable` names that the accounts list, with their own models or their agent's. */
 export function askableOf(
   accounts: AccountsState,
@@ -173,7 +187,9 @@ export function askableOf(
           name: pickerName(account),
           ...(offer?.images ? { recipient: agentName(account.provider) ?? account.provider } : {}),
           models,
-          ...(offer?.illustration && offer.long ? { illustration: true as const } : {}),
+          ...(offer?.illustration && offer.long && canIllustrate(account)
+            ? { illustration: true as const }
+            : {}),
           ...(offer?.long ? { long: offer.long } : {}),
           ...(offer?.effort ? { effort: true as const } : {}),
         },
