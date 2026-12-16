@@ -13,6 +13,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { endThemeQuestion, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -163,3 +164,30 @@ test.describe("F-775: theme designer 1440 dark, its other states", () => {
     await picture(card, "theme-designer-refused-dark-1440.png");
   });
 });
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [PHONE, "dark"],
+  [WIDE, "light"],
+] as const) {
+  test.describe(`theme designer endings ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    for (const [kind, line] of Object.entries(THEME_ENDINGS)) {
+      test(`${kind} keeps the prompt and theme`, async ({ page }) => {
+        await openFixture(page, SCENE, theme);
+        await endThemeQuestion(page, kind);
+        const card = await designer(page);
+        const box = card.getByRole("textbox", { name: "Describe a theme" });
+        const before = await themeInUse(page);
+        const words = "midnight blue with soft gold accents";
+        await box.fill(words);
+        await box.press("Enter");
+        await expect(card.getByRole("alert")).toHaveText(line);
+        await expect(box).toHaveValue(words);
+        expect(await themeInUse(page)).toEqual(before);
+        await picture(card, `theme-designer-${kind}-${theme}-${size.name}.png`);
+      });
+    }
+  });
+}

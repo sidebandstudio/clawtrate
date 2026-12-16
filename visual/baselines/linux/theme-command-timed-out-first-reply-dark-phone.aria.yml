@@ -1,0 +1,7 @@
+- group "Notifications":
+  - alert:
+    - text: The model didn't start a reply within 10 minutes. Your prompt and theme are unchanged.
+    - button "Dismiss"
+- button "Attach files"
+- textbox "Message Otto": /theme midnight blue with soft gold accents
+- button "Send"

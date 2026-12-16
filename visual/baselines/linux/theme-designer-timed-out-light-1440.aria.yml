@@ -1,0 +1,12 @@
+- region "Theme designer":
+  - heading "Theme designer" [level=4]
+  - button "New"
+  - log "Theme conversation":
+    - alert: Studio stopped after one hour. Your prompt and theme are unchanged.
+  - textbox "Describe a theme":
+    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - text: midnight blue with soft gold accents
+  - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
+  - text: Uses your plan, like any message.
+  - button "Surprise me"
+  - button "Apply and save theme"
