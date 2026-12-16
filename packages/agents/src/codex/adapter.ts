@@ -51,6 +51,36 @@ export interface CodexAdapterOptions {
   readonly startProgram?: StartProgram;
 }
 
+/** An explicit rejection of the effort setting by exec or the model it called. */
+function refusedEffort(stderr: string): boolean {
+  const setting = /\b(?:model_reasoning_effort|reasoning[. _]effort)\b/i;
+  const refusal =
+    /\b(?:unsupported|not supported|does not support|invalid (?:value|variant)|unknown variant)\b/i;
+  const lines = stderr.split("\n");
+  return lines.some((line, index) => {
+    const match = setting.exec(line);
+    if (!match) return false;
+    if (refusal.test(line)) return true;
+
+    // A wrapped setting name or a config error's "in <key>" belongs to the adjacent
+    // diagnostic. A summary like "reasoning effort: high" does not.
+    const before = line.slice(0, match.index).trim();
+    const after = line.slice(match.index + match[0].length).trim();
+    if (!/^['"`]?[:=]?$/.test(after)) return false;
+    const previous = lines[index - 1] ?? "";
+    const continuation =
+      /^(?:in|for)\s+['"`]?$/i.test(before) ||
+      (/^['"`]?$/.test(before) &&
+        /(?:\bfor|\bin|value|variant|:)\s*$|\bunknown variant\b/i.test(previous));
+    if (continuation && refusal.test(previous)) return true;
+    const next = lines[index + 1]?.trim().replace(/^(?:is|was) +/i, "") ?? "";
+    return (
+      refusal.exec(next)?.index === 0 &&
+      !/^(?:invalid value for |unsupported (?!value\b))[a-z]/i.test(next)
+    );
+  });
+}
+
 const CAPABILITIES: AgentCapabilities = {
   canSteer: true,
   canResumeAfterRestart: true,
@@ -192,8 +222,8 @@ export class CodexAdapter implements AgentAdapter {
 
   /**
    * Its last message on stdout is the answer, as a name's is, after the same list of the person's
-   * tool servers so each is turned off. Codex's `exec` says no more of a failure than its words,
-   * so a call that ends badly fails without one.
+   * tool servers so each is turned off. On failure, only an explicit rejection of the requested
+   * effort is recognised from standard error.
    */
   async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
     const program = "Codex";
@@ -205,7 +235,11 @@ export class CodexAdapter implements AgentAdapter {
       const call = codexAskCall(input, toolServers, codexPath);
       refuseNul(call);
       const result = await runProgram(start, call, program, signal);
-      if (result.code !== 0) throw new Error(`${program} ended with code ${String(result.code)}`);
+      if (result.code !== 0) {
+        if (input.effort !== undefined && refusedEffort(result.stderr ?? ""))
+          return { failure: { kind: "effort_refused" } };
+        throw new Error(`${program} ended with code ${String(result.code)}`);
+      }
       return { answer: result.stdout };
     });
   }

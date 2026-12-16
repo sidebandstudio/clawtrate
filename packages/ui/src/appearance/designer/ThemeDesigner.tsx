@@ -2,6 +2,7 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // An engine without the question call (an older one) shows no card at all.
 
+import type { AskableSubscriptions } from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -15,7 +16,15 @@ import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, EditIcon, PlusIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings } from "../../settings-close.ts";
-import { askableOf, choiceOf, rememberChoice, type Askable, type Choice } from "./choices.ts";
+import {
+  askableKey,
+  askableOf,
+  choiceOf,
+  readAskableSubscriptions,
+  rememberChoice,
+  type Askable,
+  type Choice,
+} from "./choices.ts";
 import type { HostPick, ThemeDesignerHost } from "./host.ts";
 import { designerSession, QUESTION_MAX_CHARS, undoable, type DesignerSession } from "./session.ts";
 import "./designer.css";
@@ -27,9 +36,6 @@ export const NO_AGENT_LINE =
   "Designing a theme needs Claude Code or Codex. Set one up under Providers.";
 const PLACEHOLDER = "Describe a theme, like “midnight blue with soft gold accents”";
 const NEW_PLACEHOLDER = "Describe a new theme…";
-
-/** What `agent.ask.subscriptions` said: none yet, the ids, or that this engine can't ask. */
-type Asked = { status: "reading" } | { status: "ready"; ids: string[] } | { status: "none" };
 
 function Spark() {
   return (
@@ -78,21 +84,22 @@ function usePicks(host: ThemeDesignerHost): readonly HostPick[] {
 }
 
 /** The subscriptions the engine says can be asked, read when the card is shown. */
-function useAskable(): Asked {
+function useAskable() {
   const bridge = useBridge();
-  const [asked, setAsked] = useState<Asked>({ status: "reading" });
+  const key = askableKey(useClawtrateState());
+  const [read, setRead] = useState<{ key: string; listed: AskableSubscriptions | null } | null>(
+    null,
+  );
   useEffect(() => {
     let alive = true;
-    bridge.invoke({ type: "listAskableSubscriptions" }).then(
-      ({ subscriptions }) => alive && setAsked({ status: "ready", ids: subscriptions }),
-      // An engine without the call, or no engine: no designer.
-      () => alive && setAsked({ status: "none" }),
-    );
+    void readAskableSubscriptions(bridge).then((listed) => {
+      if (alive) setRead({ key, listed });
+    });
     return () => {
       alive = false;
     };
-  }, [bridge]);
-  return asked;
+  }, [bridge, key]);
+  return read?.key === key ? read.listed : null;
 }
 
 function Picker({
@@ -154,17 +161,16 @@ function Picker({
 
 /** The card, once the engine has said which subscriptions can be asked; none where it can't. */
 export function ThemeDesigner({ host }: { host: ThemeDesignerHost }) {
-  const asked = useAskable();
-  return asked.status === "ready" ? <DesignerCard host={host} askableIds={asked.ids} /> : null;
+  const listed = useAskable();
+  return listed ? <DesignerCard host={host} listed={listed} /> : null;
 }
 
 export function DesignerCard({
   host,
-  askableIds,
+  listed,
 }: {
   host: ThemeDesignerHost;
-  /** The subscriptions `agent.ask.subscriptions` named. */
-  askableIds: readonly string[];
+  listed: AskableSubscriptions;
 }) {
   const bridge = useBridge();
   const { accounts } = useClawtrateState();
@@ -185,8 +191,8 @@ export function DesignerCard({
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [studio.turns]);
 
-  const askable = askableOf(accounts, askableIds);
-  const choice = picked ?? choiceOf(askable);
+  const askable = askableOf(accounts, listed);
+  const choice = choiceOf(askable, picked ?? undefined);
   const close = useContext(CloseSettings);
   // Refining: the theme in use, by its name, which the next question changes.
   const refiningName = session.refining(host) ? host.current().name : undefined;

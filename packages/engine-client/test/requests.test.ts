@@ -3,14 +3,17 @@ import { describe, expect, it, vi } from "vitest";
 import { decodeServerFrame } from "../src/socket.ts";
 import { createRequests, EngineRefusal } from "../src/requests.ts";
 
-// A client that knows question codes but predates the program endings. The current
+// A client that knows question codes but predates the program and effort endings. The current
 // client's full list is exercised over the socket in ask.test.ts.
 vi.mock("@clawtrate/engine/wire", async (original) => {
   const wire = await original<typeof Wire>();
   return {
     ...wire,
     ASK_END_KINDS: wire.ASK_END_KINDS.filter(
-      (kind) => !["declined", "incomplete", "program-limit"].includes(kind),
+      (kind) =>
+        !["declined", "incomplete", "program-limit", "effort-not-offered", "unsupported"].includes(
+          kind,
+        ),
     ),
   };
 });
@@ -64,6 +67,8 @@ describe("a refused question", () => {
       "declined",
       "incomplete",
       "program-limit",
+      "effort-not-offered",
+      "unsupported",
       undefined,
       "something-newer",
       "active-run",

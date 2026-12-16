@@ -7,7 +7,7 @@ import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
-import { initialAccountsState, type AccountsState } from "./accounts.ts";
+import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
 import { initialRoutinesState, type RoutinesState } from "./routines.ts";
 import type { ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
@@ -879,6 +879,12 @@ export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
 /** The longest answer shape `askAgent` takes, as JSON. */
 export const ASK_AGENT_SCHEMA_MAX_CHARS = 16_000;
 
+/** The subscriptions that can answer questions, with any lists specific to them from the shell. */
+export type AskableSubscriptions = {
+  subscriptions: string[];
+  ownModels?: Record<string, CatalogModel[]>;
+};
+
 /** A reason the engine can give alongside its sentence when a question has no answer. */
 export type AskEndKind =
   | "stopped"
@@ -895,6 +901,8 @@ export type AskEndKind =
   | "signed-out"
   | "usage-limit"
   | "model-not-offered"
+  | "effort-not-offered"
+  | "unsupported"
   | "no-models"
   | "no-subscription"
   | "cannot-answer"

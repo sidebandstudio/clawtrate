@@ -88,6 +88,21 @@ describe("a question from the Claude Code program", () => {
     expect(stops).toEqual([0]);
   });
 
+  it("passes the requested effort in print mode and recognises a rejected option", async () => {
+    const { start, calls } = standIn({
+      code: 1,
+      stdout: "",
+      stderr: "error: option '--effort <level>' is invalid",
+    });
+    const adapter = ADAPTERS.claude.adapter(start);
+    await expect(adapter.askOnce({ ...input, effort: "high" })).resolves.toEqual({
+      failure: { kind: "effort_refused" },
+    });
+    const args = calls[0]!.args;
+    expect(args[args.indexOf("--effort") + 1]).toBe("high");
+    await expect(adapter.askOnce(input)).rejects.toThrow("gave no answer");
+  });
+
   it("tells the program the shape asked for", async () => {
     const { start, calls } = standIn({ code: 0, stdout: claudeResult({ result: "{}" }) });
     await ADAPTERS.claude.adapter(start).askOnce({ ...input, schema: SCHEMA });
@@ -240,6 +255,56 @@ describe("a question from the Codex program", () => {
     }
     expect(call?.stdin).toBe(askPrompt("A warm theme?"));
     expect(stops).toEqual(calls.map((_call, index) => index));
+  });
+
+  it("sets effort on exec alone and recognises a rejected setting only on failure", async () => {
+    const stderr = "Unsupported value: 'reasoning.effort' does not support 'high' with this model.";
+    const { start, calls, asked } = standIn({ code: 1, stdout: "", stderr });
+    const chosen = { ...input, effort: "high" };
+    await expect(ADAPTERS.codex.adapter(start).askOnce(chosen)).resolves.toEqual({
+      failure: { kind: "effort_refused" },
+    });
+    expect(calls[0]!.args.join(" ")).not.toContain("model_reasoning_effort");
+    expect(asked()[0]!.args.join(" ")).toContain('-c model_reasoning_effort="high"');
+    const ok = standIn({ code: 0, stdout: "Amber", stderr });
+    await expect(ADAPTERS.codex.adapter(ok.start).askOnce(chosen)).resolves.toEqual({
+      answer: "Amber",
+    });
+    const other = standIn({
+      code: 1,
+      stdout: "",
+      stderr: "reasoning effort: high\nInvalid value for model",
+    });
+    await expect(ADAPTERS.codex.adapter(other.start).askOnce(chosen)).rejects.toThrow(
+      "ended with code 1",
+    );
+  });
+
+  it.each([
+    "Unsupported value: 'reasoning.effort'",
+    "Error loading config: unknown variant 'high', expected 'low' or 'medium'\nin `model_reasoning_effort`",
+    "Invalid value for\n  reasoning.effort",
+    "reasoning.effort\n  is not supported by this model",
+    "model_reasoning_effort:\r\n  invalid value 'high'",
+  ])("recognises an effort refusal within a diagnostic (%s)", async (stderr) => {
+    const { start } = standIn({ code: 1, stdout: "", stderr });
+    const adapter = ADAPTERS.codex.adapter(start);
+    await expect(adapter.askOnce({ ...input, effort: "high" })).resolves.toEqual({
+      failure: { kind: "effort_refused" },
+    });
+    await expect(adapter.askOnce(input)).rejects.toThrow("ended with code 1");
+  });
+
+  it.each([
+    "Invalid value for model\nreasoning effort: high",
+    "Unsupported model\n  model_reasoning_effort: high",
+    "reasoning.effort\nInvalid value for model",
+    "Unknown variant 'high'\n\nin `model_reasoning_effort`",
+  ])("does not join unrelated diagnostics (%s)", async (stderr) => {
+    const { start } = standIn({ code: 1, stdout: "", stderr });
+    await expect(
+      ADAPTERS.codex.adapter(start).askOnce({ ...input, effort: "high" }),
+    ).rejects.toThrow("ended with code 1");
   });
 
   it("does not infer a stop reason from the last message or a diagnostic", async () => {

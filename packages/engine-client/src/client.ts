@@ -510,6 +510,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return requests.settle(frame);
       case "shell": {
         bots = frame.bots;
+        const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
         offered = offeredBy(frame);
         shellSequence = frame.sequence;
@@ -534,6 +535,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 frame,
                 read,
                 clock.now(),
+                previousSubscriptions,
               ),
               frame.subscriptions,
               offered,

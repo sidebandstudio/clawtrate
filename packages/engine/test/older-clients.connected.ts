@@ -592,6 +592,19 @@ describe.each(DESIGNERS)(
       expect(inputs[0]).not.toHaveProperty("effort");
     });
 
+    it("accepts the released question fields with or without a schema", async () => {
+      const answer = { accent: "amber" };
+      const { older, inputs } = await designer(tag, commit, [
+        { answer: JSON.stringify(answer) },
+        { answer: "Amber" },
+      ]);
+      expect(await older.ask(askLine)).toEqual({ answer });
+      const plain = { ...question, schema: undefined };
+      expect(await older.ask(`ask ${JSON.stringify(plain)}`)).toEqual({ answer: "Amber" });
+      expect(inputs.map((input) => input.schema)).toEqual([question.schema, undefined]);
+      expect((await older.ask("sent")).refusalKinds).toEqual([]);
+    });
+
     it("stops a question and gets the same stop sentence", async () => {
       const { older, inputs } = await designer(tag, commit);
       older.send(askLine);
