@@ -152,9 +152,9 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
     return frame;
   };
   /** Sends `text` and waits for its turn to end. */
-  const send = async (text: string): Promise<Frame> => {
+  const send = async (text: string, quotes?: Frame[]): Promise<Frame> => {
     const before = ((await shown()).turns as Frame[]).length;
-    await command(peer, "message.send", { taskId, text });
+    await command(peer, "message.send", { taskId, text, quotes });
     for (;;) {
       const now = await shown();
       const turns = now.turns as Frame[];
@@ -251,6 +251,20 @@ describe("a task's new agent conversation", () => {
     // read_task with no id reads the bot's own task in the new conversation.
     const items = (after.items as Frame[]).filter((item) => item.title === "clawtrate: read_task");
     expect(items.map((item) => item.status)).toEqual(["completed", "completed"]);
+  });
+
+  it("F-778 hands a quote-only message to a replacement session", async () => {
+    const codex = agent("codex", [[say("On Friday.")], [say("Noted.")]], {
+      capabilities: RESUMES,
+      gone: true,
+    });
+    const e = await engine({ codex: codex.adapter });
+    const first = await e.send("When?");
+    const messageId = (first.messages as Frame[]).at(-1)!.id;
+    await e.send("", [{ messageId, at: 3, text: "Friday", comment: "Make it earlier." }]);
+    e.clock.advance(SESSION_IDLE_MS);
+    await e.send("Check again");
+    expect(handedIn(codex.prompts[2])).toContain("> Quoting Ada:\n> Friday\n\nMake it earlier.");
   });
 
   it("F-723: is handed the conversation so far when the program says the stored one is gone", async () => {

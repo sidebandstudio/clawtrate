@@ -1,4 +1,6 @@
 import { cleanText, COPILOT, ownCommandIn } from "@clawtrate/agents";
+import { runsCommand } from "../bots/agent-commands.ts";
+import { messageQuotes } from "./quotes.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
@@ -27,13 +29,9 @@ import {
   LINK_TWICE,
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
-  MAX_MESSAGE_QUOTES,
   MAX_MESSAGE_REACTIONS,
-  MAX_QUOTE_CHARS,
   type MessageReply,
   type MessageQuote,
-  QUOTE_COMMENT_TOO_LONG,
-  QUOTE_TOO_MANY,
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
@@ -411,40 +409,6 @@ function messageLinks(
   return { links };
 }
 
-function messageQuotes(state: StateView, task: Task, value: unknown): MessageQuote[] | string {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > MAX_MESSAGE_QUOTES) return QUOTE_TOO_MANY;
-  const from = state.bot(task.botId)?.name ?? "Bot";
-  const quotes: MessageQuote[] = [];
-  for (const entry of value as unknown[]) {
-    if (!entry || typeof entry !== "object") return "That quote is incomplete.";
-    const { messageId, at, text, comment, cut } = entry as Payload;
-    const source = typeof messageId === "string" ? state.message(messageId) : undefined;
-    if (source?.role !== "bot" || source.taskId !== task.id)
-      return "Quote a bot's reply in this task.";
-    if (
-      typeof at !== "number" ||
-      !Number.isSafeInteger(at) ||
-      at < 0 ||
-      typeof text !== "string" ||
-      !text.trim() ||
-      typeof comment !== "string"
-    )
-      return "That quote is incomplete.";
-    if (comment.length > MAX_QUOTE_CHARS) return QUOTE_COMMENT_TOO_LONG;
-    const passage = text.slice(0, MAX_QUOTE_CHARS).replace(/[\ud800-\udbff]$/, "");
-    quotes.push({
-      messageId: source.id,
-      at,
-      text: passage,
-      comment,
-      from,
-      cut: cut === true || passage.length < text.length,
-    });
-  }
-  return quotes;
-}
-
 /**
  * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
  * (none only beside a file or quote), the files put for that task and the tasks it links. With `sending`
@@ -726,6 +690,10 @@ const PERSON: Record<string, Decider> = {
     const checked = checkedMessage(state, taskId, command.payload, task);
     if ("refused" in checked) return checked;
     const { body } = checked;
+    if (checked.carries.quotes && runsCommand(state, task.botId, body))
+      return {
+        refused: "This command doesn't take quotes. Remove the command or the quotes to send it.",
+      };
     const replyTo = repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
@@ -818,6 +786,8 @@ const PERSON: Record<string, Decider> = {
     const message = turn === undefined ? undefined : state.message(turn.messageId);
     if (turn?.status !== "queued" || message === undefined) return { refused: NOT_WAITING };
     if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    if (message.quotes?.length && command.payload.replyQuotes !== true)
+      return { refused: "Edit this message on a device that supports reply quotes." };
     const bytes = message.files.reduce((sum, file) => sum + file.size, 0);
     if (bytes > 0 && state.unsentFileBytes() + bytes > MAX_UNSENT_FILE_BYTES) {
       return { refused: TOO_MUCH_WAITING };

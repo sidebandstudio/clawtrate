@@ -205,7 +205,10 @@ export const TASK_COMMANDS = {
     const key = mine(command.key);
     const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
     if (message === undefined) throw new Error(NOT_WAITING);
-    await client.command("queued.take-back", { messageId: message.id });
+    await client.command("queued.take-back", {
+      messageId: message.id,
+      ...(command.replyQuotes && { replyQuotes: true }),
+    });
     for (const file of message.files) {
       taken.set(file.id, { fileName: file.name, mimeType: file.type, sizeBytes: file.size });
     }

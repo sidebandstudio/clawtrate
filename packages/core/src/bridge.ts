@@ -433,7 +433,7 @@ export type BridgeCommand =
   | { type: "cancelQueued"; key: string; messageId: string }
   | { type: "sendQueuedNow"; key: string; messageId: string }
   /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
-  | { type: "takeBackMessage"; key: string; messageId: string }
+  | { type: "takeBackMessage"; key: string; messageId: string; replyQuotes?: true }
   /**
    * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
@@ -3530,6 +3530,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         messageId: id(command.messageId, "message id"),
+        ...(command.type === "takeBackMessage" &&
+          command.replyQuotes === true && { replyQuotes: true as const }),
       };
     case "unlinkThread":
       return {

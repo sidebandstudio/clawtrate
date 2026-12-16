@@ -2489,7 +2489,12 @@ export function ShelfRow({
         !offline &&
         act(() =>
           bridge
-            .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
+            .invoke({
+              type: "takeBackMessage",
+              key: taskKey,
+              messageId: message.id,
+              ...(message.quotes?.length && { replyQuotes: true }),
+            })
             .then(onTakenBack, (error: unknown) =>
               onNotice({
                 title: "Couldn't take this message back.",
