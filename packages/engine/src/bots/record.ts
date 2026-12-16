@@ -1220,7 +1220,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       id,
     );
     const rename = payload.rename as
-      { id: string; by: string; previous: string | null } | undefined;
+      | { id: string; by: string; previous: string | null }
+      | undefined;
     if (rename !== undefined) {
       db.prepare("UPDATE bots SET name_by = ?, previous_name = ?, rename_id = ? WHERE id = ?").run(
         rename.by,

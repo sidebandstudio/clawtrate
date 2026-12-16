@@ -116,14 +116,19 @@ export function gatewayWords(connection: ConnectionState): string {
 }
 
 export type SettingsSection =
-  "accounts" | "general" | "appearance" | "usage" | "gateway" | "updates";
+  | "accounts"
+  | "general"
+  | "appearance"
+  | "usage"
+  | "gateway"
+  | "updates";
 type Section = SettingsSection;
 /** The sections Settings registers, in its order, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
   ["gateway", "Gateway", "Device access requests"],
-  ["general", "General", "Thinking, commands, the turn time limit and quiet hours"],
+  ["general", "General", "Thinking, commands, the turn time limit, notifications and quiet hours"],
   ["appearance", "Appearance", "Themes, light and dark, and your messages' colour"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];

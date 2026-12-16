@@ -57,6 +57,7 @@ import {
   type TurnRunner,
 } from "./turns/runner.ts";
 import type { Command, CommitResult } from "./types.ts";
+import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, type Worker } from "./worker.ts";
 
 export interface StartEngineOptions {
@@ -119,6 +120,13 @@ export interface StartEngineOptions {
    * runs only at a `lan.on` that needs a certificate, never at a start.
    */
   lan?: LanSetUp;
+  /**
+   * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
+   * `engine.update`: given by the program a release package runs. Without it, both answer
+   * `not-packaged`, as that program would for an engine run from anything else. Neither is there
+   * while `IN_APP_UPDATE` is off.
+   */
+  update?: StartUpdate;
   /**
    * The port stays the one from the last start, kept in the record whatever points at it, or
    * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
@@ -428,6 +436,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...programs.callers,
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
+        ...(IN_APP_UPDATE &&
+          updateCallers({
+            record,
+            home: folder,
+            ...(options.update === undefined ? {} : { start: options.update }),
+          })),
       },
       clock,
       live,

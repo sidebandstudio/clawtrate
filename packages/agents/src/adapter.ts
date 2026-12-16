@@ -385,7 +385,12 @@ export interface MessageEvent {
 }
 
 export type WorkItemKind =
-  "command" | "file_change" | "search" | "tool_call" | "thinking" | "other";
+  | "command"
+  | "file_change"
+  | "search"
+  | "tool_call"
+  | "thinking"
+  | "other";
 /** `interrupted`: the turn ended while the item was still running. */
 export type WorkItemStatus = "running" | "completed" | "failed" | "interrupted";
 

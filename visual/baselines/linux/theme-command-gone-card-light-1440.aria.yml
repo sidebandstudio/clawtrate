@@ -1,4 +1,6 @@
 - region "Theme designer":
+  - strong: New theme
+  - text: Start with a prompt.
   - heading "Theme designer" [level=4]
   - log "Theme conversation":
     - status: Claude Code · Work isn't available now, so choose where to design this.
@@ -6,6 +8,8 @@
     - /placeholder: Describe a new theme…
     - text: midnight blue with soft gold accents
   - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
-  - text: Uses your plan, like any message.
+  - text: Quality High
+  - slider "Quality": "2"
   - button "Surprise me"
   - button "Apply and save theme"
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.

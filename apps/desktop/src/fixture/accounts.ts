@@ -188,7 +188,14 @@ export type AccountParams = {
    * this gateway has no bots plugin.
    */
   picturesave:
-    "hold" | "refused" | "unconfirmed" | "release" | "changed" | "nobot" | "config" | null;
+    | "hold"
+    | "refused"
+    | "unconfirmed"
+    | "release"
+    | "changed"
+    | "nobot"
+    | "config"
+    | null;
   /**
    * How a name or label typed where a bot is shown is answered (bots.md section 25): never, when
    * the page answers it (`heldSaves.get(text)(refused)`, so held saves land in the order a test
@@ -203,7 +210,14 @@ export type AccountParams = {
    * `releaseInstructionsCheck()`.
    */
   instructions:
-    "changed" | "unknown" | "unknownlanded" | "refused" | "hold" | "long" | "empty" | null;
+    | "changed"
+    | "unknown"
+    | "unknownlanded"
+    | "refused"
+    | "hold"
+    | "long"
+    | "empty"
+    | null;
   /** New bot's Finish answered, or refused, when the page calls `releaseFinish()`. */
   finish: "release" | "release-failed" | null;
   /** How "View more" and the picker load. */

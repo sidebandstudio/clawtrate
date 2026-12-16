@@ -36,6 +36,7 @@ export type Appearance = {
   light: string;
   dark: string;
   bubbles: Bubbles;
+  sidebarPictures: "small" | "medium" | "large";
   /** Themes made or imported on this device, newest first. */
   saved: readonly Theme[];
 };
@@ -173,7 +174,7 @@ const OWN_LIMIT = 32;
 const SEEN_LIMIT = 64;
 
 /** The keys a save writes, besides the stamp. */
-const KEYS = ["saved-themes", "themes", "theme", "bubbles", "paint"] as const;
+const KEYS = ["saved-themes", "themes", "theme", "bubbles", "sidebarPictures", "paint"] as const;
 
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
@@ -197,6 +198,7 @@ const same = (a: Appearance, b: Appearance) =>
   a.light === b.light &&
   a.dark === b.dark &&
   a.bubbles === b.bubbles &&
+  a.sidebarPictures === b.sidebarPictures &&
   sameThemes(a.saved, b.saved);
 
 /** A draft's palettes, each colour checked here whoever made the draft; or the line that says why not. */
@@ -322,6 +324,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   function stored(): Appearance {
     const query = new URLSearchParams(host.search());
     const mode = query.get("theme") ?? host.read("theme");
+    const pictures = host.read("sidebarPictures");
     const bubbles = query.get("bubbles") ?? host.read("bubbles");
     const saved = readSavedThemes(host.read("saved-themes"));
     const chosen = { light: DEFAULT_THEME_ID, dark: DEFAULT_THEME_ID };
@@ -342,6 +345,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     return {
       mode: MODES.includes(mode as ModeChoice) ? (mode as ModeChoice) : "dark",
       ...chosen,
+      sidebarPictures: pictures === "small" || pictures === "large" ? pictures : "medium",
       bubbles: bubbles === "neutral" ? "neutral" : "accent",
       saved,
     };
@@ -379,6 +383,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     painted = Object.keys(tokens);
     root.dataset.theme = preview ? side : at.mode;
     root.dataset.palette = preview ? "preview" : theme.id;
+    root.dataset.sidebarPictures = at.sidebarPictures;
     if (at.bubbles === "neutral") root.dataset.bubbles = "neutral";
     else delete root.dataset.bubbles;
     // A preview is not what the window opens on.
@@ -424,6 +429,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       ["saved-themes", at.saved.length ? JSON.stringify(at.saved.map(savedRecord)) : null],
       ["themes", both ? null : JSON.stringify({ light: at.light, dark: at.dark })],
       ["theme", at.mode],
+      ["sidebarPictures", at.sidebarPictures === "medium" ? null : at.sidebarPictures],
       ["bubbles", at.bubbles === "accent" ? null : at.bubbles],
       ["paint", plain ? null : JSON.stringify({ light, dark })],
     ];
@@ -464,6 +470,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       next.light === was.light &&
       next.dark === was.dark &&
       next.bubbles === was.bubbles &&
+      next.sidebarPictures === was.sidebarPictures &&
       next.saved === was.saved
     )
       return true;
@@ -541,7 +548,9 @@ export function createAppearanceStore(host: AppearanceHost) {
         beside.set(id, copy.id);
       }
     }
-    const pick = <K extends "mode" | "light" | "dark" | "bubbles">(key: K): Appearance[K] =>
+    const pick = <K extends "mode" | "light" | "dark" | "bubbles" | "sidebarPictures">(
+      key: K,
+    ): Appearance[K] =>
       was[key] !== known[key] && next[key] === known[key] ? was[key] : next[key];
     const inUseOn = (side: Mode) => {
       let id = pick(side);
@@ -553,6 +562,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       light: inUseOn("light"),
       dark: inUseOn("dark"),
       bubbles: pick("bubbles"),
+      sidebarPictures: pick("sidebarPictures"),
       saved,
     };
     if (sameThemes(saved, was.saved)) merged.saved = was.saved;
@@ -581,7 +591,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       now.light !== was.light ||
       now.dark !== was.dark ||
       now.saved !== was.saved;
-    if (!used && now.bubbles === was.bubbles) return;
+    if (!used && now.bubbles === was.bubbles && now.sidebarPictures === was.sidebarPictures) return;
     if (used) picks = [];
     paint();
     for (const listener of listeners) listener();
@@ -714,6 +724,18 @@ export function createAppearanceStore(host: AppearanceHost) {
     chooseMode(mode: ModeChoice): boolean {
       return change({ ...read(), mode }, { pick: "mode" });
     },
+    chooseSidebarPictures(sidebarPictures: Appearance["sidebarPictures"]): boolean {
+      // Choosing an unsaved size again retries its save. A theme picked again stays no change (F-786).
+      if (sidebarPictures === read().sidebarPictures && base?.sidebarPictures !== sidebarPictures) {
+        const kept = save();
+        // A save can take in what another window wrote before its event came.
+        paint();
+        for (const listener of listeners) listener();
+        return kept;
+      }
+      return change({ ...read(), sidebarPictures });
+    },
+
     chooseBubbles(bubbles: Bubbles): boolean {
       return change({ ...read(), bubbles });
     },

@@ -53,6 +53,8 @@ export interface ThemeDesignerHost {
   backTo?(): string | undefined;
   /** The last pick undone: what was in use before it; with the store's line when for this session. */
   undoPick?(): void | { line: string };
+  /** The appearance shown now, which the designer's header draws its swatches and light in. */
+  mode?(): "light" | "dark";
   /** The id of the theme in use now, which a refinement asked now is about. */
   inUse?(): string;
   /** Whether the theme of `id` is still there, saved or built in. */

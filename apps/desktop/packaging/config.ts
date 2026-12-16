@@ -41,31 +41,6 @@ export function fuses(platform: string): FuseV1Config {
   };
 }
 
-/**
- * The helper that read OpenClaw's settings file (setup-effortless.md §3). The app no longer ships
- * it: it runs on its own engine. Only the setup code's own tests build it, until that code goes.
- */
-export const LOCAL_GATEWAY_HELPER = "ClawtrateLocalGateway";
-
-/** `xcrun`'s arguments that build it, for those tests. */
-export function localGatewayBuild(output: string): string[] {
-  return [
-    "clang",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-O2",
-    "-arch",
-    "arm64",
-    "-arch",
-    "x86_64",
-    "-mmacosx-version-min=12.0",
-    join(import.meta.dirname, "mac", "local-gateway.c"),
-    "-o",
-    output,
-  ];
-}
-
 /** Flip the fuses, then, on an unsigned macOS build, sign ad hoc so the app runs on Apple silicon. */
 export function afterPack(env: Env) {
   return async (context: AfterPackContext): Promise<void> => {

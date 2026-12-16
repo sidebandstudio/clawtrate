@@ -20,6 +20,7 @@ import { ASK_COMMANDS } from "./commands/ask.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COPY_COMMANDS } from "./commands/bot-copy.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
+import { ENGINE_UPDATE_COMMANDS } from "./commands/engine-update.ts";
 import { LINE_COMMANDS } from "./commands/lines.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
 import { EXTRA_COMMANDS } from "./commands/extras.ts";
@@ -97,6 +98,7 @@ export const ANSWERED: Handlers = {
   ...LINE_COMMANDS,
   ...ACCOUNT_COMMANDS,
   ...AGENT_COMMANDS,
+  ...ENGINE_UPDATE_COMMANDS,
   ...ASK_COMMANDS,
   ...IMPORT_COMMANDS,
   ...MODEL_COMMANDS,
@@ -169,7 +171,8 @@ export function createEngineSession(
     apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
       if (disposed) return Promise.reject(new Error("this viewer has disconnected"));
       const handler = ANSWERED[command.type] as
-        ((command: C, viewer: Viewer) => Promise<BridgeResultFor<C>>) | undefined;
+        | ((command: C, viewer: Viewer) => Promise<BridgeResultFor<C>>)
+        | undefined;
       if (handler === undefined) return Promise.reject(new NotAvailable());
       if (inFlight >= MAX_VIEWER_PENDING_COMMANDS) return Promise.reject(new Error(BUSY));
       inFlight += 1;

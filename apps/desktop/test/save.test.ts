@@ -59,6 +59,7 @@ vi.mock("electron", () => {
   }
   return {
     app,
+    autoUpdater: { on() {}, removeListener() {} },
     BrowserWindow,
     dialog: {
       showSaveDialog: (options: { defaultPath: string }) =>
@@ -80,6 +81,7 @@ vi.mock("electron", () => {
       destroy() {}
     },
     nativeTheme: { shouldUseDarkColors: false },
+    powerMonitor: { on() {}, removeListener() {} },
     session: {
       defaultSession: {
         setSpellCheckerLanguages() {},

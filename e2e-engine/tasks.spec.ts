@@ -16,7 +16,7 @@ async function openBot(page: Page, url: string, bot: string): Promise<void> {
   await page.goto(url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 }
 
@@ -38,12 +38,7 @@ async function newBot(page: Page, bot: string, url = URL): Promise<void> {
 /** A new bot's page, on a new task of its own from the rail's New menu. */
 async function newTask(page: Page, bot: string, url = URL): Promise<void> {
   await newBot(page, bot, url);
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
-    "title",
-    new RegExp(`^New task for ${bot} `),
-  );
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: `New task with ${bot}`, exact: true }).click();
   await expect(tasksOf(page, bot).locator('[data-testid="task"][aria-current="true"]')).toHaveCount(
     1,
   );
@@ -72,10 +67,10 @@ test("F-054 F-095: a new task takes a message, and its reply appears whole, once
 });
 
 test("F-054: Regenerate name on a task's menu is answered by the engine", async ({ page }) => {
-  await newTask(page, "Elm");
+  await newTask(page, "Savory");
   await send(page, "Say hello");
   await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1);
-  await tasksOf(page, "Elm").getByTestId("task").filter({ hasText: "Say hello" }).focus();
+  await tasksOf(page, "Savory").getByTestId("task").filter({ hasText: "Say hello" }).focus();
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Regenerate name" }).click();
   // The web host's scripted agent writes no names: the engine says so, in the menu's words.

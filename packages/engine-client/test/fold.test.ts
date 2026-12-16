@@ -747,7 +747,11 @@ describe("the shell and the connection", () => {
       canAdmin: false,
       connectedAt: 9,
       hello: 1,
+      pushKinds: false,
     });
+    expect(
+      welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
+    ).toBe(true);
     expect(refusal("protocol")).toMatchObject({
       code: "PROTOCOL_MISMATCH",
       protocol: { gateway: null, client: 1 },
@@ -1044,7 +1048,11 @@ describe("an ended run while the next turn's reply streams (#2590)", () => {
 
 describe("a turn's reply's place", () => {
   type Step =
-    { bot: string } | { command: string } | { steer: string } | { from: string } | { end: true };
+    | { bot: string }
+    | { command: string }
+    | { steer: string }
+    | { from: string }
+    | { end: true };
   /** A turn of `steps` in the engine's order, as this client saw them happen. */
   const turn = (steps: Step[]) => {
     let ordinal = 1;

@@ -31,7 +31,16 @@ import {
   themeQuestion,
   UNNAMED_THEME,
 } from "../src/appearance/designer/answer.ts";
-import { askableOf, choiceOf } from "../src/appearance/designer/choices.ts";
+import { themeCommandOf } from "../src/appearance/designer/theme-command.ts";
+import { askableOf, choiceOf, remembered, scaleOf } from "../src/appearance/designer/choices.ts";
+import {
+  FASTER,
+  HIGHER_COSTS,
+  levelLine,
+  levelName,
+  MORE_DETAIL,
+  QUALITY_LABEL,
+} from "../src/appearance/designer/EffortScale.tsx";
 import type {
   DesignedTheme,
   ThemeColours,
@@ -48,12 +57,22 @@ import {
   type DesignerSession,
 } from "../src/appearance/designer/session.ts";
 import {
+  askFromCard,
   COST_LINE,
+  costLine,
   DesignerCard,
+  stopFromCard,
   ThemeDesigner,
   NO_AGENT_LINE,
   unavailableLine,
 } from "../src/appearance/designer/ThemeDesigner.tsx";
+import {
+  designerProgress,
+  elapsedText,
+  statusOf,
+  STOPPED_LINE,
+} from "../src/appearance/designer/progress.ts";
+import { swatchesOf } from "../src/appearance/designer/light.ts";
 import { act, shownFor, subscriptionReplies, mountTheme } from "./theme-bridge.ts";
 
 const SIX: ThemeColours = {
@@ -770,7 +789,7 @@ const askableAccounts = (): AccountsState => ({
 describe("F-775: the picker", () => {
   it("uses a subscription's own models even when none are listed, else its agent's", () => {
     const accounts = askableAccounts();
-    const own = { ...accounts.models[1]!, id: "small", name: "Small", levels: ["low"] };
+    const own = { ...accounts.models[1]!, id: "small", name: "Small", levels: ["low", "high"] };
     const subscriptions = ["claude", "work"];
     const ownModels = { work: [accounts.models[0]!, own] };
     const shared = {
@@ -783,7 +802,7 @@ describe("F-775: the picker", () => {
       {
         subscription: "work",
         name: "Claude Code · Work",
-        models: [{ id: "small", name: "Small" }],
+        models: [{ id: "small", name: "Small", levels: ["low", "high"] }],
       },
     ]);
     expect(askableOf(accounts, { subscriptions, ownModels: { work: [] } })).toEqual([shared]);
@@ -859,18 +878,31 @@ describe("F-775: the card", () => {
     expect(html).not.toContain("Describe a theme,");
   });
 
-  it("while a question is out: the box held, Stop offered", async () => {
-    const held = heldBridge();
-    const session = designerSession(held.bridge);
-    session.type("midnight blue");
-    void session.ask(fakeHost().host, CHOICE);
-    const html = render(held.bridge, ["claude"]);
-    expect(html).toContain('aria-label="Stop creating theme"');
-    expect(html).toContain("readOnly");
-    expect(html).toContain("Designing…");
-    expect(html).not.toContain('aria-label="Apply and save theme"');
-    session.stop();
-  });
+  it.each(["designer", "/theme"])(
+    "while a question from %s is out, the box holds the words and offers Stop without a tool mark",
+    (source) => {
+      const held = heldBridge();
+      const session = designerSession(held.bridge);
+      const words = "midnight blue with mcp__clawtrate__make_bot";
+      if (source === "/theme") {
+        const command = themeCommandOf(`/theme ${words}`)!;
+        void session.ask(fakeHost().host, CHOICE, { ...command, fresh: true });
+      } else {
+        session.type(words);
+        void session.ask(fakeHost().host, CHOICE);
+      }
+      const html = render(held.bridge, ["claude"]);
+      expect(html).toContain('aria-label="Stop creating theme"');
+      expect(html).toContain("readOnly");
+      // The header carries the status; the line under the box keeps the plan line.
+      expect(html).toContain('<span role="status" aria-atomic="true">Designing colors</span>');
+      expect(html).not.toContain("Designing…");
+      expect(html).toContain(COST_LINE);
+      expect(html).not.toContain('alt="Clawtrate"');
+      expect(html).not.toContain('aria-label="Apply and save theme"');
+      session.stop();
+    },
+  );
 
   it("with a theme applied: the words, the reply, Undo and New, and Refine after New", async () => {
     const held = heldBridge();
@@ -1270,7 +1302,7 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
     designerSession(held.bridge).type("midnight blue");
     const html = render(held.bridge, ["claude"]);
     expect(html).not.toContain("isn&#x27;t available now");
-    expect(html).not.toContain('role="status"');
+    expect(html).not.toContain('<p role="status"');
   });
 
   it("puts the words on New over New's own, and parks words written to refine the theme in use", async () => {
@@ -1382,5 +1414,621 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
     } finally {
       await view.close();
     }
+  });
+});
+
+describe("the theme designer's Quality scale", () => {
+  const FIVE = ["low", "medium", "high", "xhigh", "max"];
+  const asks = { claude: { effort: true as const } };
+  /** Claude Code's Sonnet listing `levels`, on an engine stating effort for `stated`'s agents. */
+  const rows = (
+    levels: string[] | undefined,
+    stated: Record<string, { effort: true }> | null = asks,
+    defaultLevel?: string,
+  ) => {
+    const accounts = askableAccounts();
+    accounts.models = accounts.models.map((model) =>
+      model.id === "sonnet" && levels
+        ? { ...model, levels, defaultLevel: defaultLevel ?? null }
+        : model,
+    );
+    return askableOf(accounts, {
+      subscriptions: ["claude", "codex"],
+      ...(stated ? { asks: stated } : {}),
+    });
+  };
+
+  it("offers exactly the levels the model lists, in the model's order, starting at its own default", () => {
+    const listed = ["max", "low", "minimal", "high"];
+    expect(scaleOf(rows(listed, asks, "low"), CHOICE)).toEqual({ levels: listed, level: "low" });
+    expect(scaleOf(rows(FIVE, asks, "high"), CHOICE)).toEqual({ levels: FIVE, level: "high" });
+    // A model naming no default starts at Medium where it lists that, else at its lowest level.
+    expect(scaleOf(rows(FIVE), CHOICE)?.level).toBe("medium");
+    expect(scaleOf(rows(["high", "low", "medium"]), CHOICE)?.level).toBe("medium");
+    expect(scaleOf(rows(["high", "max"]), CHOICE)?.level).toBe("high");
+    expect(scaleOf(rows(["low", "xhigh"], asks, "ultra"), CHOICE)?.level).toBe("low");
+    // Each level once, plain text only.
+    expect(scaleOf(rows(["low", "low", "", "x".repeat(101), "high"]), CHOICE)?.levels).toEqual([
+      "low",
+      "high",
+    ]);
+  });
+
+  it("shows no scale for a model that lists none or one, or where the engine doesn't state effort for its agent", () => {
+    expect(scaleOf(rows([]), CHOICE)).toBeNull();
+    expect(scaleOf(rows(["high"], asks, "high"), CHOICE)).toBeNull();
+    expect(choiceOf(rows(["high"]), { ...CHOICE, effort: "high" })).not.toHaveProperty("effort");
+    expect(scaleOf(rows(undefined), CHOICE)).toBeNull();
+    expect(scaleOf(rows(FIVE, null), CHOICE)).toBeNull();
+    expect(scaleOf(rows(FIVE, { codex: { effort: true } }), CHOICE)).toBeNull();
+    // Without a scale, nothing is sent: the choice carries no level, even one kept for it.
+    expect(choiceOf(rows(FIVE, null), { ...CHOICE, effort: "max" })).not.toHaveProperty("effort");
+    expect(choiceOf(rows([]), { ...CHOICE, effort: "max" })).not.toHaveProperty("effort");
+    expect(choiceOf(rows(FIVE), { ...CHOICE, effort: "max" })).toMatchObject({ effort: "max" });
+    expect(choiceOf(rows(FIVE), { ...CHOICE, effort: "ultra" })).not.toHaveProperty("effort");
+  });
+
+  it("names each level and what it does in one place, and says under the box what a higher level costs", () => {
+    expect(FIVE.map(levelName)).toEqual(["Low", "Medium", "High", "Extra high", "Max"]);
+    expect(FIVE.map(levelLine)).toEqual([
+      "Make a quick first pass.",
+      "Balance speed and detail.",
+      "Check the colors and contrast.",
+      "Compare designs and refine the details.",
+      "Take extra time to review the whole design.",
+    ]);
+    expect(costLine(true)).toBe(
+      "Uses your plan, like any message. Higher effort can take longer and cost more.",
+    );
+    expect(costLine(false)).toBe(COST_LINE);
+    // A level the design has no name for goes by the model's own, as a bot's Effort menu shows it,
+    // with no tip.
+    expect(levelName("minimal")).toBe("Minimal");
+    expect(levelLine("minimal")).toBeUndefined();
+    expect(levelName("toString")).toBe("ToString");
+  });
+
+  it("shows the engine's refusal of a level as it comes, and keeps the words", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const asking = session.ask(host, { ...CHOICE, effort: "max" });
+    expect(sent.at(-1)).toMatchObject({ type: "askAgent", effort: "max" });
+    const line = "That model doesn't offer this quality level. Choose another level.";
+    answer({ kind: "effort-not-offered", refused: line });
+    expect(await asking).toEqual({ failure: line });
+    expect(session.get()).toMatchObject({ failure: line, question: "midnight blue" });
+    expect(did).toEqual([]);
+  });
+
+  /** Storage of the test's own, holding `kept` as the designer's remembered choice. */
+  const storage = (kept?: object) => {
+    const items = new Map<string, string>();
+    if (kept) items.set("clawtrate.themeDesigner", JSON.stringify(kept));
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+    });
+    return () => JSON.parse(items.get("clawtrate.themeDesigner") ?? "null") as unknown;
+  };
+
+  /** The card on Work's models; each of `levels` by model id; the engine states effort. */
+  async function card(
+    levels: Record<string, { levels: string[]; defaultLevel?: string }>,
+    kept?: object,
+    stated: unknown = asks,
+  ) {
+    const { host, did } = fakeHost();
+    const view = await mountTheme(createElement(ThemeDesigner, { host }), askableAccounts(), [
+      "old",
+      "new",
+    ]);
+    const stored = storage(kept ?? { subscription: "work", model: "old" });
+    view.question.levels = levels;
+    view.question.asks = stated;
+    await view.refresh(["old", "new"]);
+    const find = (match: (node: { type: unknown; props: Record<string, unknown> }) => boolean) =>
+      view.tree.root.findAll(match)[0];
+    const slider = () => find((node) => node.type === "input" && node.props.type === "range");
+    const text = () => JSON.stringify(view.tree.toJSON());
+    return {
+      view,
+      did,
+      stored,
+      slider,
+      text,
+      /** The level the scale stands at, by its value as a reader hears it. */
+      shown: () => slider()?.props["aria-valuetext"],
+      /** The line under the box. */
+      under: () =>
+        view.tree.root
+          .findAll((node) => node.type === "p" && node.props.className === "td-cost")
+          .map((node) => node.children.join(""))[0],
+      stops: () => Number(slider()?.props.max) + 1,
+      move: (index: number) =>
+        act(() =>
+          (slider()!.props.onChange as (event: unknown) => void)({
+            target: { value: String(index) },
+          }),
+        ),
+      press: (name: string) =>
+        act(() =>
+          (
+            find((node) => node.type === "button" && node.props.children === name)!.props
+              .onClick as () => void
+          )(),
+        ),
+      choose: (model: string) =>
+        act(() =>
+          (
+            find((node) => typeof node.props.onChoose === "function")!.props.onChoose as (
+              choice: object,
+            ) => void
+          )({ subscription: "work", model }),
+        ),
+      async send(words: string) {
+        const session = designerSession(view.bridge);
+        await act(() => session.type(words));
+        await act(async () => {
+          (find((node) => node.type === "form")!.props.onSubmit as (event: object) => void)({
+            preventDefault() {},
+          });
+          await flush();
+        });
+        return view.asked.at(-1);
+      },
+    };
+  }
+
+  it("is one slider named Quality, its value the level shown, with the stops the model lists", async () => {
+    const at = await card({ old: { levels: FIVE, defaultLevel: "medium" } });
+    try {
+      const slider = at.slider()!;
+      expect(at.stops()).toBe(5);
+      expect(slider.props.value).toBe(1);
+      expect(at.shown()).toBe("Medium");
+      const named = at.view.tree.root.findAll(
+        (node) => node.props.id === slider.props["aria-labelledby"],
+      );
+      expect(named.map((node) => node.children.join(""))).toEqual([QUALITY_LABEL]);
+      // The level's line is its tip, which describes the slider; the cost goes under the box.
+      const tip = at.view.tree.root.findAll(
+        (node) => node.props.id === slider.props["aria-describedby"],
+      );
+      expect(tip.map((node) => [node.props.role, node.children.join("")])).toEqual([
+        ["tooltip", "Balance speed and detail."],
+      ]);
+      expect(at.under()).toBe(costLine(true));
+      // It sits in the bar, between the model and Surprise me.
+      type Drawn = { props: { className?: string }; children: (Drawn | string)[] | null };
+      const find = (node: Drawn | string, name: string): Drawn | undefined =>
+        typeof node === "string"
+          ? undefined
+          : node.props.className === name
+            ? node
+            : (node.children ?? []).map((child) => find(child, name)).find(Boolean);
+      const bar = find(at.view.tree.toJSON() as Drawn, "td-bar")!;
+      expect(bar.children!.map((child) => (child as Drawn).props.className).slice(0, 3)).toEqual([
+        "td-pick",
+        "td-quality",
+        "td-link td-surprise",
+      ]);
+      // The ends are for a pointer: hidden from readers and out of the order of keys.
+      for (const end of [FASTER, MORE_DETAIL]) {
+        const button = at.view.tree.root.findAll(
+          (node) => node.type === "button" && node.props.children === end,
+        )[0]!;
+        expect(button.props).toMatchObject({ tabIndex: -1, "aria-hidden": "true" });
+      }
+      await at.press(MORE_DETAIL);
+      expect(at.shown()).toBe("Max");
+      await at.press(FASTER);
+      expect(at.shown()).toBe("Low");
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("sends the level on the scale as each question is sent: New, then a refinement at another level", async () => {
+    const at = await card({ old: { levels: FIVE, defaultLevel: "high" } });
+    try {
+      // Never moved: the level shown, the model's own default.
+      at.view.question.end = { answer: MIDNIGHT };
+      expect(await at.send("midnight blue")).toMatchObject({
+        type: "askAgent",
+        model: "old",
+        effort: "high",
+      });
+      expect(at.did).toEqual(["keep Midnight Gold"]);
+      // A refinement uses the level on the scale now, not the one that made the theme.
+      await at.move(4);
+      expect(at.stored()).toMatchObject({ subscription: "work", model: "old", effort: "max" });
+      expect(await at.send("a warmer sidebar")).toMatchObject({ effort: "max" });
+      expect(at.did.at(-1)).toBe("refine Midnight Gold");
+      await at.move(0);
+      expect(await at.send("cooler")).toMatchObject({ effort: "low" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("shows no scale and sends no level for a model that lists one level, or none", async () => {
+    const at = await card(
+      { new: { levels: FIVE }, old: { levels: ["high"], defaultLevel: "high" } },
+      { subscription: "work", model: "new" },
+    );
+    try {
+      expect(at.stops()).toBe(5);
+      await at.choose("old");
+      expect(at.slider()).toBeUndefined();
+      expect(at.under()).toBe(COST_LINE);
+      expect(await at.send("midnight blue")).not.toHaveProperty("effort");
+      at.view.question.levels = { new: { levels: FIVE } };
+      await at.view.refresh(["old", "new"]);
+      expect(at.slider()).toBeUndefined();
+      expect(at.text()).not.toContain(QUALITY_LABEL);
+      expect(at.text()).not.toContain(HIGHER_COSTS);
+      expect(await at.send("midnight blue")).not.toHaveProperty("effort");
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("shows no scale and sends no level where the engine doesn't state effort for the agent", async () => {
+    const at = await card(
+      { old: { levels: FIVE } },
+      { subscription: "work", model: "old", effort: "max" },
+    );
+    try {
+      expect(at.shown()).toBe("Max");
+      for (const stated of [undefined, { codex: { effort: true } }]) {
+        at.view.question.asks = stated;
+        await at.view.refresh(["old", "new"]);
+        expect(at.slider()).toBeUndefined();
+        expect(await at.send("midnight blue")).not.toHaveProperty("effort");
+      }
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("forgets, without a word, a kept level the model no longer lists, and starts at its default", async () => {
+    const at = await card(
+      { old: { levels: ["low", "medium", "high"], defaultLevel: "medium" } },
+      { subscription: "work", model: "old", name: "Claude Code · Work", effort: "max" },
+    );
+    try {
+      expect(at.shown()).toBe("Medium");
+      expect(at.stored()).toEqual({
+        subscription: "work",
+        model: "old",
+        name: "Claude Code · Work",
+      });
+      expect(remembered()).not.toHaveProperty("effort");
+      expect(at.view.tree.root.findAll((node) => node.props.role === "alert")).toEqual([]);
+      expect(await at.send("midnight blue")).toMatchObject({ effort: "medium" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("never brings back a level kept for a model the card no longer shows", async () => {
+    // The saved model is gone: the card falls back to Sonnet, at its own default, Medium.
+    const at = await card(
+      {
+        sonnet: { levels: ["low", "medium"], defaultLevel: "medium" },
+        new: { levels: ["low", "high", "max"], defaultLevel: "low" },
+      },
+      { subscription: "work", model: "gone", name: "Claude Code · Work", effort: "max" },
+    );
+    try {
+      expect(at.view.picker()).toBe("Choose theme model: Claude Code, Sonnet");
+      expect(at.shown()).toBe("Medium");
+      await at.choose("new");
+      // The new model's own default, not the Max kept for the gone one.
+      expect(at.shown()).toBe("Low");
+      expect(at.stored()).toEqual({
+        subscription: "work",
+        model: "new",
+        name: "Claude Code · Work",
+      });
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("with the saved model missing and the card fallen back, choosing a model offering Low and Max doesn't bring back the hidden Max", async () => {
+    const at = await card(
+      {
+        sonnet: { levels: ["low", "high"], defaultLevel: "high" },
+        new: { levels: ["low", "max"], defaultLevel: "low" },
+      },
+      { subscription: "work", model: "gone", effort: "max" },
+    );
+    try {
+      expect(at.shown()).toBe("High");
+      await at.choose("new");
+      expect(at.shown()).toBe("Low");
+      expect(at.stored()).not.toHaveProperty("effort");
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("still carries a level the person chose to a model that lists it, and keeps it", async () => {
+    const at = await card({
+      old: { levels: FIVE, defaultLevel: "medium" },
+      new: { levels: ["low", "max"], defaultLevel: "low" },
+    });
+    try {
+      await at.press(MORE_DETAIL);
+      expect(at.stored()).toMatchObject({ model: "old", effort: "max" });
+      await at.choose("new");
+      expect(at.shown()).toBe("Max");
+      expect(at.stored()).toMatchObject({ model: "new", effort: "max" });
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "max" });
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("doesn't carry a level the scale only started at: the next model shows and sends its own default", async () => {
+    const at = await card({
+      old: { levels: FIVE, defaultLevel: "high" },
+      new: { levels: ["low", "high"], defaultLevel: "low" },
+    });
+    try {
+      expect(at.shown()).toBe("High");
+      await at.choose("new");
+      // High was never chosen, though the next model lists it.
+      expect(at.shown()).toBe("Low");
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "low" });
+      expect(at.stored()).not.toHaveProperty("effort");
+    } finally {
+      await at.view.close();
+    }
+  });
+
+  it("re-reads the levels when the model changes: the level chosen stays where it is listed, else the model's default", async () => {
+    const at = await card({
+      old: { levels: FIVE, defaultLevel: "high" },
+      new: { levels: ["low", "medium", "max"], defaultLevel: "medium" },
+    });
+    try {
+      await at.move(4);
+      await at.choose("new");
+      expect(at.stops()).toBe(3);
+      expect(at.shown()).toBe("Max");
+      expect(at.stored()).toMatchObject({ model: "new", effort: "max" });
+      await at.choose("old");
+      await at.move(3);
+      expect(at.shown()).toBe("Extra high");
+      await at.choose("new");
+      // Extra high isn't offered there: the scale starts at that model's own default, and nothing
+      // is kept for it.
+      expect(at.shown()).toBe("Medium");
+      expect(at.stored()).toEqual({
+        subscription: "work",
+        model: "new",
+        name: "Claude Code · Work",
+      });
+      expect(await at.send("midnight blue")).toMatchObject({ model: "new", effort: "medium" });
+    } finally {
+      await at.view.close();
+    }
+  });
+});
+
+describe("the theme designer's header", () => {
+  /** The header's words, between its tags, from a render of the card. */
+  const header = (html: string) =>
+    /<div class="td-header"[\s\S]*?<\/strong>[\s\S]*?<\/div><\/div>/.exec(html)![0];
+  /** A clock the test moves, from 0. */
+  const clock = () => {
+    let at = 0;
+    return { now: () => at, set: (ms: number) => void (at = ms) };
+  };
+
+  it("says what each question makes for the whole wait", () => {
+    expect(statusOf("new")).toBe("Designing colors");
+    expect(statusOf("refine")).toBe("Refining theme");
+  });
+
+  it("at rest names the theme in use; after New, a new theme with a prompt to start", () => {
+    const held = heldBridge();
+    const { host } = fakeHost();
+    let html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('<span role="status" aria-atomic="true">Current theme</span>');
+    expect(html).toContain('<strong title="Midnight Gold">Midnight Gold</strong>');
+    expect(html).toContain('data-phase="rest"');
+    expect(html).not.toContain("td-swatches");
+    expect(html).not.toContain('role="timer"');
+    designerSession(held.bridge).startNew(host);
+    html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('<strong title="New theme">New theme</strong>');
+    expect(html).toContain("Start with a prompt.");
+    expect(html).not.toContain("Current theme");
+  });
+
+  it("reads Designing colors for a new theme and Refining theme for a refinement, with the time from the send", async () => {
+    const held = heldBridge();
+    const { host } = fakeHost();
+    const time = clock();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session, time.now);
+    time.set(5_000);
+    session.type("midnight blue");
+    const first = askFromCard(session, progress, host, CHOICE);
+    let html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('<span role="status" aria-atomic="true">Designing colors</span>');
+    expect(html).toContain('<strong title="New theme">New theme</strong>');
+    expect(html).toContain('<span role="timer" aria-live="off" class="td-duration">0:00</span>');
+    expect(html).toContain('data-phase="waiting"');
+    time.set(5_000 + 61_000);
+    expect(header(render(held.bridge, ["claude"], host))).toContain(">1:01</span>");
+    held.answer({ answer: MIDNIGHT });
+    await first;
+
+    // A theme made here is in use: the next question refines it, timed from its own send.
+    time.set(200_000);
+    session.type("a warmer sidebar");
+    const second = askFromCard(session, progress, host, CHOICE);
+    time.set(200_000 + 59_999);
+    html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('<span role="status" aria-atomic="true">Refining theme</span>');
+    expect(html).toContain('<strong title="Midnight Gold">Midnight Gold</strong>');
+    expect(html).toContain(">0:59</span>");
+    stopFromCard(session, progress);
+    await second;
+  });
+
+  it("heads the card, above its title row", () => {
+    const html = render(heldBridge().bridge, ["claude"]);
+    expect(html.indexOf('class="td-header"')).toBeGreaterThan(-1);
+    expect(html.indexOf('class="td-header"')).toBeLessThan(html.indexOf('class="td-top"'));
+  });
+
+  it("turns New and Refine off while a question is out, so only Stop ends it", async () => {
+    const { session, card } = await designed();
+    const progress = designerProgress(session);
+    const host = fakeHost().host;
+    session.type("a warmer sidebar");
+    void askFromCard(session, progress, host, CHOICE);
+    expect(card()).toMatch(
+      /<button type="button" class="td-link" title="Start a new theme" disabled="">/,
+    );
+    stopFromCard(session, progress);
+    expect(card()).toMatch(/<button type="button" class="td-link" title="Start a new theme">/);
+    session.startNew();
+    session.type("a foggy morning");
+    void askFromCard(session, progress, host, CHOICE);
+    expect(card()).toMatch(
+      /<button type="button" class="td-link" title="Refine the current theme" disabled="">/,
+    );
+    stopFromCard(session, progress);
+  });
+
+  it("writes the time waited as m:ss from a start and a clock", () => {
+    expect(elapsedText(1_000, 1_000)).toBe("0:00");
+    expect(elapsedText(1_000, 60_999)).toBe("0:59");
+    expect(elapsedText(1_000, 61_000)).toBe("1:00");
+    expect(elapsedText(0, (61 * 60 + 5) * 1000)).toBe("61:05");
+  });
+
+  it("shows no timer for a question it did not see sent", () => {
+    const held = heldBridge();
+    const { host } = fakeHost();
+    const session = designerSession(held.bridge);
+    session.type("midnight blue");
+    void session.ask(host, CHOICE);
+    const html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain("Designing colors");
+    expect(html).not.toContain('role="timer"');
+    session.stop();
+  });
+
+  it("after Stop says it stopped, quietly, and what was typed stays", async () => {
+    const held = heldBridge();
+    const { host, did } = fakeHost();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    session.type("midnight blue");
+    const asking = askFromCard(session, progress, host, CHOICE);
+    stopFromCard(session, progress);
+    // The stop is the session's own, unchanged: the question, then one stop, and nothing more.
+    expect(held.sent.map((command) => command.type)).toEqual(["askAgent", "stopAskingAgent"]);
+    await asking;
+    const html = render(held.bridge, ["claude"], host);
+    expect(STOPPED_LINE).toBe("Stopped designing the theme");
+    expect(html).toContain('<p role="status" class="td-none">Stopped designing the theme</p>');
+    expect(html).not.toContain('role="alert"');
+    expect(html).toContain(">midnight blue</textarea>");
+    expect(header(html)).toContain('<span role="status" aria-atomic="true">Current theme</span>');
+    expect(did).toEqual([]);
+    // Typing again: the line has done its work.
+    session.type("midnight blue, darker");
+    expect(render(held.bridge, ["claude"], host)).not.toContain(STOPPED_LINE);
+  });
+
+  it("changes nothing when an answer comes after Stop", async () => {
+    const held = heldBridge();
+    const { host, did } = fakeHost();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    const shown = progress.show(host);
+    session.type("midnight blue");
+    void askFromCard(session, progress, host, CHOICE);
+    stopFromCard(session, progress);
+    const before = progress.get();
+    const html = render(held.bridge, ["claude"], host);
+    // The fixture's engine already answered Stop; this one comes late.
+    held.answer({ answer: { ...MIDNIGHT, name: "Too Late" } });
+    await flush();
+    expect(progress.get()).toBe(before);
+    expect(render(held.bridge, ["claude"], host)).toBe(html);
+    expect(did).toEqual([]);
+    shown();
+  });
+
+  it("shows the answer's name and six swatches, in their order, while the answer is revealed", async () => {
+    expect(swatchesOf(MIDNIGHT, "dark")).toEqual([
+      "#101828",
+      "#0b1220",
+      "#7d93c7",
+      "#d4a84b",
+      "#26334d",
+      "#f2ede1",
+    ]);
+    expect(swatchesOf(MIDNIGHT, "light")).toEqual([
+      "#f7f3ea",
+      "#0b1220",
+      "#7d93c7",
+      "#d4a84b",
+      "#26334d",
+      "#1d2433",
+    ]);
+    const held = heldBridge();
+    const { host } = fakeHost(undefined, { ...MIDNIGHT, name: "Clawtrate" });
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    const shown = progress.show(host);
+    session.type("midnight blue");
+    const asking = askFromCard(session, progress, host, CHOICE);
+    held.answer({ answer: MIDNIGHT });
+    await asking;
+    let html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('data-phase="arrived"');
+    expect(html).toContain('<span role="status" aria-atomic="true">Current theme</span>');
+    expect(html).toContain('<strong title="Midnight Gold">Midnight Gold</strong>');
+    expect(html).toContain(
+      'role="img" aria-label="Designer palette #101828, #0b1220, #7d93c7, #d4a84b, #26334d, #f2ede1"',
+    );
+    expect([...html.matchAll(/background:(#[0-9a-f]{6})/g)].map((found) => found[1])).toEqual(
+      swatchesOf(MIDNIGHT, "dark"),
+    );
+    // Once the reveal is over, the header rests on the name, with no swatches.
+    progress.revealed(progress.get().run);
+    html = header(render(held.bridge, ["claude"], host));
+    expect(html).toContain('data-phase="rest"');
+    expect(html).toContain("Midnight Gold");
+    expect(html).not.toContain("td-swatches");
+    shown();
+  });
+
+  it("never reveals an answer that came while no card was shown", async () => {
+    const held = heldBridge();
+    const { host } = fakeHost();
+    const session = designerSession(held.bridge);
+    const progress = designerProgress(session);
+    session.type("midnight blue");
+    const asking = askFromCard(session, progress, host, CHOICE);
+    held.answer({ answer: MIDNIGHT });
+    await asking;
+    expect(progress.get().arrived).toBeNull();
+    expect(header(render(held.bridge, ["claude"], host))).toContain('data-phase="rest"');
   });
 });

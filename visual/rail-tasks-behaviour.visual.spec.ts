@@ -16,7 +16,7 @@ test.use(contextFor(WIDE, "light"));
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "Bots" });
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 const tasksOf = (page: Page, name: string) =>
   page.getByRole("list", { name: `${name}'s tasks` }).getByTestId("task");
 const taskRow = (page: Page, title: string) =>
@@ -32,24 +32,19 @@ const sent = (page: Page, type: string) =>
   );
 
 async function taskMenu(page: Page, title: string) {
+  if (!(await taskRow(page, title).isVisible()))
+    await page.locator(".show-all[aria-expanded=false]").click();
   await taskRow(page, title).focus();
   await page.keyboard.press("Shift+F10");
   await expect(page.getByRole("menu", { name: new RegExp(`^${title}`) })).toBeVisible();
 }
 
-test("F-012 F-054: on a writing connection New task heads the open bot's tasks, and the bots' + adds a bot; New task creates an empty task, selects it and focuses its composer", async ({
+test("F-012 F-054: on a writing connection each bot has a New task button, and the bots' + adds a bot; New task creates an empty task, selects it and focuses its composer", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
-  const head = page.locator(".rail-tasks-head");
-  await expect(head.getByRole("heading", { name: "Tasks" })).toHaveAttribute(
-    "title",
-    "Otto's tasks",
-  );
-  const create = head.getByTestId("new-task-row");
-  await expect(create).toHaveAccessibleName("New task");
-  await expect(create).toHaveAttribute("title", "New task for Otto (⌥T)");
-  // At the right of the heading, beside the bots' own + above.
+  const create = page.getByRole("button", { name: "New task with Otto" });
+  await expect(create).toHaveAttribute("title", "New task with Otto");
   const [c, r] = await Promise.all([create.boundingBox(), rail(page).boundingBox()]);
   expect(r!.x + r!.width - (c!.x + c!.width)).toBeLessThan(20);
   const plus = page.locator(".rail-bots-head").getByTestId("plus");
@@ -71,7 +66,7 @@ test("F-012 F-054: on a writing connection New task heads the open bot's tasks, 
   expect(await sent(page, "newTask")).toEqual([{ type: "newTask", botId: "otto", label: null }]);
 });
 
-test("F-054: Show all lists the rest of the open bot's tasks, says it is open, and turns its chevron down", async ({
+test("F-054: Show more lists the rest of the open bot's tasks, says it is open, and turns its chevron down", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO}`, "light");
@@ -81,18 +76,18 @@ test("F-054: Show all lists the rest of the open bot's tasks, says it is open, a
       const m = new DOMMatrix(getComputedStyle(icon).transform);
       return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
     });
-  await expect(more).toHaveAccessibleName("Show all 15");
+  await expect(more).toHaveAccessibleName("Show 11 more");
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect.poll(turn).toBe(0);
   await more.click();
   // Fourteen tasks and Main.
   await expect(tasksOf(page, "Otto")).toHaveCount(14);
-  await expect(more).toHaveAccessibleName("Show fewer");
+  await expect(more).toHaveAccessibleName("Show less");
   await expect(more).toHaveAttribute("aria-expanded", "true");
   await expect.poll(turn).toBe(90);
 });
 
-test("F-054: New task from the bot's menu, from the head of its tasks and with ⌥T, each selects the new task with focus in its composer", async ({
+test("F-054: New task from the bot's menu, from its row and with ⌥T, each selects the new task with focus in its composer", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -102,8 +97,7 @@ test("F-054: New task from the bot's menu, from the head of its tasks and with �
   await page.getByRole("menuitem", { name: "New task" }).click();
   await expect(page.locator(".composer-input")).toBeFocused();
   await expect(tasksOf(page, "Juniper").first()).toHaveAttribute("aria-current", "true");
-  // New task at the head of the open bot's tasks.
-  await page.getByTestId("new-task-row").first().click();
+  await page.getByRole("button", { name: "New task with Juniper" }).click();
   await expect(page.locator(".composer-input")).toBeFocused();
   expect((await sent(page, "newTask")).length).toBe(2);
   // The shortcut, from anywhere.
@@ -118,21 +112,19 @@ test("F-054: one create per activation, however fast the presses; one read per o
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
   // Two clicks dispatched in the same moment, before any answer.
-  await page
-    .getByTestId("new-task-row")
-    .first()
-    .evaluate((row: HTMLElement) => {
-      row.click();
-      row.click();
-    });
+  await page.getByRole("button", { name: "New task with Otto" }).evaluate((row: HTMLElement) => {
+    row.click();
+    row.click();
+  });
   await expect(page.locator(".composer-input")).toBeFocused();
   await expect(tasksOf(page, "Otto").filter({ hasText: "New task" })).toHaveCount(1);
   expect(await sent(page, "newTask")).toHaveLength(1);
   // A double-click once that one is made: one more.
-  await page.getByTestId("new-task-row").first().dblclick();
+  await page.getByRole("button", { name: "New task with Otto" }).dblclick();
   await expect.poll(async () => (await sent(page, "newTask")).length).toBe(2);
   await expect(page.locator(".composer-input")).toBeFocused();
   await expect(tasksOf(page, "Otto").filter({ hasText: "New task" })).toHaveCount(2);
+  await page.locator(".show-all").click();
   // Opening an unread task: one read, though the row changes as it is read.
   await taskRow(page, "Weekly backup check").click();
   await expect(taskRow(page, "Weekly backup check").locator(".unread-dot")).toHaveCount(0);
@@ -440,6 +432,7 @@ test("F-769 F-770: Settle: a task that starts working as the circle's settle goe
       return invoke(command);
     };
   });
+  await page.locator(".show-all").click();
   await page
     .getByRole("list", { name: "Otto's tasks" })
     .getByRole("button", { name: /^Settle Certificate renewal/ })
@@ -475,6 +468,7 @@ test("F-769: Settle: a settle that really fails keeps the red notice with the ta
   await page.evaluate(() =>
     (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.refuse("archiveTask"),
   );
+  await page.locator(".show-all").click();
   await page
     .getByRole("list", { name: "Otto's tasks" })
     .getByRole("button", { name: /^Settle Certificate renewal/ })
@@ -526,7 +520,7 @@ test("F-054: a double-click's second click creates nothing, however fast the fir
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
-  const row = page.getByTestId("new-task-row").first();
+  const row = page.getByRole("button", { name: "New task with Otto" });
   // The first click's create is answered before the gesture's second click lands.
   await row.evaluate((el) =>
     el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
@@ -724,6 +718,7 @@ test("F-056: double-click or F2 renames in place; Enter renames, Escape keeps th
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
   // F2 from the keyboard, Escape keeps the name.
+  await page.locator(".show-all").click();
   await taskRow(page, "Certificate renewal").focus();
   await page.keyboard.press("F2");
   const field = page.getByRole("textbox", { name: "Rename Certificate renewal warning" });
@@ -778,6 +773,7 @@ test("F-056: a rename in place sends where its row was listed when the rename be
         ).clawtrateFixture.getState().discovery.tasksRead,
     );
   const before = await listed();
+  await page.locator(".show-all").click();
   await taskRow(page, "Router firmware").focus();
   await page.keyboard.press("F2");
   const field = page.getByRole("textbox", { name: "Rename Router firmware" });
@@ -1075,7 +1071,7 @@ test("F-014 F-016: Pin and Move to change the gateway's arrangement; sections ar
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
   await bot(page, "Juniper").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pin" }).click();
-  await expect(page.getByRole("list", { name: "Pinned bots" }).locator(".pin")).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "Pinned bots" }).locator(".bot")).toHaveCount(1);
   await expect(bot(page, "Juniper")).toBeFocused();
   expect(await sent(page, "changeSidebar")).toEqual([
     expect.objectContaining({ change: { op: "pin", botId: "clawtrate-main-bot", pinned: true } }),
@@ -1108,6 +1104,23 @@ test("F-014 F-016: Pin and Move to change the gateway's arrangement; sections ar
   await expect(section.getByTestId("bot")).toHaveCount(1);
 });
 
+test("Main offers Pin, Mark and a link only after the bot lists it", async ({ page }) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  const main = page.getByTestId("main-task");
+  await expect(main).toHaveAttribute("draggable", "false");
+  await main.press("Shift+F10");
+  const items = page.getByRole("menuitem");
+  await expect(items).toHaveCount(1);
+  await expect(items).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await bot(page, "Marlow").click();
+  await page
+    .getByRole("list", { name: "Marlow's tasks" })
+    .getByTestId("main-task")
+    .press("Shift+F10");
+  await expect(items).toHaveText(["Pin", /Mark as/, "Copy link"]);
+});
+
 test("F-014: a task's Pin puts it first under its bot with a pin, and Unpin puts it back", async ({
   page,
 }) => {
@@ -1116,9 +1129,11 @@ test("F-014: a task's Pin puts it first under its bot with a pin, and Unpin puts
   await page.getByRole("menuitem", { name: "Pin" }).click();
   await expect(tasksOf(page, "Otto").first()).toHaveAccessibleName(/^Router firmware, pinned/);
   await expect(tasksOf(page, "Otto").first()).toBeFocused();
+  await page.getByRole("button", { name: "Show less" }).click();
   await taskMenu(page, "Router firmware");
   await page.getByRole("menuitem", { name: "Unpin" }).click();
-  await expect(tasksOf(page, "Otto").first()).not.toHaveAccessibleName(/^Router firmware/);
+  await expect(taskRow(page, "Router firmware")).toHaveCount(0);
+  await expect(bot(page, "Otto")).toBeFocused();
 });
 
 test("F-021 F-057: a waiting creature asks with a question beside it, with no words on its row, its waiting task says it needs you, and a stopped or queued task its own mark", async ({
@@ -1137,6 +1152,7 @@ test("F-021 F-057: a waiting creature asks with a question beside it, with no wo
   await bot(page, "Pip").focus();
   await page.keyboard.press("ArrowRight");
   const pip = tasksOf(page, "Pip");
+  await page.getByRole("list", { name: "Pip's tasks" }).locator(".show-all").click();
   await expect(pip.filter({ hasText: "Reading list" })).toHaveAccessibleName(/, stopped$/);
   await expect(pip.filter({ hasText: "Reading list" }).locator(".glyph")).toHaveAttribute(
     "data-state",
@@ -1243,7 +1259,7 @@ test.describe("on a phone", () => {
     expect(first.y).toBeGreaterThan((await bot(page, "Otto").boundingBox())!.y);
     // A visible control for every bot's and every task's menu, at least 44 px, read once the task
     // block's own entrance is over: a box read through a moving transform comes back a hair short.
-    for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list").all())
+    for (const moving of await page.locator(".bot-chats").all())
       await moving.evaluate((element) =>
         Promise.all(element.getAnimations().map((animation) => animation.finished)),
       );
@@ -1253,7 +1269,7 @@ test.describe("on a phone", () => {
       expect(size.height).toBeGreaterThanOrEqual(44);
       await expect(control).toBeVisible();
     }
-    await expect(page.locator(".bot-group > .row-more")).toHaveCount(5);
+    await expect(page.locator(".bot-head > .row-more")).toHaveCount(5);
     const rows = page.getByTestId("task-list").first().locator(".task:not(.task-more)");
     await expect(page.getByTestId("task-list").first().locator(".row-more")).toHaveCount(
       await rows.count(),
@@ -1307,7 +1323,7 @@ test("Regenerate name (#1673): offered only on a task Clawtrate made; the row wo
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Regenerate name" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Otto" }).click();
   await expect(page.locator(".title-pill-task")).toHaveText("New task");
   const fixture = (call: "holdRail" | "releaseRail" | "refuse") =>
     page.evaluate((call) => {

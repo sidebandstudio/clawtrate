@@ -1,0 +1,12 @@
+- region "Theme designer":
+  - status: Current theme
+  - strong: Clawtrate
+  - heading "Theme designer" [level=4]
+  - textbox "Describe a theme":
+    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+  - 'button "Choose theme model: Claude Code, Sonnet"': Sonnet
+  - text: Quality Max
+  - slider "Quality": "4"
+  - button "Surprise me"
+  - button "Apply and save theme" [disabled]
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.

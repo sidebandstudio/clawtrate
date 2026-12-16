@@ -129,6 +129,8 @@ export type ConnectionState = {
   /** True while the connection holds `operator.write`, so sending and stopping work. */
   canWrite: boolean;
   replyQuotes?: boolean;
+  /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
+  pushKinds?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -798,6 +800,56 @@ export type EngineImport = {
 };
 
 /**
+ * Why the engine's update was not made: one of the words of the engine's `update` (docs/engine-v2.md,
+ * "Brought up to date"); `not-supported`, its computer can't run an update outside the engine's
+ * service; `not-available`, an engine from before updates from the app; `not-allowed`, a connection
+ * without `manage`; `not-connected`, the press never reached the engine; `not-running`, the engine
+ * did not come back after the restart its update made.
+ */
+export type EngineUpdateFailure =
+  | "not-packaged"
+  | "no-feed"
+  | "bad-signature"
+  | "bad-feed"
+  | "no-file"
+  | "not-newer"
+  | "bad-download"
+  | "bad-package"
+  | "busy"
+  | "root"
+  | "not-supported"
+  | "not-available"
+  | "not-allowed"
+  | "not-connected"
+  | "not-running"
+  | "failed";
+
+/**
+ * The engine's own update from the app (`engine.update`), kept by the engine's client across the
+ * restart the update makes; absent until a check or an update, and once dismissed.
+ * - `checking`: the check is out; `available` or `current` is its answer.
+ * - `waiting`: the person chose to update once the bots finish: it goes once no task is running,
+ *   queued or waiting on the person.
+ * - `updating`: the update is out. `restarting`: the connection dropped while it was, as the engine's
+ *   restart drops it; the apps show "Engine restarting…" in place of their lost connection.
+ * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
+ *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
+ *   the one it ran, as the new one did not come up.
+ * - `failed`: the update was not made, for `reason`.
+ * `current` and `failed` with `asked` answer an update the person asked for, not a check.
+ */
+export type EngineUpdateState =
+  | { phase: "checking" }
+  | { phase: "available"; current: string; newest: string }
+  | { phase: "current"; current: string; asked?: true }
+  | { phase: "waiting" }
+  | { phase: "updating" }
+  | { phase: "restarting" }
+  | { phase: "updated"; from: string; to: string; atNextStart?: true }
+  | { phase: "rolled-back"; version: string }
+  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true };
+
+/**
  * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;
  * one it can't read says `why`: its folder can't be listed, or its settings can't be read.
  */
@@ -942,7 +994,8 @@ export type AskEndKind =
  * words for why there is none.
  */
 export type AgentAskEnd =
-  { answer: unknown } | { refused: string; kind?: AskEndKind | "connection-lost" };
+  | { answer: unknown }
+  | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
@@ -1165,6 +1218,8 @@ export type ClawtrateState = {
   engineAgents?: EngineAgent[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** On the engine, its own update from the app (`EngineUpdateState`). */
+  engineUpdate?: EngineUpdateState;
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.

@@ -20,17 +20,23 @@ import {
   askableKey,
   askableOf,
   choiceOf,
+  forgetDroppedLevel,
   readAskableSubscriptions,
   rememberChoice,
+  scaleOf,
   type Askable,
   type Choice,
 } from "./choices.ts";
+import { DesignerHeader } from "./DesignerHeader.tsx";
+import { EffortScale, HIGHER_COSTS } from "./EffortScale.tsx";
 import type { HostPick, ThemeDesignerHost } from "./host.ts";
+import { designerProgress, STOPPED_LINE, type DesignerProgress } from "./progress.ts";
 import { designerSession, QUESTION_MAX_CHARS, undoable, type DesignerSession } from "./session.ts";
 import "./designer.css";
 
-/** Under the box: what a question costs. */
+/** Under the box: what a question costs; with what a higher level costs while a scale shows. */
 export const COST_LINE = "Uses your plan, like any message.";
+export const costLine = (scale: boolean) => (scale ? `${COST_LINE} ${HIGHER_COSTS}` : COST_LINE);
 /** Where no agent of the person's can be asked yet. */
 export const NO_AGENT_LINE =
   "Designing a theme needs Claude Code or Codex. Set one up under Providers.";
@@ -76,6 +82,20 @@ function StopMark() {
       <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
     </svg>
   );
+}
+
+/** Send on the card: the header is told whether the question makes a new theme or refines one. */
+export const askFromCard = (
+  session: DesignerSession,
+  progress: DesignerProgress,
+  host: ThemeDesignerHost,
+  choice: Choice,
+) => progress.asking(session.refining(host) ? "refine" : "new", () => session.ask(host, choice));
+
+/** Stop and Escape on the card: the question ends as it always has, then the card says so. */
+export function stopFromCard(session: DesignerSession, progress: DesignerProgress) {
+  session.stop();
+  progress.stopped();
 }
 
 function useSession(session: DesignerSession) {
@@ -198,6 +218,12 @@ export function DesignerCard({
   const { accounts } = useClawtrateState();
   const session = designerSession(bridge);
   const studio = useSession(session);
+  const progress = designerProgress(session);
+  const stopped = useSyncExternalStore(
+    progress.subscribe,
+    () => progress.get().stopped,
+    () => progress.get().stopped,
+  );
   const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -215,6 +241,11 @@ export function DesignerCard({
 
   const askable = askableOf(accounts, listed);
   const choice = choiceOf(askable, picked ?? undefined);
+  const scale = choice && scaleOf(askable, choice);
+  // A question carries the level the scale stands at as it is sent.
+  const asked = choice && (scale ? { ...choice, effort: scale.level } : choice);
+  // A level kept for a model that no longer lists it is forgotten.
+  useEffect(() => forgetDroppedLevel(askableOf(accounts, listed)), [accounts, listed]);
   const close = useContext(CloseSettings);
   // Refining: the theme in use, by its name, which the next question changes.
   const refiningName = session.refining(host) ? host.current().name : undefined;
@@ -230,25 +261,42 @@ export function DesignerCard({
       ? `Undo ${lastKept.name}`
       : null;
   const shown = studio.turns.at(-1);
-  const choose = (next: Choice) => {
+  /** Kept with its subscription's name, and the level only where its model lists it. */
+  const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
-    rememberChoice(name === undefined ? next : { ...next, name });
-    setPicked(next);
+    const { subscription, model, effort } = next;
+    const offered = effort !== undefined && scaleOf(askable, next)?.level === effort;
+    const kept = { subscription, model, ...(offered ? { effort } : {}) };
+    rememberChoice(name === undefined ? kept : { ...kept, name });
+    setPicked(kept);
+  };
+  // Another subscription or model: a level the person chose for the model in force (the choice
+  // carries one only then) stays where the next model lists it; elsewhere, and where the scale
+  // only started at a default, the next model starts at its own default. A level kept for a model
+  // the card no longer shows is never brought back.
+  const choose = (next: Choice) => {
+    const effort = choice?.effort;
+    keep(effort === undefined ? next : { ...next, effort });
     session.settle();
   };
+  const setLevel = (effort: string) => {
+    if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
+  };
   const send = () => {
-    if (choice && !studio.asking && studio.question.trim() !== "") void session.ask(host, choice);
+    if (asked && !studio.asking && studio.question.trim() !== "")
+      void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (choice && !studio.asking) void session.surprise(host, choice);
+    if (asked && !studio.asking) void progress.asking("new", () => session.surprise(host, asked));
   };
+  const stop = () => stopFromCard(session, progress);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
     } else if (event.key === "Escape" && studio.asking) {
       event.preventDefault();
-      session.stop();
+      stop();
     }
   };
 
@@ -258,6 +306,7 @@ export function DesignerCard({
       aria-labelledby="td-title"
       data-asking={studio.asking || undefined}
     >
+      <DesignerHeader host={host} designer={studio} record={progress} />
       <div className="td-top">
         <Spark />
         <h4 id="td-title">Theme designer</h4>
@@ -283,6 +332,7 @@ export function DesignerCard({
               type="button"
               className="td-link"
               title="Refine the current theme"
+              disabled={studio.asking}
               onClick={() => {
                 session.refine(host);
                 field.current?.focus();
@@ -297,6 +347,7 @@ export function DesignerCard({
                 type="button"
                 className="td-link"
                 title="Start a new theme"
+                disabled={studio.asking}
                 onClick={() => {
                   session.startNew(host);
                   field.current?.focus();
@@ -313,7 +364,7 @@ export function DesignerCard({
         <p className="td-none">{NO_AGENT_LINE}</p>
       ) : (
         <>
-          {(shown || studio.failure || studio.note || studio.unavailable) && (
+          {(shown || studio.failure || studio.note || studio.unavailable || stopped) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
               {shown && (
                 <div className="td-turn" key={shown.id}>
@@ -343,6 +394,11 @@ export function DesignerCard({
               {studio.unavailable && (
                 <p role="status" className="td-none">
                   {unavailableLine(studio.unavailable.name)}
+                </p>
+              )}
+              {stopped && (
+                <p role="status" className="td-none">
+                  {STOPPED_LINE}
                 </p>
               )}
             </div>
@@ -378,7 +434,14 @@ export function DesignerCard({
                 disabled={studio.asking}
                 onChoose={choose}
               />
-              <span className="td-cost">{studio.asking ? "Designing…" : COST_LINE}</span>
+              {scale && (
+                <EffortScale
+                  levels={scale.levels}
+                  level={scale.level}
+                  disabled={studio.asking}
+                  onChange={setLevel}
+                />
+              )}
               <button
                 type="button"
                 className="td-link td-surprise"
@@ -396,7 +459,7 @@ export function DesignerCard({
                   type="button"
                   className="td-send"
                   aria-label="Stop creating theme"
-                  onClick={() => session.stop()}
+                  onClick={stop}
                 >
                   <StopMark />
                 </button>
@@ -413,6 +476,7 @@ export function DesignerCard({
               )}
             </div>
           </form>
+          <p className="td-cost">{costLine(scale !== null)}</p>
         </>
       )}
     </section>

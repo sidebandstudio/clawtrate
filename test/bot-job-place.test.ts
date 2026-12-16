@@ -21,7 +21,7 @@ describe("F-627: where a bot's job is", () => {
     // The copy path (Duplicate and Add Bot) reads and writes the job by these two, and no other way.
     const copy = readFileSync(join(ROOT, "packages/core/src/bot-copy.ts"), "utf8");
     expect(copy).toMatch(/import \{[^}]*\bjobOf\b[^}]*\bwithJob\b[^}]*\} from "\.\/bot-job\.ts"/);
-    // The Instructions page splits off Clawtrate's guides alone, never the job.
+    // The Instructions tab splits off Clawtrate's guides alone, never the job.
     const instructions = readFileSync(join(ROOT, "packages/core/src/instructions.ts"), "utf8");
     expect(instructions).not.toMatch(/bot-job|purpose/i);
   });

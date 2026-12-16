@@ -50,6 +50,9 @@ vi.mock("react-native", async () => {
       this.value = to;
       native.moves.push({ how: "set", to });
     }
+    interpolate(config: object) {
+      return config;
+    }
   }
   return {
     FlatList: (await import("./flat-list-native.ts")).FlatList,

@@ -651,6 +651,14 @@ export type BridgeCommand =
    */
   | { type: "installAgent"; agent: EngineAgentKind }
   /**
+   * On the engine, its own update from its signed feed, as `engineUpdate` in the state shows it:
+   * check for a newer version; update, at once with `now`, which stops the bots' running turns, or
+   * else once no task is running; and dismiss, which ends a wait or clears what it showed.
+   */
+  | { type: "checkEngineUpdate" }
+  | { type: "updateEngine"; now?: true }
+  | { type: "dismissEngineUpdate" }
+  /**
    * `away`: for a person at another computer, the sign-in that opens nothing there: its address,
    * and the device way's code, come in the answer alone, for the screen that asked.
    */
@@ -669,6 +677,8 @@ export type BridgeCommand =
       wait?: "short" | "long";
       subscription: string;
       model: string;
+      /** One of the levels the model lists; left out, the agent uses its own. */
+      effort?: string;
       prompt: string;
       schema?: Record<string, unknown>;
     }
@@ -1405,6 +1415,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
   installAgent: AgentInstallEnd;
+  checkEngineUpdate: void;
+  updateEngine: void;
+  dismissEngineUpdate: void;
   signInAgent: AgentSignInStart;
   stopAgentSignIn: void;
   sendAgentSignInCode: void;
@@ -2788,8 +2801,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         return { type: command.type, agent };
       return { type: command.type, agent, away: true };
     }
+    case "checkEngineUpdate":
+    case "dismissEngineUpdate":
+      return { type: command.type };
+    case "updateEngine":
+      return command.now === true ? { type: command.type, now: true } : { type: command.type };
     case "askAgent": {
-      const { schema, wait } = command;
+      const { schema, wait, effort } = command;
       if (wait !== undefined && wait !== "short" && wait !== "long")
         throw new Error("invalid wait");
       if (
@@ -2805,6 +2823,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
         model: id(command.model, "model"),
+        ...(effort === undefined ? {} : { effort: id(effort, "effort") }),
         prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),
         ...(schema === undefined
           ? {}
@@ -4587,6 +4606,9 @@ class ViewerSession implements BridgeSession {
       case "signInAgent":
       case "stopAgentSignIn":
       case "sendAgentSignInCode":
+      case "checkEngineUpdate":
+      case "updateEngine":
+      case "dismissEngineUpdate":
       case "askAgent":
       case "stopAskingAgent":
       case "listAskableSubscriptions":
@@ -4599,7 +4621,8 @@ class ViewerSession implements BridgeSession {
       case "importRelease":
       case "importResult":
       case "importUndo":
-        // Only the engine sets its agents' programs up, asks them a question, and brings bots over.
+        // Only the engine sets its agents' programs up, asks them a question, brings bots over and
+        // updates itself.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));

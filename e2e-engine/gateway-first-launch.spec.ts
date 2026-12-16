@@ -95,7 +95,7 @@ test("an install that used a gateway on this Mac brings its bot over at its firs
     });
     await sheet.getByTestId("bring-here").getByRole("button", { name: "Open" }).click();
     await expect(
-      page.getByTestId("bot-list").getByRole("button", { name: /^Pebble\b/ }),
+      page.getByTestId("bot-list").getByRole("button", { name: /^Pebble(,|$)/ }),
     ).toBeVisible();
   } finally {
     for (const stop of stops) await stop().catch(() => {});
