@@ -12,10 +12,12 @@ import {
 } from "node:fs";
 import type * as Fs from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type * as Threads from "node:worker_threads";
 import { describe, expect, it, onTestFinished, type TestContext, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { changeNamer, LINK_LOOKUPS, NAME_LOOKUPS, type NamedReport } from "../src/turns/changes.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 
 // Each path the file system is asked about while a test keeps them; and paths a test has another
 // entry looked at for, as when a name comes to mean another entry.
@@ -102,6 +104,28 @@ function place() {
 const inside = (path: string) => ({ path, kind: "changed" });
 const outside = (path: string) => ({ path, kind: "changed", outside: true });
 
+function useFolderHelper(script: string): void {
+  vi.resetModules();
+  vi.doMock("node:worker_threads", async (load) => {
+    const threads = await load<typeof Threads>();
+    return {
+      ...threads,
+      Worker: class extends threads.Worker {
+        constructor(code: string, options: Threads.WorkerOptions) {
+          super(code, {
+            ...options,
+            workerData: Buffer.from(script, "utf16le").toString("base64"),
+          });
+        }
+      },
+    };
+  });
+  onTestFinished(() => {
+    vi.doUnmock("node:worker_threads");
+    vi.resetModules();
+  });
+}
+
 describe.runIf(process.platform === "win32")("the Windows folder helper", () => {
   it("F-033: gives a cold search its full walk and shares the helper with another search", async () => {
     const { createBot, searchBotFolder, WORKSPACE_SEARCH_MAX_MS } =
@@ -117,6 +141,102 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     const found = { hits: [{ path: "report.txt", name: "report.txt" }], complete: true };
     expect(await Promise.all([first, second])).toEqual([found, found]);
   });
+
+  for (const [when, request] of [
+    ["disconnect during the first hold", 1],
+    ["a late nested hold", 3],
+    ["a late release", 4],
+  ] as const) {
+    it(`F-033: stops on ${when} and closes the handle even after answering`, async () => {
+      const root = tempDir("engine-search-");
+      const held = join(root, "held");
+      const resume = join(root, "resume");
+      // Hold an exclusive file until the matching end. Delay one reply until the test
+      // lets it through, so the engine must answer while the child still has the file.
+      useFolderHelper(`
+        [Console]::Out.WriteLine('ready')
+        $n = 0
+        while ($null -ne ($line = [Console]::In.ReadLine())) {
+          $op, $key = $line.Split(' ')[0,1]
+          if ($op -eq 'folder') {
+            $held = [IO.File]::Create('${held.replaceAll("'", "''")}')
+            $opened = $key
+          }
+          $n++
+          if ($n -eq ${request}) {
+            [IO.File]::WriteAllText('${join(root, "waiting").replaceAll("'", "''")}', 'waiting')
+            while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { Start-Sleep -Milliseconds 10 }
+          }
+          if ($op -eq 'end' -and $key -eq $opened) { $held.Dispose() }
+          [Console]::Out.WriteLine("$key 1")
+        }
+      `);
+      const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+      const { createBot } = await import("../src/bots/index.ts");
+      const { botReaders, taskFileReaders, STILL_READING } = await import("../src/bots/work.ts");
+      const { id: botId } = createBot(root, { id: "bot-1", name: "Bot", agent: "codex" });
+      const path = "report.txt";
+      writeFileSync(join(root, botId, path), "one");
+      mkdirSync(join(root, botId, "nested"));
+      writeFileSync(join(root, botId, "nested", path), "two");
+      const dbPath = recordPath();
+      const record = testRecord(dbPath);
+      const taskId = taskIdOf(createTask(record));
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.prepare(
+          "INSERT INTO task_changes (task_id, path, outside, change, turn_id, changed_at) VALUES (?, ?, 0, 'made', 'turn', 1)",
+        ).run(taskId, path);
+      } finally {
+        db.close();
+      }
+      const readers = botReaders({ record, botsRoot: root });
+      const tasks = taskFileReaders({ record, botsRoot: root });
+      const connection = new AbortController();
+      const other = new AbortController().signal;
+      const close = await prepareFolderReads();
+      const wait = vi.spyOn(Atomics, "wait");
+      try {
+        const search = readers["bot.workspace.search"]!(
+          { botId, query: "report" },
+          connection.signal,
+        );
+        await vi.waitFor(() => expect(readFileSync(join(root, "waiting"), "utf8")).toBe("waiting"));
+        if (request === 1) {
+          const busy = { refused: STILL_READING };
+          expect.soft(await readers["bot.workspace.file"]!({ botId, path }, other)).toEqual(busy);
+          expect.soft(tasks["task.files.file"]!({ taskId, path })).toEqual(busy);
+          expect.soft(tasks["task.files"]!({ taskId })).toEqual(busy);
+          connection.abort();
+        }
+        let answer: Awaited<typeof search> | undefined;
+        void Promise.resolve(search).then((result) => (answer = result));
+        const hits = request === 1 ? [] : [{ name: path, path }];
+        await vi.waitFor(() => expect(answer).toEqual({ value: { hits, complete: false } }), {
+          timeout: request === 1 ? 500 : 3000,
+        });
+        expect(wait).not.toHaveBeenCalled();
+        expect(() => readFileSync(held)).toThrow();
+        writeFileSync(resume, "");
+        await vi.waitFor(() => expect(readFileSync(held)).toHaveLength(0));
+        await vi.waitFor(() =>
+          expect(tasks["task.files"]!({ taskId })).toMatchObject({
+            value: { files: [{ size: 3 }] },
+          }),
+        );
+        expect(tasks["task.files.file"]!({ taskId, path })).toMatchObject({
+          value: { bytes: "b25l" },
+        });
+        expect(await readers["bot.workspace.file"]!({ botId, path }, other)).toMatchObject({
+          value: { bytes: "b25l" },
+        });
+      } finally {
+        wait.mockRestore();
+        writeFileSync(resume, "");
+        await close();
+      }
+    });
+  }
 
   for (const mode of ["refusal", "bad reply", "timeout", "shutdown"] as const) {
     it(`F-033: the helper releases its file on ${mode} without blocking the engine`, async () => {
@@ -134,25 +254,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         }
         Start-Sleep -Seconds 12
       `;
-      vi.resetModules();
-      vi.doMock("node:worker_threads", async (load) => {
-        const threads = await load<typeof Threads>();
-        return {
-          ...threads,
-          Worker: class extends threads.Worker {
-            constructor(code: string, options: Threads.WorkerOptions) {
-              super(code, {
-                ...options,
-                workerData: Buffer.from(script, "utf16le").toString("base64"),
-              });
-            }
-          },
-        };
-      });
-      onTestFinished(() => {
-        vi.doUnmock("node:worker_threads");
-        vi.resetModules();
-      });
+      useFolderHelper(script);
       const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
       const { createBot, searchBotFolder } = await import("../src/bots/index.ts");
       const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });

@@ -51,6 +51,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
+import { folderReadPending } from "./hold-windows.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
 
@@ -352,8 +353,8 @@ function refusalOf(error: unknown): { refused: string } {
 }
 
 /**
- * Why a second `bot.workspace` or `bot.workspace.search` of one connection is refused while its
- * first still reads.
+ * Why another folder read on this connection, or a synchronous file read that would
+ * wait on the Windows folder helper, has to try again.
  */
 export const STILL_READING = "Another folder is still being read.";
 /** Why a search's query is refused. */
@@ -390,6 +391,7 @@ export function folderFile(
       wholeNumber(asked, "length", 1, FOLDER_PIECE_BYTES),
       FOLDER_PIECE_BYTES,
     );
+    if (folderReadPending()) throw new BotError("unavailable", asMessage(STILL_READING));
     const piece = readBotPiece(botsRoot, id, path, offset, length, FOLDER_FILE_MAX_BYTES);
     const name = basename(path);
     const from = Math.min(offset, piece.size);
@@ -537,7 +539,7 @@ export function botReaders(options: {
         limit: number;
       };
       try {
-        const search = searchBotFolder(botsRoot, botId, query, limit);
+        const search = searchBotFolder(botsRoot, botId, query, limit, { signal });
         reading.set(signal, search);
         return { value: await search };
       } catch (error) {
@@ -623,6 +625,7 @@ export function taskFileReaders(options: {
       if ("refused" in page) return page;
       // Each row inside is walked as a file read walks it: one reached through a link is outside.
       const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
+      if (inside.length && folderReadPending()) return { refused: STILL_READING };
       const facts = isReady(record, page.botId)
         ? botPathFacts(botsRoot, page.botId, inside)
         : inside.map(() => ({ size: null, linked: false }));

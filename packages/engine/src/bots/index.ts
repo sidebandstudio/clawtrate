@@ -1298,65 +1298,103 @@ export async function searchBotFolder(
   id: string,
   query: string,
   limit: number,
-  bounds: { maxEntries?: number; now?: () => number } = {},
+  bounds: { maxEntries?: number; now?: () => number; signal?: AbortSignal } = {},
 ): Promise<{ hits: { path: string; name: string }[]; complete: boolean }> {
-  const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now } = bounds;
+  const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now, signal } = bounds;
   const top = guard(label(id), () => openBot(root, id, "read").folders[0] as Folder);
   const folded = fold(query);
-  let until: number | undefined;
   const hits: { path: string; name: string }[] = [];
   const stopped = { hits, complete: false };
-  let visited = 0;
-  let complete = true;
-  const waiting: string[][] = [[]];
-  for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
-    const entries: Dirent[] = [];
-    let release: (() => Promise<void>) | undefined;
-    try {
-      const folders = guard(label(id), () => walk(top, parts, false));
-      if (folders === undefined) continue;
-      const at = folders.at(-1)?.path as string;
-      if (process.platform === "win32") {
-        try {
-          release = await holdFolders(id, folders);
-        } catch {
-          if (parts.length === 0) return stopped;
-          complete = false;
-          continue;
-        }
-      }
-      until ??= now() + WORKSPACE_SEARCH_MAX_MS;
-      const folder = await opendir(at, { bufferSize: FOLDER_READ_BATCH });
-      for await (const entry of folder) {
-        visited += 1;
-        if (visited > maxEntries || now() > until) return stopped;
-        entries.push(entry);
-      }
-      guard(label(id), () => confirmFolders(folders));
-      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      for (const entry of entries) {
-        const path = [...parts, entry.name];
-        if (entry.isDirectory()) {
-          if (SKIPPED.has(entry.name)) continue;
-          if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) complete = false;
-          else waiting.push(path);
-          continue;
-        }
-        const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
-        if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
-        // A file with a name elsewhere too is listed as another kind and never read: no hit.
-        if (!isOnlyName(join(at, entry.name))) continue;
-        if (hits.length === limit) return stopped;
-        hits.push({ path: path.join("/"), name: shownName(entry.name) });
-      }
-    } catch {
-      // An unreadable or changed folder contributes neither hits nor subfolders.
-      continue;
-    } finally {
-      if (release) await release();
-    }
+  let until: number | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const cancelled = Promise.withResolvers<typeof stopped>();
+  let ended = signal?.aborted ?? false;
+  const stop = () => {
+    ended = true;
+    cancelled.resolve(stopped);
+  };
+  const expired = () => ended || (until !== undefined && now() >= until);
+
+  // A folder request cannot be taken back once it is in the pipe. Answer on time,
+  // but let the walk close even a late grant in its finally. Only a folder whose
+  // release was confirmed before the deadline contributes to the answer.
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([search(), cancelled.promise]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
   }
-  return { hits, complete };
+
+  async function search() {
+    let visited = 0;
+    let complete = true;
+    const waiting: string[][] = [[]];
+    for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
+      if (expired()) return stopped;
+      const entries: Dirent[] = [];
+      const found: typeof hits = [];
+      let release: (() => Promise<void>) | undefined;
+      let full = false;
+      try {
+        const folders = guard(label(id), () => walk(top, parts, false));
+        if (folders === undefined) continue;
+        const at = folders.at(-1)?.path as string;
+        if (expired()) return stopped;
+        if (process.platform === "win32") {
+          try {
+            release = await holdFolders(id, folders);
+          } catch {
+            if (parts.length === 0) return stopped;
+            complete = false;
+            continue;
+          }
+        }
+        if (expired()) return stopped;
+        if (until === undefined) {
+          until = now() + WORKSPACE_SEARCH_MAX_MS;
+          timer = setTimeout(stop, WORKSPACE_SEARCH_MAX_MS);
+        }
+        const folder = await opendir(at, { bufferSize: FOLDER_READ_BATCH });
+        for await (const entry of folder) {
+          visited += 1;
+          if (visited > maxEntries || expired()) return stopped;
+          entries.push(entry);
+        }
+        if (expired()) return stopped;
+        guard(label(id), () => confirmFolders(folders));
+        entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        for (const entry of entries) {
+          if (expired()) return stopped;
+          const path = [...parts, entry.name];
+          if (entry.isDirectory()) {
+            if (SKIPPED.has(entry.name)) continue;
+            if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) complete = false;
+            else waiting.push(path);
+            continue;
+          }
+          const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
+          if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
+          // A file with a name elsewhere too is listed as another kind and never read: no hit.
+          if (!isOnlyName(join(at, entry.name))) continue;
+          if (hits.length + found.length === limit) {
+            full = true;
+            break;
+          }
+          found.push({ path: path.join("/"), name: shownName(entry.name) });
+        }
+      } catch {
+        // An unreadable or changed folder contributes neither hits nor subfolders.
+        continue;
+      } finally {
+        if (release) await release().catch(stop);
+      }
+      if (expired()) return stopped;
+      hits.push(...found);
+      if (full) return stopped;
+    }
+    return { hits, complete: complete && !expired() };
+  }
 }
 
 /** The bot's picture file and its bytes, or undefined when it has none. */

@@ -180,6 +180,11 @@ let engines = 0;
 const closing = new Set<Promise<void>>();
 const WAIT_MS = 5_000;
 
+/** A synchronous file read must not queue behind an outstanding folder request. */
+export function folderReadPending(): boolean {
+  return held !== 0;
+}
+
 function stop(worker: Worker): void {
   if (pipe !== worker) return;
   clearTimeout(idle);
@@ -251,7 +256,9 @@ export async function prepareFolderReads(): Promise<() => Promise<void>> {
   }
   return async () => {
     if (--engines !== 0) return;
-    if (pipe && held === 0) stop(pipe);
+    // A cancelled search may still be waiting for a late answer. Closing the last
+    // engine releases those handles too, even if the helper never answers.
+    if (pipe) stop(pipe);
     await Promise.all(closing);
   };
 }

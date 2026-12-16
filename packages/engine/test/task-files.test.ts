@@ -3168,6 +3168,26 @@ describe("a bot's folder", () => {
 });
 
 describe("a search of a bot's folder by file name", () => {
+  it("F-033: stops between empty folders when the walk runs out of time", async () => {
+    const root = tempDir("engine-search-");
+    const { id } = createBot(root, { name: "Ada", agent: "codex" });
+    const first = join(root, id, "a");
+    const last = join(root, id, "z");
+    mkdirSync(first);
+    mkdirSync(last);
+    let time = 0;
+    afterLooks(first, 1, () => (time = WORKSPACE_SEARCH_MAX_MS + 1));
+    looking.paths = [];
+    try {
+      const result = await searchBotFolder(root, id, "nothing", 10, { now: () => time });
+      expect(result).toEqual({ hits: [], complete: false });
+      expect(looking.paths).not.toContain(last);
+    } finally {
+      looking.paths = undefined;
+      looking.then.clear();
+    }
+  });
+
   it("finds plain files whose names hold the query, case aside, walked as a folder read is", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
