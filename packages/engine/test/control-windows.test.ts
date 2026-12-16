@@ -13,6 +13,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -564,6 +565,25 @@ describe("the Windows control channel", () => {
     writeFileSync(join(home, CONTROL_FILE), other);
     await engine.close();
     expect(readFileSync(join(home, CONTROL_FILE), "utf8")).toBe(other);
+  });
+
+  it("leaves a file put in its place after it started when it closes, even one of the same bytes", async () => {
+    const { engine, home } = await engineIn();
+    const path = join(home, CONTROL_FILE);
+    const own = readFileSync(path, "utf8");
+    // Another program copies the engine's file aside, then puts the copy in its place.
+    const copy = join(home, "copy");
+    writeFileSync(copy, own);
+    unlinkSync(path);
+    renameSync(copy, path);
+    const removals = removalsTried();
+    await engine.close();
+    expect(readFileSync(path, "utf8")).toBe(own);
+    expect(removals).toEqual([]);
+    // Its own file, left in place, goes when it closes.
+    const next = await engineIn(home);
+    await next.engine.close();
+    expect(existsSync(path)).toBe(false);
   });
 
   it("keeps the port it kept when a start fails at its control file", async () => {
