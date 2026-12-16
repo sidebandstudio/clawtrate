@@ -51,7 +51,7 @@ import type { StepRawState } from "../cards/useCards.ts";
 import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import markUrl from "../assets/logo-mark.png";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
-import { GetHelpButton } from "../GetHelp.tsx";
+import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { ownToolWords } from "../live.ts";
 import { useNow } from "../StatusLine.tsx";

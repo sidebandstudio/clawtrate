@@ -315,7 +315,7 @@ export function createBotResolver(options: {
 }
 
 export const isReady = (record: EngineRecord, botId: string): boolean =>
-  record.shell().bots.some((bot) => bot.id === botId && bot.status === "ready");
+  record.view((state) => state.bot(botId)?.status === "ready");
 
 /** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
 export type DirectRequest = (payload: Payload) => { value: unknown } | { refused: string };

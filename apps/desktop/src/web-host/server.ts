@@ -6,6 +6,7 @@ import {
   ACCESS_REFUSED_CLOSE_CODE,
   AttachmentTooLargeError,
   batchSnapshots,
+  BRIDGE_PATCHES_PARAM,
   type HostInfo,
   type AttachmentReservation,
   MAX_BRIDGE_FRAME_BYTES,
@@ -14,6 +15,7 @@ import {
   MAX_VIEWER_PENDING_COMMANDS,
   type ClawtrateState,
   createBridgeSession,
+  diffState,
   parseBridgeCommand,
   refusalFields,
   type BridgeServerMessage,
@@ -103,16 +105,20 @@ export function createSnapshotGate(max = MAX_SNAPSHOTS_IN_FLIGHT): SnapshotGate 
  * held once a newer one exists. A socket that does not accept its snapshot
  * within `SNAPSHOT_DRAIN_TIMEOUT_MS` is dropped, with what it left buffered. A command result is at most
  * `MAX_RESULT_CHARS`, and a socket left with more than `MAX_UNACCEPTED_RESULTS`
- * of them unaccepted is dropped.
+ * of them unaccepted is dropped. Only a viewer that asked for them (`patches`)
+ * gets an update as a patch against the last state written to it; any other
+ * gets the whole state, as a viewer from before patches expects.
  */
 export function createViewerChannel(
   ws: ViewerSocket,
   gate: SnapshotGate = createSnapshotGate(),
   view: (state: ClawtrateState) => ClawtrateState = (state) => state,
   drainTimeoutMs = SNAPSHOT_DRAIN_TIMEOUT_MS,
+  patches = false,
 ) {
   const self = {};
   let latest: { state: ClawtrateState; hello: HostInfo | null } | null = null;
+  let lastSent: ClawtrateState | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let writtenAt = 0;
   let stopped = false;
@@ -169,13 +175,21 @@ export function createViewerChannel(
     }
     const { state, hello } = latest;
     latest = null;
+    const projected = view(state);
+    let message: BridgeServerMessage;
+    if (hello) {
+      message = { type: "hello", info: hello, state: projected };
+    } else if (patches && lastSent !== null) {
+      const patch = diffState(lastSent, projected);
+      if (patch === null) return;
+      message = { type: "patch", patch };
+    } else {
+      message = { type: "state", state: projected };
+    }
+    if (patches) lastSent = projected;
     gate.holders.add(self);
     writtenAt = Date.now();
-    write(
-      hello
-        ? { type: "hello", info: hello, state: view(state) }
-        : { type: "state", state: view(state) },
-    );
+    write(message);
     schedule();
   };
   return {
@@ -200,6 +214,7 @@ export function createViewerChannel(
       if (timer) clearTimeout(timer);
       timer = null;
       latest = null;
+      lastSent = null;
       gate.holders.delete(self);
     },
   };
@@ -662,8 +677,10 @@ export function startWebHost(options: WebHostOptions) {
     // The cookie is read once: a session that expires during the upgrade admits nothing, and
     // only the startup token's link admits without a cookie, never expiring.
     let until: number | null = null;
+    let patches = false;
     try {
       const url = new URL(req.url ?? "/", "http://placeholder");
+      patches = url.searchParams.get(BRIDGE_PATCHES_PARAM) === "1";
       // A private host takes a page without a session only to close it with 4401, so the page
       // reloads to sign in: a browser reports a refused upgrade as 1006 and would retry for ever.
       if (url.pathname === "/bridge" && sameOrigin(req, publicOrigin))
@@ -676,7 +693,9 @@ export function startWebHost(options: WebHostOptions) {
       refuseUpgrade(socket, "401 Unauthorized");
       return;
     }
-    sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit("connection", ws, until));
+    sockets.handleUpgrade(req, socket, head, (ws) =>
+      sockets.emit("connection", ws, until, patches),
+    );
   });
 
   /** The sockets admitted as viewers: one accepted only to be closed takes no viewer's place. */
@@ -687,7 +706,7 @@ export function startWebHost(options: WebHostOptions) {
     ws.close(code, reason);
   };
 
-  sockets.on("connection", (ws: WebSocket, until: number) => {
+  sockets.on("connection", (ws: WebSocket, until: number, patches: boolean) => {
     // A session that ended, or expired since it was checked, gets nothing of the host's state.
     if (Date.now() >= until) {
       turnAway(ws, ACCESS_REFUSED_CLOSE_CODE, "session expired");
@@ -710,6 +729,7 @@ export function startWebHost(options: WebHostOptions) {
       gate,
       (state) => viewerState(state, session.openTasks(), session.computerViewer()),
       options.snapshotDrainTimeoutMs ?? SNAPSHOT_DRAIN_TIMEOUT_MS,
+      patches,
     );
     channel.sendHello(runtime.info, runtime.client.state);
     const stop = batchSnapshots(runtime.client.store.subscribe, (state) => {

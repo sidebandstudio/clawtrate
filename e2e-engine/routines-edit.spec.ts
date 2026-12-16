@@ -138,10 +138,12 @@ async function intercept(page: Page) {
         id?: string;
         value?: unknown;
         state?: ClawtrateState;
+        patch?: { set?: Partial<ClawtrateState> };
       };
-      if (response.state && omitted !== null) {
+      // A full state, or a patch's new routines when the list changed since the last one sent.
+      const routines = response.state?.routines ?? response.patch?.set?.routines;
+      if (routines && omitted !== null) {
         // The host's list, as one past its cap would be: this routine left out of it.
-        const { routines } = response.state;
         routines.routines = routines.routines.filter((routine) => routine.name !== omitted);
         routines.omitted = 1;
         return ws.send(JSON.stringify(response));

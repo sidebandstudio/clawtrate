@@ -118,13 +118,7 @@ import {
   PINNED_DIR,
   setupOpenclaw,
 } from "./pinned.ts";
-import {
-  isOpenclawVersion,
-  OPENCLAW_VERSIONS,
-  shapeOf,
-  type OpenclawVersion,
-  type Shape,
-} from "./versions.ts";
+import { isOpenclawVersion, OPENCLAW_VERSIONS, shapeOf, type OpenclawVersion } from "./versions.ts";
 import {
   choosePorts,
   listInstances,
@@ -987,11 +981,6 @@ function recordedPlugins(inst: DevInstance): DevPlugin[] {
 /** Absent, or one of the bot-browser windows a declaration may choose. */
 const renewChoice = (value: unknown) =>
   value === undefined || (BOT_BROWSER_CHOICES.renewTimeoutMs as readonly unknown[]).includes(value);
-
-/** The form of the OpenClaw version an instance's gateway runs, as its start recorded it. */
-export function instanceForm(inst: { runDir: string }): Shape {
-  return shapeOf(recordedStartOptions(inst).openclaw ?? OPENCLAW_VERSION);
-}
 
 /** What this run of the instance was started with besides plugins, beside its run file. */
 const startOptionsFile = (inst: DevInstance) => join(inst.runDir, "start-options.json");
@@ -3875,36 +3864,6 @@ export async function lockOrder(
     return read.order ?? null;
   };
   return (await lockMode(inst)) === "stopped" ? withGatewayStopped(inst, change) : change();
-}
-
-/**
- * Stop a named instance's running gateway and start it again on the same state and port: a real
- * restart, which closes every connection. With `account`, that scripted account is saved by the
- * gateway's own command line while the gateway is stopped, as an owner saves a named account
- * outside Clawtrate (OpenClaw 2026.11.10 refuses `--profile-id` beside a running gateway).
- * Clawtrate the application never does this; the tool does, so that checks can.
- */
-export async function restartGateway(inst: DevInstance, account?: string): Promise<void> {
-  if (inst.name === null) throw new Error("restart acts only on a named development instance");
-  const saving = account === undefined ? null : SCRIPTED_ACCOUNTS.find((a) => a.id === account);
-  if (saving === undefined) throw new Error(`not a scripted account: ${JSON.stringify(account)}`);
-  const refusal = inst.runner.refusal();
-  if (refusal) throw new Error(refusal);
-  if (saving) {
-    const store = "bot" in saving.store ? saving.store.bot : "main";
-    const problems = accountStoreProblems(inst.stateDir, readConfigForLock(inst), store);
-    if (problems.length > 0)
-      throw new Error(`refusing to save ${saving.id}: ${problems.join("; ")}`);
-  }
-  if (!(await gatewayHealthy(inst))) throw new Error(`${label(inst)} is not running`);
-  await withGatewayStopped(inst, async () => {
-    if (!saving) return;
-    const { args, stdin } = saveAccountCommand(saving);
-    const saved = inst.runner.runSync(args, { input: stdin });
-    if (saved.status !== 0) {
-      throw new Error(`could not save account ${saving.id}:\n${saved.stdout}${saved.stderr}`);
-    }
-  });
 }
 
 const USAGE =

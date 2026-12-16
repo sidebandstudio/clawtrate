@@ -286,6 +286,10 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
   this.parser = () => tree;
 }
 
+const PLAIN_REMARK_PLUGINS = [remarkGfm];
+const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup];
+const REHYPE_PLUGINS = [numberDiagrams, keepCodeWhole];
+
 /**
  * Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. With `tree`, the
  * text's own Markdown parsed off the page's thread (`markdown-preview.ts`), it is drawn from that
@@ -315,9 +319,9 @@ export const Markdown = memo(function Markdown({
     >
       <ReactMarkdown
         remarkPlugins={
-          tree ? [[parsedAlready, tree]] : reply ? [remarkGfm, replyMarkup] : [remarkGfm]
+          tree ? [[parsedAlready, tree]] : reply ? REPLY_REMARK_PLUGINS : PLAIN_REMARK_PLUGINS
         }
-        rehypePlugins={[numberDiagrams, keepCodeWhole]}
+        rehypePlugins={REHYPE_PLUGINS}
         components={reply ? replyComponents : plainComponents}
         urlTransform={keepLinks}
         skipHtml

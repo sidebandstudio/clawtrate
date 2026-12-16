@@ -3,6 +3,7 @@
 // socket; a task a viewer acts in must stay open in that viewer.)
 
 import {
+  applyStatePatch,
   bridgeError,
   type BridgeServerMessage,
   type ClawtrateState,
@@ -32,7 +33,12 @@ export function openViewer(url: string): Promise<Viewer> {
       const message = JSON.parse(String(data)) as BridgeServerMessage;
       if (message.type !== "result") {
         const first = latest === null || latest.connection.status !== "connected";
-        latest = message.state;
+        if (message.type === "patch") {
+          if (latest === null) return;
+          latest = applyStatePatch(latest, message.patch);
+        } else {
+          latest = message.state;
+        }
         if (first && latest.connection.status === "connected") ready(viewer);
         return;
       }

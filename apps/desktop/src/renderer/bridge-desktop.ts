@@ -1,4 +1,5 @@
 import {
+  applyStatePatch,
   bridgeError,
   type BridgeResultFor,
   type ClawtrateBridge,
@@ -23,17 +24,31 @@ function answered(value: unknown): unknown {
 
 /** Bridge over Electron IPC, through the API the preload script exposes. */
 export async function createDesktopBridge(api: DesktopHostApi): Promise<ClawtrateBridge> {
-  const hello = await api.hello();
-  let state: ClawtrateState = hello.state;
+  let state: ClawtrateState | null = null;
   const listeners = new Set<(state: ClawtrateState) => void>();
-  api.onState((next) => {
+  const pendingPatches: Parameters<Parameters<DesktopHostApi["onStatePatch"]>[0]>[0][] = [];
+  const emit = (next: ClawtrateState) => {
     state = next;
     for (const listener of listeners) listener(state);
+  };
+  // Subscribe before calling `hello()` so no `state-patch` sent right after `hello` can be missed.
+  api.onState((next) => {
+    pendingPatches.length = 0;
+    emit(next);
   });
+  api.onStatePatch?.((patch) => {
+    if (state === null) pendingPatches.push(patch);
+    else emit(applyStatePatch(state, patch));
+  });
+  const hello = await api.hello();
+  let initial = hello.state;
+  for (const patch of pendingPatches) initial = applyStatePatch(initial, patch);
+  pendingPatches.length = 0;
+  state = initial;
   return {
     desktopUpdates: api.desktopUpdates,
     info: hello.info,
-    getState: () => state,
+    getState: () => state!,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
