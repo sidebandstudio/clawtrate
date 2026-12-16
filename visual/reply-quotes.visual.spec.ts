@@ -1,0 +1,304 @@
+import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, TranscriptItem } from "../packages/core/src/index.ts";
+import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
+import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
+
+const repeated = "bubbles drift up";
+const line = "At the start, bubbles drift up. When the light fades, bubbles drift up again.";
+const code = "speed = 2\ndelay = 4";
+const quote = (page: Page) => page.getByRole("button", { name: "Quote", exact: true });
+const comment = (page: Page) => page.getByPlaceholder("Add an optional comment…");
+const draft = (page: Page) => page.locator(".composer .quoted-passage");
+
+async function open(page: Page, supported = true) {
+  await openFixture(page, OPEN + "&panel=closed");
+  await onEngine(page);
+  await page.evaluate(
+    ({ key, line, code, supported }) => {
+      const { clawtrateFixture: host } = window as unknown as {
+        clawtrateFixture: Fixture & { invoke: (command: BridgeCommand) => Promise<unknown> };
+      };
+      const row = (id: string, role: TranscriptItem["role"], text: string): TranscriptItem => ({
+        id,
+        messageId: id,
+        role,
+        timestamp: Date.now(),
+        model: null,
+        blocks: [{ kind: "text", text, ...(role === "assistant" && { messageId: id }) }],
+      });
+      const items = [
+        row("ask", "user", "How should the animation start?"),
+        row("first", "assistant", line),
+        row("next", "user", "What controls the timing?"),
+        row("second", "assistant", "Try these values.\n\n```\n" + code + "\n```"),
+      ];
+      host.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, replyQuotes: supported },
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map((task) =>
+            task.key === key ? { ...task, title: "Animation timing" } : task,
+          ),
+        },
+        transcripts: {
+          ...state.transcripts,
+          [key]: { ...state.transcripts[key]!, items, runs: [] },
+        },
+      }));
+      const invoke = host.invoke.bind(host);
+      host.invoke = async (command) => {
+        if (command.type !== "sendMessage") return invoke(command);
+        if (command.text === "Try again") throw new Error("The engine is offline.");
+        const sent = {
+          ...row("sent", "user", command.text),
+          quotes: command.quotes?.map((q) => ({ ...q, from: "Otto" })) ?? [],
+        };
+        host.setState((state) => ({
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [key]: { ...state.transcripts[key]!, items: [...items, sent] },
+          },
+        }));
+        return { messageId: sent.id };
+      };
+    },
+    { key: TASK, line, code, supported },
+  );
+  await expect(page.getByText(line)).toBeVisible();
+  await settle(page);
+}
+
+async function select(page: Page, which = "first") {
+  await page.locator('[data-message="' + which + '"] .md').evaluate(
+    (el, { which, repeated }) => {
+      const range = document.createRange();
+      if (which === "first") {
+        const node = el.querySelector("p")!.firstChild as Text;
+        const at = node.data.lastIndexOf(repeated);
+        range.setStart(node, at);
+        range.setEnd(node, at + repeated.length);
+      } else range.selectNodeContents(el.querySelector("code")!);
+      el.scrollIntoView({ block: "center" });
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    },
+    { which, repeated },
+  );
+}
+
+for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
+  test.describe("reply quotes " + size.name + " dark", () => {
+    test.use(contextFor(size));
+    const picture = async (page: Page, state: string) => {
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot("3124-" + state + "-dark-" + size.name + ".png");
+    };
+
+    test("F-768: Tab reaches Quote, Escape cancels and an attachment allows only Add to draft", async ({
+      page,
+    }) => {
+      await open(page);
+      await select(page);
+      await expect(quote(page)).toBeVisible();
+      await picture(page, "selection");
+      await page.keyboard.press("Tab");
+      await expect(quote(page)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(comment(page)).toBeFocused();
+      await expect(page.locator(".quote-box").getByText("Send")).toBeVisible();
+      await comment(page).fill("Keep this, but make the bubbles drift more slowly.");
+      await picture(page, "comment");
+      await page.keyboard.press("Escape");
+      await expect(comment(page)).toHaveCount(0);
+      await expect(draft(page)).toHaveCount(0);
+      await expect(page.locator('[data-message="first"] .msg')).toBeFocused();
+      await page.locator('.composer input[type="file"]').setInputFiles({
+        name: "timing.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Animation"),
+      });
+      await expect(page.locator(".attachments")).toContainText("timing.txt");
+      await select(page);
+      await quote(page).click();
+      await expect(page.locator(".quote-box").getByText("Send")).toHaveCount(0);
+      await comment(page).press("Meta+Enter");
+      await expect(comment(page)).toBeFocused();
+      await picture(page, "attachment");
+      await comment(page).press("Enter");
+      await draft(page)
+        .getByRole("button", { name: /Remove the quote/ })
+        .click();
+      await expect(draft(page)).toHaveCount(0);
+    });
+
+    test("F-769: two passages, multiline code, editing, switching tasks and a failed send", async ({
+      page,
+    }) => {
+      await open(page);
+      await select(page);
+      await quote(page).click();
+      await comment(page).fill("Go slower");
+      await comment(page).press("Enter");
+      await expect(draft(page)).toContainText("Go slower");
+      await select(page, "second");
+      await quote(page).click();
+      await expect(page.locator(".quote-box").getByText("Send")).toHaveCount(0);
+      await comment(page).fill("Keep both");
+      await comment(page).press("Shift+Enter");
+      await comment(page).pressSequentially("Try half speed");
+      await comment(page).press("Enter");
+      await expect(draft(page)).toHaveCount(2);
+      await picture(page, "draft");
+      await draft(page).last().getByRole("button", { expanded: false }).click();
+      await expect(draft(page).last().getByText(code)).toBeVisible();
+      await draft(page).first().getByText("Edit").click();
+      const edit = page.getByRole("textbox", { name: "Edit comment" });
+      await edit.fill("Make this slower.");
+      await picture(page, "edit");
+      await edit.press("Enter");
+      await showList(page);
+      await page.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
+      await expect(draft(page)).toHaveCount(0);
+      await showList(page);
+      await page.getByTestId("task").filter({ hasText: "Animation timing" }).click();
+      await expect(draft(page)).toHaveCount(2);
+      const input = page.getByTestId("composer-input");
+      await input.fill("Try again");
+      await input.press("Enter");
+      await expect(page.getByText("The engine is offline.")).toBeVisible();
+      await expect(input).toHaveValue("Try again");
+      await expect(draft(page).first()).toContainText("Make this slower.");
+      await expect(draft(page).last()).toContainText("Try half speed");
+      await picture(page, "restored");
+      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await input.fill("Use this timing.");
+      await input.press("Enter");
+      const bars = page.locator(".sent-quotes .quoted-passage");
+      await expect(bars).toHaveCount(2);
+      await expect(bars.last().locator("span")).toHaveText(code, { useInnerText: true });
+      await expect(bars.last().locator("p")).toHaveText("Keep both\nTry half speed");
+      await picture(page, "sent");
+    });
+
+    test("F-770: jump to the second occurrence only, go back and keep a deleted original readable", async ({
+      page,
+    }) => {
+      await open(page);
+      await select(page);
+      await quote(page).click();
+      await comment(page).fill("Slow down here.");
+      await comment(page).press("Control+Enter");
+      const bar = page.locator(".sent-quotes .quoted-passage button");
+      await expect(bar).toBeVisible();
+      await page.evaluate((key) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => {
+          const t = state.transcripts[key]!;
+          const more: TranscriptItem[] = [
+            {
+              ...t.items[3]!,
+              id: "preview",
+              messageId: "preview",
+              blocks: [
+                {
+                  kind: "text",
+                  messageId: "preview",
+                  text:
+                    "Here is the timing for each frame.\n\n" +
+                    Array.from(
+                      { length: 20 },
+                      (_, i) => "- Frame " + (i + 1) + " at " + (i + 1) * 250 + " ms",
+                    ).join("\n"),
+                },
+              ],
+            },
+          ];
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [key]: { ...t, items: [...t.items.slice(0, -1), ...more, t.items.at(-1)!] },
+            },
+          };
+        });
+      }, TASK);
+      await bar.scrollIntoViewIfNeeded();
+      await bar.click();
+      await expect(page.getByText(line)).toBeInViewport();
+      const at = await page.evaluate(
+        () => (CSS.highlights.get("quoted")?.values().next().value as Range).startOffset,
+      );
+      expect(at).toBe(line.lastIndexOf(repeated));
+      const transcript = page.getByTestId("transcript");
+      const bottom = await transcript.evaluate((el) => el.getBoundingClientRect().bottom);
+      expect(
+        await page.locator(".quote-back").evaluate((el) => el.getBoundingClientRect().top),
+      ).toBeGreaterThanOrEqual(bottom);
+      await picture(page, "jump");
+      await page.locator(".quote-back").click();
+      await expect(bar).toBeInViewport();
+      await page.evaluate((key) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => {
+          const t = state.transcripts[key]!;
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [key]: {
+                ...t,
+                items: t.items.filter((item) => item.id !== "first" && item.id !== "preview"),
+              },
+            },
+          };
+        });
+      }, TASK);
+      await bar.click();
+      await expect(page.getByText("Original unavailable.")).toBeVisible();
+      await expect(bar).toContainText(repeated);
+      await picture(page, "unavailable");
+    });
+
+    test("F-768: only the rendered words inside a single reply can be quoted", async ({ page }) => {
+      await open(page);
+      await page.evaluate(() => {
+        const first = document.querySelector('[data-message="first"] p')!;
+        const second = document.querySelector('[data-message="second"] p')!;
+        getSelection()!.setBaseAndExtent(first, 0, second, 1);
+      });
+      await settle(page);
+      await expect(quote(page)).toHaveCount(0);
+      await page.evaluate(() => {
+        const p = document.querySelector('[data-message="first"] p')!;
+        p.innerHTML =
+          'Before <strong>Keep</strong><span aria-hidden="true">ignored</span><span hidden>hidden</span><details><summary hidden>closed</summary>folded</details> [hidden] after';
+        getSelection()!.setBaseAndExtent(
+          p.querySelector("strong")!.firstChild!,
+          0,
+          p.lastChild!,
+          9,
+        );
+      });
+      await quote(page).click();
+      await comment(page).press("Meta+Enter");
+      const bar = page.locator(".sent-quotes .quoted-passage button");
+      await expect(bar.locator("span")).toHaveText("Keep [hidden]");
+      await page.locator('[data-message="first"] p').evaluate((el) => {
+        el.textContent = "Keep [hidden] at a different position";
+      });
+      await bar.click();
+      await expect(page.getByText("Original unavailable.")).toBeVisible();
+      await expect(page.locator(".quote-back")).toHaveCount(0);
+    });
+
+    test("F-768: engines without quote support offer no action", async ({ page }) => {
+      await open(page, false);
+      await select(page);
+      await settle(page);
+      await expect(quote(page)).toHaveCount(0);
+    });
+  });
+}

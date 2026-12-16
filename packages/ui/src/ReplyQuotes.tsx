@@ -1,0 +1,347 @@
+import { MAX_QUOTE_CHARS, QUOTE_CUT_WORDS, type ReplyQuote } from "@clawtrate/core";
+import {
+  createContext,
+  useContext,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { addQuote, type QuotePlace } from "./quotes.ts";
+import { ASK_WORDS, inSight } from "./work/ask-about-this.tsx";
+
+const MARKDOWN = '.msg[data-role="assistant"] > .bubble > [data-markdown]';
+const OMIT =
+  'details:not([open]), [aria-hidden="true"], [hidden], .visually-hidden, button, textarea, .reply-code-head, .reply-code-note, .card, .thought, svg';
+
+// Keep a mapping in both directions. Range.toString() includes hidden nodes and
+// loses the breaks between blocks. The Markdown source also includes link targets.
+function passage(unit: HTMLElement, target: Range | ReplyQuote) {
+  const spans: { node: Text; start: number; offset: number; length: number }[] = [];
+  let text = "";
+  let first = -1;
+  let last = -1;
+  let block: Element | null = null;
+  for (const root of unit.querySelectorAll(MARKDOWN)) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const parent = node.parentElement!;
+      if (node instanceof HTMLBRElement && !node.closest(OMIT) && node.getClientRects().length) {
+        text += "\n";
+        continue;
+      }
+      if (
+        !(node instanceof Text) ||
+        !node.length ||
+        parent.closest(OMIT) ||
+        !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+      )
+        continue;
+      const part = document.createRange();
+      part.selectNodeContents(node);
+      if (!part.getClientRects().length) continue;
+      const current = parent.closest("p,pre,li,td,th,h1,h2,h3,h4,h5,h6,blockquote") ?? root;
+      if (block && current !== block && !text.endsWith("\n")) text += "\n";
+      block = current;
+      const selected = target instanceof Range && target.intersectsNode(node);
+      const begin = selected && target.startContainer === node ? target.startOffset : 0;
+      const end = selected && target.endContainer === node ? target.endOffset : node.length;
+      const pre = parent.closest("pre");
+      const tokens = pre
+        ? [{ index: 0, 0: node.data }]
+        : node.data.matchAll(/[ \n\t\r]+|[^ \n\t\r]+/g);
+      for (const token of tokens) {
+        const offset = token.index;
+        const raw = token[0];
+        const space = !pre && /^[ \n\t\r]/.test(raw);
+        if (space && (!text || /[ \n]$/.test(text))) continue;
+        const shown = space ? " " : raw;
+        if (selected && begin < offset + raw.length && end > offset && end > begin) {
+          if (first < 0) first = text.length + (space ? 0 : Math.max(0, begin - offset));
+          last = text.length + (space ? 1 : Math.min(end - offset, raw.length));
+        }
+        spans.push({ node, start: text.length, offset, length: shown.length });
+        text += shown;
+      }
+    }
+  }
+  if (!(target instanceof Range)) {
+    first = target.at;
+    last = first + target.text.length;
+    if (text.slice(first, last) !== target.text) return null;
+  }
+  if (first < 0 || !text.slice(first, last).trim()) return null;
+  const start = spans.find((s) => s.start + s.length > first);
+  const end = spans.findLast((s) => s.start < last);
+  if (!start || !end) return null;
+  const range = document.createRange();
+  range.setStart(start.node, start.offset + first - start.start);
+  range.setEnd(end.node, end.offset + last - end.start);
+  const words = text.slice(first, last);
+  const kept = words.slice(0, MAX_QUOTE_CHARS).replace(/[\ud800-\udbff]$/, "");
+  return { range, at: first, text: kept, cut: words.length > kept.length };
+}
+
+type SelectionQuote = NonNullable<ReturnType<typeof passage>> & {
+  messageId: string;
+  focus: HTMLElement;
+};
+
+export function QuoteAction({
+  wrap,
+  place,
+  bot,
+  empty,
+  full,
+  send,
+}: {
+  wrap: HTMLElement;
+  place: QuotePlace;
+  bot: string;
+  empty: boolean;
+  full: boolean;
+  send: () => void;
+}) {
+  const [selected, setSelected] = useState<SelectionQuote | null>(null);
+  const [editing, setEditing] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (editing) return;
+    const read = () => {
+      const selection = window.getSelection();
+      const range =
+        selection?.rangeCount === 1 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+      const common = range?.commonAncestorContainer;
+      const root = (common instanceof Element ? common : common?.parentElement)?.closest(MARKDOWN);
+      const unit = root?.closest<HTMLElement>(".msg-unit[data-message]");
+      if (
+        !range ||
+        !unit ||
+        root?.closest(OMIT) ||
+        !wrap.querySelector(".transcript-inner")?.contains(unit)
+      )
+        return setSelected(null);
+      const found = passage(unit, range);
+      setSelected(
+        found && {
+          ...found,
+          messageId: unit.dataset.message!,
+          focus: unit.querySelector<HTMLElement>(".msg")!,
+        },
+      );
+    };
+    document.addEventListener("selectionchange", read);
+    return () => document.removeEventListener("selectionchange", read);
+  }, [wrap, editing]);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!selected || !el) return;
+    const { range } = selected;
+    const position = () => {
+      const sight = wrap.getBoundingClientRect();
+      const rects = Array.from(range.getClientRects());
+      const visible = rects.filter((rect) => inSight([rect], sight));
+      const end = visible.at(-1);
+      el.hidden = !end;
+      if (!end) return;
+      const above = end.bottom + el.offsetHeight + 8 > sight.bottom;
+      const top = above ? visible[0]!.top - el.offsetHeight - 8 : end.bottom + 8;
+      el.style.top = Math.max(4, top - sight.top) + "px";
+      el.style.left =
+        Math.max(4, Math.min(sight.width - el.offsetWidth - 4, end.right - sight.left - 16)) + "px";
+    };
+    position();
+    const size = new ResizeObserver(position);
+    size.observe(wrap);
+    size.observe(el);
+    window.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    if (editing) {
+      CSS.highlights.set("quoting", new Highlight(range));
+      window.getSelection()?.removeAllRanges();
+      field.current?.focus({ preventScroll: true });
+    }
+    const key = (event: KeyboardEvent) => {
+      if (
+        event.key === "Tab" &&
+        !editing &&
+        !event.shiftKey &&
+        !el.hidden &&
+        el.querySelector("button") &&
+        !el.contains(document.activeElement)
+      ) {
+        event.preventDefault();
+        el.querySelector("button")?.focus({ preventScroll: true });
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        window.getSelection()?.removeAllRanges();
+        setEditing(false);
+        setSelected(null);
+        selected.focus.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+      size.disconnect();
+      if (editing) CSS.highlights.delete("quoting");
+    };
+  }, [selected, editing, wrap]);
+  if (!selected) return null;
+  const add = (now: boolean) => {
+    const { messageId, text, at, cut } = selected;
+    if (
+      addQuote(place, {
+        title: bot,
+        where: null,
+        text,
+        cut,
+        reply: { messageId, at, comment: field.current?.value ?? "" },
+      }) !== "added"
+    )
+      return;
+    setEditing(false);
+    setSelected(null);
+    if (now) send();
+  };
+  return createPortal(
+    <div className="quote-action" ref={box}>
+      {full ? (
+        <div role="status" className="quote-box">
+          {ASK_WORDS.full}
+        </div>
+      ) : editing ? (
+        <div className="quote-box" role="group" aria-label="Quote">
+          <textarea
+            ref={field}
+            maxLength={MAX_QUOTE_CHARS}
+            rows={2}
+            placeholder="Add an optional comment…"
+            aria-label="Comment"
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              const now = event.metaKey || event.ctrlKey;
+              if (!now || empty) add(now);
+            }}
+          />
+          <div className="quote-buttons">
+            {empty && (
+              <button type="button" className="button" data-size="sm" onClick={() => add(true)}>
+                Send
+              </button>
+            )}
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              onClick={() => add(false)}
+            >
+              Add to draft
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-variant="primary"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setEditing(true)}
+        >
+          Quote
+        </button>
+      )}
+    </div>,
+    wrap,
+  );
+}
+
+type QuoteJump = {
+  button: HTMLButtonElement;
+  scroll: HTMLElement;
+  top: number;
+  range: Range;
+};
+const Jump = createContext<((jump: QuoteJump) => void) | null>(null);
+
+export function QuoteNavigation({ children }: { children: ReactNode }) {
+  const [back, setBack] = useState<QuoteJump | null>(null);
+  useLayoutEffect(() => {
+    if (!back) return;
+    const { scroll, range } = back;
+    const rect = range.getClientRects()[0]!;
+    scroll.scrollBy(0, rect.top - scroll.getBoundingClientRect().top - scroll.clientHeight / 3);
+    CSS.highlights.set("quoted", new Highlight(range));
+    const timer = setTimeout(() => CSS.highlights.delete("quoted"), 2200);
+    return () => {
+      clearTimeout(timer);
+      CSS.highlights.delete("quoted");
+    };
+  }, [back]);
+
+  return (
+    <Jump.Provider value={setBack}>
+      {children}
+      {back &&
+        createPortal(
+          <button
+            type="button"
+            className="button quote-back"
+            data-size="sm"
+            onClick={() => {
+              back.scroll.scrollTo(0, back.top);
+              back.button.focus({ preventScroll: true });
+              setBack(null);
+            }}
+          >
+            Back
+          </button>,
+          back.scroll.parentElement!,
+        )}
+    </Jump.Provider>
+  );
+}
+
+export function SentReplyQuotes({ quotes }: { quotes: ReplyQuote[] }) {
+  const [missing, setMissing] = useState<ReplyQuote | null>(null);
+  const setBack = useContext(Jump);
+  function jump(button: HTMLButtonElement, quote: ReplyQuote) {
+    const scroll = button.closest<HTMLElement>(".transcript")!;
+    const unit = scroll.querySelector<HTMLElement>(
+      '.msg-unit[data-message="' + CSS.escape(quote.messageId) + '"]',
+    );
+    const found = unit && passage(unit, quote);
+    if (!setBack || !found) return setMissing(quote);
+    setMissing(null);
+    setBack({ button, scroll, top: scroll.scrollTop, range: found.range });
+  }
+  return (
+    <div className="sent-quotes">
+      {quotes.map((quote, i) => (
+        <div key={i} className="quoted-passage">
+          <button type="button" onClick={(event) => jump(event.currentTarget, quote)}>
+            <b>
+              {quote.from ?? "Bot"}
+              {quote.cut && " · " + QUOTE_CUT_WORDS}
+            </b>
+            <span>{quote.text}</span>
+          </button>
+          {quote.comment && <p>{quote.comment}</p>}
+          {missing === quote && <p role="status">Original unavailable.</p>}
+        </div>
+      ))}
+    </div>
+  );
+}

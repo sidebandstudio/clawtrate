@@ -10,6 +10,7 @@ import type {
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
+import { QuoteNavigation, SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
@@ -218,6 +219,7 @@ function Turn({
               : null
           }
         >
+          {item.quotes && <SentReplyQuotes quotes={item.quotes} />}
           <SentLinksContext.Provider
             value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
           >
@@ -332,7 +334,7 @@ function TaskTranscript({
           aria-label={state === "loading" ? "Loading conversation" : undefined}
         >
           <TaskHeading task={task} bot={bot} shown={state !== "empty"} />
-          {children}
+          <QuoteNavigation key={task.key}>{children}</QuoteNavigation>
         </div>
       </div>
     </div>
@@ -2519,6 +2521,7 @@ export function Conversation({
               key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
               notesHost={notesHost}
+              quoteWrap={connection.replyQuotes ? transcriptWrap : null}
               gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
