@@ -8,6 +8,7 @@
     - radio "Dark" [checked]
   - text: Drop a picture for a local wallpaper.
   - button "Attach image"
+  - switch "Extended theme" [checked]
   - heading "Themes" [level=4]
   - button "Saved themes": 1 saved
   - button "Add theme"
