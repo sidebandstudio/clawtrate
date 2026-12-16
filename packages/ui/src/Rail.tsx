@@ -2974,7 +2974,8 @@ export function Rail({
         />
       )}
       {dialog && <RailDialog spec={dialog} onClose={() => setDialog(null)} />}
-      {tip && (
+      {/* A menu covers the row it belongs to, so its title's tooltip would only get in the way. */}
+      {tip && !menu && (
         <div
           className="rail-tooltip"
           role="tooltip"
