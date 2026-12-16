@@ -48,8 +48,11 @@ for (const theme of THEMES)
     await expect(page.locator('[data-testid="sheet-cell"] img')).toHaveCount(0);
     for (const family of ["clawling", "shellfolk", "lantern"])
       await expect(page.locator(`svg.creature[data-family="${family}"]`).first()).toBeVisible();
-    // The ring travels round a working creature; the badge sits on the waiting and blocked ones.
+    // A working creature sits at its laptop; the badge sits on the waiting and blocked ones.
     await expect(page.locator('.presence[data-state="working"]')).toHaveCount(
+      4 * SHEET_SIZES.length,
+    );
+    await expect(page.locator('.presence[data-state="working"] [data-part="laptop"]')).toHaveCount(
       4 * SHEET_SIZES.length,
     );
     await expect(page.locator(".presence .glyph")).toHaveCount(2 * 4 * SHEET_SIZES.length);
@@ -105,9 +108,9 @@ test("with motion reduced, nothing moves and each state holds its still pose", a
     "av-snap",
     "av-wave",
     "av-hop",
-    "av-crawl",
+    "av-typing",
     "av-tilt",
-    "av-conduct",
+    "av-antenna",
     "av-ping",
   ])
     expect(played).toContain(name);
@@ -170,14 +173,18 @@ async function crowd(page: Page) {
   await expect(page.getByTestId("bot")).toHaveCount(35);
 }
 
-/** Running animations inside rail presences, in view and out of it. */
+/**
+ * Running loops inside rail presences, in view and out of it. A laptop set down or put away
+ * plays once wherever it is and stops on its own: held and let go, it would play again.
+ */
 const railMotion = (page: Page) =>
   page.evaluate(() => {
     const count = { onscreen: 0, offscreen: 0 };
     for (const animation of document.getAnimations()) {
-      const target = (animation.effect as KeyframeEffect | null)?.target;
-      const presence = target?.closest(".bot-list .presence");
+      const effect = animation.effect as KeyframeEffect | null;
+      const presence = effect?.target?.closest(".bot-list .presence");
       if (!presence || animation.playState !== "running") continue;
+      if (effect!.getTiming().iterations !== Infinity) continue;
       if (presence.hasAttribute("data-onscreen")) count.onscreen += 1;
       else count.offscreen += 1;
     }

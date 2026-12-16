@@ -2817,7 +2817,8 @@ button.thread-link:hover {
     linear-gradient(#000 0 0);
 }
 
-.presence[data-state="working"]::before {
+/* A creature at work sits at its laptop (avatar.ts); only a bot's own picture keeps the ring. */
+.presence[data-kind="image"][data-state="working"]::before {
   opacity: 1;
   animation: orbit var(--loop-work) linear infinite;
 }

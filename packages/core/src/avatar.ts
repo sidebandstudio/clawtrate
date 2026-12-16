@@ -885,8 +885,9 @@ export const AVATAR_MOTIONS: Record<AvatarMotionName, AvatarMotion> = {
       { at: 1, translate: [0, 0] },
     ],
   },
+  // A quarter of the typing loop, so a working Clawling repeats every 2.65 s.
   snap: {
-    duration: 600,
+    duration: 662.5,
     easing: [0.5, 0, 0.3, 1],
     frames: [
       { at: 0, dash: [78, 22], dashOffset: 0 },

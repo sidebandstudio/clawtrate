@@ -18,7 +18,7 @@ function partMotion(shape: AvatarShape, ...names: AvatarMotionName[]): AvatarSha
 export function avatarLayers(scene: AvatarScene, animate: boolean, reduce: boolean) {
   if (!animate || reduce) return {};
   return {
-    body: scene.root.motion ?? partMotion(scene.root, "tilt", "lure-sway")?.motion,
+    body: scene.root.motion ?? partMotion(scene.root, "tilt", "lure-sway", "typing")?.motion,
     lid: partMotion(scene.root, "blink", "blink-large"),
   };
 }

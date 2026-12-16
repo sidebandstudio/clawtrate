@@ -136,7 +136,10 @@ describe("the native avatar scene", () => {
   it("samples each shared motion through its loop, including delayed blinks and staggered claws", () => {
     for (const [name, motion] of Object.entries(AVATAR_MOTIONS)) {
       const key = name as AvatarMotionName;
-      expect(avatarFrame(key, motion.duration, 0, linear)).toEqual(motion.frames[0]);
+      // A loop starts again; a laptop set down or put away stays as it ended.
+      expect(avatarFrame(key, motion.duration, 0, linear)).toEqual(
+        motion.once ? motion.frames.at(-1) : motion.frames[0],
+      );
       const times = motion.frames
         .slice(1)
         .map((frame, i) => ((motion.frames[i]!.at + frame.at) / 2) * motion.duration);
@@ -153,7 +156,10 @@ describe("the native avatar scene", () => {
     }
     expect(avatarFrame("blink", 800, 801, linear)).toBeUndefined();
     expect(avatarFrame("blink", 10, 0, linear)).toBe(avatarFrame("blink", 500, 0, linear));
-    expect(avatarFrame("snap", 0, -300, linear)).toMatchObject({ dash: [97, 3], dashOffset: 9.5 });
+    expect(avatarFrame("snap", 0, -AVATAR_MOTIONS.snap.duration / 2, linear)).toMatchObject({
+      dash: [97, 3],
+      dashOffset: 9.5,
+    });
     expect(avatarFrame("bob", 150, 0, (x) => x * x)?.translate).toEqual([0, -0.35]);
   });
 
@@ -172,6 +178,13 @@ describe("the native avatar scene", () => {
     );
     expect(avatarHold("bob", 100, 0)).toBe(0);
     expect(avatarHold("snap", 0, -300)).toBe(0);
+    // A laptop set down moves until it lands, then holds for good, so nothing wakes for it again.
+    const { duration: setDown } = AVATAR_MOTIONS["set-down"];
+    expect(avatarHold("set-down", 0.5 * setDown, 0)).toBe(0);
+    expect(avatarHold("set-down", setDown, 0)).toBe(Infinity);
+    expect(avatarFrame("set-down", 3 * setDown, 0, linear)).toEqual(
+      AVATAR_MOTIONS["set-down"].frames.at(-1),
+    );
   });
 });
 
@@ -181,8 +194,9 @@ describe("the phone's creature motions", () => {
     ["clawling", "thinking", "sway", undefined],
     ["shellfolk", "thinking", "tilt", undefined],
     ["lantern", "thinking", "lure-sway", undefined],
-    ["clawling", "working", "bob", undefined],
-    ["shellfolk", "working", "crawl", undefined],
+    ["clawling", "working", "typing", undefined],
+    ["shellfolk", "working", "typing", undefined],
+    ["lantern", "working", "typing", undefined],
     ["clawling", "waiting", "lean", "blink"],
     ["clawling", "blocked", undefined, undefined],
     ["clawling", "done", "hop", undefined],

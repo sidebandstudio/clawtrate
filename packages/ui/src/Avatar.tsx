@@ -12,7 +12,14 @@ import {
   type AvatarVariation,
   type Bot,
 } from "@clawtrate/core";
-import { useId, useInsertionEffect, useState, type CSSProperties, type ReactElement } from "react";
+import {
+  useEffect,
+  useId,
+  useInsertionEffect,
+  useState,
+  type CSSProperties,
+  type ReactElement,
+} from "react";
 import "./styles/avatars.css";
 
 // Bot avatars (visual-language.md, section 5): Clawtrate's creatures, drawn as
@@ -60,7 +67,8 @@ function useKeyframes() {
 
 function animation(name: AvatarMotionName, delay = 0): string {
   const motion = AVATAR_MOTIONS[name];
-  return `av-${name} ${motion.duration}ms ${easing(motion.easing)} ${delay}ms infinite`;
+  const repeat = motion.once ? "1 both" : "infinite";
+  return `av-${name} ${motion.duration}ms ${easing(motion.easing)} ${delay}ms ${repeat}`;
 }
 
 function Shape({ shape, clip }: { shape: AvatarShape; clip: string }): ReactElement {
@@ -79,8 +87,9 @@ function Shape({ shape, clip }: { shape: AvatarShape; clip: string }): ReactElem
     ...(className ? { className } : {}),
     ...(Object.keys(style).length > 0 ? { style } : {}),
     ...(shape.part ? { "data-part": shape.part } : {}),
-    // Marks what moves, so the page can hold it still where nobody sees it.
-    ...(shape.motion ? { "data-motion-part": "" } : {}),
+    // Marks what moves, so the page can hold it still where nobody sees it. A motion that plays
+    // once is left alone: held and let go, it would play again, a laptop set down twice.
+    ...(shape.motion && !AVATAR_MOTIONS[shape.motion].once ? { "data-motion-part": "" } : {}),
     ...(shape.fill ? { fill: shape.fill } : {}),
     ...(shape.stroke ? { stroke: shape.stroke } : {}),
     ...(shape.strokeWidth !== undefined ? { strokeWidth: shape.strokeWidth } : {}),
@@ -140,7 +149,19 @@ export function Creature({
 }) {
   useKeyframes();
   const clip = `av${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
-  const scene = avatarScene(choice, avatarPose(state), variation);
+  const pose = avatarPose(state);
+  // Leaving working, the laptop is put away while the next pose starts, then dropped.
+  const [shown, setShown] = useState({ pose, away: false });
+  if (shown.pose !== pose) setShown({ pose, away: shown.pose === "working" });
+  useEffect(() => {
+    if (!shown.away) return;
+    const timer = setTimeout(
+      () => setShown((now) => ({ ...now, away: false })),
+      AVATAR_MOTIONS.stow.duration,
+    );
+    return () => clearTimeout(timer);
+  }, [shown]);
+  const scene = avatarScene(choice, pose, variation, { from: shown.away ? "working" : null });
   return (
     <svg
       viewBox="0 0 40 40"
@@ -160,6 +181,7 @@ export function Creature({
       {/* Fitted inside the crop circle: the same scale and shift in every state. */}
       <g transform={fitTransform(scene)} data-part="fit">
         <Shape shape={scene.root} clip={clip} />
+        {scene.away && <Shape shape={scene.away} clip={clip} />}
       </g>
     </svg>
   );
@@ -222,8 +244,9 @@ const STATE_WORDS: Record<FaceState, string> = {
 
 /**
  * A bot's avatar with its state (conversation.md, section 4): the creature
- * acting out the state, the ring that travels while a tool runs, and a badge
- * for the states that need the person or went wrong. Named "<Bot>, <state>"
+ * acting out the state, at its laptop while it works (a bot's own picture
+ * gets a travelling ring instead), and a badge for the states that need the
+ * person or went wrong. Named "<Bot>, <state>"
  * unless `hidden`, for where the control around it already says the state.
  */
 export function Presence({

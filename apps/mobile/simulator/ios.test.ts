@@ -5059,8 +5059,8 @@ describe("the iOS app", () => {
       expect(near(read(x + side / 2, y + side / 2), rgb(photoColor))).toBe(true);
       expect(near(read(x + 1, y + 1), rgb(LIGHT.bg))).toBe(true);
 
-      // While Lark works its Lantern conducts with its lure; with Reduce Motion
-      // on it holds the pose still, the lure upright as at rest.
+      // While Lark works its Lantern types at its laptop; with Reduce Motion on
+      // it holds the pose still, sat up behind the laptop with the lure upright.
       const run = await engineWorking(url, credential, pip!);
       onTestFinished(() => engineStop(url, credential, run));
       const working = async (name: string) => {
@@ -5083,7 +5083,8 @@ describe("the iOS app", () => {
       const look = await moves(still.region, still.wide);
       void annotate(lookWords(look));
       expect(look.answer).toBe("still");
-      expectPaint(still.at, screen(still.wide), pip!, lantern, [[30.6, 10.2, AVATAR_BALL]]);
+      // The ball where it is at rest, 2.5 units higher: a working Lantern sits up (avatar.ts).
+      expectPaint(still.at, screen(still.wide), pip!, lantern, [[30.6, 7.7, AVATAR_BALL]]);
     },
   );
 

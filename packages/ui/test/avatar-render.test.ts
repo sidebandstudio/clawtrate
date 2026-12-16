@@ -1,6 +1,6 @@
 // The desktop and web renderer of the creatures (Avatar.tsx): every family in
-// every state, with the state ring's host and badge kept, and a bot's own
-// picture still in a circle. The sizes are checked in the browser
+// every state, with the state ring's host and badge kept, a working creature
+// at its laptop, and a bot's own picture still in a circle. The sizes are checked in the browser
 // (visual/avatars.visual.spec.ts).
 import {
   AVATAR_MOTIONS,
@@ -10,10 +10,22 @@ import {
   type AvatarChoice,
   type Bot,
 } from "@clawtrate/core";
+import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { avatarKeyframes, Presence, type FaceState } from "../src/Avatar.tsx";
+import { describe, expect, it, vi } from "vitest";
+import { avatarKeyframes, Creature, Presence, type FaceState } from "../src/Avatar.tsx";
+
+type Instance = {
+  props: Record<string, unknown>;
+  findAll(test: (node: Instance) => boolean): Instance[];
+};
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): { root: Instance; update(element: unknown): void };
+  act(work: () => void): void;
+};
 
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
@@ -92,6 +104,57 @@ describe("the creature renderer", () => {
     expect(html).toContain(`<img src="${PNG}"`);
     expect(html).toContain('data-kind="image"');
     expect(html).not.toContain("<svg");
+  });
+
+  it("F-020: seats a working creature at its laptop, set down once and never held off screen", () => {
+    for (const choice of FAMILIES) {
+      const html = render(bot(pictureWithChoice(PNG, choice)), "working");
+      expect(html).toContain('data-kind="character"');
+      expect(html).toMatch(
+        /<g style="[^"]*animation:av-set-down 400ms [^"]* 0ms 1 both" data-part="laptop"/,
+      );
+      expect(html).toMatch(/<g style="[^"]*animation:av-hinge [^"]* 1 both" data-part="lid"/);
+      // The loops stop where nobody sees them; a motion that plays once is left to finish.
+      expect(html).toMatch(
+        /animation:av-typing [^"]* infinite" data-part="typing" data-motion-part/,
+      );
+      expect(html).not.toMatch(/1 both" data-part="[a-z]+" data-motion-part/);
+      for (const [, part] of html.matchAll(/class="av-fine"[^>]*data-part="([a-z]+)"/g))
+        expect(["mouth", "glint", "pattern", "shine", "keystroke"]).toContain(part);
+    }
+  });
+
+  it("F-020: puts the laptop away as working ends, while the next pose plays, then drops it", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", { getElementById: () => ({}) });
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      const choice = FAMILIES[0]!;
+      const creature = (state: FaceState) => createElement(Creature, { choice, state });
+      let mounted!: ReturnType<typeof create>;
+      act(() => {
+        mounted = create(creature("working"));
+      });
+      const part = (name: string) =>
+        mounted.root.findAll(
+          (node) => node.props["data-part"] === name && node.props.style !== undefined,
+        );
+      const playing = (name: string) =>
+        part(name).map((node) => String((node.props.style as { animation?: string }).animation));
+      expect(playing("laptop")[0]).toMatch(/^av-set-down /);
+      act(() => mounted.update(creature("done")));
+      expect(playing("laptop")[0]).toMatch(/^av-stow /);
+      expect(playing("lid")[0]).toMatch(/^av-shut /);
+      expect(playing("creature")[0]).toMatch(/^av-hop /);
+      act(() => vi.advanceTimersByTime(AVATAR_MOTIONS.stow.duration));
+      expect(part("laptop")).toEqual([]);
+      // Any other change of state has no laptop to put away.
+      act(() => mounted.update(creature("thinking")));
+      expect(part("laptop")).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it("turns every motion of the spec into CSS keyframes", () => {

@@ -1,7 +1,7 @@
 // Parity rows for the bots list: pinned tiles, the primary bot, what a row
 // shows, a working bot, hidden bots, the sort order and the manual order.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settle, showList, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, picture, settle, showList, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -212,14 +212,15 @@ test("F-017 F-021 F-022 F-426: with no words on the row, each state is still sho
   expect(await style(bot(page, "Juniper").locator(".presence > .glyph"), "background-color")).toBe(
     await tokenBackground(page, "--warn"),
   );
-  // Working: the ring turns round the picture.
+  // Working: the creature sits at its laptop, with no ring round it.
   await openFixture(page, `scene=rail-waiting&${OTTO_DISK}`, "light");
   const otto = bot(page, "Otto");
   await expect(otto).toHaveAccessibleName(/^Otto, working,/);
   await expect(otto.locator(".presence")).toHaveAttribute("data-state", "working");
+  await expect(otto.locator('.presence [data-part="laptop"]')).toHaveCount(1);
   expect(
     await otto.locator(".presence").evaluate((el) => getComputedStyle(el, "::before").opacity),
-  ).toBe("1");
+  ).toBe("0");
   // Unread: the dot follows the name on its line, and the accessible name says so.
   const pip = bot(page, "Pip");
   await expect(pip).toHaveAccessibleName(/, unread\b/);
@@ -339,21 +340,16 @@ test("F-020: a working bot's avatar animates, and its row is named <Bot>, workin
   await expect(presence).toHaveAttribute("data-state", "working");
   // The rail holds a presence still until its observer reports it in view.
   await expect(presence).toHaveAttribute("data-onscreen", "");
-  // The ring travels round the avatar, and the creature bobs and snaps its claws.
-  expect(await presence.evaluate((el) => getComputedStyle(el, "::before").animationName)).toBe(
-    "orbit",
-  );
-  expect(await presence.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe("1");
-  expect(
-    await presence
-      .locator('[data-part="creature"]')
-      .evaluate((el) => getComputedStyle(el).animationName),
-  ).toBe("av-bob");
-  expect(
-    await presence
-      .locator('[data-part="claw"]')
-      .evaluateAll((claws) => claws.map((el) => getComputedStyle(el).animationName)),
-  ).toEqual(["av-snap", "av-snap"]);
+  // The creature sits at its laptop and types, tapping and snapping its claws; no ring round it.
+  expect(await presence.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe("0");
+  const playing = (part: string) =>
+    presence
+      .locator(`[data-part="${part}"]`)
+      .evaluateAll((all) => all.map((el) => getComputedStyle(el).animationName));
+  expect(await playing("typing")).toEqual(["av-typing"]);
+  expect(await playing("laptop")).toEqual(["av-set-down"]);
+  expect(await playing("arm")).toEqual(["av-patter-left", "av-patter-right"]);
+  expect(await playing("claw")).toEqual(["av-snap", "av-snap"]);
   // A bot whose task failed acts it out in the rail too: drooping, its colour faded.
   await expect(bot(page, "Pip").locator("svg.creature")).toHaveAttribute("data-state", "blocked");
   await expect(bot(page, "Pip").locator("svg.creature")).toHaveAttribute("data-muted", "");
@@ -389,18 +385,57 @@ test("F-020: a working bot's avatar animates, and its row is named <Bot>, workin
   });
   await expect(otto).not.toHaveAccessibleName(/working/);
   await expect(presence).toHaveAttribute("data-state", "idle");
+  // The laptop is shut and put away, then gone.
+  await expect(presence.locator('[data-part="laptop"]')).toHaveCount(0);
 });
 
-test("F-020: with reduced motion the working ring holds still", async ({ page }) => {
+test("F-020: with reduced motion a working bot holds still at its open laptop, hands on the keys", async ({
+  page,
+}) => {
   await openFixture(page, `scene=main&${OTTO_DISK}&motion=reduce`, "light");
   const presence = bot(page, "Otto").locator(".presence");
   // In view, so only reduced motion holds it still.
   await expect(presence).toHaveAttribute("data-onscreen", "");
-  expect(await presence.evaluate((el) => getComputedStyle(el, "::before").animationName)).toBe(
-    "none",
-  );
-  expect(await presence.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe("1");
+  expect(
+    await presence
+      .locator("svg.creature *")
+      .evaluateAll((all) => all.filter((el) => getComputedStyle(el).animationName !== "none")),
+  ).toHaveLength(0);
+  // The laptop open, never set down halfway; its keystroke marks hidden, never caught mid-pop.
+  const laptop = presence.locator('[data-part="laptop"]');
+  expect(await laptop.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  expect(await laptop.evaluate((el) => getComputedStyle(el).scale)).toBe("none");
+  expect(
+    await presence
+      .locator('[data-part="keystroke"] path')
+      .evaluateAll((marks) => marks.map((el) => getComputedStyle(el).opacity)),
+  ).toEqual(["0", "0"]);
+  expect(await presence.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe("0");
 });
+
+for (const size of [WIDE, SIZES.find((each) => each.name === "phone")!])
+  test.describe(`at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test(`F-020: a working bot sits at a tiny desk in the bot list, still with reduced motion, at ${size.name}`, async ({
+      page,
+    }) => {
+      for (const still of [false, true]) {
+        await openFixture(page, `scene=main&${OTTO_DISK}${still ? "&motion=reduce" : ""}`, "dark");
+        await showList(page);
+        const otto = bot(page, "Otto");
+        await expect(otto).toHaveAccessibleName(/^Otto, working,/);
+        const presence = otto.locator(".presence");
+        await expect(presence.locator('[data-part="laptop"]')).toHaveCount(1);
+        expect(
+          await presence
+            .locator('[data-part="typing"]')
+            .evaluate((el) => getComputedStyle(el).animationName),
+        ).toBe(still ? "none" : "av-typing");
+        await picture(page, `bots-tiny-desk${still ? "-still" : ""}-dark-${size.name}.png`);
+      }
+    });
+  });
 
 test("F-027: Hide from sidebar moves a bot into a collapsible Hidden bots section, where Show in sidebar returns it; it keeps working", async ({
   page,

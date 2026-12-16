@@ -19,8 +19,20 @@ const samePair = (a?: [number, number], b?: [number, number]) =>
 
 /** The keyframes either side of this moment, and whether the motion holds still between them. */
 function segment(name: AvatarMotionName, elapsed: number, delay: number) {
-  const { duration, frames } = AVATAR_MOTIONS[name];
-  const progress = ((elapsed - delay) % duration) / duration;
+  const { duration, frames, once } = AVATAR_MOTIONS[name];
+  // A motion that plays once stays on its last keyframe, held from there on.
+  const progress = once
+    ? Math.min((elapsed - delay) / duration, 1)
+    : ((elapsed - delay) % duration) / duration;
+  if (progress === 1)
+    return {
+      duration,
+      progress,
+      from: frames.at(-1)!,
+      to: frames.at(-1)!,
+      holds: true,
+      ended: true,
+    };
   const next = frames.findIndex(({ at }) => at > progress);
   const from = frames[next - 1]!;
   const to = frames[next]!;
@@ -31,7 +43,7 @@ function segment(name: AvatarMotionName, elapsed: number, delay: number) {
     from.opacity === to.opacity &&
     samePair(from.dash, to.dash) &&
     from.dashOffset === to.dashOffset;
-  return { duration, progress, from, to, holds };
+  return { duration, progress, from, to, holds, ended: false };
 }
 
 /** Sample the same eased intervals and signed delays as the desktop's CSS keyframes. */
@@ -63,11 +75,13 @@ export function avatarFrame(
 
 /**
  * How many milliseconds the frame stays as it is: until the delay ends, or
- * until the end of a held pose. 0 while the motion moves.
+ * until the end of a held pose; for ever once a motion that plays once has
+ * ended. 0 while the motion moves.
  */
 export function avatarHold(name: AvatarMotionName, elapsed: number, delay: number): number {
   if (elapsed < delay) return delay - elapsed;
-  const { duration, progress, to, holds } = segment(name, elapsed, delay);
+  const { duration, progress, to, holds, ended } = segment(name, elapsed, delay);
+  if (ended) return Infinity;
   return holds ? (to.at - progress) * duration : 0;
 }
 

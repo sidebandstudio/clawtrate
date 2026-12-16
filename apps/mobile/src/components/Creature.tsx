@@ -83,6 +83,7 @@ function MotionElement({
       // A held pose (most of a blink's loop) waits on a timer, so an idle
       // creature does not wake the JavaScript thread on every screen frame.
       const hold = avatarHold(motion, elapsed, delay);
+      if (hold === Infinity) return;
       if (hold > 32) timer = setTimeout(tick, hold);
       else request = requestAnimationFrame(tick);
     };
