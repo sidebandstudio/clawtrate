@@ -52,9 +52,9 @@ function useReducedMotion(): boolean {
 }
 
 /** Six colours' light, the same object while the colours are the same. */
-function useThemeLight(six: ThemeColours | null): LightColours | null {
-  const key = six === null ? "" : JSON.stringify(six);
-  return useMemo(() => (key === "" ? null : themeLight(JSON.parse(key) as ThemeColours)), [key]);
+function useThemeLight(six: ThemeColours): LightColours {
+  const key = JSON.stringify(six);
+  return useMemo(() => themeLight(JSON.parse(key) as ThemeColours), [key]);
 }
 
 const STARTING = startingLight();
@@ -252,10 +252,8 @@ export function DesignerHeader({
   const arrived = designer.asking ? null : progress.arrived;
   const phase = designer.asking ? "waiting" : arrived ? "arrived" : "rest";
   const refining = progress.making === "refine";
+  const fresh = designer.asking ? !refining : designer.fresh;
   const inUse = useThemeLight(theme[mode]);
-  const answered = useThemeLight(arrived ? arrived.theme[mode] : null);
-  const opening = refining ? inUse! : STARTING;
-  const still = phase === "waiting" ? opening : (answered ?? (designer.fresh ? STARTING : inUse!));
   const moving = !quiet && phase !== "rest" && ended !== progress.run;
 
   // With no moving light (reduced motion), the reveal lasts as long as it would have moved.
@@ -269,34 +267,20 @@ export function DesignerHeader({
     return () => clearTimeout(timer);
   }, [arrived, moving, record]);
 
-  const scope =
-    phase === "waiting"
-      ? statusOf(progress.making)
-      : phase === "arrived" || !designer.fresh
-        ? CURRENT_THEME
-        : null;
-  const title =
-    phase === "waiting"
-      ? refining
-        ? theme.name
-        : NEW_THEME
-      : arrived
-        ? arrived.theme.name
-        : designer.fresh
-          ? NEW_THEME
-          : theme.name;
-  const swatches = arrived ? swatchesOf(arrived.theme, mode) : null;
+  const scope = designer.asking ? statusOf(progress.making) : fresh ? null : CURRENT_THEME;
+  const title = fresh ? NEW_THEME : theme.name;
+  const swatches = arrived ? swatchesOf(theme, mode) : null;
   const run = progress.run;
 
   return (
     <div className="td-header" data-phase={phase} data-motion={moving ? "moving" : "still"}>
-      <StillLight colours={still} />
+      <StillLight colours={fresh ? STARTING : inUse} />
       {moving && (
         <MovingLight
           key={run}
           seed={progress.seed}
-          opening={opening}
-          target={answered}
+          opening={refining ? inUse : STARTING}
+          target={arrived ? inUse : null}
           onEnd={() => {
             setEnded(run);
             record.revealed(run);

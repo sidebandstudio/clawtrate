@@ -2,8 +2,9 @@
 // which the stylesheet already holds; every other theme is painted over them.
 
 import { oklch, paletteFrom, type Mode, type Palette } from "./colour.ts";
+import type { ThemeSettings } from "./theme-settings.ts";
 
-export type Theme = {
+export type Theme = ThemeSettings & {
   id: string;
   name: string;
   light: Palette;
