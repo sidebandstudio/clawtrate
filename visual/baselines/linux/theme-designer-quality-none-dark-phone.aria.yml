@@ -20,3 +20,4 @@
   - button "Apply and save theme" [disabled]
   - paragraph: Uses your plan, like any message.
   - switch "Extended theme" [checked]
+  - button "Adjust"
