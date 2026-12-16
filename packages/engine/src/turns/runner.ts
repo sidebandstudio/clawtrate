@@ -756,7 +756,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /** The files the message carries, as the turn's agent is handed them. */
-  const given = (turn: Running, message: Message) =>
+  const given = async (turn: Running, message: Message) =>
     files === undefined || message.files.length === 0
       ? []
       : files.give(
@@ -1341,7 +1341,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : message.fromBot
               ? fromBotText(from?.name, body)
               : body,
-        files: given(turn, message),
+        files: await given(turn, message),
         ...(links.length > 0 && { links }),
         ...(context.length === 0 ? {} : { context: context.join("\n\n") }),
         ...(history !== undefined && !owing && { history }),
@@ -1411,7 +1411,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
-            const steered = message === undefined ? [] : given(turn, message);
+            const steered = message === undefined ? [] : await given(turn, message);
             const links = turnLinks(message?.links ?? []);
             const input = {
               text: guardMark(text),

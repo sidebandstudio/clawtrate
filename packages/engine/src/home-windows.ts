@@ -303,6 +303,32 @@ export const readHomeFacts: HomeFactsReader = (paths, drive, home, make) =>
   });
 
 /**
+ * Throws a line unless each of `paths`, folders and files the engine keeps below a home `serve`
+ * checked, is as that check takes what it keeps: this user's, the system's or the administrators',
+ * open to no other account, no link, and for a folder passing its rules on to what is made in it.
+ * For what an earlier engine left in a folder the home check judged as a whole, such as a task's
+ * folder of copies, whose own rules it never read. Nothing is repaired.
+ */
+export async function checkWindowsPlaces(
+  paths: readonly (readonly [string, "folder" | "file"])[],
+  read: HomeFactsReader = readHomeFacts,
+): Promise<void> {
+  const [first] = paths;
+  if (first === undefined) return;
+  // No home among them: nothing is made, and each path is looked at whatever comes before it.
+  const stdout = await read(
+    paths.map(([path]) => path),
+    win32.parse(first[0]).root,
+    -1,
+    false,
+  );
+  const facts = parseHomeFacts(stdout, paths.length);
+  if (facts === undefined) throw new Error(`The engine could not check who can open ${first[0]}.`);
+  const verdict = judgeWindowsHome(first[0], paths, facts, "serve");
+  if (typeof verdict === "object") throw new Error(verdict.refused);
+}
+
+/**
  * Whether `full` is a drive's path written plainly: no other name for a local file (`\\?\`, a
  * share), no stream, no character Windows keeps out of a name, and no part Windows would read with
  * its trailing dots or spaces dropped.

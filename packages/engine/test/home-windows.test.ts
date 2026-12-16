@@ -10,6 +10,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { POWERSHELL_MS } from "../src/control-windows.ts";
 import {
   checkWindowsHome,
+  checkWindowsPlaces,
   parseHomeFacts,
   readHomeFacts,
   type HomeAce,
@@ -305,6 +306,43 @@ describe("the Windows home check's judgement", () => {
         "ready",
       );
     }
+  });
+
+  it("judges a task's folder and copy an earlier engine left as the home check judges what it keeps", async () => {
+    const task = win32.join(HOME, "task-files", "t1");
+    const copy = win32.join(task, "f1", "notes.txt");
+    const places = [
+      [task, "folder"],
+      [copy, "file"],
+    ] as const;
+    const inherited = folder(ME, [allow(ME, FULL, OICI | INHERITED)]);
+    const judged = (items: Record<string, HomeItem>) => {
+      const said = windowsSays(items);
+      return { done: checkWindowsPlaces(places, said.read), calls: said.calls };
+    };
+    const fine = judged({ [task]: inherited, [copy]: MADE_FILE });
+    await fine.done;
+    // Nothing is made, and no path is taken for a home or a folder above one.
+    expect(fine.calls).toEqual([{ paths: [task, copy], drive: "C:\\", home: -1, make: false }]);
+    await judged({ [task]: inherited }).done;
+    await expect(
+      judged({ [task]: folder(ME, [allow(ME, FULL, OICI), allow(EVERYONE, READ, OICI)]) }).done,
+    ).rejects.toThrow(`Another account on this computer can open ${task}`);
+    await expect(
+      judged({ [task]: inherited, [copy]: file(ME, [allow(ME), allow(USERS, MODIFY)]) }).done,
+    ).rejects.toThrow(`Another account on this computer can open ${copy}`);
+    await expect(judged({ [task]: folder(OTHER, [allow(ME, FULL, OICI)]) }).done).rejects.toThrow(
+      `${task} belongs to another account`,
+    );
+    await expect(judged({ [task]: folder(ME, [allow(ME)]) }).done).rejects.toThrow(
+      `${task} does not pass its access list on`,
+    );
+    await expect(judged({ [task]: { attributes: 0x10 | 0x400 } }).done).rejects.toThrow(
+      `${task} is a link`,
+    );
+    await expect(checkWindowsPlaces(places, async () => "not the facts")).rejects.toThrow(
+      `The engine could not check who can open ${task}.`,
+    );
   });
 
   it("refuses a home under a folder another account could move, delete or change", async () => {

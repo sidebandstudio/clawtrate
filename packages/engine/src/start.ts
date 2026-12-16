@@ -17,6 +17,7 @@ import { createCheckInScheduler, type CheckInScheduler } from "./checkins/schedu
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
 import { startWindowsControl } from "./control-windows.ts";
+import { checkWindowsPlaces } from "./home-windows.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
   checkImports,
@@ -471,7 +472,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       env: { ...env },
       situation,
       tools,
-      files: (taskFiles = createTaskFiles(folder, record, files, { linksRefused })),
+      // A task's folders and copies an earlier engine left are judged by Windows PowerShell, where
+      // there is one to run.
+      files: (taskFiles = createTaskFiles(folder, record, files, {
+        linksRefused,
+        ...(linksRefused && process.platform === "win32" && { access: checkWindowsPlaces }),
+      })),
       replyFiles: createReplyFiles({
         record,
         botsRoot,
