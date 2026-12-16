@@ -10,6 +10,7 @@
 //   rail-waiting  interactive; tasks waiting for an approval and for an answer,
 //                 one stopped and one queued
 //   rail-read     the gateway's arrangement on a read-only connection
+//   rail-bots-9   rail-write with 9 bots in the list
 
 import {
   ActiveRunError,
@@ -24,8 +25,15 @@ import {
   type SidebarPrefs,
   type Task,
 } from "@clawtrate/core";
+import { crowdBots } from "./data.ts";
 
-export const RAIL_SCENES = ["rail-write", "rail-synced", "rail-waiting", "rail-read"] as const;
+export const RAIL_SCENES = [
+  "rail-write",
+  "rail-synced",
+  "rail-waiting",
+  "rail-read",
+  "rail-bots-9",
+] as const;
 export type RailScene = (typeof RAIL_SCENES)[number];
 
 export function isRailScene(name: string | null): name is RailScene {
@@ -123,6 +131,12 @@ function railSceneOf(name: RailScene, base: ClawtrateState, now: number): Clawtr
   switch (name) {
     case "rail-write":
       return { ...interactive(base), sidebar: { status: "ok", prefs: null } };
+    case "rail-bots-9":
+      return {
+        ...interactive(base),
+        bots: crowdBots(base.bots, 9),
+        sidebar: { status: "ok", prefs: null },
+      };
     case "rail-synced":
       return changeTask(
         { ...interactive(base), sidebar: { status: "ok", prefs: SYNCED_PREFS } },

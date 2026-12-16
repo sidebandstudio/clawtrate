@@ -1,8 +1,8 @@
 // A rail row's "…" takes the place of its dot instead of being drawn under it, and the open bot's
 // task block shows its rows whole: a row brought into view never sits half under the "Tasks"
 // heading, a focused row's ring is whole, and at phone width the list plainly goes on below.
-// Settled stays whole at the block's foot while the tasks overflow, with the tasks scrolling and
-// fading above it; when they fit, it sits straight after them.
+// Settled, closed, stays whole at the block's foot: while the tasks overflow, with the tasks
+// scrolling and fading above it, to the list's end; when they fit, it waits there under them.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, openFixture, SIZES } from "./fixture.ts";
 
@@ -18,7 +18,7 @@ const botItem = (page: Page, name: string) =>
 
 /** The task block's own entrance is over, so no box is read through its moving transform. */
 async function settled(page: Page): Promise<void> {
-  for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list").all())
+  for (const moving of await page.locator(".rail-tasks, .rail-tasks > .task-list > li").all())
     await moving.evaluate((element) =>
       Promise.all(element.getAnimations().map((animation) => animation.finished)),
     );
@@ -92,7 +92,12 @@ const foot = (page: Page) =>
       bottom: Math.round(box.bottom),
       inside: box.top >= head.bottom - 0.5 && box.bottom <= bottom + 0.5,
       atFoot: Math.abs(box.bottom - bottom) <= 1,
+      /** Above the block's own end room, at its foot, as when the tasks fit. */
+      atEnd:
+        Math.abs(box.bottom - (bottom - parseFloat(getComputedStyle(element).paddingBottom))) <= 2,
       afterLast: Math.abs(box.top - parseFloat(style.marginTop) - before.bottom) <= 1,
+      /** How far under the last row it starts. */
+      underLast: Math.round(box.top - before.bottom),
       covers: atPoints.every(Boolean),
       room: Math.round(box.height + (parseFloat(style.marginTop) || 0)),
       more: element.hasAttribute("data-more-below"),
@@ -105,7 +110,7 @@ function settledAtTheFoot(size: (typeof SIZES)[number], toTasks?: (page: Page) =
   test.describe(`F-769: Settled at the task block's foot, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("with more tasks than the block shows, Settled is whole at its foot, at rest and scrolled, covering the rows under it; at the list's end it is in its own place", async ({
+    test("with more tasks than the block shows, Settled is whole at its foot, at rest and scrolled, covering the rows under it, and at the list's end", async ({
       page,
     }) => {
       await openFixture(page, OTTO, "dark");
@@ -129,10 +134,11 @@ function settledAtTheFoot(size: (typeof SIZES)[number], toTasks?: (page: Page) =
         expect(scrolled.more).toBe(true);
         expect(scrolled).toMatchObject({ inside: true, atFoot: true, covers: true });
       }
-      // At the end: straight after the last row, and nothing fades.
+      // At the end: still at the foot, the room that ends the list on a row boundary above it, and
+      // nothing fades.
       await block(page).evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
       await expect.poll(async () => (await foot(page)).more).toBe(false);
-      expect(await foot(page)).toMatchObject({ inside: true, afterLast: true });
+      expect(await foot(page)).toMatchObject({ inside: true, atFoot: true });
     });
 
     test("opened, its first settled rows come into view; closed, it is back at the foot", async ({
@@ -218,7 +224,14 @@ function settledAtTheFoot(size: (typeof SIZES)[number], toTasks?: (page: Page) =
   });
 }
 
-settledAtTheFoot(SIZES.find((size) => size.width === 1440)!);
+// At 1440 the block has room for Otto's first rows: all fifteen overflow it.
+settledAtTheFoot(
+  SIZES.find((size) => size.width === 1440)!,
+  async (page) => {
+    await tasks(page).getByRole("button", { name: "Show all 15" }).click();
+    await block(page).evaluate((element) => element.scrollTo({ top: 0 }));
+  },
+);
 settledAtTheFoot(
   SIZES.find((size) => size.phone)!,
   async (page) => {
@@ -226,10 +239,10 @@ settledAtTheFoot(
   },
 );
 
-test.describe("F-769: Settled after a short list", () => {
+test.describe("F-769: Settled under a short list", () => {
   test.use(contextFor({ name: "tall", width: 1440, height: 1500 }, "dark"));
 
-  test("when the tasks fit, Settled sits straight after them, not at the block's foot, and is read last", async ({
+  test("when the tasks fit, Settled waits at the block's foot, not straight after them, and is read last", async ({
     page,
   }) => {
     await openFixture(page, OTTO, "dark");
@@ -237,7 +250,10 @@ test.describe("F-769: Settled after a short list", () => {
     expect(
       await block(page).evaluate((element) => element.scrollHeight > element.clientHeight),
     ).toBe(false);
-    expect(await foot(page)).toMatchObject({ afterLast: true, atFoot: false, more: false });
+    const short = await foot(page);
+    expect(short).toMatchObject({ atEnd: true, more: false });
+    // Not straight after the last row: room for more rows between.
+    expect(short.underLast).toBeGreaterThan(40);
     // Last in what is read, as before: the list's last item, its button the list's last.
     await expect(tasks(page).locator(":scope > li").last()).toHaveAttribute(
       "data-testid",

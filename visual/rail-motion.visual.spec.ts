@@ -1,6 +1,6 @@
 // The bot list's motion: a dragged row lifts, the others make room as it passes and
-// it settles into its place on the drop; a move by key glides the same; "All N bots" eases the list
-// in as it opens and closes. Only transform and opacity ever move, nothing is left mid-way when a
+// it settles into its place on the drop; a move by key glides the same; "All N bots" fades in the
+// rows it brings, the rows on screen staying, and brings the open bot's tasks back as it closes. Only transform and opacity ever move, nothing is left mid-way when a
 // motion is interrupted, and under reduced motion nothing moves at all. With 100 bots, opening,
 // scrolling, filtering and dragging do no more than what is in view, and render nothing again.
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -530,7 +530,7 @@ test.describe("the bot list's motion", () => {
     expect(await listOrder(page)).toEqual(now);
   });
 
-  test("F-766: All bots eases the rows in on opening and the open bot's tasks back on closing, on the design's timing; pressed again mid-way, it ends shown and still", async ({
+  test("F-766: All bots fades in the rows it brings on opening, together, and the open bot's tasks back on closing, on the design's timing; pressed again mid-way, it ends shown and still", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -545,11 +545,12 @@ test.describe("the bot list's motion", () => {
     const seen = await seenMotion(page);
     ONLY_TRANSFORM_AND_OPACITY(seen.properties);
     const reveals = seen.played.filter((each) => each.id === "rail-reveal");
-    // The rows: 205 ms on their curve, each a little after the one before; the tasks: 240 ms.
-    expect(reveals.filter((each) => each.duration === 205).length).toBeGreaterThan(3);
+    // The rows: 205 ms on their curve, several at once, as one; the tasks: 240 ms.
+    expect(seen.most).toBeGreaterThan(3);
+    expect(reveals.some((each) => each.duration === 205)).toBe(true);
     for (const each of reveals.filter((one) => one.duration === 205))
       expect(each.easing).toBe("cubic-bezier(0.19, 0.84, 0.22, 1)");
-    expect(new Set(reveals.map((each) => each.delay)).size).toBeGreaterThan(2);
+    expect([...new Set(reveals.map((each) => each.delay))]).toEqual([0]);
     expect(
       reveals.some(
         (each) => each.duration === 240 && each.easing === "cubic-bezier(0.18, 0.83, 0.2, 1)",
@@ -589,49 +590,56 @@ test.describe("the bot list's motion", () => {
     await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
   });
 
-  test("F-766: All bots closed while rows are still arriving: each eases back from where it is drawn, faint and raised as it waits", async ({
+  test("F-766: All bots closed while rows are still arriving: they were all past the list's end, they go with it, and the rows on screen never moved", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await crowd(page, 16);
+    const end = await page
+      .locator(".rail-roster")
+      .evaluate((list) => list.getBoundingClientRect().bottom);
     await holdAtStart(page);
     await page.getByRole("button", { name: "Show all 16 bots" }).click();
-    // Held as they start: the rows after the first few wait their turn, drawn faint and raised.
+    // Held as they start: the rows coming in are past where the list ended, drawn faint and not
+    // moved; the rows that were on screen are as they were.
     const arriving = await page.locator(".rail-roster > .bot-group").evaluateAll((rows) =>
       rows
-        .filter((row) =>
-          row
-            .getAnimations()
-            .some(
-              (each) =>
-                each.id === "rail-reveal" && Number(each.effect!.getComputedTiming().delay) > 0,
-            ),
-        )
+        .filter((row) => row.getAnimations().some((each) => each.id === "rail-reveal"))
         .map((row) => {
           const style = getComputedStyle(row);
-          return [(row as HTMLElement).dataset.dragId, style.opacity, style.transform] as const;
+          return {
+            id: (row as HTMLElement).dataset.dragId,
+            top: row.getBoundingClientRect().top,
+            opacity: Number(style.opacity),
+            transform: style.transform,
+          };
         }),
     );
     expect(arriving.length).toBeGreaterThan(0);
-    for (const [, opacity] of arriving) expect(Number(opacity)).toBeLessThan(0.5);
+    for (const row of arriving) {
+      expect(row.top).toBeGreaterThanOrEqual(end - 0.5);
+      expect(row.opacity).toBeLessThan(0.5);
+      expect(row.transform).toBe("none");
+    }
     await page.getByRole("button", { name: "Back to tasks" }).click();
     await expect(page.locator(".rail-tasks")).toBeVisible();
-    // Closed: those still in the list's view ease back from where they were drawn, not from a set
-    // place. (Out of view, none eases.)
+    // Closed: none of them is in the list's view, and every row in it is whole and still.
     const after = await page.locator(".rail-roster > .bot-group").evaluateAll((rows) => {
       const view = document.querySelector(".rail-roster")!.getBoundingClientRect();
-      return Object.fromEntries(
-        rows
-          .filter((row) => row.getBoundingClientRect().top < view.bottom)
-          .map((row) => {
-            const style = getComputedStyle(row);
-            return [(row as HTMLElement).dataset.dragId, [style.opacity, style.transform]];
-          }),
-      );
+      return rows
+        .filter((row) => {
+          const at = row.getBoundingClientRect();
+          return at.bottom > view.top && at.top < view.bottom;
+        })
+        .map((row) => {
+          const style = getComputedStyle(row);
+          return [(row as HTMLElement).dataset.dragId, style.opacity, style.transform];
+        });
     });
-    const stayed = arriving.filter(([id]) => after[id!]);
-    expect(stayed.length).toBeGreaterThan(0);
-    for (const [id, opacity, transform] of stayed) expect(after[id!]).toEqual([opacity, transform]);
+    for (const [id, opacity, transform] of after) {
+      expect(arriving.map((row) => row.id)).not.toContain(id);
+      expect([opacity, transform]).toEqual(["1", "none"]);
+    }
     await letGo(page);
     await allStill(page);
     await evenlyPlaced(page);
@@ -644,7 +652,7 @@ test.describe("the bot list's motion", () => {
     await crowd(page, 16);
     await holdAtStart(page);
     await page.getByRole("button", { name: "Show all 16 bots" }).click();
-    // A row in view still waiting its turn, drawn faint and raised.
+    // A row in view still coming in, drawn faint.
     const id = await page.locator(".rail-roster > .bot-group").evaluateAll((rows) => {
       const view = document.querySelector(".rail-roster")!.getBoundingClientRect();
       return rows
@@ -652,14 +660,8 @@ test.describe("the bot list's motion", () => {
           const at = row.getBoundingClientRect();
           return at.top > view.top && at.bottom < view.bottom;
         })
-        .find((row) =>
-          row
-            .getAnimations()
-            .some(
-              (each) =>
-                each.id === "rail-reveal" && Number(each.effect!.getComputedTiming().delay) > 0,
-            ),
-        )?.dataset.dragId;
+        .find((row) => row.getAnimations().some((each) => each.id === "rail-reveal"))?.dataset
+        .dragId;
     });
     expect(id).toBeTruthy();
     const row = page.locator(`.bot-group[data-drag-id="${id}"]`);
@@ -719,6 +721,8 @@ test.describe("the bot list's motion", () => {
   test("F-624: a drag whose row the filter takes away before the next frame drops nothing", async ({
     page,
   }) => {
+    // A short window, where the five bots don't all fit.
+    await page.setViewportSize({ width: 1440, height: 640 });
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await page.getByRole("button", { name: /^Show all \d+ bots$/ }).click();
     await press(page, bot(page, "Pip"));
@@ -820,8 +824,15 @@ test.describe("the bot list's motion", () => {
  * new bots to the second frame drawn with them.
  */
 async function crowd(page: Page, total: number): Promise<number> {
-  const label = await page.locator(".rail-all-bots").getAttribute("aria-label");
-  const shown = Number(/\d+/.exec(label ?? "")?.[0] ?? 0);
+  // The bots listed now: the gateway's own `main` is not in the list.
+  const shown = await page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { getState(): { bots: { id: string }[] } } }
+      ).clawtrateFixture
+        .getState()
+        .bots.filter((each) => each.id !== "main").length,
+  );
   const drawn = await page.evaluate(async (count) => {
     const fixture = (
       window as unknown as {
@@ -955,13 +966,12 @@ test.describe("a hundred bots", () => {
         otto: otto !== null,
       };
     });
-    // What holds at any speed. Opening and closing ease only the rows in the list's view, not the
-    // 100 (opening, the first rows stay still).
+    // What holds at any speed. Opening fades in only rows in the list's view, not the 100, and
+    // fewer than it shows (the rows on screen stay still); closing moves no row.
     expect(measured.opening.rows).toBeGreaterThanOrEqual(100);
     expect(measured.opening.eased).toBeGreaterThan(0);
-    expect(measured.opening.eased).toBeLessThanOrEqual(measured.opening.inView);
-    expect(measured.closing.eased).toBeGreaterThan(0);
-    expect(measured.closing.eased).toBeLessThanOrEqual(measured.closing.inView);
+    expect(measured.opening.eased).toBeLessThan(measured.opening.inView);
+    expect(measured.closing.eased).toBe(0);
     // Scrolling draws no row again; filtering, and clearing it, keep the rows they show.
     expect(measured.redrawn).toBe(0);
     expect(measured.otto).toBe(true);
