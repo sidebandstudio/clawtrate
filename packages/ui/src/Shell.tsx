@@ -26,6 +26,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
@@ -1778,6 +1779,10 @@ export function Shell({
     () => ({ nav: settingsNav, pane: settingsPane, onPane: setSettingsShows }),
     [settingsNav, settingsPane],
   );
+  // On a phone the rail disappears while reading a chat or a Settings section.
+  const railHidden =
+    onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
+  const studioNotice = <StudioNotice open={() => onOpenSettings("appearance")} />;
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -1843,14 +1848,17 @@ export function Shell({
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={
-            cover && onePane ? (
-              <div className="rail-cover">{cover}</div>
-            ) : state.connection.engine ? (
-              // Another engine's welcome puts away a notice of the one before.
-              <EngineUpdatedNotice key={state.connection.gatewayId} />
-            ) : (
-              <DevicesAsking onReview={() => onOpenSettings("gateway")} />
-            )
+            <>
+              {!railHidden && studioNotice}
+              {cover && onePane ? (
+                <div className="rail-cover">{cover}</div>
+              ) : state.connection.engine ? (
+                // Another engine's welcome puts away a notice of the one before.
+                <EngineUpdatedNotice key={state.connection.gatewayId} />
+              ) : (
+                <DevicesAsking onReview={() => onOpenSettings("gateway")} />
+              )}
+            </>
           }
           onOpenSettings={onOpenSettings}
           updating={updating}
@@ -1884,6 +1892,7 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
+        {railHidden && studioNotice}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (

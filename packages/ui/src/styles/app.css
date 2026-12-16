@@ -5728,3 +5728,28 @@ button.settings-card-open:hover {
   grid-column: 2;
   margin-top: var(--space-2);
 }
+
+/* Studio can offer both Open and Undo. Give a long theme name its own line. */
+.rail-notice[data-studio] {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  padding: 10px 12px;
+}
+
+.rail-notice[data-studio] > span {
+  grid-column: 1 / -1;
+  padding-top: 0;
+  overflow-wrap: anywhere;
+}
+
+.rail-notice[data-studio] > .icon-button {
+  grid-column: 3;
+  justify-self: end;
+}
+
+/* With the rail hidden, make room below the chat so the composer stays usable. */
+.shell > .rail-notice[data-studio] {
+  grid-column: 1;
+  grid-row: 2;
+}

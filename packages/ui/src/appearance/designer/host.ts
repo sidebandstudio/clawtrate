@@ -2,6 +2,7 @@
 // out no colours and keeps no themes of its own: making six colours into every token, keeping text
 // readable, naming a theme apart from the others, and saving are the store's.
 
+import type { Theme } from "../themes.ts";
 import type { ArtContrast } from "../art-contrast.ts";
 
 /** One appearance's six colours, each `#rrggbb` as the designer wrote it. */
@@ -47,14 +48,22 @@ export interface ThemeDesignerHost {
   /** Stable across changes to the theme's name or colors. */
   themeId?(): string;
   /** Check the painted palette on both appearances for this turn's inspection. */
-  checkContrast?(): boolean;
+  checkContrast?(id?: string): boolean;
   hasWallpaper?(): boolean;
   /** The picture stays on this device. Commit only while its draft is still current. */
   wallpaper?(
     url: string,
     active: () => boolean,
   ): Promise<KeptTheme | { refused: string } | undefined>;
-  checkRefinement?(theme: DesignedTheme): Promise<ArtContrast> | undefined;
+  /** The original theme, including any local wallpaper, pinned for this refinement. */
+  source?(): Theme;
+  checkRefinement?(theme: DesignedTheme, source?: Theme): Promise<ArtContrast> | undefined;
+  /** A newer choice won. Keep a separate result without selecting it or editing either theme. */
+  saveAside?(
+    theme: DesignedTheme,
+    source?: Theme,
+    pictureContrast?: ArtContrast,
+  ): { target: string; name: string; session: boolean } | { refused: string };
   /** Whether the theme in use is one the designer made, as the store keeps it. */
   designed?(): boolean;
   /** The picks Undo can step back through, oldest first; the same list until one is made. */

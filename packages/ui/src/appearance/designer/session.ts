@@ -99,7 +99,16 @@ export const picturePrompt = (refine: boolean, count: number) =>
 type Draft = { question: string; references: Reference[] };
 const blank: Draft = { question: "", references: [] };
 
+export type StudioNotice = {
+  text: string;
+  /** The saved result, absent on failure. */
+  target?: string;
+  undo?: () => void;
+};
+
 export type DesignerState = Draft & {
+  /** Only a question sent from chat holds the chat composer. */
+  fromChat?: true;
   /** The New draft replaced by Reuse prompt, until New is edited or sent. */
   replaced: Draft | null;
   sendingTo?: string;
@@ -231,14 +240,16 @@ export type AskOptions = {
   shown?: string;
   /** A new theme, whatever came before. */
   fresh?: boolean;
+  fromChat?: true;
 };
 
 /**
- * How a question ended: a theme saved and in use, by its turn; the words for why none was; stopped;
+ * How a question ended: kept in use, saved to the gallery alone, refused, stopped,
  * or not asked, because nothing was given or one was already out.
  */
 export type AskOutcome =
   | { kept: KeptTheme; turn: number }
+  | { saved: string; turn: number }
   | { failure: string }
   | { stopped: true }
   | { busy: true }
@@ -249,6 +260,19 @@ export function createDesignerSession(
   clock: DesignerClock = SYSTEM_CLOCK,
 ) {
   let state = EMPTY;
+  const views = new Set<() => boolean>();
+  let notice: StudioNotice | null = null;
+  let pendingFocus: string | undefined;
+  let watch: (() => void) | undefined;
+
+  function dismiss() {
+    watch?.();
+    watch = undefined;
+    if (!notice) return;
+    notice = null;
+    for (const listener of listeners) listener();
+  }
+
   let serial = 0;
   // A checked design the store refused stays in this window. Sending the same draft again
   // retries the save without asking the agent for a different design.
@@ -270,7 +294,10 @@ export function createDesignerSession(
 
   const change = (patch: Partial<DesignerState>) => {
     state = { ...state, ...patch };
-    if (!state.asking) delete state.sendingTo;
+    if (!state.asking) {
+      delete state.sendingTo;
+      delete state.fromChat;
+    }
     for (const listener of listeners) listener();
   };
 
@@ -303,6 +330,8 @@ export function createDesignerSession(
       change({ failure: NO_IMAGES });
       return { failure: NO_IMAGES };
     }
+    dismiss();
+    const away = () => !options.fromChat && ![...views].some((visible) => visible());
     const id = ++serial;
     const { long } = choice;
     let finish!: (why: "late" | "stopped") => void;
@@ -315,6 +344,7 @@ export function createDesignerSession(
     const started = revision();
     // Refining: the theme in use goes with the question, so only what is asked for changes.
     const current: DesignedTheme | undefined = refine ? host.current() : undefined;
+    const source = refine ? host.source?.() : undefined;
     const key = JSON.stringify([
       text,
       typed,
@@ -328,6 +358,7 @@ export function createDesignerSession(
     unsaved = undefined;
     change({
       asking: true,
+      ...(options.fromChat ? { fromChat: true } : {}),
       ...(typed && state.fresh ? { replaced: null } : {}),
       ...(images.length && !retry ? { sendingTo: choice.recipient! } : {}),
       failure: "",
@@ -363,8 +394,9 @@ export function createDesignerSession(
       cancel();
     }
     if (out !== asked || end === "stopped") return { stopped: true };
-    const failed = (failure: string): AskOutcome => {
+    const failed = (failure: string, name = current?.name ?? "New theme"): AskOutcome => {
       out = null;
+      if (away()) notice = { text: `Studio couldn't finish "${name}". Your theme is unchanged.` };
       change({ asking: false, failure });
       return { failure };
     };
@@ -388,9 +420,9 @@ export function createDesignerSession(
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(long ? MALFORMED : NO_THEME);
     let checkedPicture: ArtContrast | undefined;
-    if (refine && revision() === started) {
+    if (refine && (source || revision() === started)) {
       try {
-        const checked = host.checkRefinement?.(theme);
+        const checked = host.checkRefinement?.(theme, source);
         if (checked) checkedPicture = await checked;
       } catch (error) {
         if (out !== asked) return { stopped: true };
@@ -398,15 +430,20 @@ export function createDesignerSession(
       }
       if (out !== asked) return { stopped: true };
     }
-    // Both New and Refine put their result in use. Leave a later choice or edit alone.
-    if (revision() !== started) return failed(SELECTION_CHANGED);
+    // Follow newer writes even if their storage event has yet to reach this window.
+    const changed = revision() !== started;
+    if (changed && (!host.saveAside || options.fromChat)) return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
     out = null;
-    const kept = refine ? host.refine(theme, checkedPicture) : host.keep(theme);
+    const kept = changed
+      ? host.saveAside!(theme, source, checkedPicture)
+      : refine
+        ? host.refine(theme, checkedPicture)
+        : host.keep(theme);
     if ("refused" in kept) {
       unsaved = { key, theme };
-      return failed(kept.refused);
+      return failed(kept.refused, theme.name);
     }
     const updated = refine && "copied" in kept && !kept.copied;
     const reply = replyFor(updated, kept.name, kept.session === true);
@@ -414,7 +451,7 @@ export function createDesignerSession(
     // describe its own checks, token usage or model. Never keep its raw text or attachments.
     const turn: Turn = {
       id,
-      target: selectedTheme(host),
+      target: "target" in kept ? kept.target : selectedTheme(host),
       text: options.shown ?? text,
       reply,
       model: choice.modelName || choice.model,
@@ -424,12 +461,49 @@ export function createDesignerSession(
       secondary: theme.dark.secondary,
       night: theme.dark.background,
       day: theme.light.background,
-      contrastChecked: host.checkContrast?.() === true,
-      wallpaperKept: checkedPicture !== undefined && host.hasWallpaper?.() === true,
+      contrastChecked: host.checkContrast?.("target" in kept ? kept.target : undefined) === true,
+      wallpaperKept: checkedPicture !== undefined && !!(source?.wallpaper ?? host.hasWallpaper?.()),
     };
+    const turns = [...state.turns.slice(-15), turn];
+    if (away()) {
+      const result = { text: `Studio finished "${kept.name}".`, target: turn.target };
+      notice = result;
+      if ("undo" in kept) {
+        const savedAt = revision();
+        const valid = () => revision() === savedAt && kept.live?.() !== false;
+        const withUndo = {
+          ...result,
+          undo() {
+            if (notice !== withUndo) return;
+            dismiss();
+            if (valid()) undoFromStudio(id);
+          },
+        };
+        notice = withUndo;
+        watch = host.subscribe?.(() => {
+          if (notice !== withUndo || valid()) return;
+          watch?.();
+          watch = undefined;
+          notice = result;
+          for (const listener of listeners) listener();
+        });
+      }
+    }
+    if ("target" in kept) {
+      // Keep this turn with its own card. Its colours have never been in use, so neither
+      // the header reveal nor the Undo for the newer choice belongs to this answer.
+      change({
+        asking: false,
+        turns,
+        note: SELECTION_CHANGED,
+        fresh: false,
+        ...(typed ? blank : {}),
+      });
+      return { saved: kept.name, turn: id };
+    }
     change({
       asking: false,
-      turns: [...state.turns.slice(-15), turn],
+      turns,
       // What was sent from the box is done: it is clear for the next change.
       ...(typed ? blank : {}),
       fresh: false,
@@ -462,6 +536,14 @@ export function createDesignerSession(
       note: done?.line ?? "",
     });
     return done?.line;
+  }
+
+  /** The Studio header and notice give the same feedback, only when Undo took effect. */
+  function undoFromStudio(id: number) {
+    const entry = state.kept.find((each) => each.turn === id);
+    if (!entry) return;
+    undoTurn(id);
+    if (!state.kept.includes(entry)) haptic("return");
   }
 
   /** Ends the question out now; what was typed stays. */
@@ -497,6 +579,22 @@ export function createDesignerSession(
 
   return {
     get: () => state,
+    showStudio(visible: () => boolean = () => true) {
+      if (notice && visible()) dismiss();
+      views.add(visible);
+      return () => void views.delete(visible);
+    },
+    notice: () => notice,
+    dismiss,
+    openNotice() {
+      pendingFocus = notice?.target;
+      dismiss();
+    },
+    takeFocus() {
+      const target = pendingFocus;
+      pendingFocus = undefined;
+      return target;
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -541,7 +639,7 @@ export function createDesignerSession(
      * use stays. Words being written to refine it are parked, and New's own come back.
      */
     startNew(host?: ThemeDesignerHost) {
-      stop();
+      if (out) return;
       const next = state.fresh ? blank : parked.fresh;
       if (!state.fresh) parked = { fresh: blank, refine: { ...draft(), mark: host?.mark() ?? "" } };
       change({ ...next, failure: "", note: "", unavailable: null, fresh: true });
@@ -572,7 +670,7 @@ export function createDesignerSession(
      */
     refine(host?: ThemeDesignerHost) {
       if (!state.fresh && (!host || refining(host))) return;
-      stop();
+      if (out) return;
       explicitRefine = true;
       const back = parked.refine;
       const same = back !== null && back.mark === (host?.mark() ?? "");
@@ -591,10 +689,7 @@ export function createDesignerSession(
     /** Puts back what was there before the last theme this designer saved or changed. */
     undo() {
       const last = undoable(state).at(-1);
-      if (last === undefined) return;
-      undoTurn(last.turn);
-      // Put back: it is no longer one kept here.
-      if (!state.kept.includes(last)) haptic("return");
+      if (last) undoFromStudio(last.turn);
     },
     /** Says, quietly where the card's lines show, what the store said of something the card did. */
     tell(note: string) {

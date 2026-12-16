@@ -10,7 +10,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { appearanceStore } from "./appearance/store.ts";
-import { readPreference } from "./preferences.ts";
+import { readPreference, writePreference } from "./preferences.ts";
+import { designerSession } from "./appearance/designer/session.ts";
+import { designerProgress } from "./appearance/designer/progress.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
@@ -88,7 +90,24 @@ export function App({
   onUnreadCount?: ((count: number) => void) | undefined;
 }) {
   const state = useClawtrateState();
-  const { desktopUpdates } = useBridge();
+  const bridge = useBridge();
+  const { desktopUpdates } = bridge;
+  // Only the window going away can interrupt Studio. Remember that fact once at next launch,
+  // never the question, its pictures or any subscription details.
+  useEffect(() => {
+    const studio = designerSession(bridge);
+    const key = "studio-interrupted";
+    if (readPreference(key) === "yes") {
+      writePreference(key, null);
+      designerProgress(studio).stopped();
+    }
+    const closing = (event: PageTransitionEvent) => {
+      const { asking, fromChat } = studio.get();
+      if (!event.persisted && asking && !fromChat) writePreference(key, "yes");
+    };
+    window.addEventListener("pagehide", closing);
+    return () => window.removeEventListener("pagehide", closing);
+  }, [bridge]);
   const updated = useDesktopUpdateSnapshot(
     desktopUpdates,
     state.connection,

@@ -683,9 +683,10 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   /**
    * Keep `theme` among the saved ones (a new one first, an edited one where it was) and use it for
-   * both appearances. `show` shows that appearance unless System is chosen.
+   * both appearances. A late design goes into the gallery alone, keeping even the Undo picks
+   * for the newer selection. It never paints a temporary switch or writes one for other windows.
    */
-  function saveTheme(theme: Omit<Theme, "saved">, show?: Mode): KeptTheme | Refusal {
+  function saveTheme(theme: Omit<Theme, "saved">, show?: Mode | "gallery"): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
     const checked = (palette: Palette): Palette => {
       const out = {} as Palette;
@@ -723,13 +724,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     const saved =
       editing >= 0 ? at.saved.map((each, i) => (i === editing ? kept : each)) : [kept, ...at.saved];
     reversalRevision++;
-    const done = change({
-      ...at,
-      saved,
-      light: kept.id,
-      dark: kept.id,
-      mode: show && at.mode !== "system" ? show : at.mode,
-    });
+    const done =
+      show === "gallery"
+        ? change({ ...at, saved }, { undo: true })
+        : change({
+            ...at,
+            saved,
+            light: kept.id,
+            dark: kept.id,
+            mode: show && at.mode !== "system" ? show : at.mode,
+          });
     return {
       theme: kept,
       at: editing >= 0 ? editing : 0,

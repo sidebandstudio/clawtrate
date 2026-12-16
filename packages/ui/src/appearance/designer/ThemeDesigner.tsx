@@ -115,7 +115,7 @@ export const askFromCard = (
     confirmNew(session.ask(host, choice)),
   );
 
-/** Stop and Escape on the card: the question ends as it always has, then the card says so. */
+/** Only Stop ends a Studio question. Escape is free to leave Settings. */
 export function stopFromCard(session: DesignerSession, progress: DesignerProgress) {
   session.stop();
   progress.stopped();
@@ -283,6 +283,28 @@ export function DesignerCard({
   const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  useLayoutEffect(
+    () =>
+      session.showStudio(
+        () =>
+          typeof document === "undefined" ||
+          (document.hasFocus() &&
+            document.visibilityState === "visible" &&
+            !!field.current?.getClientRects().length),
+      ),
+    [session],
+  );
+  // Open can point to a gallery result that was deliberately not applied. Bring its own
+  // button into view, without changing the theme or taking focus from a later interaction.
+  useEffect(() => {
+    const id = session.takeFocus();
+    if (!id || id === selectedTheme(host)) return;
+    const gallery = field.current?.closest(".ap-page");
+    const item = Array.from(gallery?.querySelectorAll<HTMLElement>("[data-theme-id]") ?? []).find(
+      (card) => card.dataset.themeId === id,
+    );
+    item?.querySelector<HTMLButtonElement>(".ap-choose")?.focus();
+  }, [session, host]);
   const selected = () => selectedTheme(host);
   const target = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, selected, selected);
   const turns = turnsFor(studio, target);
@@ -381,9 +403,6 @@ export function DesignerCard({
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
-    } else if (event.key === "Escape" && studio.asking) {
-      event.preventDefault();
-      stop();
     }
   };
 

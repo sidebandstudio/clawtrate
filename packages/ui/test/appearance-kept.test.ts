@@ -14,7 +14,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { DesignerCard } from "../src/appearance/designer/ThemeDesigner.tsx";
+import { hapticsFrom } from "../src/haptics.ts";
+import { askFromCard, DesignerCard } from "../src/appearance/designer/ThemeDesigner.tsx";
 import type { ThemeColours } from "../src/appearance/designer/host.ts";
 import {
   createDesignerSession,
@@ -22,6 +23,7 @@ import {
   SELECTION_CHANGED,
   undoable,
 } from "../src/appearance/designer/session.ts";
+import { designerProgress } from "../src/appearance/designer/progress.ts";
 import { localThemeReply } from "../src/appearance/designer/theme-chat.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import {
@@ -292,15 +294,17 @@ describe("a late Studio reply", () => {
       answer({ answer: { ...DRAFT, dark: { ...SIX, accent: "#dd7722" } } });
       const result = await asking;
       page.deliver();
-      expect(here.storage).toEqual(before);
-      expect(store.get()).toEqual(opened(before));
-      expect(result).toEqual({ failure: "The selection changed. I kept your latest theme." });
+      const previous = opened(before);
+      const added = store.get().saved[0]!;
+      expect(added.dark.accent).toBe("#dd7722");
+      expect(store.get()).toEqual({ ...previous, saved: [added, ...previous.saved] });
+      expect(opened(here.storage)).toEqual(store.get());
+      expect(result).toEqual({ saved: added.name, turn: 1 });
       expect(session.get()).toMatchObject({
         asking: false,
-        question: "a copper accent",
-        failure: SELECTION_CHANGED,
+        note: SELECTION_CHANGED,
         kept: [],
-        turns: [],
+        turns: [{ target: added.id, text: "a copper accent", name: added.name }],
       });
     });
   }
@@ -788,14 +792,14 @@ describe("F-786: two windows on one device", () => {
     a.store.deleteTheme(a.store.shownTheme().id);
     b.deliver();
     answer({ answer: { ...DRAFT, name: "Warm" } } as AgentAskEnd);
-    expect(await refining).toEqual({ failure: SELECTION_CHANGED });
-    // The theme in use now stays, and nothing of the answer is applied.
-    expect(b.store.get().saved).toEqual([]);
+    expect(await refining).toEqual({ saved: "Warm", turn: 2 });
+    // The deleted theme stays gone. Only the new result is kept, without switching.
+    expect(b.store.get().saved.map((theme) => theme.name)).toEqual(["Warm"]);
     expect(b.dataset.palette).toBe("clawtrate");
     expect(session.get()).toMatchObject({
       asking: false,
-      failure: SELECTION_CHANGED,
-      question: "warmer",
+      note: SELECTION_CHANGED,
+      question: "",
     });
   });
 
@@ -1292,4 +1296,204 @@ describe("the saved theme limit", () => {
       expect(store.shownTheme()).toMatchObject({ name, designed: true });
       checkBoth(here.storage, store);
     });
+});
+
+describe("a Studio design after leaving Appearance", () => {
+  function start() {
+    const here = device();
+    const page = here.window();
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    const host = storeHost(page.store);
+    const leave = session.showStudio();
+    session.type("warm lights");
+    const job = session.ask(host, CHOICE);
+    leave();
+    return { ...held, here, page, session, host, job };
+  }
+
+  it("keeps the window's question, saves its answer and lets the notice undo just its turn", async () => {
+    const { page, here, bridge, answer, session, job } = start();
+    expect(designerSession(bridge).get().asking).toBe(true);
+    answer({ answer: DRAFT });
+    await job;
+    const theme = page.store.shownTheme();
+    expect(openedStore(here.storage).shownTheme().id).toBe(theme.id);
+    expect(session.get().turns).toMatchObject([
+      { target: theme.id, name: "Harbour", text: "warm lights" },
+    ]);
+    expect(session.notice()).toMatchObject({
+      text: 'Studio finished "Harbour".',
+      target: theme.id,
+    });
+    expect(session.notice()?.undo).toBeDefined();
+    session.notice()?.undo?.();
+    expect(page.store.shownTheme().id).toBe("clawtrate");
+    expect(page.store.get().saved).toEqual([]);
+    expect(session.get().turns).toEqual([]);
+    expect(session.notice()).toBeNull();
+  });
+
+  it("stores the answer beside another window's newer save even before the storage event", async () => {
+    const { here, page, answer, session, job } = start();
+    const other = here.window();
+    other.store.keepDraft({ ...DRAFT, name: "Dawn" });
+    page.sync();
+    answer({ answer: DRAFT });
+    await job;
+    other.deliver();
+    const id = page.store.get().saved[0]!.id;
+    expect(other.store.shownTheme().name).toBe("Dawn");
+    expect(openedStore(here.storage).shownTheme().name).toBe("Dawn");
+    expect(other.store.get().saved.map((theme) => theme.name)).toEqual(["Harbour", "Dawn"]);
+    expect(session.get().turns).toMatchObject([{ target: id, name: "Harbour" }]);
+    expect(session.notice()?.target).toBe(id);
+    expect(session.notice()?.undo).toBeUndefined();
+    expect(session.get().kept).toEqual([]);
+  });
+
+  it("protects a choice made after a background refinement even from a stale Undo", async () => {
+    const { page, answer, session, job, host } = start();
+    answer({ answer: DRAFT });
+    await job;
+    session.type("darken the background");
+    const next = session.ask(host, CHOICE);
+    answer({ answer: { ...DRAFT, dark: { ...SIX, background: "#000000" } } });
+    await next;
+    const undo = session.notice()?.undo;
+    expect(undo).toBeDefined();
+    page.store.chooseTheme("ocean");
+    undo?.();
+    expect(page.store.shownTheme().id).toBe("ocean");
+  });
+
+  it("shows a failure away without sending the prompt to the rail or changing the theme", async () => {
+    const { page, answer, session, job } = start();
+    answer({ refused: "No answer." });
+    await job;
+    expect(session.notice()).toEqual({
+      text: 'Studio couldn\'t finish "New theme". Your theme is unchanged.',
+    });
+    expect(session.get().question).toBe("warm lights");
+    expect(session.get().failure).toBeTruthy();
+    expect(page.store.get().saved).toEqual([]);
+  });
+
+  it("only Stop in the reopened Studio ends the held question and ignores a late answer", async () => {
+    const { session, host, bridge, answer, page, job } = start();
+    const again = designerSession(bridge);
+    const leave = again.showStudio();
+    again.startNew(host);
+    again.refine(host);
+    expect(again.get().asking).toBe(true);
+    again.stop();
+    leave();
+    answer({ answer: DRAFT });
+    expect(await job).toEqual({ stopped: true });
+    expect(session.get().question).toBe("warm lights");
+    expect(session.notice()).toBeNull();
+    expect(page.store.get().saved).toEqual([]);
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("says nothing in the rail when the person returns before the answer", async () => {
+    const { session, answer, job } = start();
+    const leave = session.showStudio();
+    answer({ answer: DRAFT });
+    await job;
+    leave();
+    expect(session.notice()).toBeNull();
+    expect(session.get().turns[0]?.name).toBe("Harbour");
+  });
+
+  it("keeps the original previews, timer and Stop across remounts without sending twice", async () => {
+    const page = device().window();
+    const { bridge, answer } = heldBridge();
+    const host = storeHost(page.store);
+    const studio = designerSession(bridge);
+    let now = 500;
+    const progress = designerProgress(studio, () => now);
+    const leave = studio.showStudio();
+    const references = [{ preview: "local thumbnail", wire: "small preview" }];
+    studio.attach(references);
+    const job = studio.ask(host, { ...CHOICE, recipient: "Claude Code" });
+    leave();
+    now += 75000;
+    const reopened = designerSession(bridge);
+    const close = reopened.showStudio();
+    expect(reopened.get()).toMatchObject({ references, asking: true, sendingTo: "Claude Code" });
+    expect(designerProgress(reopened)).toBe(progress);
+    expect(progress.now() - progress.get().since!).toBe(75000);
+    expect(bridge.invoke).toHaveBeenCalledOnce();
+    reopened.stop();
+    close();
+    answer({ answer: DRAFT });
+    expect(await job).toEqual({ stopped: true });
+    expect(studio.get().references).toEqual(references);
+    expect(studio.notice()).toBeNull();
+  });
+
+  it("finishes for an unfocused window and preserves the original picture across a late choice", async () => {
+    const page = device().window();
+    const { bridge, answer } = heldBridge();
+    const host = storeHost(page.store);
+    const source = {
+      ...page.store.shownTheme(),
+      id: "",
+      name: "Evening",
+      designed: true as const,
+      wallpaper: "a".repeat(64),
+    };
+    page.store.saveTheme(source);
+    const studio = designerSession(bridge);
+    const close = studio.showStudio(() => false);
+    const checking = Promise.withResolvers<"quiet">();
+    const check = vi.spyOn(host, "checkRefinement").mockReturnValue(checking.promise);
+    studio.type("warm lights");
+    const job = studio.ask(host, CHOICE);
+    answer({ answer: DRAFT });
+    await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
+    page.store.chooseTheme("ocean");
+    const picks = page.store.picks();
+    checking.resolve("quiet");
+    await job;
+    close();
+    expect(page.store.picks()).toEqual(picks);
+    expect(page.store.shownTheme().id).toBe("ocean");
+    expect(page.store.get().saved[0]).toMatchObject({
+      wallpaper: source.wallpaper,
+      wallpaperContrast: "quiet",
+      name: "Harbour",
+    });
+    expect(studio.get().turns[0]).toMatchObject({ wallpaperKept: true, contrastChecked: true });
+    expect(studio.notice()?.text).toBe('Studio finished "Harbour".');
+    expect(studio.notice()?.undo).toBeUndefined();
+  });
+
+  it("confirms a new theme once and gives return feedback only for a successful notice Undo", async () => {
+    const page = device().window();
+    const { bridge, answer } = heldBridge();
+    const host = storeHost(page.store);
+    const studio = designerSession(bridge);
+    const progress = designerProgress(studio);
+    const felt: string[] = [];
+    const release = hapticsFrom((kind) => felt.push(kind));
+    try {
+      for (const stale of [false, true]) {
+        studio.type("warm lights");
+        const job = askFromCard(studio, progress, host, CHOICE);
+        answer({ answer: DRAFT });
+        await job;
+        expect(felt.splice(0)).toEqual(["confirm"]);
+        const undo = studio.notice()?.undo;
+        expect(undo).toBeDefined();
+        if (stale) page.store.chooseTheme("ocean");
+        undo?.();
+        undo?.();
+        expect(felt.splice(0)).toEqual(stale ? [] : ["return"]);
+      }
+    } finally {
+      release();
+    }
+  });
 });
