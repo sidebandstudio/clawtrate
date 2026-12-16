@@ -382,7 +382,7 @@ export const scrollTo = (selector: Selector, direction: "UP" | "DOWN", ms = 30_0
 });
 
 /**
- * A bot's row on Home, wholly on screen. On the engine Home leads with Recent, and each bot row
+ * A bot's row on Home, wholly on screen. On the engine Home leads with Recent (on at launch), and each bot row
  * has its line under the name, so a row can sit below the fold: with tasks earlier checks left,
  * and at the largest text size, several swipes down. This scrolls Home down until the row shows,
  * and looks first, so a row already in view takes no swipe. It waits as `waitFor` does, for a row
@@ -1067,12 +1067,15 @@ let launchedAt = Date.now();
  * environment (`SIMCTL_CHILD_`), never in its arguments, which any process can
  * read. With `engine: "joined"` the app gets neither: it is on the engine only by the
  * session it joined with a code. `fresh` first resets the device's Keychain: the
- * app starts with no gateway and a new key.
+ * app starts with no gateway and a new key. The checks were written with Recent on Home, which
+ * a phone shows only once Settings turns it on (#3216), so a launch turns it on unless `recent`
+ * is false; the setting given at launch outranks the one Settings saves.
  */
 export function launch(
   options: {
     fresh?: boolean;
     args?: string[];
+    recent?: false;
   } & ({ devGateway: string } | { engine: true | "joined"; push?: string }),
 ) {
   quit();
@@ -1099,6 +1102,7 @@ export function launch(
           env.instance,
         ]
       : []),
+    ...(options.recent === false ? [] : ["-clawtrate.homeRecent", "on"]),
     ...(options.args ?? []),
   ];
   simctlOnce(["launch", env.device, env.bundle, ...launchArgs], appSimctl);

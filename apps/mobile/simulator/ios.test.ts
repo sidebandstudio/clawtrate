@@ -5190,7 +5190,7 @@ describe("the iOS app", () => {
         scrollTo({ id: "bubbles-open" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "bubbles-open" }),
         waitFor({ id: "messages-settings" }),
-        see("Your messages"),
+        see("Message color"),
         see({ id: "bubbles-accent" }),
       ];
       const closeChooser = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
@@ -5241,7 +5241,7 @@ describe("the iOS app", () => {
         try {
           textSize("accessibility-extra-extra-extra-large");
           await steps("engine-messages-largest-title", [
-            see("Your messages"),
+            see("Message color"),
             see({ id: "bubbles-neutral" }),
           ]);
           await shoot("engine-your-messages-largest-iphone");
@@ -5260,6 +5260,48 @@ describe("the iOS app", () => {
         ...closeChooser,
       ]);
       await checkChat("accent", "engine-bubbles-restored");
+    },
+  );
+
+  it(
+    "on the engine: issue 3216: on iPhone, Home shows no Recent until Settings turns it on, with All tasks beside Bots, and keeps the choice after relaunch",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juno"]));
+      const juno = (await engineBots(engine.url, engine.credential, ["Juno"]))[0]!;
+      const task = await engineTask(engine.url, engine.credential, juno, "Water the ferns");
+      const flip = [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }),
+        scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "recent-on-home" }),
+      ];
+      const close = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
+      launch({ fresh: true, engine: true, recent: false });
+      await steps("engine-recent-off", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "home-bots", text: "Bots" }, 60_000),
+        notSee({ id: "home-recent" }),
+        notSee({ id: `recent-${task}` }),
+        scrollTo({ id: "home-all" }, "DOWN"),
+      ]);
+      await shoot("engine-recent-off");
+      await steps("engine-recent-turn-on", flip);
+      await shoot("engine-recent-switch-on");
+      await steps("engine-recent-on", [
+        ...close,
+        waitFor({ id: "home-recent", text: "Recent" }, 20_000),
+        waitFor({ id: `recent-${task}` }),
+      ]);
+      await shoot("engine-recent-on");
+      launch({ engine: true, recent: false });
+      await steps("engine-recent-kept", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "home-recent", text: "Recent" }, 60_000),
+      ]);
+      await steps("engine-recent-turn-off", [...flip, ...close, notSee({ id: "home-recent" })]);
     },
   );
 
