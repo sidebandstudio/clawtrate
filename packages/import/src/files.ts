@@ -261,7 +261,8 @@ function folderInside(
   if (normalize(rel) === ".") return { path: root, id: seen.id };
   const found = findInside(root, rel);
   if (!isDir(found)) return found;
-  const stat = lstatSync(found.path, { bigint: true });
+  const stat = lstatSync(found.path, { bigint: true, throwIfNoEntry: false });
+  if (!stat) return { why: WHY.missing };
   // A link put in its place since the walk.
   if (!stat.isDirectory()) return { why: WHY.link };
   return { path: found.path, id: `${stat.dev}:${stat.ino}` };
@@ -272,12 +273,18 @@ function folderInside(
  * they are not listed, or the entry found there when it is not a folder. The folder is looked at
  * before the listing and again after (`folderInside`), and must be the same folder by its volume
  * and file id both times: a link put in place of `root`, or of a folder below it, lists another
- * folder. Throws as `readdirSync` does when the folder can't be listed.
+ * folder. A vanished folder counts as missing. Other listing errors still throw.
  */
 export function listInside(root: string, seen: RootSeen, rel: string): Dirent[] | Found {
   const before = folderInside(root, seen, rel);
   if (!("id" in before)) return before;
-  const listed = entries(before.path);
+  let listed: Dirent[];
+  try {
+    listed = entries(before.path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { why: WHY.missing };
+    throw error;
+  }
   const after = folderInside(root, seen, rel);
   if (!("id" in after)) return after;
   return after.id === before.id ? listed : { why: WHY.link };

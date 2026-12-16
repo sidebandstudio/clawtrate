@@ -1532,6 +1532,31 @@ const junctionFor = (folder: string, target: string) => () => {
 const skillText = (name: string, description: string) =>
   `---\nname: ${name}\ndescription: ${description}\n---\n`;
 
+describe("a folder that disappears while the reader lists it", () => {
+  it.each(["lstat", "readdir"])("keeps the other skills when %s loses the folder", (call) => {
+    const made = homeWith({});
+    const skills = join(made.workspace, "skills");
+    write(join(skills, "one", "SKILL.md"), skillText("one", "first"));
+    write(join(made.dir, "skills", "two", "SKILL.md"), skillText("two", "second"));
+    const names = () => readOpenClawHome(made.dir).bots[0]?.skills.map((skill) => skill.name);
+    expect(names()).toEqual(["one", "two"]);
+    if (call === "lstat") afterLstat(skills, () => renameSync(skills, join(made.root, "saved")));
+    else fake.readdirFails.set(skills, "ENOENT");
+    const home = readOpenClawHome(made.dir);
+    expect(fake.lstat).toBeUndefined();
+    expect(home.bots[0]?.skills.map((skill) => skill.name)).toEqual(["two"]);
+    expect(home.skipped.some((skip) => skip.where === skills)).toBe(false);
+  });
+
+  it("still reports a listing failure other than a missing folder", () => {
+    const made = homeWith({});
+    const skills = join(made.workspace, "skills");
+    mkdirSync(skills);
+    fake.readdirFails.set(skills, "EIO");
+    expect(thrown(() => readOpenClawHome(made.dir))).toMatchObject({ code: "EIO" });
+  });
+});
+
 describe("a memory file below a folder a link takes the place of", () => {
   it("is not hashed in an OpenClaw workspace, once its folder is listed or once it is first looked at", () => {
     // Just after the folder holding it is listed, or just after the file's first look.
