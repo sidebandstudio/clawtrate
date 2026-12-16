@@ -3,11 +3,12 @@
 // have no page for as long as that start takes: a stand-in connection here, whose page comes when a
 // test says, and stand-ins for Playwright's waits, which take as long as a test says.
 import type { Page } from "@playwright/test";
+import type { ChildProcess } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { reportedExit, type AppExit } from "../e2e-packaged/overlay-diagnostics.ts";
+import { exitOf, reportedExit, type AppExit } from "../e2e-packaged/overlay-diagnostics.ts";
 import { FIRST_SCREEN_MS, firstScreen, machineNow } from "../e2e-packaged/window-ready.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -223,20 +224,31 @@ describe("the launch check's wait for the app's first screen", () => {
     );
   });
 
-  it("#311: fails at its deadline, and not before, when no window ever opens", async () => {
+  it("#311: fails at its deadline, and not before, when no window ever opens, claiming no more than it knows", async () => {
     stopClocks();
     const app = connection();
     const screen = firstScreen(machineNow() + FIRST_SCREEN_MS, notReported);
     const shown = watch(screen.window(app.browser));
     await vi.advanceTimersByTimeAsync(29_999);
     expect(shown).toEqual({});
-    await vi.advanceTimersByTimeAsync(1);
-    expect(shown.error?.message).toBe("the app opened no window in 30000 ms, and had not exited");
-    expect(shown.settledAt).toBe(30_000);
+    // At the deadline, then a second for an exit to be reported.
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(shown.error?.message).toBe(
+      "the app opened no window before its first screen was due; its debugging connection was open, and no exit was reported",
+    );
+    expect(shown.settledAt).toBe(31_000);
     expect(vi.getTimerCount(), "no timer left behind").toBe(0);
+
+    // A record that can't be read says nothing either way.
+    const unread = firstScreen(machineNow() + FIRST_SCREEN_MS, () => reportedExit(""));
+    const unknown = watch(unread.window(connection().browser));
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(unknown.error?.message).toBe(
+      "the app opened no window before its first screen was due; its debugging connection was open, and its exit record could not be read",
+    );
   });
 
-  it("#311: fails at once, saying how, when the app exits before its window", async () => {
+  it("#311: says how the app ended, at once, when it exits or is ended before its window", async () => {
     stopClocks();
     const app = connection();
     let exit: AppExit = "not reported";
@@ -246,7 +258,10 @@ describe("the launch check's wait for the app's first screen", () => {
     await vi.advanceTimersByTimeAsync(1_200);
     exit = { code: 1, signal: null };
     await vi.advanceTimersByTimeAsync(100);
-    expect(shown.error?.message).toBe("the app exited with 1 before it opened its window");
+    expect(shown.error?.message).toBe("the app exited with 1 before its window was ready");
+    expect((shown.error?.cause as Error).message).toBe(
+      "the app exited with 1 before it opened its window",
+    );
     expect(shown.settledAt).toBe(1_300);
 
     const killed = watch(
@@ -255,37 +270,124 @@ describe("the launch check's wait for the app's first screen", () => {
       ),
     );
     await vi.advanceTimersByTimeAsync(0);
-    expect(killed.error?.message).toBe("the app ended by SIGKILL before it opened its window");
+    expect(killed.error?.message).toBe("the app ended by SIGKILL before its window was ready");
   });
 
-  it("#311: fails at once when the debugging connection closes before the window", async () => {
+  it("#311: keeps a closed connection's own error when no exit is reported, and says how the app ended when one is", async () => {
     stopClocks();
-    const app = connection();
-    const shown = watch(
-      firstScreen(machineNow() + FIRST_SCREEN_MS, notReported).window(app.browser),
+    const closing = connection();
+    const closed = watch(
+      firstScreen(machineNow() + FIRST_SCREEN_MS, notReported).window(closing.browser),
     );
     await vi.advanceTimersByTimeAsync(800);
-    app.close();
+    closing.close();
     await vi.advanceTimersByTimeAsync(100);
-    expect(shown.error?.message).toBe(
+    expect(closed).toEqual({});
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(closed.error?.message).toBe(
       "the app's debugging connection closed before it opened its window",
     );
-    expect(shown.settledAt).toBe(900);
+    expect(closed.settledAt).toBe(1_900);
+
+    // The connection drops as the app ends, and its exit is reported just after.
+    const ending = connection();
+    let exit: AppExit = "not reported";
+    const ended = watch(
+      firstScreen(machineNow() + FIRST_SCREEN_MS, () => exit).window(ending.browser),
+    );
+    await vi.advanceTimersByTimeAsync(800);
+    ending.close();
+    await vi.advanceTimersByTimeAsync(400);
+    exit = { code: 1, signal: null };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(ended.error?.message).toBe("the app exited with 1 before its window was ready");
+    expect((ended.error?.cause as Error).message).toBe(
+      "the app's debugging connection closed before it opened its window",
+    );
+    expect(vi.getTimerCount(), "no timer left behind").toBe(0);
   });
 
-  it("#311: hears the first app's exit from the file its runner writes, and nothing before it", async () => {
+  it("#311: hears the first app's exit from the file its runner writes when its connection fails", async () => {
     stopClocks();
     // As global-setup.ts's reportExit writes it: a whole file, renamed into place.
     const file = join(tempDir("packaged-launch-"), "app-exit.json");
-    const app = connection();
-    const shown = watch(
-      firstScreen(machineNow() + FIRST_SCREEN_MS, () => reportedExit(file)).window(app.browser),
+    const refused = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:1"), {
+      code: "ECONNREFUSED",
+    });
+    const screen = firstScreen(machineNow() + FIRST_SCREEN_MS, () => reportedExit(file));
+    const attached = watch(
+      screen.step("debugging connection", () => after(300).then(() => Promise.reject(refused))),
     );
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(shown).toEqual({});
+    await vi.advanceTimersByTimeAsync(500);
+    expect(attached).toEqual({});
     writeFileSync(`${file}.tmp`, JSON.stringify({ code: 3221225477, signal: null }));
     renameSync(`${file}.tmp`, file);
     await vi.advanceTimersByTimeAsync(100);
-    expect(shown.error?.message).toBe("the app exited with 3221225477 before it opened its window");
+    expect(attached.error?.message).toBe(
+      "the app exited with 3221225477 before its debugging connection was ready",
+    );
+    expect(attached.error?.cause).toBe(refused);
+  });
+
+  it("#311: hears the copy's exit or signal from Node when its connection or bot list fails", async () => {
+    stopClocks();
+    const copy = { exitCode: null, signalCode: null } as {
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    const exit = () => exitOf(copy as ChildProcess);
+    const reset = new Error("socket hang up");
+    const attached = watch(
+      firstScreen(machineNow() + FIRST_SCREEN_MS, exit).step("debugging connection", () =>
+        after(200).then(() => Promise.reject(reset)),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(400);
+    copy.signalCode = "SIGKILL";
+    await vi.advanceTimersByTimeAsync(100);
+    expect(attached.error?.message).toBe(
+      "the app ended by SIGKILL before its debugging connection was ready",
+    );
+    expect(attached.error?.cause).toBe(reset);
+
+    copy.signalCode = null;
+    const app = connection();
+    app.open();
+    const screen = firstScreen(machineNow() + FIRST_SCREEN_MS, exit);
+    await screen.window(app.browser);
+    const botList = playwrightWait(() => false);
+    const listed = watch(screen.step("bot list", botList.wait));
+    await vi.advanceTimersByTimeAsync(2_000);
+    copy.exitCode = 1;
+    await vi.advanceTimersByTimeAsync(28_100);
+    expect(listed.error?.message).toBe("the app exited with 1 before its bot list was ready");
+    expect((listed.error?.cause as Error).message).toBe("Timeout 30000ms exceeded.");
+    expect(vi.getTimerCount(), "no timer left behind").toBe(0);
+  });
+
+  it("#311: keeps the original error, and adds nothing, when the exit record is missing or can't be read", async () => {
+    stopClocks();
+    const folder = tempDir("packaged-launch-");
+    const unreadable = join(folder, "a-folder");
+    mkdirSync(unreadable);
+    for (const [record, expected] of [
+      [join(folder, "never-written.json"), "not reported"],
+      [unreadable, "unavailable"],
+      ["", "unavailable"],
+    ] as const) {
+      expect(reportedExit(record), record).toBe(expected);
+      const refused = new Error("connect ECONNREFUSED 127.0.0.1:1");
+      const attached = watch(
+        firstScreen(machineNow() + FIRST_SCREEN_MS, () => reportedExit(record)).step(
+          "debugging connection",
+          () => Promise.reject(refused),
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(999);
+      expect(attached, record).toEqual({});
+      await vi.advanceTimersByTimeAsync(1);
+      expect(attached.error, record).toBe(refused);
+    }
+    expect(vi.getTimerCount(), "no timer left behind").toBe(0);
   });
 });
