@@ -18,10 +18,7 @@ const fence = (language: string, code: string, mark = "~~~") =>
 describe("Files named in a bot's words", () => {
   it("F-115: a path the engine didn't hand keeps its label and shows the path in code, with no link or card", () => {
     for (const [url, shown] of [
-      [
-        "sandbox:/work/route%20notes.docx?token=secret#notes",
-        "sandbox:/work/route notes.docx?token=secret#notes",
-      ],
+      ["sandbox:/work/route%20notes.docx?token=secret#notes", "sandbox:/work/route notes.docx"],
       ["file:///work/route%20notes.docx", "/work/route notes.docx"],
       ["file://localhost/work/config.ts#L12", "/work/config.ts:12"],
       ["file:///C:/work/config.ts#L4-L9", "C:/work/config.ts:4-9"],
@@ -33,6 +30,8 @@ describe("Files named in a bot's words", () => {
       ["src/router/config.ts#L42", "src/router/config.ts:42"],
       ["src/router/config.ts#L42-L50", "src/router/config.ts:42-50"],
       ["src/router/config.ts#L42-50", "src/router/config.ts:42-50"],
+      ["src/a.ts?x=1#L3", "src/a.ts:3"],
+      ["./docs/deploy.md#rollback", "./docs/deploy.md"],
       ["./docs/deploy.md", "./docs/deploy.md"],
       ["config.ts:42", "config.ts:42"],
     ] as const) {
@@ -40,7 +39,7 @@ describe("Files named in a bot's words", () => {
       expect(fileLinkPath(url), url).toBe(shown);
       for (const reply of [true, false]) {
         const html = draw("[Open draft](" + url + ")", reply);
-        expect(html).not.toMatch(/href=|<button/);
+        expect(html).not.toMatch(/href=|<button|token=secret/);
         expect(html).toContain(
           `<p>Open draft <span class="md-code-run">(<code>${shown}</code>)</span></p>`,
         );
@@ -67,6 +66,12 @@ describe("Files named in a bot's words", () => {
       ],
       ["[docs/deploy.md](./docs/deploy.md)", "<p>docs/deploy.md</p>"],
       ["[./docs/deploy.md](docs/deploy.md)", "<p>./docs/deploy.md</p>"],
+      [
+        "[./docs/deploy.md#rollback](./docs/deploy.md#rollback)",
+        "<p>./docs/deploy.md#rollback</p>",
+      ],
+      ["[src/a.ts?x=1#L3](src/a.ts?x=1#L3)", "<p>src/a.ts?x=1#L3</p>"],
+      ["[What? See src/a.ts](src/a.ts)", "<p>What? See src/a.ts</p>"],
       ["[/other/draft.docx](file:///other/draft.docx)", "<p>/other/draft.docx</p>"],
       // Keeping the line number when the label names only the file, and keeping a distinct file name.
       [

@@ -11,11 +11,14 @@ import { handedFiles, rowOf, type Handed } from "./work/reader-steps.ts";
 
 const PREFIX = "clawtrate://file/";
 const PATH = /^(?:file:|sandbox:|[a-z]:[/\\]|(?:~|\.\.?)?[/\\])/i;
-const FILE_WITH_LINE = /^[^/?#:]+?\.[a-z0-9]{1,16}:\d+(?:-\d+)?$/i;
-const LINE_ANCHOR = /#L(\d+)(?:-L?(\d+))?$/i;
+const FILE_WITH_LINE = /^[^/?#:]+?\.[a-z0-9]{1,16}:\d+(?:-\d+)?(?:[?#].*)?$/i;
+const LINE_ANCHOR = /^#L(\d+)(?:-L?(\d+))?$/i;
+const TRAILING_QUERY_FRAGMENT = /(?:\?[^\s#]*)?(?:#([^\s]*))?$/;
 
-const formatLine = (_: string, start: string, end?: string) =>
-  end ? `:${start}-${end}` : `:${start}`;
+const lineOf = (fragment: string): string => {
+  const match = LINE_ANCHOR.exec(fragment);
+  return match ? (match[2] ? `:${match[1]}-${match[2]}` : `:${match[1]}`) : "";
+};
 
 function stripFileScheme(url: string): string {
   if (/^file:\/\/\/(?=[a-z]:[/\\])/i.test(url)) return url.slice("file:///".length);
@@ -33,24 +36,33 @@ export function isFileLink(url: string): boolean {
 }
 
 /**
- * The path shown beside an unhanded file link's label: `file://` stripped, `#L42` / `#L42-L50`
- * written as `:42` / `:42-50`, otherwise as written. Empty for an internal `clawtrate://file/`
- * reference.
+ * The path shown beside an unhanded file link's label: `file://` stripped, any `?…` query and any
+ * non-line `#…` fragment dropped, and `#L42` / `#L42-L50` written as `:42` / `:42-50`. Empty for
+ * an internal `clawtrate://file/` reference.
  */
 export function fileLinkPath(url: string): string {
   if (url.startsWith(PREFIX)) return "";
-  const raw = stripFileScheme(url).replace(LINE_ANCHOR, formatLine);
+  const stripped = stripFileScheme(url);
+  const hash = stripped.indexOf("#");
+  const beforeHash = hash === -1 ? stripped : stripped.slice(0, hash);
+  const line = hash === -1 ? "" : lineOf(stripped.slice(hash));
+  const query = beforeHash.indexOf("?");
+  const base = query === -1 ? beforeHash : beforeHash.slice(0, query);
+  if (!base) return "";
   try {
-    return decodeURI(raw);
+    return decodeURI(base) + line;
   } catch {
-    return raw;
+    return base + line;
   }
 }
 
 /** Whether a link's label already is the path or ends with it. */
 export function labelHasPath(label: string, path: string): boolean {
   if (!path) return true;
-  const clean = stripFileScheme(label.trim()).replace(LINE_ANCHOR, formatLine);
+  const clean = stripFileScheme(label.trim()).replace(
+    TRAILING_QUERY_FRAGMENT,
+    (_, fragment?: string) => (fragment ? lineOf(`#${fragment}`) : ""),
+  );
   if (!clean) return false;
   const candidates = path.startsWith("./") ? [path, path.slice(2)] : [path];
   return candidates.some((candidate) => {
