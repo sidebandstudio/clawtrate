@@ -843,10 +843,17 @@ for (const [size, theme] of [
       await expect(card).toBeHidden();
       await escapeSettings(page);
       await expect(page.getByTestId("composer-input")).toBeEditable();
+      const composer = page.getByTestId("composer");
+      const before = await composer.boundingBox();
       await answer(page, MIDNIGHT);
       const notice = page.getByTestId("rail-notice");
-      await expect(notice).toContainText('Studio finished "Midnight Gold".');
+      await expect(notice).toContainText("Studio finished “Midnight Gold”.");
       await expect(notice.getByRole("button", { name: "Undo" })).toBeVisible();
+      if (size.phone) {
+        const box = await notice.boundingBox();
+        expect(box!.y + box!.height).toBeLessThanOrEqual(before!.y);
+        expect(await composer.boundingBox()).toEqual(before);
+      }
       await page.getByTestId("composer-input").click();
       await expect(page.getByTestId("composer-input")).toBeFocused();
       await notice.getByRole("button", { name: "Open" }).click();
@@ -877,7 +884,7 @@ for (const [size, theme] of [
       await answer(page, "Incomplete");
       const notice = page.getByTestId("rail-notice");
       await expect(notice).toContainText(
-        'Studio couldn\'t finish "New theme". Your theme is unchanged.',
+        "Studio couldn't finish “New theme”. Your theme is unchanged.",
       );
       await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
       await notice.getByRole("button", { name: "Open" }).click();
@@ -903,7 +910,7 @@ for (const [size, theme] of [
       const ocean = page.getByRole("button", { name: "Ocean", exact: true });
       await answer(page, MIDNIGHT);
       const notice = page.getByTestId("rail-notice");
-      await expect(notice).toContainText('Studio finished "Midnight Gold".');
+      await expect(notice).toContainText("Studio finished “Midnight Gold”.");
       await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
       await notice.getByRole("button", { name: "Open" }).click();
       const result = page.getByRole("button", { name: "Midnight Gold", exact: true });
@@ -929,7 +936,7 @@ test.describe("Studio after closing the window", () => {
     await expect(page.locator("#b-section-title")).toHaveText("General");
     await answer(page, MIDNIGHT);
     const notice = page.getByTestId("rail-notice");
-    await expect(notice).toContainText('Studio finished "Midnight Gold".');
+    await expect(notice).toContainText("Studio finished “Midnight Gold”.");
     await notice.getByRole("button", { name: "Undo" }).click();
     await expect(notice).toHaveCount(0);
     expect((await themeInUse(page)).palette).toBe(initial.palette);

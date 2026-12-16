@@ -1786,6 +1786,7 @@ function MissingFolder({
 }
 
 export function Conversation({
+  aboveComposer,
   task,
   bot,
   taskCount,
@@ -1816,6 +1817,8 @@ export function Conversation({
   confirmations = NO_CONFIRMATIONS,
   machine = null,
 }: {
+  /** When the rail is hidden, its notice fits above the composer without moving the field. */
+  aboveComposer?: ReactNode;
   /** Each task the window saw writable and in sync on the engine (the shell's). */
   confirmations?: Confirmations;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
@@ -2634,6 +2637,7 @@ export function Conversation({
       >
         {body}
       </SentLinkActionsContext.Provider>
+      {aboveComposer}
       {hasComposer ? createPortal(notes, notesHost) : notes}
       {task && bot && hasComposer && (
         <>

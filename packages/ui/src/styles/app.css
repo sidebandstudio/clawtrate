@@ -5748,8 +5748,18 @@ button.settings-card-open:hover {
   justify-self: end;
 }
 
-/* With the rail hidden, make room below the chat so the composer stays usable. */
+/* Only the transcript gives up space for a notice. The field stays under the person's thumb. */
+.conversation > .rail-notice[data-studio] {
+  flex: none;
+}
+
+/* A phone showing Settings or Routines has no composer. Use the top of that pane. */
+.shell:has(> .rail-notice[data-studio]) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
 .shell > .rail-notice[data-studio] {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 1;
+  margin-top: var(--space-3);
 }

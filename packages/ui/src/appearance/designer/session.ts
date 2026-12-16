@@ -396,7 +396,7 @@ export function createDesignerSession(
     if (out !== asked || end === "stopped") return { stopped: true };
     const failed = (failure: string, name = current?.name ?? "New theme"): AskOutcome => {
       out = null;
-      if (away()) notice = { text: `Studio couldn't finish "${name}". Your theme is unchanged.` };
+      if (away()) notice = { text: `Studio couldn't finish “${name}”. Your theme is unchanged.` };
       change({ asking: false, failure });
       return { failure };
     };
@@ -466,7 +466,7 @@ export function createDesignerSession(
     };
     const turns = [...state.turns.slice(-15), turn];
     if (away()) {
-      const result = { text: `Studio finished "${kept.name}".`, target: turn.target };
+      const result = { text: `Studio finished “${kept.name}”.`, target: turn.target };
       notice = result;
       if ("undo" in kept) {
         const savedAt = revision();

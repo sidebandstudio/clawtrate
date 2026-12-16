@@ -1782,6 +1782,7 @@ export function Shell({
   // On a phone the rail disappears while reading a chat or a Settings section.
   const railHidden =
     onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
+  const aboveComposer = railHidden && !settingsShown && !routines;
   const studioNotice = <StudioNotice open={() => onOpenSettings("appearance")} />;
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
@@ -1892,7 +1893,7 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
-        {railHidden && studioNotice}
+        {railHidden && !aboveComposer && studioNotice}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (
@@ -1945,6 +1946,7 @@ export function Shell({
                 <ThreadLinksContext.Provider value={threadLinks}>
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
+                      aboveComposer={aboveComposer && studioNotice}
                       confirmations={confirmations}
                       machine={lastVerified}
                       task={task}

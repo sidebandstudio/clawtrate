@@ -1323,7 +1323,7 @@ describe("a Studio design after leaving Appearance", () => {
       { target: theme.id, name: "Harbour", text: "warm lights" },
     ]);
     expect(session.notice()).toMatchObject({
-      text: 'Studio finished "Harbour".',
+      text: "Studio finished “Harbour”.",
       target: theme.id,
     });
     expect(session.notice()?.undo).toBeDefined();
@@ -1372,7 +1372,7 @@ describe("a Studio design after leaving Appearance", () => {
     answer({ refused: "No answer." });
     await job;
     expect(session.notice()).toEqual({
-      text: 'Studio couldn\'t finish "New theme". Your theme is unchanged.',
+      text: "Studio couldn't finish “New theme”. Your theme is unchanged.",
     });
     expect(session.get().question).toBe("warm lights");
     expect(session.get().failure).toBeTruthy();
@@ -1466,7 +1466,7 @@ describe("a Studio design after leaving Appearance", () => {
       name: "Harbour",
     });
     expect(studio.get().turns[0]).toMatchObject({ wallpaperKept: true, contrastChecked: true });
-    expect(studio.notice()?.text).toBe('Studio finished "Harbour".');
+    expect(studio.notice()?.text).toBe("Studio finished “Harbour”.");
     expect(studio.notice()?.undo).toBeUndefined();
   });
 
