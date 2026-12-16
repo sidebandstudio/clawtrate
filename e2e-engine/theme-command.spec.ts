@@ -81,7 +81,7 @@ async function type(page: Page, words: string, count: number) {
   return engine.asked[count - 1]!;
 }
 
-test("/theme and words save a theme and put it in use, and the task gains nothing", async ({
+test("F-776: /theme and words save a theme and put it in use, and the task gains nothing", async ({
   page,
 }) => {
   engine = await startThemeEngine();
@@ -112,7 +112,7 @@ test("/theme and words save a theme and put it in use, and the task gains nothin
   expect(designed).not.toBe(before);
 });
 
-test("Undo on the notice puts back the theme that was in use", async ({ page }) => {
+test("F-776: Undo on the notice puts back the theme that was in use", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   const before = await ground(page);
@@ -125,7 +125,7 @@ test("Undo on the notice puts back the theme that was in use", async ({ page }) 
   await expect(notice).toHaveCount(0);
 });
 
-test("the app's /theme wins over the agent's own command of that name", async ({ page }) => {
+test("F-776: the app's /theme wins over the agent's own command of that name", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   // A turn tells the agent's own commands, `theme` among them.
@@ -151,7 +151,7 @@ test("the app's /theme wins over the agent's own command of that name", async ({
   expect(engine.turns).toEqual(["hello"]);
 });
 
-test("on a Copilot bot, /theme shows no refusal and saves the theme", async ({ page }) => {
+test("F-776: on a Copilot bot, /theme shows no refusal and saves the theme", async ({ page }) => {
   engine = await startThemeEngine({ copilot: true });
   const botId = await chat(page, "copilot", "Ivy");
   const asked = await type(page, "/theme midnight blue", 1);
@@ -162,7 +162,7 @@ test("on a Copilot bot, /theme shows no refusal and saves the theme", async ({ p
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
 });
 
-test("Stop, the time limit and a refused answer each keep the words in the box", async ({
+test("F-776: Stop, the time limit and a refused answer each keep the words in the box", async ({
   page,
 }) => {
   engine = await startThemeEngine();
@@ -199,7 +199,7 @@ test("Stop, the time limit and a refused answer each keep the words in the box",
   expect(engine.turns).toEqual([]);
 });
 
-test("bare /theme opens Settings › Appearance and clears the box", async ({ page }) => {
+test("F-776: bare /theme opens Settings › Appearance and clears the box", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   await field(page).fill("/theme");
@@ -211,7 +211,7 @@ test("bare /theme opens Settings › Appearance and clears the box", async ({ pa
   expect(engine.turns).toEqual([]);
 });
 
-test("on an engine from before the question call, /theme x is sent as a message", async ({
+test("F-776: on an engine from before the question call, /theme x is sent as a message", async ({
   page,
 }) => {
   engine = await startThemeEngine();

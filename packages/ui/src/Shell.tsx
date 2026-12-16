@@ -415,11 +415,22 @@ export function Shell({
     setWorkTabState(next);
     writePreference("workTab", next);
   }, []);
+  // Where Back on the bot's Settings page goes: the tab its gear was pressed on, or Library when it
+  // was opened from anywhere else. Kept with the pane, so closing and reopening it keeps it too.
+  const [settingsBack, setSettingsBack] = useState<Exclude<WorkTab, "settings">>("files");
+  const onWorkTab = useCallback(
+    (next: WorkTab) => {
+      if (next === "settings" && workTab !== "settings") setSettingsBack(workTab);
+      setWorkTab(next);
+    },
+    [workTab, setWorkTab],
+  );
   // "Raise budget" above the composer opens the bot's Usage page in the Settings tab.
   useEffect(
     () =>
       setUsageOpener(() => {
         setPanel(true);
+        setSettingsBack("files");
         setWorkTab("settings");
       }),
     [setPanel, setWorkTab],
@@ -434,6 +445,7 @@ export function Shell({
         setRoutines(null);
         if (botId !== settingsBotId) selection.selectBot(botId);
         setPanel(true);
+        setSettingsBack("files");
         setWorkTab("settings");
       }),
     // The selection's own functions change with it; the latest is the one registered.
@@ -1905,6 +1917,7 @@ export function Shell({
                 }}
                 narrow={onePane || (mainWidth !== null && mainWidth < 520)}
                 phone={onePane}
+                openBot={bot?.id ?? null}
               />
             </PanelBoundary>
           ) : (
@@ -2015,7 +2028,8 @@ export function Shell({
                       ? "details"
                       : workTab
                   }
-                  onTab={setWorkTab}
+                  onTab={onWorkTab}
+                  settingsBack={settingsBack}
                   online={state.connection.status === "connected"}
                   connectedAt={state.connection.connectedAt}
                   fileRequest={fileRequest}
@@ -2206,10 +2220,7 @@ export function Shell({
             onShow={openBring}
             onRetry={bringOver.retry}
             onClose={bringOver.clear}
-            startUnsureOn={
-              bringOver.startUnsure ? (state.connection.computer ?? "this computer") : null
-            }
-            onCloseStartUnsure={bringOver.dismissStartUnsure}
+            starts={bringOver}
             where={state.connection.computer ?? "this computer"}
             onCheckAgain={bringOver.checkAgain}
             onDismiss={bringOver.dismissNotice}

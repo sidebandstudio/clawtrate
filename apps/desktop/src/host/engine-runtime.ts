@@ -12,11 +12,13 @@ import { startEngine, type Engine } from "@clawtrate/engine";
 import {
   createEngineClient,
   createEngineSession,
+  createStartRecovery,
   ENGINE_ATTACHMENTS,
   ENGINE_SEND_LIMITS,
   handedForSave,
   NotAvailable,
   type EngineClient,
+  type StartRecovery,
 } from "@clawtrate/engine-client";
 import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
@@ -40,8 +42,10 @@ export function windowSession(
   ownRetry: boolean,
   /** Where the host brings the client back: a window's retry asks it. */
   hostRetry?: () => void | Promise<void>,
+  /** The window's starts whose answer never came, kept across the sessions it is given. */
+  recovery?: StartRecovery,
 ): BridgeSession {
-  const session = createEngineSession(client, policy);
+  const session = createEngineSession(client, policy, undefined, recovery);
   return {
     ...session,
     apply: (command) => {
@@ -208,7 +212,8 @@ export async function startEngineRuntime(
     },
     // The client reconnects to an engine of this process by itself; to one the host started, a
     // window's retry asks the host.
-    session: (policy) => windowSession(client, policy, attached === null, attached?.retry),
+    session: (policy, recovery = createStartRecovery()) =>
+      windowSession(client, policy, attached === null, attached?.retry, recovery),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
     reattach: attach,
     detach,

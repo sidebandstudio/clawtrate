@@ -24,7 +24,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS, isPreviewedPicture, typeWords } from "./artifact.ts";
+import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
@@ -41,7 +41,11 @@ import {
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
-import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
+import { drawnKind, drawnPdf, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
+import { ArtifactBodyView } from "./ArtifactReader.tsx";
+import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
+import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
+import { keepZoom, keptZoom } from "./read-places.ts";
 
 /** Where the file is read from. */
 /**
@@ -277,6 +281,17 @@ export function Reader({
 
   const kind = shown?.kind ?? null;
   const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
+  // A PDF the reader sent whole is drawn by the viewer a handed-over PDF is, until it can't be:
+  // then it is the file nothing here draws, with Save, as before.
+  const pdf = useMemo(() => drawnPdf(name, held), [name, held]);
+  const [undrawnPdf, setUndrawnPdf] = useState<typeof pdf>(null);
+  const pdfShown = pdf !== null && undrawnPdf !== pdf ? pdf : null;
+  // Its zoom: Fit width until the person chooses another, and the scale it draws at; its page
+  // field and zoom in the head when the viewer is wide enough, else in the bar under its pages.
+  const [zoom, setZoom] = useState<Zoom>("fit");
+  const [scale, setScale] = useState(1);
+  const [pdfPlace, setPdfPlace] = useState<"head" | "row">("head");
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   // Why a Markdown file shows only its source: nested past the bound, or not parsed.
   const markdownWhy = markdown && "why" in markdown ? markdown.why : null;
   const views: View[] = [];
@@ -285,22 +300,59 @@ export function Reader({
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
-  // Where it was read last in this session, and in which view (F-634).
+  // Where it was read last in this session, and in which view (F-634). A PDF's content is its
+  // digest, as a handed-over PDF's is: its page and zoom are kept for that content only.
+  const where = useFileWhere(bridge, source);
+  const pdfVersion = useMemo(() => (pdfShown ? contentDigest(pdfShown.data) : null), [pdfShown]);
   const [view, setView] = useReadPlace(
-    useFileWhere(bridge, source),
+    where,
     null,
     initialView,
-    shown?.hash ?? null,
+    shown?.hash ?? pdfVersion,
     bodyRef,
   );
+  // A PDF reopens at the zoom it was read at, for the same content, as a handed-over one does:
+  // set as its content arrives, in the same render, so no page is drawn at another zoom first.
+  const [zoomOf, setZoomOf] = useState<string | null>(null);
+  if (where && pdfVersion !== null && zoomOf !== pdfVersion) {
+    const reopened = reopenedZoom(keptZoom(where, pdfVersion));
+    setZoomOf(pdfVersion);
+    setZoom(reopened);
+    if (reopened !== "fit") setScale(reopened);
+  }
+  useEffect(() => {
+    if (!where || pdfVersion === null || zoomOf !== pdfVersion) return;
+    keepZoom(where, pdfVersion, { kind: "pdf", zoom });
+  }, [where, pdfVersion, zoomOf, zoom]);
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
   const tools = useReaderTools({
     scope: kindScope(drawn, shown, current, name),
+    pdf: pdfShown !== null,
     view: current ?? "",
-    drawn: shown,
+    drawn: pdfShown ?? shown,
     bodyRef,
     headingRef,
   });
+  const pdfOpen = tools.pdf?.open ?? null;
+  const pdfField = tools.pdf?.fieldRef ?? null;
+  const pdfClose = tools.pdf?.onClose ?? null;
+  const pdfZoom = useMemo<PdfZoom>(
+    () => ({
+      zoom,
+      onZoom: setZoom,
+      onScale: setScale,
+      slot,
+      find:
+        pdfOpen !== null && pdfField && pdfClose
+          ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
+          : null,
+      onPlace: setPdfPlace,
+      // The page it was read at, for the same content.
+      place: where && pdfVersion !== null ? { where, version: pdfVersion } : null,
+    }),
+    [zoom, slot, pdfOpen, pdfField, pdfClose, where, pdfVersion],
+  );
+  const pdfControls = pdfShown ? headPdfControls(pdfPlace) : [];
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
@@ -337,7 +389,21 @@ export function Reader({
   };
 
   return (
-    <div className="reader" data-testid="file-reader" onKeyDown={(event) => tools.onKeyDown(event)}>
+    <div
+      className="reader"
+      data-testid="file-reader"
+      onKeyDown={(event) => {
+        // A PDF's zoom keys, from anywhere in the reader, as for a PDF handed over: ⌘ or Ctrl with
+        // +, - and 0.
+        const key = pdfShown ? zoomKey(event) : null;
+        if (key) {
+          event.preventDefault();
+          setZoom((now) => zoomAfter(now, scale, key));
+          return;
+        }
+        tools.onKeyDown(event);
+      }}
+    >
       <div className="files-head">
         <button
           type="button"
@@ -352,6 +418,8 @@ export function Reader({
         <h3 tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>
+        {pdfControls.includes("page") && <span className="pdf-where-slot" ref={setSlot} />}
+        {pdfControls.includes("zoom") && <ZoomGroup zoom={pdfZoom} scale={scale} />}
         {tools.button}
         {bytes && (
           <button
@@ -444,7 +512,7 @@ export function Reader({
       )}
       {tools.bar}
       <Outcome
-        outcome={outcome}
+        outcome={pdfShown ? null : outcome}
         name={name}
         bot={bot}
         loadedAt={loadedAt}
@@ -476,6 +544,18 @@ export function Reader({
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
           <div className="skeleton-row" />
           <div className="skeleton-row" />
+        </div>
+      )}
+      {pdfShown && (
+        <div className="reader-body" ref={bodyRef} tabIndex={0} aria-label={`${name}, content`}>
+          <ArtifactBodyView
+            phase={pdfShown}
+            name={name}
+            view="preview"
+            wrap={false}
+            onCannotDraw={() => setUndrawnPdf(pdfShown)}
+            pdfZoom={pdfZoom}
+          />
         </div>
       )}
       {shown && (

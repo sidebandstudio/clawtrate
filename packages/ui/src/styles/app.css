@@ -1193,6 +1193,28 @@ textarea {
   padding-left: 1.3em;
 }
 
+/* GFM task lists (remark-gfm): drop the bullet and hang the checkbox beside the first line. */
+.md ul.contains-task-list {
+  list-style: none;
+  padding-left: 0;
+}
+
+.md li.task-list-item {
+  position: relative;
+  padding-left: 1.5em;
+}
+
+.md li.task-list-item > input[type="checkbox"],
+.md li.task-list-item > p:first-child > input[type="checkbox"] {
+  position: absolute;
+  top: calc((1lh - 0.95em) / 2);
+  left: 0;
+  width: 0.95em;
+  height: 0.95em;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .md li + li {
   margin-top: 0.2em;
 }
@@ -3149,17 +3171,7 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
-/* A wide table extends into the empty space beside the bot's message, up to
-   the transcript column; the bubble's text keeps its usual measure. Wider
-   still, the table scrolls inside itself. */
-.msg[data-role="assistant"] .bubble:has(.table-wrap) {
-  max-width: 100%;
-}
-
-.bubble:has(.table-wrap) .md > :not(.table-wrap) {
-  max-width: calc(640px - 28px);
-}
-
+/* A table wider than its column scrolls inside itself. */
 .table-wrap {
   max-width: 100%;
   overflow-x: auto;
@@ -4391,6 +4403,7 @@ button.settings-card-open:hover {
 
 .md .reply-code[data-plain] > pre {
   padding-right: 44px;
+  overflow-wrap: normal;
 }
 
 .reply-code-head {
@@ -4921,7 +4934,11 @@ button.settings-card-open:hover {
   min-height: calc(var(--rail-task-row) * 2.4 + 48px);
   margin-top: 12px;
   /* Room after the last row, so its furthest scroll is a row boundary (task-block-scroll.ts). */
-  padding-bottom: calc(12px + var(--task-block-end, 0px));
+  --task-block-pad: 12px;
+  /* How far the tasks fade above the foot: also what a row brought into view keeps clear of
+     (task-block-scroll.ts reads it). */
+  --task-block-fade: 20px;
+  padding-bottom: calc(var(--task-block-pad) + var(--task-block-end, 0px));
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -4990,11 +5007,27 @@ button.settings-card-open:hover {
   padding: 0;
 }
 
-/* More rows below than the block shows: its foot fades, so the list plainly goes on instead of
-   cutting a row through its letters. Half a row at most, so the last row shown is still read and
-   only its lower edge trails off. Gone at the end of the list. */
+/* More rows below than the block shows: the tasks fade over half a row at most, so the list
+   plainly goes on instead of cutting a row through its letters. The fade ends just above Settled
+   while it is held at the foot (`--task-block-foot`, task-block-scroll.ts), so it is the tasks that
+   trail off and never Settled. Gone at the end of the list. */
 .rail-tasks[data-more-below] {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - var(--task-block-foot, 0px) - var(--task-block-fade)),
+    transparent calc(100% - var(--task-block-foot, 0px)),
+    #000 calc(100% - var(--task-block-foot, 0px))
+  );
+}
+
+/* Settled, closed, stays whole at the block's foot while the tasks overflow, and they scroll above
+   it; when they fit, it sits straight after them. Its own fill covers the rows passing under it.
+   Open, it scrolls with the rest. */
+.rail-tasks > .task-list > .archived-group:has(> .archived-toggle[aria-expanded="false"]) {
+  position: sticky;
+  z-index: 2;
+  bottom: calc(-1 * (var(--task-block-pad) + var(--task-block-end, 0px)));
+  background: var(--bg-rail);
 }
 
 /* The block's rows reach its edges, so their focus ring is drawn just inside them, where the

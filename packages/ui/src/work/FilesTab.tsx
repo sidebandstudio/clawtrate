@@ -66,7 +66,7 @@ import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
 import { LibrarySearch } from "./LibrarySearch.tsx";
-import { TaskFileThumb, wantsThumb } from "./Thumb.tsx";
+import { isPdfName, TaskFileThumb, TaskPdfCover, wantsThumb } from "./Thumb.tsx";
 
 export type Level =
   | { kind: "task" }
@@ -431,21 +431,33 @@ export function FilesTab({
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>(NO_FILTER);
   // Whether the files sent before today are shown, kept as the search is.
   const [earlierOpen, setEarlierOpen] = useState(false);
-  // A picture the task changed or read shows as itself, read as the reader reads it.
+  // A picture the task changed or read shows as itself, read as the reader reads it; a PDF shows
+  // its first page, on an engine only: a gateway sends no PDF's bytes, so nothing is asked of it.
+  const engine = connection.engine === true;
   const thumbFor = useCallback(
     (file: TaskFile) =>
-      file.missing || !wantsThumb(file.name, file.size)
+      file.missing || !wantsThumb(file.name, file.size) || (isPdfName(file.name) && !engine)
         ? undefined
-        : (icon: ReactNode) => (
-            <TaskFileThumb
-              bridge={bridge}
-              taskKey={taskKey}
-              path={file.path}
-              version={file.updatedAt}
-              fallback={icon}
-            />
-          ),
-    [bridge, taskKey],
+        : isPdfName(file.name)
+          ? (icon: ReactNode) => (
+              <TaskPdfCover
+                bridge={bridge}
+                taskKey={taskKey}
+                path={file.path}
+                version={file.updatedAt}
+                fallback={icon}
+              />
+            )
+          : (icon: ReactNode) => (
+              <TaskFileThumb
+                bridge={bridge}
+                taskKey={taskKey}
+                path={file.path}
+                version={file.updatedAt}
+                fallback={icon}
+              />
+            ),
+    [bridge, taskKey, engine],
   );
 
   return (

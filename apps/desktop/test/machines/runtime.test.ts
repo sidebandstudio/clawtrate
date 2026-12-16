@@ -23,8 +23,10 @@ import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
   createEngineClient,
+  createStartRecovery,
   engineLink,
   parseEngineLink,
+  START_ELSEWHERE,
   type PairedDevice,
 } from "@clawtrate/engine-client";
 import {
@@ -735,6 +737,39 @@ describe("a machine reached over SSH", () => {
     const back = await onMachine(again);
     expect(back.bots).toEqual([]);
     expect(back.discovery.botsRead ?? null).toBeNull();
+  });
+
+  it("keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
+    const { runtime } = await inUse({});
+    const recovery = createStartRecovery();
+    const window = runtime.session({}, recovery);
+    onTestFinished(() => window.dispose());
+    const stamp = () => {
+      const { gatewayId, target, hello } = runtime.client.state.connection;
+      return { gatewayId, target, hello };
+    };
+    const startOn = () => {
+      const { gatewayId, target } = runtime.client.state.connection;
+      return recovery.install(
+        recovery.attempt(gatewayId!, target),
+        `import-start:${"1".repeat(32)}`,
+      )!;
+    };
+    const read = (ref: string) => window.apply({ type: "importStarted", ref, stamp: stamp() });
+    // One kept on the machine: read there.
+    const onBox = startOn();
+    expect(await read(onBox)).toEqual({ state: "no-receipt" });
+    // To this Mac, through the inner sessions made again: not read there, and one kept there is.
+    await runtime.useMachine("this");
+    await until(runtime.client.store, (state) => state.connection.status === "connected");
+    await expect(read(onBox)).rejects.toThrow(START_ELSEWHERE);
+    const onMac = startOn();
+    expect(await read(onMac)).toEqual({ state: "no-receipt" });
+    // And back: the machine's is read again, on its new connection.
+    await runtime.useMachine("machine");
+    await onMachine(runtime);
+    expect(await read(onBox)).toEqual({ state: "no-receipt" });
+    await expect(read(onMac)).rejects.toThrow(START_ELSEWHERE);
   });
 
   it("F-150: counts failed tries and says when the next is due; Try now runs one, and no second meanwhile", async () => {

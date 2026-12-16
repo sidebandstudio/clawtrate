@@ -12,7 +12,7 @@ import {
   withThemeRow,
 } from "../src/appearance/designer/theme-command.ts";
 
-describe("what the box takes as /theme", () => {
+describe("F-776: what the box takes as /theme", () => {
   it("is /theme alone, or /theme and white space and words, at the very start", () => {
     expect(themeCommandOf("/theme")).toEqual({ words: "" });
     expect(themeCommandOf("/theme   ")).toEqual({ words: "" });
@@ -37,7 +37,7 @@ describe("what the box takes as /theme", () => {
   });
 });
 
-describe("the / menu", () => {
+describe("F-776: the / menu", () => {
   const agent = (name: string, insert = `/${name}`): MenuRow => ({
     kind: "command",
     name,
@@ -103,7 +103,7 @@ function host() {
   return { host: shown, did };
 }
 
-describe("what a /theme question tells the box", () => {
+describe("F-776: what a /theme question tells the box", () => {
   it("a theme saved, always new even after the designer made one, undone by its own turn", async () => {
     const { bridge, sent, answer } = heldBridge();
     const { host: shown, did } = host();

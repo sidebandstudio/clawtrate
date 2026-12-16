@@ -89,7 +89,7 @@ export function JobRow({
                 <button
                   type="button"
                   className="button"
-                  data-bs-job=""
+                  data-bs-job="personality"
                   data-size="sm"
                   onClick={onPersonality}
                 >

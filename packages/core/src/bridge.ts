@@ -692,6 +692,18 @@ export type BridgeCommand =
       stamp?: ReadStamp;
     }
   | { type: "importStop"; importId: string; stamp?: ReadStamp }
+  /**
+   * What became of a start whose answer never came (`importStart`'s `ref`), read once on the
+   * connection `stamp` names, on the engine it went to.
+   */
+  | { type: "importStarted"; ref: string; stamp: HelloStamp }
+  /**
+   * Keeps that start from starting later, on the connection `stamp` names. Only a read after it
+   * says what became of the start.
+   */
+  | { type: "importSettle"; ref: string; stamp: HelloStamp }
+  /** The window is done with that start's `ref`: the host forgets it. */
+  | { type: "importRelease"; ref: string }
   | { type: "importResult"; importId: string }
   | { type: "importUndo"; importId: string; sources: string[]; stamp?: ReadStamp }
   /**
@@ -1401,8 +1413,24 @@ export type BridgeResultByType<C extends BridgeCommand> = {
    * The import started, by its id. `unconfirmed` when the engine's answer never fully came: with
    * an id, the engine took it and made that import; with none, whether it started is unknown.
    */
-  importStart: { importId: string; unconfirmed?: true } | { importId: null; unconfirmed: true };
+  importStart:
+    | { importId: string; unconfirmed?: true }
+    /**
+     * `ref`: the host's reference to that start, private to this window, by which it reads what
+     * became of it (`importStarted`) and keeps it from starting later (`importSettle`).
+     */
+    | { importId: null; unconfirmed: true; ref?: string };
   importStop: void;
+  /**
+   * The engine's answer for that start: its import, refused, kept from starting, or no word yet;
+   * or `gone` when this window can never know from here (the host no longer holds the start for
+   * it, or its engine can't say).
+   */
+  importStarted:
+    | { state: "started"; importId: string }
+    | { state: "refused" | "settled" | "no-receipt" | "gone" };
+  importSettle: void;
+  importRelease: void;
   importResult: ImportResult;
   /**
    * Of the run's bots, how many went (or were already gone), how many it stopped before, and how
@@ -1696,6 +1724,15 @@ export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
 
 /** How opening a picture in the default app ended: opened, or refused with the reason. */
 export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
+
+/** What a host's reference to a start whose answer never came looks like: random, and nothing else. */
+export const START_REF = /^[0-9a-f]{32}$/;
+
+/**
+ * The starts whose answer never came that one window keeps, each with its notice. At the limit, a
+ * newer one removes the oldest, its notice with it.
+ */
+export const MAX_UNRESOLVED_STARTS = 3;
 
 /** Messages a web host sends over its bridge socket. */
 export type BridgeServerMessage =
@@ -2425,6 +2462,12 @@ function phoneStampOf(value: unknown): PhoneStamp {
   };
 }
 
+/** A host's reference to a start whose answer never came (`START_REF`). */
+function startRefOf(value: unknown): string {
+  if (typeof value !== "string" || !START_REF.test(value)) throw new Error("invalid start");
+  return value;
+}
+
 /** A host without a dialog of its own (the web host's included) makes and follows no codes. */
 const NO_PHONE_CODES = "This host doesn't make codes for phones.";
 
@@ -2786,6 +2829,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         importId: id(command.importId, "import"),
         ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),
       };
+    case "importStarted":
+    case "importSettle":
+      return {
+        type: command.type,
+        ref: startRefOf(command.ref),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "importRelease":
+      return { type: command.type, ref: startRefOf(command.ref) };
     case "importResult":
       return { type: command.type, importId: id(command.importId, "import") };
     case "importUndo":
@@ -4518,6 +4570,9 @@ class ViewerSession implements BridgeSession {
       case "importPreview":
       case "importStart":
       case "importStop":
+      case "importStarted":
+      case "importSettle":
+      case "importRelease":
       case "importResult":
       case "importUndo":
         // Only the engine sets its agents' programs up, asks them a question, and brings bots over.

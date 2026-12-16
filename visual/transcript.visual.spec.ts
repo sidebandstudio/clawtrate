@@ -211,14 +211,13 @@ test("F-065: every message of the bot's is drawn one way, short notes and a stru
   const table = bubbles.nth(3).locator("table");
   await expect(table.locator("th")).toHaveCount(8);
   await expect(table.locator("tbody tr")).toHaveCount(3);
-  // The wide table takes the room beside the message: its bubble is wider
-  // than a bubble of text may be, up to the column, and the text keeps its measure.
+  // A reply with a table spans the full column, table and surrounding words alike.
   const wide = await rect(bubbles.nth(3));
   expect(wide.width).toBeGreaterThan(640);
   expect(wide.x + wide.width).toBeLessThanOrEqual(column.x + column.width - 20 + 1);
   const paragraph = await rect(bubbles.nth(3).locator("p"));
-  expect(paragraph.width).toBeLessThanOrEqual(612);
-  // A short table uses the same column while the words around it keep their measure.
+  expect(Math.abs(paragraph.width - wide.width)).toBeLessThanOrEqual(1);
+  // A short table uses the same column and keeps its surrounding words at the same width.
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Otto\b/ })
@@ -228,7 +227,9 @@ test("F-065: every message of the bot's is drawn one way, short notes and a stru
     .locator('.msg[data-role="assistant"] .bubble')
     .filter({ has: page.locator("table") });
   expect(Math.abs((await rect(disk)).width - wide.width)).toBeLessThanOrEqual(1);
-  expect((await rect(disk.locator(".md > p").first())).width).toBeLessThanOrEqual(612);
+  expect(
+    Math.abs((await rect(disk.locator(".md > p").first())).width - wide.width),
+  ).toBeLessThanOrEqual(1);
 });
 
 test("F-065: bot replies render bold, emphasis, links, inline code, headings, lists and code blocks", async ({
