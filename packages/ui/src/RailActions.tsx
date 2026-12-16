@@ -504,5 +504,7 @@ export function useActionRunner(announce: (text: string) => void) {
     },
     [announce],
   );
-  return { notice, dismiss: () => setNotice(null), run, tell };
+  /** Show a notice that is its own announcement: an ordinary one is a status, said once. */
+  const show = useCallback((next: RailNotice) => setNotice(next), []);
+  return { notice, dismiss: () => setNotice(null), run, tell, show };
 }

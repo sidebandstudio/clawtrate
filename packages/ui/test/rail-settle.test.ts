@@ -11,7 +11,7 @@ import {
   SETTLE_MENU_WORDS,
   SETTLE_SAID,
   SETTLED_WORDS,
-  settleBusy,
+  SETTLE_BUSY,
   settleNote,
   settleWords,
   stopAndArchiveQuestion,
@@ -43,9 +43,8 @@ describe("the desktop's settle words", () => {
     // While something runs, is queued or waits, the old note stays true and stays.
     for (const status of ["running", "waiting", "queued"] as const)
       expect(settleNote({ status })).toBe("Ends anything running in this task.");
-    expect(settleBusy("Disk space")).toBe(
-      "Couldn't settle Disk space. This task is still working. Stop it first.",
-    );
+    // On a working task the circle says only why, with no name: nothing failed.
+    expect(SETTLE_BUSY).toBe("This task is still working. Stop it first.");
     expect(SETTLE_MENU_WORDS.restore).toBe("Reopen");
     expect(stopAndSettleQuestion("Disk space", "Otto")).toEqual({
       title: "Stop and settle “Disk space”?",
