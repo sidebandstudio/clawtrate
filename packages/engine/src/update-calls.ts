@@ -10,6 +10,14 @@ import type { EngineRecord } from "./record.ts";
 import type { DirectCall } from "./server.ts";
 import { VERSION_PATTERN } from "./version.ts";
 
+/**
+ * Whether the engine has the two calls at all. Off, neither is registered nor given a scope, so a
+ * connected app gets what an engine from before them answers to a call it has never heard of, and
+ * takes this engine for one of those. The command itself is the same either way. Off until the
+ * update's rollback after a migration is fixed.
+ */
+export const IN_APP_UPDATE: boolean = false;
+
 /** What either call answers, from what `clawtrate-engine update --json` printed. */
 export type UpdateOutcome =
   | { result: "available"; current: string; newest: string }

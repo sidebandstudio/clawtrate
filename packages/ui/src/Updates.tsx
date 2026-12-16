@@ -6,7 +6,7 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
-import { engineCard } from "./engine-update.ts";
+import { engineCard, engineCheckDue } from "./engine-update.ts";
 import {
   downloadBlocked,
   handoffLocked,
@@ -353,6 +353,11 @@ export function EngineUpdate({
   const state = useClawtrateState();
   const bridge = useBridge();
   const card = engineCard(engine, state);
+  // The engine is asked first, and Update engine offered only once it answers.
+  const due = engineCheckDue(engine, state);
+  useEffect(() => {
+    if (due) void bridge.invoke({ type: "checkEngineUpdate" }).catch(() => {});
+  }, [due, bridge]);
   if (!card) return null;
   return (
     <div
