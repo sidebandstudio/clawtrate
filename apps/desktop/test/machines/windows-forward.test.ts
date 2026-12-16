@@ -13,11 +13,12 @@ import {
   SSH_QUIET_OPTIONS,
   SSH_SAFE_OPTIONS,
   SSH_STREAM_OPTIONS,
+  type Answer,
 } from "@clawtrate/machines";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WebSocket } from "ws";
 import { throughStream } from "../../src/host/machine-socket.ts";
-import { withMachines, type KeptMachine } from "../../src/host/machines.ts";
+import { PAIR_SEND_MARGIN_MS, withMachines, type KeptMachine } from "../../src/host/machines.ts";
 import type { OtherComputerRuntime } from "../../src/host/other-computer.ts";
 import { machineTransport } from "../../src/main/machines/transport.ts";
 
@@ -128,19 +129,33 @@ function engine(mode: "echo" | "refuse" | "pair" | "device" | "close" | "silent"
   );
 }
 
+/** A code ends as the engine's does: five minutes after it is made, by the test's clock. */
+const CODE_LIFETIME_MS = 5 * 60_000;
+const isPair = (command: string) => command.includes("pair --here");
+
 function transport() {
   const made = machineTransport({ env: {}, home: "unused" });
   made.run = vi.fn(async (_name, command) => {
-    const pair = command.includes("pair --here");
+    const pair = isPair(command);
+    const expiresAt = new Date(Date.now() + CODE_LIFETIME_MS).toISOString();
     const stdout = JSON.stringify({
       engineId,
       port: 4790,
       running: true,
-      ...(pair && { code: "A".repeat(20), expiresAt: "2099-01-01T00:00:00.000Z" }),
+      ...(pair && { code: "A".repeat(20), expiresAt }),
     });
     return { code: 0, stdout, stderr: "", cut: false, timedOut: false };
   });
   return made;
+}
+
+/** When each code `machine` answered was made, by the test's clock. */
+async function codesMade(machine: ReturnType<typeof transport>) {
+  const { calls, results } = vi.mocked(machine.run).mock;
+  const answers = await Promise.all(results.map((result) => result.value as Promise<Answer>));
+  return answers
+    .filter((_, at) => isPair(calls[at]![1]))
+    .map((answer) => Date.parse(JSON.parse(answer.stdout).expiresAt) - CODE_LIFETIME_MS);
 }
 
 const computers = () =>
@@ -458,7 +473,9 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
       );
       expect(runtime.devicesOn()!.client).not.toBe(first);
       expect(children).toHaveLength(4);
-      expect(machine.run).toHaveBeenCalledTimes(4);
+      // Each connect checked the engine's status, and the saved session needed no code.
+      expect(machine.run).toHaveBeenCalledTimes(2);
+      expect(await codesMade(machine)).toEqual([]);
       expect(ssh).toHaveBeenCalledTimes(4);
     } finally {
       release.resolve();
@@ -467,16 +484,18 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
   }, 35000);
 
   it("F-698: pairs again after revocation and retries a dropped stream with the saved session", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     let kept: KeptMachine | null = {
       name: "box",
       current: true,
       device: { id: "old", token: "old" },
     };
+    const machine = transport();
     probe();
     engine("refuse");
     const runtime = await withMachines({
       computers: computers(),
-      transport: transport(),
+      transport: machine,
       pkg: null,
       deviceName: "Desktop",
       retryFirstMs: 10,
@@ -493,12 +512,23 @@ describe.runIf(process.platform === "win32")("Windows SSH streams", () => {
       probe();
       engine("refuse", banner(page("saved")));
       engine("pair", banner(page("pair")));
+      const pressed = Date.now();
       runtime.connectAgain();
       await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("saved")), callWait);
+      // Four minutes on the saved session's check, then two on pairing's: the code is made only
+      // once the saved session is refused, so it still has time left when it goes.
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(await codesMade(machine)).toEqual([]);
       children[3]!.send("approve");
       await vi.waitFor(() => expect(runtime.checkLink()).toBe(page("pair")), callWait);
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      const sent = Date.now();
       children[4]!.send("approve");
       await vi.waitFor(() => expect(state().status).toBe("connected"), callWait);
+      const [made] = await codesMade(machine);
+      expect(made! - pressed).toBeGreaterThanOrEqual(4 * 60_000);
+      expect(sent - pressed).toBeGreaterThanOrEqual(6 * 60_000);
+      expect(sent).toBeLessThan(made! + CODE_LIFETIME_MS - PAIR_SEND_MARGIN_MS);
       expect(runtime.checkLink()).toBeNull();
       expect(kept?.device.id).toBe("device");
       expect(children).toHaveLength(5);

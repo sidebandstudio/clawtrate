@@ -563,29 +563,58 @@ export type KeepRunningResult =
 /** Where a connect stopped: the engine's status, the forward, or the pairing code. */
 export type ConnectStep = "status" | "forward" | "pair";
 
+/** A pairing code for the engine on the box, made for one connection and good once. */
+export interface PairCode {
+  readonly state: "made";
+  readonly code: string;
+  /** When the code ends, as an ISO 8601 time. */
+  readonly expiresAt: string;
+}
+
+/**
+ * Over a socket path the code is made before `connected` is answered. Over Windows streams no
+ * code is made until the app calls `pair`, once, when it needs one: a saved session spends none,
+ * and the dial a code is for may wait on a check of its own. `pair` checks the code as `connect`
+ * does, and answers `connect-failed` once the forward ended or after its first call. An abort
+ * rejects with the signal `connect` was given.
+ */
+type Coded<S> =
+  | {
+      readonly socketPath: string;
+      readonly dial?: never;
+      readonly code: string;
+      /** When the code ends, as an ISO 8601 time. */
+      readonly expiresAt: string;
+      readonly pair?: never;
+    }
+  | {
+      readonly socketPath: null;
+      readonly dial: () => S;
+      readonly code?: never;
+      readonly expiresAt?: never;
+      pair(): Promise<PairCode | { readonly state: "connect-failed"; readonly at: ConnectStep }>;
+    };
+
 /**
  * `connect`, for a machine set up now or before:
  * - `connected`: the route leads to the engine on the box. The app dials the socket path or
- *   calls `dial` and redeems `code` once before `expiresAt`, sending the `Host` header of
- *   the engine's own loopback name and `enginePort` (the engine answers only to that), and keeps the device's credential as for any
- *   engine. **The code is in this field and nowhere else**: the package keeps nothing, and puts it
- *   in no other field or error.
+ *   calls `dial` and redeems the code once before it ends, sending the `Host` header of the
+ *   engine's own loopback name and `enginePort` (the engine answers only to that), and keeps the
+ *   device's credential as for any engine. **The code is in `code`, or in what `pair` answers, and
+ *   nowhere else**: the package keeps nothing, and puts it in no other field or error.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.
  * - `connect-failed`: with `at`.
  * - `bad-name`: the name is not one; nothing ran.
  */
 export type ConnectResult<S = never> =
-  | (Route<S> & {
+  | (Coded<S> & {
       readonly state: "connected";
       readonly enginePort: number;
       /** Resolves once with the forward's end. */
       readonly ended: Promise<Answer>;
       /** Ends the forward. */
       close(): Promise<void>;
-      readonly code: string;
-      /** When the code ends, as an ISO 8601 time. */
-      readonly expiresAt: string;
       /** The engine's id, checked as a UUID. */
       readonly engineId: string;
       /** The engine's version, or null when it is not a release's. */

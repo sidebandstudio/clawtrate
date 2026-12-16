@@ -1,5 +1,6 @@
 // Connect, and connect again: the engine on the box answers, a forward is held to it, and a pairing
-// code for the box itself is made for the app to redeem through that forward.
+// code for the box itself is made for the app to redeem through that forward: at once over a
+// socket path, and over Windows streams only when the app asks for one.
 import { boxNamed } from "./box.ts";
 import { answered, callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
 import { phoneAddressOf } from "./keep.ts";
@@ -13,6 +14,8 @@ import {
 import {
   SOCKET_PATH_LIMIT,
   type ConnectResult,
+  type ConnectStep,
+  type PairCode,
   type PhoneCodeResult,
   type StopSignal,
   type Transport,
@@ -43,7 +46,9 @@ export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
  * An abort, at any point, rejects with the signal's reason, as the transport's calls do; except
  * that when the forward dropped as well and that is seen first, the answer is `connect-failed` at
  * `forward`. Either way the forward is closed and no code is returned. A forward that ends before
- * `connected` is returned is never handed on, and the code made for it is dropped.
+ * `connected` is returned is never handed on, and the code made for it is dropped. `pair`, over
+ * Windows streams, makes its code the same way, with the same `signal` and `onCheck`, and leaves
+ * the forward to its caller.
  */
 export async function connect<S>(
   transport: Transport<S>,
@@ -85,21 +90,14 @@ export async function connect<S>(
   };
   const ended = forward.ended.then(droppedNow, droppedNow);
 
-  // Every way out but `connected` closes the forward, a rejection or an abort included.
-  let handed = false;
-  try {
+  /** `pair --here --json`, raced against the forward's end: the code, checked, or why not. */
+  const makeCode = async (): Promise<PairCode | { state: "connect-failed"; at: ConnectStep }> => {
     stopIfAborted(signal);
-    if (
-      forward.socketPath === null
-        ? typeof forward.dial !== "function"
-        : !isSocketPath(forward.socketPath)
-    )
-      return { state: "connect-failed", at: "forward" };
     // `ended`'s handler has its turn first: a forward that had already ended gets no code made.
     await null;
     if (dropped) return { state: "connect-failed", at: "forward" };
-    // Raced against the forward's end. A pairing command left running when the forward ends is
-    // stopped, its code dropped and its rejection handled here.
+    // A pairing command left running when the forward ends is stopped, its code dropped and its
+    // rejection handled here.
     const pairing = stopper(signal);
     const running = box.run(
       scriptCommand(PAIR_SCRIPT, []),
@@ -129,20 +127,41 @@ export async function connect<S>(
     }
     stopIfAborted(signal);
     // Nothing above waits after the race, so `dropped` is as it was read there.
+    return { state: "made", code, expiresAt };
+  };
+
+  const held = {
+    enginePort,
+    ended: forward.ended,
+    close: () => forward.close(),
+    engineId,
+    version,
+  };
+  // Every way out but `connected` closes the forward, a rejection or an abort included.
+  let handed = false;
+  try {
+    stopIfAborted(signal);
+    if (forward.socketPath === null) {
+      if (typeof forward.dial !== "function") return { state: "connect-failed", at: "forward" };
+      await null;
+      if (dropped) return { state: "connect-failed", at: "forward" };
+      stopIfAborted(signal);
+      // A code is made only when the app asks for one, once.
+      let asked = false;
+      const pair = async () => {
+        if (asked) return { state: "connect-failed", at: "pair" } as const;
+        asked = true;
+        return makeCode();
+      };
+      handed = true;
+      return { state: "connected", socketPath: null, dial: forward.dial, pair, ...held };
+    }
+    if (!isSocketPath(forward.socketPath)) return { state: "connect-failed", at: "forward" };
+    const made = await makeCode();
+    if (made.state !== "made") return made;
     handed = true;
-    return {
-      state: "connected",
-      ...(forward.socketPath === null
-        ? { socketPath: null, dial: forward.dial }
-        : { socketPath: forward.socketPath }),
-      enginePort,
-      ended: forward.ended,
-      close: () => forward.close(),
-      code,
-      expiresAt,
-      engineId,
-      version,
-    };
+    const { code, expiresAt } = made;
+    return { state: "connected", socketPath: forward.socketPath, code, expiresAt, ...held };
   } finally {
     if (!handed) await forward.close();
   }
