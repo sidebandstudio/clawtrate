@@ -153,6 +153,8 @@ import {
   ENGINE_CHANGER,
   ENGINE_ASKER,
   ENGINE_COMPUTER,
+  ENGINE_NEWEST,
+  serveBehindEngine,
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
   ENGINE_FILED,
@@ -3912,6 +3914,64 @@ describe("the iOS app", () => {
       await shoot("notifications-words-off");
       await steps("notifications-words-on", [tap({ id: "notifications-words" }), still]);
       await shoot("notifications-words-on");
+    },
+  );
+
+  it(
+    "on the engine: F-791: on iPhone, Settings offers Update engine when a newer engine is out, and an engine that can't update itself says why and the command to run",
+    { tags: ["engine"] },
+    async () => {
+      const shared = env.engine;
+      if (!shared) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // An engine of this check's own, whose update program offers a newer engine: the shared
+      // one, run from source, offers none.
+      const behind = await serveBehindEngine();
+      onTestFinished(() => behind.close());
+      await engineBots(behind.url, behind.credential, ["Pip"]);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      process.env.CLAWTRATE_IOS_ENGINE = behind.url;
+      process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = behind.credential;
+      try {
+        launch({ fresh: true, engine: true });
+      } finally {
+        process.env.CLAWTRATE_IOS_ENGINE = shared.url;
+        process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
+      }
+      await steps("engine-update-offer", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        waitFor({ id: "engine-update-open", text: lit(`Update engine, ${ENGINE_NEWEST}`) }, 30_000),
+        still,
+      ]);
+      await shoot("engine-update-offer", "dark");
+      await steps("engine-update-ready", [
+        tap({ id: "engine-update-open" }),
+        waitFor(
+          { id: "engine-update-title", text: lit(`Engine ${ENGINE_NEWEST} is available`) },
+          20_000,
+        ),
+        see({ id: "engine-update-run", text: `${lit("Or run clawtrate-engine update on ")}.*` }),
+        still,
+      ]);
+      await shoot("engine-update-ready", "dark");
+      // The update goes to the engine, whose program refuses it: not installed from a release.
+      await steps("engine-update-not-packaged", [
+        tap({ id: "engine-update-start" }),
+        waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
+        see({
+          id: "engine-update-line",
+          text: lit("This engine wasn't installed from a release, so it can't update itself."),
+        }),
+        see({ id: "engine-update-run", text: `${lit("Run clawtrate-engine update on ")}.*` }),
+        notSee({ id: "engine-update-again" }),
+        still,
+      ]);
+      await shoot("engine-update-not-packaged", "dark");
+      // Seen, the end is put away with the sheet, and with it the row.
+      await steps("engine-update-seen", [
+        tap({ id: "engine-update-close" }),
+        waitGone({ id: "engine-update-open" }, 20_000),
+      ]);
     },
   );
 

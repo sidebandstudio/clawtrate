@@ -83,13 +83,12 @@ export function EngineUpdateSheet({
               onAccessibilityEscape={onClose}
             >
               {!sideIndicators && heading}
-              <View
-                testID="engine-update-state"
-                accessible
-                accessibilityState={{ busy: view.busy === true }}
-                style={{ gap: S["space-1"] }}
-              >
-                <Txt testID="engine-update-title" weight="medium">
+              <View style={{ gap: S["space-1"] }}>
+                <Txt
+                  testID="engine-update-title"
+                  weight="medium"
+                  accessibilityState={{ busy: view.busy === true }}
+                >
                   {view.title}
                 </Txt>
                 {view.line && (

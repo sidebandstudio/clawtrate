@@ -2210,7 +2210,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
         visible(view.renderer, "engine-update-run").map((node) => node.props.accessibilityLabel),
       ).toEqual(each.run ? [each.run] : []);
       expect(buttons(view.renderer)).toEqual(each.buttons.map(([label]) => label));
-      expect(visible(view.renderer, "engine-update-state")[0]!.props.accessibilityState).toEqual({
+      expect(visible(view.renderer, "engine-update-title")[0]!.props.accessibilityState).toEqual({
         busy: each.update.phase === "updating" || each.update.phase === "restarting",
       });
       // The row says the state too, with the sheet closed.
