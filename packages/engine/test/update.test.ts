@@ -1220,7 +1220,10 @@ describe("update", () => {
       );
       const first = s.update(["--json"]);
       await expect.poll(() => s.fetched.length).toBe(1);
-      expect(readFileSync(join(s.root, UPDATE_LOCK), "utf8")).toBe(`${process.pid}\n`);
+      // Its pid, and when its process started.
+      expect(readFileSync(join(s.root, UPDATE_LOCK), "utf8")).toBe(
+        `${process.pid} ${processStartedAt(process.pid)}\n`,
+      );
       await expect(runUpdate(s.options(["--json"]))).rejects.toThrow(
         new Refusal("Another update of this engine is running; nothing is changed.", "busy"),
       );
