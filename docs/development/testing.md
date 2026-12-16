@@ -5,7 +5,7 @@ All of these must pass before work is handed over.
 ```bash
 pnpm check:changed  # fast branch check: oxlint, oxfmt, affected typechecks, and related tests
 pnpm lint           # oxlint, oxfmt --check, and the machines transport guardrail
-pnpm typecheck      # native tsgo across all workspace tsconfigs
+pnpm typecheck      # native tsgo across all workspace tsconfigs; later runs reuse node_modules/.cache/tsgo
 pnpm test           # unit tests
 pnpm e2e:engine     # end-to-end tests: the app on an engine of its own, with the scripted agent
 pnpm visual         # the fixture mode's screens: their words, rule checks and behaviour (no Docker)
