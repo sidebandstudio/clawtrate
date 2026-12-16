@@ -738,9 +738,6 @@ export type AnsweredQuestion = {
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
-/** Every agent kind the engine knows, offered or not yet: the same kinds. */
-export type KnownEngineAgentKind = EngineAgentKind;
-
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
  * look ends, `unchecked` when none finished, `unknown` when it is there and nothing says whether it

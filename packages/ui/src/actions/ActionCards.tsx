@@ -50,7 +50,7 @@ import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
-import { GetHelpButton } from "../GetHelp.tsx";
+import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { clawtrateToolRow, ownToolWords } from "../live.ts";
 import { useNow } from "../StatusLine.tsx";

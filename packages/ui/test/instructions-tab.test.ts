@@ -71,6 +71,7 @@ const bridge = {
 vi.mock("../src/bridge.tsx", () => ({
   useBridge: () => bridge,
   useClawtrateState: () => state,
+  useClawtrateSelector: (select: (state: unknown) => unknown) => select(state),
 }));
 
 // The preview's background parse: each one waits for the test's answer.

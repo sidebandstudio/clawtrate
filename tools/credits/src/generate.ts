@@ -6,7 +6,6 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { join, relative, resolve } from "node:path";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-export const MANUAL_PATH = join(REPO_ROOT, "tools/credits/manual.json");
 
 export type TargetPlatform = "desktop" | "mobile";
 

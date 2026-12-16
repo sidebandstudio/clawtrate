@@ -44,7 +44,10 @@ export const messageBot = defineTool({
     wait: z.boolean().optional().describe("Whether to wait for its reply."),
   },
   async run({ bot, message, wait = false }, context) {
-    const target = botNamed(context.record.shell().bots, bot);
+    const target = botNamed(
+      context.record.view((state) => state.bots()),
+      bot,
+    );
     if (target === undefined) return refuse(`No bot is named ${bot}.`);
     if (target.id === context.botId) return refuse("You cannot message yourself.");
     if (target.status !== "ready")

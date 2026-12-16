@@ -5,7 +5,7 @@
 // nothing of the network and evaluates nothing, and its pieces are drawn as React elements, never
 // as HTML.
 
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -25,10 +25,13 @@ export const CODE_NUMBERED_PAST = 3;
 
 /** The text's lines, plain until the highlighter has coloured them. */
 function useLines(text: string, language: string | null): Line[] {
-  const plain = () =>
-    (text.endsWith("\n") ? text.slice(0, -1) : text)
-      .split("\n")
-      .map((line) => (line ? [{ text: line, classes: [] as string[] }] : []));
+  const plain = useMemo(
+    () =>
+      (text.endsWith("\n") ? text.slice(0, -1) : text)
+        .split("\n")
+        .map((line) => (line ? [{ text: line, classes: [] as string[] }] : [])),
+    [text],
+  );
   const [coloured, setColoured] = useState<{ text: string; lines: Line[] } | null>(null);
   useEffect(() => {
     if (!language) return;
@@ -40,7 +43,7 @@ function useLines(text: string, language: string | null): Line[] {
       live = false;
     };
   }, [text, language]);
-  return coloured?.text === text ? coloured.lines : plain();
+  return coloured?.text === text ? coloured.lines : plain;
 }
 
 /** A line's pieces, each in its highlighting's classes. */

@@ -85,7 +85,8 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
-import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringNotice } from "./import/BringParts.tsx";
 import { setBringOverHandler } from "./import/door.ts";
 import {
   connectedEngine,
@@ -120,14 +121,15 @@ import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import { ExportBot } from "./bots/ExportBot.tsx";
 import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
-import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
+import { RoutinesView } from "./routines/RoutinesView.tsx";
+import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
-import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
+import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { SettingsSlotsContext, type SettingsSection } from "./Settings.tsx";
+import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
