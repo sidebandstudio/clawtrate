@@ -140,7 +140,12 @@ export function UpdateButton({
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const entry = updateEntry(reading.snapshot, reading.pending, !!reading.engine, reading.engineUpdating);
+  const entry = updateEntry(
+    reading.snapshot,
+    reading.pending,
+    !!reading.engine,
+    reading.engineUpdating,
+  );
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
   const confirming = !!capability && capability.offerId === confirmId;
@@ -223,7 +228,12 @@ export function UpdateButton({
  * button is shown. Progress is left to Settings → Updates.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
-  const entry = updateEntry(reading.snapshot, reading.pending, !!reading.engine, reading.engineUpdating);
+  const entry = updateEntry(
+    reading.snapshot,
+    reading.pending,
+    !!reading.engine,
+    reading.engineUpdating,
+  );
   const state = entry?.state ?? null;
   const [said, setSaid] = useState<{ state: string | null; text: string }>({
     state,
