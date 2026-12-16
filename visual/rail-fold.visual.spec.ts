@@ -313,17 +313,23 @@ test.describe("F-626: the rail folding to its pictures", () => {
   });
 });
 
-/** The bots' pictures the rail's list shows whole now, by bot. */
-const shownPictures = (page: Page) =>
-  page.locator(".rail-roster").evaluate((roster) => {
+/**
+ * The bots' pictures the rail's list shows whole now, by bot; `partly`: any part of them, as the
+ * top of the row at a crowded list's faded foot shows.
+ */
+const shownPictures = (page: Page, partly = false) =>
+  page.locator(".rail-roster").evaluate((roster, partly) => {
     const view = roster.getBoundingClientRect();
     return [...roster.querySelectorAll<HTMLElement>("[data-bot]")]
       .filter((button) => {
         const at = button.querySelector(".presence")?.getBoundingClientRect();
-        return at && at.width > 0 && at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
+        if (!at || !at.width) return false;
+        return partly
+          ? at.bottom > view.top + 2 && at.top < view.bottom - 2
+          : at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
       })
       .map((button) => button.dataset.bot!);
-  });
+  }, partly);
 
 test.describe("F-626: sixteen bots, folded", () => {
   test.use(contextFor(WIDE, "dark"));
@@ -371,7 +377,8 @@ test.describe("F-626: sixteen bots, folded", () => {
   }) => {
     await page.clock.install({ time: NOW });
     await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
-    const open = await shownPictures(page);
+    // Each picture in view travels, the top of one at the list's faded foot included.
+    const open = await shownPictures(page, true);
     // Held at its start: every copy's own animations are there to read, however slow the runner.
     await holdAt(page, 0);
     await foldButton(page).click();
@@ -437,8 +444,15 @@ test.describe("F-626: sixteen bots, folded", () => {
 
 /** Bring the list to `total` bots, each made from one of the scene's own. */
 async function crowd(page: Page, total: number): Promise<void> {
-  const label = await page.locator(".rail-all-bots").getAttribute("aria-label");
-  const shown = Number(/\d+/.exec(label ?? "")?.[0] ?? 0);
+  // The bots listed now: the gateway's own `main` is not in the list.
+  const shown = await page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { getState(): { bots: { id: string }[] } } }
+      ).clawtrateFixture
+        .getState()
+        .bots.filter((each) => each.id !== "main").length,
+  );
   await page.evaluate((count) => {
     const fixture = (
       window as unknown as {

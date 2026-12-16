@@ -4646,13 +4646,37 @@ button.settings-card-open:hover {
   pointer-events: none;
 }
 
-/* The rail's structure: the bots on top, a few rows that scroll, "All N bots" under them, then the
-   open bot's tasks in a block of their own, and Routines at the foot. */
+/* The rail's structure: the bots on top, as many as there is room for, "All N bots" under them only
+   when not every bot fits, then the open bot's tasks in a block of their own, and Routines at the
+   foot. */
 .rail {
   --rail-row: 46px;
   --rail-task-row: 39px;
-  /* Bot rows shown before the list scrolls: fewer on a short window. */
-  --rail-peek: 5;
+  --rail-tasks-head: 52px;
+  /* Between the bots and the open bot's tasks. */
+  --rail-tasks-gap: 12px;
+  /* The open bot's tasks' block at its least: its heading, five rows and Settled, their 1px gaps,
+     the 5px more above Settled, and the block's 12px end (`--task-block-pad`). The same for every
+     bot, whatever it holds. */
+  --rail-tasks-block: calc(var(--rail-tasks-head) + 6 * var(--rail-task-row) + 12px + 12px);
+  /* What the bot list leaves them (rail-room.ts reads it). */
+  --rail-tasks-reserve: calc(var(--rail-tasks-block) + var(--rail-tasks-gap));
+  /* How much of the next bot row shows at the list's foot while more bots are below, faded: its
+     top, never its letters (rail-room.ts reads it). */
+  --rail-roster-fade: 12px;
+}
+
+/* Read as lengths by rail-room.ts. A cap of 0 is none. */
+@property --rail-tasks-reserve {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --rail-roster-cap {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
 }
 
 .rail-find-row {
@@ -4832,7 +4856,9 @@ button.settings-card-open:hover {
   height: 17px;
 }
 
-/* The bots' own list: a few rows, then it scrolls; all of the rail while every bot is shown. */
+/* The bots' own list: every bot while they fit over the open bot's tasks' reserve; past that it
+   scrolls in the room there is, whole rows and the top of the next, which fades (rail-room.ts sets
+   `--rail-roster-fit`). All of the rail while every bot is shown. */
 .rail-roster-view {
   display: flex;
   flex: 0 1 auto;
@@ -4843,19 +4869,32 @@ button.settings-card-open:hover {
 .rail-roster {
   position: relative;
   min-height: 0;
-  max-height: calc((var(--rail-row) + 2px) * var(--rail-peek) - 2px);
+  max-height: var(--rail-roster-fit, none);
   margin: 0;
-  padding: 0;
+  /* Room held under the last row while every bot is shown, so the rows on screen stay where they
+     were as the list grows (rail-room.ts). */
+  padding: 0 0 var(--rail-roster-hold, 0px);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   outline: none;
   list-style: none;
   scrollbar-width: none;
+  /* A row a key brings into view stays clear of the fading foot. */
+  scroll-padding-bottom: var(--rail-roster-fade);
 }
 
 .rail-roster::-webkit-scrollbar {
   display: none;
+}
+
+/* More bots below: the list fades over the top of the next row, so it plainly goes on. */
+.rail-roster[data-more-below] {
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - var(--rail-roster-fade)),
+    transparent 100%
+  );
 }
 
 .rail:is([data-all], [data-width="pictures"]) .rail-roster-view {
@@ -4864,6 +4903,9 @@ button.settings-card-open:hover {
 
 .rail:is([data-all], [data-width="pictures"]) .rail-roster {
   flex: 1 1 auto;
+}
+
+.rail[data-width="pictures"] .rail-roster {
   max-height: none;
 }
 
@@ -4929,11 +4971,15 @@ button.settings-card-open:hover {
   flex: none;
 }
 
-/* The open bot's tasks: a block of their own under the bots, scrolling under a heading that stays. */
+/* The open bot's tasks: a block of their own under the bots, scrolling under a heading that stays.
+   It keeps a fixed reserve whatever the bot, its heading, five rows and Settled, so opening another
+   bot never changes how many bots show; it takes what the bots leave over that. */
 .rail-tasks {
+  display: flex;
   flex: 1 1 0;
-  min-height: calc(var(--rail-task-row) * 2.4 + 48px);
-  margin-top: 12px;
+  flex-direction: column;
+  min-height: var(--rail-tasks-block);
+  margin-top: var(--rail-tasks-gap);
   /* Room after the last row, so its furthest scroll is a row boundary (task-block-scroll.ts). */
   --task-block-pad: 12px;
   /* How far the tasks fade above the foot: also what a row brought into view keeps clear of
@@ -4951,7 +4997,8 @@ button.settings-card-open:hover {
   position: sticky;
   z-index: 3;
   top: 0;
-  min-height: 52px;
+  flex: none;
+  min-height: var(--rail-tasks-head);
   margin: 0;
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -5021,13 +5068,25 @@ button.settings-card-open:hover {
   );
 }
 
-/* Settled, closed, stays whole at the block's foot while the tasks overflow, and they scroll above
-   it; when they fit, it sits straight after them. Its own fill covers the rows passing under it.
-   Open, it scrolls with the rest. */
+/* The block's own list fills what its heading leaves, so Settled can sit at the foot. Its rows one
+   pixel apart, as they were with their margins. */
+.rail-tasks > .task-list {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 1px;
+  padding: 1px 0;
+}
+
+/* Settled, closed, is always at the block's foot, just above Routines: under a short list it waits
+   there, and while the tasks overflow it stays whole there and they scroll above it. Its own fill
+   covers the rows passing under it. Open, it sits after the tasks and scrolls with the rest. */
 .rail-tasks > .task-list > .archived-group:has(> .archived-toggle[aria-expanded="false"]) {
   position: sticky;
   z-index: 2;
   bottom: calc(-1 * (var(--task-block-pad) + var(--task-block-end, 0px)));
+  margin-top: auto;
+  padding-top: 5px;
   background: var(--bg-rail);
 }
 
@@ -5040,6 +5099,16 @@ button.settings-card-open:hover {
 .rail-tasks .task-list > li {
   position: relative;
   margin: 1px 0;
+}
+
+.rail-tasks > .task-list > li {
+  margin: 0;
+}
+
+/* Settled 6px under the last row: the list's gap and 5px more, which is its own fill while it is
+   held at the foot. */
+.rail-tasks > .task-list > .archived-group {
+  margin-top: 5px;
 }
 
 .rail-tasks .task {
@@ -5061,10 +5130,6 @@ button.settings-card-open:hover {
 
 .rail-tasks .task-more {
   font-size: var(--text-sm);
-}
-
-.rail-tasks .archived-group {
-  margin-top: 6px;
 }
 
 /* A task's circle at its row's left: one press settles the task. The row makes room for it, so
@@ -5420,34 +5485,25 @@ button.settings-card-open:hover {
 
 @media (max-height: 860px) {
   .rail {
-    --rail-peek: 4;
-  }
-
-  .rail-tasks {
-    margin-top: 8px;
+    --rail-tasks-gap: 8px;
   }
 }
 
 @media (max-height: 740px) {
   .rail {
-    --rail-peek: 3;
+    --rail-tasks-head: 45px;
   }
 
   .rail-tasks-head {
-    min-height: 45px;
     padding-top: 5px;
   }
 }
 
-@media (max-height: 620px) {
-  .rail {
-    --rail-peek: 2;
-  }
-}
-
-/* A very short window: the whole rail scrolls instead of each list. */
+/* A very short window: the whole rail scrolls instead of each list, and the bot list shows two
+   rows before it scrolls (rail-room.ts reads the cap). */
 @media (max-height: 550px) {
   .rail:not([data-width="pictures"]) {
+    --rail-roster-cap: calc((var(--rail-row) + 2px) * 2 + var(--rail-roster-fade));
     overflow-y: auto;
     overscroll-behavior: contain;
   }

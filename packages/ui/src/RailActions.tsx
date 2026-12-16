@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
+import { stillMotion } from "./rail-motion.ts";
 import { CheckIcon, ChevronIcon, RestoreIcon } from "./icons.tsx";
 import { revealInTaskBlock } from "./task-block-scroll.ts";
 import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
@@ -300,6 +301,9 @@ export function RenameField({
 
 // The Settled group ----------------------------------------------------------------
 
+/** The Settled group rising from the block's foot as it opens (`ArchivedGroup`). */
+const SETTLED_RISE = "settled-rise";
+
 /**
  * A bot's settled tasks (F-277: its archived ones), read from the engine when the group opens
  * and again when the bot's task list changes; nothing of them is kept. A row reopens its task
@@ -404,6 +408,31 @@ export function ArchivedGroup({
     if (groupRef.current) revealInTaskBlock(groupRef.current);
   }, [open, list]);
 
+  // Opened from the block's foot over a short list, the group rises to its place after the tasks as
+  // one move, on transform alone; under reduced motion it is there at once. Over a list that
+  // overflows it opens below what shows, and the block brings it into view as before.
+  const risesFrom = useRef<number | null>(null);
+  const toggle = () => {
+    risesFrom.current =
+      !open && groupRef.current && !stillMotion()
+        ? groupRef.current.getBoundingClientRect().top
+        : null;
+    onToggle();
+  };
+  useLayoutEffect(() => {
+    const from = risesFrom.current;
+    risesFrom.current = null;
+    const group = groupRef.current;
+    if (!open || from === null || !group) return;
+    const by = from - group.getBoundingClientRect().top;
+    if (by < 0.5) return;
+    group.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], {
+      id: SETTLED_RISE,
+      duration: 240,
+      easing: "cubic-bezier(.18,.83,.2,1)",
+    });
+  }, [open]);
+
   // How many the bot has settled: the engine's count, and while the group is open, its rows.
   const listed = open && shown !== null;
   const count = listed ? shown.tasks.length : (bot.archivedTasks ?? 0);
@@ -415,7 +444,7 @@ export function ArchivedGroup({
         className="task task-more archived-toggle"
         aria-expanded={open}
         aria-description={count > 0 ? SETTLED_WORDS.count(count) : undefined}
-        onClick={onToggle}
+        onClick={toggle}
       >
         <ChevronIcon />
         <span className="task-title">{SETTLED_WORDS.group}</span>
