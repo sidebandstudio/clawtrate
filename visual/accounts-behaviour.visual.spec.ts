@@ -46,23 +46,15 @@ const releaseFrames = (page: Page) =>
       }),
   );
 
-test("F-034: the one + menu offers New task and New bot with ⌘N; New bot opens on its name, and Escape gives focus back to +", async ({
+test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot's tasks' own; New bot opens on its name, and Escape gives focus back to +", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "light");
   const plus = page.getByTestId("plus");
   await expect(plus).toHaveCount(1);
+  await expect(plus).toHaveAccessibleName("Add a bot");
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", "New task for Otto (⌥T)");
   await plus.click();
-  const menu = page.getByRole("menu", { name: "New" });
-  await expect(menu.getByRole("menuitem")).toHaveText([
-    "New task for Otto⌥T",
-    "New bot⌘N",
-    "Import a bot file…",
-  ]);
-  await expect(menu.getByRole("menuitem").first()).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem", { name: /^New bot/ })).toBeFocused();
-  await page.keyboard.press("Enter");
   await expect(newBot(page)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
   // The live picture follows the creature and colour chosen.

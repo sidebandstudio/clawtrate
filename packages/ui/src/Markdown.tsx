@@ -7,7 +7,13 @@ import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
 import { formOfSelection, plainOfSelection } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
-import { isFileLink, ReplyFileLink } from "./ReplyFiles.tsx";
+import {
+  fileLinkPath,
+  isFileLink,
+  labelHasPath,
+  ReplyFileLink,
+  unhandedFileLink,
+} from "./ReplyFiles.tsx";
 import { replyMarkup, replyPageOf } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 
@@ -19,7 +25,7 @@ type Node = {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: { className?: unknown; dataDiagram?: unknown };
+  properties?: { className?: unknown; dataDiagram?: unknown; href?: unknown; dataAfter?: unknown };
   data?: { meta?: string };
   children?: Node[];
 };
@@ -63,7 +69,22 @@ export function keepCodeWhole() {
       if (node.tagName === "pre" || node.children === undefined) return;
       const kids = node.children;
       kids.forEach((kid, at) => {
-        if (!codeAlone(kid)) return visit(kid);
+        if (!codeAlone(kid)) {
+          if (
+            kid.tagName === "a" &&
+            typeof kid.properties?.href === "string" &&
+            isFileLink(kid.properties.href) &&
+            !labelHasPath(textOf(kid), fileLinkPath(kid.properties.href))
+          ) {
+            const after = kids[at + 1];
+            const close = after?.type === "text" ? CLOSING.exec(after.value ?? "")?.[0] : undefined;
+            if (close) {
+              after!.value = after!.value!.slice(close.length);
+              kid.properties = { ...kid.properties, dataAfter: close };
+            }
+          }
+          return visit(kid);
+        }
         const before = kids[at - 1];
         const after = kids[at + 1];
         const open = before?.type === "text" ? OPENING.exec(before.value ?? "")?.[0] : undefined;
@@ -119,16 +140,27 @@ const componentsFor = (reply: boolean): Components => ({
   // in the system browser.
   a: ({ href, children, node }) => {
     const link = href ? parseThreadLink(href) : null;
-    if (link) return <ThreadLinkChip link={link} title={node ? textOf(node as Node) : ""} />;
+    const label = node ? textOf(node as Node) : "";
+    if (link) return <ThreadLinkChip link={link} title={label} />;
     if (!href) return <>{children}</>;
-    if (reply && isFileLink(href)) return <ReplyFileLink url={href}>{children}</ReplyFileLink>;
+    const after =
+      typeof (node as Node | undefined)?.properties?.dataAfter === "string"
+        ? ((node as Node).properties!.dataAfter as string)
+        : "";
+    if (isFileLink(href))
+      return reply ? (
+        <ReplyFileLink url={href} label={label} after={after}>
+          {children}
+        </ReplyFileLink>
+      ) : (
+        unhandedFileLink(href, label, children, after)
+      );
     // The desktop host opens only http and https (`openExternally`), so any other address is
     // words to copy: a scheme's address follows the link's words when they don't already say it.
     if (!/^https?:\/\//i.test(href)) {
-      const address =
-        isFileLink(href) || !/^[a-z][\w+.-]*:/i.test(href) ? "" : href.replace(/^mailto:/i, "");
-      const label = node ? textOf(node as Node).replace(/^mailto:/i, "") : "";
-      return address && address !== label ? (
+      const address = !/^[a-z][\w+.-]*:/i.test(href) ? "" : href.replace(/^mailto:/i, "");
+      const shownLabel = label.replace(/^mailto:/i, "");
+      return address && address !== shownLabel ? (
         <>
           {children} ({address})
         </>

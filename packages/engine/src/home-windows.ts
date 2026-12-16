@@ -15,7 +15,7 @@
 // one the engine and the commands use from then on: a drive alone, or a folder from the current
 // one, names another place once a file's name is joined to it (`C:` and `control.json` make
 // `C:\control.json`, wherever `C:` resolves to).
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { win32 } from "node:path";
 import { CONTROL_FILE, CONTROL_FILE_NEW, runWindowsPowerShell } from "./control-windows.ts";
 import { LAUNCHER_FILE } from "./service-windows.ts";
@@ -109,6 +109,11 @@ export function judgeWindowsHome(
 ): { refused: string } | "make" | "missing" | "ready" {
   const ours = [facts.me, SYSTEM, ADMINISTRATORS];
   const refused = (line: string) => ({ refused: line });
+  if (facts.drive.format === "SUBST") {
+    return refused(
+      `${home} is on a drive that stands for a folder. Give its full path on the original drive.`,
+    );
+  }
   if (facts.drive.type !== FIXED || !FORMATS.includes(facts.drive.format)) {
     return refused(notLocal(home));
   }
@@ -246,7 +251,18 @@ const SCRIPT = [
   "$drive = [IO.DriveInfo]::new($env:CLAWTRATE_HOME_DRIVE)",
   "$type = [int]$drive.DriveType",
   "$format = ''",
-  "if ($type -eq 3) { $format = $drive.DriveFormat }",
+  // A substituted drive can report Fixed. Query the drive letter itself before touching its root.
+  "if ($type -eq 3) {",
+  "  $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Drive'), 'Run')",
+  "  $api = $assembly.DefineDynamicModule('Drive').DefineType('Drive', 'Public')",
+  "  [void]$api.DefinePInvokeMethod('QueryDosDeviceW', 'kernel32.dll', 'Public,Static,PinvokeImpl', 'Standard', [int], [type[]]@([string],[Text.StringBuilder],[int]), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig')",
+  "  $device = [Text.StringBuilder]::new(32768)",
+  "  $letter = $env:CLAWTRATE_HOME_DRIVE.Substring(0,2)",
+  "  $kernel = $api.CreateType()",
+  "  if (-not $kernel::QueryDosDeviceW($letter, $device, $device.Capacity)) { throw 'Unknown drive' }",
+  "  if ($device.ToString() -match '^\\\\Device\\\\[^\\\\]+$') { $format = $drive.DriveFormat }",
+  "  else { $format = 'SUBST' }",
+  "}",
   "'drive|' + $type + '|' + $format",
   "$cut = $null",
   "if ($format -cne 'NTFS' -and $format -cne 'ReFS') { $cut = 'unread' }",
@@ -346,13 +362,6 @@ const plainPath = (full: string): boolean =>
     .every((part) => part !== "" && !/[.\s]$/.test(part) && !/[:<>"|?*\p{Cc}]/u.test(part));
 
 /**
- * The root Windows names a drive's disk by, from the disk itself: for a drive `subst` made, the
- * folder it stands for. Elsewhere, where the tests judge made-up homes, a drive is itself.
- */
-const diskRoot = (root: string): string =>
-  process.platform === "win32" ? realpathSync.native(root) : root;
-
-/**
  * Checks the home at `home` for `serve` (which makes it when missing) or for a command that reaches
  * it (`reach`, which finds it `missing`); throws a line when it is refused. Gives the full path it
  * checked, the one to use for everything in the home from then on.
@@ -361,7 +370,6 @@ export async function checkWindowsHome(
   home: string,
   use: "serve" | "reach",
   read: HomeFactsReader = readHomeFacts,
-  rootOf: (root: string) => string = diskRoot,
 ): Promise<{ home: string; found: "missing" | "ready" }> {
   // Two separators first, in any mix, name another computer or a device. `resolve` reads one that
   // is not complete, as `\\server` is, as a folder on this disk, while Windows would not.
@@ -401,21 +409,6 @@ export async function checkWindowsHome(
     return judgeWindowsHome(home, paths, facts, use);
   };
   let verdict = await judged(false);
-  // A drive `subst` made stands for a folder on another, whose own folders above were never read.
-  // Asked only once the check has found a disk of this computer's own, before anything is made.
-  if (verdict === "make" || verdict === "ready") {
-    let real: string;
-    try {
-      real = rootOf(root);
-    } catch (error) {
-      throw new Error(`The engine could not check who can open ${home}.`, { cause: error });
-    }
-    if (real.toUpperCase() !== root.toUpperCase()) {
-      throw new Error(
-        `${home} is on a drive that stands for ${real}; give the engine a home by its path there.`,
-      );
-    }
-  }
   // Made, then judged again as it now is: one that was there all along is judged as it is.
   if (verdict === "make") verdict = await judged(true);
   if (verdict === "make") throw new Error(`The engine could not make its home ${home}.`);

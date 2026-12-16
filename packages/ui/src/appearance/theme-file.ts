@@ -224,13 +224,17 @@ export function newThemeId(): string {
   return `custom-${[...bytes].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** A saved theme as this device keeps it: its id, its name and every colour of each appearance. */
+/**
+ * A saved theme as this device keeps it: its id, its name, every colour of each appearance, and
+ * whether the theme designer made it.
+ */
 export function savedRecord(theme: Theme) {
   return {
     id: theme.id,
     name: theme.name,
     light: fileColours(theme.light),
     dark: fileColours(theme.dark),
+    ...(theme.designed ? { designed: true as const } : {}),
   };
 }
 
@@ -269,7 +273,14 @@ export function readSavedThemes(raw: string | null): Theme[] {
     const dark = keptPalette(record.dark);
     if (!light || !dark) continue;
     ids.add(id);
-    themes.push({ id, name, light, dark, saved: true });
+    themes.push({
+      id,
+      name,
+      light,
+      dark,
+      saved: true,
+      ...(record.designed === true ? { designed: true as const } : {}),
+    });
   }
   return themes;
 }

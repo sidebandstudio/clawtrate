@@ -13,6 +13,7 @@ import type {
   LinkState,
   Message,
   Payload,
+  RefusalKind,
   StoredEvent,
   Task,
   Turn,
@@ -92,6 +93,8 @@ export interface Receipt {
   made: string[];
   /** For a refusal of one of the ids the command sent, that id; null otherwise. */
   refusedFor: string | null;
+  /** For a refusal a client acts on, what it is about (`RefusalKind`); null otherwise. */
+  refusedKind: RefusalKind | null;
 }
 
 /** What a decider may read. */
@@ -231,8 +234,11 @@ export type Decision =
    * that gives one fails its commit, and nothing of it is written.
    */
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
-  /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
-  | { refused: string; refusedFor?: string };
+  /**
+   * `refusedFor`: when it is refused for one of the ids the command sent, that id. `refusedKind`:
+   * when it is a refusal a client acts on, what it is about.
+   */
+  | { refused: string; refusedFor?: string; refusedKind?: RefusalKind };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;

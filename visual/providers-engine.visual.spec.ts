@@ -821,6 +821,79 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card).toBeVisible();
     });
 
+    test("F-480: a turn its agent couldn't run says once the agent is ready, and Try again sends it again", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      const agents = (claude: "ready" | "not-found") =>
+        page.evaluate((claude) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => {
+            // Looked at a second after the turn ended: what the look says is newer than the turn.
+            const ended = Object.values(state.transcripts)
+              .flatMap((each) => each.runs)
+              .find((run) => run.error)!.endedAt!;
+            const row = (agent: "claude" | "codex", state: "ready" | "not-found") => ({
+              agent,
+              state,
+              canInstall: true,
+              canSignIn: true,
+              installCommand: null,
+              installing: false,
+              installUnfinished: false,
+              signingIn: false,
+              lastSignIn: null,
+              lookedAt: ended + 1_000,
+            });
+            return {
+              ...state,
+              connection: {
+                ...state.connection,
+                engine: true,
+                computer: "this Mac",
+                scopes: ["read", "operate", "manage", "owner"],
+              },
+              engineAgents: [row("claude", claude), row("codex", "ready")],
+              accounts: {
+                ...state.accounts,
+                bindings: state.accounts.bindings.map((each) =>
+                  each.botId === "otto" ? { ...each, provider: "claude" } : each,
+                ),
+              },
+              transcripts: Object.fromEntries(
+                Object.entries(state.transcripts).map(([key, transcript]) => [
+                  key,
+                  {
+                    ...transcript,
+                    runs: transcript.runs.map((run) =>
+                      run.error ? { ...run, error: { message: "", kind: "not-found" } } : run,
+                    ),
+                  },
+                ]),
+              ),
+            };
+          });
+        }, claude);
+      await agents("not-found");
+      const card = page.getByTestId("agent-missing");
+      await expect(card).toContainText("Claude Code isn't on this Mac.");
+      await expect(card.getByRole("button")).toHaveText(["Set up"]);
+      // Set up, then Ready: the card says so, and offers the run's own Try again.
+      await agents("ready");
+      await expect(card.locator(".fr-name")).toHaveText("Claude Code is ready on this Mac.");
+      await expect(card).not.toContainText("isn't on");
+      await expect(card.getByRole("button")).toHaveText(["Try again"]);
+      await picture(page, `engine-first-run-from-a-chat-ready-dark-${size.name}.png`);
+      await keepEveryCommand(page);
+      await card.getByRole("button", { name: "Try again" }).click();
+      const sent = await commands(page);
+      expect(sent).toHaveLength(1);
+      expect(["retryNotRun", "sendAgain"]).toContain(sent[0]!.type);
+    });
+
     test("used up, before the move: which and until when, and Move to in one write", async ({
       page,
     }) => {
@@ -1133,7 +1206,78 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
     });
 
-    test("used up: View in Providers opens the page of the subscription the turn's record names, and writes nothing", async ({
+    test("F-480: a refused model names the model, keeps the program's words in Details, and Change model opens the bot's model menu", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            models: [
+              ...state.accounts.models,
+              {
+                provider: "claude",
+                id: "claude-quill-9",
+                name: "Quill 9",
+                available: true,
+                levels: [],
+                defaultLevel: null,
+                supportsFast: false,
+              },
+            ],
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) =>
+                  run.error
+                    ? {
+                        ...run,
+                        error: {
+                          message:
+                            "The agent would not run this model or effort. Pick another one and send again.",
+                          kind: "model-refused",
+                          choice: "claude-quill-9",
+                          detail: "model 'claude-quill-9' is not available on this plan",
+                        },
+                      }
+                    : run,
+                ),
+              },
+            ]),
+          ),
+        }));
+      });
+      const card = page.getByTestId("turn-error");
+      await expect(card.locator(".turn-error-reason")).toHaveText(
+        "The agent wouldn't run Quill 9 for this turn.",
+      );
+      await expect(card.locator(".turn-error-actions .button")).toHaveText([
+        "Change model",
+        "Try again",
+        "Details",
+      ]);
+      await card.getByRole("button", { name: "Details" }).click();
+      await expect(card.getByTestId("turn-error-raw")).toHaveText(
+        "model 'claude-quill-9' is not available on this plan",
+      );
+      await picture(page, `model-refused-dark-${size.name}.png`);
+      await card.getByRole("button", { name: "Change model" }).click();
+      const menu = page.getByRole("menu");
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole("menuitemradio").first()).toBeVisible();
+    });
+
+    test("F-477 F-480: used up: View in Providers opens the page of the subscription the turn's record names, says it's used up, and writes nothing", async ({
       page,
     }) => {
       await usedUp(page, ["claude:claude"]);
@@ -1157,6 +1301,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const opened = settings.getByTestId("subscription");
       // Its own page, not the other of the agent's, and not Codex's.
       await expect(opened).toHaveAttribute("data-account", "claude:claude");
+      // It says it is used up, as its row in the list does.
+      await expect(opened.getByTestId("used-up-line")).toHaveText("Used up until 7:20 PM");
       await picture(page, `used-up-view-providers-dark-${size.name}.png`);
       // The press sends nothing of its own: only what Settings sends as it opens, reads all.
       await expect.poll(kinds).toEqual(settingsOwn);

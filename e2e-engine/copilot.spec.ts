@@ -14,6 +14,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { replyOf, startAcpEngine } from "./opencode-engine.ts";
 import { settingsPage } from "./settings-page.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const PICTURES = process.env.CLAWTRATE_COPILOT_PICTURES;
 
@@ -191,7 +192,7 @@ test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask 
 
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("button", { name: "Bot settings" }).click();
+    await openBotSettings(page);
     const tab = page.getByTestId("bot-settings");
     const runsOn = tab.locator('[data-bs="subscription"]');
     await expect(runsOn).toHaveAccessibleName(/^Runs on, GitHub Copilot\b/);

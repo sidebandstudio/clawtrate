@@ -1,6 +1,6 @@
 // The rail's task actions and arrangement, as baselines at every width in both
-// themes: the task menu, rename in place, the Archived group, the delete and
-// Stop and archive confirmations, pins and sections, unread, the waiting rows
+// themes: the task menu, rename in place, the Settled group, the delete and
+// Stop and settle confirmations, pins and sections, unread, the waiting rows
 // and the "+" menu. Each is on the engine (`rail-engine.ts`) but the pins and
 // sections the gateway keeps for its user, which the engine doesn't keep.
 import { test, type Page } from "@playwright/test";
@@ -78,8 +78,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
         };
         clawtrateFixture.holdRail("regenerateTaskName");
       });
-      await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-      await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+      await page.getByTestId("new-task-row").click();
       await expect(page.locator(".title-pill-task")).toHaveText("New task");
       // A phone shows the new task's chat: back to the list.
       await showList(page);
@@ -95,7 +94,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
     query: `scene=rail-synced&${OTTO}`,
     prepare: async (page) => {
       await showList(page);
-      await page.getByRole("button", { name: "Archived" }).first().click();
+      await page.getByRole("button", { name: "Settled" }).first().click();
       await expect(page.getByTestId("archived-task")).toHaveCount(2);
     },
   },
@@ -140,16 +139,16 @@ export const RAIL_TASK_SCENES: Scene[] = [
         });
       });
       await taskMenu(page, "Extra notes");
-      await page.getByRole("menuitem", { name: "Archive" }).click();
+      await page.getByRole("menuitem", { name: "Settle" }).click();
       await expect(taskRow(page, "Extra notes")).toHaveCount(0);
       await expect(
-        page
-          .getByRole("list", { name: "Marlow's tasks" })
-          .getByRole("button", { name: "Archived" }),
+        page.getByRole("list", { name: "Marlow's tasks" }).getByRole("button", { name: "Settled" }),
       ).toHaveAttribute("aria-expanded", "false");
-      // Let the transient 2 s screen-reader announcement clear so the record never races its timer.
+      // The settle's notice, dismissed, and the transient 2 s screen-reader announcement cleared,
+      // so the record never races either timer.
+      await page.getByTestId("rail-notice").getByRole("button", { name: "Dismiss" }).click();
       await expect(
-        page.getByRole("status").filter({ hasText: "Archived Extra notes." }),
+        page.getByRole("status").filter({ hasText: "Settled “Extra notes”" }),
       ).toHaveCount(0);
     },
   },
@@ -171,7 +170,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
     prepare: async (page) => {
       await showList(page);
       await taskMenu(page, "Rotate the logs");
-      await page.getByRole("menuitem", { name: "Stop and archive…" }).click();
+      await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
     },
   },
@@ -192,7 +191,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await page.getByRole("menuitem", { name: "Mark as unread" }).click();
       await expect(taskRow(page, "Certificate renewal").locator(".unread-dot")).toHaveCount(1);
       // The pointer leaves the row the menu closed over, and that row's tooltip goes with it. On a
-      // wide window the marked row keeps focus, and its own tooltip.
+      // wide window the marked row keeps focus; focus the app put back after a click shows no tip.
       await page.mouse.move(0, 0);
       await expect(
         page.getByTestId("rail-tooltip").filter({ hasNotText: "Certificate renewal warning" }),
@@ -206,13 +205,15 @@ export const RAIL_TASK_SCENES: Scene[] = [
     prepare: showList,
   },
   {
-    name: "rail-plus-menu",
-    rows: "F-012 F-054",
+    // Every bot, filtered by name or role: the list takes the rail and the tasks step aside.
+    name: "rail-all-bots",
+    rows: "F-012",
     query: `scene=rail-write&${OTTO}`,
     prepare: async (page) => {
       await showList(page);
-      await page.getByRole("button", { name: "New", exact: true }).click();
-      await expect(page.getByRole("menu", { name: "New" })).toBeVisible();
+      await page.getByRole("button", { name: /^Show all \d+ bots$/ }).click();
+      await page.getByRole("searchbox", { name: "Filter bots" }).fill("mar");
+      await expect(page.locator(".rail-roster").getByTestId("bot")).toHaveCount(1);
     },
   },
 ];

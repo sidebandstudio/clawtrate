@@ -49,12 +49,8 @@ import {
   writeRailUnfolded,
   writeRailWidth,
 } from "./rail-width.ts";
-import {
-  readPreference,
-  writePreference,
-  type BubbleChoice,
-  type ThemeChoice,
-} from "./preferences.ts";
+import { useRailFold } from "./rail-fold.ts";
+import { readPreference, writePreference } from "./preferences.ts";
 import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
 import {
@@ -178,10 +174,6 @@ function onSavedMachine({ machine, computer }: ClawtrateState["connection"]): bo
 export function Shell({
   state,
   info,
-  theme,
-  onTheme,
-  bubbles,
-  onBubbles,
   onUnreadCount,
   railTop,
   onOpenSettings,
@@ -194,10 +186,6 @@ export function Shell({
 }: {
   state: ClawtrateState;
   info: HostInfo;
-  theme: ThemeChoice;
-  onTheme: (choice: ThemeChoice) => void;
-  bubbles: BubbleChoice;
-  onBubbles: (choice: BubbleChoice) => void;
   onUnreadCount?: ((count: number) => void) | undefined;
   /** The brand and the update button the one-pane layout shows at the top of the rail. */
   railTop?: ReactNode;
@@ -346,6 +334,7 @@ export function Shell({
       : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
   // The width kept before ⌘B folded the sidebar (F-626), kept beside the width itself.
   const [railBefore, setRailBefore] = useState(readRailUnfolded);
+  const fold = useRailFold(shellRef, railWidth === RAIL_PICTURES);
   const keepRailWidth = useCallback((width: number | null, before: number | null = null) => {
     setRailLive(null);
     setRailKept(width);
@@ -362,6 +351,7 @@ export function Shell({
         // While its edge is dragged, the pointer has the width, and letting go decides it.
         if (railWidth === null || shellRef.current?.hasAttribute("data-resizing")) return;
         const next = railFoldToggled(railWidth, railKept, railBefore);
+        fold.prepare();
         keepRailWidth(next.kept, next.before);
       },
       inert,
@@ -425,11 +415,22 @@ export function Shell({
     setWorkTabState(next);
     writePreference("workTab", next);
   }, []);
+  // Where Back on the bot's Settings page goes: the tab its gear was pressed on, or Library when it
+  // was opened from anywhere else. Kept with the pane, so closing and reopening it keeps it too.
+  const [settingsBack, setSettingsBack] = useState<Exclude<WorkTab, "settings">>("files");
+  const onWorkTab = useCallback(
+    (next: WorkTab) => {
+      if (next === "settings" && workTab !== "settings") setSettingsBack(workTab);
+      setWorkTab(next);
+    },
+    [workTab, setWorkTab],
+  );
   // "Raise budget" above the composer opens the bot's Usage page in the Settings tab.
   useEffect(
     () =>
       setUsageOpener(() => {
         setPanel(true);
+        setSettingsBack("files");
         setWorkTab("settings");
       }),
     [setPanel, setWorkTab],
@@ -444,6 +445,7 @@ export function Shell({
         setRoutines(null);
         if (botId !== settingsBotId) selection.selectBot(botId);
         setPanel(true);
+        setSettingsBack("files");
         setWorkTab("settings");
       }),
     // The selection's own functions change with it; the latest is the one registered.
@@ -1832,10 +1834,8 @@ export function Shell({
           onePane={onePane}
           onOpen={openDetail}
           onShowList={showList}
-          theme={theme}
-          onTheme={onTheme}
-          bubbles={bubbles}
-          onBubbles={onBubbles}
+          onFold={() => foldKeys.current.fold()}
+          foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
@@ -1917,6 +1917,7 @@ export function Shell({
                 }}
                 narrow={onePane || (mainWidth !== null && mainWidth < 520)}
                 phone={onePane}
+                openBot={bot?.id ?? null}
               />
             </PanelBoundary>
           ) : (
@@ -2027,7 +2028,8 @@ export function Shell({
                       ? "details"
                       : workTab
                   }
-                  onTab={setWorkTab}
+                  onTab={onWorkTab}
+                  settingsBack={settingsBack}
                   online={state.connection.status === "connected"}
                   connectedAt={state.connection.connectedAt}
                   fileRequest={fileRequest}

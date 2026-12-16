@@ -2,11 +2,13 @@
 // content however many tasks hold it. A file no task holds any more is removed by `sweep`.
 import { createHash, randomUUID } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
   constants,
   copyFileSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -21,6 +23,7 @@ import {
 import { join } from "node:path";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
+import { publishWindowsUpload } from "./windows-files.ts";
 import { servedType } from "./send-file.ts";
 
 /** A `task.file` read answers at most this many bytes of the file. */
@@ -89,13 +92,14 @@ const NOT_KEPT = "The engine's folder is not the one it checked.";
  * unless that same folder is still there, itself and not a link, so a junction or another folder
  * put in its place since is never read, written or swept through.
  */
-export function keptFolder(path: string): () => void {
+export function keptFolder(path: string): () => BigIntStats {
   const kept = lstatSync(path, { bigint: true });
-  const check = (): void => {
+  const check = (): BigIntStats => {
     const found = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!found?.isDirectory() || found.dev !== kept.dev || found.ino !== kept.ino) {
       throw new Error(NOT_KEPT);
     }
+    return found;
   };
   check();
   return check;
@@ -121,6 +125,16 @@ function openOwnFile(path: string): number {
   } catch (error) {
     closeSync(fd);
     throw error;
+  }
+}
+
+function digest(fd: number): string {
+  const sha = createHash("sha256");
+  const chunk = Buffer.alloc(COPY_CHUNK_BYTES);
+  for (;;) {
+    const read = readSync(fd, chunk);
+    if (read === 0) return sha.digest("hex");
+    sha.update(chunk.subarray(0, read));
   }
 }
 
@@ -186,19 +200,49 @@ export function createFileStore(
       try {
         ready();
         if (!linksRefused) return renameSync(from, to);
-        // Only a file of one name goes in, and only the one looked at, before it takes the place
-        // of a file stored before: every read after would refuse one with another name.
         const fd = openOwnFile(from);
         try {
-          renameSync(from, to);
           const opened = fstatSync(fd, { bigint: true });
-          const moved = lstatSync(to, { bigint: true });
-          const same =
-            moved.isFile() &&
-            moved.nlink === 1n &&
-            moved.dev === opened.dev &&
-            moved.ino === opened.ino;
-          if (!same) throw new Error(NOT_STORED);
+          const same = (name: string) => {
+            const found = lstatSync(name, { bigint: true });
+            if (
+              !found.isFile() ||
+              found.nlink !== 1n ||
+              found.dev !== opened.dev ||
+              found.ino !== opened.ino
+            ) {
+              throw new Error(NOT_STORED);
+            }
+          };
+          // Keep a duplicate's original file. Neither a duplicate nor a race to the name can
+          // replace it. Both the upload and the earlier file must still have their own bytes.
+          if (lstatSync(to, { throwIfNoEntry: false }) !== undefined) {
+            const stored = openStored(hash);
+            try {
+              if (digest(fd) !== hash || digest(stored) !== hash) throw new Error(NOT_STORED);
+              same(from);
+              unlinkSync(from);
+              return;
+            } finally {
+              closeSync(stored);
+            }
+          }
+          if (process.platform === "win32") {
+            const parent = lstatSync(folder, { bigint: true });
+            inFolder?.();
+            try {
+              publishWindowsUpload(from, to, opened, parent);
+            } catch {
+              throw new Error(NOT_STORED);
+            }
+          } else {
+            // Tests of the same store on systems without the Windows handle operations.
+            same(from);
+            linkSync(from, to);
+            unlinkSync(from);
+          }
+          inFolder?.();
+          same(to);
         } finally {
           closeSync(fd);
         }

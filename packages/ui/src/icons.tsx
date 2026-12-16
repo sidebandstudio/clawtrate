@@ -255,6 +255,13 @@ export const RestoreIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Undo: an arrow that turns back on itself. */
+export const UndoIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6 3.5 2.75 6.75 6 10M3 6.75h6.75a3.25 3.25 0 0 1 0 6.5H8.5" />
+  </Icon>
+);
+
 export const TrashIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M2.75 4.25h10.5M6.25 4.25V3a.75.75 0 0 1 .75-.75h2a.75.75 0 0 1 .75.75v1.25M4 4.25l.6 8.1a1.5 1.5 0 0 0 1.5 1.4h3.8a1.5 1.5 0 0 0 1.5-1.4l.6-8.1" />

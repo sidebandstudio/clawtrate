@@ -121,10 +121,28 @@ async function taskMenu(page: Page, bot: string, title: string): Promise<void> {
   await expect(page.getByRole("menu")).toBeVisible();
 }
 
-/** New task from the + at the top right, for `bot`: the new task open, its composer focused. */
+/** A thread's link dropped on the composer under the app's own drag type, as a row's drag does. */
+async function dropThread(page: Page, link: string): Promise<void> {
+  await page.evaluate((data) => {
+    const transfer = new DataTransfer();
+    transfer.setData("application/x-clawtrate-thread", data);
+    transfer.setData("text/plain", data);
+    const box = document.querySelector(".composer-box")!;
+    for (const name of ["dragover", "drop"])
+      box.dispatchEvent(
+        new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: transfer }),
+      );
+  }, link);
+}
+
+/** New task at the head of `bot`'s tasks: the new task open, its composer focused. */
 async function newTaskFromPlus(page: Page, bot: string): Promise<void> {
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: `New task for ${bot}` }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
+    "title",
+    new RegExp(`^New task for ${bot} `),
+  );
+  await page.getByTestId("new-task-row").click();
   await expect(page.locator(".title-pill-task")).toHaveText("New task");
   await expect(field(page)).toBeFocused();
 }
@@ -292,7 +310,8 @@ test("F-015 F-017 F-019 F-031 F-425: the rail lists the engine's bots by recent 
     await expect(row.locator("time")).toHaveCount(0);
   }
   await expect(page.getByTestId("primary-star")).toHaveCount(0);
-  // F-425: a bot's tasks show their titles and times, and its fold is remembered.
+  // F-425: the open bot's tasks show their titles and times under the bots, and the open bot is
+  // remembered.
   await botRow(page, "Redshank").click();
   const tasks = tasksOf(page, "Redshank").getByTestId("task");
   await expect(tasks.filter({ hasText: "Redshank's errand" })).toBeVisible();
@@ -301,9 +320,10 @@ test("F-015 F-017 F-019 F-031 F-425: the rail lists the engine's bots by recent 
   );
   await botRow(page, "Sanderling").focus();
   await page.keyboard.press("ArrowRight");
-  await expect(botRow(page, "Sanderling")).toHaveAttribute("aria-expanded", "true");
+  await expect(tasksOf(page, "Sanderling")).toBeVisible();
   await page.reload();
-  await expect(botRow(page, "Sanderling")).toHaveAttribute("aria-expanded", "true");
+  await expect(botRow(page, "Sanderling")).toHaveAttribute("aria-current", "true");
+  await expect(tasksOf(page, "Sanderling")).toBeVisible();
 });
 
 test("F-059 F-063: a task on the engine shows no context line, and a stamp separates its blocks", async ({
@@ -339,11 +359,11 @@ test("the conversation keeps its width and the work panel becomes a drawer", asy
     const conversation = await page.locator(".conversation").boundingBox();
     expect(conversation!.width, `conversation width at ${width}px`).toBeGreaterThanOrEqual(440);
   }
-  // Work docks when the conversation keeps 600px: from a 1240px window.
+  // Work docks when the conversation keeps 568px beside its 392px: from a 1240px window.
   await page.setViewportSize({ width: 1240, height: 800 });
   await expect(page.getByTestId("work-panel")).not.toHaveAttribute("role", "dialog");
   const docked = await page.locator(".conversation").boundingBox();
-  expect(docked!.width, "conversation beside docked Work").toBeGreaterThanOrEqual(600);
+  expect(docked!.width, "conversation beside docked Work").toBeGreaterThanOrEqual(568);
   await page.setViewportSize({ width: 1239, height: 800 });
   await expect(page.getByTestId("work-panel")).toHaveAttribute("role", "dialog");
   // Narrow: Escape closes the drawer.
@@ -362,8 +382,6 @@ test("the conversation keeps its width and the work panel becomes a drawer", asy
   const tasks = tasksOf(page, "Curlew");
   await expect(tasks).toBeVisible();
   await expect(page.locator(".conversation")).toBeHidden();
-  // One pane shows three of an unfolded bot's tasks, so the rest of the list stays in view.
-  await tasks.getByRole("button", { name: /^Show all/ }).click();
   await tasks.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
   await expect(page.locator(".task-line")).toHaveText("Weekly backup check");
   await expect(tasks).toBeHidden();
@@ -416,6 +434,8 @@ test("the rail names every bot", async ({ page }) => {
   // and each task row shows the time of its latest activity.
   await botRow(page, "Knot").click();
   const tasks = tasksOf(page, "Knot").getByTestId("task");
+  // Keyboard focus: a key is the person's last act. Focus the app moves after a click shows no tip.
+  await page.keyboard.press("Shift");
   await tasks.filter({ hasText: "Disk almost full on the media box in the hall" }).focus();
   await expect(page.getByTestId("rail-tooltip")).toHaveText(
     "Disk almost full on the media box in the hall",
@@ -428,7 +448,7 @@ test("the rail names every bot", async ({ page }) => {
   await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
 });
 
-test("on one pane a bot opens its main conversation and Back shows its tasks; folding never changes the conversation", async ({
+test("on one pane a bot's first press shows its tasks under the list, and a second opens it; Back shows its tasks", async ({
   page,
 }) => {
   const { botId } = await botWithTask(page, "Merlin", "Disk almost full");
@@ -440,23 +460,19 @@ test("on one pane a bot opens its main conversation and Back shows its tasks; fo
   await page.setViewportSize({ width: 600, height: 700 });
   await page.getByRole("button", { name: "Back to bots" }).click();
   await botRow(page, "Hobby").click();
+  // Its tasks show under the list; nothing opens yet.
+  const hobbyTasks = tasksOf(page, "Hobby").getByTestId("task");
+  await expect(hobbyTasks.first()).toBeVisible();
+  await expect(page.locator(".conversation")).toBeHidden();
+  // The open bot pressed again opens its main conversation, where it was left.
+  await botRow(page, "Hobby").click();
   await expect(page.locator(".conversation")).toBeVisible();
   await expect(page.locator(".title-pill-task")).toHaveCount(0);
   await page.getByRole("button", { name: "Back to bots" }).click();
-  const hobbyTasks = tasksOf(page, "Hobby").getByTestId("task");
   await hobbyTasks.first().click();
   await expect(page.locator(".conversation")).toBeVisible();
   await page.getByRole("button", { name: "Back to bots" }).click();
   await expect(hobbyTasks.first()).toBeVisible();
-  // Two panes: folding the open bot keeps its conversation.
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openTask(page, "Merlin", "Weekly backup check");
-  await botRow(page, "Merlin").hover();
-  await page.getByRole("button", { name: "Hide Merlin's tasks" }).click();
-  await expect(botRow(page, "Merlin")).toHaveAttribute("aria-expanded", "false");
-  await expect(
-    page.getByRole("button", { name: "Merlin, Weekly backup check. Show details." }),
-  ).toBeVisible();
 });
 
 test("the status strip is centred on the conversation beside a docked Work pane", async ({
@@ -1193,11 +1209,11 @@ test("F-558: a bot another client makes, renames and deletes shows, takes its ne
   await second.close();
 });
 
-test("F-424: a bot's main conversation stays and has no task row; a bot whose last task is archived or deleted opens its one main conversation, however many clients act", async ({
+test("F-424: a bot's main conversation stays, listed as Main and never as a task; a bot whose last task is settled or deleted opens its one main conversation, however many clients act", async ({
   page,
 }) => {
   for (const [bot, verb] of [
-    ["Gadwall", "Archive"],
+    ["Gadwall", "Settle"],
     ["Wigeon", "Delete…"],
   ] as const) {
     const botId = await seedBot(own.url, bot);
@@ -1224,12 +1240,13 @@ test("F-424: a bot's main conversation stays and has no task row; a bot whose la
     await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await expect(field(page)).toBeVisible();
     expect(await mains(botId)).toEqual(made);
-    // The main conversation has no row, and can be neither archived nor deleted.
+    // The main conversation is Main, not a task row, and can be neither settled nor deleted.
     await expect(page.locator(`[data-testid="task"][data-key="${made[0]}"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-testid="main-task"][data-key="${made[0]}"]`)).toHaveCount(1);
     await botRow(page, bot).focus();
     await page.keyboard.press("Shift+F10");
     const items = await page.getByRole("menu").getByRole("menuitem").allInnerTexts();
-    expect(items.filter((item) => /^(Archive|Delete)/.test(item))).toEqual([]);
+    expect(items.filter((item) => /^(Settle|Delete)/.test(item))).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(
       seedCommand(own.url, (stamp) => ({ type: "archiveTask", key: made[0], stop: false, stamp })),
@@ -1385,9 +1402,10 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   }
   const { key } = await botWithTask(page, "Eider", "Reader");
   await showCommands(page);
-  await botRow(page, "Smew").hover();
-  await page.getByRole("button", { name: "Show Smew's tasks" }).click();
-  await taskRow(page, "Smew", "Pond notes").dragTo(page.locator(".composer-box"));
+  // The rail lists the open bot's tasks only: Smew's task comes as its row's drag carries it,
+  // under the app's own drag type, as from a copied link.
+  const engineId = await recorded(key, (state) => state.connection.gatewayId);
+  await dropThread(page, `[Pond notes](clawtrate://thread/${engineId}/${pond})`);
   await expect(page.getByTestId("thread-chip")).toHaveText("Pond notes");
   await send(page, "Please read the linked task. What happened in it?");
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
@@ -1415,16 +1433,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
     .count();
   const turns = own.turns.length;
   // A thread link of this engine, in its own shape, for a task it never made.
-  const engineId = await recorded(key, (state) => state.connection.gatewayId);
-  await page.evaluate((data) => {
-    const transfer = new DataTransfer();
-    transfer.setData("application/x-clawtrate-thread", data);
-    const box = document.querySelector(".composer-box")!;
-    for (const name of ["dragover", "drop"])
-      box.dispatchEvent(
-        new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: transfer }),
-      );
-  }, `[Not listed](clawtrate://thread/${engineId}/${randomUUID()})`);
+  await dropThread(page, `[Not listed](clawtrate://thread/${engineId}/${randomUUID()})`);
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
   // The next message goes with no link: one more turn, of its own words alone.
   await send(page, "Say hello with nothing linked");

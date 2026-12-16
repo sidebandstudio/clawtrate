@@ -11,6 +11,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { replyOf, startAcpEngine } from "./opencode-engine.ts";
 import { settingsPage } from "./settings-page.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const PICTURES = process.env.CLAWTRATE_KIRO_PICTURES;
 
@@ -184,7 +185,7 @@ test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask bef
 
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("button", { name: "Bot settings" }).click();
+    await openBotSettings(page);
     const tab = page.getByTestId("bot-settings");
     const runsOn = tab.locator('[data-bs="subscription"]');
     await expect(runsOn).toHaveAccessibleName(/^Runs on, Kiro\b/);

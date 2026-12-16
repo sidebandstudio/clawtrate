@@ -16,7 +16,7 @@ import {
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -27,6 +27,9 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { checkWindowsPlaces, readHomeFacts } from "../src/home-windows.ts";
+import * as control from "../src/control-windows.ts";
+import * as taskFiles from "../src/turns/files.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { FILE_NOT_HERE } from "../src/tools/put.ts";
 import { servedType } from "../src/tools/send-file.ts";
@@ -759,17 +762,40 @@ async function started(options: Parameters<typeof engine>[0] = {}) {
   return { ...made, port: made.engine.port };
 }
 
-/** The task's turns, once each has ended. */
-async function ended(peer: Peer, taskId: string, count: number): Promise<Frame> {
+/** The task's turns, once each has ended: finished, the last one as `last` says. */
+async function ended(peer: Peer, taskId: string, count: number, last = "finished"): Promise<Frame> {
   for (;;) {
     const shown = await snapshot(peer, taskId);
     const turns = shown.turns as Frame[];
-    if (turns.length === count && turns.every((turn) => turn.status === "finished")) return shown;
+    const done = turns.every((turn, n) => turn.status === (n === count - 1 ? last : "finished"));
+    if (turns.length === count && done) return shown;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
 
 const sentId = (result: Frame): string => (result.made as string[])[0] as string;
+
+/** Hold the first handoff while another command or the end of the turn reaches the engine. */
+function deferFiles() {
+  const checking = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const create = taskFiles.createTaskFiles;
+  const spy = vi.spyOn(taskFiles, "createTaskFiles").mockImplementationOnce((...args) => {
+    const files = create(...args);
+    const give = files.give;
+    files.give = async (...input) => {
+      checking.resolve();
+      await resume.promise;
+      return give(...input);
+    };
+    return files;
+  });
+  onTestFinished(() => {
+    resume.resolve();
+    spy.mockRestore();
+  });
+  return { checking: checking.promise, resume: resume.resolve };
+}
 
 describe("the agent's files", () => {
   it("hands the turn its files by path and type, as copies under their own names", async () => {
@@ -851,11 +877,9 @@ describe("the agent's files", () => {
     // The stored bytes are gone from under the engine.
     for (const name of listed(join(home, "files"))) rmSync(join(home, "files", name));
     release();
-    let turns: Frame[] = [];
-    await vi.waitFor(async () => {
-      turns = (await snapshot(peer, taskId)).turns as Frame[];
-      expect(turns.map((turn) => turn.status)).toEqual(["finished", "failed"]);
-    });
+    // Waits up to the test's own limit: a busy Windows runner has taken longer than waitFor's
+    // one second to end both turns.
+    const turns = (await ended(peer, taskId, 2, "failed")).turns as Frame[];
     expect(turns[1]?.failureMessage).toBe(
       "The files sent with this message could not be made ready for the bot.",
     );
@@ -930,6 +954,48 @@ describe("the agent's files", () => {
       text: "Second",
       files: [{ mimeType: "text/plain", bytes: TEXT.toString("base64") }],
     });
+  });
+
+  it("F-097 Stop during a file check gives the agent nothing and records no handoff", async () => {
+    const { checking, resume } = deferFiles();
+    const { port, given } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const file = await putFile(peer, taskId, "notes.txt", TEXT);
+    await command(peer, "message.send", { taskId, text: "Read", files: [file] });
+    await checking;
+    const [turn] = (await snapshot(peer, taskId)).turns as Frame[];
+    expect(await command(peer, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    resume();
+    await vi.waitFor(async () => {
+      const [last] = (await snapshot(peer, taskId)).turns as Frame[];
+      expect(last).toMatchObject({ status: "stopped", handed: false });
+    });
+    expect(given).toEqual([]);
+  });
+
+  it("F-096 a steer gets its own turn if the first turn ends during its file check", async () => {
+    const { checking, resume } = deferFiles();
+    const { port, given, steered, release } = await started({
+      turns: [HOLD, SAY],
+      capabilities: { canSteer: true },
+    });
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    await command(peer, "message.send", { taskId, text: "First" });
+    await vi.waitFor(() => expect(given).toHaveLength(1));
+    const file = await putFile(peer, taskId, "late.png", PICTURE);
+    await command(peer, "message.send", { taskId, text: "Also this", files: [file] });
+    await checking;
+    release();
+    await ended(peer, taskId, 1);
+    resume();
+    await ended(peer, taskId, 2);
+    expect(steered).toEqual([]);
+    expect(given).toMatchObject([
+      { text: "First" },
+      { text: "Also this", files: [{ bytes: PICTURE.toString("base64") }] },
+    ]);
   });
 
   it("carries a steered message's files into the running turn", async () => {
@@ -1038,6 +1104,163 @@ function swappedAtOpen(path: string, other: string, run: () => void): void {
 }
 
 describe("the files of an engine serve runs on Windows, where links are refused", () => {
+  function taskCopy(access: taskFiles.AccessCheck) {
+    const home = tempDir("engine-task-");
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = store.hold(TEXT);
+    const result = record.commit({
+      id: "attachment",
+      kind: "file.put",
+      at: 2000,
+      payload: { taskId, name: "notes.txt", type: "text/plain", size: TEXT.length, hash },
+    });
+    const id = String(result.receipt.made[0]);
+    const files = taskFiles.createTaskFiles(home, record, store, { linksRefused: true, access });
+    onTestFinished(files.close);
+    const task = files.folder(taskId);
+    const own = join(task, id);
+    return {
+      give: () => files.give(taskId, [id]),
+      task,
+      own,
+      path: join(own, "notes.txt"),
+      stored: store.path(hash),
+    };
+  }
+
+  it.runIf(process.platform === "win32")(
+    "F-074 rechecks the same folders and copy when their access changes",
+    async () => {
+      let changed: string | undefined;
+      const { give, task, own, path } = taskCopy(async (places) => {
+        await checkWindowsPlaces(places, async (...args) => {
+          // Add a read rule only to the facts. Nothing on disk is shared.
+          const index = args[0].findIndex((name) => name === changed);
+          const lines = (await readHomeFacts(...args)).split(/\r?\n/);
+          if (index >= 0) lines[index + 2] += ";0,0,1179785,S-1-1-0";
+          return lines.join("\n");
+        });
+      });
+      expect(await give()).toMatchObject([{ path }]);
+      for (const place of [task, own, path]) {
+        changed = place;
+        const before = lstatSync(place, { bigint: true });
+        await expect(give()).rejects.toThrow(taskFiles.FILES_NOT_READY);
+        expect(lstatSync(place, { bigint: true }).ino).toBe(before.ino);
+      }
+      changed = undefined;
+      expect(await give()).toMatchObject([{ path }]);
+      expect(readFileSync(path)).toEqual(TEXT);
+      // Change the file folder's ACL without granting anything to another account. It still
+      // belongs to the same user but stops passing its rule on to children.
+      const before = lstatSync(own, { bigint: true });
+      await control.runWindowsPowerShell(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          "$me = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+          "$acl = [Security.AccessControl.DirectorySecurity]::new()",
+          "$acl.SetAccessRuleProtection($true,$false)",
+          "$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me,'FullControl','Allow'))",
+          "[IO.Directory]::SetAccessControl($env:FOLDER,$acl)",
+        ].join("\n"),
+        { FOLDER: own },
+      );
+      expect(lstatSync(own, { bigint: true }).ino).toBe(before.ino);
+      await expect(give()).rejects.toThrow(taskFiles.FILES_NOT_READY);
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "F-074 a new copy starts with a protected access list for its owner alone",
+    async () => {
+      const { give, path } = taskCopy(checkWindowsPlaces);
+      await give();
+      const facts = await control.runWindowsPowerShell(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          "$file = [IO.File]::GetAccessControl($env:COPY)",
+          "$me = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+          "$file.GetOwner([Security.Principal.SecurityIdentifier]) -eq $me",
+          "$file.AreAccessRulesProtected",
+          "$rules = $file.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])",
+          "$rules.Count",
+          "$rules[0].IdentityReference -eq $me -and -not $rules[0].IsInherited",
+        ].join("\n"),
+        { COPY: path },
+      );
+      expect(facts.trim().split(/\r?\n/)).toEqual(["True", "True", "1", "True"]);
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "F-074 a task junction installed as the store opens leaves no bytes outside",
+    async () => {
+      const outside = tempDir("engine-outside-");
+      const { give, task, own, stored } = taskCopy(checkWindowsPlaces);
+      const target = join(outside, basename(own));
+      mkdirSync(target);
+      const { lstatSync: lstat } = fs;
+      let swapped = false;
+      fs.lstatSync = ((name: PathLike, ...args: unknown[]) => {
+        if (!swapped && name === stored) {
+          swapped = true;
+          renameSync(task, task + "-kept");
+          folderLink(outside, task);
+        }
+        return (lstat as (...input: unknown[]) => unknown)(name, ...args);
+      }) as typeof lstat;
+      syncBuiltinESMExports();
+      try {
+        await expect(give()).rejects.toThrow(taskFiles.FILES_NOT_READY);
+      } finally {
+        fs.lstatSync = lstat;
+        syncBuiltinESMExports();
+        if (swapped && lstat(task).isSymbolicLink()) unlinkSync(task);
+      }
+      expect(swapped).toBe(true);
+      expect(readdirSync(target)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "F-074 the open folder cannot move and a failed publication discards the private part",
+    async () => {
+      const { give, own, path } = taskCopy(checkWindowsPlaces);
+      const run = control.runWindowsPowerShell;
+      const spy = vi.spyOn(control, "runWindowsPowerShell").mockImplementation((script, values) => {
+        if (values.CLAWTRATE_TO !== path) return run(script, values);
+        // Try to move the empty folder just before creation. Then put another file in the
+        // destination after the copy, so the rename must fail and remove only the part.
+        return run(
+          script
+            .replace(
+              "$copy = [IO.FileStream]",
+              [
+                "try { [IO.Directory]::Move($own, $own + '-moved') } catch [IO.IOException], [UnauthorizedAccessException] {}",
+                "$copy = [IO.FileStream]",
+              ].join("\n"),
+            )
+            .replace(
+              "Publish $handle $to",
+              "[IO.File]::WriteAllText($to,'kept')\nPublish $handle $to",
+            ),
+          values,
+        );
+      });
+      onTestFinished(() => spy.mockRestore());
+      await expect(give()).rejects.toThrow(taskFiles.FILES_NOT_READY);
+      expect(readdirSync(own)).toEqual(["notes.txt"]);
+      expect(readFileSync(path, "utf8")).toBe("kept");
+      expect(existsSync(own + "-moved")).toBe(false);
+    },
+    60_000,
+  );
+
   it("reads and copies a stored file only as the file of one name it looked at", () => {
     const home = join(tempDir("engine-files-"), "home");
     const store = createFileStore(home, { linksRefused: true });
@@ -1108,6 +1331,63 @@ describe("the files of an engine serve runs on Windows, where links are refused"
     expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
   });
 
+  it("F-074 a staged file replaced after opening cannot displace a stored file", () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = store.hold(TEXT);
+    const before = lstatSync(store.path(hash), { bigint: true });
+    const staged = join(home, "uploads", "staged");
+    mkdirSync(join(home, "uploads"));
+    writeFileSync(staged, TEXT);
+    const { fstatSync } = fs;
+    let swapped = false;
+    fs.fstatSync = ((...args: Parameters<typeof fstatSync>) => {
+      const checked = fstatSync(...args);
+      if (!swapped) {
+        swapped = true;
+        renameSync(staged, staged + ".old");
+        writeFileSync(staged, Buffer.alloc(TEXT.length, 0x78));
+      }
+      return checked;
+    }) as typeof fstatSync;
+    syncBuiltinESMExports();
+    try {
+      expect(() => store.holdFile(staged, hash)).toThrow("Not a stored file.");
+    } finally {
+      fs.fstatSync = fstatSync;
+      syncBuiltinESMExports();
+    }
+    expect(swapped).toBe(true);
+    expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+    expect(lstatSync(store.path(hash), { bigint: true }).ino).toBe(before.ino);
+    expect(existsSync(staged)).toBe(false);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "F-074 a file that wins the race to the store keeps its name",
+    () => {
+      const home = join(tempDir("engine-files-"), "home");
+      const store = createFileStore(home, { linksRefused: true });
+      const hash = sha256(TEXT);
+      const staged = join(home, "staged");
+      writeFileSync(staged, TEXT);
+      const publish = control.runWindowsPowerShellSync;
+      let winner: bigint | undefined;
+      const spy = vi
+        .spyOn(control, "runWindowsPowerShellSync")
+        .mockImplementationOnce((script, values) => {
+          writeFileSync(store.path(hash), TEXT, { flag: "wx" });
+          winner = lstatSync(store.path(hash), { bigint: true }).ino;
+          publish(script, values);
+        });
+      onTestFinished(() => spy.mockRestore());
+      expect(() => store.holdFile(staged, hash)).toThrow("Not a stored file.");
+      expect(lstatSync(store.path(hash), { bigint: true }).ino).toBe(winner);
+      expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+      expect(existsSync(staged)).toBe(false);
+    },
+  );
+
   it("stores bytes anew in the place of a link of the same size, never through it", () => {
     const home = join(tempDir("engine-files-"), "home");
     const store = createFileStore(home, { linksRefused: true });
@@ -1151,12 +1431,11 @@ describe("the files of an engine serve runs on Windows, where links are refused"
       const own = join(home, "task-files", task, fileId);
       trap(own, join(own, "notes.txt"));
       await command(peer, "message.send", { taskId: task, text: "Read", files: [fileId] });
-      await vi.waitFor(async () => {
-        const turns = (await snapshot(peer, task)).turns as Frame[];
-        expect(turns.map((turn) => [turn.status, turn.failureMessage])).toEqual([
-          ["failed", "The files sent with this message could not be made ready for the bot."],
-        ]);
-      });
+      // Wait for the turn, including the Windows permission check, to end.
+      const turns = (await ended(peer, task, 1, "failed")).turns as Frame[];
+      expect(turns.map((turn) => [turn.status, turn.failureMessage])).toEqual([
+        ["failed", "The files sent with this message could not be made ready for the bot."],
+      ]);
     };
     // A file whose copy is not made yet, stored as another name of a file elsewhere.
     const later = Buffer.from("a later file's bytes\n");
@@ -1164,6 +1443,10 @@ describe("the files of an engine serve runs on Windows, where links are refused"
       rmSync(join(home, "files", sha256(later)));
       linkSync(other, join(home, "files", sha256(later)));
     });
+    // The earlier stored file still has another name. No upload may overwrite it.
+    expect(await put(peer, taskId, "notes.txt", TEXT)).toMatchObject({ ok: false });
+    expect(readFileSync(stored)).toEqual(theirs);
+    unlinkSync(stored);
     // The task's folder, or the file's own, a link to a folder elsewhere.
     await refused(TEXT, (own) => {
       mkdirSync(join(home, "task-files"), { recursive: true });
@@ -1200,7 +1483,7 @@ describe("the files of an engine serve runs on Windows, where links are refused"
       { path: join(own, "notes.txt"), bytes: PICTURE.toString("base64") },
     ]);
     expect(readdirSync(own)).toEqual(["notes.txt"]);
-  });
+  }, 90_000);
 
   it("reads, copies, stores and sweeps only in the files folder it kept, not one put in its place", () => {
     const home = join(tempDir("engine-files-"), "home");
@@ -1324,7 +1607,7 @@ describe("the files of an engine serve runs on Windows, where links are refused"
     await command(peer, "message.send", { taskId, text: "Again", files: [notes] });
     await ended(peer, taskId, 2);
     expect(given[1]?.files.map((file) => file.bytes)).toEqual([TEXT.toString("base64")]);
-  });
+  }, 60_000);
 });
 
 const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";

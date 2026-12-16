@@ -1,35 +1,48 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
   - button "Search"
-  - button "New"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - button "Juniper, 3 tasks, unread, research" [expanded]: Juniper research
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+        - listitem:
+          - button "Marlow, editing": Marlow editing
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+        - listitem:
+          - button "Wren"
+    - listitem:
+      - button "Show all 6 bots": All 6 bots
+    - listitem:
+      - heading "Tasks" [level=2]
+      - button "New task"
       - list "Juniper's tasks":
         - listitem:
+          - button "Main"
+        - listitem:
           - button "Heat pump vs. gas furnace"
+          - button "Settle Heat pump vs. gas furnace"
         - listitem:
           - button "Library e-book apps compared, unread": Library e-book apps compared
+          - button "Settle Library e-book apps compared"
         - listitem:
           - button "Caffeine cutoff time"
+          - button "Settle Caffeine cutoff time"
         - listitem:
-          - button "New task"
-        - listitem:
-          - button "Archived"
-    - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-    - listitem:
-      - button "Wren"
+          - button "Settled"
   - status
+  - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"

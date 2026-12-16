@@ -9,7 +9,7 @@
 // does not open is never acted on, shown or answered. The rest is the control socket's own:
 // one request, one answer, its limits, its deadline and its busy answer. Only a request that opens
 // takes one of the owner's places; until then a connection waits in a bound of its own.
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -210,15 +210,12 @@ const SYSTEM_ROOT = "\\\\?\\GLOBALROOT\\SystemRoot";
  * look through every module installed, which takes tens of seconds where many are. Loading a
  * module is turned off, so a script that needs one fails at once.
  */
-export async function runWindowsPowerShell(
-  script: string,
-  values: Readonly<Record<string, string>>,
-): Promise<string> {
+function powershell(script: string, values: Readonly<Record<string, string>>) {
   const root = realpathSync.native(SYSTEM_ROOT);
   const shell = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const guarded = `$PSModuleAutoLoadingPreference = 'None'\n${script}`;
   const encoded = Buffer.from(guarded, "utf16le").toString("base64");
-  const { stdout } = await promisify(execFile)(
+  return [
     shell,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
     {
@@ -228,8 +225,23 @@ export async function runWindowsPowerShell(
       timeout: POWERSHELL_MS,
       windowsHide: true,
     },
-  );
+  ] as const;
+}
+export async function runWindowsPowerShell(
+  script: string,
+  values: Readonly<Record<string, string>>,
+): Promise<string> {
+  const { stdout } = await promisify(execFile)(...powershell(script, values));
   return stdout;
+}
+
+/** Upload completion is synchronous. Keep the same shell, environment and time limit. */
+export function runWindowsPowerShellSync(
+  script: string,
+  values: Readonly<Record<string, string>>,
+): void {
+  const [shell, args, options] = powershell(script, values);
+  execFileSync(shell, args, { ...options, stdio: "pipe" });
 }
 
 /** Puts the file at `from` at `to`, whole, and fails when anything is at `to` as it does. */

@@ -54,6 +54,20 @@ async function send(page: Page, text: string): Promise<void> {
   await expect(field(page)).toHaveValue("");
 }
 
+/** A thread's link dropped on the composer under the app's own drag type, as a row's drag does. */
+async function dropThread(page: Page, link: string): Promise<void> {
+  await page.evaluate((data) => {
+    const transfer = new DataTransfer();
+    transfer.setData("application/x-clawtrate-thread", data);
+    transfer.setData("text/plain", data);
+    const box = document.querySelector(".composer-box")!;
+    for (const name of ["dragover", "drop"])
+      box.dispatchEvent(
+        new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: transfer }),
+      );
+  }, link);
+}
+
 /** The bot's task named `title` open, from the rail. */
 async function openTask(page: Page, bot: string, title: string): Promise<void> {
   await page.goto(own.url);
@@ -350,9 +364,10 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
   const answer = `The pond is at ${level}.`;
   const { key } = await botWithTask(page, "Phalarope", "Reader");
   await showCommands(page);
-  await botRow(page, "Stilt").hover();
-  await page.getByRole("button", { name: "Show Stilt's tasks" }).click();
-  await taskRow(page, "Stilt", "Pond log").dragTo(page.locator(".composer-box"));
+  // The rail lists the open bot's tasks only: Stilt's task comes as its row's drag carries it,
+  // under the app's own drag type, as from a copied link.
+  const engineId = await recorded(key, (state) => state.connection.gatewayId);
+  await dropThread(page, `[Pond log](clawtrate://thread/${engineId}/${pond})`);
   await expect(page.getByTestId("thread-chip")).toHaveText("Pond log");
   await send(page, "Please read the linked task. What happened in it?");
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
@@ -394,16 +409,7 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
   // A drop for a task the list doesn't hold, under the app's own drag type: no chip, nothing sent.
   const sent = await userRows(page).count();
   const turns = own.turns.length;
-  const engineId = await recorded(key, (state) => state.connection.gatewayId);
-  await page.evaluate((data) => {
-    const transfer = new DataTransfer();
-    transfer.setData("application/x-clawtrate-thread", data);
-    const box = document.querySelector(".composer-box")!;
-    for (const name of ["dragover", "drop"])
-      box.dispatchEvent(
-        new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: transfer }),
-      );
-  }, `[Not listed](clawtrate://thread/${engineId}/${randomUUID()})`);
+  await dropThread(page, `[Not listed](clawtrate://thread/${engineId}/${randomUUID()})`);
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
   await send(page, "Say hello with nothing linked");
   await expect.poll(() => own.turns.length).toBe(turns + 1);

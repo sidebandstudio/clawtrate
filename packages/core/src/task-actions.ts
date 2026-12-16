@@ -99,6 +99,9 @@ export const DELETE_NOT_CONFIRMED =
   "The gateway didn't confirm the delete. Look under Archived before you try again.";
 
 export class ActiveRunError extends Error {
+  /** What the refusal is about, as a field that crosses a host with it (`refusedActiveRun`). */
+  readonly kind = "active-run";
+
   constructor() {
     super(ACTIVE_RUN_MESSAGE);
     this.name = "ActiveRunError";

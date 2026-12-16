@@ -478,7 +478,9 @@ describe("a task's Files tab", () => {
         const html = draw(engine);
         expect(html).toMatch(/id="work-tab-files"[^>]*aria-selected="true"/);
         expect(html).toContain('data-testid="files"');
-        expect(html).toContain('<span class="file-name">Ada&#x27;s workspace</span>');
+        // The bot's folder, offered as one row at the Library's foot, read by its full name.
+        expect(html).toContain('aria-label="Ada&#x27;s workspace, all files, by folder"');
+        expect(html).toContain('<span class="file-name">Workspace</span>');
         expect(html).not.toContain("available yet");
       }
     } finally {
