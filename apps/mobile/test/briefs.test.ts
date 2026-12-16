@@ -50,7 +50,7 @@ function setUp(briefs: Briefs | null, settings = new Map<string, string>()) {
     calls.push({ kind, payload });
     return null;
   };
-  const push = createPush(host, { call, store }, kept);
+  const push = createPush(host, { call, store, onShell: () => () => {} }, kept);
   const lastSet = () => calls.findLast(({ kind }) => kind === "device.push.set")?.payload;
   return { push, kept, lastSet };
 }
