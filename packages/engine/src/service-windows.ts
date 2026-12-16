@@ -973,7 +973,10 @@ const FILE_SCRIPT = [
 
 /** What `FILE_SCRIPT` printed: a file's facts, or what came of the change. */
 type FileSaid =
-  LauncherFound | { kind: "taken" } | { kind: "removed" } | { kind: "kept"; why: string };
+  | LauncherFound
+  | { kind: "taken" }
+  | { kind: "removed" }
+  | { kind: "kept"; why: string };
 
 function parseFileSaid(stdout: string): FileSaid | undefined {
   const lines = stdout.split(/\r?\n/).filter((line) => line !== "");

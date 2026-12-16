@@ -26,7 +26,8 @@ export type R = (typeof R)[keyof typeof R];
 
 /** A place in memory: a register plus a register times a scale plus a number, or a symbol's. */
 export type Mem =
-  { base: R; index?: R; scale?: 1 | 2 | 4 | 8; disp?: number } | { at: string; disp?: number };
+  | { base: R; index?: R; scale?: 1 | 2 | 4 | 8; disp?: number }
+  | { at: string; disp?: number };
 
 /** A condition a jump tests, by the number its instruction gives it. */
 export const Cc = { b: 2, ae: 3, e: 4, ne: 5, be: 6, a: 7, l: 12, ge: 13, le: 14, g: 15 } as const;
