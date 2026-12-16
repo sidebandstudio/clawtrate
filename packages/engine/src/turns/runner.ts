@@ -1412,6 +1412,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : await given(turn, message);
+            // A turn that ended while its files were made ready takes no more words.
+            if (turn.ended) throw new Error("The turn has ended.");
             const links = turnLinks(message?.links ?? []);
             const input = {
               text: guardMark(text),
