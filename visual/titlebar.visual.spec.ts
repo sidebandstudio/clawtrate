@@ -593,13 +593,24 @@ for (const size of [DESKTOP, PHONE])
         const surface = updates === "failcheck" ? page.locator(".updates-section") : panel(page);
         await expect(surface).toBeVisible();
         await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
-        await expect(surface).toContainText("Run clawtrate-engine update on Devbox.");
+        await expect(surface).toContainText("Or run clawtrate-engine update on Devbox.");
+        // Otto is at work, so the engine updates once he finishes (F-790).
         if (updates === "nothing-newer") {
           await expect(button).toHaveAccessibleName("Engine update");
-          await expect(surface.getByRole("button")).toHaveCount(0);
+          await expect(surface.getByRole("button")).toHaveText([
+            "Update when it finishes",
+            "Update now",
+          ]);
         }
-        if (updates === "offered")
-          await expect(surface.getByRole("button")).toHaveText(["Download"]);
+        // Beside the app's own Download, the engine's buttons are grey: one filled on a card.
+        if (updates === "offered") {
+          await expect(surface.getByRole("button")).toHaveText([
+            "Download",
+            "Update when it finishes",
+            "Update now",
+          ]);
+          await expect(surface.locator('[data-variant="primary"]')).toHaveText(["Download"]);
+        }
         await settle(page);
         await expect(surface).toHaveScreenshot(`titlebar/engine-${updates}-${size.name}-dark.png`);
         if (updates === "failcheck") await escapeSettings(page);

@@ -2,7 +2,10 @@
 - group "Update status":
   - text: Clawtrate 0.1.0 Couldn't check for updates.
   - button "Try again"
-- text: Engine 0.0.9 is behind Clawtrate 0.1.0 Run
+- text: Engine 0.0.9 is behind Clawtrate 0.1.0 Otto is working. Updating now stops what it's doing.
+- button "Update when it finishes"
+- button "Update now"
+- text: Or run
 - code: clawtrate-engine update
 - text: on Devbox. Update track
 - radiogroup "Update track":

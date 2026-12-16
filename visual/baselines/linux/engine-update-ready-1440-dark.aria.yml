@@ -1,0 +1,6 @@
+- dialog "Engine update":
+  - text: Engine 0.0.9 is behind Clawtrate 0.1.0 Updating restarts the engine on Devbox. It takes about a minute.
+  - button "Update engine"
+  - text: Or run
+  - code: clawtrate-engine update
+  - text: on Devbox.
