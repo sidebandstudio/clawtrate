@@ -5,7 +5,7 @@ import {
   WALLPAPER_LIMIT,
   UNREADABLE,
 } from "../src/appearance/designer/picture.ts";
-import { createDesignerSession } from "../src/appearance/designer/session.ts";
+import { createDesignerSession, undoable } from "../src/appearance/designer/session.ts";
 import { localThemeReply } from "../src/appearance/designer/theme-chat.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import { chooseArtContrast } from "../src/appearance/art-contrast.ts";
@@ -255,8 +255,7 @@ describe("wallpaper drawings", () => {
 });
 
 describe("local application", () => {
-  function device(blocked = false) {
-    const storage = new Map<string, string>();
+  function device(blocked = false, storage = new Map<string, string>()) {
     const store = createAppearanceStore({
       read: (key) => storage.get(key) ?? null,
       write(key, value) {
@@ -272,6 +271,67 @@ describe("local application", () => {
     });
     return { store, host: storeHost(store), storage };
   }
+  async function sharedWallpaper() {
+    drawing();
+    const { store, host, storage } = device();
+    store.chooseExtended(false);
+    const session = createDesignerSession({ invoke: vi.fn() });
+    const installed = await host.wallpaper!(photo, () => true);
+    if (!installed || "refused" in installed) throw Error("Missing wallpaper");
+    session.installed(installed);
+    const open = () => device(false, storage).store;
+    const other = open();
+    expect(other.shownTheme().wallpaper).toBe(wallpaper);
+    expect(other.get().extended).toBe(true);
+    expect(undoable(session.get())).toHaveLength(1);
+    return { store, session, other, open, storage };
+  }
+
+  for (const entry of ["Studio", "chat", "Studio after switching Extended off and on"]) {
+    it(`expires wallpaper Undo in ${entry} after another window chooses Ocean`, async () => {
+      const { store, session, other, open, storage } = await sharedWallpaper();
+      other.chooseTheme("ocean");
+      store.themeRevision();
+      expect(store.shownTheme().id).toBe("ocean");
+      if (entry === "Studio after switching Extended off and on") {
+        for (const on of [false, true]) {
+          other.chooseExtended(on);
+          store.themeRevision();
+          expect(store.get().extended).toBe(on);
+        }
+      }
+      const before = new Map(storage);
+      const reply = entry === "chat" ? localThemeReply("undo", store, session) : session.undo();
+      other.themeRevision();
+      for (const window of [store, other, open()]) {
+        expect(window.get()).toMatchObject({ dark: "ocean", light: "ocean", extended: true });
+        expect(window.get().saved.map((item) => item.wallpaper)).toEqual([wallpaper]);
+      }
+      expect(storage).toEqual(before);
+      expect(undoable(session.get())).toEqual([]);
+      if (entry === "chat") expect(reply).toEqual({ reply: "There's nothing to undo." });
+    });
+  }
+
+  it("checks for an undelivered wallpaper switch before Undo and never revives the old Undo", async () => {
+    const { store, session, other, open } = await sharedWallpaper();
+    other.chooseExtended(false);
+    session.undo();
+    expect(open().shownTheme().wallpaper).toBe(wallpaper);
+    other.chooseExtended(true);
+    store.themeRevision();
+    expect(undoable(session.get())).toEqual([]);
+    expect(open().get().extended).toBe(true);
+  });
+
+  it("keeps wallpaper Undo when another window only changes the sidebar pictures", async () => {
+    const { store, session, other, open } = await sharedWallpaper();
+    other.chooseSidebarPictures("small");
+    store.themeRevision();
+    session.undo();
+    expect(open().get()).toMatchObject({ extended: false, sidebarPictures: "small", saved: [] });
+  });
+
   it("setting a local wallpaper enables Extended in the same save and Undo restores Colors only", async () => {
     drawing();
     for (const blocked of [false, true]) {

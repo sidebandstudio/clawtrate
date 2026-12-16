@@ -290,12 +290,14 @@ export function coloursOf(palette: Palette): ThemeColours {
   };
 }
 
-const selectionChanged = (was: Appearance, now: Appearance) =>
+const choiceChanged = (was: Appearance, now: Appearance) =>
   now.extended !== was.extended ||
   now.mode !== was.mode ||
   now.light !== was.light ||
-  now.dark !== was.dark ||
-  now.saved !== was.saved;
+  now.dark !== was.dark;
+
+const selectionChanged = (was: Appearance, now: Appearance) =>
+  choiceChanged(was, now) || now.saved !== was.saved;
 
 export function createAppearanceStore(host: AppearanceHost) {
   // A switch away and back still invalidates a design that was already in flight.
@@ -303,6 +305,9 @@ export function createAppearanceStore(host: AppearanceHost) {
   // A chat reversal can replay later local picks. A new save or a selection from another
   // window starts a different history, even if the same theme is eventually chosen again.
   let reversalRevision = 0;
+  // Undoing a wallpaper restores the prior theme and switch together. Only
+  // this window's choices can be stepped back through in its Undo history.
+  let choiceElsewhere = 0;
   let state: Appearance | null = null;
   const listeners = new Set<() => void>();
   const backgroundListeners = new Set<(color: string) => void>();
@@ -654,6 +659,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       saved,
     };
     if (sameThemes(saved, was.saved)) merged.saved = was.saved;
+    if (choiceChanged(was, merged)) choiceElsewhere++;
     if (selectionChanged(was, merged)) {
       themeRevision++;
       reversalRevision++;
@@ -1014,10 +1020,12 @@ export function createAppearanceStore(host: AppearanceHost) {
     /** A refinement can be undone back to this version. An edit in another window ends
      * the original Undo permanently, even if it later puts the same colors back. */
     savedVersion(theme: Theme) {
+      const choice = choiceElsewhere;
       const mark = elsewhere.get(theme.id);
       const record = recordOf(theme);
       return (sync = false) => {
         if (sync) follow(STAMP_KEY);
+        if (theme.wallpaper && choice !== choiceElsewhere) return false;
         if (elsewhere.get(theme.id) !== mark) return false;
         const current = read().saved.find((each) => each.id === theme.id);
         return current === theme || (current !== undefined && recordOf(current) === record);

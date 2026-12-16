@@ -348,6 +348,28 @@ test("setting a local picture enables Extended and one Undo restores both the th
   await expect(toggle(page)).not.toBeChecked();
 });
 
+test("a newer theme in another window retires the wallpaper Undo in Studio", async ({
+  page,
+  context,
+}) => {
+  await openFixture(page, scene + "&designer=on");
+  await appearance(page);
+  await toggle(page).click();
+  await installPicture(page);
+  const undo = page.getByTitle("Undo My wallpaper");
+  await expect(undo).toBeVisible();
+  const other = await context.newPage();
+  await openFixture(other, scene);
+  await appearance(other);
+  await other.getByRole("button", { name: "Ocean", exact: true }).click();
+  await page.bringToFront();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "ocean");
+  await expect(toggle(page)).toBeChecked();
+  await expect(undo).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "My wallpaper", exact: true })).toBeVisible();
+  await other.close();
+});
+
 test("a picture wins over a scene, Colors only hides both, and only the restored scene explains the update", async ({
   page,
 }) => {
