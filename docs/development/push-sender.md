@@ -1,6 +1,6 @@
 # The push sender
 
-The push sender takes the engine's notifications to Apple's push service (APNs). It lives in [`packages/push-sender`](../../packages/push-sender). The design is [push.md](../design/push.md), section 2.3. It is not deployed anywhere yet, and no APNs signing key is held.
+The push sender takes the engine's notifications to Apple's push service (APNs). It lives in [`packages/push-sender`](../../packages/push-sender). The design is [push.md](../design/push.md), section 2.3. It runs at `https://push.clawtrate.dev`, which every released engine is built with (`PUSH_SENDER_URL` in `apps/desktop/packaging/release-beta.ts`) and every TestFlight build registers with (`EXPO_PUBLIC_CLAWTRATE_PUSH_URL`). Its APNs signing key is limited to `dev.clawtrate.mobile` and never enters the repository.
 
 ## Run it against the stand-in
 
@@ -37,7 +37,7 @@ The engine takes only an `https://` address from `CLAWTRATE_ENGINE_PUSH_URL`, so
 | `CLAWTRATE_PUSH_PORT`          | Optional. The port on `127.0.0.1`, 8787 by default.                   |
 | `CLAWTRATE_PUSH_APNS_ORIGIN`   | Optional. A stand-in APNs for both environments, in place of Apple's. |
 
-It listens on loopback only, in plain HTTP. A TLS proxy goes in front of it. Where it runs is not decided yet.
+It listens on loopback only, in plain HTTP. A TLS proxy on the same machine goes in front of it and must set `X-Forwarded-For`: the sender counts each phone's registrations by that header's last entry, since every request reaches it from the proxy.
 
 ## Tests
 
