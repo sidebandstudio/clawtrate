@@ -551,10 +551,13 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     return { events: [...gone, { kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
   }
   const patch: Payload = { botId, done: 1, failure: failed };
-  // A change that found the folder gone records it, as a read or a turn would; `bot.folder`
-  // leaves the row to queued work, so this is where that observation lands.
-  if (work === "change" && failed === "not-found" && row.status === "ready") {
-    Object.assign(patch, { status: "failed", failure: "missing" });
+  // A change finds the folder as it is, and `bot.folder` leaves a row with queued work to it. Gone,
+  // the bot is missing its folder, as a read or a turn would record; written, a bot that was
+  // missing it is ready again. Any other failure leaves a missing bot missing, so Check again works.
+  if (work === "change" && (row.status === "ready" || row.failure === "missing")) {
+    if (failed === "not-found") Object.assign(patch, { status: "failed", failure: "missing" });
+    else if (row.failure === "missing")
+      Object.assign(patch, ok ? { status: "ready" } : { failure: "missing" });
   }
   // The command the work was for, so what waits on it knows its own report.
   if (typeof requestId === "string") patch.requestId = requestId;

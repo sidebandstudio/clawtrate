@@ -2,6 +2,7 @@
 // start, what a turn needs to know of a bot, and the direct requests an app makes of a bot's own
 // files, which are answered at once and never stored in the record.
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { EngineRecord } from "../record.ts";
 import type { DirectCall } from "../server.ts";
@@ -267,6 +268,8 @@ const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro", "c
 export interface BotResolver {
   (botId: string): Promise<BotSetup | undefined>;
   current?(botId: string): BotSettings | undefined;
+  /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
+  missing?(botId: string): string | undefined;
 }
 
 /**
@@ -278,7 +281,7 @@ export function createBotResolver(options: {
   record: EngineRecord;
   botsRoot: string;
   rules: string;
-}): BotResolver & Required<Pick<BotResolver, "current">> {
+}): BotResolver & Required<Pick<BotResolver, "current" | "missing">> {
   const { record, botsRoot, rules } = options;
   const current = (botId: string) => record.view((state) => botSettingsOf(state, botId));
   const resolve = async (botId: string): Promise<BotSetup | undefined> => {
@@ -301,7 +304,14 @@ export function createBotResolver(options: {
       ...(rules === "" ? {} : { rules }),
     };
   };
-  return Object.assign(resolve, { current });
+  const missing = (botId: string) => {
+    const row = record.view((state) => state.bot(botId));
+    const folder = join(botsRoot, botId);
+    if (row?.status !== "ready" || existsSync(folder)) return undefined;
+    const { title, reason } = missingFolderWords(row.name, folder);
+    return `${title} ${reason}`;
+  };
+  return Object.assign(resolve, { current, missing });
 }
 
 export const isReady = (record: EngineRecord, botId: string): boolean =>

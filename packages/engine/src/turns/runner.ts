@@ -194,6 +194,7 @@ export interface TurnRunnerOptions {
    */
   resolveBot: ((botId: string) => Promise<BotSetup | undefined>) & {
     current?(botId: string): BotSettingsNow | undefined;
+    missing?(botId: string): string | undefined;
   };
   live: Live;
   clock: TurnClock;
@@ -1197,7 +1198,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       bot = await resolveBot(botId);
       if (bot === undefined) {
         const missing = record.view((state) => missingFolderLine(state.bot(botId)));
-        return finish(turn, "failed", { kind: "other" }, missing ?? "This bot no longer exists.");
+        const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
+        return finish(turn, "failed", { kind: "other" }, line);
       }
       const resolved = bot;
       const fresh = record.view((state) => ({

@@ -1031,6 +1031,46 @@ describe("bots in the record", () => {
     });
   });
 
+  it.each([
+    [
+      "stays missing when both find the folder gone",
+      false,
+      { status: "failed", failure: "missing" },
+    ],
+    ["makes the bot ready when the second is written", true, { status: "ready", failure: null }],
+  ] as const)("F-762: of two queued changes, the second %s", async (_, putBack, expected) => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    commit(record, "bot.update", { botId, model: "m-1" }, "update-1");
+    commit(record, "bot.update", { botId, model: "m-2" }, "update-2");
+    const handlers = botEffectHandlers(record, botsRoot);
+    const change = handlers["bot.change"]!;
+    let runs = 0;
+    handlers["bot.change"] = async (effect) => {
+      // Between the two writes, after the first has found the folder gone.
+      if (++runs === 2 && putBack) mkdirSync(join(botsRoot, botId));
+      return change(effect);
+    };
+    await record.startWorker({ handlers }).drain();
+    expect(runs).toBe(2);
+    expect(record.view((state) => state.bot(botId))).toMatchObject(expected);
+  });
+
+  it("F-762: the resolver words a ready bot's missing folder for a turn while work keeps it ready", () => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    commit(record, "bot.update", { botId, model: "m-1" });
+    const resolveBot = createBotResolver({ record, botsRoot, rules: "" });
+    expect(resolveBot.missing(botId)).toBe(
+      `Bot's folder is missing. Put it back at ${join(botsRoot, botId)}, or remove Bot.`,
+    );
+    mkdirSync(join(botsRoot, botId));
+    expect(resolveBot.missing(botId)).toBeUndefined();
+    expect(resolveBot.missing("nobody")).toBeUndefined();
+  });
+
   it("writes a bot's file by a call held to the hash read, never through the record", async () => {
     const e = await engine();
     await e.ready();
