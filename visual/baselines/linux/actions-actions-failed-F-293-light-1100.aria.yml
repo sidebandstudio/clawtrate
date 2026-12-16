@@ -69,8 +69,6 @@
               - paragraph:
                 - code: logs/backup-2026-11-08.log
                 - button "Open backup-2026-11-08.log in the Work pane": Open file
-              - term: File
-              - definition: logs/backup-2026-11-08.log
               - paragraph: Error
               - button "Copy error"
               - text: "ENOENT: no such file or directory, open 'logs/backup-2026-11-08.log'"

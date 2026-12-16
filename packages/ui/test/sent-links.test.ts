@@ -103,7 +103,7 @@ describe("a sent message's link chip on the engine", () => {
     const archived = drawn({ engine: true }, [{ ...open, state: "archived" }]);
     expect(archived).toContain('data-state="archived"');
     expect(archived).toContain('<b title="Bed notes">Bed notes</b>');
-    expect(archived).toContain('<span class="thread-link-state">Archived</span>');
+    expect(archived).toContain('<span class="thread-link-state">Settled</span>');
     expect(drawn({ engine: true }, [{ ...open, state: "gone" }])).toContain(">No longer there<");
     expect(archived).not.toContain("That thread");
     const unlinked = drawn({ engine: true }, [{ ...open, state: "unlinked" }]);

@@ -46,6 +46,7 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   BackIcon,
+  CheckIcon,
   ChevronIcon,
   ClockIcon,
   CloseIcon,
@@ -89,7 +90,8 @@ import {
 } from "./RailParts.tsx";
 import { useNamesFirst } from "./rail-width.ts";
 import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
-import { dropIndex, edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
+import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
+import { holdRowPlaces, useAllBotsMotion, useRowMoves } from "./rail-motion.ts";
 import {
   botRowLabel,
   summarize,
@@ -103,22 +105,27 @@ import type { SettingsSection } from "./Settings.tsx";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
-  ARCHIVED_WORDS,
   archivedMenuItems,
-  archiveNote,
-  archiveWords,
   deleteQuestion,
   isActive,
   linkOffered,
   markWords,
   neighbour,
   pinWords,
+  SETTLE_FAILED,
+  SETTLE_MENU_WORDS,
+  SETTLE_SAID,
+  SETTLED_WORDS,
+  settleBusy,
+  settleNote,
+  settleWords,
   sortTasksPinnedFirst,
-  stopAndArchiveQuestion,
+  stopAndSettleQuestion,
   TASK_FAILED,
   TASK_MENU_WORDS,
   TASK_SAID,
   taskMenuItems,
+  UNDO_SETTLE,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
 import { footWords, loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
@@ -335,11 +342,15 @@ type TaskActions = {
   onRename: (task: Task) => void;
   commitRename: (task: Task, label: string) => Promise<void>;
   endRename: (task: Task, renamed: boolean) => void;
+  /** The tasks whose settle is on its way: each row fades as it leaves. */
+  settling: ReadonlySet<string>;
+  /** Settle a task from the circle at its row's left: never one with something running. */
+  onSettle: (task: Task, trigger: HTMLElement) => void;
 };
 
 /**
  * The open bot's tasks, under the bot list: its main conversation among them, then its routine
- * runs, Show all and its archived tasks.
+ * runs, Show all and its Settled group. Each task but Main settles from the circle at its left.
  */
 function TaskRows({
   bot,
@@ -371,11 +382,12 @@ function TaskRows({
   onTaskMenu: (task: Task, trigger: HTMLElement, x: number, y: number, toggle?: boolean) => void;
   actions: TaskActions | null;
   archived: {
-    /** Whether the bot has an Archived group: tasks listed under it, or archived ones (#2907). */
+    /** Whether the bot has a Settled group: tasks listed under it, or settled ones (#2907). */
     shown: boolean;
     gone: ReadonlyMap<string, number | null>;
     open: boolean;
     onToggle: () => void;
+    onReopen: (task: ArchivedTask) => void;
     onMenu: (
       task: ArchivedTask,
       trigger: HTMLElement,
@@ -438,6 +450,9 @@ function TaskRows({
           (task.key !== onScreenKey || selection.keptUnread.has(task.key)) &&
           isUnread(task, selection.unreadSeen);
         const state = taskState(task, selection.seen, selection.task?.key ?? null);
+        const settling = actions?.settling.has(task.key) === true;
+        // Something runs, is queued or waits: the circle settles nothing, and says why.
+        const busy = isActive(task);
         // The bot's own conversation reads "Main", whatever the engine or gateway titled it.
         const title = task.isMain ? "Main" : task.title;
         const spoken =
@@ -468,7 +483,8 @@ function TaskRows({
               data-state={state ?? undefined}
               data-unread={unread}
               data-naming={actions?.naming.has(task.key) || undefined}
-              aria-busy={actions?.naming.has(task.key) || undefined}
+              data-settling={settling || undefined}
+              aria-busy={actions?.naming.has(task.key) || settling || undefined}
               aria-current={current ? "true" : undefined}
               aria-label={spoken}
               aria-description={
@@ -520,6 +536,28 @@ function TaskRows({
                 ) : null}
               </span>
             </button>
+            {actions && !task.isMain && (
+              <button
+                type="button"
+                className="task-settle"
+                data-testid="task-settle"
+                data-current={current || undefined}
+                data-pending={settling || undefined}
+                data-busy={busy || undefined}
+                data-tip={busy ? undefined : SETTLED_WORDS.tip}
+                aria-label={SETTLED_WORDS.control(title)}
+                aria-description={busy ? ACTIVE_RUN_MESSAGE : undefined}
+                aria-disabled={settling || busy || undefined}
+                onClick={(event) => {
+                  onTip(null);
+                  if (!settling) actions.onSettle(task, event.currentTarget);
+                }}
+              >
+                <span aria-hidden="true">
+                  <CheckIcon />
+                </span>
+              </button>
+            )}
             <MoreButton
               label={`More for ${title}`}
               onOpen={(trigger) => {
@@ -552,6 +590,7 @@ function TaskRows({
           open={archived.open}
           onToggle={archived.onToggle}
           onMenu={archived.onMenu}
+          onReopen={archived.onReopen}
           shown={archived.drawnOn}
           now={now}
         />
@@ -987,6 +1026,19 @@ export function Rail({
   );
   const goneFromArchive = (task: { key: string; archivedAt?: number | null }) =>
     setArchivedGone((current) => new Map(current).set(task.key, task.archivedAt ?? null));
+  /** Tasks whose settle is on its way, until the engine's list no longer has them. */
+  const [settling, setSettling] = useState<ReadonlySet<string>>(() => new Set());
+  const settlingListed = [...settling].filter((key) =>
+    Object.values(tasksByBot).some((tasks) => tasks.some((task) => task.key === key)),
+  );
+  if (settlingListed.length !== settling.size) setSettling(new Set(settlingListed));
+  const notSettling = (key: string) =>
+    setSettling((current) => {
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
   /** Where focus goes once the rail has rendered after an action: a task's row, or the composer. */
   const [focusTask, setFocusTask] = useState<{
     key: string | null;
@@ -1068,7 +1120,11 @@ export function Rail({
       );
   };
 
-  const archive = (bot: Bot, task: Task, trigger: HTMLElement | null) => {
+  /**
+   * Settle a task. From the menu, a task with something running, queued or waiting asks "Stop and
+   * settle" first; from the circle (`fromCircle`) it settles nothing, stops nothing and says why.
+   */
+  const archive = (bot: Bot, task: Task, trigger: HTMLElement | null, fromCircle = false) => {
     const tasks = tasksByBot[bot.id] ?? [];
     const remaining = tasks.filter((other) => other.key !== task.key);
     // The row focus moves to: a task listed under the bot, never its main conversation, which has
@@ -1076,28 +1132,35 @@ export function Rail({
     const next = neighbour(tasksUnderBot(tasks), task.key);
     // Where the row was listed: a restored copy has the same keys, so the host sends it nowhere else.
     const shown = listedOn();
+    const wasOpen = selection.task?.key === task.key;
     const act = async (stop: boolean) => {
-      const { stoppedRun } = await bridge.invoke({
-        type: "archiveTask",
-        key: task.key,
-        stop,
-        stamp: await screenStamp(bridge, shown),
+      setSettling((current) => new Set(current).add(task.key));
+      let stoppedRun: boolean;
+      try {
+        ({ stoppedRun } = await bridge.invoke({
+          type: "archiveTask",
+          key: task.key,
+          stop,
+          stamp: await screenStamp(bridge, shown),
+        }));
+      } catch (failure) {
+        notSettling(task.key);
+        throw failure;
+      }
+      // Settled, said with Undo, which puts the task back where it was. The archive ends anything
+      // running in the task: a run that had just started, seen to end as stopped, is said instead.
+      runner.tell({
+        tone: "info",
+        text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
+        action: {
+          label: UNDO_SETTLE,
+          // The task that was open opens again.
+          onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }, wasOpen),
+        },
       });
-      setAnnouncement(TASK_SAID.archived(task.title));
-      // The gateway's archive ends anything running in the task: a run that had just started,
-      // seen to end as stopped on its own end event, is said here, with the way back.
-      if (stoppedRun)
-        runner.tell({
-          tone: "info",
-          text: TASK_SAID.stoppedByArchive,
-          action: {
-            label: TASK_MENU_WORDS.restore,
-            onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }),
-          },
-        });
       await afterRemoval(bot, task, remaining, next);
     };
-    const question = stopAndArchiveQuestion(task.title, bot.name);
+    const question = stopAndSettleQuestion(task.title, bot.name);
     const askStop = () =>
       setDialog({
         botId: bot.id,
@@ -1107,18 +1170,22 @@ export function Rail({
         onConfirm: () => act(true),
         returnTo: trigger,
       });
+    const busy = () => runner.tell({ tone: "danger", text: settleBusy(task.title) });
     if (isActive(task)) {
-      askStop();
+      if (fromCircle) busy();
+      else askStop();
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
-    // and the person gets the same question as for a task that was already working.
-    void runner.run(TASK_FAILED.archive(task.title), async () => {
+    // and the person gets the same answer as for a task that was already working.
+    void runner.run(SETTLE_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
-        if (failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE)) askStop();
-        else throw failure;
+        if (failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE)) {
+          if (fromCircle) busy();
+          else askStop();
+        } else throw failure;
       }
     });
   };
@@ -1166,13 +1233,17 @@ export function Rail({
     });
   };
 
+  /** Reopen a settled task (the engine's restore): `open` opens its conversation too. */
   const restore = (
     task: Pick<ArchivedTask, "key" | "title" | "botId"> & { archivedAt?: number | null },
+    open = false,
   ) => {
-    void runner.run(TASK_FAILED.restore(task.title), async () => {
+    notSettling(task.key);
+    void runner.run(SETTLE_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
       goneFromArchive(task);
-      setAnnouncement(TASK_SAID.restored(task.title));
+      if (open) openTask(task.botId, task.key);
+      setAnnouncement(SETTLE_SAID.restored(task.title));
       setFocusTask({ key: task.key, bot: task.botId });
     });
   };
@@ -1197,6 +1268,12 @@ export function Rail({
         endRename: (task) => {
           setRenaming(null);
           setFocusTask({ key: task.key, bot: task.botId });
+        },
+        settling,
+        onSettle: (task, trigger) => {
+          setMenu(null);
+          const bot = bots.find((each) => each.id === task.botId);
+          if (bot) archive(bot, task, trigger, true);
         },
       }
     : null;
@@ -1276,6 +1353,7 @@ export function Rail({
     open: archivedOpen.has(bot.id),
     onToggle: () => toggleArchived(bot.id),
     onMenu: openArchivedMenu,
+    onReopen: (task: ArchivedTask) => restore(task, true),
     drawnOn: shownStamp(connection),
   });
 
@@ -1519,6 +1597,12 @@ export function Rail({
     const without = shown.filter((other) => other !== id);
     const before = without[toIndex] ?? null;
     const restart = group === "list" && !manual;
+    // The rows glide to their new places from where they are drawn now.
+    holdRowPlaces(
+      document
+        .querySelector(`[data-drag-id="${CSS.escape(id)}"]`)
+        ?.closest<HTMLElement>(".bot-list") ?? null,
+    );
     if (restart) roster.setSort("manual");
     // One bot's move: every other bot keeps the place the arrangement holds, so another
     // device's moves made meanwhile survive.
@@ -1546,11 +1630,10 @@ export function Rail({
       setTip(null);
       setMenu(null);
     },
-    onDrop: (id, group, over, before) => {
-      const shown = (group === "pinned" ? arranged.pinned : arranged.list).map((bot) => bot.id);
-      moveBot(id, group, dropIndex(shown, id, over, before));
-    },
+    onDrop: moveBot,
   });
+  useRowMoves(listRef);
+  useAllBotsMotion(rosterRef, listRef, allBots.open, pictures);
 
   // A second press on the touch control that opened a menu closes it (`toggle`).
   const openBotMenu = (
@@ -1663,7 +1746,10 @@ export function Rail({
       event.preventDefault();
       const rect = row.getBoundingClientRect();
       if (row.classList.contains("archived-task")) {
-        row.click();
+        // A press reopens a settled task; its menu comes from the menu key, as a right-click's.
+        row.dispatchEvent(
+          new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+        );
         return;
       }
       const task = Object.values(tasksByBot)
@@ -1995,8 +2081,8 @@ export function Rail({
             { kind: "rule" as const },
             {
               kind: "item" as const,
-              label: "Archive task",
-              note: "Ends anything running in this task.",
+              label: "Settle task",
+              note: settleNote(only),
               icon: <ArchiveIcon />,
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
@@ -2182,8 +2268,8 @@ export function Rail({
             { kind: "rule" as const },
             {
               kind: "item" as const,
-              label: archiveWords(task),
-              ...(archiveNote(task) === null ? {} : { note: archiveNote(task)! }),
+              label: settleWords(task),
+              ...(settleNote(task) === null ? {} : { note: settleNote(task)! }),
               icon: <ArchiveIcon />,
               onSelect: () => {
                 close();
@@ -2214,11 +2300,11 @@ export function Rail({
     const bot = bots.find((each) => each.id === task.botId);
     const trigger = menu?.trigger ?? null;
     if (archivedMenuItems(interactive).length === 0 || !bot)
-      return [{ kind: "head", title: task.title, lines: [ARCHIVED_WORDS.group] }];
+      return [{ kind: "head", title: task.title, lines: [SETTLED_WORDS.group] }];
     return [
       {
         kind: "item",
-        label: TASK_MENU_WORDS.restore,
+        label: SETTLE_MENU_WORDS.restore,
         icon: <RestoreIcon />,
         onSelect: () => {
           setMenu(null);
@@ -2250,13 +2336,6 @@ export function Rail({
   };
 
   const draggable = !matches && !allBots.needle && roster.editable;
-  /** Where a dragged bot will land: the line before or after this row (F-624). */
-  const dropAt = (bot: Bot) =>
-    drag && drag.over === bot.id && drag.id !== bot.id
-      ? drag.before
-        ? "before"
-        : "after"
-      : undefined;
 
   /** A bot's tasks with its main conversation among them, listed or not yet. */
   const withMain = (bot: Bot) => {
@@ -2281,7 +2360,6 @@ export function Rail({
       <li
         key={bot.id}
         className="bot-group"
-        data-drop={place === "list" ? dropAt(bot) : undefined}
         data-drag-item={draggable && place === "list" ? "list" : undefined}
         data-drag-id={draggable && place === "list" ? bot.id : undefined}
       >
@@ -2361,7 +2439,6 @@ export function Rail({
     return (
       <li
         key={bot.id}
-        data-drop={dropAt(bot)}
         data-drag-item={draggable ? "pinned" : undefined}
         data-drag-id={draggable ? bot.id : undefined}
       >

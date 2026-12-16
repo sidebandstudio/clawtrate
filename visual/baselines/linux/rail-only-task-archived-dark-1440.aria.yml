@@ -29,7 +29,7 @@
         - listitem:
           - button "Main"
         - listitem:
-          - button "Archived"
+          - button "Settled"
   - status
   - button "Routines"
   - button "This Mac, running."

@@ -32,26 +32,32 @@
       - list "Otto's tasks":
         - listitem:
           - button "Weekly backup check, pinned, unread": Weekly backup check
+          - button "Settle Weekly backup check"
           - button "More for Weekly backup check"
         - listitem:
           - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
           - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
         - listitem:
           - button "Disk almost full on the media box"
+          - button "Settle Disk almost full on the media box"
           - button "More for Disk almost full on the media box"
         - listitem:
           - button "Certificate renewal warning"
+          - button "Settle Certificate renewal warning"
           - button "More for Certificate renewal warning"
         - listitem:
           - button "Router firmware"
+          - button "Settle Router firmware"
           - button "More for Router firmware"
         - listitem:
           - button "Printer offline again"
+          - button "Settle Printer offline again"
           - button "More for Printer offline again"
         - listitem:
           - button "Show all 15"
         - listitem:
-          - button "Archived"
+          - button "Settled"
   - status
   - button "Routines"
   - button "This Mac, running."
@@ -63,6 +69,6 @@
     - menuitem "Mark as unread"
     - menuitem "Copy link"
     - separator
-    - menuitem "Archive": Archive Ends anything running in this task.
+    - menuitem "Settle": Settle Find it again under Settled.
     - menuitem "Delete…"
 - status

@@ -64,12 +64,12 @@ test("F-563: a routine's runs are not rows in its bot's tasks until Show session
   await expect(runRows(page, "Marlow")).toHaveCount(1);
 });
 
-test("F-563: the Archived group lists another tool's archived session once the switch is on, and leaves it out again when off", async ({
+test("F-563: the Settled group lists another tool's settled session once the switch is on, and leaves it out again when off", async ({
   page,
 }) => {
   await openFixture(page, "scene=rail-write&bot=otto", "light");
-  await page.getByRole("button", { name: "Archived" }).click();
-  const archived = page.getByRole("list", { name: "Otto's archived tasks" });
+  await page.getByRole("button", { name: "Settled" }).click();
+  const archived = page.getByRole("list", { name: "Otto's settled tasks" });
   await expect(archived.getByTestId("archived-task")).toHaveCount(2);
   // The open group reads the list again when the switch changes.
   await showOthers(page, true);
