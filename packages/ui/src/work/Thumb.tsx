@@ -86,10 +86,14 @@ export function TaskFileThumb({
           ? smallPicture(shown.data, shown.mimeType)
           : null,
       )
+      // A version that can't be read or drawn leaves no earlier version's picture behind: the
+      // row goes back to its icon.
       .then((made) => {
-        if (live && made) setUrl(made);
+        if (live) setUrl(made);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) setUrl(null);
+      });
     return () => {
       live = false;
     };
