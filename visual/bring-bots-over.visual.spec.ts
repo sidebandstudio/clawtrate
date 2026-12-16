@@ -753,6 +753,46 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("start-unsure-notice"));
       });
 
+      test("F-765: a later run's notice above a start that couldn't be confirmed", async ({
+        page,
+      }) => {
+        let opened = await choose(page, theme);
+        await answers(page, { importStart: { importId: null, unconfirmed: true } });
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await expect(opened.getByTestId("bring-start-unsure")).toBeVisible();
+        await opened.getByRole("button", { name: "Close" }).click();
+        const shown = page.getByTestId("first-run");
+        await shown.getByRole("button", { name: "Bring them over" }).click();
+        opened = page.getByTestId("bring-bots-over");
+        await opened.getByRole("button", { name: "Bring over" }).click();
+        await answers(page, { importStart: { importId: "i1" } });
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await running(page, RUNNING);
+        await expect(opened.getByRole("heading", { name: "Bringing 4 bots over" })).toBeVisible();
+        await opened.getByRole("button", { name: "Close" }).click();
+        await expect(opened).toHaveCount(0);
+        await shown.getByRole("button", { name: "Make a new bot" }).waitFor();
+        await page.keyboard.press("Escape");
+        await answers(page, {
+          importResult: {
+            ...DONE,
+            status: "failed",
+            bots: DONE.bots.map((bot, at) => (at < 2 ? bot : { ...bot, botId: null })),
+          },
+        });
+        await running(page, null);
+        const notices = page.getByTestId("bring-notice");
+        await expect(notices).toHaveText([
+          /^Bringing bots over stopped partway\. 2 of 4 are here\./,
+          "We couldn't confirm whether the import started on this Mac. It may still be running.",
+        ]);
+        await picture(page, name("two-notices"));
+        await notices.first().getByRole("button", { name: "Close" }).click();
+        await expect(notices).toHaveText([
+          "We couldn't confirm whether the import started on this Mac. It may still be running.",
+        ]);
+      });
+
       test("an import whose end couldn't be read, its notice with the sheet closed", async ({
         page,
       }) => {

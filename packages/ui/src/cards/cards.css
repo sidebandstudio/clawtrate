@@ -121,7 +121,7 @@
   color: var(--accent);
 }
 
-.card .copy {
+:is(.card, .run-record) .copy {
   display: inline-grid;
   place-items: center;
   width: 24px;
@@ -135,21 +135,21 @@
   cursor: pointer;
 }
 
-.card .copy:hover {
+:is(.card, .run-record) .copy:hover {
   background: var(--bg-hover);
   color: var(--text);
 }
 
-.card .copy .icon {
+:is(.card, .run-record) .copy .icon {
   width: 13px;
   height: 13px;
 }
 
-.card .copy[data-copied="true"] {
+:is(.card, .run-record) .copy[data-copied="true"] {
   color: var(--accent);
 }
 
-.card .copy[data-copied="failed"] {
+:is(.card, .run-record) .copy[data-copied="failed"] {
   color: var(--danger);
 }
 
@@ -1546,7 +1546,7 @@
   text-align: center;
 }
 
-[data-input="touch"] .card .copy {
+[data-input="touch"] :is(.card, .run-record) .copy {
   width: 32px;
   height: 32px;
 }
@@ -1556,13 +1556,13 @@
 }
 
 /* The hit area is at least 44 px, extended invisibly where the drawing is smaller. */
-[data-input="touch"] .card .copy,
+[data-input="touch"] :is(.card, .run-record) .copy,
 [data-input="touch"] .card .link-button {
   position: relative;
   z-index: 1;
 }
 
-[data-input="touch"] .card .copy::after,
+[data-input="touch"] :is(.card, .run-record) .copy::after,
 [data-input="touch"] .card .link-button::after {
   content: "";
   position: absolute;

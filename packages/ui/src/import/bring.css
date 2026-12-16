@@ -221,22 +221,30 @@ p.fr-line.bring-folder-note {
   margin: 0;
 }
 
-/* The notice when a run ended with the sheet closed: one card at the window's foot. */
-.bring-notice {
+/* The notices when a run ended with the sheet closed: cards at the window's foot, stacked. */
+.bring-notices {
   position: fixed;
   bottom: 16px;
   left: 50%;
   z-index: 50;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: max-content;
   max-width: calc(100vw - 32px);
+  transform: translateX(-50%);
+}
+
+.bring-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
   padding: 10px 10px 10px 16px;
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
   box-shadow: var(--shadow-pop);
-  transform: translateX(-50%);
   animation: bring-notice-in 200ms var(--ease-out);
 }
 
@@ -249,6 +257,6 @@ p.fr-line.bring-folder-note {
 @keyframes bring-notice-in {
   from {
     opacity: 0;
-    transform: translate(-50%, 8px);
+    transform: translateY(8px);
   }
 }
