@@ -223,8 +223,9 @@ async function turn(page: Page, text: string) {
 /** A new task of Bracken's from the rail's New menu, open with its Details; its key. */
 async function newTask(page: Page): Promise<string> {
   await botRow(page, "Bracken").click();
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Bracken" }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Bracken /);
+  await page.getByTestId("new-task-row").click();
   await expect(page.getByTestId("composer-input")).toBeFocused();
   await turn(page, "Say hello");
   const current = page

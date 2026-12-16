@@ -36,6 +36,11 @@ const botRow = (page: Page, bot: string) =>
 async function openMain(page: Page, bot: string, url = own.url): Promise<void> {
   await page.goto(url);
   await botRow(page, bot).click();
+  // The bot opens where it was left; Main in its tasks is its main conversation.
+  await page
+    .getByRole("list", { name: `${bot}'s tasks` })
+    .getByTestId("main-task")
+    .click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 
@@ -468,8 +473,12 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
 }) => {
   await seedBot(own.url, "Chiffchaff");
   await openMain(page, "Chiffchaff");
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Chiffchaff" }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
+    "title",
+    /^New task for Chiffchaff /,
+  );
+  await page.getByTestId("new-task-row").click();
   const current = page
     .getByRole("list", { name: "Chiffchaff's tasks" })
     .locator('[data-testid="task"][aria-current="true"]');
@@ -686,8 +695,9 @@ test("F-282: #666 #743 the agent's copy of a message has the engine's note ahead
   await expect(said(page, HELLO)).toHaveCount(2);
 
   // A task's first message, from New task and from Start as new task, has the note too.
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Twite" }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Twite /);
+  await page.getByTestId("new-task-row").click();
   await expect(
     page
       .getByRole("list", { name: "Twite's tasks" })
