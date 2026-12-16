@@ -9598,7 +9598,8 @@ describe("the iOS app", () => {
 
   it(
     "on the engine: #3222: on iPhone, every choice of a five-choice question with long options can be read and pressed, with the keyboard closed and open",
-    { tags: ["engine"] },
+    // Each choice is reached twice, a Maestro flow or more each, at about a minute a flow.
+    { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {
       const { url, credential } = ownEngine();
       onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
