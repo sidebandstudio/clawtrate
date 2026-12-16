@@ -429,7 +429,8 @@ describe("a creation is owned before anything is awaited (D3)", () => {
       expect(client.state.creations.length).toBeLessThanOrEqual(MAX_CREATIONS);
       expect(gateway.calls("sessions.create").length).toBe(client.state.creations.length);
       const refused = (await Promise.race([Promise.all(asked.slice(-1)), sleep(30)])) as
-        Error[] | undefined;
+        | Error[]
+        | undefined;
       expect(refused?.[0]?.message).toMatch(/Too many|At most/);
     } finally {
       client.stop();

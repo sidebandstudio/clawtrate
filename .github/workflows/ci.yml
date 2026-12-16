@@ -88,13 +88,6 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@v6
-        with:
-          path: .cache
-          key: lint-cache-${{ hashFiles('package.json', 'eslint.config.js', '.prettierrc.json', '.prettierignore') }}-${{ github.sha }}
-          restore-keys: |
-            lint-cache-${{ hashFiles('package.json', 'eslint.config.js', '.prettierrc.json', '.prettierignore') }}-
-            lint-cache-
       - run: pnpm lint
 
   typecheck:
@@ -189,13 +182,14 @@ jobs:
           path: test-results/
           retention-days: 3
 
-  # What needs a Mac: the native helpers' tests, the desktop update tests, and Mac packaging. On a
-  # pull request it runs only when its own sources change (the changes job); every push runs it.
+  # What needs a Mac: the native helpers' tests and desktop update tests, run in parallel with
+  # macos-package. On a pull request it runs only when its own sources change (the changes job);
+  # every push runs it.
   macos:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -218,9 +212,27 @@ jobs:
       - run: pnpm exec vitest run apps/desktop/test/update/asar-trees.test.ts
         env:
           CLAWTRATE_ELECTRON_FS_TESTS: "1"
-      # Unsigned: no signing variables are set, so the app is signed ad hoc and not notarized.
-      # Pull requests build only the runner's architecture; pushes to main build both arm64 and x64.
       - run: pnpm test:desktop-updates
+
+  # Unsigned Mac packaging in parallel with macos tests: ad hoc signed and not notarized.
+  # Pull requests build only the runner's architecture; pushes to main build both arm64 and x64.
+  macos-package:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
       - run: pnpm package:mac
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
@@ -281,7 +293,7 @@ jobs:
       # passed only on its retry, so a flaky check is seen without opening every log.
       # A pull request's run leaves out the light tests that have a dark twin (their words are the
       # same); a push's run and a run by hand run every one.
-      - run: pnpm visual --shard=${{ matrix.shard }}/16 --reporter=list,github
+      - run: node tools/visual-shard.ts ${{ matrix.shard }} 16 --reporter=list,github
         env:
           CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}
       # What a failed or flaky check saw, as on the macos job: the actual text records, traces
@@ -423,8 +435,30 @@ jobs:
         run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
         env:
           CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
-      # Unsigned: no signing variables are set.
       - run: pnpm test:desktop-updates
+
+  # Unsigned Windows installer build, silent install, shortcut check, launch check, and silent
+  # uninstall, running in parallel with the Windows unit and update tests.
+  windows-package:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      # The repository's line endings, as on macOS and Linux.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      # Unsigned: no signing variables are set.
       - run: pnpm package:win
       # For inspection only: unsigned, and never a release.
       - uses: actions/upload-artifact@v7
@@ -596,9 +630,11 @@ jobs:
         test,
         e2e-engine,
         macos,
+        macos-package,
         visual-linux,
         engine-package,
         windows,
+        windows-package,
         keychain,
       ]
     if: always()

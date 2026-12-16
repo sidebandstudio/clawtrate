@@ -1048,7 +1048,11 @@ describe("an ended run while the next turn's reply streams (#2590)", () => {
 
 describe("a turn's reply's place", () => {
   type Step =
-    { bot: string } | { command: string } | { steer: string } | { from: string } | { end: true };
+    | { bot: string }
+    | { command: string }
+    | { steer: string }
+    | { from: string }
+    | { end: true };
   /** A turn of `steps` in the engine's order, as this client saw them happen. */
   const turn = (steps: Step[]) => {
     let ordinal = 1;

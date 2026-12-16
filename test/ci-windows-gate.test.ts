@@ -19,7 +19,8 @@ type Job = { if?: string; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
-const windows = workflow.jobs.windows!;
+const windowsJobs = [workflow.jobs.windows!, workflow.jobs["windows-package"]!];
+const windowsSteps = windowsJobs.flatMap((job) => job.steps);
 
 /** The built app, from the entries electron-vite builds for main, preload and engine utility. */
 const APP = [
@@ -99,18 +100,21 @@ const STEPS: { step: string; uses: string[] }[] = [
 
 describe("the windows job's gate", () => {
   it("runs the job when the changes job says so", () => {
-    expect(windows.if).toBe("needs.changes.outputs.windows == 'true'");
+    for (const job of windowsJobs) expect(job.if).toBe("needs.changes.outputs.windows == 'true'");
   });
 
   it("names what each of the job's steps uses", () => {
-    for (const step of windows.steps) {
+    for (const step of windowsSteps) {
       const text = stepText(step);
       const named = STEPS.filter((entry) => text.includes(entry.step));
       expect(named.length, `the windows step "${text.split("\n")[0]}" is named here once`).toBe(1);
     }
     for (const entry of STEPS) {
-      const steps = windows.steps.filter((step) => stepText(step).includes(entry.step));
-      expect(steps.length, `"${entry.step}" names one step of the windows job`).toBe(1);
+      const steps = windowsSteps.filter((step) => stepText(step).includes(entry.step));
+      expect(
+        steps.length,
+        `"${entry.step}" names at least one step of the windows jobs`,
+      ).toBeGreaterThanOrEqual(1);
     }
   });
 
@@ -118,9 +122,11 @@ describe("the windows job's gate", () => {
     const covered = new Set(tracked(...WINDOWS_PATHS.map((path) => `:(glob)${path}`)));
     const missing = new Set<string>();
     for (const entry of STEPS) {
-      const step = windows.steps.find((each) => stepText(each).includes(entry.step))!;
-      const tests =
-        (step.run ?? "").match(/\S+\.test\.ts/g)?.map((f) => f.replace(/^\.\//, "")) ?? [];
+      const matching = windowsSteps.filter((each) => stepText(each).includes(entry.step));
+      const tests = matching.flatMap(
+        (step) =>
+          (step.run ?? "").match(/\S+\.test\.ts/g)?.map((f) => f.replace(/^\.\//, "")) ?? [],
+      );
       const files = entry.uses.flatMap((path) => {
         const found = tracked(path);
         expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);

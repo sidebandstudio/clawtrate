@@ -319,7 +319,8 @@ describe("#take-name", () => {
     ];
     const second = planReply(history, tools);
     const edit = second.find((step) => step.kind === "tool") as
-      { id: string; arguments: { edits: unknown } } | undefined;
+      | { id: string; arguments: { edits: unknown } }
+      | undefined;
     const said = (steps: ReplyStep[]) =>
       steps.flatMap((step) => (step.kind === "text" ? [step.text] : [])).join("");
     if (!edit) return { edits: null, said: said(second) };

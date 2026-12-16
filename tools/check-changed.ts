@@ -1,9 +1,10 @@
 // Fast local pre-push check for files changed on the current branch relative to `origin/main`
-// (or a base ref passed as the first argument): runs ESLint and Prettier only on changed files,
+// (or a base ref passed as the first argument): runs oxlint and oxfmt on changed files,
 // typechecks affected workspaces with `tsgo`, and runs Vitest on related unit tests.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { checkMachinesBoxGuard } from "./lint.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -26,9 +27,13 @@ function gitLines(args: string[]): string[] {
   return out.split("\n").filter(Boolean);
 }
 
-function runStep(label: string, command: string, args: string[]): void {
+function binPath(name: string): string {
+  return join(ROOT, "node_modules/.bin", process.platform === "win32" ? `${name}.cmd` : name);
+}
+
+function runStep(label: string, command: string, args: string[], shell = false): void {
   const started = performance.now();
-  const result = spawnSync(command, args, { cwd: ROOT, stdio: "inherit" });
+  const result = spawnSync(command, args, { cwd: ROOT, stdio: "inherit", shell });
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (result.status !== 0) {
     process.stderr.write(`\n[check:changed] ${label} failed after ${seconds}s.\n`);
@@ -55,25 +60,22 @@ process.stdout.write(`[check:changed] Checking ${changed.length} changed files a
 
 const lintable = changed.filter((file) => /\.(ts|tsx|js|mjs|cjs)$/.test(file));
 if (lintable.length > 0) {
-  runStep("eslint", process.execPath, [
-    join(ROOT, "node_modules/eslint/bin/eslint.js"),
-    "--no-warn-ignored",
-    ...lintable,
-  ]);
+  runStep("oxlint", binPath("oxlint"), lintable, process.platform === "win32");
+  if (lintable.some((file) => file.startsWith("packages/machines/src/"))) {
+    const failures = checkMachinesBoxGuard();
+    if (failures.length > 0) {
+      process.stderr.write(`\n[check:changed] machines-guard failed:\n${failures.join("\n")}\n`);
+      process.exit(1);
+    }
+  }
 }
 
-const formattable = changed.filter(
-  (file) => !file.endsWith(".aria.yml") && file !== "pnpm-lock.yaml",
+runStep(
+  "oxfmt",
+  binPath("oxfmt"),
+  ["--check", "--no-error-on-unmatched-pattern", ...changed],
+  process.platform === "win32",
 );
-if (formattable.length > 0) {
-  runStep("prettier", process.execPath, [
-    join(ROOT, "node_modules/prettier/bin/prettier.cjs"),
-    "--check",
-    "--ignore-unknown",
-    "--no-error-on-unmatched-pattern",
-    ...formattable,
-  ]);
-}
 
 const tsChanged = changed.filter((file) => /\.(ts|tsx)$/.test(file));
 if (tsChanged.length > 0) {

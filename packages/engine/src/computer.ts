@@ -21,7 +21,8 @@ export type ComputerResult =
 
 /** Only the owner can ask for these. A preview never becomes an agent's screenshot. */
 export type ComputerPreview =
-  { status: "frame"; jpeg: string } | { status: "locked" | "display" | "recording" | "failed" };
+  | { status: "frame"; jpeg: string }
+  | { status: "locked" | "display" | "recording" | "failed" };
 
 /** Owned by the desktop app. Ending a run discards its picture and stops its driver. */
 export interface ComputerHost {

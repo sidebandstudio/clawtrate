@@ -20,9 +20,11 @@ export const SWITCHES = {
   test: "test",
   "e2e-engine": "e2e-engine",
   macos: "macos",
+  "macos-package": "macos",
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-package": "windows",
   keychain: "keychain",
 } as const;
 
@@ -54,8 +56,8 @@ export const KNOWN = [
   ".github",
   ".gitignore",
   ".npmrc",
-  ".prettierignore",
-  ".prettierrc.json",
+  ".oxfmtrc.json",
+  ".oxlintrc.json",
   "AGENTS.md",
   "CONTRIBUTING.md",
   "CREDITS.md",
@@ -70,7 +72,6 @@ export const KNOWN = [
   "e2e-engine",
   "e2e-packaged",
   "e2e-updates",
-  "eslint.config.js",
   "package.json",
   "packages",
   "playwright.engine.config.ts",
@@ -285,8 +286,8 @@ const OTHER_WORKFLOW_PATHS = [
   ".coderabbit.yaml",
   ".gitattributes",
   ".gitignore",
-  ".prettierignore",
-  ".prettierrc.json",
+  ".oxfmtrc.json",
+  ".oxlintrc.json",
 ];
 
 /** Non-TypeScript files that no tsconfig includes: typecheck skips them. */
@@ -330,7 +331,6 @@ export const NO_VISUAL_PATHS = [
   "playwright.updates.config.ts",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
-  "eslint.config.js",
 ];
 
 /** Files under `test/` that `e2e-engine` imports (temp folder helpers). */
@@ -359,11 +359,11 @@ export const NO_E2E_ENGINE_PATHS = [
   "tools/lint.ts",
   "tools/typecheck.ts",
   "tools/check-changed.ts",
+  "tools/visual-shard.ts",
   "tools/dev-gateway/test/**",
   "test/**",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
-  "eslint.config.js",
 ];
 
 /** A git :(glob) pathspec as a test of one path: `**` crosses folders, `*` and `?` do not. */

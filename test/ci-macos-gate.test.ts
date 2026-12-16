@@ -20,7 +20,8 @@ type Job = { if?: string; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
-const macos = workflow.jobs.macos!;
+const macosJobs = [workflow.jobs.macos!, workflow.jobs["macos-package"]!];
+const macosSteps = macosJobs.flatMap((job) => job.steps);
 
 /** The built app, from the entries electron-vite builds for main and preload. */
 const APP = [
@@ -81,20 +82,21 @@ const STEPS: { step: string; uses: string[] }[] = [
 
 describe("the macos job's gate", () => {
   it("runs the job when the changes job says so", () => {
-    expect(macos.if).toBe("needs.changes.outputs.macos == 'true'");
+    for (const job of macosJobs) expect(job.if).toBe("needs.changes.outputs.macos == 'true'");
   });
 
   it("names what each of the job's steps uses", () => {
-    for (const step of macos.steps) {
+    for (const step of macosSteps) {
       const text = step.uses ?? step.run ?? "";
       const named = STEPS.filter((entry) => text.includes(entry.step));
       expect(named.length, `the macos step "${text.split("\n")[0]}" is named here once`).toBe(1);
     }
     for (const entry of STEPS) {
-      const steps = macos.steps.filter((step) =>
-        (step.uses ?? step.run ?? "").includes(entry.step),
-      );
-      expect(steps.length, `"${entry.step}" names one step of the macos job`).toBe(1);
+      const steps = macosSteps.filter((step) => (step.uses ?? step.run ?? "").includes(entry.step));
+      expect(
+        steps.length,
+        `"${entry.step}" names at least one step of the macos jobs`,
+      ).toBeGreaterThanOrEqual(1);
     }
   });
 
@@ -102,8 +104,10 @@ describe("the macos job's gate", () => {
     const covered = new Set(tracked(...MACOS_PATHS.map((path) => `:(glob)${path}`)));
     const missing = new Set<string>();
     for (const entry of STEPS) {
-      const step = macos.steps.find((each) => (each.uses ?? each.run ?? "").includes(entry.step))!;
-      const tests = (step.run ?? "").match(/\S+\.test\.ts/g) ?? [];
+      const matching = macosSteps.filter((each) =>
+        (each.uses ?? each.run ?? "").includes(entry.step),
+      );
+      const tests = matching.flatMap((step) => (step.run ?? "").match(/\S+\.test\.ts/g) ?? []);
       const files = entry.uses.flatMap((path) => {
         const found = tracked(path);
         expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);

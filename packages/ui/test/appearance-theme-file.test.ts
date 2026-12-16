@@ -150,9 +150,7 @@ describe("F-774: an import", () => {
   });
 
   it("cleans a name: control characters out, 48 characters at most, and a missing one named", () => {
-    const read = readThemeFile(
-      file({ background: "#102030" }, { name: "Har\u0000bour‮\n\tnight" }),
-    );
+    const read = readThemeFile(file({ background: "#102030" }, { name: "Har\u0000bour‮\n\tnight" }));
     expect(read.ok && read.name).toBe("Harbournight");
     const long = readThemeFile(file({ background: "#102030" }, { name: "x".repeat(300) }));
     expect(long.ok && long.name).toBe("x".repeat(48));

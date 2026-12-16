@@ -8,7 +8,7 @@
   },
   "scripts": {
     "lint": "node tools/lint.ts",
-    "format": "prettier --write .",
+    "format": "oxfmt .",
     "typecheck": "node tools/typecheck.ts",
     "check:changed": "node tools/check-changed.ts",
     "test": "vitest run",
@@ -40,16 +40,12 @@
     "credits:build": "node tools/credits/src/generate.ts"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.2",
     "@types/node": "26.6.11",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
-    "eslint": "10.16.0",
-    "eslint-plugin-react-hooks": "7.1.1",
-    "globals": "17.15.0",
-    "prettier": "3.10.2",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0",
     "vitest": "5.1.2"
   }
 }

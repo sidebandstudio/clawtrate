@@ -52,7 +52,12 @@ export const REDACTED_SECRET = "__OPENCLAW_REDACTED__";
 
 /** One setting's value, as JSON. `null` as a staged value removes the setting. */
 export type SettingValue =
-  null | boolean | number | string | SettingValue[] | { [key: string]: SettingValue };
+  | null
+  | boolean
+  | number
+  | string
+  | SettingValue[]
+  | { [key: string]: SettingValue };
 
 /**
  * A setting's value as one read found it; `set` false when the config doesn't hold it. `other`
@@ -388,7 +393,9 @@ export type NumberControl = {
 
 /** What a setting's own schema node lets be changed here: a switch, a fixed list of values, or a number. */
 export type SettingControl =
-  { kind: "switch" } | { kind: "choice"; choices: Array<string | number> } | NumberControl;
+  | { kind: "switch" }
+  | { kind: "choice"; choices: Array<string | number> }
+  | NumberControl;
 
 /** A number's bounds from its node: `minimum`, `maximum`, their exclusive forms and `multipleOf`. */
 function numberControlOf(schema: Record<string, unknown>): NumberControl {

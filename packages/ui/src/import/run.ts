@@ -466,7 +466,8 @@ type Shown = Omit<UnresolvedStart, "canRetry"> & { on: string };
 
 /** What a read of a start found, as the host answers it. */
 type StartFound =
-  { state: "started"; importId: string } | { state: "refused" | "settled" | "no-receipt" | "gone" };
+  | { state: "started"; importId: string }
+  | { state: "refused" | "settled" | "no-receipt" | "gone" };
 
 /**
  * A read's answer, taken only in the plain shapes the host gives: anything else, nothing at all

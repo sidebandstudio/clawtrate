@@ -299,7 +299,9 @@ describe("what the skipped jobs run", () => {
   });
 
   it("the engine's suite and the Windows job import no iPhone code", () => {
-    const windows = workflow.jobs.windows!.steps.map((step) => step.run ?? "").join("\n");
+    const windows = [...workflow.jobs.windows!.steps, ...workflow.jobs["windows-package"]!.steps]
+      .map((step) => step.run ?? "")
+      .join("\n");
     const tests = [...new Set(windows.match(/[\w./-]+\.test\.ts/g) ?? [])];
     // The scripts the Windows job runs besides vitest, each by what it starts.
     const scripts = [...new Set(windows.match(/pnpm [\w:-]+/g) ?? [])].sort();
@@ -409,9 +411,12 @@ describe("the check's verdict", () => {
 
   it("passes when each job succeeded or was skipped as planned", () => {
     expect(verdict(needs({})).passed).toBe(true);
-    const skipped = verdict(needs({ macos: "false" }, { macos: "skipped" }));
+    const skipped = verdict(
+      needs({ macos: "false" }, { macos: "skipped", "macos-package": "skipped" }),
+    );
     expect(skipped.passed).toBe(true);
     expect(skipped.lines).toContain("ok   macos: skipped, not needed");
+    expect(skipped.lines).toContain("ok   macos-package: skipped, not needed");
   });
 
   it("fails on a failed or cancelled job, or one skipped that the plan needed", () => {

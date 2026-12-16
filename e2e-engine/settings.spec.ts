@@ -123,7 +123,8 @@ function keptLimit(run: string): number | null {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     const row = db.prepare("SELECT turn_limit_minutes FROM settings WHERE id = 1").get() as
-      { turn_limit_minutes: number } | undefined;
+      | { turn_limit_minutes: number }
+      | undefined;
     return row?.turn_limit_minutes ?? null;
   } finally {
     db.close();
