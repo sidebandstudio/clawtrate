@@ -638,7 +638,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         stamp: { gatewayId: here.gatewayId, target: here.target },
       });
       await expect(
-        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
+        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}(,|$)`) }),
         "A1: the local control is listed",
       ).toBeVisible({ timeout: MS.connected });
       // The setup link goes to the window alone: a failure says so without its words.
@@ -654,7 +654,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
       expect(answer.kind, "A1: the setup code pairs").toBe("connected");
       const bot = view
         .getByTestId("bot-list")
-        .getByRole("button", { name: new RegExp(`^${remoteBot}\\b`) });
+        .getByRole("button", { name: new RegExp(`^${remoteBot}(,|$)`) });
       await expect(bot, "A1: the paired computer's bot is listed").toBeVisible({
         timeout: MS.connected,
       });
@@ -666,7 +666,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         label: null,
       }));
       // Open where a person opens it, so the window keeps it as the chat it shows: that exact task.
-      if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+      if ((await bot.getAttribute("aria-current")) !== "true") await bot.click();
       const row = view.locator(`[data-testid="task"][data-key="${key}"]`);
       await expect(row, "A1: the new chat's row").toBeVisible({ timeout: MS.connected });
       await row.click();
@@ -740,7 +740,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         })
         .toEqual([1, 1]);
       await expect(
-        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
+        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}(,|$)`) }),
         `${label}: nothing of This Mac in the paired computer's view`,
       ).toHaveCount(0);
       // At once it says the paired computer's view syncs, long before a long wait's line: on that
@@ -822,7 +822,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         )
         .toEqual({ status: "connected", paired: false, kept: false });
       await expect(
-        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
+        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}(,|$)`) }),
         "B: the local control is listed",
       ).toBeVisible({ timeout: MS.connected });
       const body = await view.locator("body").innerText();
