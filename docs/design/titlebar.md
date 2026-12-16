@@ -10,6 +10,7 @@ It rewrote two earlier decisions: the Brand entry in `docs/decisions.md`, where 
 - **Settings** has a gear of its own, `GearIcon`, beside the connection card in the rail's footer, at every width. The gateway menu keeps its Settings item, and ⌘, (Ctrl+, elsewhere) opens it. `SettingsIcon`, the two sliders, stays for the iPhone app, which draws the desktop's icons from it.
 - **Gateway names** are kept in the host's storage under `gateway-names` ([`gateway-names.ts`](../../packages/core/src/gateway-names.ts)), beside the saved connection `{ url, token, suspended? }`, which has no label of its own. Section 4 says how.
 - **The macOS window** uses `titleBarStyle: "hiddenInset"` with `trafficLightPosition: { x: 13, y: 12 }` ([`main/index.ts`](../../apps/desktop/src/main/index.ts)), which centres the window controls in the 40 px title row. The title row is the drag band; `.rail-top` no longer pads for the controls.
+- **The Windows window** uses `titleBarStyle: "hidden"` with a 40 DIP `titleBarOverlay` ([`main/window-frame.ts`](../../apps/desktop/src/main/window-frame.ts)): no system title bar or menu bar, and Windows' own caption buttons over the title row's right end. The page names the row's fill in its `theme-color` meta tag ([`renderer/caption-color.ts`](../../apps/desktop/src/renderer/caption-color.ts)), and the main process recolours the buttons to match.
 - **The track.** Beta is `nightly` in code. `DesktopUpdateSnapshot.runningTrack` comes from the validated running version. It is null in a development build or when the version can't be read.
 
 ## 2. Layout
@@ -34,11 +35,21 @@ It rewrote two earlier decisions: the Brand entry in `docs/decisions.md`, where 
 
 The title bar costs 40 px of height. The brand can't share `.rail-top`: at the rail's 280 px, the window controls take 84 px and the four rail buttons take 152, which leaves 32 px. Moving the rail buttons would change more than was asked.
 
-On Windows the native title bar stays, so the brand appears under it. That is redundant but harmless. Windows chrome belongs to another contributor, and `[data-platform="win32"]` can hide the row later.
+### Windows
+
+```
+┌ [···] [mark] Clawtrate (Beta)  [⟳ Restart to Update]  ··· drag ···  [ – ][ □ ][ × ] ┐  40 DIP
+```
+
+- **The caption buttons** are Windows' own: minimize, maximize and close, 137 × 40 DIP at the window's top right. Windows draws them, so Snap layouts on maximize, double-click to maximize, Alt+Space and a right-click on the row (the system menu) all behave as in any Windows app. They take the row's fill and whichever of the app's two text colours reads better on it, by WCAG contrast. They follow a change of theme, and in a high-contrast theme they take the system's window and text colours.
+- **The row** reserves their room from `env(titlebar-area-*)`, so nothing in it slides under them, and it is as tall as they are: 40 DIP, which is 40 CSS px divided by the page's zoom, never less than 24 px. Its buttons stay 4 px clear of its top and foot, so their focus rings stay in the window. In full screen there are no caption buttons, and the row is 40 px and runs to the window's end.
+- **The window's menu.** With no menu bar, the row starts with a menu button (`···`, named "Menu") that opens the app's menu under itself: File, Edit, View, Window and Help. Alt pressed and let go on its own, and F10, open it from anywhere, with its first item chosen. Alt held for a shortcut, Shift+F10 and Ctrl+Alt open nothing. The menu's shortcuts work without it.
+- **Over the window.** Dialogs, their backdrops, Settings over the whole window, search, the Work drawer's scrim, Work in the whole window and Restarting start under the row, so nothing a press reaches sits under the caption buttons and no scrim dims the row they stand in.
+- **The connection screens** keep the row, with the menu button alone, and it drags the window in place of their own band.
 
 ### One pane (below 688 px: the phone, a narrow browser)
 
-- There is no title bar row, except in the Mac app. There the window controls stay at the top left, so the title row stays too: empty, 40 points tall and dragging the window. The controls keep their size in points when the page zooms in or out, so the row's height in CSS px is 40 divided by the page's zoom. The preload reads the zoom from Electron (`webFrame.getZoomFactor()`), and the renderer keeps it in `--window-zoom` on every resize, which a zoom always causes.
+- There is no title bar row, except in the desktop apps. In the Windows app the row stays for the caption buttons, as tall as they are, with the menu button alone. In the Mac app the window controls stay at the top left, so the title row stays too: empty, 40 points tall and dragging the window. The controls keep their size in points when the page zooms in or out, so the row's height in CSS px is 40 divided by the page's zoom. The preload reads the zoom from Electron (`webFrame.getZoomFactor()`), and the renderer keeps it in `--window-zoom` on every resize, which a zoom always causes.
 - The mark (24 px, without the wordmark) and the Beta pill sit at the left of `.rail-top` in the list view. Without the wordmark, the mark still says which app this is.
 - The update button follows them in its round form: 32 px, or 44 px on touch, the tap minimum. Its words are in its tooltip and accessible name. Routines, Sort, Search and "+" stay at the right. At 390 px that is 24 + 42 px of brand, the 44 px button and four 40 px ones, which fits in 366 px.
 - **The footer card and the gear now show on the phone too.** The round gear-with-dot button at the top left goes. A round button with a gear on it that opens a menu would contradict the new gear, and the card now carries the name, which is worth showing. The gateway menu opens upward from the card, as on the desktop.
@@ -114,13 +125,14 @@ The gateway menu gets "Rename gateway…" (or "Name this gateway…" when there 
 | Update button       | Update available · Downloading 42% · Checking download… · Restart to Update · Update downloaded · Restarting… · Installs on quit · Update unconfirmed · Couldn't check · Download failed · Couldn't install |
 | Its accessible name | The words, the version, then "Open Updates" when it opens Settings: "Update available: Clawtrate 0.1.2-beta.20261124.1. Open Updates"                                                                       |
 | Gear                | Settings, with the tooltip "Settings (⌘,)" ("Ctrl+," on Windows and Linux)                                                                                                                                  |
+| Windows menu button | Menu, with the tooltip "Menu (Alt)"                                                                                                                                                                         |
 | Menu item           | Rename gateway… / Name this gateway…                                                                                                                                                                        |
 | Dialog              | Rename gateway · Name this gateway · Name · For example, Devbox · Leave it empty to show the address. · Save · Cancel                                                                                       |
 
 ## 6. Accessibility
 
 - **Names.** The gear is a `button` named "Settings". The update button is a `button` whose name starts with its visible words, so voice control can say what it sees. The mark's image has `alt=""` because the word "Clawtrate" follows it. In the one-pane layout, where the word is hidden, the brand carries a visually hidden "Clawtrate".
-- **Focus.** The app's `:focus-visible` ring (2 px `--accent-line`, offset 2) applies to the update button and the gear. Neither has its own outline rules. Tab order: title bar, rail top, bots, the card, the gear, then the conversation.
+- **Focus.** The app's `:focus-visible` ring (2 px `--accent-line`, offset 2) applies to the update button, the gear and the Windows menu button. None has its own outline rules. Tab order: title bar, rail top, bots, the card, the gear, then the conversation.
 - **Not colour alone.** "Beta" is written. The ready button is filled and also says "Restart to Update". Warning states carry the warning mark and their own words. The card's state is in words whenever it isn't "Connected".
 - **Announcements.** One polite live region, outside the title bar so the phone has it too, speaks when the button appears and on each change of state, with the button's name less "Open Updates": "Update available: Clawtrate 0.2.0", "Restart to Update: Clawtrate 0.2.0", "Couldn't check". It never speaks progress ticks; Updates in Settings keeps its own 10% announcements.
 - **Restarting** is `aria-disabled`, not `disabled`, so it stays focusable and readable.
