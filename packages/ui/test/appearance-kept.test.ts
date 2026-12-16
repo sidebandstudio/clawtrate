@@ -721,6 +721,24 @@ describe("F-786: two windows on one device", () => {
     expect(b.store.picks()).toEqual([]);
   });
 
+  for (const action of ["edits", "removes"])
+    it(`clears picks when another window ${action} a theme without changing the selection`, () => {
+      const here = device();
+      const a = here.window();
+      const b = here.window();
+      const saved = a.store.keepDraft(DRAFT);
+      if (!saved.ok) throw new Error(saved.line);
+      b.deliver();
+      b.store.chooseTheme("ocean");
+      a.deliver();
+      expect(b.store.picks()).toHaveLength(1);
+      if (action === "edits") a.store.saveTheme({ ...saved.theme, name: "Dawn" }, "gallery");
+      else a.store.deleteTheme(saved.theme.id);
+      b.deliver();
+      expect(b.store.shownTheme().id).toBe("ocean");
+      expect(b.store.picks()).toEqual([]);
+    });
+
   it("expires the chat reversal when another window chooses a theme, even before the storage event", async () => {
     const here = device();
     const a = here.window();
@@ -1258,6 +1276,25 @@ describe("the saved theme limit", () => {
     checkBoth(here.storage, page.store);
   });
 
+  it("retries a full gallery save without applying the answer over a newer choice", async () => {
+    const { store } = full().window();
+    const { bridge, answer } = heldBridge();
+    const session = createDesignerSession(bridge);
+    const host = storeHost(store);
+    session.startNew(host);
+    session.type("a copper accent");
+    const pending = session.ask(host, CHOICE);
+    store.chooseTheme("ocean");
+    answer({ answer: DRAFT });
+    expect(await pending).toEqual({ failure: line("Harbour") });
+    store.deleteTheme(store.get().saved.at(-1)!.id);
+    const result = await session.ask(host, CHOICE);
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(store.shownTheme().id).toBe("ocean");
+    expect(store.get().saved[0]?.name).toBe("Harbour");
+    expect(result).toHaveProperty("saved");
+  });
+
   for (const fresh of [true, false])
     it(`leaves the refused ${fresh ? "New" : "Refine"} draft open and saves that answer on retry`, async () => {
       const here = full();
@@ -1351,6 +1388,60 @@ describe("a Studio design after leaving Appearance", () => {
     expect(session.notice()?.undo).toBeUndefined();
     expect(session.get().kept).toEqual([]);
   });
+
+  it("keeps another window's mode Undo when only a separate design arrives", async () => {
+    const { here, page, answer, job } = start();
+    const other = here.window();
+    const previous = other.store.get().mode;
+    const undo = localThemeReply(
+      "light",
+      other.store,
+      createDesignerSession(heldBridge().bridge),
+    )!.undo!;
+    expect(undo.available()).toBe(true);
+    page.sync();
+    answer({ answer: DRAFT });
+    await job;
+    other.deliver();
+    expect(other.store.get().mode).toBe("light");
+    expect(undo.available()).toBe(true);
+    undo.run();
+    expect(other.store.get().mode).toBe(previous);
+    expect(other.store.get().saved[0]?.name).toBe("Harbour");
+  });
+
+  it("keeps the editor's live colours when a separate design arrives", async () => {
+    const { page, answer, job } = start();
+    page.store.chooseTheme("ocean");
+    const theme = page.store.shownTheme();
+    page.store.previewTheme({ ...theme, dark: { ...theme.dark, accent: "#c09100" } }, "dark");
+    const painted = new Map(page.style);
+    expect(page.dataset.palette).toBe("preview");
+    answer({ answer: DRAFT });
+    await job;
+    expect(page.store.get().saved[0]?.name).toBe("Harbour");
+    expect(page.dataset.palette).toBe("preview");
+    expect(page.style).toEqual(painted);
+  });
+
+  for (const aside of [false, true])
+    it(`offers to export the ${aside ? "separate" : "applied"} design when storage fails`, async () => {
+      const { here, page, answer, job, session } = start();
+      if (aside) page.store.chooseTheme("ocean");
+      here.fail((key) => (key === "saved-themes" ? "throw" : undefined));
+      answer({ answer: DRAFT });
+      await job;
+      expect(openedStore(here.storage).get().saved).toEqual([]);
+      expect(session.get().turns[0]?.reply).toBe("Created Harbour for this session.");
+      expect(session.notice()).toMatchObject({
+        target: page.store.get().saved[0]!.id,
+        text: aside
+          ? "Studio finished “Harbour” for this session. Open it to use or export it."
+          : "Studio finished “Harbour” for this session. Export it to keep a copy.",
+      });
+      expect(!!session.notice()?.undo).toBe(!aside);
+      expect(page.store.shownTheme().id).toBe(aside ? "ocean" : session.notice()?.target);
+    });
 
   it("protects a choice made after a background refinement even from a stale Undo", async () => {
     const { page, answer, session, job, host } = start();

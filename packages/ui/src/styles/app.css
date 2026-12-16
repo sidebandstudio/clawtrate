@@ -5754,8 +5754,13 @@ button.settings-card-open:hover {
 }
 
 /* A phone showing Settings or Routines has no composer. Use the top of that pane. */
-.shell:has(> .rail-notice[data-studio]) {
+.shell[data-notice-slot] {
   grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* The first row collapses to zero when Studio has nothing to show. */
+.shell[data-notice-slot] > .main-pane {
+  grid-row: 2;
 }
 
 .shell > .rail-notice[data-studio] {

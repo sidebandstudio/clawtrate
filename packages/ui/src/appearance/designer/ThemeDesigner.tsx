@@ -294,17 +294,6 @@ export function DesignerCard({
       ),
     [session],
   );
-  // Open can point to a gallery result that was deliberately not applied. Bring its own
-  // button into view, without changing the theme or taking focus from a later interaction.
-  useEffect(() => {
-    const id = session.takeFocus();
-    if (!id || id === selectedTheme(host)) return;
-    const gallery = field.current?.closest(".ap-page");
-    const item = Array.from(gallery?.querySelectorAll<HTMLElement>("[data-theme-id]") ?? []).find(
-      (card) => card.dataset.themeId === id,
-    );
-    item?.querySelector<HTMLButtonElement>(".ap-choose")?.focus();
-  }, [session, host]);
   const selected = () => selectedTheme(host);
   const target = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, selected, selected);
   const turns = turnsFor(studio, target);

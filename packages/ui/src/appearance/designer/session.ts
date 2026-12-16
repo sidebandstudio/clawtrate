@@ -276,7 +276,9 @@ export function createDesignerSession(
   let serial = 0;
   // A checked design the store refused stays in this window. Sending the same draft again
   // retries the save without asking the agent for a different design.
-  let unsaved: { key: string; theme: DesignedTheme } | undefined;
+  let unsaved:
+    | { key: string; theme: DesignedTheme; galleryOnly: boolean; mark: string }
+    | undefined;
   let previousSuggestion = "";
   let explicitRefine = false;
   /** The question out now; null when none is. */
@@ -354,7 +356,7 @@ export function createDesignerSession(
       choice.effort,
       refine ? host.mark() : null,
     ]);
-    const retry = unsaved?.key === key ? unsaved.theme : undefined;
+    const retry = unsaved?.key === key ? unsaved : undefined;
     unsaved = undefined;
     change({
       asking: true,
@@ -374,7 +376,7 @@ export function createDesignerSession(
     let end: AgentAskEnd | "late" | "stopped" | undefined;
     try {
       end = retry
-        ? { answer: retry }
+        ? { answer: retry.theme }
         : await Promise.race([
             interrupted,
             bridge.invoke({
@@ -431,7 +433,11 @@ export function createDesignerSession(
       if (out !== asked) return { stopped: true };
     }
     // Follow newer writes even if their storage event has yet to reach this window.
-    const changed = revision() !== started;
+    // Making room in a full gallery retries only the save. A newer choice still wins,
+    // whether made during the question or while the answer waited for space.
+    const changed =
+      revision() !== started ||
+      (retry !== undefined && (retry.galleryOnly || retry.mark !== host.mark()));
     if (changed && (!host.saveAside || options.fromChat)) return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
@@ -442,7 +448,7 @@ export function createDesignerSession(
         ? host.refine(theme, checkedPicture)
         : host.keep(theme);
     if ("refused" in kept) {
-      unsaved = { key, theme };
+      unsaved = { key, theme, galleryOnly: changed, mark: host.mark() };
       return failed(kept.refused, theme.name);
     }
     const updated = refine && "copied" in kept && !kept.copied;
@@ -466,7 +472,13 @@ export function createDesignerSession(
     };
     const turns = [...state.turns.slice(-15), turn];
     if (away()) {
-      const result = { text: `Studio finished “${kept.name}”.`, target: turn.target };
+      const finished = `Studio finished “${kept.name}”`;
+      const text = !kept.session
+        ? `${finished}.`
+        : "undo" in kept
+          ? `${finished} for this session. Export it to keep a copy.`
+          : `${finished} for this session. Open it to use or export it.`;
+      const result = { text, target: turn.target };
       notice = result;
       if ("undo" in kept) {
         const savedAt = revision();

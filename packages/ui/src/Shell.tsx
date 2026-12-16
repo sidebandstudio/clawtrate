@@ -1783,6 +1783,7 @@ export function Shell({
   const railHidden =
     onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
   const aboveComposer = railHidden && !settingsShown && !routines;
+  const noticeSlot = railHidden && !aboveComposer;
   const studioNotice = <StudioNotice open={() => onOpenSettings("appearance")} />;
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
@@ -1803,6 +1804,7 @@ export function Shell({
     <>
       <div
         className="shell"
+        data-notice-slot={noticeSlot || undefined}
         ref={shellRef}
         data-panel={panelOpen && !routines && !settingsShown ? "open" : "closed"}
         data-view={
@@ -1893,7 +1895,7 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
-        {railHidden && !aboveComposer && studioNotice}
+        {noticeSlot && studioNotice}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (

@@ -912,9 +912,28 @@ for (const [size, theme] of [
       const notice = page.getByTestId("rail-notice");
       await expect(notice).toContainText("Studio finished “Midnight Gold”.");
       await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+      // The gallery opens before Studio knows which subscriptions can answer.
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        const waiting = new Promise<void>((resolve) => {
+          window.addEventListener("release-subscriptions", () => resolve(), { once: true });
+        });
+        fixture.invoke = async (command) => {
+          if (command.type === "listAskableSubscriptions") await waiting;
+          return invoke(command);
+        };
+      });
       await notice.getByRole("button", { name: "Open" }).click();
       const result = page.getByRole("button", { name: "Midnight Gold", exact: true });
       await expect(result).toBeFocused();
+      await expect(card).toHaveCount(0);
+      await ocean.focus();
+      await page.evaluate(() => window.dispatchEvent(new Event("release-subscriptions")));
+      await expect(card).toBeVisible();
+      await expect(ocean).toBeFocused();
       await expect(result).toHaveAttribute("aria-pressed", "false");
       await expect(ocean).toHaveAttribute("aria-pressed", "true");
       expect(await themeInUse(page)).toEqual(chosen);

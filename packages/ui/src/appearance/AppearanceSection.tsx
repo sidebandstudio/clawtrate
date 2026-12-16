@@ -29,6 +29,7 @@ import { downloadBytes } from "../work/download.ts";
 import type { Mode } from "./colour.ts";
 import type { Bubbles } from "./paint.ts";
 import { ThemeDesigner } from "./designer/ThemeDesigner.tsx";
+import { designerSession } from "./designer/session.ts";
 import { storeHost } from "./designer/store-host.ts";
 import { previewStyle } from "./preview.ts";
 import { appearanceStore, SESSION_LINE, useAppearance, type ModeChoice } from "./store.ts";
@@ -413,6 +414,21 @@ export function AppearanceSection() {
   const serial = useRef(0);
   const [savedOnly, setSavedOnly] = useState(false);
   const filtered = savedOnly && kept.length > 0;
+  const gallery = useRef<HTMLUListElement>(null);
+  const session = designerSession(useBridge());
+  // Open points to a separate result as soon as the gallery mounts. Waiting for
+  // subscriptions to load could steal focus after the person has moved on.
+  useEffect(() => {
+    const id = session.takeFocus();
+    if (!id || id === appearanceStore().shownTheme().id) return;
+    const opener = document.activeElement;
+    queueMicrotask(() => {
+      if (document.activeElement !== opener) return;
+      gallery.current
+        ?.querySelector<HTMLButtonElement>(`[data-theme-id="${CSS.escape(id)}"] .ap-choose`)
+        ?.focus();
+    });
+  }, [session]);
   // Each notice is its own, by count: two in the same millisecond are still two.
   const say = useCallback((next: Notice) => {
     const notice = { ...next, at: ++serial.current };
@@ -452,7 +468,7 @@ export function AppearanceSection() {
           Add theme
         </button>
       </div>
-      <ul className="ap-grid" aria-labelledby="ap-themes">
+      <ul ref={gallery} className="ap-grid" aria-labelledby="ap-themes">
         {(filtered ? kept : [...saved, ...THEMES]).map((theme) => (
           <ThemeCard
             key={theme.id}
