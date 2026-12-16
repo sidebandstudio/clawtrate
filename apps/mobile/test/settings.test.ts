@@ -1823,12 +1823,21 @@ describe("Providers in iPhone Settings on the engine", () => {
 });
 
 describe("F-206: Notifications in iPhone Settings", () => {
-  const connected = { ...initialState.connection, status: "connected" as const };
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    pushKinds: true,
+  };
   /** Settings on an engine, with what iOS last said about notifications. */
-  function open(said: Permission | null, showWords?: Push["showWords"]) {
+  function open(
+    said: Permission | null,
+    showWords?: Push["showWords"],
+    connection = connected,
+    offKinds: PushKind[] = [],
+  ) {
     const permission = createStore<Permission | null>(said);
     const ask = vi.fn();
-    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const choices = createStore<PushChoices>({ offKinds, off: [] });
     const setKind = vi.fn((kind: PushKind, on: boolean) =>
       choices.set({
         ...choices.get(),
@@ -1842,7 +1851,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
       setKind,
       showWords: showWords ?? null,
     } as unknown as Push;
-    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, { push });
+    const { renderer } = settings(vi.fn(), connection, null, () => {}, undefined, true, { push });
     return { renderer, permission, ask, setKind };
   }
   const texts = (renderer: ReactTestRenderer) =>
@@ -1893,6 +1902,26 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(setKind).toHaveBeenCalledExactlyOnceWith("finished", false);
     expect(host(renderer, "notifications-finished")[0]!.props.value).toBe(false);
     act(() => renderer.unmount());
+  });
+
+  it("F-786: on an engine that can't take kinds, their switches keep the saved values but can't change, with one grey line", () => {
+    const older = { ...connected, pushKinds: false };
+    const { renderer } = open("granted", undefined, older, ["failed"]);
+    press(renderer, "notifications");
+    const kinds = ["finished", "question", "approval", "failed", "routine"];
+    const switches = kinds.map((kind) => host(renderer, `notifications-${kind}`)[0]!);
+    expect(switches.map((each) => each.props.value)).toEqual([true, true, true, false, true]);
+    expect(switches.every((each) => each.props.disabled === true)).toBe(true);
+    expect(textOf(host(renderer, "notifications-kinds-not-yet")[0]!)).toBe(
+      "Choosing by kind isn't available yet.",
+    );
+    act(() => renderer.unmount());
+
+    const newer = open("granted", undefined, connected, ["failed"]).renderer;
+    press(newer, "notifications");
+    expect(host(newer, "notifications-failed")[0]!.props.disabled).toBe(false);
+    expect(host(newer, "notifications-kinds-not-yet")).toEqual([]);
+    act(() => newer.unmount());
   });
 
   it("off in iOS: says so first, then Open Settings opens Clawtrate's notification page", () => {

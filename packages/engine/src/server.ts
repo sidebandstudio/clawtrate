@@ -751,6 +751,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     send(connection, {
       t: "welcome",
       replyQuotes: true,
+      pushKinds: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,

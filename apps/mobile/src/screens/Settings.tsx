@@ -78,6 +78,7 @@ import {
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import type { Push, PushKind } from "../push.ts";
+import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
@@ -174,8 +175,12 @@ function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]>
   );
 }
 
-/** The page the Notifications row opens once they are on: what reaches this phone. */
-function NotificationsPage({ push }: { push: Push }) {
+/**
+ * The page the Notifications row opens once they are on: what reaches this phone. An engine whose
+ * welcome lacks `pushKinds` can't take the kinds, so their switches keep the phone's saved values
+ * but can't be changed, and they are sent once a newer engine connects.
+ */
+function NotificationsPage({ push, pushKinds }: { push: Push; pushKinds: boolean }) {
   const { offKinds } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
   return (
     <ScrollView testID="notifications-settings" contentContainerStyle={sheetBody}>
@@ -190,13 +195,23 @@ function NotificationsPage({ push }: { push: Push }) {
                 label={label}
                 on={!offKinds.includes(kind)}
                 line={line}
-                disabled={false}
+                disabled={!pushKinds}
                 onSwitch={(on) => push.setKind(kind, on)}
               />
             </View>
           </View>
         ))}
       </SettingsGroup>
+      {!pushKinds && (
+        <Txt
+          testID="notifications-kinds-not-yet"
+          size={S["text-sm"]}
+          color="text-muted"
+          style={{ paddingHorizontal: S["space-4"] }}
+        >
+          {NOT_YET.pushKinds}
+        </Txt>
+      )}
     </ScrollView>
   );
 }
@@ -897,7 +912,9 @@ export function Settings({
                     )}
                   </ScrollView>
                 )}
-                {page === "notifications" && push && <NotificationsPage push={push} />}
+                {page === "notifications" && push && (
+                  <NotificationsPage push={push} pushKinds={connection.pushKinds === true} />
+                )}
                 {page === "conversation" && (
                   <ScrollView testID="conversation-settings" contentContainerStyle={sheetBody}>
                     <SettingsGroup>

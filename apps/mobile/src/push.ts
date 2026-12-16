@@ -7,7 +7,8 @@
 // kept on this phone and off until turned on, gives the engine this install's key with the
 // address, and the names the extension titles a notification with (option B). The kinds and bots
 // switched off are kept on this phone and sent with the address; a set replaces what the engine
-// kept, so each one sends them all.
+// kept, so each one sends them all. The kinds go only to an engine whose welcome says `pushKinds`:
+// an older one refuses the whole set for a key it doesn't know, and the phone would get nothing.
 
 import { createStore, type Store } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
@@ -98,7 +99,7 @@ export function createPush(
         await engine.call("device.push.set", {
           address: registered,
           ...(key && words.get() && { key }),
-          ...(offKinds.length > 0 && { offKinds }),
+          ...(offKinds.length > 0 && engine.store.get().connection.pushKinds && { offKinds }),
           ...(off.length > 0 && { off }),
         });
     }

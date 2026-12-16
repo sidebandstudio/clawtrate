@@ -8,11 +8,15 @@ import { createPush } from "../src/push.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setUp(settings = new Map<string, string>(), said: Permission = "granted") {
+function setUp(
+  settings = new Map<string, string>(),
+  said: Permission = "granted",
+  pushKinds = true,
+) {
   vi.stubGlobal("fetch", async () => Response.json({ address: "address-1" }));
   const calls: { kind: string; payload: Record<string, unknown> }[] = [];
   const store = createStore({
-    connection: { gatewayId: "engine-1" },
+    connection: { gatewayId: "engine-1", pushKinds },
     bots: [
       { id: "bot-otto", name: "Otto" },
       { id: "bot-pip", name: "Pip" },
@@ -78,6 +82,26 @@ describe("F-786: notifications by kind on iPhone", () => {
     push.connected();
     await vi.waitFor(() =>
       expect(sets().at(-1)).toEqual({ address: "address-1", offKinds: ["question"] }),
+    );
+  });
+
+  it("go only to an engine whose welcome says it takes them, and to a newer one once it connects", async () => {
+    const settings = new Map<string, string>();
+    const first = setUp(settings);
+    first.push.setKind("finished", false);
+    first.push.setBot("bot-pip", false);
+    const { push, store, sets } = setUp(settings, "granted", false);
+    push.connected();
+    // An older engine refuses a set with a key it doesn't know, so the bots still go alone.
+    await vi.waitFor(() => expect(sets()).toEqual([{ address: "address-1", off: ["bot-pip"] }]));
+    store.set({ ...store.get(), connection: { ...store.get().connection, pushKinds: true } });
+    push.connected();
+    await vi.waitFor(() =>
+      expect(sets().at(-1)).toEqual({
+        address: "address-1",
+        offKinds: ["finished"],
+        off: ["bot-pip"],
+      }),
     );
   });
 
