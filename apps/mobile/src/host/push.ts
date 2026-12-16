@@ -17,8 +17,7 @@ export type PushSystem = {
   permission(): Promise<Permission>;
   /** The system's dialog, for alerts, sounds and the badge, and its answer. */
   ask(): Promise<Permission>;
-  /** Null where the app can't tell which APNs environment its token is for. */
-  registration(): Promise<ApnsRegistration | null>;
+  registration(): Promise<ApnsRegistration>;
 };
 
 /**
@@ -44,6 +43,18 @@ export function pushSender(built: string | undefined, device: SimulatorCheck): s
   if (!device.isSimulator()) return null;
   const standIn = device.simulatorEnvironment(DEV_PUSH_URL);
   return typeof standIn === "string" && LOOPBACK_URL.test(standIn) ? standIn : null;
+}
+
+/**
+ * The APNs environment of this install's token: the `aps-environment` its embedded profile names.
+ * Apple removes the profile from a build it distributes, TestFlight's included, and signs that
+ * build for production; a Simulator build has no profile either, and its tokens are the sandbox's.
+ */
+export function apnsEnvironment(
+  entitlement: ApnsRegistration["environment"] | null,
+  device: Pick<SimulatorCheck, "isSimulator">,
+): ApnsRegistration["environment"] {
+  return entitlement ?? (device.isSimulator() ? "development" : "production");
 }
 
 /** What a tapped notification names: the sender's custom keys (docs/design/push.md, 4.3). */

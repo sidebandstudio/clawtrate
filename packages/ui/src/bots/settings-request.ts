@@ -24,6 +24,8 @@ export function requestBotSettings(botId: string, part: BotSettingsPart): void {
 
 /** The job's field, open (`JobRow.tsx`). */
 export const JOB_FIELD = '[data-testid="bot-job-field"] textarea';
+/** "View personality", the row's one control when the job is a full personality (`JobRow.tsx`). */
+export const PERSONALITY_BUTTON = '[data-bs-job="personality"]';
 
 /** What a control on the settings page is, for a request: there and usable, there and disabled. */
 export type ControlState = "usable" | "disabled" | null;
@@ -51,6 +53,9 @@ export function settlement(
     if (field) return { focus: field, press: false };
     const row = control("[data-bs-job]");
     if (row === null) return null;
+    // A full personality's row has only "View personality", which opens it in another tab: the
+    // request lands on it and never presses it, so the pane stays where the request put it.
+    if (control(PERSONALITY_BUTTON) !== null) return { focus: PERSONALITY_BUTTON, press: false };
     return row === "usable"
       ? { focus: "[data-bs-job]", press: true }
       : { focus: null, press: false };

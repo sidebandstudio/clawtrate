@@ -7,14 +7,8 @@ import {
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useCallback, useContext, useState } from "react";
-import {
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-  type FlatListProps,
-} from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View, type FlatListProps } from "react-native";
+import { useHomeRefresh } from "../components/HomeRefresh.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
 import { FirstBot } from "./FirstBot.tsx";
@@ -503,10 +497,10 @@ export function Home({
   /** The round button at the top right: Search, pushed over Home. */
   onSearch: () => void;
 }) {
-  const { send, redact, sample, drafts } = useRuntime();
+  const { redact, sample, drafts } = useRuntime();
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
-  const [refreshing, setRefreshing] = useState(false);
+  const refresh = useHomeRefresh<Entry>(active);
   const actions = useBotActions({ state, kept, onNewTask, onProfile, onOpenBot, active });
   const vertical = useVerticalBar();
   const settingsValue = settingsButtonValue(state);
@@ -585,17 +579,6 @@ export function Home({
         {drawn()}
       </SwipeRow>
     );
-  };
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      // Connected, this reloads the bots and tasks; otherwise it reconnects now.
-      await send({ type: "retry" });
-    } catch {
-      // The strip says what went wrong.
-    } finally {
-      setRefreshing(false);
-    }
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
@@ -896,7 +879,7 @@ export function Home({
           setSwiped(null);
         }}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+        {...refresh}
         renderRow={({ item, index }, taskActions) => {
           const animate = active && visible.has(item.id);
           switch (item.kind) {
@@ -905,6 +888,7 @@ export function Home({
                 <View
                   style={{
                     flexDirection: "row",
+                    flexWrap: "wrap",
                     alignItems: "center",
                     paddingHorizontal: S["space-3"],
                     marginTop: index ? S["space-6"] : 0,
@@ -917,7 +901,7 @@ export function Home({
                     testID={`home-${item.id}`}
                     weight="strong"
                     size={S["text-lg"]}
-                    style={{ flex: 1 }}
+                    style={{ flexGrow: 1 }}
                   >
                     {item.name}
                   </Txt>

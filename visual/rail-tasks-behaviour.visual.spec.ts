@@ -327,7 +327,7 @@ type Fixture = {
   getState: () => { tasksByBot: Record<string, Array<{ key: string; unread: boolean }>> };
 };
 
-test("Settle: a task that starts working as Settle goes out gets the Stop and settle question, not an error", async ({
+test("F-769: Settle: a task that starts working as Settle goes out gets the Stop and settle question, not an error", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -364,7 +364,7 @@ test("Settle: a task that starts working as Settle goes out gets the Stop and se
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
 });
 
-test("Settle: the circle on a running, waiting or queued task settles nothing, stops nothing and asks nothing; it says why", async ({
+test("F-769: Settle: the circle on a running, waiting or queued task settles nothing, stops nothing and asks nothing; it says why", async ({
   page,
 }) => {
   for (const [botId, botName, title] of [
@@ -414,7 +414,7 @@ test("Settle: the circle on a running, waiting or queued task settles nothing, s
   }
 });
 
-test("Settle: a task that starts working as the circle's settle goes out says why in the ordinary notice, and nothing stops", async ({
+test("F-769 F-770: Settle: a task that starts working as the circle's settle goes out says why in the ordinary notice, and nothing stops", async ({
   page,
 }) => {
   await page.clock.install({ time: NOW });
@@ -468,7 +468,7 @@ test("Settle: a task that starts working as the circle's settle goes out says wh
   await expect(notice).toHaveCount(0);
 });
 
-test("Settle: a settle that really fails keeps the red notice with the task's name, and the row stays", async ({
+test("F-769: Settle: a settle that really fails keeps the red notice with the task's name, and the row stays", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -486,7 +486,7 @@ test("Settle: a settle that really fails keeps the red notice with the task's na
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(1);
 });
 
-test("Settle: the menu's note says the run ends while one runs, waits or is queued, and where the task goes otherwise", async ({
+test("F-769: Settle: the menu's note says the run ends while one runs, waits or is queued, and where the task goes otherwise", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -501,7 +501,7 @@ test("Settle: the menu's note says the run ends while one runs, waits or is queu
   ).toHaveAccessibleDescription("Find it again under Settled.");
 });
 
-test("Settle: when the settle stopped a run that had just started, the notice says so, with Undo", async ({
+test("F-769: Settle: when the settle stopped a run that had just started, the notice says so, with Undo", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");

@@ -26,7 +26,7 @@ async function openBot(page: Page, bot: string): Promise<void> {
   await expect(tasksOf(page, bot)).toBeVisible();
 }
 
-test("Settle: one press settles a task with Undo, Settled keeps it closed, and Reopen brings it back, as the engine keeps it across a reload", async ({
+test("F-769: Settle: one press settles a task with Undo, Settled keeps it closed, and Reopen brings it back, as the engine keeps it across a reload", async ({
   page,
 }) => {
   const botId = await seedBot(SHARED, "Primula");
@@ -77,7 +77,7 @@ test("Settle: one press settles a task with Undo, Settled keeps it closed, and R
   await expect(ferns).toHaveCount(1);
 });
 
-test("Settle: the circle on a working task stops nothing and settles nothing, and says why in an ordinary notice; the menu's Stop and settle still asks, then stops and settles it", async ({
+test("F-769: Settle: the circle on a working task stops nothing and settles nothing, and says why in an ordinary notice; the menu's Stop and settle still asks, then stops and settles it", async ({
   page,
 }) => {
   const botId = await seedBot(SHARED, "Quince");

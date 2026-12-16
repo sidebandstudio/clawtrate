@@ -11,6 +11,7 @@
 
 import { graphemes, guardMarks, mark } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
+import { withQuotes } from "./quotes.ts";
 import { readTask } from "../tools/read-task.ts";
 import type { Message } from "../types.ts";
 
@@ -248,7 +249,7 @@ export function taskHandoff(
   const entryOf = (message: Message): HandoffEntry => ({
     id: message.id,
     who: whoOf(record, task.botId, message),
-    text: message.text,
+    text: withQuotes(message.text, message.quotes),
     at: message.createdAt,
     files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
       (file) => file.name,

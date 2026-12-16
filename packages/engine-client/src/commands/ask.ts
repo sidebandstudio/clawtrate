@@ -14,7 +14,12 @@ export const ASK_COMMANDS = {
       const { answer } = (await client.call("agent.ask", payload)) as AgentAskAnswer;
       return { answer };
     } catch (error) {
-      if (error instanceof EngineRefusal) return { refused: error.reason };
+      if (error instanceof EngineRefusal) {
+        const { reason, kind } = error;
+        return kind === undefined || kind === "active-run"
+          ? { refused: reason }
+          : { refused: reason, kind };
+      }
       throw error;
     }
   },

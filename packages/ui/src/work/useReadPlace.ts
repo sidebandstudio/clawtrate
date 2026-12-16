@@ -180,14 +180,20 @@ export const artifactWhere = (request: ArtifactRequest): PlaceWhere => ({
 });
 
 /** Where a workspace file's place is kept: the gateway it is read on now, its task and its path. */
+export function fileWhere(
+  connection: { target: number; gatewayId: string | null },
+  source: ReaderSource,
+): PlaceWhere | null {
+  const { target, gatewayId } = connection;
+  const taskKey = source.key ?? (source.kind === "workspace" ? `bot:${source.botId}` : null);
+  if (taskKey === null) return null;
+  const fileKey =
+    source.kind === "task" ? `task:${source.path}` : `workspace:${source.botId}:${source.path}`;
+  return { gateway: { target, gatewayId }, taskKey, fileKey };
+}
+
+/** `fileWhere` for the connection as the reader opens: the reader is keyed by its file. */
 export function useFileWhere(bridge: ClawtrateBridge, source: ReaderSource): PlaceWhere | null {
-  const [where] = useState<PlaceWhere | null>(() => {
-    const { target, gatewayId } = bridge.getState().connection;
-    const taskKey = source.key ?? (source.kind === "workspace" ? `bot:${source.botId}` : null);
-    if (taskKey === null) return null;
-    const fileKey =
-      source.kind === "task" ? `task:${source.path}` : `workspace:${source.botId}:${source.path}`;
-    return { gateway: { target, gatewayId }, taskKey, fileKey };
-  });
+  const [where] = useState(() => fileWhere(bridge.getState().connection, source));
   return where;
 }

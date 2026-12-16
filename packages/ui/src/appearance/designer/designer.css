@@ -148,6 +148,11 @@
   font-size: 14px;
 }
 
+/* A quiet line under the conversation, spaced as its error line is. */
+.td-thread .td-none {
+  margin-top: 10px;
+}
+
 .td-composer {
   margin: 0;
   padding: 14px 12px 11px 15px;
@@ -255,6 +260,7 @@
 }
 
 .td-show {
+  flex: none;
   margin-left: auto;
 }
 
@@ -404,5 +410,12 @@
 
   .td-reply {
     flex-wrap: wrap;
+  }
+
+  /* The reply's words give way first: View in chat stays beside them while they still have room
+     for a few words, and goes under them only after that. */
+  .td-reply > span {
+    flex: 1 1 0;
+    min-width: 9em;
   }
 }

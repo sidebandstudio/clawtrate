@@ -25,6 +25,7 @@ import {
 import type { SecretBox } from "@clawtrate/core/node";
 import {
   createEngineClient,
+  createStartRecovery,
   DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
   engineLink,
@@ -35,6 +36,7 @@ import {
   type EngineClient,
   type EngineSocket,
   type PairedDevice,
+  type StartRecovery,
 } from "@clawtrate/engine-client";
 import {
   connect,
@@ -531,10 +533,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /** Each window's session, moved on a switch. On the machine, Try now reconnects at once. */
-  const sessions = new Set<{ inner: BridgeSession; policy: BridgePolicy }>();
-  const sessionOf = (policy: BridgePolicy): BridgeSession => {
-    if (!using()) return computers.session(policy);
-    const session = windowSession(client!, policy, false);
+  const sessions = new Set<{
+    inner: BridgeSession;
+    policy: BridgePolicy;
+    recovery: StartRecovery;
+  }>();
+  const sessionOf = (policy: BridgePolicy, recovery: StartRecovery): BridgeSession => {
+    if (!using()) return computers.session(policy, recovery);
+    const session = windowSession(client!, policy, false, undefined, recovery);
     return {
       ...session,
       apply: (command) => {
@@ -549,7 +555,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     for (const held of sessions) {
       const open = reopen ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
-      held.inner = sessionOf(held.policy);
+      held.inner = sessionOf(held.policy, held.recovery);
       for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     follow();
@@ -1113,8 +1119,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
     info: computers.info,
     policy: computers.policy,
-    session(policy) {
-      const held = { inner: sessionOf(policy), policy };
+    session(policy, recovery = createStartRecovery()) {
+      const held = { inner: sessionOf(policy, recovery), policy, recovery };
       sessions.add(held);
       return {
         apply: (command) => {

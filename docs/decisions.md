@@ -327,9 +327,9 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PPTX_THUMBS` 12: slide thumbnails a presentation's strip of slides draws at once, those near the strip's view; the others are numbered boxes until scrolled near
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
-  - `MAX_QUOTED_DRAFTS` 16: conversations whose unsent "Ask about this" passages one window keeps, in memory only; past it, the one left alone longest loses them
-  - `MAX_QUOTES` 5: passages one message can quote with "Ask about this"; one more is refused, and the reader says so. A send that fails while more were added brings its own back ahead of them, every one, up to twice this, and the composer says how many to remove before it sends
-  - `MAX_QUOTE_CHARS` 1,000: characters of one quoted passage; a longer selection is cut to its start, and the message and the composer say so
+  - `MAX_QUOTED_DRAFTS` 16: conversations whose unsent quotes one window keeps in memory. Past it, the one left alone longest loses them
+  - `MAX_QUOTES` 5: passages one message can quote from replies and the Work pane together. One more is refused, and the reader says so. A send that fails while more were added brings its own back ahead of them, every one, up to twice this, and the composer says how many to remove before it sends
+  - `MAX_QUOTE_CHARS` 1,000: characters in each passage and in each reply comment. A longer selection is cut to its start, and the message and the composer say so. The engine refuses a longer comment
   - `MAX_QUOTE_HEADING_CHARS` 80: characters of a heading's words a quote from a Word document carries as its place, cut with "…"
   - `MAX_QUOTE_SHEET_CHARS` 31: characters of a sheet's name a quote of its cells carries, on one line, without commas, colons or quotes (a sheet's own name is at most 31)
   - `MAX_QUOTE_TITLE_CHARS` 120: characters of the item's name a quoted passage carries, cut with "…"
@@ -357,7 +357,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - Step: `STEP`, its texts, error, ids, digest, inline raw, 8 paths, action facts
   - Run without its steps: `RUN`
   - Run: `RUN`, with a full task's steps
-  - Outgoing message: `OUTGOING`, text and 20 file names
+  - Outgoing message: `OUTGOING`, text, 20 file names and 5 reply quotes with comments
   - Question card: `QUESTION`, 3 questions × 8 options
   - Approval card: `APPROVAL`, command, 16 arguments, record
 
@@ -367,7 +367,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - Outbox: 16 outgoing messages
   - Questions: (4 pending + 4 settled) question cards
   - Approvals: (16 pending + 8 settled) approval cards
-  - History page: 200 items, plus 300 blocks, 16 pictures, 40 files a bot handed over and 40 sent files shared by the page
+  - History page: 200 items, plus 300 blocks, 16 pictures, 40 files a bot handed over, 40 sent files and 40 reply quotes shared by the page
   - Inter-session messages: 64 messages
   - Linked runs: 32 × (key 1,024 + a linked run)
   - Steer aliases: 16 × (key 1,024 + an id)
@@ -430,7 +430,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - Step: 40,000, today's figure plus headroom: 26,383 on 2026-11-29
   - Run without its steps: 200,000, today's figure plus headroom: 141,196 on 2026-11-29
   - Run: 5,000,000, today's figure plus headroom: 3,518,348 on 2026-11-29
-  - Outgoing message: 100,000, today's figure plus headroom: 67,878 on 2026-11-29
+  - Outgoing message: 150,000, today's figure plus headroom: 134,822 on 2026-12-15
   - Question card: 120,000, today's figure plus headroom: 81,509 on 2026-11-29
   - Approval card: 130,000, today's figure plus headroom: 88,109 on 2026-11-29
   - Per task: 30,000,000, today's figure plus headroom: 20,689,551 on 2026-11-29

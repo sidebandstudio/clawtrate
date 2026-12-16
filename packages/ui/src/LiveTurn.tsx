@@ -4,6 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
@@ -33,6 +34,8 @@ import { CloseIcon, WarnIcon } from "./icons.tsx";
 import {
   botOfSession,
   endingOf,
+  folderExplains,
+  folderWords,
   replyCutOff,
   steersMayRun,
   handoffLines,
@@ -132,6 +135,7 @@ export function OutgoingBubble({
       data-mode={message.mode}
     >
       {/* Passages quoted with "Ask about this" stand above the words. */}
+      {message.quotes && <SentReplyQuotes messageKey={message.id} quotes={message.quotes} />}
       <PersonText
         text={message.text}
         bubble={(words) => (
@@ -493,6 +497,7 @@ function RunEndingCard({
       </div>
     );
   }
+  if (folderExplains(folderWords(bot), run.error?.message)) return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // On the engine, what the bot runs on now.

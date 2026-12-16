@@ -10,7 +10,7 @@ import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { OpenSettings } from "../../settings-close.ts";
 import { askableOf, choiceOf } from "./choices.ts";
 import type { ThemeDesignerHost } from "./host.ts";
-import { designerSession } from "./session.ts";
+import { designerSession, replyFor } from "./session.ts";
 import { storeHost } from "./store-host.ts";
 import { NO_AGENT_LINE } from "./ThemeDesigner.tsx";
 
@@ -47,7 +47,11 @@ export function withThemeRow(rows: readonly MenuRow[]): MenuRow[] {
 
 /** What a `/theme` sent from the box came to, for the box to show. */
 export type ThemeCommandEnd =
-  | { saved: { name: string; undo(): void } }
+  /**
+   * `line` is what to say in place of "Saved NAME" when storage didn't keep it; `undo` gives the
+   * store's line when the Undo is for this session only.
+   */
+  | { saved: { name: string; line?: string; undo(): string | undefined } }
   | { failure: string }
   | { opened: true }
   | { stopped: true };
@@ -111,7 +115,12 @@ export function useThemeCommand() {
       const end = await session.ask(designerHost, choice, { words, fresh: true });
       if ("kept" in end) {
         const { turn } = end;
-        return { saved: { name: end.kept.name, undo: () => session.undoTurn(turn) } };
+        const undo = () => session.undoTurn(turn);
+        return {
+          saved: end.kept.session
+            ? { name: end.kept.name, line: replyFor(false, end.kept.name, true), undo }
+            : { name: end.kept.name, undo },
+        };
       }
       if ("failure" in end) return { failure: end.failure };
       if ("busy" in end) return { failure: ASK_BUSY_LINE };

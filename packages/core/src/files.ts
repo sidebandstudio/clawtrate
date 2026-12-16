@@ -415,7 +415,7 @@ export type FileRead =
       file?: { bytes: number; transfer: FileTransferStart };
     }
   | { status: "missing"; facts: FileFacts | null }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string; retryable?: boolean };
 
 /** The checkout's comparison for one file (`sessions.diff`). */
 export type CheckoutDiff =

@@ -715,6 +715,7 @@ export function RoutinesView({
   workLinks,
   narrow,
   phone,
+  openBot = null,
 }: {
   state: ClawtrateState;
   info: HostInfo;
@@ -729,6 +730,8 @@ export function RoutinesView({
   narrow: boolean;
   /** One pane: the view switch offers List and Day, and Back goes to the bots. */
   phone: boolean;
+  /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
+  openBot?: string | null;
 }) {
   const now = useNow();
   const bridge = useBridge();
@@ -920,9 +923,21 @@ export function RoutinesView({
   const live = shown && !deleted ? shown.routine : null;
   // The list is complete for a bot's usual zone only when nothing of the engine's is left out.
   const complete = store.omitted === 0;
+  // A new routine is for the bot chosen here; with All bots, the bot that is open, if the rail
+  // lists it; else the default bot, else the first.
+  const startingBot = () => {
+    const listed = listedBots(state);
+    return (
+      nav.bot ??
+      (
+        listed.find((each) => each.id === openBot) ??
+        listed.find((each) => each.isDefault) ??
+        listed[0]
+      )?.id
+    );
+  };
   const startFrom = (template: RoutineTemplate) => {
-    const botId =
-      nav.bot ?? (listedBots(state).find((each) => each.isDefault) ?? listedBots(state)[0])?.id;
+    const botId = startingBot();
     if (botId)
       edit({
         mode: "new",
@@ -941,8 +956,7 @@ export function RoutinesView({
   };
   /** A new routine that runs once, at nine on `day`, or in an hour when that has passed. */
   const onDay = (day: number) => {
-    const botId =
-      nav.bot ?? (listedBots(state).find((each) => each.isDefault) ?? listedBots(state)[0])?.id;
+    const botId = startingBot();
     if (!botId) return;
     const nine = day + 9 * 3_600_000;
     const at = nine > now ? nine : Math.ceil((now + 1) / 3_600_000) * 3_600_000;
@@ -1049,7 +1063,20 @@ export function RoutinesView({
                 : undefined
             }
             data-testid="new-routine"
-            onClick={() => edit({ mode: "new", botId: nav.bot })}
+            onClick={() => {
+              // With All bots the bot isn't fixed: one that leaves while the form is open gives
+              // way to another, as with no bot open.
+              const botId = startingBot();
+              edit(
+                nav.bot === null && botId
+                  ? {
+                      mode: "new",
+                      botId: null,
+                      from: newDraft(botId, store.routines, now, complete),
+                    }
+                  : { mode: "new", botId: nav.bot },
+              );
+            }}
           >
             <PlusIcon />
             <span>New routine</span>
