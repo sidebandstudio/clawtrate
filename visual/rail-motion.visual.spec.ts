@@ -178,6 +178,101 @@ const ONLY_TRANSFORM_AND_OPACITY = (properties: string[]) =>
     true,
   );
 
+/**
+ * Every new animation of the rail held where it starts, as it is made, until `letGo`: a glide (or
+ * an easing) is read where it starts, however slow the runner is. `made` lists the glides that
+ * move a row (a still hold, of no length, is not one).
+ */
+async function holdAtStart(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    const made: { id: string; bot: string | undefined }[] = [];
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      const duration = Number(animation.effect!.getComputedTiming().duration);
+      if (["rail-row-move", "rail-reveal"].includes(animation.id) && duration > 0) {
+        animation.pause();
+        animation.currentTime = 0;
+        made.push({ id: animation.id, bot: (this as HTMLElement).dataset.dragId });
+      }
+      return animation;
+    };
+    Object.assign(window, {
+      made,
+      letGo: () => {
+        Element.prototype.animate = animate;
+        for (const each of document.getAnimations())
+          if (["rail-row-move", "rail-reveal"].includes(each.id)) each.finish();
+      },
+    });
+  });
+}
+const glidesMade = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { made: { id: string; bot?: string }[] }).made
+      .filter((each) => each.id === "rail-row-move")
+      .map((each) => each.bot),
+  );
+const letGo = (page: Page) =>
+  page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+/** Two frames drawn: a glide waiting on the next frame has had it. */
+const twoFrames = (page: Page) =>
+  page.evaluate(async () => {
+    for (const _ of [1, 2]) await new Promise((done) => requestAnimationFrame(done));
+  });
+
+/**
+ * The gateway's answers to a change of the bots' order held until `orderWrites(page, "answer")` or
+ * `orderWrites(page, "refuse")`: the order the gateway keeps is drawn only once it answers.
+ */
+async function holdOrderWrites(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    type Bridge = { invoke(command: { type: string }): Promise<unknown> };
+    const fixture = (window as unknown as { clawtrateFixture: Bridge }).clawtrateFixture;
+    const invoke = fixture.invoke.bind(fixture);
+    const waiting: { answer: () => void; refuse: () => void }[] = [];
+    fixture.invoke = (command) =>
+      command.type === "changeSidebar"
+        ? new Promise((resolve, reject) =>
+            waiting.push({
+              answer: () => void invoke(command).then(resolve, reject),
+              refuse: () => reject(new Error("The gateway refused the change.")),
+            }),
+          )
+        : invoke(command);
+    Object.assign(window, {
+      orderWrites: {
+        count: () => waiting.length,
+        answer: () => waiting.splice(0).forEach((each) => each.answer()),
+        refuse: () => waiting.splice(0).forEach((each) => each.refuse()),
+      },
+    });
+  });
+}
+const orderWrites = (page: Page, what: "count" | "answer" | "refuse") =>
+  page.evaluate(
+    (what) =>
+      (
+        window as unknown as {
+          orderWrites: Record<"count" | "answer" | "refuse", () => number | undefined>;
+        }
+      ).orderWrites[what](),
+    what,
+  );
+/** Where each row of the list is drawn, by name, top first: what a person sees, whatever the order. */
+const drawnPlaces = (page: Page) =>
+  page.locator(".rail-roster > .bot-group").evaluateAll((rows) =>
+    Object.fromEntries(
+      rows
+        .map((row) => ({
+          name: row.querySelector(".bot .bot-name")?.textContent ?? "",
+          top: Math.round(row.getBoundingClientRect().top),
+        }))
+        .sort((a, b) => a.top - b.top)
+        .map((each) => [each.name, each.top]),
+    ),
+  );
+
 test.describe("the bot list's motion", () => {
   test.use(contextFor(WIDE, "dark"));
 
@@ -358,6 +453,83 @@ test.describe("the bot list's motion", () => {
     await expect(bot(page, "Juniper")).toBeFocused();
   });
 
+  test("on the gateway's order, a drop and a move by key glide once the gateway answers: the rows wait where they are drawn, and a refused move glides back", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+    await holdOrderWrites(page);
+    await holdAtStart(page);
+    const before = await listOrder(page);
+    const third = before[2]!;
+    const thirdId = await item(page, third).getAttribute("data-drag-id");
+    // Dropped over the first place. The list turns to the person's own order at once, but until
+    // the gateway answers nothing glides and every row stays where it was drawn.
+    const from = await press(page, bot(page, third));
+    const top = (await bot(page, before[0]!).boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, top.y + 4, { steps: 8 });
+    await expect.poll(() => standingAside(page)).toBeGreaterThan(1);
+    await page.mouse.up();
+    const dropped = await drawnPlaces(page);
+    expect(Object.keys(dropped)[0]).toBe(third);
+    expect(await orderWrites(page, "count")).toBe(1);
+    await twoFrames(page);
+    expect(await glidesMade(page)).toEqual([]);
+    expect(await drawnPlaces(page)).toEqual(dropped);
+    // Answered: the new order is drawn, and the rows glide to their places from there.
+    await orderWrites(page, "answer");
+    await expect.poll(() => listOrder(page)).toEqual(Object.keys(dropped));
+    await expect.poll(() => glidesMade(page)).toContain(thirdId);
+    expect(await drawnPlaces(page)).toEqual(dropped);
+    await letGo(page);
+    await allStill(page);
+    await evenlyPlaced(page);
+
+    // By key: no glide until the answer, then the rows glide to their new places.
+    await holdAtStart(page);
+    const dropOrder = await listOrder(page);
+    const moving = dropOrder[1]!;
+    await bot(page, moving).focus();
+    const keyed = await drawnPlaces(page);
+    await page.keyboard.press("Alt+Shift+ArrowDown");
+    await expect.poll(() => orderWrites(page, "count")).toBe(1);
+    await twoFrames(page);
+    expect(await glidesMade(page)).toEqual([]);
+    expect(await listOrder(page)).toEqual(dropOrder);
+    await orderWrites(page, "answer");
+    await expect.poll(() => listOrder(page)).not.toEqual(dropOrder);
+    expect((await listOrder(page))[2]).toBe(moving);
+    await expect.poll(async () => (await glidesMade(page)).length).toBeGreaterThan(1);
+    expect(await drawnPlaces(page)).toEqual(keyed);
+    await letGo(page);
+    await allStill(page);
+    await evenlyPlaced(page);
+    await expect(bot(page, moving)).toBeFocused();
+
+    // Refused: the order stays, and the row glides back from where it was let go.
+    await holdAtStart(page);
+    const now = await listOrder(page);
+    const last = now.at(-1)!;
+    const lifted = await press(page, bot(page, last));
+    const head = (await bot(page, now[0]!).boundingBox())!;
+    await page.mouse.move(lifted.x + lifted.width / 2, head.y + 4, { steps: 8 });
+    await expect.poll(() => standingAside(page)).toBeGreaterThan(1);
+    await page.mouse.up();
+    const letOff = await drawnPlaces(page);
+    await twoFrames(page);
+    expect(await glidesMade(page)).toEqual([]);
+    expect(await drawnPlaces(page)).toEqual(letOff);
+    await orderWrites(page, "refuse");
+    await expect
+      .poll(() => glidesMade(page))
+      .toContain(await item(page, last).getAttribute("data-drag-id"));
+    expect(await listOrder(page)).toEqual(now);
+    expect(await drawnPlaces(page)).toEqual(letOff);
+    await letGo(page);
+    await allStill(page);
+    await evenlyPlaced(page);
+    expect(await listOrder(page)).toEqual(now);
+  });
+
   test("All bots eases the rows in on opening and the open bot's tasks back on closing, on the design's timing; pressed again mid-way, it ends shown and still", async ({
     page,
   }) => {
@@ -415,6 +587,108 @@ test.describe("the bot list's motion", () => {
     await page.getByRole("button", { name: "Show all 16 bots" }).click();
     await allStill(page);
     await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
+  });
+
+  test("All bots closed while rows are still arriving: each eases back from where it is drawn, faint and raised as it waits", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await crowd(page, 16);
+    await holdAtStart(page);
+    await page.getByRole("button", { name: "Show all 16 bots" }).click();
+    // Held as they start: the rows after the first few wait their turn, drawn faint and raised.
+    const arriving = await page.locator(".rail-roster > .bot-group").evaluateAll((rows) =>
+      rows
+        .filter((row) =>
+          row
+            .getAnimations()
+            .some(
+              (each) =>
+                each.id === "rail-reveal" && Number(each.effect!.getComputedTiming().delay) > 0,
+            ),
+        )
+        .map((row) => {
+          const style = getComputedStyle(row);
+          return [(row as HTMLElement).dataset.dragId, style.opacity, style.transform] as const;
+        }),
+    );
+    expect(arriving.length).toBeGreaterThan(0);
+    for (const [, opacity] of arriving) expect(Number(opacity)).toBeLessThan(0.5);
+    await page.getByRole("button", { name: "Back to tasks" }).click();
+    await expect(page.locator(".rail-tasks")).toBeVisible();
+    // Closed: those still in the list's view ease back from where they were drawn, not from a set
+    // place. (Out of view, none eases.)
+    const after = await page.locator(".rail-roster > .bot-group").evaluateAll((rows) => {
+      const view = document.querySelector(".rail-roster")!.getBoundingClientRect();
+      return Object.fromEntries(
+        rows
+          .filter((row) => row.getBoundingClientRect().top < view.bottom)
+          .map((row) => {
+            const style = getComputedStyle(row);
+            return [(row as HTMLElement).dataset.dragId, [style.opacity, style.transform]];
+          }),
+      );
+    });
+    const stayed = arriving.filter(([id]) => after[id!]);
+    expect(stayed.length).toBeGreaterThan(0);
+    for (const [id, opacity, transform] of stayed) expect(after[id!]).toEqual([opacity, transform]);
+    await letGo(page);
+    await allStill(page);
+    await evenlyPlaced(page);
+  });
+
+  test("a row lifted while it is still arriving ends its arrival and follows the pointer at once", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await crowd(page, 16);
+    await holdAtStart(page);
+    await page.getByRole("button", { name: "Show all 16 bots" }).click();
+    // A row in view still waiting its turn, drawn faint and raised.
+    const id = await page.locator(".rail-roster > .bot-group").evaluateAll((rows) => {
+      const view = document.querySelector(".rail-roster")!.getBoundingClientRect();
+      return rows
+        .filter((row) => {
+          const at = row.getBoundingClientRect();
+          return at.top > view.top && at.bottom < view.bottom;
+        })
+        .find((row) =>
+          row
+            .getAnimations()
+            .some(
+              (each) =>
+                each.id === "rail-reveal" && Number(each.effect!.getComputedTiming().delay) > 0,
+            ),
+        )?.dataset.dragId;
+    });
+    expect(id).toBeTruthy();
+    const row = page.locator(`.bot-group[data-drag-id="${id}"]`);
+    const box = (await row.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 12, { steps: 4 });
+    await expect(row).toHaveAttribute("data-dragged", "");
+    // In hand: no row of the list is still arriving, and the row is drawn whole where the
+    // pointer took it.
+    await expect
+      .poll(() =>
+        page
+          .locator(".rail-roster > .bot-group")
+          .evaluateAll(
+            (rows) =>
+              rows.filter((each) => each.getAnimations().some((one) => one.id === "rail-reveal"))
+                .length,
+          ),
+      )
+      .toBe(0);
+    await expect(row).toHaveCSS("opacity", "1");
+    await expect
+      .poll(async () => Math.round((await row.boundingBox())!.y - box.y))
+      .toBeGreaterThanOrEqual(12);
+    await page.mouse.up();
+    await letGo(page);
+    await allStill(page);
+    await evenlyPlaced(page);
   });
 
   test("a move by key while a row is held puts the drag back: the drop moves nothing more", async ({
@@ -514,9 +788,20 @@ test.describe("the bot list's motion", () => {
       expect(seen.most).toBe(0);
       expect(seen.properties).toEqual([]);
     });
+  });
+
+  test.describe("with the system's motion on", () => {
+    test.use({ reducedMotion: "no-preference" });
 
     test("the app's own Reduce motion setting holds it as still", async ({ page }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&motion=reduce`);
+      // The system asks for nothing; the app's own setting is applied before anything moves.
+      expect(
+        await page.evaluate(() => ({
+          system: matchMedia("(prefers-reduced-motion: reduce)").matches,
+          app: document.documentElement.dataset.motion,
+        })),
+      ).toEqual({ system: false, app: "reduce" });
       await watchMotion(page);
       await bot(page, "Otto").focus();
       await page.keyboard.press("Alt+Shift+ArrowDown");
@@ -644,10 +929,16 @@ test.describe("a hundred bots", () => {
       const row = (id: string) => roster.querySelector(`[data-bot="${id}"]`);
       const kept = row("crowd-1");
       const otto = row("otto");
+      const all = roster.querySelectorAll(".bot-group").length;
       const filter = await painted(() => type("helper 0"));
       const filtering = { kept: row("crowd-1") === kept, left: row("otto") === null };
       const clear = await painted(() => type(""));
-      const clearing = { kept: row("crowd-1") === kept };
+      // Cleared, the whole list is back: every row, the one left out included.
+      const clearing = {
+        kept: row("crowd-1") === kept,
+        back: row("otto") !== null,
+        rows: roster.querySelectorAll(".bot-group").length === all,
+      };
       const close = await painted(() =>
         document.querySelector<HTMLButtonElement>(".rail-all-back")!.click(),
       );
@@ -675,7 +966,7 @@ test.describe("a hundred bots", () => {
     expect(measured.redrawn).toBe(0);
     expect(measured.otto).toBe(true);
     expect(measured.filtering).toEqual({ kept: true, left: true });
-    expect(measured.clearing).toEqual({ kept: true });
+    expect(measured.clearing).toEqual({ kept: true, back: true, rows: true });
     // A drag down the open list, scrolling it from its foot, frame by frame.
     await page.getByRole("button", { name: "Show all 100 bots" }).click();
     const roster = page.locator(".rail-roster");
