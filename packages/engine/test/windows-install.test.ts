@@ -1,12 +1,16 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   readFileSync,
+  linkSync,
   readdirSync,
   realpathSync,
+  renameSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
@@ -553,76 +557,101 @@ describe.runIf(process.platform === "win32")("F-792: Windows install processes",
       180_000,
     );
 
-  it("removes an idle earlier attempt, waits for one in use and follows no link", async () => {
+  it("leaves unrelated old folders, links and unmarked attempts intact", async () => {
+    const pc = computer("codex");
+    const prefix = ".clawtrate-install-codex-";
+    const other = tempDir("elsewhere-");
+    const old = new Date(Date.now() - 600_000);
+    writeFileSync(join(other, "keep"), "outside");
+    symlinkSync(other, join(pc.home, prefix + randomUUID()), "junction");
+    const unrelated = ["notes", "00000000-0000-0000-0000-000000000000", randomUUID(), randomUUID()];
+    for (const suffix of unrelated) {
+      const dir = join(pc.home, prefix + suffix);
+      mkdirSync(dir);
+      writeFileSync(join(dir, "install.ps1"), "keep");
+      if (suffix === unrelated.at(-1)) writeFileSync(join(dir, ".clawtrate-attempt"), "wrong");
+      utimesSync(dir, old, old);
+    }
+    const before = pc.attempts();
+    real(pc);
+    expect(await pc.install()).toEqual(failure("still-not-found"));
+    expect(pc.attempts()).toEqual(before);
+    for (const suffix of unrelated)
+      expect(readFileSync(join(pc.home, prefix + suffix, "install.ps1"), "utf8")).toBe("keep");
+    expect(readFileSync(join(other, "keep"), "utf8")).toBe("outside");
+  }, 90_000);
+
+  it("reclaims only an idle unchanged attempt with its original files", async () => {
     const pc = computer("codex");
     const { home } = pc;
-    writeFileSync(join(home, "placeholder"), PROGRAM);
-    const name = (end: string) => ".clawtrate-install-" + end;
-    const target = tempDir("not-an-attempt-");
-    writeFileSync(join(target, "keep"), "");
-    // Owned by this account with the engine's own access list, the way an attempt is made.
-    const made = spawnSync(
-      POWERSHELL,
-      [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        [
-          "$ErrorActionPreference='Stop'",
-          "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
-          "foreach ($name in $env:NAMES.Split(';')) {",
-          "$acl=[Security.AccessControl.DirectorySecurity]::new()",
-          "$acl.SetOwner($sid)",
-          "$acl.SetAccessRuleProtection($true,$false)",
-          "$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))",
-          "$dir=[IO.Directory]::CreateDirectory((Join-Path $env:HOME_DIR $name),$acl)",
-          "[IO.File]::WriteAllText((Join-Path $dir.FullName 'install.ps1'),'exit 0')",
-          "if ($name.EndsWith('-old')) {[IO.Directory]::SetLastWriteTimeUtc($dir.FullName,[DateTime]::UtcNow.AddMinutes(-10))}",
-          "}",
-        ].join("\n"),
-      ],
-      {
-        env: {
-          SYSTEMROOT: process.env.SystemRoot!,
-          HOME_DIR: home,
-          NAMES: ["codex-a-busy", "codex-y-young", "codex-z-old", "claude-z-old"]
-            .map(name)
-            .join(";"),
-        },
-        windowsHide: true,
-      },
-    );
-    expect(made.status).toBe(0);
-    symlinkSync(target, join(home, name("codex-b-link")), "junction");
-    // A process works in one, as a process an ended attempt started might: it is kept, and the
-    // install waits its turn.
-    const user = await bystander(
-      join(tempDir("bystander-"), "started"),
-      join(home, name("codex-a-busy")),
-    );
-    const busy = real(pc);
-    pc.fetch.mockResolvedValueOnce(script(PLACES_CODEX));
+    // Stop after real preparation. Put the attempt aside until the engine has finished, as
+    // though the process had ended before it could tidy up.
+    const leftover = async (agent: "codex" | "claude" = "codex") => {
+      const maker = computer(agent, true, home);
+      let dir = "";
+      const aside = join(home, "aside");
+      maker.start.mockImplementation((launch) => {
+        if (!launch.env.CLAWTRATE_PROGRAM) return spawnSetUpProgram(launch);
+        dir = launch.cwd;
+        renameSync(dir, aside);
+        throw Error("interrupted");
+      });
+      expect(await maker.install()).toEqual(failure("cannot-start"));
+      renameSync(aside, dir);
+      return dir;
+    };
+    const busy = await leftover();
+    const old = new Date(Date.now() - 600_000);
+    utimesSync(busy, old, old);
+    const user = await bystander(join(tempDir("bystander-"), "started"), busy);
+    real(pc);
     expect(await pc.install()).toEqual(failure("busy"));
-    expect(busy.exits).toEqual([75]);
     expect(alive(user.pid!)).toBe(true);
-    const all = ["codex-a-busy", "codex-b-link", "codex-y-young", "codex-z-old", "claude-z-old"];
-    expect(pc.attempts().sort()).toEqual(all.map(name).sort());
+    expect(existsSync(join(busy, "install.ps1"))).toBe(true);
     user.kill();
     await gone(user.pid!);
-    const free = real(pc);
-    pc.fetch.mockResolvedValueOnce(script(PLACES_CODEX));
-    expect(await pc.install()).toEqual({ value: { result: "installed" } });
-    expect(free.exits).toEqual([0]);
-    // The old idle one goes. A recent one, a link and another program's stay.
-    expect(pc.attempts().sort()).toEqual(
-      all
-        .filter((end) => end !== "codex-z-old")
-        .map(name)
-        .sort(),
-    );
-    expect(readdirSync(target)).toEqual(["keep"]);
-  }, 180_000);
+    const outside = tempDir("outside-");
+    writeFileSync(join(outside, "keep"), "outside");
+    const extra = await leftover();
+    writeFileSync(join(extra, "notes"), "keep");
+    const linked = await leftover();
+    symlinkSync(outside, join(linked, "link"), "junction");
+    const replaced = await leftover();
+    renameSync(join(replaced, "install.ps1"), join(outside, "original"));
+    writeFileSync(join(replaced, "install.ps1"), "exit 0");
+    const changed = await leftover();
+    writeFileSync(join(changed, "install.ps1"), "changed");
+    const marked = await leftover();
+    writeFileSync(join(marked, ".clawtrate-attempt"), "wrong");
+    const hard = await leftover();
+    linkSync(join(hard, "install.ps1"), join(outside, "another"));
+    const moved = await leftover();
+    renameSync(moved, join(outside, "folder"));
+    mkdirSync(moved);
+    for (const name of readdirSync(join(outside, "folder")))
+      renameSync(join(outside, "folder", name), join(moved, name));
+    const other = await leftover("claude");
+    const kept = [extra, linked, replaced, changed, marked, hard, moved, other];
+    for (const dir of kept) utimesSync(dir, old, old);
+    kept.push(await leftover());
+    const before = kept.map((dir) => readdirSync(dir));
+    expect(await pc.install()).toEqual(failure("still-not-found"));
+    expect(existsSync(busy)).toBe(false);
+    expect(kept.map((dir) => readdirSync(dir))).toEqual(before);
+    expect(readFileSync(join(outside, "keep"), "utf8")).toBe("outside");
+    expect(readFileSync(join(extra, "notes"), "utf8")).toBe("keep");
+  }, 360_000);
+
+  it("keeps an attempt that gained unknown contents while its installer ran", async () => {
+    const pc = computer("codex");
+    const pending = pc.install();
+    const dir = await pc.prepare();
+    await until(() => expect(pc.row().installing).toBe(true));
+    writeFileSync(join(dir, "notes"), "keep");
+    pc.answer(1);
+    expect(await pending).toEqual(failure("installer-failed"));
+    expect(readFileSync(join(dir, "notes"), "utf8")).toBe("keep");
+  });
 
   it("refuses a sign-in until the install has checked the program it put in place", async () => {
     const pc = computer("codex");

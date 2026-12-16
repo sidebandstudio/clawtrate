@@ -1,6 +1,7 @@
 // The Windows PowerShell that runs a saved installer and holds its install until every process
 // the installer started has ended. Only fixed code goes on its command line.
-import { LOCK_BUSY } from "./install.ts";
+import { MARKER } from "./install-attempt-windows.ts";
+import { INSTALLER_MAX_BYTES, LOCK_BUSY } from "./install.ts";
 import { windowsInstallLine, type WINDOWS_SOURCES } from "./installers.ts";
 
 type Program = keyof typeof WINDOWS_SOURCES;
@@ -48,6 +49,8 @@ export function holderScript(agent: Program): string {
       "[IntPtr]",
       "[String],[UInt32],[UInt32],[IntPtr],[UInt32],[UInt32],[IntPtr]",
     ),
+    kernel32("GetFileInformationByHandle", "[Boolean]", "[IntPtr],[byte[]]"),
+    kernel32("SetFileInformationByHandle", "[Boolean]", "[IntPtr],[Int32],[byte[]],[UInt32]"),
     kernel32("CloseHandle", "[Boolean]", "[IntPtr]"),
     "$k=$k.CreateType()",
     "$m=[Runtime.InteropServices.Marshal]",
@@ -67,30 +70,60 @@ export function holderScript(agent: Program): string {
       agent +
       ".'+$sid.Value),[ref]$created)",
     "if (!$created) {exit " + LOCK_BUSY + "}",
-    "function Clear-Folder($dir) {",
-    "foreach ($e in [IO.DirectoryInfo]::new($dir).GetFileSystemInfos()) {",
-    "if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) {if ($e -is [IO.DirectoryInfo]) {[IO.Directory]::Delete($e.FullName)} else {[IO.File]::Delete($e.FullName)}}",
-    "elseif ($e -is [IO.DirectoryInfo]) {Clear-Folder $e.FullName; [IO.Directory]::Delete($e.FullName)}",
-    "else {$e.Attributes='Normal'; [IO.File]::Delete($e.FullName)}",
-    "}}",
-    "try {",
-    "foreach ($dir in [IO.Directory]::GetDirectories($env:USERPROFILE)) {",
-    "$name=[IO.Path]::GetFileName($dir)",
-    "if (!$name.StartsWith('" +
-      prefix +
-      "','Ordinal') -or $name -eq $env:CLAWTRATE_ATTEMPT) {continue}",
+    // Keep the folder and both files open without sharing deletion. Compare and delete by
+    // those same handles. BY_HANDLE_FILE_INFORMATION gives attributes, link count and file ID.
+    "function File-Id($h) {",
+    "$info=[byte[]]::new(52)",
+    "if (!$k::GetFileInformationByHandle($h,$info) -or ([BitConverter]::ToUInt32($info,0) -band 0x400) -or [BitConverter]::ToUInt32($info,40) -ne 1) {throw 'not an attempt'}",
+    "([uint64][BitConverter]::ToUInt32($info,44) -shl 32) -bor [BitConverter]::ToUInt32($info,48)",
+    "}",
+    "function Remove-Attempt($dir,$name) {",
     "$seen=[IO.DirectoryInfo]::new($dir)",
-    "if ($seen.Attributes -band [IO.FileAttributes]::ReparsePoint) {continue}",
-    "if ($seen.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {continue}",
+    "if ($seen.Attributes -band [IO.FileAttributes]::ReparsePoint) {return}",
+    "$acl=$seen.GetAccessControl()",
+    "if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {return}",
+    "$files=$seen.GetFileSystemInfos()",
+    "if ($files.Count -ne 2 -or $files.Name -cnotcontains '" +
+      MARKER +
+      "' -or $files.Name -cnotcontains 'install.ps1') {return}",
+    "foreach ($f in $files) {if ($f.Attributes -band 0x410) {return}}",
     // DELETE access, without sharing delete: refused while a process works in the folder.
     "$h=$k::CreateFileW($dir,0x10000,3,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero)",
-    "if ($h -eq [IntPtr](-1)) {if ([IO.Directory]::Exists($dir)) {exit " +
-      LOCK_BUSY +
-      "}; continue}",
-    "[void]$k::CloseHandle($h)",
-    "if (([DateTime]::UtcNow-$seen.LastWriteTimeUtc).TotalMilliseconds -gt " +
+    "if ($h -eq [IntPtr](-1)) {if ([IO.Directory]::Exists($dir)) {exit " + LOCK_BUSY + "}; return}",
+    "$mark=$scriptFile=$null",
+    "try {",
+    "if (([DateTime]::UtcNow-$seen.LastWriteTimeUtc).TotalMilliseconds -le " +
       RECLAIM_QUIET_MS +
-      ") {try {Clear-Folder $dir; [IO.Directory]::Delete($dir)} catch {}}",
+      ") {return}",
+    "$rights=[Security.AccessControl.FileSystemRights]'Read, Delete'",
+    "$mark=[IO.FileStream]::new([IO.Path]::Combine($dir,'" +
+      MARKER +
+      "'),'Open',$rights,'Read',4096,'None')",
+    "$scriptFile=[IO.FileStream]::new([IO.Path]::Combine($dir,'install.ps1'),'Open',$rights,'Read',4096,'None')",
+    "if ($mark.Length -gt 256 -or $scriptFile.Length -gt " + INSTALLER_MAX_BYTES + ") {return}",
+    "foreach ($f in $mark,$scriptFile) {if ($f.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {return}}",
+    "$mh=$mark.SafeFileHandle.DangerousGetHandle()",
+    "$sh=$scriptFile.SafeFileHandle.DangerousGetHandle()",
+    "$ids=$name,(File-Id $h),(File-Id $sh),(File-Id $mh)",
+    "$bytes=[byte[]]::new($mark.Length)",
+    "if ($mark.Read($bytes,0,$bytes.Length) -ne $bytes.Length) {return}",
+    "$hash=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($scriptFile)).Replace('-','').ToLowerInvariant()",
+    "if ([Text.Encoding]::ASCII.GetString($bytes) -cne (($ids+$hash) -join '|')) {return}",
+    // FileDispositionInfo. Even if a new entry appears, the directory must be empty to go.
+    "foreach ($f in $scriptFile,$mark) {",
+    "if (!$k::SetFileInformationByHandle($f.SafeFileHandle.DangerousGetHandle(),4,[byte[]]@(1),1)) {return}",
+    "$f.Dispose()",
+    "}",
+    "[void]$k::SetFileInformationByHandle($h,4,[byte[]]@(1),1)",
+    "} finally {if ($scriptFile) {$scriptFile.Dispose()}; if ($mark) {$mark.Dispose()}; [void]$k::CloseHandle($h)}",
+    "}",
+    "try {",
+    "foreach ($dir in [IO.Directory]::GetDirectories($env:USERPROFILE,'" + prefix + "*')) {",
+    "$name=[IO.Path]::GetFileName($dir)",
+    "if ($name -eq $env:CLAWTRATE_ATTEMPT -or $name -cnotmatch '^\\" +
+      prefix +
+      "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') {continue}",
+    "try {Remove-Attempt $dir $name} catch {}",
     "}",
     // A competing install may have finished while PowerShell started.
     "if ([IO.File]::Exists($env:CLAWTRATE_PROGRAM)) {exit " + ALREADY + "}",

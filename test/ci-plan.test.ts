@@ -97,6 +97,7 @@ describe("the plan", () => {
     for (const path of [
       "packages/engine/src/agents/install-windows.ts",
       "packages/engine/src/agents/install-job-windows.ts",
+      "packages/engine/src/agents/install-attempt-windows.ts",
       "packages/engine/test/windows-install.test.ts",
       "packages/engine-client/test/first-run.test.ts",
       "packages/engine-client/src/commands/agents.ts",

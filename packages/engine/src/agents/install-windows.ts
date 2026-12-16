@@ -2,10 +2,10 @@
 // command line. Paths travel in the environment and the download stays a file.
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { win32 } from "node:path";
 import { sameProgram, sessionStart, type LaunchHost, type ProgramLaunch } from "@clawtrate/agents";
 import type { TurnClock } from "../turns/runner.ts";
+import { markAttempt } from "./install-attempt-windows.ts";
 import { canRun, fetchInstaller, INSTALLERS, LOCK_BUSY } from "./install.ts";
 import {
   ALREADY,
@@ -137,7 +137,7 @@ export async function installWindows(
     }
   };
 
-  let made = false;
+  let cleanup: (() => void) | undefined;
   try {
     const prepared = await run(PRIVATE_FOLDER, home, { CLAWTRATE_ATTEMPT: attempt }, PREPARE_MS);
     if (prepared === REFUSED) return failed("blocked-by-policy");
@@ -148,7 +148,6 @@ export async function installWindows(
         win32.join(realpathSync.native(home), win32.basename(attempt))
     )
       return failed("cannot-start");
-    made = true;
     // The file is born with its internet mark, as a browser's download is, so the computer's
     // policy treats it as one. Without the mark it never runs.
     const file = win32.join(attempt, "install.ps1");
@@ -159,6 +158,7 @@ export async function installWindows(
       !Buffer.from(bytes).equals(readFileSync(file))
     )
       return failed("cannot-start");
+    cleanup = markAttempt(attempt, bytes);
     const fresh = await look();
     if (!fresh.finished || stopped.aborted) return failed("cannot-start");
     if (fresh.state !== "not-found") return { result: "already" };
@@ -186,7 +186,7 @@ export async function installWindows(
     try {
       // Ended early, the installer's processes are ending with their job and may hold files
       // for a moment. A folder that stays is removed by a later attempt once idle.
-      if (made) await rm(attempt, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      if (cleanup) cleanup();
       // Preparation can stop between creation and verification. Only remove an empty directory.
       else rmdirSync(attempt);
     } catch {

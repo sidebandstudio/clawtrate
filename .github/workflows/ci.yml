@@ -505,8 +505,8 @@ jobs:
           pnpm exec vitest run ./packages/engine/test/windows-install.test.ts ./packages/engine-client/test/first-run.test.ts -t "F-792:" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\agent-install.json"
           $ran = Get-Content -Raw "$env:RUNNER_TEMP\agent-install.json" | ConvertFrom-Json
           $cases = @($ran.testResults.assertionResults | Where-Object { $_.fullName -match 'F-792:' })
-          if ($ran.numFailedTests -ne 0 -or $cases.Count -ne 24 -or @($cases | Where-Object { $_.status -ne 'passed' }).Count) {
-            throw "Expected all 24 Windows agent installation checks to pass."
+          if ($ran.numFailedTests -ne 0 -or $cases.Count -ne 26 -or @($cases | Where-Object { $_.status -ne 'passed' }).Count) {
+            throw "Expected all 26 Windows agent installation checks to pass."
           }
       # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
