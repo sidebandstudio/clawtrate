@@ -159,7 +159,7 @@ export async function sendWithFiles(
     text,
     attachments,
     files: sources,
-    ...(quotes && { quotes }),
+    ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
   };
   // Taken, or sent with no answer: either way the composer keeps nothing to send again.
@@ -181,7 +181,14 @@ export async function sendWithFiles(
       }
       const sent = ids.map((id) => putAs.get(id) ?? id);
       const reply = replyTo === undefined ? {} : { replyTo };
-      const payload = { taskId, text, files: sent, ...links, ...reply, ...(quotes && { quotes }) };
+      const payload = {
+        taskId,
+        text,
+        files: sent,
+        ...links,
+        ...reply,
+        ...(quotes?.length && { quotes }),
+      };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
     } catch (error) {

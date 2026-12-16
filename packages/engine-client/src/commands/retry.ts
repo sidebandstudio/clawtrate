@@ -86,7 +86,7 @@ function sendCopy(client: EngineClient, key: string, message: Message): Promise<
       const payload = {
         taskId: key,
         text: message.text,
-        ...(message.quotes && { quotes: message.quotes }),
+        ...(message.quotes?.length && { quotes: message.quotes }),
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
         ...links,
       };

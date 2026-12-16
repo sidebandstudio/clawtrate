@@ -167,7 +167,12 @@ export function createRequests(prefix: string) {
     resend(send: (frame: Request) => void, replyQuotes: boolean) {
       for (const entry of pending.values()) {
         if (entry.once || entry.oneShot === true) continue;
-        if (!replyQuotes && entry.frame.kind === "message.send" && entry.frame.payload.quotes) {
+        if (
+          !replyQuotes &&
+          entry.frame.kind === "message.send" &&
+          Array.isArray(entry.frame.payload.quotes) &&
+          entry.frame.payload.quotes.length
+        ) {
           pending.delete(entry.frame.id);
           entry.reject(new OutcomeUnknownError());
           continue;

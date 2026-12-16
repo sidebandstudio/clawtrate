@@ -48,12 +48,12 @@ function send(
     text,
     attachments: [],
     files: [],
-    ...(quotes && { quotes }),
+    ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
   };
   return client.sending(taskId, shown, async (outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-    const payload = { taskId, text, ...links, ...reply, ...(quotes && { quotes }) };
+    const payload = { taskId, text, ...links, ...reply, ...(quotes?.length && { quotes }) };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
   });

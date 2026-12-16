@@ -901,8 +901,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
     },
     command(kind, payload, outgoing) {
-      if (kind === "message.send" && payload.quotes && !store.get().connection.replyQuotes)
-        return Promise.reject(new Error("Update the engine to send quotes from replies."));
+      if (kind === "message.send" && Array.isArray(payload.quotes)) {
+        if (!payload.quotes.length) {
+          payload = { ...payload };
+          delete payload.quotes;
+        } else if (!store.get().connection.replyQuotes)
+          return Promise.reject(new Error("Update the engine to send quotes from replies."));
+      }
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
       const went = going?.went;
       const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
