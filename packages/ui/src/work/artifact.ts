@@ -5,6 +5,7 @@
 
 import {
   isDrawnPicture,
+  isShownPictureType,
   pictureTypeOf,
   MAX_CHAT_FILE_BYTES,
   MAX_DRAWN_PAGE_BYTES,
@@ -196,8 +197,20 @@ export const GENERIC_TYPES = new Set([
 ]);
 
 const PICTURE_NAMES = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
+const PREVIEWED_PICTURE_NAMES = new Set(["gif", "jpeg", "jpg", "png", "svg", "webp"]);
 const AUDIO_NAMES = new Set(["aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav", "weba"]);
 const VIDEO_NAMES = new Set(["m4v", "mkv", "mov", "mp4", "ogv", "webm"]);
+
+/**
+ * Whether a file is a picture of a kind this app previews (PNG, JPEG, GIF, WebP or SVG): when one
+ * fails to draw, the pane says so instead of blaming its kind.
+ */
+export function isPreviewedPicture(name: string, mimeType: string | null): boolean {
+  const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
+  if (type === "image/svg+xml" || isShownPictureType(type)) return true;
+  if (type !== null && !GENERIC_TYPES.has(type)) return false;
+  return PREVIEWED_PICTURE_NAMES.has(extensionOf(name));
+}
 
 /** What the name alone says a file is. */
 function kindOfName(name: string): Kind {
@@ -522,6 +535,7 @@ export const ARTIFACT_WORDS = {
   elsewhere: (host: string) =>
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
   noPreview: "There's no preview for this kind of file.",
+  pictureNotDrawn: "This picture couldn't be drawn.",
   /** Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. */
   tooLarge: (name: string, size: number | null) =>
     `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`,

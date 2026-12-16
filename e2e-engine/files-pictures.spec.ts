@@ -4,9 +4,11 @@
 // one folder at a time, and opens each in the viewer for its kind. A picture a person sends goes up
 // to the engine's store, and is read back from there on another viewer and after a reload.
 
-import { readFileSync } from "node:fs";
+import { chmodSync, readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { solidPng } from "../packages/core/test/sent-attachments-rows.ts";
+import { botsRoot } from "./bot-folder.ts";
 import {
   botFileBytes,
   inBotFolder,
@@ -233,6 +235,60 @@ test("F-784: a PDF that won't parse, an Office file and a recording in the bot's
     ).toHaveCount(1);
     await expect(reader).not.toContainText("application/");
     await back(page).click();
+  }
+});
+
+test("F-733: a damaged PNG in the bot's folder says the picture couldn't be drawn", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Campion");
+  writeBotFiles(botId, {
+    "broken.png": new Uint8Array([0x00, 0xff, 0x10, 0x20, 0x30, 0x40]),
+    "truncated.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]),
+  });
+  await openBotFolder(page, URL, "Campion");
+  const reader = files(page).getByTestId("file-reader");
+  for (const name of ["broken.png", "truncated.png"] as const) {
+    await row(page, name).click();
+    await expect(reader.getByRole("heading", { name })).toBeVisible();
+    await expect(reader).toContainText("This picture couldn't be drawn.");
+    await expect(reader).not.toContainText("There's no preview for this kind of file.");
+    await back(page).click();
+  }
+});
+
+test("F-320: an unreadable or missing file in the bot's folder uses plain words with no code or Try again", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Valerian");
+  writeBotFiles(botId, { "locked.txt": "Private note.\n", "gone.txt": "Soon removed.\n" });
+  const locked = join(botsRoot(), botId, "locked.txt");
+  const gone = join(botsRoot(), botId, "gone.txt");
+  const canDeny = process.platform !== "win32" && process.getuid?.() !== 0;
+  if (canDeny) chmodSync(locked, 0o000);
+  try {
+    await openBotFolder(page, URL, "Valerian");
+    const reader = files(page).getByTestId("file-reader");
+    const failed = reader.getByTestId("reader-failed");
+    if (canDeny) {
+      await row(page, "locked.txt").click();
+      await expect(failed).toHaveText(
+        "Couldn't open locked.txt. The bot isn't allowed to read this file.",
+      );
+      await expect(failed).not.toContainText("EACCES");
+      await expect(failed).not.toContainText(botId);
+      await expect(failed.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await back(page).click();
+    }
+
+    // The folder lists again after Back; the row has to be shown before the file goes.
+    await expect(row(page, "gone.txt")).toBeVisible();
+    unlinkSync(gone);
+    await row(page, "gone.txt").click();
+    await expect(failed).toHaveText("Couldn't open gone.txt. This file is gone.");
+    await expect(failed.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  } finally {
+    if (canDeny) chmodSync(locked, 0o644);
   }
 });
 

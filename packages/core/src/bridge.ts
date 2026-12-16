@@ -47,6 +47,7 @@ import { shownOf } from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
+  instructionsTooLong,
   MAX_INSTRUCTION_EDIT_BYTES,
   type InstructionRead,
   type InstructionWrite,
@@ -3029,8 +3030,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "writeBotInstruction": {
       const name = oneOf(command.name, INSTRUCTION_FILES, "instruction file");
       const { content, expectedHash } = command;
-      if (typeof content !== "string" || utf8Length(content) > MAX_INSTRUCTION_EDIT_BYTES)
-        throw new Error("The instructions exceed the edit limit.");
+      if (typeof content !== "string") throw new Error("invalid instruction content");
+      const contentBytes = utf8Length(content);
+      if (contentBytes > MAX_INSTRUCTION_EDIT_BYTES)
+        throw new Error(instructionsTooLong(contentBytes, MAX_INSTRUCTION_EDIT_BYTES));
       if (
         expectedHash !== null &&
         (typeof expectedHash !== "string" || !/^[a-f0-9]{64}$/i.test(expectedHash))

@@ -17,6 +17,24 @@ export const MAX_INSTRUCTION_EDIT_BYTES = 64 * 1024;
 /** How much of a file too long to edit is shown. */
 export const INSTRUCTION_PREVIEW_CHARS = 4_000;
 
+const SHORTEN_STEPS: ReadonlyArray<readonly [number, string]> = [
+  [0.05, "Shorten them a little."],
+  [0.14, "Shorten them by about a tenth."],
+  [0.26, "Shorten them by about a fifth."],
+  [0.42, "Shorten them by about a third."],
+  [0.58, "Shorten them by about half."],
+];
+
+/**
+ * Plain words for instructions that exceed their save limit: no byte count, and a share worked out
+ * from the real sizes.
+ */
+export function instructionsTooLong(bytes: number, limit: number): string {
+  const cut = limit > 0 && bytes > limit ? (bytes - limit) / bytes : 0;
+  const how = SHORTEN_STEPS.find(([upTo]) => cut <= upTo)?.[1] ?? "Shorten them by more than half.";
+  return `These instructions are too long to save. ${how}`;
+}
+
 /** One instruction file as read, with the part the person edits apart from Clawtrate's own. */
 export type InstructionRead = {
   name: InstructionFile;
@@ -170,8 +188,9 @@ export async function writeInstruction(
   },
 ): Promise<InstructionWrite> {
   if (!INSTRUCTION_FILES.includes(name)) throw new Error("Unknown instruction file.");
-  if (utf8Length(content) > MAX_INSTRUCTION_EDIT_BYTES)
-    throw new Error("This is too long to save from here.");
+  const contentBytes = utf8Length(content);
+  if (contentBytes > MAX_INSTRUCTION_EDIT_BYTES)
+    throw new Error(instructionsTooLong(contentBytes, MAX_INSTRUCTION_EDIT_BYTES));
   const sent = sha256Hex(utf8Bytes(content));
   const readNow = async () => {
     options.sameConnection(true);

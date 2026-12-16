@@ -104,4 +104,14 @@ test("F-772: Instructions edits AGENTS.md, saves it to the bot's folder, and a f
     "true",
   );
   await expect(tab.getByRole("textbox", { name: "Edit AGENTS.md" })).toHaveValue(text);
+
+  // Oversized instructions warn in plain words before saving, disable Save, and keep what was typed.
+  const oversized = "a".repeat(80_000);
+  await field.fill(oversized);
+  const alert = tab.getByTestId("instructions-AGENTS.md").getByRole("alert");
+  await expect(alert).toHaveText(
+    "These instructions are too long to save. Shorten them by about a fifth.",
+  );
+  await expect(tab.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(field).toHaveValue(oversized);
 });

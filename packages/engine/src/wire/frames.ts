@@ -474,6 +474,11 @@ export interface FolderFilePiece {
   done: boolean;
 }
 
+/** Why reading a file in a bot's folder was refused: plain words, no bot id or error code. */
+export const FILE_NOT_ALLOWED = "The bot isn't allowed to read this file.";
+export const FILE_GONE = "This file is gone.";
+export const FILE_UNREADABLE = "The bot can't read this file.";
+
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */

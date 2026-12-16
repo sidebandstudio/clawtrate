@@ -24,7 +24,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS, contentDigest, typeWords } from "./artifact.ts";
+import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
@@ -697,11 +697,13 @@ function Outcome({
     return (
       <div className="files-alert" role="alert" data-testid="reader-failed">
         <span>
-          Couldn't open {name}. {outcome.message}
+          {ARTIFACT_WORDS.failed(name)} {outcome.message}
         </span>
-        <button type="button" className="button" onClick={onRetry}>
-          Try again
-        </button>
+        {outcome.retryable !== false && (
+          <button type="button" className="button" onClick={onRetry}>
+            Try again
+          </button>
+        )}
       </div>
     );
   }
@@ -721,7 +723,9 @@ function Outcome({
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
       <p className="reader-why">
         {onSave
-          ? ARTIFACT_WORDS.noPreview
+          ? isPreviewedPicture(name, (facts ?? outcome.facts).mimeType)
+            ? ARTIFACT_WORDS.pictureNotDrawn
+            : ARTIFACT_WORDS.noPreview
           : engine
             ? engineLimitSentence(name, outcome.limit)
             : limitSentence(name, outcome.limit, bot)}
@@ -830,11 +834,13 @@ function MediaView({ shown, name, from }: { shown: Shown; name: string; from: st
   if (broken)
     return (
       <p className="reader-why" data-testid="reader-unrendered">
-        {`${name} arrived from ${from}, but this device can't ${
-          shown.kind === "image"
-            ? "display this picture"
-            : `play this ${shown.kind === "audio" ? "recording" : "video"}`
-        }. It is ${shown.mimeType}, ${formatSize(shown.bytes)}; Save gives the file as it is.`}
+        {shown.kind === "image" && isPreviewedPicture(name, shown.mimeType)
+          ? ARTIFACT_WORDS.pictureNotDrawn
+          : `${name} arrived from ${from}, but this device can't ${
+              shown.kind === "image"
+                ? "display this picture"
+                : `play this ${shown.kind === "audio" ? "recording" : "video"}`
+            }. It is ${shown.mimeType}, ${formatSize(shown.bytes)}; Save gives the file as it is.`}
       </p>
     );
   const fail = () => setBroken(true);
