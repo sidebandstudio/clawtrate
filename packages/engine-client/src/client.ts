@@ -49,6 +49,7 @@ import {
   fromSnapshot,
   excerptWithoutOwn,
   runningTurn,
+  shownQuotes,
   shownRecord,
   withEarlier,
   withoutOwn,
@@ -946,7 +947,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         createdAt: clock.now(),
         error: null,
         attachments: shown.attachments,
-        ...(shown.quotes && { quotes: shown.quotes }),
+        ...(shown.quotes?.length && { quotes: shownQuotes(shown.quotes, hideOwn) }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
         onItsWay: true,
       };
