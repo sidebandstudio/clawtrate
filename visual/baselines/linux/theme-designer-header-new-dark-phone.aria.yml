@@ -1,0 +1,14 @@
+- region "Theme designer":
+  - status: Designing colors
+  - timer: 0:00
+  - strong: New theme
+  - heading "Theme designer" [level=4]
+  - textbox "Describe a theme":
+    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - text: midnight blue with soft gold accents
+  - 'button "Choose theme model: Claude Code, Sonnet" [disabled]': Sonnet
+  - text: Quality High
+  - slider "Quality" [disabled]: "2"
+  - button "Surprise me" [disabled]
+  - button "Stop creating theme"
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
