@@ -56,7 +56,7 @@ export interface EngineProcessOptions<Port> {
    * A restart found the engine holding its record closed (`EngineHeld`): true starts it again at
    * once, which tries again; false leaves it down for the app to leave. Without it, it stays down.
    */
-  held?(why: EngineHeld["why"]): boolean;
+  held?(held: Omit<EngineHeld, "type" | "code">): boolean;
   clock?: EngineClock;
 }
 
@@ -113,7 +113,9 @@ export class EnginePortTakenError extends Error {
 export class EngineHeldError extends Error {
   readonly code = "HELD";
   readonly why: EngineHeld["why"];
-  constructor(why: EngineHeld["why"]) {
+  /** What the engine said of it by its fields, for the app's own words (`heldDetail`). */
+  readonly held: Omit<EngineHeld, "type" | "code">;
+  constructor(why: EngineHeld["why"], held: Omit<EngineHeld, "type" | "code" | "why"> = {}) {
     super(
       why === "failing"
         ? "The engine failed to start after changing its record, and put it back as it was."
@@ -121,17 +123,31 @@ export class EngineHeldError extends Error {
     );
     this.name = "EngineHeldError";
     this.why = why;
+    this.held = { why, ...held };
   }
 }
 
 const isHeld = (data: unknown): data is EngineHeld => {
   const failed = data as Partial<EngineHeld> | null;
+  const whole = (value: unknown) => value === undefined || Number.isSafeInteger(value);
   return (
     failed?.type === "failed" &&
     failed.code === "HELD" &&
-    (failed.why === "failing" || failed.why === "no-copy")
+    (failed.why === "failing" || failed.why === "no-copy") &&
+    whole(failed.failures) &&
+    whole(failed.needed) &&
+    whole(failed.free) &&
+    (failed.reason === undefined ||
+      (typeof failed.reason === "string" && failed.reason.length <= 500))
   );
 };
+
+/** What the held engine's fields carry on, past its code. */
+const heldFields = ({ failures, reason, needed, free }: EngineHeld) => ({
+  ...(failures !== undefined && { failures }),
+  ...(reason !== undefined && { reason }),
+  ...(needed !== undefined && free !== undefined && { needed, free }),
+});
 
 const isPortTaken = (data: unknown): data is EnginePortTaken => {
   const failed = data as Partial<EnginePortTaken> | null;
@@ -214,7 +230,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     /** The port the engine kept, when this start found it taken. */
     let taken: number | undefined;
     /** Why the engine holds its record closed, when this start found it so. */
-    let heldWhy: EngineHeld["why"] | undefined;
+    let heldWhy: EngineHeld | undefined;
     void exited.then(() => {
       if (child?.process === forked) child = null;
       up = null;
@@ -230,7 +246,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       }
       // Nor one that found it held: it would only hold again, so the person is asked.
       if (heldWhy !== undefined) {
-        if (options.held?.(heldWhy) === true) start();
+        if (options.held?.({ why: heldWhy.why, ...heldFields(heldWhy) }) === true) start();
         return;
       }
       // Unasked: again, in the same home with a secret of its own, after a wait that grows to a
@@ -250,8 +266,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // whenever it comes, before the engine listens too.
       if (isFileNotRemoved(data)) return sayFileNotRemoved();
       if (isHeld(data) && child?.process === forked) {
-        heldWhy = data.why;
-        if (!listened) first.reject(new EngineHeldError(data.why));
+        heldWhy = data;
+        if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));
         // Its process waits for this to end, as for a taken port.
         return port1.postMessage({ type: "stop" });
       }
@@ -434,16 +450,25 @@ export function tryAgainOnTakenPort(
   return choice === 0;
 }
 
-/**
- * What the app says when its engine holds its record closed. Placeholder words for Product to
- * settle: what happened, and what to do.
- */
-export const HELD_DETAIL: Readonly<Record<EngineHeld["why"], string>> = {
-  failing:
-    "Clawtrate's engine updated its records for this version of the app, then failed to start three times in a row, so it put them back as they were and stopped trying. Fix what stopped it, then try again, or reinstall the version of Clawtrate you had before.",
-  "no-copy":
-    "Clawtrate's engine needs room to keep a copy of its records before updating them for this version of the app, and couldn't make one, so it changed nothing. Free some space, then try again.",
-};
+const megabytes = (bytes: number): number => Math.ceil(bytes / (1024 * 1024));
+
+/** A reason as the middle of a sentence: its own last full stop dropped. */
+const clause = (reason: string): string => reason.trim().replace(/[.]+$/, "");
+
+/** What the app says when its engine holds its record closed, from what the engine said of it. */
+export function heldDetail(held: Omit<EngineHeld, "type" | "code">): string {
+  if (held.why === "no-copy") {
+    if (held.needed !== undefined && held.free !== undefined) {
+      return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and this Mac has ${megabytes(held.free)} MB. Nothing was changed. Free some space, then try again.`;
+    }
+    const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
+    return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.`;
+  }
+  const failed = `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update, so it put its records back as they were and stopped trying.`;
+  return held.reason === undefined
+    ? `${failed} Try again, or reinstall the version of Clawtrate you had before.`
+    : `${failed} The last failure: ${clause(held.reason)}. Fix that and try again, or reinstall the version of Clawtrate you had before.`;
+}
 
 /**
  * Says the engine holds its record closed, and why. True for "Try again", the default, which
@@ -452,14 +477,14 @@ export const HELD_DETAIL: Readonly<Record<EngineHeld["why"], string>> = {
  */
 export function tryAgainWhenHeld(
   dialog: StartFailureDialog,
-  why: EngineHeld["why"],
+  held: Omit<EngineHeld, "type" | "code">,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const choice = dialog.showMessageBoxSync({
     type: "error",
     title: START_FAILED,
     message: START_FAILED,
-    detail: HELD_DETAIL[why],
+    detail: heldDetail(held),
     buttons: ["Try again", quitWord(platform)],
     defaultId: 0,
     cancelId: 1,
@@ -485,7 +510,7 @@ export async function startSayingWhy<T>(
       if (leaving()) return null;
       console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
       if (error instanceof EngineHeldError) {
-        if (!tryAgainWhenHeld(dialog, error.why) || leaving()) return null;
+        if (!tryAgainWhenHeld(dialog, error.held) || leaving()) return null;
         continue;
       }
       if (!(error instanceof EnginePortTakenError)) {

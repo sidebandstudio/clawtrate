@@ -1999,7 +1999,7 @@ describe("serve on an engine that holds its record closed", () => {
     const held = await serveIn(personHome, ["--home", home, "--port", String(port)]);
     expect(held.engine.held).toEqual({ why: "failing" });
     expect(held.out.text).toBe(
-      `The engine in ${home} is not open to apps. To see why, run: clawtrate-engine status --home ${home}\n`,
+      `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status --home ${home}\`.\n`,
     );
   });
 });
@@ -2021,7 +2021,7 @@ describe("status with no engine answering", () => {
       };
       expect(await runStatus(asked)).toBe(1);
       expect(out.text).toBe(
-        `No engine is running in ${home}: its service is installed but ${words}. To start it, run: clawtrate-engine service install --home ${home}\n`,
+        `No engine is running in ${home}: its service is installed but ${words}. To start it, run \`clawtrate-engine service install --home ${home}\`.\n`,
       );
       const json = output();
       expect(

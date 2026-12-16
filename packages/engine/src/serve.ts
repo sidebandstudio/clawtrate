@@ -230,7 +230,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   options.stdout.write(
     engine.held !== undefined
       ? // Held closed: it listens nowhere, and no device can be let in.
-        `The engine in ${home} is not open to apps. To see why, run: clawtrate-engine status${homeFlag}\n`
+        `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status${homeFlag}\`.\n`
       : [
           `The engine is running in ${home}.`,
           `It listens on 127.0.0.1:${engine.port}.`,
@@ -516,7 +516,7 @@ export async function runStatus(
     if (down === undefined) throw error;
     const homeFlag = values.home === undefined ? "" : ` --home ${values.home}`;
     options.stdout.write(
-      `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run: clawtrate-engine service install${homeFlag}\n`,
+      `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag}\`.\n`,
     );
     return 1;
   }

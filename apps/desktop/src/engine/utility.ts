@@ -64,6 +64,13 @@ export interface EngineHeld {
   type: "failed";
   code: "HELD";
   why: "failing" | "no-copy";
+  /** Its starts that failed in a row (`failing`). */
+  failures?: number;
+  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  reason?: string;
+  /** For a copy the disk had no room for: the bytes it needed, and the bytes free. */
+  needed?: number;
+  free?: number;
 }
 
 /**
@@ -161,10 +168,28 @@ export function fromThisComputer(
   };
 }
 
-/** Why the engine holds its record closed (`EngineHeldError`); else undefined. */
-function heldWhy(error: unknown): "failing" | "no-copy" | undefined {
-  const { code, why } = (error ?? {}) as { code?: unknown; why?: unknown };
-  return code === "ENGINE_HELD" && (why === "failing" || why === "no-copy") ? why : undefined;
+/**
+ * What the engine's held outcome says by its fields (`EngineHeldError`), as the main process is
+ * sent it: never its message. Undefined for any other failure.
+ */
+function heldOf(error: unknown): EngineHeld | undefined {
+  const { code, why, failures, detail, room } = (error ?? {}) as {
+    code?: unknown;
+    why?: unknown;
+    failures?: unknown;
+    detail?: unknown;
+    room?: { needed?: unknown; free?: unknown };
+  };
+  if (code !== "ENGINE_HELD" || (why !== "failing" && why !== "no-copy")) return undefined;
+  const whole = (value: unknown): value is number => Number.isSafeInteger(value);
+  return {
+    type: "failed",
+    code: "HELD",
+    why,
+    ...(whole(failures) && { failures }),
+    ...(typeof detail === "string" && detail !== "" && { reason: detail.slice(0, 500) }),
+    ...(whole(room?.needed) && whole(room?.free) && { needed: room.needed, free: room.free }),
+  };
 }
 
 /** The port the engine kept when another program holds it (`PortTakenError`); else undefined. */
@@ -259,18 +284,14 @@ export function serveEngine(
         },
         (error: unknown) => {
           const port = takenPort(error);
-          const why = heldWhy(error);
-          if (stopped || (port === undefined && why === undefined)) {
+          const held = heldOf(error);
+          if (stopped || (port === undefined && held === undefined)) {
             stopped = true;
             return reject(error);
           }
           stopped = true;
           failed = { error };
-          main.postMessage(
-            why === undefined
-              ? { type: "failed", code: "PORT_TAKEN", port: port! }
-              : { type: "failed", code: "HELD", why },
-          );
+          main.postMessage(held ?? { type: "failed", code: "PORT_TAKEN", port: port! });
         },
       );
     });

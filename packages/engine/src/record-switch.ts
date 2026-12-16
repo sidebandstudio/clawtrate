@@ -37,6 +37,7 @@ import {
   isOwnCopy,
   RECORD,
   restoreRecord,
+  roomFor,
   schemaOf,
   SWITCH_FILE,
 } from "./record-copy.ts";
@@ -207,12 +208,21 @@ export function retireSwitch(home: string, named: { from: string; to: string }):
 /** A start that does not migrate, and holds the record closed: its reason is said by `status`. */
 export class HeldStart extends Error {
   readonly why: "failing" | "no-copy";
-  constructor(why: "failing" | "no-copy", detail: string) {
+  /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
+  readonly room: { needed: number; free: number } | undefined;
+  constructor(why: "failing" | "no-copy", detail: string, room?: { needed: number; free: number }) {
     super(detail);
     this.name = "HeldStart";
     this.why = why;
+    this.room = room;
   }
 }
+
+/** A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. */
+const isFull = (error: unknown): boolean => {
+  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
+  return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
+};
 
 /** The version this record was opened by is a newer one: `current` names it again, and this start ends. */
 export class NewerVersionError extends Error {
@@ -244,6 +254,8 @@ type Decided =
       failures: number;
       detail: string;
       schema: number;
+      /** For a copy the disk had no room for: the room it needed and the room there was. */
+      room?: { needed: number; free: number };
     };
 
 /** The file every start and every restore in a home holds for all it does there. */
@@ -393,7 +405,11 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     backFromNewer(home, options, lock);
     return openLocked(home, options, lock);
   }
-  const held = (why: "failing" | "no-copy", detail: string): Decided => {
+  const held = (
+    why: "failing" | "no-copy",
+    detail: string,
+    room?: { needed: number; free: number },
+  ): Decided => {
     if (why === "failing" && mine !== undefined) writeAttempt(home, { ...mine, held: true });
     const db = holdRaw(recordPath);
     return {
@@ -403,6 +419,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       failures: mine?.failures ?? 0,
       detail,
       schema: schemaOf(db),
+      ...(room && { room }),
     };
   };
   let attempt: Attempt | undefined;
@@ -422,9 +439,19 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
           copyLink = made.link;
         } catch (error) {
           const code = (error as { code?: unknown }).code;
+          // A disk that was full: how much the copy needed and how much there was, measured now.
+          let room: { needed: number; free: number } | undefined;
+          if (isFull(error)) {
+            try {
+              room = roomFor(home);
+            } catch {
+              // Said without the figures.
+            }
+          }
           throw new HeldStart(
             "no-copy",
             typeof code === "string" ? code : "the copy could not be written",
+            room,
           );
         }
       }
@@ -441,7 +468,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     });
   } catch (error) {
     if (!(error instanceof HeldStart)) throw error;
-    return held(error.why, error.message);
+    return held(error.why, error.message, error.room);
   }
   if (attempt !== undefined) return { mode: "closed", db, attempt };
   const schema = schemaOf(db);

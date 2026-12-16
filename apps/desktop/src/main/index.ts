@@ -552,8 +552,8 @@ async function startOnEngine(): Promise<boolean> {
         return again;
       },
       // A restart that finds the engine holding its record closed asks too; Try again tries again.
-      held: (why) => {
-        const again = tryAgainWhenHeld(dialog, why);
+      held: (held) => {
+        const again = tryAgainWhenHeld(dialog, held);
         if (!again) app.exit(1);
         return again;
       },

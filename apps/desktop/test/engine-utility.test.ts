@@ -474,7 +474,14 @@ describe("the app's own engine after an app update that changes its record", () 
       await expect(closed).rejects.toMatchObject({ code: "PORT_TAKEN" });
     }
     const held = serve({ home: where, secret: secret() }, () => ({ clock: handClock() }));
-    expect(await held.main.answer()).toEqual({ type: "failed", code: "HELD", why: "failing" });
+    // Its fields alone: how many starts failed, and the last one's reason.
+    expect(await held.main.answer()).toEqual({
+      type: "failed",
+      code: "HELD",
+      why: "failing",
+      failures: 3,
+      reason: `Port ${port} is in use by another program; the engine keeps its port for its devices.`,
+    });
     expect(held.main.sent).toHaveLength(1);
     held.main.emit("message", { data: { type: "stop" } });
     await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "failing" });

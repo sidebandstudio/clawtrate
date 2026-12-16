@@ -31,7 +31,7 @@ import {
   tryAgainOnTakenPort,
   tryAgainWhenHeld,
   EngineHeldError,
-  HELD_DETAIL,
+  heldDetail,
   type EngineChannelPort,
   type EngineChild,
   type StartFailureDialog,
@@ -112,7 +112,7 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
 
 function supervised(
   portTaken?: (port: number) => boolean,
-  held?: (why: "failing" | "no-copy") => boolean,
+  held?: (held: { why: "failing" | "no-copy" }) => boolean,
 ) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
@@ -426,8 +426,8 @@ describe("the engine's process, from the main process", () => {
   it("asks, and never goes on starting by itself, when a restart finds the engine held", async () => {
     for (const again of [false, true]) {
       const asked: string[] = [];
-      const { children, channels, move, pending } = supervised(undefined, (why) => {
-        asked.push(why);
+      const { children, channels, move, pending } = supervised(undefined, (held) => {
+        asked.push(held.why);
         return again;
       });
       children[0]!.listening(4100);
@@ -654,11 +654,30 @@ describe("what the app says when its engine can't start", () => {
 
   it("says the engine is held, with Try again, which starts it again, for each reason", async () => {
     quietErrors();
-    for (const why of ["failing", "no-copy"] as const) {
+    const reason =
+      "Port 4790 is in use by another program; the engine keeps its port for its devices.";
+    const helds = [
+      new EngineHeldError("failing", { failures: 3, reason }),
+      new EngineHeldError("failing", { failures: 3 }),
+      new EngineHeldError("no-copy", {
+        reason: "ENOSPC",
+        needed: 200 * 1024 * 1024,
+        free: 1024 * 1024,
+      }),
+      new EngineHeldError("no-copy", { reason: "EACCES" }),
+    ];
+    const words = [
+      "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
+      "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. Try again, or reinstall the version of Clawtrate you had before.",
+      "Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and this Mac has 1 MB. Nothing was changed. Free some space, then try again.",
+      "Clawtrate couldn't keep a copy of its records before this update changes them (EACCES), so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.",
+    ];
+    for (const [at, held] of helds.entries()) {
+      expect(heldDetail(held.held)).toBe(words[at]);
       const { dialog, boxes, errors } = fakeDialog([0]);
       const start = vi
         .fn<() => Promise<string>>()
-        .mockRejectedValueOnce(new EngineHeldError(why))
+        .mockRejectedValueOnce(held)
         .mockResolvedValueOnce("runtime");
       expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
       expect(start).toHaveBeenCalledTimes(2);
@@ -667,7 +686,7 @@ describe("what the app says when its engine can't start", () => {
           type: "error",
           title: "Clawtrate couldn't start",
           message: "Clawtrate couldn't start",
-          detail: HELD_DETAIL[why],
+          detail: words[at],
           buttons: ["Try again", quitWord(process.platform)],
           defaultId: 0,
           cancelId: 1,
@@ -676,8 +695,23 @@ describe("what the app says when its engine can't start", () => {
       expect(errors).toEqual([]);
       // Its other button leaves.
       const leaving = fakeDialog([1]);
-      expect(tryAgainWhenHeld(leaving.dialog, why)).toBe(false);
+      expect(tryAgainWhenHeld(leaving.dialog, held.held)).toBe(false);
     }
+  });
+
+  it("carries the engine's fields on a held start, never its words, and asks with them on a restart", async () => {
+    const { engine, channels } = supervised();
+    const sent = {
+      type: "failed",
+      code: "HELD",
+      why: "failing",
+      failures: 3,
+      reason: "Port 4790 is in use.",
+    };
+    channels[0]!.port2.postMessage(sent);
+    await expect(engine.ready).rejects.toMatchObject({
+      held: { why: "failing", failures: 3, reason: "Port 4790 is in use." },
+    });
   });
 
   it("leaves on its other button, Esc or a close box", async () => {

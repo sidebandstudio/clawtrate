@@ -305,7 +305,16 @@ export class EngineHeldError extends Error {
   readonly code = "ENGINE_HELD";
   readonly why: "failing" | "no-copy";
   readonly failures: number;
-  constructor(why: "failing" | "no-copy", failures: number, detail: string) {
+  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  readonly detail: string;
+  /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
+  readonly room: { needed: number; free: number } | undefined;
+  constructor(
+    why: "failing" | "no-copy",
+    failures: number,
+    detail: string,
+    room?: { needed: number; free: number },
+  ) {
     super(
       why === "failing"
         ? `The engine failed to start ${failures} times in a row after changing its record, and put it back as it was.${detail === "" ? "" : ` The last failure: ${detail}`}`
@@ -314,6 +323,8 @@ export class EngineHeldError extends Error {
     this.name = "EngineHeldError";
     this.why = why;
     this.failures = failures;
+    this.detail = detail;
+    this.room = room;
   }
 }
 
@@ -364,6 +375,7 @@ async function holdClosed(
         schema: held.schema,
         reads: SCHEMA_VERSION,
         detail: held.detail,
+        ...(held.room && { needed: held.room.needed, free: held.room.free }),
         // Run by its own service: a restart of it, `service install`, tries again.
         service: options.runsOnItsOwn === true,
       };
@@ -491,7 +503,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         opened.db.close();
         homeLock = undefined;
         opened.lock.release();
-        throw new EngineHeldError(opened.why, opened.failures, opened.detail);
+        throw new EngineHeldError(opened.why, opened.failures, opened.detail, opened.room);
       }
       return await holdClosed(folder, opened, version, options, clock);
     }
