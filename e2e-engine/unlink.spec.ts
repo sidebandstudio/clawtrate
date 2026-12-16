@@ -81,7 +81,7 @@ test("Unlink on a sent chip says it is no longer linked, and focus stays on the 
 
 test("a refused Unlink is said in the task's notices, and the chip stays", async ({ page }) => {
   // The host's answer to the press, refused in the engine's words.
-  await page.routeWebSocket(/\/bridge$/, (ws) => {
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const frame = JSON.parse(String(message)) as { id?: string; command?: { type?: string } };

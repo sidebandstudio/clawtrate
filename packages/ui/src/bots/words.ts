@@ -11,9 +11,7 @@ import {
   type Bot,
   type BotBinding,
   type CatalogModel,
-  type ConnectionState,
   type GatewayAccount,
-  type HostInfo,
   type SignInFlow,
   type SignInResult,
   type SignInState,
@@ -346,17 +344,6 @@ export function clock(at: number): string {
   return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
-/**
- * How a command reaches the gateway's machine: the development gateway's
- * instance has a profile of its own, which the host knows; otherwise the
- * gateway's ordinary command line.
- */
-export function gatewayCli(info: HostInfo, connection: ConnectionState): string {
-  if (info.devGateway?.cli && connection.gatewayUrl === info.devGateway.url)
-    return info.devGateway.cli;
-  return "openclaw";
-}
-
 /** The provider and model a bot set to "Let the gateway choose" or on the default model uses. */
 export function defaultRef(accounts: AccountsState): { provider: string; model: string } | null {
   const primary = accounts.defaultModel;
@@ -403,16 +390,6 @@ export function firstModel(
 
 /** Time before an interrupted first setup offers a retry. */
 export const FIRST_BOT_RECONNECT_WAIT_MS = 45_000;
-
-/**
- * After a reconnect whose account read found no usable account, or failed, first setup reads
- * again this often until the reconnect wait ends: a gateway still starting may answer its first
- * reads before it has loaded its accounts or catalogue, and which comes first varies.
- */
-export const FIRST_BOT_REREAD_MS = 5_000;
-
-/** After the reconnect wait, first setup still reads again this often while it shows the tiles. */
-export const FIRST_BOT_REREAD_SLOW_MS = 30_000;
 
 /** A shared, signed-in account and a model the gateway offers for its provider. */
 export function firstBotModel(accounts: AccountsState, signedIn: string | null) {

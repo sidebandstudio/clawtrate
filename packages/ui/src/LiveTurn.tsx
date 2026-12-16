@@ -11,7 +11,7 @@ import { modelsOf } from "./bots/words.ts";
 import { UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
-import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
+import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
 import {
   echoesRunError,
   gatewayStamp,
@@ -24,9 +24,9 @@ import {
   type RunRawRead,
   type Transcript,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { LiveCutNotice, PersonText } from "./whole-text.tsx";
-import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { shallowEqual, useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
@@ -290,8 +290,13 @@ const nameOfBot =
  * How a run ended, and, on the engine, for one that completed or failed with the runs its messages
  * started recorded, those runs once beside it: its reply or its card stay as they are.
  */
-export function RunEnding(props: { run: Run; bot: Bot; transcript: Transcript; taskKey: string }) {
-  const { bots } = useClawtrateState();
+export const RunEnding = memo(function RunEnding(props: {
+  run: Run;
+  bot: Bot;
+  transcript: Transcript;
+  taskKey: string;
+}) {
+  const bots = useClawtrateSelector((s) => s.bots);
   const { run } = props;
   const ended =
     (run.state === "completed" || run.state === "failed") && (run.handoffs?.length ?? 0) > 0;
@@ -305,7 +310,7 @@ export function RunEnding(props: { run: Run; bot: Bot; transcript: Transcript; t
       </div>
     </>
   );
-}
+});
 
 /**
  * How a run ended, where the transcript says more than its text: the stop
@@ -325,7 +330,16 @@ function RunEndingCard({
   const bridge = useBridge();
   const announce = useAnnounce();
   const openHelp = useOpenHelp();
-  const { bots, connection, computerUseUndo, accounts, engineAgents } = useClawtrateState();
+  const { bots, connection, computerUseUndo, accounts, engineAgents } = useClawtrateSelector(
+    (s) => ({
+      bots: s.bots,
+      connection: s.connection,
+      computerUseUndo: s.computerUseUndo,
+      accounts: s.accounts,
+      engineAgents: s.engineAgents,
+    }),
+    shallowEqual,
+  );
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);

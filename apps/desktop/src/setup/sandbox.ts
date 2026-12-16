@@ -49,12 +49,6 @@ export const SCENARIOS = [
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
-/** The version the `untested-version` scenario reports. */
-export const UNTESTED_VERSION = "2026.9.37";
-
-/** The program a sandboxed look "runs": the stand-in in this file, never a file on disk. */
-export const STAND_IN_PROGRAM = "/clawtrate-stand-in/openclaw";
-
 /** Development instances a sandbox may never name: other work's own. */
 const FORBIDDEN_INSTANCES = new Set(["preview-accounts"]);
 const RUN_ID = /^[0-9a-f]{48}$/;

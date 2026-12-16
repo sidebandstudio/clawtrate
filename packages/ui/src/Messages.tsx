@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -96,7 +97,7 @@ export const useConversationAnnounce = () => useContext(MessageContext)?.announc
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,
  * reply and more beside it. Without the gateway's id of its row it is the bubble alone.
  */
-export function MessageUnit({
+export const MessageUnit = memo(function MessageUnit({
   message,
   children,
 }: {
@@ -130,7 +131,7 @@ export function MessageUnit({
       <MessageActions message={message} unitRef={ref} inside={inside} />
     </div>
   );
-}
+});
 
 /** What a touch acts on: a link, a button, a field or a disclosure. */
 const CONTROLS = "a[href], button, input, select, summary, textarea";

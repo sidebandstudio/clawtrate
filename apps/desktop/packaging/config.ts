@@ -15,7 +15,7 @@ import { stageComputer } from "./computer.ts";
 import { buildHaptics } from "./haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
 import { packageOutput } from "./output.ts";
-import { macSigningRequested, notarizeWith, type Env } from "./signing.ts";
+import { macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
 
 export { APP_ID, macSigningRequested, PRODUCT_NAME, type Env };
 
@@ -88,6 +88,14 @@ export function afterPack(env: Env) {
 /** Whether this unsigned build packages only the host Mac architecture (used by pull-request CI). */
 export function macHostOnlyRequested(env: Env): boolean {
   return !macSigningRequested(env) && env.CLAWTRATE_PACKAGE_HOST_ONLY === "1";
+}
+
+/**
+ * Whether this unsigned Windows build uses fast 7z compression instead of maximum level-9
+ * compression (used by pull-request CI; signed and main-branch builds keep the default).
+ */
+export function winFastCompressionRequested(env: Env): boolean {
+  return signingPlan(env).windows === "unsigned" && env.CLAWTRATE_PACKAGE_FAST === "1";
 }
 
 export function builderConfig(env: Env, electronVersion: string): Configuration {

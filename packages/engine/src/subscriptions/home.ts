@@ -119,14 +119,6 @@ export function removeMadeHome(
   }
 }
 
-/** `removeMadeHome`'s end alone. */
-export const deleteMadeHome = (
-  engineHome: string,
-  subscriptionId: string,
-  home: string,
-  made: string | null,
-): MadeHomeEnd => removeMadeHome(engineHome, subscriptionId, home, made).end;
-
 /** What is at `path`, not following a link; the system's code when it won't say. */
 function lstatOrCode(path: string): BigIntStats | string {
   try {

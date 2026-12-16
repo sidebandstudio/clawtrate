@@ -62,6 +62,7 @@ const bridge = {
 vi.mock("../src/bridge.tsx", () => ({
   useBridge: () => bridge,
   useClawtrateState: () => state,
+  useClawtrateSelector: (select: (state: unknown) => unknown) => select(state),
 }));
 
 const storage = new Map<string, string>();

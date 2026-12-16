@@ -34,6 +34,7 @@ vi.mock("../src/actions/view-state.ts", async (original) => ({
 vi.mock("../src/bridge.tsx", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   useClawtrateState: () => initialState,
+  useClawtrateSelector: (select: (state: unknown) => unknown) => select(initialState),
   useEngineMachine: () => "this Mac",
 }));
 

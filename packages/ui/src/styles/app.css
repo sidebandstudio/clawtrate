@@ -464,6 +464,14 @@ textarea {
   -webkit-app-region: drag;
 }
 
+.rail-top .icon-button {
+  position: relative;
+}
+
+.rail-top .icon-button[aria-current="page"] {
+  background: var(--bg-selected);
+}
+
 .bot-list {
   display: flex;
   flex: 1 1 0;

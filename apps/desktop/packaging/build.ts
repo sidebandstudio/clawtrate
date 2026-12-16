@@ -20,7 +20,13 @@ import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { build, Platform } from "electron-builder";
 import { LOGO_PATH, MANIFEST_PATH, sha256 } from "../../../tools/brand/src/make-icons.ts";
-import { APP_ID, builderConfig, macHostOnlyRequested, PRODUCT_NAME } from "./config.ts";
+import {
+  APP_ID,
+  builderConfig,
+  macHostOnlyRequested,
+  PRODUCT_NAME,
+  winFastCompressionRequested,
+} from "./config.ts";
 import { checkHaptics } from "./haptics.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
@@ -81,6 +87,13 @@ if (check) {
   }
 }
 const env = check ? { ...process.env, [OUTPUT_VARIABLE]: process.argv[4] } : process.env;
+if (
+  target === "win" &&
+  winFastCompressionRequested(env) &&
+  process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL == null
+) {
+  process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL = "1";
+}
 const config = builderConfig(env, electronVersion);
 const artifacts = await build({
   projectDir: APP_DIR,

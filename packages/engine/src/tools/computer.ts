@@ -281,7 +281,7 @@ export function computerTool(host: ComputerHost | null) {
       const { record, taskId, botId } = context;
       const turn = record.snapshot(taskId, 1).turns.find((t) => t.status === "running");
       if (!turn || turn.stopRequested || context.signal.aborted) return refuse(stopped);
-      const bot = record.shell().bots.find((b) => b.id === botId);
+      const bot = record.view((state) => state.bot(botId));
       if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
       if (!host) return refuse(`Open Clawtrate on this Mac to let ${bot.name} use it.`);
       const run = (owner ??= {
