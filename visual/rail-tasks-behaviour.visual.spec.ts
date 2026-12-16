@@ -1121,7 +1121,7 @@ test("F-014: a task's Pin puts it first under its bot with a pin, and Unpin puts
   await expect(tasksOf(page, "Otto").first()).not.toHaveAccessibleName(/^Router firmware/);
 });
 
-test("F-021 F-057: a waiting bot's avatar shows the waiting badge in the warning colour with no words on its row, its waiting task says it needs you, and a stopped or queued task its own mark", async ({
+test("F-021 F-057: a waiting creature asks with a question beside it, with no words on its row, its waiting task says it needs you, and a stopped or queued task its own mark", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-waiting&${OTTO}`, "light");
@@ -1129,18 +1129,9 @@ test("F-021 F-057: a waiting bot's avatar shows the waiting badge in the warning
   await expect(marlow).toHaveAccessibleName(/^Marlow, waiting for you/);
   await expect(marlow.locator(".bot-line")).not.toContainText("Waiting");
   await expect(marlow.locator(".presence")).toHaveAttribute("data-state", "waiting");
-  await expect(marlow.locator(".presence > .glyph")).toHaveAttribute("data-state", "waiting");
-  const warn = await page.evaluate(() => {
-    const probe = document.createElement("span");
-    probe.style.backgroundColor = "var(--warn)";
-    document.body.append(probe);
-    return getComputedStyle(probe).backgroundColor;
-  });
-  expect(
-    await marlow
-      .locator(".presence > .glyph")
-      .evaluate((el) => getComputedStyle(el).backgroundColor),
-  ).toBe(warn);
+  // The question stands in for the badge, which would cover it.
+  await expect(marlow.locator('.presence [data-part="question"]')).toBeVisible();
+  await expect(marlow.locator(".presence > .glyph")).toBeHidden();
   await expect(bot(page, "Pip")).toHaveAccessibleName(/^Pip, waiting for you/);
 
   await bot(page, "Pip").focus();

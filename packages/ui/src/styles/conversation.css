@@ -182,6 +182,11 @@
   box-shadow: 0 0 0 2px var(--presence-surface, var(--bg));
 }
 
+/* A waiting creature asks with its own question, where the badge would cover it. */
+.presence:has([data-part="question"]) > .glyph[data-state="waiting"] {
+  display: none;
+}
+
 /* The status line ----------------------------------------------------------- */
 
 .status-line {

@@ -48,14 +48,20 @@ for (const theme of THEMES)
     await expect(page.locator('[data-testid="sheet-cell"] img')).toHaveCount(0);
     for (const family of ["clawling", "shellfolk", "lantern"])
       await expect(page.locator(`svg.creature[data-family="${family}"]`).first()).toBeVisible();
-    // A working creature sits at its desk; the badge sits on the waiting and blocked ones.
+    // A working creature sits at its desk; a waiting one asks; the badge sits on the blocked ones.
     await expect(page.locator('.presence[data-state="working"]')).toHaveCount(
       4 * SHEET_SIZES.length,
     );
     await expect(page.locator('.presence[data-state="working"] [data-part="desk"]')).toHaveCount(
       4 * SHEET_SIZES.length,
     );
-    await expect(page.locator(".presence .glyph")).toHaveCount(2 * 4 * SHEET_SIZES.length);
+    await expect(
+      page.locator('.presence[data-state="waiting"] [data-part="question"]'),
+    ).toHaveCount(4 * SHEET_SIZES.length);
+    await expect(page.locator(".presence .glyph:visible")).toHaveCount(4 * SHEET_SIZES.length);
+    await expect(page.locator('.presence .glyph[data-state="blocked"]:visible')).toHaveCount(
+      4 * SHEET_SIZES.length,
+    );
     const fine = await fineBySize(page);
     expect(fine["18"]!.all).toBeGreaterThan(0);
     expect(fine["18"]!.shown).toBe(0);
