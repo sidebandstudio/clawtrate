@@ -565,6 +565,11 @@ test.describe("theme designer header 1440 dark, its light at 6x CPU throttle", (
     // The answer: the light turns to its colours, then ends, and asks for nothing more.
     await answer(page, MIDNIGHT);
     await expect(top.getByRole("img")).toHaveAccessibleName(SWATCHES.dark);
+    // The reveal runs on the page's frames, and a frame moves it on by 80 ms at most, so on a slow
+    // machine it outlasts any wait by the wall clock. The page clock carries it through instead,
+    // frame after frame, however long each one takes to draw.
+    for (let steps = 0; steps < 60 && (await top.getAttribute("data-phase")) !== "rest"; steps += 1)
+      await page.clock.runFor(250);
     await expect(top).toHaveAttribute("data-phase", "rest");
     await expect(light).toHaveCount(0);
     expect(await framesPending(page)).toBe(0);
