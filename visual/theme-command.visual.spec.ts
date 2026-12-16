@@ -164,7 +164,6 @@ for (const [size, theme] of [
       test(`${kind} keeps the prompt and theme`, async ({ page }) => {
         await openFixture(page, SCENE, theme);
         await endThemeQuestion(page, kind);
-        const composer = page.getByTestId("composer");
         const box = page.getByTestId("composer-input");
         const before = await themeInUse(page);
         const words = "/theme midnight blue with soft gold accents";

@@ -63,6 +63,23 @@ describe("Local theme commands", () => {
     expect(store.get().mode).toBe("system");
     expect(invoke).not.toHaveBeenCalled();
   });
+  it("distinguishes an edit from a creation and restores each in turn", async () => {
+    const { run, session, host, store, invoke } = setup();
+    const choice = { subscription: "work", model: "sonnet" };
+    session.type("Winter Sky");
+    await session.ask(host, choice);
+    const before = store.shownTheme();
+    invoke.mockResolvedValueOnce({
+      answer: { ...host.current(), dark: { ...host.current().dark, accent: "#f2bc75" } },
+    });
+    session.type("make the accent amber");
+    await session.ask(host, choice);
+    expect(store.shownTheme().dark.accent).toBe("#f2bc75");
+    expect(run("undo")).toBe("Undid the theme edit. Winter Sky is active.");
+    expect(store.shownTheme()).toEqual(before);
+    expect(run("undo")).toBe("Undid the new theme. Clawtrate is active.");
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
   it("undo follows Studio's actual mode, theme and creation history in order", async () => {
     const { run, session, host, store, invoke } = setup();
     const before = store.shownTheme().name;
@@ -80,6 +97,15 @@ describe("Local theme commands", () => {
 });
 
 describe("Theme exchanges in this window", () => {
+  it("bounds local history and never redirects a late answer to a newer command", () => {
+    const chat = themeChat({});
+    const scope = chatScope("engine:a", "task1");
+    const first = chat.begin(scope, null, "/theme fog");
+    for (let i = 0; i < 64; i++) chat.begin(scope, null, "/theme list")({ reply: "Clawtrate" });
+    first({ reply: "Fog" });
+    expect(chat.get()).toHaveLength(64);
+    expect(chat.get().every((t) => t.reply === "Clawtrate")).toBe(true);
+  });
   it("finishes in the same chat after switching tasks, isolated by engine and window", () => {
     const bridge = {};
     const chat = themeChat(bridge);

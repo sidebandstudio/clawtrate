@@ -163,7 +163,7 @@ test.describe("F-786: two windows on one device", () => {
     await expect(made.getByRole("img", { name: "Saved theme" })).toHaveCount(1);
   });
 
-  test("a /theme Undo that lasts for this session is said quietly over the chat box", async ({
+  test("a /theme Undo that lasts for this session is said quietly in the Studio reply", async ({
     page,
   }) => {
     await openFixture(
@@ -180,7 +180,7 @@ test.describe("F-786: two windows on one device", () => {
     await saved.getByRole("button", { name: "Undo: saved Midnight Gold" }).click();
     const line = page.getByTestId("theme-line");
     await expect(line).toHaveText("Changes last for this session. Export a theme to keep a copy.");
-    // The box's ordinary row: no warning or danger tone, and not an alert.
+    // Session-only changes are an ordinary status in the reply.
     await expect(line).not.toHaveAttribute("data-tone", /.+/);
     await expect(line.getByRole("status")).toHaveCount(1);
     await expect(page.getByRole("alert").filter({ hasText: "this session" })).toHaveCount(0);

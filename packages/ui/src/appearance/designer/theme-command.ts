@@ -152,7 +152,7 @@ export function useThemeCommand() {
       if ("failure" in end || "busy" in end) {
         const failure = "failure" in end ? end.failure : ASK_BUSY_LINE;
         finish?.({ reply: failure, failed: true });
-        return { failure, inChat: !!finish };
+        return finish ? { failure, inChat: true } : { failure };
       }
       finish?.({ reply: "Theme creation stopped." });
       return { stopped: true };

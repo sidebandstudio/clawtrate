@@ -113,9 +113,60 @@ test("F-776: /theme and words save a theme and put it in use, and the task gains
   await expect(userRows(page)).toHaveCount(0);
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
 
-  // The theme is saved: in use after the reload, and Undo takes it away.
+  // The local exchange ends with the window. The saved theme stays in use.
   const designed = await ground(page);
   expect(designed).not.toBe(before);
+});
+
+test("exact theme commands answer locally and a longer description still asks Studio", async ({
+  page,
+}) => {
+  engine = await startThemeEngine();
+  const id = await chat(page, "codex");
+  const ask = await type(page, "/theme midnight blue", 1);
+  ask.answer(JSON.stringify(MIDNIGHT));
+  await expect(page.getByTestId("theme-saved")).toBeVisible();
+  const exchanges = page.getByTestId("theme-exchange");
+  async function local(words: string, answer: string | RegExp) {
+    const text = "/theme " + words;
+    const next = exchanges.nth(await exchanges.count());
+    await field(page).fill(text);
+    await field(page).press("Enter");
+    await expect(next.getByRole("group", { name: "You" })).toHaveText(text);
+    await expect(next.getByRole("group", { name: "Studio" })).toContainText(answer);
+    await expect(field(page)).toHaveValue("");
+  }
+  await local("list", /Midnight Gold/);
+  await local("light", "Midnight Gold is in light mode.");
+  await expect(page.getByTestId("theme-saved")).toHaveCount(0);
+  await local("undo", "Undid the appearance change. Midnight Gold is active.");
+  await expect(page.getByTestId("theme-saved")).toHaveCount(1);
+  await local("system", "Following your system appearance.");
+  await local("dark", "Midnight Gold is in dark mode.");
+  await local("midnight gold", "Midnight Gold is active.");
+  expect(engine.asked).toHaveLength(1);
+  expect(engine.turns).toEqual([]);
+  expect(await heldBy(id)).toEqual({ items: 0, runs: 0 });
+  const next = await type(page, "/theme Midnight Gold but darker", 2);
+  expect(next.input.prompt).toBe("Midnight Gold but darker");
+  next.answer(JSON.stringify({ ...MIDNIGHT, name: "Night Sky" }));
+  await expect(page.getByTestId("theme-saved")).toContainText("Created and saved Night Sky.");
+});
+
+test("a local exchange keeps its place between ordinary messages", async ({ page }) => {
+  engine = await startThemeEngine();
+  await chat(page, "codex");
+  for (const text of ["First message", "/theme list", "Last message"]) {
+    await field(page).fill(text);
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue("");
+    await expect(userRows(page).last()).toHaveText(text);
+    if (text === "First message")
+      await expect(page.getByTestId("transcript").getByText(BOT_SAYS)).toBeVisible();
+  }
+  await expect(userRows(page)).toHaveText(["First message", "/theme list", "Last message"]);
+  await expect.poll(() => engine.turns).toEqual(["First message", "Last message"]);
+  expect(engine.asked).toHaveLength(0);
 });
 
 test("F-776: Undo on the Studio reply puts back the theme that was in use", async ({ page }) => {
