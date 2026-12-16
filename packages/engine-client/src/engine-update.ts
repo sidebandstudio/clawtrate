@@ -166,7 +166,7 @@ export function createEngineUpdates(options: {
         set({ phase: "restarting" });
         cancelTimer = clock.after(RESTART_WAIT_MS, () => {
           if (mine === step && phase() === "restarting")
-            set({ phase: "failed", reason: "not-running" });
+            set({ phase: "failed", reason: "not-running", asked: true });
         });
       },
     );

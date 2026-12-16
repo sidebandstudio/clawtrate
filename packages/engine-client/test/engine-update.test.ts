@@ -262,7 +262,7 @@ describe("updating", () => {
     s.clock.advance(RESTART_WAIT_MS - 1);
     expect(s.shown()).toEqual({ phase: "restarting" });
     s.clock.advance(1);
-    expect(s.shown()).toEqual({ phase: "failed", reason: "not-running" });
+    expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
   });
 
   it("is refused at once while not connected, and forgets an update of an engine it left", async () => {
