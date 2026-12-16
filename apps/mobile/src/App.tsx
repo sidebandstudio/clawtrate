@@ -317,7 +317,10 @@ function Screens({
         "key" in target
           ? duo
             ? conversationRoute(latest, target, "home")
-            : taskFromList(latest, list ?? HOME, target)
+            : // A chat opened from Home's own list goes Back to Home, not to its bot's page.
+              list?.name === "home" || list?.name === "all"
+              ? conversationRoute(latest, target, list.name)
+              : taskFromList(latest, list ?? HOME, target)
           : mainRoute(latest, target.botId),
       );
     },
@@ -682,6 +685,7 @@ function Screens({
           : undefined
       }
       onOpenBot={openBot}
+      onOpenChat={(target) => selectTask(target, HOME)}
       onNewBot={() => setNewBotOpen(true)}
       onProfile={(botId) => openProfile(botId, true)}
       onNewTask={newForBot}
