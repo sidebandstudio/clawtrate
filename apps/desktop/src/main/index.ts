@@ -129,6 +129,7 @@ import {
   startDesktopEngine,
   startSayingWhy,
   tryAgainOnTakenPort,
+  tryAgainWhenHeld,
   type DesktopEngine,
 } from "../engine/process.ts";
 import { resolveSetupLaunch } from "../setup/sandbox.ts";
@@ -548,6 +549,12 @@ async function startOnEngine(): Promise<boolean> {
       // A restart that finds its port taken asks as the first start does; the other button quits.
       portTaken: (port) => {
         const again = tryAgainOnTakenPort(dialog, port);
+        if (!again) app.exit(1);
+        return again;
+      },
+      // A restart that finds the engine holding its record closed asks too; Try again tries again.
+      held: (held) => {
+        const again = tryAgainWhenHeld(dialog, held);
         if (!again) app.exit(1);
         return again;
       },

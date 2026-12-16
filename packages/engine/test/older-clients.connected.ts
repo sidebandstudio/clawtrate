@@ -22,6 +22,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -31,8 +32,12 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { SECRET, serve } from "./socket.ts";
+import { askControl } from "../src/control.ts";
+import { CLOSED_MS } from "../src/record-switch.ts";
+import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { startEngine } from "../src/start.ts";
+import { BEFORE_QUOTES, recordPath, testRecord } from "./helpers.ts";
+import { manualClock, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
@@ -93,10 +98,10 @@ type Look = {
 };
 
 /** The release's client, connected to the engine on `port`, following `taskId`. */
-async function app(dir: string, port: number, taskId: string) {
+async function app(dir: string, port: number, taskId: string, mode?: "manual") {
   const child = spawn(
     process.execPath,
-    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId],
+    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId, ...(mode ? [mode] : [])],
     { cwd: dir, stdio: ["pipe", "pipe", "pipe"] },
   );
   let errors = "";
@@ -762,6 +767,96 @@ describe.each(DESIGNERS)(
       expect([await older.read(), await older.read()]).toContainEqual({
         refused: "The question was stopped.",
       });
+    });
+  },
+);
+
+// A newer engine that migrated its record stays closed for a few seconds before it opens: its port
+// is bound and turns every connection away, and its control socket answers its status, never ok.
+// The newest released app keeps trying on its own schedule and comes back by itself once the engine
+// opens, without an error; and that release's updater, which takes a start for come up on `ok` with
+// the version alone, never takes the closed engine for one.
+describe.each(DESIGNERS)(
+  "the app released as $tag, through an engine closed after a migration",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("keeps trying with no error, comes back by itself once it opens, and its updater never takes the closed engine for up", async () => {
+      const dir = release(tag, commit);
+      const home = join(tempDir("older-closed-"), "h");
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      const record = join(home, "record.sqlite");
+      openDatabase(record).close();
+      const lower = new DatabaseSync(record);
+      lower.exec(
+        `${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+      );
+      lower.close();
+      const port = await new Promise<number>((resolve) => {
+        const probe = createServer().listen(0, "127.0.0.1", () => {
+          const { port: free } = probe.address() as { port: number };
+          probe.close(() => resolve(free));
+        });
+      });
+      const clock = manualClock();
+      const platform = process.platform;
+      const starting = startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: new Map(),
+        env: {},
+        clock,
+        port,
+        version: "2.0.0",
+        control: { platform },
+      });
+      const status = () => askControl(home, { request: "status" }, platform).catch(() => undefined);
+      while ((await status())?.reason !== "settling")
+        await new Promise((done) => setImmediate(done));
+      // The release's updater, by its own check: `ok` with the version.
+      const released = readFileSync(join(dir, "packages/engine/src/update.ts"), "utf8");
+      expect(released).toContain(
+        "if (answer?.ok === true && answer.version === version) return true;",
+      );
+      const takesForUp = (answer: Awaited<ReturnType<typeof status>>) =>
+        answer?.ok === true && answer.version === "2.0.0";
+      expect(takesForUp(await status())).toBe(false);
+
+      const older = await app(dir, port, "none", "manual");
+      type Seen = {
+        connection: { status: string; retryAt: number | null; now: number };
+        thrown: string[];
+      };
+      const seen = async () => (await older.ask("connection")) as unknown as Seen;
+      /** The client's state once it is waiting to try again, on its own clock. */
+      const waiting = async (): Promise<Seen> => {
+        for (let tries = 0; ; tries++) {
+          const got = await seen();
+          if (got.connection.status === "reconnecting" && got.connection.retryAt !== null)
+            return got;
+          if (tries > 400) throw new Error(`Never waiting: ${JSON.stringify(got)}`);
+          await new Promise((done) => setTimeout(done, 5));
+        }
+      };
+      // Turned away again and again while the engine is closed: it waits and tries, never an error.
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const got = await waiting();
+        expect(got.thrown).toEqual([]);
+        await older.ask(`tick ${got.connection.retryAt! - got.connection.now}`);
+      }
+      // The engine opens; the release takes it for up, and the app comes back at its next try.
+      clock.advance(CLOSED_MS);
+      const engine = await starting;
+      onTestFinished(() => engine.close());
+      expect(takesForUp(await status())).toBe(true);
+      const last = await waiting();
+      await older.ask(`tick ${last.connection.retryAt! - last.connection.now}`);
+      for (let tries = 0; ; tries++) {
+        const got = await seen();
+        expect(got.thrown).toEqual([]);
+        if (got.connection.status === "connected") break;
+        if (tries > 400) throw new Error(`Never back: ${JSON.stringify(got)}`);
+        await new Promise((done) => setTimeout(done, 5));
+      }
     });
   },
 );

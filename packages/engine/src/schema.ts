@@ -983,8 +983,18 @@ function storedVersion(db: DatabaseSync): number {
  * locked for as long as it is open: no other connection, in this process or another, can open it
  * meanwhile, and the system lets the lock go when the process ends, however it ends.
  */
-export function openDatabase(path: string, options: { exclusive?: boolean } = {}): DatabaseSync {
-  const { exclusive = false } = options;
+export function openDatabase(
+  path: string,
+  options: {
+    exclusive?: boolean;
+    /**
+     * Called before the migrations of a record that has some schema and needs them, with what it
+     * has; what it throws leaves the record unmigrated.
+     */
+    beforeMigrating?: (db: DatabaseSync, found: number) => void;
+  } = {},
+): DatabaseSync {
+  const { exclusive = false, beforeMigrating } = options;
   // Held, a lock is never let go of, so there is nothing to wait for.
   const timeout = exclusive ? 0 : 5000;
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout });
@@ -999,6 +1009,7 @@ export function openDatabase(path: string, options: { exclusive?: boolean } = {}
     // or instructions) cannot be read from the file's bytes. Not FAST: it leaves the freelist pages,
     // where a long text's overflow pages go, as they were.
     db.exec("PRAGMA secure_delete = ON");
+    if (found > 0 && found < SCHEMA_VERSION) beforeMigrating?.(db, found);
     transaction(db, () => {
       db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
       // Read again inside the write lock: another process may have migrated meanwhile.
