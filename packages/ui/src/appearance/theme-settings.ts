@@ -1,3 +1,5 @@
+import { ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
+
 // The choices shared by both appearances of a theme. A file names a choice, never a style.
 export const SCENES = [
   "cape",
@@ -41,7 +43,13 @@ type Selection<T extends Choices> = { [K in keyof T]: T[K][number] };
 export type Scene = (typeof SCENES)[number];
 export type Look = Selection<typeof LOOK>;
 export type Layout = Selection<typeof LAYOUT> & Record<(typeof FOCUS)[number], number>;
-export type ThemeSettings = { scene?: Scene; look?: Look; layout?: Layout };
+export type ThemeSettings = {
+  scene?: Scene;
+  look?: Look;
+  layout?: Layout;
+  wallpaper?: string;
+  wallpaperContrast?: ArtContrast;
+};
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -81,7 +89,13 @@ function layoutOf(value: unknown, writing: boolean): Layout | undefined {
 
 /** Read each setting independently. An unfamiliar choice leaves the rest of the theme usable. */
 export function themeSettings(
-  source: { scene?: unknown; look?: unknown; layout?: unknown },
+  source: {
+    scene?: unknown;
+    look?: unknown;
+    layout?: unknown;
+    wallpaper?: unknown;
+    wallpaperContrast?: unknown;
+  },
   mode: "read" | "write",
 ): ThemeSettings {
   const writing = mode === "write";
@@ -102,6 +116,16 @@ export function themeSettings(
     const layout = layoutOf(source.layout, writing);
     if (layout) result.layout = layout;
     else if (writing) throw new TypeError("Invalid theme layout");
+  }
+  if (Object.hasOwn(source, "wallpaper")) {
+    if (typeof source.wallpaper === "string" && /^[a-f0-9]{64}$/.test(source.wallpaper))
+      result.wallpaper = source.wallpaper;
+    else if (writing) throw new TypeError("Invalid wallpaper id");
+  }
+  if (Object.hasOwn(source, "wallpaperContrast")) {
+    const step = ART_CONTRAST.find((value) => value === source.wallpaperContrast);
+    if (result.wallpaper && step) result.wallpaperContrast = step;
+    else if (writing) throw new TypeError("Invalid wallpaper contrast");
   }
   return result;
 }

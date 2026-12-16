@@ -1,3 +1,4 @@
+import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
   ReadingContext,
   Bot,
@@ -2533,6 +2534,7 @@ export function Conversation({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <ConversationWallpaper />
       {strip}
       <header className="conversation-header">
         <div className="header-side">

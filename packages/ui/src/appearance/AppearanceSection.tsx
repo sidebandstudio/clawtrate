@@ -31,7 +31,8 @@ import { ThemeDesigner } from "./designer/ThemeDesigner.tsx";
 import { storeHost } from "./designer/store-host.ts";
 import { previewStyle } from "./preview.ts";
 import { appearanceStore, SESSION_LINE, useAppearance, type ModeChoice } from "./store.ts";
-import { themeFileName, themeFileText } from "./theme-file.ts";
+import { exportTheme, RENDER_ERROR } from "./wallpaper.ts";
+import { themeFileName } from "./theme-file.ts";
 import { ThemeDialog, type ThemeDialogView } from "./ThemeDialog.tsx";
 import { THEMES, type Theme } from "./themes.ts";
 import "./appearance.css";
@@ -154,7 +155,12 @@ function ThemeMenu({
     setAnchor(null);
   };
   const exportFile = async () => {
-    const text = themeFileText(theme, store.shownMode());
+    let text: string;
+    try {
+      text = await exportTheme(theme, store.shownMode());
+    } catch {
+      return onNotice({ text: RENDER_ERROR, refused: true });
+    }
     const done = await downloadBytes(bridge, themeFileName(theme), new TextEncoder().encode(text));
     if (done)
       onNotice({

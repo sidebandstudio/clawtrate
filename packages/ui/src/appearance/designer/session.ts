@@ -4,6 +4,7 @@
 // they can be started from outside the card too.
 
 import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
+import type { ArtContrast } from "../art-contrast.ts";
 import { readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
 import type { Reference } from "./picture.ts";
 import type { Choice } from "./choices.ts";
@@ -361,12 +362,23 @@ export function createDesignerSession(
     }
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(long ? MALFORMED : NO_THEME);
+    let checkedPicture: ArtContrast | undefined;
+    if (refine && revision() === started) {
+      try {
+        const checked = host.checkRefinement?.(theme);
+        if (checked) checkedPicture = await checked;
+      } catch (error) {
+        if (out !== asked) return { stopped: true };
+        return failed(error instanceof Error ? error.message : NO_THEME);
+      }
+      if (out !== asked) return { stopped: true };
+    }
     // Both New and Refine put their result in use. Leave a later choice or edit alone.
     if (revision() !== started) return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
     out = null;
-    const kept = refine ? host.refine(theme) : host.keep(theme);
+    const kept = refine ? host.refine(theme, checkedPicture) : host.keep(theme);
     if ("refused" in kept) {
       unsaved = { key, theme };
       return failed(kept.refused);
@@ -429,6 +441,18 @@ export function createDesignerSession(
     },
     attach(references: Reference[]) {
       if (!out) change({ references, failure: "", note: "" });
+    },
+    installed(kept: KeptTheme) {
+      unsaved = undefined;
+      change({
+        references: [],
+        fresh: false,
+        turns: [],
+        failure: "",
+        unavailable: null,
+        note: "",
+        kept: [...state.kept, { ...kept, turn: ++serial }],
+      });
     },
     ask,
     /** A named suggestion starts a new theme. */

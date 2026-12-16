@@ -28,6 +28,7 @@ import {
   settingsBackup,
   THEME_FILE_LINES,
 } from "./theme-file.ts";
+import { collectPictures } from "./wallpaper-storage.ts";
 import { themeSettings } from "./theme-settings.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
 
@@ -355,6 +356,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     return state;
   }
 
+  function sweepPictures() {
+    // Also protect a session-only change and a newer write from another window.
+    void collectPictures(() => {
+      const used = new Set<string>();
+      for (const theme of [...stored().saved, ...read().saved])
+        if (theme.wallpaper) used.add(theme.wallpaper);
+      return used;
+    }).catch(() => {}); // Colours still work when this device cannot open picture storage.
+  }
+
   /** What storage holds, read as at launch: every value checked, anything unknown left out. */
   function stored(): Appearance {
     const query = new URLSearchParams(host.search());
@@ -508,6 +519,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     state = next;
     preview = null;
     const kept = save();
+    if (was.saved !== next.saved) sweepPictures();
     if (how && "pick" in how)
       picks = [
         ...picks.slice(1 - PICK_LIMIT),
@@ -749,6 +761,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     start() {
       if (stopSystem) return;
       paint();
+      sweepPictures();
       host.onStored?.(follow);
       stopSystem = host.onSystemChange(() => {
         if (read().mode !== "system") return;
@@ -942,15 +955,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     /** A theme file's text, imported as a new theme and used; or the line that says why not. */
     importTheme(
       text: string,
+      picture?: Required<Pick<Theme, "wallpaper" | "wallpaperContrast">>,
     ):
       | { ok: true; theme: Theme; line: string; kept: boolean }
       | { ok: false; line: string; full?: true } {
       const file = readThemeFile(text);
       if (!file.ok) return file;
-      const result = saveTheme({ id: "", ...file });
+      const result = saveTheme({ id: "", ...file, ...picture });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
-      const colorsOnly = file.extras && !file.scene && !file.look && !file.layout;
+      const colorsOnly = file.extras && !picture && !file.scene && !file.look && !file.layout;
       return { ok: true, theme, line: THEME_FILE_LINES.imported(theme.name, colorsOnly), kept };
     },
   };

@@ -1093,3 +1093,35 @@
   background: var(--bg-raised);
   box-shadow: 0 1px 3px #0002;
 }
+
+.td-reference:not(.td-many) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.td-reference:not(.td-many) .td-reference-copy {
+  flex: 1 1 235px;
+  min-width: 0;
+}
+.td-link.td-wallpaper {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--accent);
+  min-height: 30px;
+  padding: 4px 9px;
+}
+@container ap (width < 795px) {
+  .td-reference:not(.td-many) {
+    padding-right: 10px;
+  }
+  .td-reference:not(.td-many) .td-reference-copy {
+    padding-right: 32px;
+    flex: 1;
+  }
+  .td-reference:not(.td-many) .td-stack button {
+    top: 12px;
+  }
+  .td-link.td-wallpaper {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+}

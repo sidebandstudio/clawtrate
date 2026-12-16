@@ -10,6 +10,7 @@
   - textbox "Describe a theme":
     - /placeholder: Describe a color palette…
     - text: midnight blue with soft gold accents
+  - button "Attach image": Add reference
   - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
   - text: Quality High
   - button "Faster, set quality to Low": Faster
