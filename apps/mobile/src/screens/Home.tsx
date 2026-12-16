@@ -795,7 +795,9 @@ export function Home({
   const toggleChatsAll = (botId: string) => {
     // "Show less" below a bot's row out of view goes back to the row first, so the person isn't
     // left among another bot's chats.
-    const index = entries.findIndex(({ id }) => id === `row:${botId}` || id === `main:${botId}`);
+    const index = entries.findIndex(({ id }) =>
+      [`row:${botId}`, `main:${botId}`, `hidden:${botId}`].includes(id),
+    );
     if (chatsAll.has(botId) && index >= 0 && !visible.has(entries[index]!.id))
       list.current?.scrollToIndex({ index, viewPosition: 0 });
     animateNext();

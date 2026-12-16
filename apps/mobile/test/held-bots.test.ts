@@ -221,7 +221,7 @@ type Drawn = {
 /**
  * Home, drawn from the engine's state; with `list`, the list iPhone Duo shows beside an open chat
  * instead, `selectedKey` its open task; `unnamed`, drawn while the connection has yet to say which
- * it is.
+ * it is; `hidden`, the bots this phone hides.
  */
 async function draw(
   made: Phone,
@@ -230,9 +230,13 @@ async function draw(
     list?: boolean;
     selectedKey?: string | null;
     unnamed?: boolean;
+    hidden?: string[];
   } = {},
 ): Promise<Drawn> {
-  const runtime = made.chat.runtime({ arrangements: createArrangements(settings()) } as never);
+  const arrangements = createArrangements(settings());
+  for (const botId of options.hidden ?? [])
+    arrangements.change(made.gatewayId, { op: "hide", botId, hidden: true });
+  const runtime = made.chat.runtime({ arrangements } as never);
   const newTasks: string[] = [];
   const profiles: string[] = [];
   const chats: Drawn["chats"] = [];
@@ -649,6 +653,27 @@ describe("a bot's chats under it on Home", () => {
     // Scrolled down to Show less, past Otto's row: it goes back to the row first.
     await press(more());
     await seen([`chats:${made.errands[3]}`]);
+    await press(more());
+    expect(native.scrolls).toEqual([{ index: ottoAt, viewPosition: 0 }]);
+  });
+
+  it("F-794: Show less under a hidden bot whose row is out of view goes back to the row too", async () => {
+    const made = await phone({ errands: 4 });
+    const drawn = await draw(made, { hidden: [made.otto] });
+    await press(one(drawn, "hidden-toggle"));
+    await press(one(drawn, `chats-toggle-${made.otto}`));
+    const more = () => one(drawn, `home-chats-more-${made.otto}`);
+    await press(more());
+    expect(textOf(more())).toBe("Show less");
+    const entries = one(drawn, "home").props.data as { id: string }[];
+    const ottoAt = entries.findIndex(({ id }) => id === `hidden:${made.otto}`);
+    expect(ottoAt).toBeGreaterThan(0);
+    await act(() =>
+      one(drawn, "home").props.onViewableItemsChanged({
+        viewableItems: [{ item: { id: `chats:${made.errands[3]}` } }],
+        changed: [],
+      }),
+    );
     await press(more());
     expect(native.scrolls).toEqual([{ index: ottoAt, viewPosition: 0 }]);
   });
