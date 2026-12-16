@@ -318,7 +318,9 @@ it("#3220: a Settings page moves in from its own first frame, leaving the page i
   onTestFinished(() => {
     native.reduce = true;
   });
-  const timing = vi.spyOn(Animated, "timing").mockReturnValue({ start: () => {}, stop: () => {} });
+  const timing = vi
+    .spyOn(Animated, "timing")
+    .mockReturnValue({ start: () => {}, stop: () => {}, reset: () => {} });
   onTestFinished(() => timing.mockRestore());
   const { renderer } = settings(vi.fn());
   await act(async () => {});

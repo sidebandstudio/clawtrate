@@ -679,7 +679,7 @@ describe("F-618: the left-edge back gesture", () => {
         page: "front",
         // Read once the gesture's own work is done, before React draws the route Back changed.
         onBack: () =>
-          queueMicrotask(() => {
+          void Promise.resolve().then(() => {
             atBack = front.props.style.transform[0].translateX.value;
           }),
         preview: createElement("Previous"),
