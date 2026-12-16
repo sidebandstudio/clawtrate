@@ -134,6 +134,39 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(draft(page)).toHaveCount(0);
     });
 
+    test("F-779: Escape in Find leaves the comment open", async ({ page }) => {
+      await open(page);
+      await select(page);
+      await quote(page).click();
+      await comment(page).fill("Keep this");
+      await comment(page).press("Control+f");
+      const find = page.getByPlaceholder("Find in conversation");
+      await expect(find).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(find).toHaveCount(0);
+      await expect(comment(page)).toHaveValue("Keep this");
+    });
+
+    test("F-779: quote the visible part of a cut reply and reopen it", async ({ page }) => {
+      await open(page);
+      await page.evaluate((key) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => {
+          const t = state.transcripts[key]!;
+          const items = t.items.map((item) =>
+            item.id === "first" ? { ...item, cut: ["blocks[0].text"] } : item,
+          );
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, items } } };
+        });
+      }, TASK);
+      await expect(page.getByTestId("cut-text")).toBeVisible();
+      await select(page);
+      await quote(page).click();
+      await comment(page).press("Control+Enter");
+      await page.locator(".sent-quotes button").click();
+      await expect(page.locator(".quote-back")).toBeVisible();
+    });
+
     test("F-780: two passages, multiline code, editing, switching tasks and a failed send", async ({
       page,
     }) => {
@@ -225,6 +258,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
           };
         });
       }, TASK);
+      await expect(page.locator('[data-item="sent"]')).toHaveAttribute("data-words", "true");
       await bar.scrollIntoViewIfNeeded();
       await bar.click();
       await expect(page.getByText(line)).toBeInViewport();
@@ -260,6 +294,62 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page.getByText("Original unavailable.")).toBeVisible();
       await expect(bar).toContainText(repeated);
       await picture(page, "unavailable");
+    });
+
+    test("F-781: Back follows the outgoing quote into history", async ({ page }) => {
+      await open(page);
+      await page.evaluate(
+        ({ key, repeated, at }) => {
+          const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+          const t = host.getState().transcripts[key]!;
+          const quotes = [{ messageId: "first", at, text: repeated, comment: "Keep this" }];
+          const outgoing = {
+            id: "send-1",
+            text: "",
+            quotes,
+            mode: "new" as const,
+            status: "sending" as const,
+            runId: null,
+            messageSeq: null,
+            leftAt: null,
+            createdAt: Date.now(),
+            error: null,
+            attachments: [],
+            onItsWay: true as const,
+          };
+          host.setState((state) => ({
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...t, outbox: [outgoing] } },
+          }));
+          window.addEventListener(
+            "record-send",
+            () => {
+              const sent = {
+                ...t.items[0]!,
+                id: "sent",
+                messageId: "sent",
+                idempotencyKey: outgoing.id,
+                blocks: [],
+                quotes,
+              };
+              host.setState((state) => ({
+                ...state,
+                transcripts: { ...state.transcripts, [key]: { ...t, items: [...t.items, sent] } },
+              }));
+            },
+            { once: true },
+          );
+        },
+        { key: TASK, repeated, at: line.lastIndexOf(repeated) },
+      );
+      await page.getByTestId("outgoing").locator(".sent-quotes button").click();
+      const back = page.locator(".quote-back");
+      await expect(back).toBeVisible();
+      await page.evaluate(() => window.dispatchEvent(new Event("record-send")));
+      const recorded = page.locator('[data-message="sent"] .sent-quotes button');
+      await expect(recorded).toBeVisible();
+      await back.click();
+      await expect(recorded).toBeFocused();
     });
 
     test("F-781: load earlier pages for a quoted reply and return to the same place", async ({
@@ -304,7 +394,17 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
             // Desktop sends its batched snapshot after the command has returned.
             requestAnimationFrame(() => {
               if (items[0]!.id === "next") show([source, ...items], false);
-              else show([t.items[2]!, ...items], true);
+              else {
+                // The new history row replaces the button while its jump is waiting.
+                show(
+                  [
+                    t.items[2]!,
+                    ...items.slice(0, -1),
+                    { ...sent, id: "recorded", idempotencyKey: sent.id },
+                  ],
+                  true,
+                );
+              }
             });
           };
           show([...recent, sent], false);
@@ -341,6 +441,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
         ),
       ).toBe(line.lastIndexOf(repeated));
       await page.locator(".quote-back").click();
+      await expect(bar).toBeFocused();
       await expect
         .poll(async () =>
           Math.abs((await bar.evaluate((el) => el.getBoundingClientRect().top)) - top),

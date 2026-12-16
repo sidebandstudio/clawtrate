@@ -30,7 +30,7 @@ describe("a reply in a thread, on the engine", () => {
       state.transcripts[key]?.items.find((item) => item.role === "assistant"),
     );
     const quotes = [{ messageId: answer.messageId!, at: 6, text: "again", comment: "Keep it." }];
-    const { messageId } = await me.apply({
+    const sending = me.apply({
       type: "sendMessage",
       key,
       text: "",
@@ -38,6 +38,10 @@ describe("a reply in a thread, on the engine", () => {
       mode: "auto",
       attachmentIds: [],
     });
+    const outgoing = await until(me.client, (state) =>
+      state.transcripts[key]?.outbox.find((row) => row.onItsWay && row.quotes),
+    );
+    const { messageId } = await sending;
     const read = (client: Peer["client"]) =>
       until(
         client,
@@ -46,6 +50,10 @@ describe("a reply in a thread, on the engine", () => {
       );
     const kept = [{ ...quotes[0], from: "Ada", cut: false }];
     expect(await read(me.client)).toEqual(kept);
+    expect(
+      me.client.state.transcripts[key]!.items.find((item) => item.messageId === messageId)
+        ?.idempotencyKey,
+    ).toBe(outgoing.id);
     const other = await peer(address);
     await other.apply({ type: "openSession", key });
     expect(await read(other.client)).toEqual(kept);

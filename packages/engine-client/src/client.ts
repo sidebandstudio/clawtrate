@@ -327,7 +327,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     sendings.clear();
     sendingsNew.clear();
   };
-  let sent = 0;
 
   /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
   let waiting = 0;
@@ -926,7 +925,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return tracked(asked.then(reached));
     },
     sending(taskId, shown, send) {
-      const id = `sending:${++sent}`;
+      // The quote button keeps this key when the recorded message replaces the outgoing row.
+      const id = randomId();
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
@@ -951,7 +951,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         ...(shown.replyToId && { replyToId: shown.replyToId }),
         onItsWay: true,
       };
-      const went: Went = { id: null, sends: 0 };
+      const went: Went = { id, sends: 0 };
       const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
       sendings.set(id, going);
       show(taskId);

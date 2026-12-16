@@ -17,7 +17,8 @@ import { createPortal } from "react-dom";
 import { addQuote, type QuotePlace } from "./quotes.ts";
 import { ASK_WORDS, inSight } from "./work/ask-about-this.tsx";
 
-const MARKDOWN = '.msg[data-role="assistant"] > .bubble > [data-markdown]';
+const MARKDOWN =
+  '.msg[data-role="assistant"] > .bubble > [data-markdown], .msg[data-role="assistant"] > .bubble > .cut-text > [data-markdown]';
 const OMIT =
   'details:not([open]), [aria-hidden="true"], [hidden], .visually-hidden, button, textarea, .reply-code-head, .reply-code-note, .card, .thought, svg';
 
@@ -172,6 +173,12 @@ export function QuoteAction({
       field.current?.focus({ preventScroll: true });
     }
     const key = (event: KeyboardEvent) => {
+      const focus = document.activeElement;
+      if (
+        !el.contains(focus) &&
+        (editing || (focus !== document.body && !selected.focus.contains(focus)))
+      )
+        return;
       if (
         event.key === "Tab" &&
         !editing &&
@@ -274,13 +281,16 @@ export function QuoteAction({
 }
 
 type QuoteJump = {
-  button: HTMLButtonElement;
+  scroll: HTMLElement;
+  anchor: string;
   quote: ReplyQuote;
   top: number;
-  report: (words: string) => void;
   before?: string;
 };
-const Jump = createContext<((jump: QuoteJump) => void) | null>(null);
+const Jump = createContext<{
+  open: (jump: QuoteJump) => void;
+  status: { anchor: string; words: string } | null;
+} | null>(null);
 
 export function QuoteNavigation({
   children,
@@ -294,8 +304,9 @@ export function QuoteNavigation({
   askEarlier: (source: "quote") => boolean;
 }) {
   const [pending, setPending] = useState<QuoteJump | null>(null);
+  const [status, setStatus] = useState<{ anchor: string; words: string } | null>(null);
   const [back, setBack] = useState<{
-    button: HTMLButtonElement;
+    anchor: string;
     scroll: HTMLElement;
     top: number;
     range: Range;
@@ -308,7 +319,7 @@ export function QuoteNavigation({
   useEffect(() => {
     if (!pending || loadingEarlier || !waiting) return;
     const timer = setTimeout(() => {
-      pending.report("Couldn't load earlier messages.");
+      setStatus({ anchor: pending.anchor, words: "Couldn't load earlier messages." });
       setPending(null);
     }, 2000);
     return () => clearTimeout(timer);
@@ -318,9 +329,8 @@ export function QuoteNavigation({
     if (!pending || loadingEarlier || waiting) return;
     // Measure once the transcript has restored the reader's place after a prepend.
     const frame = requestAnimationFrame(() => {
-      const { button, quote, top, report } = pending;
-      const scroll = button.closest<HTMLElement>(".transcript");
-      if (!scroll) return setPending(null);
+      const { scroll, anchor, quote, top } = pending;
+      const report = (words: string) => setStatus({ anchor, words });
       const unit = scroll.querySelector<HTMLElement>(
         '.msg-unit[data-message="' + CSS.escape(quote.messageId) + '"]',
       );
@@ -330,8 +340,8 @@ export function QuoteNavigation({
         if (fold) fold.open = true;
         const found = passage(unit, quote);
         if (found) {
-          report("");
-          setBack({ button, scroll, top, range: found.range });
+          setStatus(null);
+          setBack({ anchor, scroll, top, range: found.range });
         } else report("Original unavailable.");
       } else if (!known && first && askEarlier("quote")) {
         report("Loading earlier messages…");
@@ -367,9 +377,12 @@ export function QuoteNavigation({
 
   return (
     <Jump.Provider
-      value={(next) => {
-        pending?.report("");
-        setPending(next);
+      value={{
+        status,
+        open: (next) => {
+          setStatus(null);
+          setPending(next);
+        },
       }}
     >
       {children}
@@ -380,8 +393,13 @@ export function QuoteNavigation({
             className="button quote-back"
             data-size="sm"
             onClick={() => {
-              back.scroll.scrollBy(0, back.button.getBoundingClientRect().top - back.top);
-              back.button.focus({ preventScroll: true });
+              const button = back.scroll.querySelector<HTMLButtonElement>(
+                '[data-quote-anchor="' + CSS.escape(back.anchor) + '"]',
+              );
+              if (button) {
+                back.scroll.scrollBy(0, button.getBoundingClientRect().top - back.top);
+                button.focus({ preventScroll: true });
+              }
               setBack(null);
             }}
           >
@@ -393,34 +411,43 @@ export function QuoteNavigation({
   );
 }
 
-export function SentReplyQuotes({ quotes }: { quotes: ReplyQuote[] }) {
-  const [status, setStatus] = useState<{ index: number; words: string } | null>(null);
+export function SentReplyQuotes({
+  messageKey,
+  quotes,
+}: {
+  messageKey: string;
+  quotes: ReplyQuote[];
+}) {
   const jump = useContext(Jump);
   return (
     <div className="sent-quotes">
-      {quotes.map((quote, i) => (
-        <div key={i} className="quoted-passage">
-          <button
-            type="button"
-            onClick={({ currentTarget: button }) =>
-              jump?.({
-                button,
-                quote,
-                top: button.getBoundingClientRect().top,
-                report: (words) => setStatus(words ? { index: i, words } : null),
-              })
-            }
-          >
-            <b>
-              {quote.from ?? "Bot"}
-              {quote.cut && " · " + QUOTE_CUT_WORDS}
-            </b>
-            <span>{quote.text}</span>
-          </button>
-          {quote.comment && <p>{quote.comment}</p>}
-          {status?.index === i && <p role="status">{status.words}</p>}
-        </div>
-      ))}
+      {quotes.map((quote, i) => {
+        const anchor = messageKey + ":" + i;
+        return (
+          <div key={i} className="quoted-passage">
+            <button
+              type="button"
+              data-quote-anchor={anchor}
+              onClick={({ currentTarget: button }) =>
+                jump?.open({
+                  scroll: button.closest<HTMLElement>(".transcript")!,
+                  anchor,
+                  quote,
+                  top: button.getBoundingClientRect().top,
+                })
+              }
+            >
+              <b>
+                {quote.from ?? "Bot"}
+                {quote.cut && " · " + QUOTE_CUT_WORDS}
+              </b>
+              <span>{quote.text}</span>
+            </button>
+            {quote.comment && <p>{quote.comment}</p>}
+            {jump?.status?.anchor === anchor && <p role="status">{jump.status.words}</p>}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -275,7 +275,11 @@ export const FILE_COMMANDS = {
         return { status: "gone" };
       }
     }
-    const message = client.record(key)?.messages.find((each) => each.id === command.messageKey);
+    const message = client
+      .record(key)
+      ?.messages.find(
+        (each) => each.id === command.messageKey || each.commandId === command.messageKey,
+      );
     const file = message?.files[command.index];
     if (file === undefined) return { status: "gone" };
     if (!isShownPictureType(file.type) || file.size > MAX_PICTURE_BYTES) {

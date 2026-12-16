@@ -111,7 +111,7 @@ export function createRequests(prefix: string) {
     ) {
       return new Promise<unknown>((resolve, reject) => {
         if (send === null) return reject(new Error(NOT_CONNECTED));
-        const frame = { t, id: `${prefix}:${++count}`, kind, payload };
+        const frame = { t, id: went.id ?? `${prefix}:${++count}`, kind, payload };
         went.id = frame.id;
         const entry: Pending = { frame, went, once, resolve, reject };
         pending.set(frame.id, entry);

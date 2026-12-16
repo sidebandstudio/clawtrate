@@ -230,6 +230,7 @@ function itemOf(
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...(message.quotes && { quotes: message.quotes }),
+    ...(message.quotes && message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     // A line is drawn from its fields alone, never its fallback text.

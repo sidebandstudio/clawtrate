@@ -133,7 +133,7 @@ export function OutgoingBubble({
       data-mode={message.mode}
     >
       {/* Passages quoted with "Ask about this" stand above the words. */}
-      {message.quotes && <SentReplyQuotes quotes={message.quotes} />}
+      {message.quotes && <SentReplyQuotes messageKey={message.id} quotes={message.quotes} />}
       <PersonText
         text={message.text}
         bubble={(words) => (

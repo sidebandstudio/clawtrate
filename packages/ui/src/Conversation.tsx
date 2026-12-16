@@ -195,7 +195,9 @@ function Turn({
       data-item={item.id}
       // A turn with words: one a machine's kept view keeps, so a reader's place can be held by it.
       data-words={
-        item.blocks.some((block) => block.kind === "text" && block.text !== "") || undefined
+        !!item.quotes?.length ||
+        item.blocks.some((block) => block.kind === "text" && block.text !== "") ||
+        undefined
       }
       data-testid="transcript-turn"
     >
@@ -219,7 +221,9 @@ function Turn({
               : null
           }
         >
-          {item.quotes && <SentReplyQuotes quotes={item.quotes} />}
+          {item.quotes && (
+            <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
+          )}
           <SentLinksContext.Provider
             value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
           >
