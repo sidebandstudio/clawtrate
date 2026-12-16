@@ -1,5 +1,5 @@
-// The Windows window's frame (docs/design/titlebar.md, section 2): caption buttons over the title
-// row, in its colours, and the window's menu where the page asks for it.
+// The Windows window's frame: caption buttons over the title row, in its colours, and the window's
+// menu where the page asks for it.
 import { describe, expect, it } from "vitest";
 import {
   CAPTION_HEIGHT,

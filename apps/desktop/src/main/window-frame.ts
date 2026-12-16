@@ -1,5 +1,5 @@
-// The window's frame on Windows (docs/design/titlebar.md, section 2): the app draws the title row,
-// and Windows draws its own caption buttons over the row's right end, in the row's colours.
+// The window's frame on Windows: the app draws the title row, and Windows draws its own caption
+// buttons over the row's right end, in the row's colours.
 
 import type { BrowserWindowConstructorOptions, Input, PopupOptions, Size } from "electron";
 

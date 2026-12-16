@@ -1,7 +1,7 @@
-// The Windows app's frame (docs/design/titlebar.md, section 2): no system title bar, Windows'
-// caption buttons over the title row's right end in the row's colours, the window's menu at its
-// start, and nothing the page lays over the window under those buttons or over that row. The
-// fixture stands in for the buttons with the room env(titlebar-area-*) leaves for them.
+// The Windows app's frame: no system title bar, Windows' caption buttons over the title row's right
+// end in the row's colours, the window's menu at its start, and nothing the page lays over the
+// window under those buttons or over that row. The fixture stands in for the buttons with the room
+// env(titlebar-area-*) leaves for them.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,

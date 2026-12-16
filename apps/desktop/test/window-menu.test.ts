@@ -1,5 +1,5 @@
-// The keys that open the Windows window's menu (docs/design/titlebar.md, section 2), as the window
-// gets them before its page does: F10, and Alt pressed and let go alone.
+// The keys that open the Windows window's menu, as the window gets them before its page does: F10,
+// and Alt pressed and let go alone.
 import { describe, expect, it } from "vitest";
 import { menuKeys, type WindowKey } from "../src/main/window-frame.ts";
 
