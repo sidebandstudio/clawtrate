@@ -37,8 +37,13 @@ import {
 export const FIT_RADIUS = 19.5;
 
 const round = (n: number) => Math.round(n * 1000) / 1000 + 0;
+// A working bot's laptop keeps its own place whatever the fit, so it has no say in it.
 const scenes = (choice: AvatarChoice) =>
-  AVATAR_STATES.map((state) => avatarScene(choice, state, avatarVariation("fit")));
+  AVATAR_STATES.map((state) => {
+    const scene = avatarScene(choice, state, avatarVariation("fit"));
+    const children = scene.root.children.filter((child) => child.part !== "desk");
+    return { ...scene, root: { ...scene.root, children } };
+  });
 
 /** A creature's fit, as "scale dx dy", measured on every point of every pose (`sceneReach`). */
 function creatureFit(choice: AvatarChoice): string {

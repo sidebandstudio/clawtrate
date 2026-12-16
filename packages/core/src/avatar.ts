@@ -781,13 +781,23 @@ export type AvatarMotionName =
   | "hop"
   | "snap"
   | "wave"
-  | "crawl"
   | "tilt"
   | "lure-sway"
-  | "conduct"
   | "ping"
   | "glow"
-  | "tip";
+  | "tip"
+  | "typing"
+  | "reading"
+  | "patter-left"
+  | "patter-right"
+  | "antenna"
+  | "neck-lean"
+  | "screen-glow"
+  | "clack"
+  | "set-down"
+  | "hinge"
+  | "stow"
+  | "shut";
 
 /** One keyframe. Transforms are about the shape's `origin`, in grid units and degrees. */
 export type AvatarKeyframe = {
@@ -803,8 +813,10 @@ export type AvatarKeyframe = {
 };
 
 export type AvatarMotion = {
-  /** One loop, in milliseconds. Every motion loops for as long as the state lasts. */
+  /** One loop, in milliseconds. A motion loops for as long as the state lasts, unless `once`. */
   duration: number;
+  /** Plays one time when the shape appears and holds its last frame: the laptop set down or put away. */
+  once?: true;
   /** A cubic Bézier, as CSS `cubic-bezier()` takes it. */
   easing: [number, number, number, number];
   frames: AvatarKeyframe[];
@@ -816,6 +828,10 @@ const swing = (from: number, to: number) => [
   { at: 0.5, rotate: to },
   { at: 1, rotate: from },
 ];
+const OUT: [number, number, number, number] = [0.45, 0, 0.25, 1];
+const SNAPPY: [number, number, number, number] = [0.18, 0.9, 0.25, 1];
+const turns = (rows: Array<[number, number]>): AvatarKeyframe[] =>
+  rows.map(([at, rotate]) => ({ at, rotate }));
 const blink = (by: number): AvatarKeyframe[] => [
   { at: 0, translate: [0, 0] },
   { at: 0.91, translate: [0, 0] },
@@ -823,6 +839,15 @@ const blink = (by: number): AvatarKeyframe[] => [
   { at: 0.96, translate: [0, 0] },
   { at: 1, translate: [0, 0] },
 ];
+
+/** An arm tapping at the keys: down on them at rest, lifting four times a loop. `side` is -1 left, 1 right. */
+const patter = (side: -1 | 1): AvatarKeyframe[] =>
+  turns(
+    [0, 0.09, 0.18, 0.27, 0.36, 0.44, 0.5, 0.64, 0.75, 0.84, 1].map((at) => [
+      at,
+      side * ([0.09, 0.27, 0.44, 0.75].includes(at) ? -10 : 14),
+    ]),
+  );
 
 export const AVATAR_MOTIONS: Record<AvatarMotionName, AvatarMotion> = {
   blink: { duration: 5600, easing: [0.25, 0.1, 0.25, 1], frames: blink(6.7) },
@@ -870,18 +895,8 @@ export const AVATAR_MOTIONS: Record<AvatarMotionName, AvatarMotion> = {
     ],
   },
   wave: { duration: 900, easing: SMOOTH, frames: swing(-30, -78) },
-  crawl: {
-    duration: 600,
-    easing: SMOOTH,
-    frames: [
-      { at: 0, translate: [0, 0] },
-      { at: 0.5, translate: [-1, -0.6] },
-      { at: 1, translate: [0, 0] },
-    ],
-  },
   tilt: { duration: 2600, easing: SMOOTH, frames: swing(-7, 5) },
   "lure-sway": { duration: 2600, easing: SMOOTH, frames: swing(-9, 9) },
-  conduct: { duration: 600, easing: SMOOTH, frames: swing(-16, 14) },
   ping: {
     duration: 2600,
     easing: [0.2, 0, 0.4, 1],
@@ -913,7 +928,157 @@ export const AVATAR_MOTIONS: Record<AvatarMotionName, AvatarMotion> = {
       { at: 1, translate: [0, 0], rotate: 0 },
     ],
   },
+  // At the tiny desk (#3128): one 2.65 s loop of typing, which each bot starts at its own point.
+  // The body tilts under a degree: more swings a Shellfolk's party hat out of the circle.
+  typing: {
+    duration: 2650,
+    easing: OUT,
+    frames: (
+      [
+        [0, 0, 0],
+        [0.08, 1.1, -0.9],
+        [0.2, 0, 0],
+        [0.29, 1.1, -0.9],
+        [0.37, 0, 0],
+        [0.43, 0.77, 0.5],
+        [0.52, -0.8, 0.75],
+        [0.6, 0, 0],
+        [0.7, 1.1, -0.9],
+        [0.81, -0.5, 0],
+        [1, 0, 0],
+      ] as const
+    ).map(([at, y, rotate]) => ({ at, translate: [0, y], rotate })),
+  },
+  reading: {
+    duration: 2650,
+    easing: OUT,
+    frames: (
+      [
+        [0, -0.95, 0.13],
+        [0.18, -0.95, 0.13],
+        [0.25, 0.8, 0],
+        [0.41, 0.8, 0],
+        [0.48, 0, -0.43],
+        [0.6, 0, -0.43],
+        [0.67, -0.68, 0.21],
+        [0.75, -0.68, 0.21],
+        [0.8, 0.85, 0.09],
+        [0.92, 0.85, 0.09],
+        [1, -0.95, 0.13],
+      ] as const
+    ).map(([at, x, y]) => ({ at, translate: [x, y] })),
+  },
+  "patter-left": { duration: 2650, easing: OUT, frames: patter(-1) },
+  "patter-right": { duration: 2650, easing: OUT, frames: patter(1) },
+  antenna: {
+    duration: 2650,
+    easing: [0.42, 0, 0.58, 1],
+    frames: turns([
+      [0, 0],
+      [0.1, 9],
+      [0.2, -3],
+      [0.28, 9],
+      [0.38, -3],
+      [0.46, 9],
+      [0.58, -3],
+      [0.72, 9],
+      [0.83, -8],
+      [1, 0],
+    ]),
+  },
+  "neck-lean": {
+    duration: 2650,
+    easing: OUT,
+    frames: turns([
+      [0, 3],
+      [0.1, -6],
+      [0.2, 3],
+      [0.3, -6],
+      [0.42, 3],
+      [0.56, 3],
+      [0.7, -6],
+      [0.88, 3],
+      [1, 3],
+    ]),
+  },
+  "screen-glow": {
+    duration: 2650,
+    easing: [0.42, 0, 0.58, 1],
+    frames: (
+      [
+        [0, 0.07],
+        [0.14, 0.2],
+        [0.37, 0.2],
+        [0.52, 0.07],
+        [0.65, 0.05],
+        [0.79, 0.17],
+        [1, 0.07],
+      ] as const
+    ).map(([at, opacity]) => ({ at, opacity })),
+  },
+  clack: {
+    duration: 2650,
+    easing: [0, 0, 0.58, 1],
+    frames: (
+      [
+        [0, 0, 2],
+        [0.1, 0, 2],
+        [0.15, 0.94, 0],
+        [0.25, 0, -1.1],
+        [0.27, 0, 2],
+        [1, 0, 2],
+      ] as const
+    ).map(([at, opacity, y]) => ({ at, opacity, translate: [0, y] })),
+  },
+  // The laptop comes and goes once, on the change into working and out of it.
+  "set-down": {
+    duration: 400,
+    easing: SNAPPY,
+    once: true,
+    frames: [
+      { at: 0, opacity: 0, translate: [0, 2], scale: 0.75 },
+      { at: 0.25, opacity: 1, translate: [0, 0.9], scale: 0.87 },
+      { at: 0.59, opacity: 1, translate: [0, -0.6], scale: 1.025 },
+      { at: 1, opacity: 1, translate: [0, 0], scale: 1 },
+    ],
+  },
+  hinge: {
+    duration: 380,
+    easing: SNAPPY,
+    once: true,
+    frames: [
+      { at: 0, scale: 0.33 },
+      { at: 0.06, scale: 0.33 },
+      { at: 0.6, scale: 1.08 },
+      { at: 0.85, scale: 0.97 },
+      { at: 1, scale: 1 },
+    ],
+  },
+  stow: {
+    duration: 290,
+    easing: SNAPPY,
+    once: true,
+    frames: [
+      { at: 0, opacity: 1, translate: [0, 0], scale: 1 },
+      { at: 0.47, opacity: 1, translate: [0, 0], scale: 1 },
+      { at: 0.75, opacity: 1, translate: [0, 1.06], scale: 0.76 },
+      { at: 1, opacity: 0, translate: [0, 2], scale: 0.55 },
+    ],
+  },
+  shut: {
+    duration: 210,
+    easing: OUT,
+    once: true,
+    frames: [
+      { at: 0, scale: 1 },
+      { at: 0.18, scale: 1.06 },
+      { at: 1, scale: 0.08 },
+    ],
+  },
 };
+
+/** The delay that starts a bot's typing loop at its own point, from its blink. */
+const typingDelay = (blink: number) => -(blink % AVATAR_MOTIONS.typing.duration);
 
 // Scenes -------------------------------------------------------------------------------
 
@@ -985,6 +1150,12 @@ export type AvatarScene = {
   overhang?: number;
   /** Where this pose wears its accessories; the scene already draws what the choice wears there. */
   sockets: AvatarSockets;
+  /**
+   * Only on a scene `from` working: its laptop being shut and put away, drawn
+   * after `root` and inside the same fit, but outside the root's motion, so it
+   * stays put while the next pose plays (`desk`).
+   */
+  away?: AvatarShape;
 };
 
 /**
@@ -1847,7 +2018,13 @@ function eye(o: EyeOptions): AvatarShape {
   } else {
     const pupil = 1.67 * k;
     children.push(
-      circle(o.pupil[0] * k, o.pupil[1] * k, pupil, { fill: AVATAR_INK, part: "pupil" }),
+      circle(o.pupil[0] * k, o.pupil[1] * k, pupil, {
+        fill: AVATAR_INK,
+        part: "pupil",
+        ...(o.state === "working"
+          ? { motion: "reading" as const, delay: typingDelay(o.blink) }
+          : {}),
+      }),
     );
     if (o.state === "waiting")
       children.push(
@@ -1943,27 +2120,41 @@ function mouth(state: AvatarState, y: number, color: AvatarColor): AvatarShape {
   }
 }
 
-/** The whole-body motion and pose each family plays per state. */
+/**
+ * The whole-body motion and pose each family plays per state. Working, the
+ * body types in a group of its own, so the laptop `avatarScene` adds beside it
+ * stays put; a Lantern sits up, so its eyes clear the lid.
+ */
 function rootFor(
   family: AvatarFamily,
   state: AvatarState,
   children: AvatarShape[],
+  blink: number,
 ): AvatarShape & { kind: "group" } {
+  if (state === "working")
+    return group(
+      [
+        group(children, {
+          origin: [20, 33],
+          part: "typing",
+          motion: "typing",
+          delay: typingDelay(blink),
+          ...(family === "lantern" ? { transform: `translate(0 ${-LANTERN_RISE})` } : {}),
+        }),
+      ],
+      { origin: [20, 35], part: "creature" },
+    );
   // Shellfolk and Lanterns think with their head and lure, not the whole body.
   const name: AvatarMotionName | null =
     state === "thinking"
       ? family === "clawling"
         ? "sway"
         : null
-      : state === "working"
-        ? family === "shellfolk"
-          ? "crawl"
-          : "bob"
-        : state === "waiting"
-          ? "lean"
-          : state === "done"
-            ? "hop"
-            : null;
+      : state === "waiting"
+        ? "lean"
+        : state === "done"
+          ? "hop"
+          : null;
   return group(children, {
     origin: [20, 35],
     part: "creature",
@@ -2402,7 +2593,7 @@ function clawlingScene(
   const armPose: Record<AvatarState, [number, number]> = {
     idle: [0, 0],
     thinking: [0, -18],
-    working: [0, 0],
+    working: [-14, 14],
     waiting: [0, 0],
     blocked: [-62, 62],
     done: [42, -42],
@@ -2448,6 +2639,13 @@ function clawlingScene(
         part: "arm",
         rotate: armPose[state][side < 0 ? 0 : 1],
         ...(waving ? { motion: "wave" as const, still: -54 } : {}),
+        ...(state === "working"
+          ? {
+              motion: side < 0 ? ("patter-left" as const) : ("patter-right" as const),
+              // The right arm a beat ahead of the left.
+              delay: typingDelay(v.blink) - (side < 0 ? 0 : 190),
+            }
+          : {}),
       }),
     );
   }
@@ -2520,7 +2718,7 @@ function clawlingScene(
     );
   });
   children.push(...worn.bridge, ...worn.at("on-top"));
-  return { root: rootFor("clawling", state, children), sockets };
+  return { root: rootFor("clawling", state, children, v.blink), sockets };
 }
 
 // Shellfolk.
@@ -2622,14 +2820,19 @@ function shellfolkScene(
         side: -1,
         wear: worn.lens(index),
       });
-    const root = rootFor("shellfolk", state, [
-      ...shell,
-      ...worn.at("before-opening"),
-      { kind: "ellipse", cx: 15.8, cy: 29.4, rx: 5.8, ry: 3.8, fill: dark, part: "opening" },
-      group([...peeks.map(peek), ...worn.bridge], {
-        transform: "translate(15.8 29.4) scale(.8) translate(-15.8 -29.4)",
-      }),
-    ]);
+    const root = rootFor(
+      "shellfolk",
+      state,
+      [
+        ...shell,
+        ...worn.at("before-opening"),
+        { kind: "ellipse", cx: 15.8, cy: 29.4, rx: 5.8, ry: 3.8, fill: dark, part: "opening" },
+        group([...peeks.map(peek), ...worn.bridge], {
+          transform: "translate(15.8 29.4) scale(.8) translate(-15.8 -29.4)",
+        }),
+      ],
+      v.blink,
+    );
     return { root, sockets };
   }
   const rise = state === "waiting" ? -3 : state === "done" ? -1 : 0;
@@ -2687,21 +2890,29 @@ function shellfolkScene(
     ),
     ...worn.bridge,
   ];
-  const root = rootFor("shellfolk", state, [
-    {
-      kind: "path",
-      d: "M4.6 33.2C4.6 30.6 6.4 29.2 8.8 29.2H32.4C34.6 29.2 36 30.6 36 32.6C36 34.1 34.9 35 33.4 35H6.4C5.4 35 4.6 34.2 4.6 33.2Z",
-      fill: SHELLFOLK_CREAM,
-      part: "foot",
-    },
-    group(neck, {
-      origin: [10, 31],
-      part: "neck",
-      ...(state === "thinking" ? { motion: "tilt" as const } : {}),
-    }),
-    ...shell,
-    ...worn.at("before-opening"),
-  ]);
+  const root = rootFor(
+    "shellfolk",
+    state,
+    [
+      {
+        kind: "path",
+        d: "M4.6 33.2C4.6 30.6 6.4 29.2 8.8 29.2H32.4C34.6 29.2 36 30.6 36 32.6C36 34.1 34.9 35 33.4 35H6.4C5.4 35 4.6 34.2 4.6 33.2Z",
+        fill: SHELLFOLK_CREAM,
+        part: "foot",
+      },
+      group(neck, {
+        origin: [10, 31],
+        part: "neck",
+        ...(state === "thinking" ? { motion: "tilt" as const } : {}),
+        ...(state === "working"
+          ? { motion: "neck-lean" as const, delay: typingDelay(v.blink), rotate: 3 }
+          : {}),
+      }),
+      ...shell,
+      ...worn.at("before-opening"),
+    ],
+    v.blink,
+  );
   return { root, sockets };
 }
 
@@ -2807,12 +3018,13 @@ function lanternScene(
     }),
   );
   const lureMotion: AvatarMotionName | null =
-    state === "thinking" ? "lure-sway" : state === "working" ? "conduct" : null;
+    state === "thinking" ? "lure-sway" : state === "working" ? "antenna" : null;
   const lureGroup = group(lureChildren, {
     origin: [20, lure.base + 1],
     part: "lure",
     ...(state === "blocked" ? { rotate: -58 } : {}),
     ...(lureMotion ? { motion: lureMotion } : {}),
+    ...(state === "working" ? { delay: typingDelay(v.blink) } : {}),
   });
   const single = choice.eyes === "one";
   const [lx, rx, ey] = body.eyes;
@@ -2837,30 +3049,162 @@ function lanternScene(
     neck: seat(NECK_SOCKETS.lantern[choice.body], "after-mouth"),
   };
   const worn = wornAt(choice, state, sockets);
-  const root = rootFor("lantern", state, [
-    drop ? group([lureGroup], { transform: `translate(0 ${fmt(drop)})` }) : lureGroup,
-    group([body.shape], { fill: color, part: "body" }),
-    ...worn.at("after-body"),
-    ...spots.map(({ at, side }, index) =>
-      eye({
-        at,
-        large: single,
-        socket: color,
-        lid: color,
-        state,
-        // Thinking, it looks up and right, at its lure.
-        pupil: pupilFor(state, v.gaze, (x) => clamp(Math.max(x, 0) + 0.68, 0.68, 1.02), 0.1),
-        blink: v.blink + index * 50,
-        side,
-        ...(state === "waiting" ? { scale: 1.1 } : {}),
-        wear: worn.lens(index),
-      }),
-    ),
-    ...worn.bridge,
-    mouth(state, body.mouthY, choice.color),
-    ...worn.at("after-mouth"),
-  ]);
+  const root = rootFor(
+    "lantern",
+    state,
+    [
+      drop ? group([lureGroup], { transform: `translate(0 ${fmt(drop)})` }) : lureGroup,
+      group([body.shape], { fill: color, part: "body" }),
+      ...worn.at("after-body"),
+      ...spots.map(({ at, side }, index) =>
+        eye({
+          at,
+          large: single,
+          socket: color,
+          lid: color,
+          state,
+          // Thinking, it looks up and right, at its lure.
+          pupil: pupilFor(state, v.gaze, (x) => clamp(Math.max(x, 0) + 0.68, 0.68, 1.02), 0.1),
+          blink: v.blink + index * 50,
+          side,
+          ...(state === "waiting" ? { scale: 1.1 } : {}),
+          wear: worn.lens(index),
+        }),
+      ),
+      ...worn.bridge,
+      mouth(state, body.mouthY, choice.color),
+      ...worn.at("after-mouth"),
+    ],
+    v.blink,
+  );
   return { root, sockets };
+}
+
+// The tiny desk (#3128).
+
+/** How far a working Lantern sits up behind its laptop, in grid units. */
+const LANTERN_RISE = 2.5;
+
+/**
+ * Each family's laptop, in the drawing's own 40-unit frame: its size against
+ * the drawn one below, and the line its foot stands on, low enough to show the
+ * face and high enough to stay inside the circle. A Lantern's eyes sit low on
+ * its body, so its laptop is smaller.
+ */
+const DESK_SEAT: Record<AvatarFamily, { scale: number; foot: number }> = {
+  clawling: { scale: 0.78, foot: 36.6 },
+  shellfolk: { scale: 0.78, foot: 36.6 },
+  lantern: { scale: 0.62, foot: 37.6 },
+};
+
+/** The laptop's foot, in its own drawing below. */
+const LAPTOP_FOOT = 37.83;
+const LAPTOP_RIM = "#073c33";
+
+/**
+ * The laptop a working bot types on, seen from behind its lid, drawn at its
+ * family's seat whatever the creature's fit, so every bot's is the same size
+ * and place. Set down and opened as working starts; `away`, shut and put away
+ * as it ends, then gone, which is also its still pose.
+ */
+function desk(
+  family: AvatarFamily,
+  fit: number,
+  [dx, dy]: [number, number],
+  away: boolean,
+  delay: number,
+): AvatarShape {
+  const { scale, foot } = DESK_SEAT[family];
+  const r4 = (n: number) => Math.round(n * 10000) / 10000 + 0;
+  // Undoes the fit the renderer puts round the creature, then seats the laptop.
+  const place = `translate(${r4(20 - dx / fit)} ${r4(20 + (foot - 20 - dy) / fit)}) scale(${r4(scale / fit)}) translate(-20 ${-LAPTOP_FOOT})`;
+  const lid = group(
+    [
+      {
+        kind: "path",
+        d: "M11.2 25.7H28.8C30.15 25.7 30.8 26.42 30.64 27.65L29.42 36.25H10.58L9.36 27.65C9.2 26.42 9.85 25.7 11.2 25.7Z",
+        fill: "#57f5cd",
+        stroke: LAPTOP_RIM,
+        strokeWidth: 0.75,
+        round: true,
+      },
+      {
+        kind: "path",
+        d: "M10.15 27.6Q10.05 26.42 11.39 26.42H28.7Q30.1 26.42 29.87 27.6",
+        fill: "none",
+        stroke: "#e5fff7",
+        strokeWidth: 0.66,
+        opacity: 0.85,
+        fine: true,
+        part: "shine",
+      },
+      {
+        kind: "path",
+        d: "M18.1 31.4Q19.1 29.1 21.85 29.3L21.17 30.41L22.45 30.16C22.11 31.82 20.84 32.86 19.18 32.78Q17.61 32.74 18.1 31.4Z",
+        fill: "#064c44",
+      },
+      circle(22.42, 28.76, 0.62, { fill: "#064c44" }),
+    ],
+    { origin: [20, 36.5], motion: away ? "shut" : "hinge", part: "lid" },
+  );
+  const children: AvatarShape[] = [
+    lid,
+    {
+      kind: "rect",
+      x: 7.3,
+      y: 35.85,
+      width: 25.4,
+      height: 1.98,
+      rx: 0.99,
+      fill: "#91f8df",
+      stroke: "#093b35",
+      strokeWidth: 0.62,
+    },
+    { kind: "path", d: "M17.6 36.15H22.4", stroke: "#157367", strokeWidth: 0.72, round: true },
+  ];
+  if (!away)
+    children.unshift({
+      kind: "path",
+      d: "M9 26.5L4 11H36L31 26.5Z",
+      fill: "#61ffdb",
+      opacity: 0.12,
+      motion: "screen-glow",
+      delay,
+      part: "screen-light",
+    });
+  if (!away)
+    children.push(
+      group(
+        [
+          {
+            kind: "path",
+            d: "M6.6 22.7L4.6 20.8M6.3 26.3L3.3 26.1",
+            opacity: 0,
+            motion: "clack",
+            delay,
+          },
+          {
+            kind: "path",
+            d: "M26 20.5L26.7 17.7M28.9 21.9L31.2 19.7",
+            opacity: 0,
+            motion: "clack",
+            delay: delay + 230,
+          },
+        ],
+        { stroke: "#8cffdf", strokeWidth: 1.4, round: true, fine: true, part: "keystroke" },
+      ),
+    );
+  return group(
+    [
+      group(children, {
+        origin: [20, 36.5],
+        motion: away ? "stow" : "set-down",
+        part: "laptop",
+        ...(away ? { opacity: 0 } : {}),
+      }),
+    ],
+    { transform: place, part: "desk" },
+  );
 }
 
 /**
@@ -2882,13 +3226,17 @@ function fitOf(choice: AvatarChoice): { fit: number; shift: [number, number] } {
  * the centre line: the scene keeps its fit and its up-and-down shift, drops
  * the sideways one and says how far a part can then overhang the square.
  */
-export type AvatarSceneOptions = { centred?: boolean };
+export type AvatarSceneOptions = {
+  centred?: boolean;
+  /** The state the creature just left: from working, the scene puts its laptop `away`. */
+  from?: AvatarState | null;
+};
 
 export function avatarScene(
   choice: AvatarChoice,
   state: AvatarState,
   variation: AvatarVariation,
-  { centred = false }: AvatarSceneOptions = {},
+  { centred = false, from = null }: AvatarSceneOptions = {},
 ): AvatarScene {
   const built =
     choice.family === "clawling"
@@ -2908,8 +3256,22 @@ export function avatarScene(
     shift = [round2(shift[0] * EDGE_FIT), round2(shift[1] * EDGE_FIT)];
   }
   const muted = state === "blocked";
-  const scene: AvatarScene = { choice, state, muted, root, fit, shift, sockets };
-  return centred ? { ...scene, shift: [0, shift[1]], overhang: Math.abs(shift[0]) } : scene;
+  const placed: [number, number] = centred ? [0, shift[1]] : shift;
+  const laptop = (away: boolean) =>
+    desk(choice.family, fit, placed, away, typingDelay(variation.blink));
+  // Added after the edge, so the laptop has none.
+  if (state === "working") root = { ...root, children: [...root.children, laptop(false)] };
+  const scene: AvatarScene = {
+    choice,
+    state,
+    muted,
+    root,
+    fit,
+    shift,
+    sockets,
+    ...(state !== "working" && from === "working" ? { away: laptop(true) } : {}),
+  };
+  return centred ? { ...scene, shift: placed, overhang: Math.abs(shift[0]) } : scene;
 }
 
 /** How much wider than the shape it follows an edge is, in grid units: half of it shows outside. */

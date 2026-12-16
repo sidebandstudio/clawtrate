@@ -158,17 +158,36 @@ function poses(name: keyof typeof AVATAR_MOTIONS, origin: [number, number]) {
       opacity,
     };
   };
+  // A long motion's keyframes are close together: its ends and middles are enough, and keep
+  // nested motions (an arm tapping on a typing body) from multiplying past memory.
+  const steps = frames.length > 5 ? 2 : 8;
+  const seen = new Set<string>();
   for (let n = 0; n + 1 < frames.length; n++)
-    for (let s = 0; s <= 8; s++) {
-      const pose = at(frames[n]!, frames[n + 1]!, s / 8);
+    for (let s = 0; s <= steps; s++) {
+      const pose = at(frames[n]!, frames[n + 1]!, s / steps);
       // A pose takes the opacity of the stretch just before it too: a ring fading to nothing as
       // it grows is still faintly there right up to its widest.
-      const before = s > 0 ? at(frames[n]!, frames[n + 1]!, (s - 1) / 8).opacity : pose.opacity;
-      out.push({ m: pose.m, opacity: Math.max(pose.opacity, before) });
+      const before = s > 0 ? at(frames[n]!, frames[n + 1]!, (s - 1) / steps).opacity : pose.opacity;
+      const opacity = Math.max(pose.opacity, before);
+      // A motion that only changes a dash, such as a snapping claw, has one pose.
+      const key = `${pose.m.map((v) => v.toFixed(4))}:${opacity}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ m: pose.m, opacity });
     }
   posesCache.set(key, out);
   return out;
 }
+
+/**
+ * A shape's own opacity, unless its motion fades it in and out: then the
+ * motion's, as on screen, so a keystroke mark or a laptop being put away
+ * counts while it shows though its still pose is hidden.
+ */
+const ownOpacity = (shape: AvatarShape) =>
+  shape.motion && AVATAR_MOTIONS[shape.motion].frames.some((frame) => frame.opacity !== undefined)
+    ? 1
+    : (shape.opacity ?? 1);
 
 /** The poses a shape's own placement takes: its pose rotation, or its motion, or its still pose. */
 function placements(shape: AvatarShape): Array<{ m: M; opacity: number }> {
@@ -210,7 +229,7 @@ export function scenePoints(scene: AvatarScene, fitted = true): Array<[number, n
     }
     const { points, pad } = outline(shape);
     for (const { m, opacity } of mine) {
-      if (opacity * (shape.opacity ?? 1) <= 0) continue;
+      if (opacity * ownOpacity(shape) <= 0) continue;
       // A stroke that keeps its width on screen: at 18 px one pixel is 40/18 grid units.
       const width = shape.fixedStroke ? ((shape.strokeWidth ?? 1) * 40) / 18 / 2 : pad * stretch(m);
       for (const point of points) {
@@ -289,7 +308,7 @@ function applyPlacements(
   };
   for (const { m, opacity } of placements(shape)) {
     // As in `scenePoints`: a shape's own opacity hides every pose of it, a group's included.
-    if (opacity * (shape.opacity ?? 1) <= 0) continue;
+    if (opacity * ownOpacity(shape) <= 0) continue;
     const s = stretch(m);
     for (const [pad, points] of own)
       // Rounded up, so poses whose stretch differs only in its last digits share a hull.
@@ -364,7 +383,7 @@ function hulls(shape: AvatarShape, depth = 0): Map<number, Array<[number, number
     for (const child of shape.children)
       for (const [pad, points] of hulls(child, depth + 1)) add(own, pad, points);
     for (const [pad, points] of own) if (points.length > 3) own.set(pad, hull(points));
-  } else if ((shape.opacity ?? 1) > 0) {
+  } else if (ownOpacity(shape) > 0) {
     const { points, pad } = outline(shape);
     add(own, shape.fixedStroke ? -((shape.strokeWidth ?? 1) * 40) / 18 / 2 : pad, points);
   }

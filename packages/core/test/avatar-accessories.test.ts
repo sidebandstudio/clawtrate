@@ -337,13 +337,16 @@ describe("what an accessory drops at small sizes, and its colours", () => {
             fine.set(each.part ?? "?", set.add(state));
           });
         }
-    // The creature's own fine parts (mouth, glint, pattern) are #300's; the rest are the accessories'.
+    // The creature's own fine parts (mouth, glint, pattern) are #300's, the laptop's shine and
+    // keystroke marks #3128's; the rest are the accessories'.
     expect([...fine.keys()].sort()).toEqual(
       [
         "beret-band",
         "beret-stalk",
         "glint",
         "jewel",
+        "keystroke",
+        "shine",
         "mouth",
         "ribs",
         "stripes",

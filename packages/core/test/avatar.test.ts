@@ -227,8 +227,10 @@ describe("every family, part and state", () => {
       for (const state of AVATAR_STATES) {
         const where = `${encodeAvatarChoice(choice)} ${state}`;
         const scene = avatarScene(choice, state, avatarVariation("atlas"));
-        if (scene.root.kind !== "group" || scene.root.children.length <= 3)
-          problems.push(`${where}: no creature`);
+        // Working, the creature types in a group of its own beside its laptop.
+        const typing = scene.root.children.find((child) => child.part === "typing");
+        const creature = typing?.kind === "group" ? typing : scene.root;
+        if (creature.children.length <= 3) problems.push(`${where}: no creature`);
         for (const each of shapes(choice, state)) {
           if (each.motion && !AVATAR_MOTIONS[each.motion])
             problems.push(`${where}: motion ${each.motion}`);
@@ -250,6 +252,8 @@ describe("every family, part and state", () => {
       const last = motion.frames.at(-1)!;
       expect(first.at).toBe(0);
       expect(last.at).toBe(1);
+      // A laptop set down or put away plays once and holds its end (the tiny desk, below).
+      if (motion.once) continue;
       if (name === "ping") expect(last.opacity).toBe(0);
       else expect({ ...last, at: 0 }).toEqual(first);
     }
@@ -309,8 +313,13 @@ describe("a creature drawn large with no round crop sits on the centre line", ()
       for (const state of AVATAR_STATES) {
         const scene = avatarScene({ ...fiddler, color }, state, variation);
         const centred = avatarScene({ ...fiddler, color }, state, variation, { centred: true });
-        expect(centred).toEqual({
-          ...scene,
+        // The laptop keeps its own place in the drawing, so it moves against the creature.
+        const noDesk = (each: typeof scene) => ({
+          ...each,
+          root: { ...each.root, children: each.root.children.filter((c) => c.part !== "desk") },
+        });
+        expect(noDesk(centred)).toEqual({
+          ...noDesk(scene),
           shift: [0, scene.shift[1]],
           overhang: -scene.shift[0],
         });
@@ -396,10 +405,10 @@ describe("each family acts out each state as the issue says", () => {
     expect(root(clawling, "done").motion).toBe("hop");
   });
 
-  it("Shellfolk: tilt its head, crawl, stretch up, hide with only its eyes out, pop out", () => {
+  it("Shellfolk: tilt its head, lean in to type, stretch up, hide with only its eyes out, pop out", () => {
     expect(part(shapes(shellfolk, "thinking"), "neck")[0]!.motion).toBe("tilt");
     expect(root(shellfolk, "thinking").motion).toBeUndefined();
-    expect(root(shellfolk, "working").motion).toBe("crawl");
+    expect(part(shapes(shellfolk, "working"), "neck")[0]!.motion).toBe("neck-lean");
     expect(root(shellfolk, "waiting").motion).toBe("lean");
     const hidden = shapes(shellfolk, "blocked");
     expect(part(hidden, "foot")).toHaveLength(0);
@@ -409,13 +418,13 @@ describe("each family acts out each state as the issue says", () => {
     expect(root(shellfolk, "done").motion).toBe("hop");
   });
 
-  it("Lanterns: hold the lure still, sway and watch it, conduct, light it, let it droop and dim, bounce", () => {
+  it("Lanterns: hold the lure still, sway and watch it, sway it while typing, light it, let it droop and dim, bounce", () => {
     expect(part(shapes(lantern, "idle"), "lure")[0]!.motion).toBeUndefined();
     expect(part(shapes(lantern, "thinking"), "lure")[0]!.motion).toBe("lure-sway");
     expect(
       part(shapes(lantern, "thinking"), "pupil").every((p) => p.kind === "circle" && p.cx > 0.5),
     ).toBe(true);
-    expect(part(shapes(lantern, "working"), "lure")[0]!.motion).toBe("conduct");
+    expect(part(shapes(lantern, "working"), "lure")[0]!.motion).toBe("antenna");
     expect(part(shapes(lantern, "waiting"), "ping")[0]!.motion).toBe("ping");
     const blocked = shapes(lantern, "blocked");
     expect(part(blocked, "lure")[0]!.rotate).toBe(-58);
@@ -427,7 +436,152 @@ describe("each family acts out each state as the issue says", () => {
     for (const choice of [clawling, shellfolk, lantern])
       for (const state of AVATAR_STATES)
         for (const each of shapes(choice, state))
-          if (each.fine) expect(["mouth", "glint", "pattern"]).toContain(each.part);
+          if (each.fine)
+            expect(["mouth", "glint", "pattern", "shine", "keystroke"]).toContain(each.part);
+  });
+});
+
+describe("a working bot sits at a tiny desk (#3128)", () => {
+  const variation = avatarVariation("atlas");
+  const bare = everyChoice().filter((c) => c.color === "blue" || c.color === "black");
+  const all = (shape: AvatarShape) => {
+    const out: AvatarShape[] = [];
+    walk(shape, (each) => out.push(each));
+    return out;
+  };
+  const deskOf = (scene: ReturnType<typeof avatarScene>) => part(all(scene.root), "desk");
+
+  it("sets a laptop down in front of every working creature, beside the body that types, and nowhere else", () => {
+    const problems: string[] = [];
+    for (const choice of bare)
+      for (const state of AVATAR_STATES) {
+        const where = `${encodeAvatarChoice(choice)} ${state}`;
+        const scene = avatarScene(choice, state, variation);
+        const desks = deskOf(scene);
+        if (state !== "working") {
+          if (desks.length) problems.push(`${where}: a desk`);
+          continue;
+        }
+        // The laptop comes after the body, so the lid hides its lower part and stays put as it types.
+        if (desks.length !== 1 || scene.root.children.at(-1) !== desks[0])
+          problems.push(`${where}: no desk last`);
+        if (scene.root.motion) problems.push(`${where}: the whole drawing moves`);
+        if (part(scene.root.children, "typing")[0]?.motion !== "typing")
+          problems.push(`${where}: no typing body`);
+        const shapes = all(desks[0]!);
+        const motions = (name: string) => part(shapes, name).map((each) => each.motion);
+        if (motions("laptop")[0] !== "set-down") problems.push(`${where}: not set down`);
+        if (motions("lid")[0] !== "hinge") problems.push(`${where}: lid not opened`);
+        if (motions("screen-light")[0] !== "screen-glow") problems.push(`${where}: no light`);
+        const marks = part(shapes, "keystroke")[0];
+        if (
+          marks?.kind !== "group" ||
+          !marks.fine ||
+          marks.children.some((m) => m.motion !== "clack")
+        )
+          problems.push(`${where}: keystroke marks`);
+      }
+    expect(problems).toEqual([]);
+  });
+
+  it("types with each family's own parts: claws tap, a neck leans, a lure sways, eyes read", () => {
+    const working = (choice: AvatarChoice) => all(avatarScene(choice, "working", variation).root);
+    for (const choice of bare) {
+      const shapes = working(choice);
+      expect(part(shapes, "pupil").every((p) => p.motion === "reading")).toBe(true);
+      if (choice.family === "clawling")
+        expect(part(shapes, "arm").map((arm) => arm.motion)).toEqual([
+          "patter-left",
+          "patter-right",
+        ]);
+      if (choice.family === "shellfolk")
+        expect(part(shapes, "neck").map((neck) => neck.motion)).toEqual(["neck-lean"]);
+      if (choice.family === "lantern")
+        expect(part(shapes, "lure").map((lure) => lure.motion)).toEqual(["antenna"]);
+    }
+  });
+
+  it("starts each bot's loop at its own point, every part of one bot together", () => {
+    const loop = AVATAR_MOTIONS.typing.duration;
+    const start = (id: string) => {
+      const shapes = all(avatarScene(defaultAvatar(id), "working", avatarVariation(id)).root);
+      const body = part(shapes, "typing")[0]!.delay!;
+      expect(body).toBeLessThanOrEqual(0);
+      expect(body).toBeGreaterThan(-loop);
+      // The right claw a beat ahead of the left, the second mark a beat after the first.
+      expect(part(shapes, "arm").map((arm) => arm.delay)).toEqual([body, body - 190]);
+      expect(part(shapes, "screen-light")[0]!.delay).toBe(body);
+      const marks = part(shapes, "keystroke")[0]!;
+      expect(marks.kind === "group" && marks.children.map((m) => m.delay)).toEqual([
+        body,
+        body + 230,
+      ]);
+      return body;
+    };
+    expect(new Set(["Otto", "Pip", "Ada", "Lark", "Fern"].map(start)).size).toBeGreaterThan(2);
+  });
+
+  it("holds a still pose without motion: laptop open, hands on the keys, eyes on the screen, no marks", () => {
+    for (const choice of bare) {
+      const scene = avatarScene(choice, "working", variation);
+      const shapes = all(scene.root);
+      const desk = all(deskOf(scene)[0]!);
+      for (const each of [...part(desk, "laptop"), ...part(desk, "lid")]) {
+        expect(each.opacity).toBeUndefined();
+        expect(each.rotate).toBeUndefined();
+      }
+      expect(part(desk, "keystroke")[0]!.kind === "group").toBe(true);
+      const marks = part(desk, "keystroke")[0] as AvatarShape & { kind: "group" };
+      expect(marks.children.every((mark) => mark.opacity === 0)).toBe(true);
+      expect(part(shapes, "pupil").every((p) => p.kind === "circle" && p.cy > 0)).toBe(true);
+      for (const arm of part(shapes, "arm"))
+        expect(arm.rotate).toBe(AVATAR_MOTIONS[arm.motion!].frames[0]!.rotate);
+    }
+  });
+
+  it("sets down and opens once, and shuts and puts the laptop away once as working ends", () => {
+    for (const name of ["set-down", "hinge"] as const) {
+      expect(AVATAR_MOTIONS[name].once).toBe(true);
+      expect(AVATAR_MOTIONS[name].frames.at(-1)).toMatchObject({ at: 1, scale: 1 });
+    }
+    expect(AVATAR_MOTIONS.stow).toMatchObject({ once: true });
+    expect(AVATAR_MOTIONS.stow.frames.at(-1)!.opacity).toBe(0);
+    expect(AVATAR_MOTIONS.shut.frames.at(-1)!.scale).toBeLessThan(0.1);
+    const outside: string[] = [];
+    for (const choice of bare)
+      for (const state of AVATAR_STATES) {
+        const after = avatarScene(choice, state, variation, { from: "working" });
+        if (state === "working") continue;
+        // Beside the root, so it stays put while the next pose hops or droops.
+        expect(deskOf(after)).toEqual([]);
+        const desk = all(after.away!);
+        const laptop = part(desk, "laptop")[0]!;
+        // Gone once put away, which is also what reduced motion shows.
+        expect([laptop.motion, laptop.opacity]).toEqual(["stow", 0]);
+        expect(part(desk, "lid")[0]!.motion).toBe("shut");
+        expect(part(desk, "screen-light").length + part(desk, "keystroke").length).toBe(0);
+        expect(avatarScene(choice, state, variation, { from: "thinking" }).away).toBeUndefined();
+        const reach = sceneReach({ ...after, root: { kind: "group", children: [after.away!] } });
+        if (!(reach <= 19.75))
+          outside.push(`${encodeAvatarChoice(choice)} ${state}: ${reach.toFixed(2)}`);
+      }
+    expect(outside).toEqual([]);
+  }, 60_000);
+
+  it("gives every bot of a family the same laptop in the same place, whatever its fit", () => {
+    for (const family of AVATAR_FAMILIES) {
+      const boxes = bare
+        .filter((choice) => choice.family === family)
+        .map((choice) => {
+          const scene = avatarScene(choice, "working", variation);
+          const root = { ...scene.root, children: deskOf(scene) };
+          const box = fittedBox(sceneOutline({ ...scene, root }), scene.fit, scene.shift);
+          return Object.values(box);
+        });
+      // To a hundredth of a unit: the placement is written to four decimals.
+      for (const box of boxes)
+        box.forEach((edge, n) => expect(Math.abs(edge - boxes[0]![n]!)).toBeLessThan(0.01));
+    }
   });
 });
 
