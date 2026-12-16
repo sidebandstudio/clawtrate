@@ -58,6 +58,7 @@ const STEPS: { step: string; uses: string[] }[] = [
     // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
   },
+  { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {
     step: "vitest run apps/desktop/test/windows-secure-storage.test.ts",

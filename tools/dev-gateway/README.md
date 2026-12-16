@@ -1,8 +1,8 @@
 # Development gateway: provider accounts
 
-The [development gateway guide](../../docs/development/dev-gateway.md) explains the development gateway itself: instances, the scripted model, the scenarios and their directives, the closed config contract and its guard, and how a named instance loads a plugin from this checkout's `plugins/`. This file covers what was added for provider accounts per bot ([`docs/design/bots.md`](../../docs/design/bots.md)): scripted accounts on an instance, a record of which account each request came from, failures scripted per account, scripted sign-ins through the gateway's own sign-in methods, and the lock subcommand.
+This file covers the development gateway's scripted provider accounts: scripted accounts on an instance, a record of which account each request came from, failures scripted per account, scripted sign-ins, and the lock subcommand.
 
-The tool runs its own pinned OpenClaw, never the one on `PATH` ([Which OpenClaw it runs](../../docs/development/dev-gateway.md#which-openclaw-it-runs)); `pnpm dev-gateway start` installs it on first use.
+The tool runs its own pinned OpenClaw, never the one on `PATH`; `pnpm dev-gateway start` installs it on first use.
 
 Nothing here is a real provider, a real account or a real key. Every provider below is the instance's own scripted model on `127.0.0.1`, and every credential is a made-up development string.
 

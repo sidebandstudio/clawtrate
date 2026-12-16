@@ -7,10 +7,14 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  E2E_ENGINE_TEST_PATHS,
   ENGINE_PACKAGE_PATHS,
   globMatcher,
   KNOWN,
   MOBILE_PATHS,
+  NO_E2E_ENGINE_PATHS,
+  NO_TYPECHECK_PATHS,
+  NO_VISUAL_PATHS,
   plan,
   SWITCHES,
   verdict,
@@ -107,16 +111,88 @@ describe("the plan", () => {
   });
 
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
-    const desktop = { ...ALL, macos: false, engine: false };
-    expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(desktop);
-    expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(desktop);
-    // The macos job packages the app, so its code brings that in too.
-    expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({ ...desktop, macos: true });
-    expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({ ...desktop, macos: true });
-    // A suite the Windows job doesn't run leaves it out.
+    const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
+    expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);
+    expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(unitAndWindows);
+    // The macos job packages the app and e2e-engine runs the web host's engine helpers, so src/engine brings both in.
+    expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({
+      ...unitAndWindows,
+      "e2e-engine": true,
+      macos: true,
+    });
+    expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({
+      ...unitAndWindows,
+      "e2e-engine": true,
+      macos: true,
+    });
+    // A desktop unit test the Windows job doesn't run runs only lint, typecheck and unit tests.
     expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
-      ...desktop,
-      windows: false,
+      ...UNIT_ONLY,
+      code: true,
+    });
+  });
+
+  it("skips unaffected browser and typecheck jobs for site, workflows, packaging, main, visual, e2e-engine and tools", () => {
+    expect(pr(["site/index.html"])).toEqual({ ...UNIT_ONLY, code: true, typecheck: false });
+    expect(pr(["site/install.sh"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      typecheck: false,
+      engine: true,
+    });
+    expect(pr([".github/workflows/site.yml"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      typecheck: false,
+    });
+    expect(pr(["visual/credits.visual.spec.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      visual: true,
+    });
+    expect(pr(["visual/baselines/linux/shell-dark-1440.aria.yml"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      typecheck: false,
+      visual: true,
+    });
+    expect(pr(["e2e-engine/tasks.spec.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      "e2e-engine": true,
+    });
+    expect(pr(["apps/desktop/src/main/index.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      "e2e-engine": true,
+      macos: true,
+      windows: true,
+    });
+    expect(pr(["apps/desktop/packaging/build.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      macos: true,
+      windows: true,
+      engine: true,
+    });
+    expect(pr(["packages/push-sender/src/handler.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+    expect(pr(["tools/credits/src/generate.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+    expect(pr(["test/parity.test.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+    expect(pr(["test/run-temp.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+      "e2e-engine": true,
+      macos: true,
+      windows: true,
     });
   });
 
@@ -184,7 +260,7 @@ describe("what the skipped jobs run", () => {
   };
   const engineOrMobile = [...ENGINE_PACKAGE_PATHS, ...MOBILE_PATHS];
 
-  it("the screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, and no iPhone code", () => {
+  it("the screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, no iPhone code and none of NO_VISUAL_PATHS", () => {
     const visual = reached(
       [
         "playwright.visual.config.ts",
@@ -197,7 +273,29 @@ describe("what the skipped jobs run", () => {
     expect(
       inside(engineOrMobile, visual).filter((file) => !listed.some((test) => test(file))),
     ).toEqual([]);
+    expect(inside(NO_VISUAL_PATHS, visual)).toEqual([]);
     for (const path of VISUAL_ENGINE_PATHS) expect(tracked(path).length, `${path} exists`).toBe(1);
+  });
+
+  it("e2e-engine loads none of NO_E2E_ENGINE_PATHS outside E2E_ENGINE_TEST_PATHS", () => {
+    const e2eEngine = reached(
+      [
+        "playwright.engine.config.ts",
+        ...tracked("e2e-engine/*.ts"),
+        "apps/desktop/src/web-host/main.ts",
+        ...tracked("apps/desktop/src/renderer/*.ts", "apps/desktop/src/renderer/*.tsx"),
+      ],
+      { packages: true },
+    );
+    const allowed = E2E_ENGINE_TEST_PATHS.map(globMatcher);
+    expect(
+      inside(NO_E2E_ENGINE_PATHS, e2eEngine).filter((file) => !allowed.some((test) => test(file))),
+    ).toEqual([]);
+  });
+
+  it("NO_TYPECHECK_PATHS matches no tracked TypeScript file", () => {
+    const tsFiles = new Set(tracked("*.ts", "*.tsx", "**/*.ts", "**/*.tsx"));
+    expect(inside(NO_TYPECHECK_PATHS, tsFiles)).toEqual([]);
   });
 
   it("the engine's suite and the Windows job import no iPhone code", () => {

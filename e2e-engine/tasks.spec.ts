@@ -67,10 +67,10 @@ test("F-054 F-095: a new task takes a message, and its reply appears whole, once
 });
 
 test("F-054: Regenerate name on a task's menu is answered by the engine", async ({ page }) => {
-  await newTask(page, "Elm");
+  await newTask(page, "Savory");
   await send(page, "Say hello");
   await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1);
-  await tasksOf(page, "Elm").getByTestId("task").filter({ hasText: "Say hello" }).focus();
+  await tasksOf(page, "Savory").getByTestId("task").filter({ hasText: "Say hello" }).focus();
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Regenerate name" }).click();
   // The web host's scripted agent writes no names: the engine says so, in the menu's words.

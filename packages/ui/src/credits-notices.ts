@@ -71,20 +71,6 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
         credit:
           "Titus Wormer, Espen Hovlandsdal, and the unified collective build the Markdown and GitHub Flavored Markdown parsers used for transcripts, file previews, and formatted copy.",
       },
-      {
-        name: "Noble cryptography",
-        url: "https://github.com/paulmillr/noble-curves",
-        license: "MIT",
-        credit:
-          "Paul Miller builds @noble/ciphers, @noble/curves, and @noble/hashes used for end-to-end relay encryption and device signing.",
-      },
-      {
-        name: "Noise Protocol Framework and Cacophony",
-        url: "https://noiseprotocol.org/",
-        license: "Public domain / Unlicense",
-        credit:
-          "Trevor Perrin authored the Noise Protocol Framework specification (revision 34) implemented by the relay channel, and the Cacophony project provides the test vectors that verify it.",
-      },
     ],
   },
   {

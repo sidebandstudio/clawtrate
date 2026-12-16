@@ -27,25 +27,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
-import {
-  INSTANCE_PROFILE_PREFIX,
-  isNamedInstancePort,
-  NAMED_PORT_BLOCK,
-  NAMED_PORT_RANGE,
-  runDirFor,
-  stateDirFor,
-  validateInstanceName,
-} from "../../../../tools/dev-gateway/src/instance.ts";
-import {
-  MARKER_FILE,
-  markerProblems,
-  processIdentity,
-  processState,
-  runMatches,
-  type Identify,
-  type Marker,
-  type RunRecord,
-} from "../../../../tools/dev-gateway/src/state-guard.ts";
+import { validateInstanceName } from "../../../../tools/dev-gateway/src/instance.ts";
 import { mustSandbox, SetupRefusedError } from "./world.ts";
 
 /** The description's name in its run folder. */
@@ -77,7 +59,6 @@ export const STAND_IN_PROGRAM = "/clawtrate-stand-in/openclaw";
 const FORBIDDEN_INSTANCES = new Set(["preview-accounts"]);
 const RUN_ID = /^[0-9a-f]{48}$/;
 const MAX_DESCRIPTION_BYTES = 1024;
-const MAX_RECORD_BYTES = 64 * 1024;
 
 export type SandboxDescription = { instance: string; run: string; scenario: Scenario };
 
@@ -304,151 +285,6 @@ export function parseDescription(text: string): SandboxDescription {
   const scenario = Object.hasOwn(record, "scenario") ? record.scenario : "recorded";
   if (!SCENARIOS.includes(scenario as Scenario)) throw new SetupRefusedError("file");
   return { instance, run: record.run, scenario: scenario as Scenario };
-}
-
-/** What the proven run says of its gateway. */
-export type RunProof = {
-  profile: string;
-  stateDir: string;
-  configPath: string;
-  configExists: boolean;
-  port: number;
-  /** The gateway process the run recorded, by PID and start time: alive, or proven gone. */
-  running: boolean;
-  gatewayPid: number | null;
-};
-
-export type ProofContext = {
-  /** The account's home; null refuses. */
-  home: string | null;
-  uid: number | null;
-  /** The launcher's checkout, as a real path: whose run records prove the run. */
-  checkout: string | null;
-  identify?: Identify;
-  files?: SandboxFiles;
-};
-
-/** A JSON object from a small file read without following a link, or null. */
-function readRecord(files: SandboxFiles, path: string, uid: number | null) {
-  const text = files.read(path, MAX_RECORD_BYTES, uid);
-  if (text === null) return null;
-  try {
-    const value = JSON.parse(text) as unknown;
-    return value !== null && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-const runRecordOf = (value: Record<string, unknown> | null): RunRecord | null =>
-  value &&
-  typeof value.runId === "string" &&
-  (value.instance === null || typeof value.instance === "string") &&
-  typeof value.checkout === "string" &&
-  typeof value.gatewayPort === "number" &&
-  typeof value.providerPort === "number" &&
-  typeof value.startedAt === "string"
-    ? (value as RunRecord)
-    : null;
-
-/** A gateway port a named instance is given: in the range, not reserved, the first of its block. */
-export const blockPort = (port: unknown): port is number =>
-  isNamedInstancePort(port) && (port - NAMED_PORT_RANGE.first) % NAMED_PORT_BLOCK === 0;
-
-/**
- * Proves the description's run is this checkout's: the instance's exact
- * state folder in the account's home, a real folder of this account's,
- * neither it nor the home reached through a link; the tool's marker in it,
- * read without following a link, trusted by the tool's own rules, naming
- * this instance and this run; this checkout's run record agreeing on run,
- * instance, checkout and port; the port at the start of an instance's block;
- * and the gateway the marker recorded alive with its recorded start time, or
- * proven gone (stopped). A config file, when there, is a regular file with
- * one link. Anything else refuses, and nothing past a failed step is read.
- */
-export function proveRun(description: SandboxDescription, context: ProofContext): RunProof {
-  try {
-    return proveRunOrThrow(description, context);
-  } catch (error) {
-    // A check that couldn't be made refuses in the same fixed words as one that failed.
-    throw error instanceof SetupRefusedError ? error : new SetupRefusedError("state");
-  }
-}
-
-function proveRunOrThrow(description: SandboxDescription, context: ProofContext): RunProof {
-  const files = context.files ?? nodeFiles;
-  const { home, checkout } = context;
-  if (home === null || checkout === null) throw new SetupRefusedError("state");
-  const instance = description.instance;
-  const realHome = files.realpath(home);
-  if (realHome === null || realHome !== normalize(home)) throw new SetupRefusedError("state");
-  const stateDir = stateDirFor(instance, realHome);
-  if (basename(stateDir) === ".openclaw") throw new SetupRefusedError("state");
-  // The home is canonical and the folder itself, read without following it, is a folder.
-  const entry = files.lstat(stateDir);
-  if (!entry || !entry.isDirectory() || (context.uid !== null && entry.uid !== context.uid))
-    throw new SetupRefusedError("state");
-  const marker = readRecord(files, join(stateDir, MARKER_FILE), context.uid) as Marker | null;
-  if (
-    marker?.createdBy !== "clawtrate tools/dev-gateway" ||
-    markerProblems(marker, instance).length > 0 ||
-    marker.runId !== description.run ||
-    marker.checkout !== checkout ||
-    marker.gatewayPending === true ||
-    !blockPort(marker.gatewayPort)
-  )
-    throw new SetupRefusedError("state");
-  // This checkout's run record, reached through real folders only. `pnpm dev-gateway stop`
-  // removes it once every process is proven gone and keeps the marker, so a record that
-  // isn't there means stopped, and only a gateway proven gone passes then. A record that is
-  // there but can't be read, or is of another shape, refuses.
-  const runFile = join(runDirFor(instance, join(checkout, "tools/dev-gateway/.run")), "state.json");
-  let parent = checkout;
-  let parentExists = true;
-  for (const part of ["tools", "dev-gateway", ".run", "instances", instance]) {
-    parent = join(parent, part);
-    const folder = files.lstat(parent);
-    if (folder === null) {
-      parentExists = false;
-      break;
-    }
-    if (!folder.isDirectory()) throw new SetupRefusedError("state");
-  }
-  const runEntry = parentExists ? files.lstat(runFile) : null;
-  if (runEntry && (!runEntry.isFile() || runEntry.nlink !== 1))
-    throw new SetupRefusedError("state");
-  const run = runEntry ? runRecordOf(readRecord(files, runFile, context.uid)) : null;
-  if (
-    runEntry &&
-    (!run ||
-      !runMatches(run, marker, instance, checkout) ||
-      run.gatewayPort !== marker.gatewayPort ||
-      run.providerPort !== marker.providerPort)
-  )
-    throw new SetupRefusedError("state");
-  // The gateway, by PID and start time, before anything else in the folder is looked at.
-  const gateway = processState(
-    marker.gatewayPid,
-    marker.gatewayIdentity,
-    context.identify ?? processIdentity,
-  );
-  if (gateway === "none" || gateway === "unknown" || (!runEntry && gateway !== "dead"))
-    throw new SetupRefusedError("state");
-  const config = join(stateDir, "openclaw.json");
-  const configEntry = files.lstat(config);
-  if (configEntry && (!configEntry.isFile() || configEntry.nlink !== 1))
-    throw new SetupRefusedError("state");
-  return {
-    profile: `${INSTANCE_PROFILE_PREFIX}${instance}`,
-    stateDir,
-    configPath: config,
-    configExists: configEntry !== null,
-    port: marker.gatewayPort,
-    running: gateway === "alive",
-    gatewayPid: typeof marker.gatewayPid === "number" ? marker.gatewayPid : null,
-  };
 }
 
 /**

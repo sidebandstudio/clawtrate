@@ -95,8 +95,16 @@ jobs:
             fi
             echo "FIRST_RUN_RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
           fi
+      - name: Cache Electron binary
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
       - name: Build the app from source
         if: github.event_name != 'workflow_dispatch'
+        env:
+          CLAWTRATE_PACKAGE_HOST_ONLY: "1"
         run: |
           pnpm package:mac
           echo "APP=$PWD/apps/desktop/dist/mac-arm64/Clawtrate.app" >> "$GITHUB_ENV"

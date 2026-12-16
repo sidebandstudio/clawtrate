@@ -187,8 +187,8 @@ test("F-278: Delete, confirmed, stops the task's running turn first, then remove
 test("F-770: settling a working task without Stop, the engine's task.archive refuses it by the refusal's own kind, and the task stays", async ({
   page,
 }) => {
-  const { key, second } = await twoWindows(page, "Primula", "Busy settle");
-  await taskRow(page, "Primula", "Busy settle").click();
+  const { key, second } = await twoWindows(page, "Spruce", "Busy settle");
+  await taskRow(page, "Spruce", "Busy settle").click();
   await send(page, "Please wait");
   await expect(said(page, "Working on it.")).toBeVisible();
   const viewer = await openViewer(SHARED);
@@ -198,11 +198,11 @@ test("F-770: settling a working task without Stop, the engine's task.archive ref
     expect(refusedActiveRun(refused)).toBe(true);
     expect((refused as Error).message).toBe(ACTIVE_RUN_MESSAGE);
     for (const on of [page, second])
-      await expect(taskRow(on, "Primula", "Busy settle")).toHaveCount(1);
+      await expect(taskRow(on, "Spruce", "Busy settle")).toHaveCount(1);
     // With Stop it goes.
     await viewer.call({ ...settle, stop: true });
     for (const on of [page, second])
-      await expect(taskRow(on, "Primula", "Busy settle")).toHaveCount(0);
+      await expect(taskRow(on, "Spruce", "Busy settle")).toHaveCount(0);
   } finally {
     viewer.close();
   }

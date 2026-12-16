@@ -8,8 +8,7 @@
   },
   "dependencies": {
     "@openclaw/gateway-client": "2026.10.6",
-    "@openclaw/gateway-protocol": "2026.10.6",
-    "typebox": "1.4.7"
+    "@openclaw/gateway-protocol": "2026.10.6"
   },
   "devDependencies": {
     "@types/ws": "8.18.2",

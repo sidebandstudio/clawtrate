@@ -101,7 +101,9 @@ export default defineConfig({
     timezoneId: "America/New_York",
     // The app's own default, for a test that names no theme.
     colorScheme: "dark",
-    trace: "retain-on-failure",
+    // Recording traces on every passing visual test doubles CPU across thousands of fixture runs;
+    // CI retries once so any failing or flaky test still captures a full trace on its retry.
+    trace: "on-first-retry",
   },
   webServer: {
     command: "pnpm --filter @clawtrate/desktop fixture",

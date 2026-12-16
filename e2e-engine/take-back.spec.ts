@@ -24,12 +24,12 @@ async function paste(page: Page, name: string): Promise<void> {
 test("Edit on a queued message puts it back above the draft, with its file and thread", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Hazel");
+  const botId = await seedBot(URL, "Marjoram");
   await seedTask(URL, botId, "Greenhouse rota");
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Hazel(,|$)/ })
+    .getByRole("button", { name: /^Marjoram(,|$)/ })
     .click();
   await expect(field(page)).toBeVisible();
 
@@ -63,8 +63,8 @@ test("Edit on a queued message puts it back above the draft, with its file and t
     "Then check the beds".length,
   );
   // The turn it waited behind is stopped, so no other check waits on it.
-  await page.getByRole("button", { name: "Stop Hazel" }).click();
-  await expect(page.getByRole("button", { name: "Stop Hazel" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Stop Marjoram" }).click();
+  await expect(page.getByRole("button", { name: "Stop Marjoram" })).toHaveCount(0);
 });
 
 test("a reply in a thread queued from another window keeps the message it answers: its row offers no Edit", async ({

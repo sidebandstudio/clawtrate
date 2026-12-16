@@ -267,6 +267,105 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/machines/src/transport.ts",
 ];
 
+/**
+ * Other GitHub workflow files and repo metadata that neither `e2e-engine` nor `visual` runs or
+ * loads. Changes to `ci.yml` itself still run every job.
+ */
+const OTHER_WORKFLOW_PATHS = [
+  ".github/workflows/codeql.yml",
+  ".github/workflows/engine-proofs.yml",
+  ".github/workflows/first-run.yml",
+  ".github/workflows/ios.yml",
+  ".github/workflows/pictures.yml",
+  ".github/workflows/pr-size.yml",
+  ".github/workflows/real-update.yml",
+  ".github/workflows/release-candidate.yml",
+  ".github/workflows/site.yml",
+  ".github/workflows/stale-drafts.yml",
+  ".coderabbit.yaml",
+  ".gitattributes",
+  ".gitignore",
+  ".prettierignore",
+  ".prettierrc.json",
+];
+
+/** Non-TypeScript files that no tsconfig includes: typecheck skips them. */
+export const NO_TYPECHECK_PATHS = [
+  ...OTHER_WORKFLOW_PATHS,
+  "site/**",
+  "visual/baselines/**",
+  "assets/**",
+  ".npmrc",
+];
+
+/**
+ * Paths the screenshot tests and their fixture never reach: `test/ci-plan.test.ts` walks the
+ * fixture's and specs' imports to prove none of these is loaded.
+ */
+export const NO_VISUAL_PATHS = [
+  ...OTHER_WORKFLOW_PATHS,
+  "site/**",
+  "e2e/**",
+  "e2e-engine/**",
+  "e2e-packaged/**",
+  "e2e-updates/**",
+  "test/**",
+  "tools/brand/**",
+  "tools/credits/**",
+  "tools/lint.ts",
+  "tools/typecheck.ts",
+  "tools/check-changed.ts",
+  "tools/dev-gateway/test/**",
+  "packages/push-sender/**",
+  "apps/desktop/packaging/**",
+  "apps/desktop/src/main/**",
+  "apps/desktop/src/preload/**",
+  "apps/desktop/src/setup/**",
+  "apps/desktop/src/engine/**",
+  "apps/desktop/src/host/**",
+  "apps/desktop/src/web-host/**",
+  "apps/desktop/test/**",
+  "playwright.engine.config.ts",
+  "playwright.packaged.config.ts",
+  "playwright.updates.config.ts",
+  "vitest.config.ts",
+  "vitest.older-clients.config.ts",
+  "eslint.config.js",
+];
+
+/** Files under `test/` that `e2e-engine` imports (temp folder helpers). */
+export const E2E_ENGINE_TEST_PATHS = ["test/run-temp.ts", "test/temp-dir.ts"];
+
+/**
+ * Paths the engine end-to-end suite and web preview host never reach: `test/ci-plan.test.ts`
+ * walks their imports to prove none of these (outside `E2E_ENGINE_TEST_PATHS`) is loaded.
+ */
+export const NO_E2E_ENGINE_PATHS = [
+  ...OTHER_WORKFLOW_PATHS,
+  "site/**",
+  "visual/**",
+  "playwright.visual.config.ts",
+  "apps/desktop/src/fixture/**",
+  "apps/desktop/vite.fixture.config.ts",
+  "e2e-packaged/**",
+  "e2e-updates/**",
+  "playwright.packaged.config.ts",
+  "playwright.updates.config.ts",
+  "apps/desktop/packaging/**",
+  "apps/desktop/test/**",
+  "packages/push-sender/**",
+  "tools/brand/**",
+  "tools/credits/**",
+  "tools/lint.ts",
+  "tools/typecheck.ts",
+  "tools/check-changed.ts",
+  "tools/dev-gateway/test/**",
+  "test/**",
+  "vitest.config.ts",
+  "vitest.older-clients.config.ts",
+  "eslint.config.js",
+];
+
 /** A git :(glob) pathspec as a test of one path: `**` crosses folders, `*` and `?` do not. */
 export function globMatcher(glob: string): (path: string) => boolean {
   let source = "";
@@ -297,6 +396,10 @@ const inEngine = anyOf(ENGINE_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
 const inEnginePackages = anyOf(ENGINE_PACKAGE_PATHS);
 const inVisualEngine = anyOf(VISUAL_ENGINE_PATHS);
+const inNoTypecheck = anyOf(NO_TYPECHECK_PATHS);
+const inNoVisual = anyOf(NO_VISUAL_PATHS);
+const inNoE2eEngine = anyOf(NO_E2E_ENGINE_PATHS);
+const inE2eEngineTest = anyOf(E2E_ENGINE_TEST_PATHS);
 
 export interface Run {
   /** GITHUB_EVENT_NAME. */
@@ -363,7 +466,10 @@ export function plan(run: Run): Decision {
   };
   set("lint", "", "every change");
   set("code", code[0]);
-  set("typecheck", code[0]);
+  set(
+    "typecheck",
+    code.find((file) => !inNoTypecheck(file)),
+  );
   set("test", code[0] ?? files.find((file) => TESTED_DOCS.has(file)));
   // Jobs that test code run only when code changed.
   set(
@@ -374,17 +480,22 @@ export function plan(run: Run): Decision {
     "engine",
     code.find((file) => inEngine(file)),
   );
-  // The desktop app, its engine's suite and the Windows job import nothing of the iPhone app.
-  const desktop = code.find((file) => !inMobile(file));
-  set("e2e-engine", desktop);
+  // The engine's suite imports nothing of the iPhone app, fixture, visual tests, site, or packaging.
+  set(
+    "e2e-engine",
+    code.find((file) => !inMobile(file) && (!inNoE2eEngine(file) || inE2eEngineTest(file))),
+  );
   set(
     "windows",
     code.find((file) => inWindows(file)),
   );
-  // The screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages.
+  // The screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, and none of NO_VISUAL_PATHS.
   set(
     "visual",
-    code.find((file) => !inMobile(file) && (!inEnginePackages(file) || inVisualEngine(file))),
+    code.find(
+      (file) =>
+        !inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file)),
+    ),
   );
   return decided;
 }

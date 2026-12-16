@@ -52,6 +52,7 @@ const STEPS: { step: string; uses: string[] }[] = [
       "apps/mobile/test/fixtures/brief-vector.json",
     ],
   },
+  { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {
     step: "vitest run apps/desktop/test/update/asar-trees.test.ts",

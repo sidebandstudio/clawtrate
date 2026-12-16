@@ -3,19 +3,20 @@
 All of these must pass before work is handed over.
 
 ```bash
-pnpm lint        # ESLint and Prettier
-pnpm typecheck
-pnpm test        # unit tests
-pnpm e2e:engine  # end-to-end tests: the app on an engine of its own, with the scripted agent
-pnpm visual      # the fixture mode's screens: their words, rule checks and behaviour (no Docker)
-pnpm mobile:check  # on a Mac, after pnpm mobile:build: the iOS app in the Simulator (see ios.md)
+pnpm check:changed  # fast branch check: ESLint, Prettier, affected typechecks, and related tests
+pnpm lint           # ESLint and parallel Prettier
+pnpm typecheck      # native tsgo across all workspace tsconfigs
+pnpm test           # unit tests
+pnpm e2e:engine     # end-to-end tests: the app on an engine of its own, with the scripted agent
+pnpm visual         # the fixture mode's screens: their words, rule checks and behaviour (no Docker)
+pnpm mobile:check   # on a Mac, after pnpm mobile:build: the iOS app in the Simulator (see ios.md)
 ```
 
 None of these checks require OpenClaw or a real agent program. `test/no-machine-openclaw.test.ts` fails if a test or tool starts reaching a machine-wide OpenClaw install.
 
 Each `pnpm test` run has a temporary folder of its own, `ctu-<pid>-<random>` in the system's temporary folder, which the tests and the programs they start get as `TMPDIR`, `TMP` and `TEMP` ([`test/run-temp.ts`](../../test/run-temp.ts)). The run removes it when it ends, and a run removes the folder a killed run left once it is a day old. When every test passed, anything left in it fails the run, with each entry's name and the files that name its prefix; jiti's and Node's caches are allowed. A run with a name filter (`-t`) that left a whole file unrun is not judged: that file's hooks never ran, so what it made while it was collected is still there. A test that needs a temporary folder can make it with `tempDir` from [`test/temp-dir.ts`](../../test/temp-dir.ts), which removes it when the test ends, pass or fail, or, for a folder made outside a test, when its file ends.
 
-CI runs lint, typecheck and the unit tests on Linux (eight evenly balanced shards with no OpenClaw or browser install; shard 1 also runs `pnpm test:older-clients`), the engine end-to-end suite split across six Linux runners, every screenshot test in the Linux image split across sixteen runners ([below](#the-screenshot-tests)), Linux engine packaging on x64 and arm64, and on Windows Server 2025 an unsigned `pnpm package:win`, a silent install, a check of the Start menu shortcut, `pnpm check:packaged` against the installed app, and a silent uninstall that must leave nothing the installer made. On macOS 15 the `macos` job runs what needs a Mac: the native helpers' tests, `pnpm test:desktop-updates` and an unsigned `pnpm package:mac`. A pull request that changes only documentation (`docs/`, top-level Markdown files, issue and pull request templates) runs `lint` alone, plus `test` only when a file read by unit tests (`docs/decisions.md`, `docs/development/packaging.md`, `docs/development/releases.md`, `README.md`, `CREDITS.md` or `THIRD_PARTY_NOTICES.md`) changed.
+CI runs lint, typecheck and the unit tests on Linux (eight evenly balanced shards with no OpenClaw or browser install; shard 1 also runs `pnpm test:older-clients`), the engine end-to-end suite split across six Linux runners, every screenshot test in the Linux image split across sixteen runners ([below](#the-screenshot-tests)), Linux engine packaging on x64 and arm64, and on Windows Server 2025 an unsigned `pnpm package:win`, a silent install, a check of the Start menu shortcut, `pnpm check:packaged` against the installed app, and a silent uninstall that must leave nothing the installer made. On macOS 15 the `macos` job runs what needs a Mac: the native helpers' tests, `pnpm test:desktop-updates` and an unsigned `pnpm package:mac`. On a pull request, [`.github/scripts/ci-plan.ts`](../../.github/scripts/ci-plan.ts) skips jobs that none of the changed files can affect: documentation-only pull requests run `lint` alone (plus `test` when a file read by unit tests changed), changes outside the fixture UI skip `visual-linux`, changes outside the web host and engine skip `e2e-engine`, and non-TypeScript changes skip `typecheck`. [`test/ci-plan.test.ts`](../../test/ci-plan.test.ts) verifies those skip lists against the real import graphs.
 
 The `macos` and `windows` jobs run on every push to `main`. On a pull request, `macos` runs only when the pull request changes a file in `MACOS_PATHS` in [`.github/scripts/ci-plan.ts`](../../.github/scripts/ci-plan.ts), and `windows` runs only when the pull request changes a file in `WINDOWS_PATHS`. [`test/ci-macos-gate.test.ts`](../../test/ci-macos-gate.test.ts) and [`test/ci-windows-gate.test.ts`](../../test/ci-windows-gate.test.ts) check each list against its job's steps, so a step added to either job fails its gate test until its files are listed. A run started by hand runs the `macos` job only when its `macos` input is on, and the Linux screenshot tests unless its `visual` input is off.
 
