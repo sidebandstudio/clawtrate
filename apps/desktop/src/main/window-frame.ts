@@ -80,7 +80,10 @@ export function menuAt(
   const { x, y, keyboard } = raw as Record<string, unknown>;
   if (typeof x !== "number" || typeof y !== "number" || typeof keyboard !== "boolean") return null;
   if (!Number.isFinite(zoom) || zoom <= 0) return null;
-  const at = { x: Math.round(x * zoom), y: Math.round(y * zoom) };
+  // Menu.popup rejects -0. Reject negative points before rounding and send either zero as +0.
+  if (x < 0 || y < 0) return null;
+  const dip = (value: number) => (value === 0 ? 0 : Math.round(value * zoom));
+  const at = { x: dip(x), y: dip(y) };
   // A point past the window, however large, never reaches Menu.popup, which throws on one past
   // a 32-bit integer.
   const inside = (value: number, size: number) => value >= 0 && value <= size;

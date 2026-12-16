@@ -68,6 +68,17 @@ describe("the window's menu", () => {
     });
   });
 
+  it("F-523: refuses negative coordinates even when they round to zero", () => {
+    expect(menuAt({ x: -0.25, y: 36, keyboard: true }, 1, CONTENT)).toBeNull();
+    expect(menuAt({ x: 4, y: -0.25, keyboard: false }, 1, CONTENT)).toBeNull();
+    expect(menuAt({ x: -1, y: 36, keyboard: false }, 0.5, CONTENT)).toBeNull();
+  });
+
+  it("F-523: gives Menu.popup positive zero at either edge", () => {
+    expect(menuAt({ x: -0, y: 36, keyboard: true }, 1, CONTENT)?.x).toBe(0);
+    expect(menuAt({ x: 4, y: -0, keyboard: false }, 2, CONTENT)?.y).toBe(0);
+  });
+
   it("F-523: refuses anything else", () => {
     for (const raw of [
       null,
