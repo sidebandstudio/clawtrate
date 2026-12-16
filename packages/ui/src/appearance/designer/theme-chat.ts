@@ -1,58 +1,188 @@
 // Studio answers its own commands. These exchanges belong to the chat in this window only.
 // They never become transcript items, message actions, bot context or engine runs.
+import { themeTokens } from "../paint.ts";
+import { DEFAULT_THEME_ID } from "../themes.ts";
 import { SESSION_LINE, type AppearanceStore } from "../store.ts";
 import { undoable, type DesignerSession } from "./session.ts";
+
+type ReplyUndo = { label: string; available: () => boolean; run: () => string | undefined };
+type Answer = { reply: string; failed?: boolean; undo?: ReplyUndo; saved?: boolean };
+
+function once(
+  label: string,
+  valid: () => boolean,
+  apply: () => boolean | { refused: string },
+): ReplyUndo {
+  let used = false;
+  const available = () => !used && valid();
+  return {
+    label,
+    available,
+    run() {
+      if (!available()) return;
+      used = true;
+      const result = apply();
+      if (typeof result === "boolean") return line(result);
+      // A full gallery can be cleared and the same Undo tried again.
+      used = false;
+      return result.refused;
+    },
+  };
+}
+
+export function savedUndo(
+  store: AppearanceStore,
+  session: DesignerSession,
+  turn: number,
+): ReplyUndo {
+  const theme = store.shownTheme();
+  return {
+    label: "Undo: saved " + theme.name,
+    available: () =>
+      undoable(session.get()).some((each) => each.turn === turn) &&
+      store
+        .get()
+        .saved.some(
+          (t) => t === theme || (t.id === theme.id && JSON.stringify(t) === JSON.stringify(theme)),
+        ),
+    run: () => session.undoTurn(turn),
+  };
+}
+
+const line = (kept: boolean) => (kept ? undefined : SESSION_LINE);
+
+function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
+  const pick = store.picks().at(-1);
+  const saved = undoable(session.get()).at(-1);
+  const before = store.get();
+  let undo: ReplyUndo;
+  let note: string | undefined;
+  let action: string;
+  if (pick) {
+    action = pick.kind === "mode" ? "appearance change" : "theme switch";
+    note = line(store.undoPick());
+    undo = once(
+      "Undo: restore " + action,
+      () =>
+        [pick.set.light, pick.set.dark].every(
+          (id) => !id || store.catalog().some((theme) => theme.id === id),
+        ),
+      () => store.restorePick(pick),
+    );
+  } else if (saved) {
+    action = saved.updated ? "theme edit" : "new theme";
+    const turn = session.get().turns.find((each) => each.id === saved.turn);
+    note = session.undoTurn(saved.turn);
+    const after = store.get();
+    const index = before.saved.findIndex((theme) => !after.saved.includes(theme));
+    const theme = before.saved[index];
+    if (!theme) return { reply: note ?? "You’re already at your first theme." };
+    const replacement = after.saved.find((t) => t.id === theme.id);
+    const prior = { mode: before.mode, light: before.light, dark: before.dark };
+    const restored = { mode: after.mode, light: after.light, dark: after.dark };
+    undo = once(
+      "Undo: restore " + theme.name,
+      () =>
+        saved.live?.() !== false &&
+        store.get().saved.find((t) => t.id === theme.id) === replacement &&
+        store.uniqueName(theme.name, theme.id) === theme.name,
+      () => {
+        const result = store.restoreDesign(theme, index, prior, restored);
+        if (typeof result === "boolean") session.restoreTurn(saved, turn);
+        return result;
+      },
+    );
+  } else return { reply: "You’re already at your first theme." };
+  const reply = `Undid the ${action}. ${store.shownTheme().name} is active.`;
+  return { reply: note ? reply + " " + note : reply, undo };
+}
 
 export function localThemeReply(
   words: string,
   store: AppearanceStore,
   session: DesignerSession,
-): string | undefined {
+): Answer | undefined {
   const key = words.toLowerCase();
   const active = () => store.shownTheme().name;
-  const result = (text: string, kept: boolean) => (kept ? text : text + " " + SESSION_LINE);
   if (key === "list")
-    return store
-      .catalog()
-      .map((theme) => theme.name)
-      .join(" · ");
-  if (key === "undo") {
-    const pick = store.picks().at(-1);
-    const saved = undoable(session.get()).at(-1);
-    if (!pick && !saved) return "You’re already at your first theme.";
-    const action = pick
-      ? pick.kind === "mode"
-        ? "appearance change"
-        : "theme switch"
-      : saved?.updated
-        ? "theme edit"
-        : "new theme";
-    const kept = pick ? store.undoPick() : session.undoTurn(saved!.turn) === undefined;
-    return result(`Undid the ${action}. ${active()} is active.`, kept);
+    return {
+      reply: store
+        .catalog()
+        .map((theme) => theme.name)
+        .join(" · "),
+    };
+  if (
+    key === "current" ||
+    key === "what is my current theme?" ||
+    key === "what theme am i using?"
+  ) {
+    const mode = store.shownMode();
+    const colors = themeTokens(store.shownTheme()[mode], mode, store.get().bubbles);
+    return {
+      reply: `${active()} uses ${colors["--bg"]} for the background, ${colors["--bg-rail"]} for the sidebar and ${colors["--accent"]} for accents in ${mode} mode.`,
+    };
   }
+  if (key === "undo") return undoReply(store, session);
+  const previous = store.picks().at(-1);
+  let kept: boolean;
+  let text: string;
   if (key === "light" || key === "dark" || key === "system") {
-    const kept = store.chooseMode(key);
-    return result(
-      key === "system" ? "Following your system appearance." : `${active()} is in ${key} mode.`,
-      kept,
-    );
+    kept = store.chooseMode(key);
+    text =
+      key === "system" ? "Following your system appearance." : `${active()} is in ${key} mode.`;
+  } else if (key === "reset") {
+    kept = store.chooseTheme(DEFAULT_THEME_ID);
+    text = "Restored Clawtrate. Your saved themes are still here.";
+  } else {
+    const saved = store.get().saved.find((theme) => theme.name.toLowerCase() === key);
+    if (!saved) return undefined;
+    kept = store.chooseTheme(saved.id);
+    text = `${active()} is active.`;
   }
-  const saved = store.get().saved.find((theme) => theme.name.toLowerCase() === key);
-  if (!saved) return undefined;
-  const kept = store.chooseTheme(saved.id);
-  return result(`${active()} is active.`, kept);
+  const reply = kept ? text : text + " " + SESSION_LINE;
+  const pick = store.picks().at(-1);
+  if (!pick || pick === previous) return { reply };
+  return {
+    reply,
+    undo: {
+      label: "Undo: /theme " + words,
+      available: () => store.hasPick(pick.id),
+      run: () => line(store.undoPick(pick.id)),
+    },
+  };
 }
 
 export const chatScope = (engine: string | null, task: string) => JSON.stringify([engine, task]);
 
-type Answer = { reply: string; failed?: boolean; saved?: { turn: number; name: string } };
 export type ThemeExchange = {
   id: number;
   scope: string;
-  /** The preceding item pins the exchange in place when more messages arrive. */
+  /** Send time, with the preceding row to disambiguate messages in the same millisecond. */
+  at: number;
   after: string | null;
   text: string;
 } & Partial<Answer>;
+
+/** Merge local turns into the latest transcript, even when a reload replaced the old row ids. */
+export function exchangePositions(
+  items: readonly { id: string; timestamp: number | null }[],
+  turns: readonly ThemeExchange[],
+) {
+  const groups = new Map<number, ThemeExchange[]>();
+  let index = 0;
+  for (const turn of turns) {
+    const anchor = turn.after === null ? -1 : items.findIndex((item) => item.id === turn.after);
+    while (index < items.length) {
+      const time = items[index]!.timestamp;
+      if (index > anchor && (time === null || time >= turn.at)) break;
+      index++;
+    }
+    const group = groups.get(index) ?? [];
+    group.push(turn);
+    groups.set(index, group);
+  }
+  return groups;
+}
 
 function createChat() {
   let serial = 0;
@@ -72,7 +202,7 @@ function createChat() {
     },
     begin(scope: string, after: string | null, text: string) {
       const id = ++serial;
-      publish([...turns.slice(-63), { id, scope, after, text }]);
+      publish([...turns.slice(-63), { id, scope, after, text, at: Date.now() }]);
       return (answer: Answer) =>
         publish(turns.map((turn) => (turn.id === id ? { ...turn, ...answer } : turn)));
     },

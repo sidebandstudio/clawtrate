@@ -601,6 +601,13 @@ export function createDesignerSession(
     },
     /** Puts back what was there before the theme of `turn`, while it is still one kept here. */
     undoTurn,
+    /** A chat reply reversed an Undo. Restore its history without disturbing either draft. */
+    restoreTurn(kept: DesignerState["kept"][number], turn: Turn | undefined) {
+      change({
+        kept: [...state.kept, kept].sort((a, b) => a.turn - b.turn),
+        ...(turn ? { turns: [...state.turns, turn].sort((a, b) => a.id - b.id).slice(-16) } : {}),
+      });
+    },
   };
 }
 

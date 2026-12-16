@@ -117,7 +117,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       return {
         name: kept.theme.name,
         session: !kept.kept,
-        undo: () => (store.undoKeep(kept.undo) ? undefined : { line: SESSION_LINE }),
+        undo: () => (store.undoKeep(kept.undo, true) ? undefined : { line: SESSION_LINE }),
         live: liveWhile(store, kept.theme.id),
       };
     },

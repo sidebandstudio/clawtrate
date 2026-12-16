@@ -138,19 +138,77 @@ test("exact theme commands answer locally and a longer description still asks St
   }
   await local("list", /Midnight Gold/);
   await local("light", "Midnight Gold is in light mode.");
-  await expect(page.getByTestId("theme-saved")).toHaveCount(0);
+  await expect(page.getByTestId("theme-saved")).toHaveCount(1);
+  await expect(exchanges.nth(1).getByRole("button")).toHaveCount(0);
+  const light = exchanges.nth(2).getByRole("button", { name: "Undo: /theme light" });
+  await expect(light).toBeVisible();
   await local("undo", "Undid the appearance change. Midnight Gold is active.");
   await expect(page.getByTestId("theme-saved")).toHaveCount(1);
+  await expect(light).toHaveCount(0);
+  await exchanges.last().getByRole("button", { name: "Undo: restore appearance change" }).click();
+  await expect(light).toBeVisible();
   await local("system", "Following your system appearance.");
   await local("dark", "Midnight Gold is in dark mode.");
+  await expect(exchanges.last().getByRole("button", { name: "Undo: /theme dark" })).toBeVisible();
+  await local("reset", "Restored Clawtrate. Your saved themes are still here.");
+  await expect(exchanges.last().getByRole("button", { name: "Undo: /theme reset" })).toBeVisible();
   await local("midnight gold", "Midnight Gold is active.");
+  await expect(
+    exchanges.last().getByRole("button", { name: "Undo: /theme midnight gold" }),
+  ).toBeVisible();
+  await local("what is my current theme?", /Midnight Gold uses #101828/);
+  await expect(exchanges.last().getByRole("button")).toHaveCount(0);
   expect(engine.asked).toHaveLength(1);
   expect(engine.turns).toEqual([]);
   expect(await heldBy(id)).toEqual({ items: 0, runs: 0 });
   const next = await type(page, "/theme Midnight Gold but darker", 2);
   expect(next.input.prompt).toBe("Midnight Gold but darker");
   next.answer(JSON.stringify({ ...MIDNIGHT, name: "Night Sky" }));
-  await expect(page.getByTestId("theme-saved")).toContainText("Created and saved Night Sky.");
+  await expect(page.getByTestId("theme-saved").last()).toContainText(
+    "Created and saved Night Sky.",
+  );
+});
+
+test("a bot reply stays between two Studio exchanges across a fresh engine snapshot", async ({
+  page,
+}) => {
+  const held = Promise.withResolvers<void>();
+  engine = await startThemeEngine({ beforeBotReply: held.promise });
+  const botId = await chat(page, "codex");
+  const { key } = await command<{ key: string }>(engine.url, () => ({
+    type: "newMainTask",
+    botId,
+  }));
+  const transcript = page.getByTestId("transcript");
+  const rows = transcript.getByTestId("transcript-turn");
+  for (const text of ["Hello", "/theme list", "/theme light"]) {
+    await field(page).fill(text);
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue("");
+    if (text === "Hello") await expect.poll(() => engine.turns).toEqual(["Hello"]);
+    if (text === "/theme list") {
+      await expect(page.getByTestId("theme-exchange")).toContainText("Clawtrate");
+      held.resolve();
+      await expect(transcript.getByText(BOT_SAYS)).toBeVisible();
+    }
+  }
+  const order = [
+    /Hello/,
+    /\/theme list/,
+    /Clawtrate/,
+    new RegExp(BOT_SAYS),
+    /\/theme light/,
+    /in light mode/,
+  ];
+  await expect(rows).toHaveText(order);
+  expect(engine.hasTask(key)).toBe(true);
+  engine.reloadTask(key);
+  expect(engine.hasTask(key)).toBe(false);
+  await expect.poll(() => engine.hasTask(key)).toBe(true);
+  await expect(rows).toHaveText(order);
+  await transcript.getByRole("button", { name: "Undo: /theme light" }).click();
+  expect(engine.turns).toEqual(["Hello"]);
+  expect(await heldBy(botId)).toEqual({ items: 2, runs: 1 });
 });
 
 test("a local exchange keeps its place between ordinary messages", async ({ page }) => {

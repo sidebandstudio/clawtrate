@@ -1,5 +1,5 @@
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
-import type { ThemeExchange } from "./appearance/designer/theme-chat.ts";
+import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
 import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
   ReadingContext,
@@ -1062,14 +1062,9 @@ function TranscriptView({
           .map((run) => run.id),
   );
   // Keep a command and its eventual reply together when more messages arrive.
-  const byAnchor = new Map<string | null, ThemeExchange[]>();
-  for (const exchange of exchanges) {
-    const group = byAnchor.get(exchange.after) ?? [];
-    group.push(exchange);
-    byAnchor.set(exchange.after, group);
-  }
-  const addExchanges = (after: string | null) => {
-    const group = byAnchor.get(after);
+  const byPosition = exchangePositions(items, exchanges);
+  const addExchanges = (index: number) => {
+    const group = byPosition.get(index);
     if (group)
       for (const turn of group)
         rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
@@ -1077,7 +1072,7 @@ function TranscriptView({
   let earlier: TranscriptItem[] = [];
   for (const [index, item] of items.entries()) {
     const start = rows.length;
-    if (exchanges.length) addExchanges(items[index - 1]?.id ?? null);
+    if (exchanges.length) addExchanges(index);
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) {
       earlier = [];
@@ -1159,7 +1154,7 @@ function TranscriptView({
   const trailing = endingsBefore.get(null);
   if (trailing) rows.push(...trailing);
   changeLines(Infinity);
-  addExchanges(items.at(-1)?.id ?? null);
+  addExchanges(items.length);
 
   return (
     <>

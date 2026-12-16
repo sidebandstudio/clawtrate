@@ -1,7 +1,7 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { useBridge } from "../../bridge.tsx";
-import { appearanceStore, useAppearance } from "../store.ts";
-import { designerSession, undoable } from "./session.ts";
+import { appearanceStore } from "../store.ts";
+import { designerSession } from "./session.ts";
 import { chatScope, themeChat, type ThemeExchange } from "./theme-chat.ts";
 
 export function useThemeExchanges(engine: string | null, task: string | undefined) {
@@ -13,24 +13,22 @@ export function useThemeExchanges(engine: string | null, task: string | undefine
   }, [all, engine, task]);
 }
 
-function SavedReply({
-  saved,
-  reply,
+function ChangedReply({
+  turn,
+  undo,
 }: {
-  saved: NonNullable<ThemeExchange["saved"]>;
-  reply: string;
+  turn: ThemeExchange;
+  undo: NonNullable<ThemeExchange["undo"]>;
 }) {
   const session = designerSession(useBridge());
   const state = useSyncExternalStore(session.subscribe, session.get, session.get);
-  useAppearance();
+  const store = appearanceStore();
+  const available = useSyncExternalStore(store.subscribe, undo.available, undo.available);
   const [line, setLine] = useState<string>();
-  const canUndo =
-    !state.asking &&
-    !appearanceStore().picks().length &&
-    undoable(state).at(-1)?.turn === saved.turn;
+  const canUndo = !state.asking && available;
   return (
-    <div data-testid={canUndo ? "theme-saved" : undefined}>
-      <span role="status">{reply}</span>
+    <div data-testid={canUndo && turn.saved ? "theme-saved" : undefined}>
+      <span role="status">{turn.reply}</span>
       {canUndo && (
         <>
           {" "}
@@ -38,8 +36,8 @@ function SavedReply({
             className="button"
             data-size="sm"
             type="button"
-            aria-label={`Undo: saved ${saved.name}`}
-            onClick={() => setLine(session.undoTurn(saved.turn))}
+            aria-label={undo.label}
+            onClick={() => setLine(undo.run())}
           >
             Undo
           </button>
@@ -67,8 +65,8 @@ export function ThemeExchangeRow({ turn }: { turn: ThemeExchange }) {
         <div className="turn" data-role="assistant" data-testid="transcript-turn">
           <div className="msg" data-role="assistant" role="group" aria-label="Studio" tabIndex={-1}>
             <div className="bubble">
-              {turn.saved ? (
-                <SavedReply saved={turn.saved} reply={turn.reply} />
+              {turn.undo ? (
+                <ChangedReply turn={turn} undo={turn.undo} />
               ) : (
                 <span role={turn.failed ? "alert" : "status"}>{turn.reply}</span>
               )}

@@ -3,7 +3,13 @@ import type { ClawtrateBridge } from "@clawtrate/core";
 import { createAppearanceStore } from "../src/appearance/store.ts";
 import { createDesignerSession } from "../src/appearance/designer/session.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
-import { localThemeReply, themeChat, chatScope } from "../src/appearance/designer/theme-chat.ts";
+import {
+  localThemeReply,
+  themeChat,
+  chatScope,
+  exchangePositions,
+  savedUndo,
+} from "../src/appearance/designer/theme-chat.ts";
 
 function setup() {
   const prefs = new Map<string, string>();
@@ -22,12 +28,13 @@ function setup() {
   const theme = { ...host.current(), name: "Winter Sky" };
   const invoke = vi.fn(async () => ({ answer: theme }));
   const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
-  const run = (words: string) => localThemeReply(words, store, session);
-  return { run, store, host, session, invoke, theme };
+  const answer = (words: string) => localThemeReply(words, store, session);
+  const run = (words: string) => answer(words)?.reply;
+  return { run, answer, store, host, session, invoke, theme };
 }
 
 describe("Local theme commands", () => {
-  it("only takes a whole saved name, list, undo or a mode, without asking an agent", () => {
+  it("only takes whole local commands and saved names, without asking an agent", () => {
     const { run, host, store, theme, invoke } = setup();
     host.keep(theme);
     store.chooseTheme("ocean");
@@ -47,7 +54,7 @@ describe("Local theme commands", () => {
       "dark blue",
       "undo that",
       "list themes",
-      "reset",
+      "reset the background",
       "help",
       "show my colors",
       "system\nblue",
@@ -63,8 +70,114 @@ describe("Local theme commands", () => {
     expect(store.get().mode).toBe("system");
     expect(invoke).not.toHaveBeenCalled();
   });
+  it("offers no Undo for information, an unchanged selection or an empty history", () => {
+    const { answer, store, invoke } = setup();
+    for (const words of [
+      "list",
+      "current",
+      "what is my current theme?",
+      "reset",
+      store.get().mode,
+      "undo",
+    ]) {
+      expect(answer(words)).toEqual({ reply: expect.any(String) });
+    }
+    expect(answer("current")?.reply).toContain("for the sidebar and");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+  it("undoes just the chosen reply even across a later mode or saved theme switch", () => {
+    const { answer, store, theme, host } = setup();
+    host.keep(theme);
+    const reset = answer("reset")!;
+    expect(reset.reply).toBe("Restored Clawtrate. Your saved themes are still here.");
+    const mode = answer("light")!;
+    reset.undo!.run();
+    expect(store.shownTheme().name).toBe("Winter Sky");
+    expect(store.get().mode).toBe("light");
+    expect(reset.undo!.available()).toBe(false);
+    answer("reset");
+    const pick = answer("winter sky")!;
+    mode.undo!.run();
+    expect(store.get().mode).toBe("dark");
+    expect(store.shownTheme().name).toBe("Winter Sky");
+    pick.undo!.run();
+    expect(store.shownTheme().name).toBe("Clawtrate");
+    expect(store.get().mode).toBe("dark");
+  });
+  it("reverses a mode Undo and keeps later choices when removing an earlier step", () => {
+    const { answer, store } = setup();
+    const light = answer("light")!;
+    const dark = answer("dark")!;
+    const system = answer("system")!;
+    const undo = answer("undo")!;
+    expect(store.get().mode).toBe("dark");
+    expect(system.undo!.available()).toBe(false);
+    undo.undo!.run();
+    expect(store.get().mode).toBe("system");
+    expect(undo.undo!.available()).toBe(false);
+    light.undo!.run();
+    expect(store.get().mode).toBe("system");
+    system.undo!.run();
+    expect(store.get().mode).toBe("dark");
+    dark.undo!.run();
+    expect(store.get().mode).toBe("dark");
+    expect(store.picks()).toEqual([]);
+  });
+  it("keeps a mode reply reversible after another design takes over the header Undo", () => {
+    const { host, theme, store, answer } = setup();
+    const light = answer("light")!;
+    host.keep(theme);
+    expect(store.picks()).toHaveLength(0);
+    expect(light.undo!.available()).toBe(true);
+    const system = answer("system")!;
+    light.undo!.run();
+    expect(store.get().mode).toBe("system");
+    system.undo!.run();
+    expect(store.get().mode).toBe("dark");
+    expect(store.shownTheme().name).toBe("Winter Sky");
+  });
+  it("brings back exactly the removed creation and its Studio turn, then preserves later mode changes", async () => {
+    const { session, host, answer, store } = setup();
+    session.type("Winter Sky");
+    await session.ask(host, { subscription: "work", model: "sonnet" });
+    const theme = store.shownTheme();
+    const turn = session.get().turns[0]!;
+    const create = savedUndo(store, session, turn.id);
+    const undone = answer("undo")!;
+    expect(store.get().saved).toEqual([]);
+    expect(create.available()).toBe(false);
+    session.type("a new draft");
+    const mode = answer("light")!;
+    vi.spyOn(store, "restoreDesign").mockReturnValueOnce({ refused: "Gallery full" });
+    expect(undone.undo!.run()).toBe("Gallery full");
+    expect(undone.undo!.available()).toBe(true);
+    expect(session.get().turns).toEqual([]);
+    undone.undo!.run();
+    expect(store.shownTheme()).toEqual(theme);
+    expect(session.get().turns).toEqual([turn]);
+    expect(session.get().question).toBe("a new draft");
+    expect(create.available()).toBe(true);
+    create.run();
+    expect(store.get().saved).toEqual([]);
+    expect(store.get().mode).toBe("light");
+    mode.undo!.run();
+    expect(store.get().mode).toBe("dark");
+    expect(store.shownTheme().name).toBe("Clawtrate");
+  });
+  it("removes switches to an undone creation without losing the intervening choice", async () => {
+    const { store, host, session, answer } = setup();
+    session.type("Winter Sky");
+    await session.ask(host, { subscription: "work", model: "sonnet" });
+    const creation = savedUndo(store, session, session.get().turns[0]!.id);
+    store.chooseTheme("ocean");
+    const switchBack = answer("winter sky")!;
+    creation.run();
+    expect(store.shownTheme().name).toBe("Ocean");
+    expect(switchBack.undo!.available()).toBe(false);
+    expect(store.get().saved).toEqual([]);
+  });
   it("distinguishes an edit from a creation and restores each in turn", async () => {
-    const { run, session, host, store, invoke } = setup();
+    const { run, answer, session, host, store, invoke } = setup();
     const choice = { subscription: "work", model: "sonnet" };
     session.type("Winter Sky");
     await session.ask(host, choice);
@@ -74,6 +187,11 @@ describe("Local theme commands", () => {
     });
     session.type("make the accent amber");
     await session.ask(host, choice);
+    expect(store.shownTheme().dark.accent).toBe("#f2bc75");
+    const edit = answer("undo")!;
+    expect(edit.reply).toBe("Undid the theme edit. Winter Sky is active.");
+    expect(store.shownTheme()).toEqual(before);
+    edit.undo!.run();
     expect(store.shownTheme().dark.accent).toBe("#f2bc75");
     expect(run("undo")).toBe("Undid the theme edit. Winter Sky is active.");
     expect(store.shownTheme()).toEqual(before);
@@ -97,6 +215,38 @@ describe("Local theme commands", () => {
 });
 
 describe("Theme exchanges in this window", () => {
+  it("keeps the bot reply between two exchanges when a transcript reload replaces row ids", () => {
+    const chat = themeChat({});
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(100);
+      const first = chat.begin("chat", "old", "/theme fog");
+      now.mockReturnValue(200);
+      chat.begin("chat", "bot", "/theme light")({ reply: "Light" });
+      first({ reply: "Fog" });
+    } finally {
+      now.mockRestore();
+    }
+    for (const prefix of ["", "new-"]) {
+      const positions = exchangePositions(
+        [
+          { id: prefix + "old", timestamp: 90 },
+          { id: prefix + "bot", timestamp: 150 },
+        ],
+        chat.get(),
+      );
+      expect(positions.get(1)?.map((t) => t.text)).toEqual(["/theme fog"]);
+      expect(positions.get(2)?.map((t) => t.text)).toEqual(["/theme light"]);
+    }
+    const same = exchangePositions(
+      [
+        { id: "old", timestamp: 100 },
+        { id: "bot", timestamp: 100 },
+      ],
+      chat.get(),
+    );
+    expect(same.get(1)?.[0]?.text).toBe("/theme fog");
+  });
   it("bounds local history and never redirects a late answer to a newer command", () => {
     const chat = themeChat({});
     const scope = chatScope("engine:a", "task1");

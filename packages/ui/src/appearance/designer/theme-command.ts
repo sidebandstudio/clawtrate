@@ -10,7 +10,7 @@ import type { AskableSubscriptions, ClawtrateBridge, MenuRow } from "@clawtrate/
 import { useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { appearanceStore } from "../store.ts";
-import { localThemeReply, themeChat, type ThemeExchange } from "./theme-chat.ts";
+import { localThemeReply, savedUndo, themeChat, type ThemeExchange } from "./theme-chat.ts";
 import { OpenSettings } from "../../settings-close.ts";
 import {
   askableKey,
@@ -120,7 +120,7 @@ export function useThemeCommand() {
       const begin = () => place && themeChat(bridge).begin(place.scope, place.after, place.text);
       const reply = localThemeReply(words, appearanceStore(), session);
       if (reply !== undefined) {
-        begin()?.({ reply });
+        begin()?.(reply);
         return { answered: true };
       }
       const askable = askableOf(accounts, listed);
@@ -145,7 +145,8 @@ export function useThemeCommand() {
         const { name } = end.kept;
         finish?.({
           reply: replyFor(false, name, end.kept.session) + " Find it in Settings → Appearance.",
-          saved: { name, turn: end.turn },
+          saved: true,
+          undo: savedUndo(appearanceStore(), session, end.turn),
         });
         return { answered: true };
       }
