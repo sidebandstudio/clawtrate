@@ -19,7 +19,7 @@ import {
   REGISTERS_PER_CLIENT,
   REGISTERS_PER_WINDOW,
 } from "../src/handler.ts";
-import { REQUIRED_SETTINGS, startSender } from "../src/main.ts";
+import { clientOf, REQUIRED_SETTINGS, startSender } from "../src/main.ts";
 import { openStore } from "../src/store.ts";
 import { standInApns } from "./apns-stand-in.ts";
 
@@ -382,5 +382,44 @@ describe("the push sender on Node", () => {
     expect(traced).toBe(405);
     expect((await fetch(`${base}/register`, { method: "POST", body: "{}" })).status).toBe(400);
     expect(lines).toEqual([`The push sender listens on port ${sender.port}.`]);
+  });
+
+  it("takes the client from the proxy's X-Forwarded-For only on loopback", () => {
+    expect(clientOf("127.0.0.1", "198.51.100.7")).toBe("198.51.100.7");
+    expect(clientOf("::1", "203.0.113.1, 198.51.100.7")).toBe("198.51.100.7");
+    expect(clientOf("::ffff:127.0.0.1", ["203.0.113.1", "198.51.100.7"])).toBe("198.51.100.7");
+    expect(clientOf("127.0.0.1", undefined)).toBe("127.0.0.1");
+    expect(clientOf("127.0.0.1", " ")).toBe("127.0.0.1");
+    expect(clientOf("203.0.113.5", "198.51.100.7")).toBe("203.0.113.5");
+  });
+
+  it("counts each phone behind the proxy on its own", async () => {
+    const apnsStandIn = await standInApns();
+    onTestFinished(() => apnsStandIn.close());
+    const { dir, keyFile } = settings();
+    writeFileSync(keyFile, apnsStandIn.key.pem);
+    const sender = await startSender(
+      {
+        CLAWTRATE_PUSH_APNS_KEY_FILE: keyFile,
+        CLAWTRATE_PUSH_APNS_KEY_ID: apnsStandIn.key.keyId,
+        CLAWTRATE_PUSH_APNS_TEAM_ID: apnsStandIn.key.teamId,
+        CLAWTRATE_PUSH_DATABASE: join(dir, "push.db"),
+        CLAWTRATE_PUSH_APNS_ORIGIN: apnsStandIn.origin,
+        CLAWTRATE_PUSH_PORT: "0",
+      },
+      () => {},
+    );
+    onTestFinished(() => sender.close());
+    const register = (phone: string) =>
+      fetch(`http://127.0.0.1:${sender.port}/register`, {
+        method: "POST",
+        headers: { "x-forwarded-for": phone },
+        body: JSON.stringify({ apnsToken: TOKEN, environment: "production" }),
+      }).then((answer) => answer.status);
+    for (let made = 0; made < REGISTERS_PER_CLIENT; made += 1) {
+      expect(await register(CLIENT)).toBe(200);
+    }
+    expect(await register(CLIENT)).toBe(429);
+    expect(await register("203.0.113.9")).toBe(200);
   });
 });

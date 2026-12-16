@@ -43,30 +43,75 @@ function stop(element: Element, id: string): void {
   for (const animation of element.getAnimations()) if (animation.id === id) animation.cancel();
 }
 
-type Held = { places: Map<string, DOMRect>; frame: number };
+/** The order a held change waits for: its group's rows, by bot, as they will be drawn. */
+type Order = { group: string; ids: readonly string[] };
+type Held = { places: Map<string, DOMRect>; frame: number; order: Order | null };
 const held = new WeakMap<HTMLElement, Held>();
 
 /**
  * Note where every row is drawn now, mid-glide or mid-drag included, before a change to the order.
  * The rail's next render plays each row from there to its new place; with no render by the next
- * frame (nothing moved), the next frame plays it.
+ * frame (nothing moved), the next frame plays it. A change drawn only once a write is answered
+ * says so with `holdRowsUntil`.
  */
 export function holdRowPlaces(root: HTMLElement | null): void {
   if (!root || held.has(root) || stillMotion()) return;
   const places = new Map<string, DOMRect>();
   for (const [key, row] of movingRows(root)) places.set(key, row.getBoundingClientRect());
-  const hold: Held = { places, frame: 0 };
+  const hold: Held = { places, frame: 0, order: null };
   held.set(root, hold);
   hold.frame = requestAnimationFrame(() => playRowMoves(root));
 }
 
-/** Play each row from the place `holdRowPlaces` noted to where it is now. */
-export function playRowMoves(root: HTMLElement): void {
-  const hold = held.get(root);
-  if (!hold) return;
-  held.delete(root);
+/**
+ * The change `holdRowPlaces` noted is drawn once `write` is answered (the gateway keeps the order):
+ * until `ids`, its group's new order, is drawn, every row stays where it was noted, and then glides
+ * from there. Answered and still not drawn by the next frame, it plays as it is; a write that fails
+ * glides the rows back to the order shown. A later move's wait takes the place of this one.
+ */
+export function holdRowsUntil(
+  root: HTMLElement | null,
+  group: string,
+  ids: readonly string[],
+  write: Promise<unknown>,
+): void {
+  const hold = root ? held.get(root) : undefined;
+  if (!root || !hold) return;
   cancelAnimationFrame(hold.frame);
-  if (!root.isConnected || stillMotion()) return;
+  const order: Order = { group, ids };
+  hold.order = order;
+  keepRows(root, hold);
+  const waiting = () => held.get(root) === hold && hold.order === order;
+  void write.then(
+    () => {
+      if (!waiting()) return;
+      hold.order = null;
+      hold.frame = requestAnimationFrame(() => playRowMoves(root));
+    },
+    () => {
+      if (!waiting()) return;
+      hold.order = null;
+      playRowMoves(root);
+    },
+  );
+}
+
+/** Whether the rows of the order's group are drawn in its order, the bots shown of it at least. */
+function drawnIn(root: HTMLElement, order: Order): boolean {
+  const drawn = [...root.querySelectorAll<HTMLElement>(`[data-drag-item="${order.group}"]`)].map(
+    (row) => row.dataset.dragId,
+  );
+  const want = order.ids.filter((id) => drawn.includes(id));
+  const have = drawn.filter((id) => id !== undefined && order.ids.includes(id));
+  return want.length === have.length && want.every((id, index) => have[index] === id);
+}
+
+/** Each row that stands away from where the hold noted it, and by how far. */
+function eachMove(
+  root: HTMLElement,
+  hold: Held,
+  move: (row: HTMLElement, x: number, y: number) => void,
+): void {
   const rows = [...movingRows(root)];
   // A glide still under way ends first, so where a row is now is its place.
   for (const [, row] of rows) stop(row, MOVE);
@@ -77,17 +122,55 @@ export function playRowMoves(root: HTMLElement): void {
     const x = was.left - now.left;
     const y = was.top - now.top;
     if (Math.abs(x) + Math.abs(y) < 0.4 || Math.abs(y) > window.innerHeight) continue;
+    move(row, x, y);
+  }
+}
+
+/** Every row held still where it was noted, until the order it waits for is drawn. */
+function keepRows(root: HTMLElement, hold: Held): void {
+  eachMove(root, hold, (row, x, y) => {
+    const at = `translate3d(${x}px, ${y}px, 0)`;
+    row.animate([{ transform: at }, { transform: at }], {
+      id: MOVE,
+      duration: 0,
+      fill: "forwards",
+    });
+  });
+}
+
+/** Play each row from the place `holdRowPlaces` noted to where it is now. */
+export function playRowMoves(root: HTMLElement): void {
+  const hold = held.get(root);
+  if (!hold) return;
+  if (hold.order && root.isConnected && !drawnIn(root, hold.order)) return keepRows(root, hold);
+  held.delete(root);
+  cancelAnimationFrame(hold.frame);
+  if (!root.isConnected) return;
+  if (stillMotion()) return endRowMoves(root);
+  eachMove(root, hold, (row, x, y) => {
     row.animate([{ transform: `translate3d(${x}px, ${y}px, 0)` }, { transform: "none" }], {
       id: MOVE,
       duration: settleMs(Math.hypot(x, y)),
       easing: SETTLE_EASE,
     });
-  }
+  });
 }
 
-/** Stop every row's glide where it ends: a drag starting measures the rows in their places. */
+/**
+ * Stop every row's glide where it ends, and a row's easing in as "All N bots" opens: a drag starting
+ * measures the rows in their places, and the row in hand follows the pointer at once. A change still
+ * waiting for its order is drawn when it comes, without a glide.
+ */
 export function endRowMoves(root: HTMLElement): void {
-  for (const row of movingRows(root).values()) stop(row, MOVE);
+  const hold = held.get(root);
+  if (hold?.order) {
+    cancelAnimationFrame(hold.frame);
+    held.delete(root);
+  }
+  for (const row of movingRows(root).values()) {
+    stop(row, MOVE);
+    stop(row, REVEAL);
+  }
 }
 
 /** After each render of the rail, the rows a change of order moved glide from where they were. */
@@ -118,9 +201,17 @@ export function useAllBotsMotion(
     was.current = open;
     const scroller = roster.current;
     if ((!opened && !closed) || !scroller) return;
-    // A press again mid-way starts from where each row is drawn: the last easing ends first.
+    // A press again mid-way starts from where each row is drawn, still in its delay included: the
+    // last easing ends first.
     const all = [...scroller.querySelectorAll<HTMLElement>(".bot-group")];
-    for (const row of all) stop(row, REVEAL);
+    const drawn = new Map<HTMLElement, Keyframe>();
+    for (const row of all) {
+      if (row.getAnimations().some((animation) => animation.id === REVEAL)) {
+        const style = getComputedStyle(row);
+        drawn.set(row, { opacity: style.opacity, transform: style.transform });
+      }
+      stop(row, REVEAL);
+    }
     const tasks = closed ? list.current?.querySelector<HTMLElement>(".rail-tasks") : null;
     if (tasks) stop(tasks, REVEAL);
     if (quiet || stillMotion()) return;
@@ -130,10 +221,11 @@ export function useAllBotsMotion(
       return at.bottom > view.top && at.top < view.bottom;
     });
     rows.forEach((row, index) => {
-      if (opened && index < 3) return;
+      const from = drawn.get(row);
+      if (opened && index < 3 && !from) return;
       row.animate(
         [
-          { opacity: opened ? 0.2 : 0.77, transform: `translateY(${opened ? -8 : 4}px)` },
+          from ?? { opacity: opened ? 0.2 : 0.77, transform: `translateY(${opened ? -8 : 4}px)` },
           { opacity: 1, transform: "none" },
         ],
         {
