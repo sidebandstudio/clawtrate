@@ -731,7 +731,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   function saveTheme(
     theme: Omit<Theme, "saved">,
     show?: Mode | "gallery",
-    source?: "studio" | "wallpaper",
+    source?: "studio" | "wallpaper" | "restore",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
     const checked = (palette: Palette): Palette => {
@@ -763,7 +763,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       dark,
       saved: true,
       // Colour edits and refinements supply only the palettes.
-      ...(editing >= 0 ? themeSettings(at.saved[editing]!, "write") : {}),
+      ...(editing >= 0 && source !== "restore" ? themeSettings(at.saved[editing]!, "write") : {}),
       ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };

@@ -67,3 +67,26 @@ export function imagePlan(request: ImageRequest): ImagePlan | undefined {
           : ""),
   };
 }
+
+/** Attribution is local to this theme and these pixels. An import, even of the same
+ * picture, gets a fresh id and never inherits permission to share it for editing. */
+const GENERATED = "studio.generated";
+function generated() {
+  try {
+    const list: unknown = JSON.parse(readPreference(GENERATED) ?? "[]");
+    return Array.isArray(list)
+      ? list.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+export const wasGenerated = (id: string, wallpaper: string) =>
+  generated().includes(id + ":" + wallpaper);
+export function rememberGeneration(id: string, wallpaper: string) {
+  const key = id + ":" + wallpaper;
+  writePreference(
+    GENERATED,
+    JSON.stringify([key, ...generated().filter((entry) => entry !== key)].slice(0, 256)),
+  );
+}

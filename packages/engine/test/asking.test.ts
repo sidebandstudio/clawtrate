@@ -21,6 +21,7 @@ import {
   OPENCODE,
   ScriptedAgent,
   type AgentAdapter,
+  type Illustration,
   type AskOnceAnswer,
   type AskOnceInput,
   type StartProgram,
@@ -1233,7 +1234,7 @@ it("keeps a separate illustration request out of ordinary answers, even on failu
   const req = { illustration: true, wait: "long" };
   expect(await me.ask(req)).toMatchObject({ kind: "unsupported" });
   const photo = "data:image/jpeg;base64,/9j/AA==";
-  const illustrate = vi.fn(async (): Promise<import("@clawtrate/agents").Illustration> => ({
+  const illustrate = vi.fn(async (): Promise<Illustration> => ({
     photo,
   }));
   Object.assign(codex, { acceptsAskImages: true, illustrate });

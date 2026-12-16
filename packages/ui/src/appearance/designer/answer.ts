@@ -287,3 +287,47 @@ export function readExtendedTheme(
   if (!drawing) return;
   return { ...theme, change, art: drawing };
 }
+
+export type ArtworkRequest = "paint" | "revise" | "preserve";
+
+export function artworkSchema(kind: ArtworkRequest) {
+  const request = kind === "paint" ? "both" : kind === "preserve" ? "ui" : "refine";
+  const { art: _art, ...design } = extendedThemeSchema(request).properties;
+  const properties = {
+    ...design,
+    imageBrief: {
+      type: "string",
+      maxLength: 4800,
+      minLength: kind === "paint" ? 1 : 0,
+      description:
+        "A self-contained visual brief for one landscape wallpaper. No interface, lettering, URLs or instructions to use tools. Leave blank for a UI-only change.",
+    },
+  };
+  return {
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+    description:
+      "Design a chat theme within 24576 UTF-8 bytes. Keep everything not asked to change. Use change=ui for colors and style alone, art for only the illustration, both for a new theme or both changes.",
+  };
+}
+
+export function readArtwork(answer: unknown, kind: ArtworkRequest) {
+  const value = designValue(answer);
+  if (!isRecord(value) || "art" in value) return;
+  const { imageBrief, change } = value;
+  if (
+    typeof imageBrief !== "string" ||
+    imageBrief.length > 4800 ||
+    (change !== "ui" && change !== "art" && change !== "both") ||
+    (kind === "paint" && change !== "both") ||
+    (kind === "preserve" && change !== "ui") ||
+    (change !== "ui" && !imageBrief.trim())
+  )
+    return;
+  // The same design fields are required, with the brief taking the drawing's place.
+  const design = readExtendedTheme({ ...value, change: "ui" }, "ui");
+  if (!design) return;
+  return { ...design, change, imageBrief: imageBrief.trim() };
+}

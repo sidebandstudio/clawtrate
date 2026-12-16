@@ -2,6 +2,9 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // Without the question call, Appearance still offers the local wallpaper picker.
 
+import { ImageChoice } from "./ImageChoice.tsx";
+import { imagePlan, imagePreference } from "./image-plan.ts";
+import { painterFor, artworkChoice } from "./illustration.ts";
 import type { AskableSubscriptions } from "@clawtrate/core";
 import {
   useContext,
@@ -10,6 +13,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
   type KeyboardEvent,
 } from "react";
 import { useBridge, useClawtrateState } from "../../bridge.tsx";
@@ -277,10 +281,12 @@ function ExtendedSwitch({
   host,
   session,
   standalone = false,
+  controls,
 }: {
   host: ThemeDesignerHost;
   session: DesignerSession;
   standalone?: boolean;
+  controls?: ReactNode;
 }) {
   const extended = host.extended ?? (() => false);
   const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
@@ -294,13 +300,15 @@ function ExtendedSwitch({
           type="button"
           role="switch"
           aria-checked={on}
-          aria-describedby="td-extended-help"
+          aria-describedby={controls ? undefined : "td-extended-help"}
           onClick={() => setLine(toggleExtended(session, host, !on))}
         >
           <span className="td-track" aria-hidden="true" />
           Extended theme
         </button>
-        <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
+        {controls ?? (
+          <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
+        )}
         {standalone && picks.at(-1)?.kind === "extended" && (
           <button
             type="button"
@@ -386,7 +394,7 @@ export function DesignerCard({
   const choice = choiceOf(askable, picked ?? undefined);
   const scale = choice && scaleOf(askable, choice);
   // A question carries the level the scale stands at as it is sent.
-  const asked = choice && (scale ? { ...choice, effort: scale.level } : choice);
+  const designer = choice && (scale ? { ...choice, effort: scale.level } : choice);
   // A level kept for a model that no longer lists it is forgotten.
   useEffect(() => forgetDroppedLevel(askableOf(accounts, listed)), [accounts, listed]);
   const close = useContext(CloseSettings);
@@ -428,6 +436,31 @@ export function DesignerCard({
   };
   const refs = useReferences(session, studio, host, choice?.recipient);
   const count = studio.references.length;
+  const [preference, prefer] = useState(imagePreference);
+  const [replace, allowReplace] = useState<string>();
+  const extended = useSyncExternalStore(
+    host.subscribe ?? NO_SUBSCRIBE,
+    host.extended ?? (() => false),
+    () => false,
+  );
+  const picture = refiningName ? host.picture?.() : undefined;
+  const local = picture && !picture.generated && !count ? picture.id : undefined;
+  useEffect(() => allowReplace(undefined), [local, target, extended]);
+  const painter = designer && painterFor(askable, designer);
+  const plan =
+    designer &&
+    painter &&
+    imagePlan({
+      extended,
+      available: !!host.prepareArtwork,
+      model: designer.modelName ?? designer.model,
+      preference,
+      references: count,
+      ...(picture ? { base: picture.generated ? "illustration" : { wallpaper: picture.id } } : {}),
+      ...(replace ? { replace } : {}),
+    });
+  const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id);
+  const asked = designer && artwork ? { ...designer, artwork } : designer;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
     if (!asked || studio.asking || !ready) return;
@@ -436,7 +469,10 @@ export function DesignerCard({
   const surprise = () => {
     if (!asked || !canSuggest(studio) || refs.reading) return;
     haptic("align");
-    void progress.asking("new", () => confirmNew(session.surprise(host, asked)));
+    const suggestion = asked.artwork
+      ? { ...asked, artwork: { ...painter!, references: false } }
+      : asked;
+    void progress.asking("new", () => confirmNew(session.surprise(host, suggestion)));
   };
   useLayoutEffect(() => {
     if (!studio.asking) return;
@@ -715,7 +751,23 @@ export function DesignerCard({
           <p className="td-cost">{costLine(scale !== null)}</p>
         </>
       )}
-      <ExtendedSwitch host={host} session={session} />
+      <ExtendedSwitch
+        host={host}
+        session={session}
+        controls={
+          plan ? (
+            <ImageChoice
+              plan={plan}
+              busy={studio.asking}
+              choose={(value) => {
+                prefer(value);
+                allowReplace(value === "yes" ? local : undefined);
+              }}
+            />
+          ) : undefined
+        }
+      />
+      {plan && <div className="td-image-billing">{plan.line}</div>}
     </section>
   );
 }
