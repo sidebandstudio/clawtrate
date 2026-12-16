@@ -57,6 +57,7 @@ const ASK_FIELDS = new Set([
   "effort",
   "wait",
   "images",
+  "illustration",
 ]);
 /** Check the PNG structure and limits. Studio redraws its pictures. The engine forwards the bytes. */
 const PREVIEW_CHARS = 960 * 1024 - 512;
@@ -366,7 +367,16 @@ export function createAsker(options: AskerOptions): Asker {
         kind: "engine-busy",
       };
     }
-    const { wait, images } = payload;
+    const { wait, images, illustration } = payload;
+    if (
+      illustration !== undefined &&
+      (illustration !== true ||
+        payload.schema !== undefined ||
+        wait !== "long" ||
+        typeof payload.prompt !== "string" ||
+        payload.prompt.length > 4800)
+    )
+      return { refused: "Choose a shorter artwork brief.", kind: "bad-request" };
     if (images !== undefined && !previews(images))
       return { refused: "Choose up to four readable image previews.", kind: "bad-request" };
     if (
@@ -410,6 +420,14 @@ export function createAsker(options: AskerOptions): Asker {
       return { refused: homeChangedLine(subscription.name), kind: "home-changed" };
     }
     const adapter = answererOf(subscription)!;
+    if (
+      illustration &&
+      (subscription.agent !== "codex" ||
+        !adapter.illustrate ||
+        !adapter.acceptsAskImages ||
+        !adapter.reportsFirstOutput)
+    )
+      return { refused: "This subscription doesn't offer illustrations.", kind: "unsupported" };
     if (images && !adapter.acceptsAskImages)
       return {
         refused:
@@ -474,7 +492,7 @@ export function createAsker(options: AskerOptions): Asker {
       if (stop.signal.aborted) return stopped();
       let ended: AskOnceAnswer | "stopped";
       try {
-        const asked = adapter.askOnce!({
+        const input = {
           prompt,
           ...(images ? { images } : {}),
           ...(schema === undefined ? {} : { schema: schema as Record<string, unknown> }),
@@ -486,8 +504,33 @@ export function createAsker(options: AskerOptions): Asker {
           deadlineMs: limits.totalMs + BACKSTOP_MARGIN_MS,
           ...progress,
           signal: stop.signal,
-        });
-        ended = await unlessStopped(asked, stop.signal);
+        };
+        if (illustration) {
+          const result = await unlessStopped(adapter.illustrate!(input), stop.signal);
+          if (result === "stopped" || stop.signal.aborted) return stopped();
+          if ("kind" in result) {
+            const messages = {
+              "image-setup":
+                "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.",
+              "image-access":
+                "GPT Image isn’t available on this plan. Set Use GPT Image Gen to No to continue.",
+              "image-limit":
+                "Your ChatGPT image allowance is used up. Try later or set Use GPT Image Gen to No.",
+              "image-empty":
+                "ChatGPT didn’t return an illustration. Your draft is here. Try again or set Use GPT Image Gen to No.",
+              "signed-out": askLines.signedOut(who),
+            };
+            return { refused: messages[result.kind], kind: result.kind };
+          }
+          const answer = { route: "chatgpt", model: "gpt-image", photo: result.photo };
+          if (
+            JSON.stringify(answer).length > 3 * 1024 * 1024 ||
+            !/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(result.photo)
+          )
+            return { refused: "The illustration could not be read.", kind: "image-empty" };
+          return { value: { answer } };
+        }
+        ended = await unlessStopped(adapter.askOnce!(input), stop.signal);
       } catch {
         if (stop.signal.aborted) return stopped();
         return { refused: askLines.noAnswer(who), kind: "failed" };
@@ -526,6 +569,12 @@ export function createAsker(options: AskerOptions): Asker {
           asks[subscription.agent] = {
             effort: true,
             ...(adapter.acceptsAskImages ? { images: true } : {}),
+            ...(subscription.agent === "codex" &&
+            adapter.illustrate &&
+            adapter.acceptsAskImages &&
+            limits.wait === "long"
+              ? { illustration: true }
+              : {}),
             ...(limits.wait === "long"
               ? { long: { firstReplyMs: limits.firstReplyMs, totalMs: limits.totalMs } }
               : {}),

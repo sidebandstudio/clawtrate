@@ -10,6 +10,7 @@ import type {
   AskOnceAnswer,
   AskOnceInput,
   DeviceSignInStart,
+  Illustration,
   LookInput,
   NameTaskInput,
   OpenSessionInput,
@@ -22,6 +23,8 @@ import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
   codexAskCall,
+  imageLaunch,
+  imageEnvironment,
   previewName,
   codexLaunch,
   codexNameCall,
@@ -35,6 +38,7 @@ import {
   refuseNul,
   type CodexLaunch,
 } from "./launch.ts";
+import { illustrate } from "./illustrate.ts";
 import { readCodexAccount, startCodexDeviceSignIn } from "./account.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import { Secrets } from "./scrub.ts";
@@ -195,6 +199,20 @@ export class CodexAdapter implements AgentAdapter {
     });
   }
 
+  async illustrate(input: AskOnceInput): Promise<Illustration> {
+    const safe = { ...input, env: imageEnvironment(input.env) };
+    const options = this.#options;
+    const limit = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
+    return withDeadline("Codex", limit, async (signal) => {
+      const tools = await this.#toolServers(safe, signal, true);
+      signal.throwIfAborted();
+      const launch = imageLaunch(safe, tools, options.codexPath);
+      refuseNul(launch);
+      const process = (options.start ?? spawnCodex)(launch);
+      return illustrate(process, safe, options.version, signal, options.clock);
+    });
+  }
+
   /** Only a completed turn's last completed message is an answer. */
   async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
     const program = "Codex";
@@ -261,6 +279,7 @@ export class CodexAdapter implements AgentAdapter {
   async #toolServers(
     input: Pick<NameTaskInput, "env" | "home" | "cwd">,
     signal: AbortSignal,
+    required = false,
   ): Promise<string[]> {
     const start = this.#options.startProgram ?? spawnProgram;
     return withDeadline(
@@ -270,8 +289,13 @@ export class CodexAdapter implements AgentAdapter {
         const call = codexToolServerList(input, this.#options.codexPath);
         refuseNul(call);
         const listed = await runProgram(start, call, "Codex", listing);
+        if (required && (listed.code !== 0 || !Array.isArray(JSON.parse(listed.stdout))))
+          throw new Error("Could not check tool servers");
         return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
       },
-    ).catch(() => []);
+    ).catch((error) => {
+      if (required) throw error;
+      return [];
+    });
   }
 }

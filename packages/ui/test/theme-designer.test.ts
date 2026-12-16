@@ -582,7 +582,7 @@ describe("F-775: the conversation", () => {
     const session = createDesignerSession(bridge);
     session.type("midnight blue");
     const generic = "No theme came back. Try again.";
-    const lines: Record<AskEndKind | "connection-lost", string> = {
+    const lines: Record<Exclude<AskEndKind, `image-${string}`> | "connection-lost", string> = {
       stopped: "",
       "timed-out-first-reply":
         "The model didn't start a reply within 10 minutes. Your prompt and theme are unchanged.",
@@ -717,7 +717,10 @@ describe("F-775: the conversation", () => {
 
   it("F-787: keeps the same line for each ending with a code or just the older engine's sentence", async () => {
     const lines: Record<
-      Exclude<AskEndKind, "effort-not-offered" | "unsupported" | "timed-out-first-reply">,
+      Exclude<
+        AskEndKind,
+        `image-${string}` | "effort-not-offered" | "unsupported" | "timed-out-first-reply"
+      >,
       string
     > = {
       stopped: "The question was stopped.",

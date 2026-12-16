@@ -300,20 +300,70 @@ export function codexAskCall(
 export const previewName = (index: number) => "preview-" + (index + 1) + ".png";
 
 /** `codex exec`'s arguments for one call, with `extra` settings ahead of the prompt's `-`. */
+/** Keep the same tool servers, hooks and plugins off on both kinds of question. */
+function noExtensions(toolServers: readonly string[]) {
+  const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
+  return [
+    ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
+    ...NO_PLUGINS,
+    ...toolServers
+      .filter((name) => !name.includes(".") && !name.includes("="))
+      .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
+    "-c",
+    "features.codex_hooks=false",
+    "-c",
+    "features.hooks=false",
+  ];
+}
+
+export function imageEnvironment(env: Readonly<Record<string, string>>) {
+  // Only what the program needs to find its installation, subscription home and temp directory.
+  const keys = new Set([
+    "PATH",
+    "HOME",
+    "CODEX_HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+  ]);
+  return Object.fromEntries(
+    Object.keys(env)
+      .filter((name) => keys.has(name.toUpperCase()))
+      .map((name) => [name, env[name]!]),
+  );
+}
+
+export function imageLaunch(input: AskOnceInput, toolServers: string[], path?: string) {
+  return codexProgramLaunch(
+    path ?? "codex",
+    [
+      "app-server",
+      ...noExtensions(toolServers),
+      ...CODEX_NO_TOOLS,
+      "-c",
+      'model_provider="openai"',
+      "-c",
+      "features.image_generation=true",
+    ],
+    input,
+  );
+}
+
 function codexExecArgs(
   toolServers: readonly string[],
   { model, effort }: { model?: string; effort?: string },
   extra: readonly string[],
 ): string[] {
-  const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
   return [
     "exec",
-    ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
-    ...NO_PLUGINS,
-    // A flag's key is split at each dot and its first "=".
-    ...toolServers
-      .filter((name) => !name.includes(".") && !name.includes("="))
-      .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
+    ...noExtensions(toolServers),
     "--ephemeral",
     "--skip-git-repo-check",
     "-s",
@@ -323,9 +373,7 @@ function codexExecArgs(
     "-c",
     `service_tier="${CODEX_STANDARD_TIER}"`,
     "-c",
-    "features.codex_hooks=false",
-    "-c",
-    "features.hooks=false",
+    "features.image_generation=false",
     ...extra,
     "-",
   ];

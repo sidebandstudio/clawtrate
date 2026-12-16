@@ -299,3 +299,28 @@ it("never sends a preview until this engine offers images for this subscription"
   expect(await me.apply(request)).toMatchObject({ kind: "unsupported" });
   expect(me.sockets[0]!.sent.some((frame) => frame.kind === "agent.ask")).toBe(false);
 });
+
+it("needs an explicit illustration offer on the current connection, even for a text-only brief", async () => {
+  const ordinary = vi.fn(async () => ({ answer: "no" }));
+  const { address, agent } = await engine([], { agent: { askOnce: ordinary }, look });
+  const photo = "data:image/jpeg;base64,/9j/AA==";
+  Object.assign(agent, { reportsFirstOutput: true, acceptsAskImages: true });
+  const me = await peer(address);
+  await until(me.client, listed);
+  const req = { ...question, illustration: true, prompt: "River", wait: "long" } as const;
+  expect(parseBridgeCommand(req)).toEqual(req);
+  for (const bad of [
+    { illustration: 1 },
+    { schema: SHAPE },
+    { wait: "short" },
+    { prompt: "a".repeat(4801) },
+  ])
+    expect(() => parseBridgeCommand({ ...req, ...bad })).toThrow();
+  await me.apply({ type: "listAskableSubscriptions" });
+  expect(await me.apply(req)).toMatchObject({ kind: "unsupported" });
+  expect(me.sockets[0]!.sent.some((frame) => frame.kind === "agent.ask")).toBe(false);
+  Object.assign(agent, { illustrate: async () => ({ photo }) });
+  await me.apply({ type: "listAskableSubscriptions" });
+  expect(await me.apply(req)).toEqual({ answer: { route: "chatgpt", model: "gpt-image", photo } });
+  expect(ordinary).not.toHaveBeenCalled();
+});

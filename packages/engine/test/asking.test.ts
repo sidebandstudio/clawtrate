@@ -197,7 +197,12 @@ describe("a question asked of a subscription's agent", () => {
       value: {
         subscriptions: expect.arrayContaining(["codex", "claude"]),
         asks: {
-          codex: { images: true, effort: true, long: { firstReplyMs: 60_000, totalMs: 120_000 } },
+          codex: {
+            images: true,
+            illustration: true,
+            effort: true,
+            long: { firstReplyMs: 60_000, totalMs: 120_000 },
+          },
           claude: { effort: true },
         },
       },
@@ -1219,4 +1224,47 @@ it("never opens or sweeps preview storage through a link", async () => {
   Object.assign(codex, { acceptsAskImages: true });
   expect(await connection().ask({ images: [png] })).toMatchObject({ kind: "failed" });
   expect(askOnce).not.toHaveBeenCalled();
+});
+
+it("keeps a separate illustration request out of ordinary answers, even on failure or Stop", async () => {
+  const ordinary = vi.fn(async () => ({ answer: "no" }));
+  const { codex, connection } = engine(ordinary, { reportsFirstOutput: true });
+  const me = connection();
+  const req = { illustration: true, wait: "long" };
+  expect(await me.ask(req)).toMatchObject({ kind: "unsupported" });
+  const photo = "data:image/jpeg;base64,/9j/AA==";
+  const illustrate = vi.fn(async (): Promise<import("@clawtrate/agents").Illustration> => ({
+    photo,
+  }));
+  Object.assign(codex, { acceptsAskImages: true, illustrate });
+  expect(await me.subscriptions()).toMatchObject({
+    value: { asks: { codex: { illustration: true } } },
+  });
+  for (const bad of [
+    { illustration: 1 },
+    { wait: "short" },
+    { schema: THEME },
+    { prompt: "x".repeat(4801) },
+  ])
+    expect(await me.ask({ ...req, ...bad })).toMatchObject({ kind: "bad-request" });
+  expect(illustrate).not.toHaveBeenCalled();
+  expect(await me.ask(req)).toEqual({
+    value: { answer: { route: "chatgpt", model: "gpt-image", photo } },
+  });
+  illustrate.mockResolvedValueOnce({ kind: "image-limit" });
+  expect(await me.ask(req)).toMatchObject({ kind: "image-limit" });
+  illustrate.mockResolvedValueOnce({ photo: "https://example.invalid" });
+  expect(await me.ask(req)).toMatchObject({ kind: "image-empty" });
+  illustrate.mockResolvedValueOnce({ photo: photo + "a".repeat(3 * 1024 * 1024) });
+  expect(await me.ask(req)).toMatchObject({ kind: "image-empty" });
+  const waiting = Promise.withResolvers<void>();
+  illustrate.mockImplementationOnce(() => {
+    waiting.resolve();
+    return new Promise(() => {});
+  });
+  const response = me.ask(req);
+  await waiting.promise;
+  await me.stop();
+  expect(await response).toMatchObject({ kind: "stopped" });
+  expect(ordinary).not.toHaveBeenCalled();
 });

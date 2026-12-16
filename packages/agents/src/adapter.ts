@@ -92,6 +92,11 @@ export interface NameTaskInput {
   readonly models?: readonly Pick<AgentModel, "id" | "isDefault" | "efforts">[];
 }
 
+/** Only an inline picture from the program. Paths, tool text and model messages are never answers. */
+export type Illustration =
+  | { photo: string }
+  | { kind: "image-access" | "image-setup" | "image-limit" | "image-empty" | "signed-out" };
+
 /** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
 export interface AskOnceInput {
   /** Ordered base64 PNG previews checked by the engine, without file names. */
@@ -158,6 +163,8 @@ export interface AgentAdapter {
    * otherwise, and the error never carries the environment or what the program printed.
    */
   askOnce?(input: AskOnceInput): Promise<AskOnceAnswer>;
+  /** A distinct opt-in call. The program must confirm a ChatGPT plan before seeing the brief. */
+  illustrate?(input: AskOnceInput): Promise<Illustration>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
    * on `home` when one is given. Never rejects: a check that fails or is stopped could not look
