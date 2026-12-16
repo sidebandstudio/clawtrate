@@ -12,6 +12,7 @@
     - paragraph:
       - text: Created and saved Midnight Gold.
       - button "View in chat"
+    - group: Sonnet · High effort
   - textbox "Describe a theme":
     - /placeholder: Refine Midnight Gold colors…
     - text: a warmer sidebar
