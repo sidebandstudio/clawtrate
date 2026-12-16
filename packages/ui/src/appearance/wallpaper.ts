@@ -1,4 +1,5 @@
-import { contrastOf, luminanceOf, rgbOf } from "./colour.ts";
+import { artStrength, chooseArtContrast, type ArtContrast } from "./art-contrast.ts";
+import { contrastOf, luminanceOf, rgbOf, type Rgb, type Mode } from "./colour.ts";
 import {
   drawPicture,
   encodeWallpaper,
@@ -19,9 +20,6 @@ export const RENDER_ERROR =
   "Studio couldn't render this wallpaper. Your theme is unchanged. Try another picture.";
 
 type Paint = Pick<Theme, "light" | "dark" | "look">;
-export const strengthOf = (theme: Paint) =>
-  theme.look?.depth === "vivid" ? 1 : theme.look?.depth === "quiet" ? 0.45 : 0.87;
-
 function photoFile(value: unknown) {
   if (typeof value !== "string" || value.length > WALLPAPER_LIMIT) throw new Error(UNREADABLE);
   const header = /^data:(image\/(?:png|jpeg));base64,/.exec(value);
@@ -32,64 +30,95 @@ function photoFile(value: unknown) {
   return new Blob([bytes], { type: header[1]! });
 }
 
-// A table avoids raising three channels to a power for every pixel on both surfaces.
+// Use actual composited pixels. Taking each channel's extreme independently would
+// turn a picture of separate red, green and blue dots into a white highlight.
 const linear = Array.from({ length: 256 }, (_, i) => luminanceOf({ r: i, g: i, b: i }));
 
-/** The header and captions have opaque beds. The bubble and composer let through 6% and 2%
- * of the scrimmed picture. Check the whole image, including areas hidden by today's crop. */
+function surface(bg: Rgb, bed: Rgb, through: number, opacity: number, dark: boolean) {
+  // Cache each channel's blend by alpha and byte. Most images use a single alpha.
+  const rows: Float64Array[] = [];
+  function row(alpha: number) {
+    const values = new Float64Array(3 * 256);
+    const channel = (ink: number, base: number, byte: number) =>
+      linear[
+        Math.round(
+          ink + (Math.round(base + (byte - base) * (opacity / 255) * alpha) - ink) * through,
+        )
+      ]!;
+    for (let p = 0; p < 256; p++) {
+      values[p] = 0.2126 * channel(bed.r, bg.r, p);
+      values[p + 256] = 0.7152 * channel(bed.g, bg.g, p);
+      values[p + 512] = 0.0722 * channel(bed.b, bg.b, p);
+    }
+    return values;
+  }
+  return { dark, rows, row, worst: luminanceOf(bed) };
+}
+
+function appearance(theme: Paint, mode: Mode) {
+  const t = themeTokens(theme[mode], mode, "accent");
+  const bg = rgbOf(t["--bg-pane"]!);
+  const level = luminanceOf(bg);
+  const dark = mode === "dark";
+  if (!Number.isFinite(level) || (dark ? level > 0.16 : level < 0.56))
+    throw new Error(`Studio couldn’t resolve the ${mode} background. Your theme is unchanged.`);
+  const solid = [
+    ["--accent-on", "--accent"],
+    ["--text-inverse", "--bg-inverse"],
+    ["--bubble-user-text", "--bubble-user"],
+  ] as const;
+  const solidReadable = solid.every(([fg, bed]) => contrastOf(t[fg]!, t[bed]!) >= 4.5);
+  const inks = ["--text", "--text-muted", "--text-faint", "--accent", "--warn", "--danger"].map(
+    (role) => luminanceOf(t[role]!),
+  );
+  const faintest = dark ? Math.min(...inks) : Math.max(...inks);
+  // Widest populated chat for the bubble, empty chat for the composer.
+  const surfaces = (
+    [
+      ["--bg-bubble", 0.06, 0.74],
+      ["--bg-raised", 0.02, 0.85],
+    ] as const
+  ).map(([key, through, opacity]) => {
+    const bed = rgbOf(t[key]!);
+    const measure = (step: ArtContrast) =>
+      surface(bg, bed, through, opacity * artStrength(theme.look, step), dark);
+    const original = measure("original");
+    const quiet = theme.look?.depth === "quiet" ? original : measure("quiet");
+    return { original, quiet, opaque: { worst: luminanceOf(bed) } };
+  });
+  function readable(step: ArtContrast) {
+    return (
+      solidReadable &&
+      surfaces.every((s) => {
+        const { worst } = s[step];
+        return (
+          (dark ? (faintest + 0.05) / (worst + 0.05) : (worst + 0.05) / (faintest + 0.05)) >= 4.5
+        );
+      })
+    );
+  }
+  return { mode, surfaces, readable };
+}
+
+/** One pass over the entire image, including pixels hidden by today's crop.
+ * Keep the actual worst luminance for each strength, surface and appearance. */
 export function checkPixelsOverTheme(theme: Paint, pixels: Uint8ClampedArray) {
-  for (const mode of ["light", "dark"] as const) {
-    const t = themeTokens(theme[mode], mode, "accent");
-    const bg = rgbOf(t["--bg-pane"]!);
-    const level = luminanceOf(bg);
-    const dark = mode === "dark";
-    if (!Number.isFinite(level) || (dark ? level > 0.16 : level < 0.56))
-      throw new Error(`Studio couldn’t resolve the ${mode} background. Your theme is unchanged.`);
-    const unreadable = () => {
-      throw new Error(
-        `The ${mode} theme still has unreadable text after contrast adjustment. Your theme is unchanged.`,
-      );
-    };
-    for (const [fg, bed] of [
-      ["--accent-on", "--accent"],
-      ["--text-inverse", "--bg-inverse"],
-      ["--bubble-user-text", "--bubble-user"],
-    ] as const)
-      if (!(contrastOf(t[fg]!, t[bed]!) >= 4.5)) unreadable();
-    // The widest populated chat has the strongest image behind messages.
-    // An empty chat uses opaque text surfaces and a slightly brighter image behind the composer.
-    const strength = strengthOf(theme) / 255;
-    for (const [key, through] of [
-      ["--bg-bubble", 0.06],
-      ["--bg-raised", 0.02],
-    ] as const) {
-      const opacity = strength * (key === "--bg-bubble" ? 0.74 : 0.85);
-      const bed = rgbOf(t[key]!);
-      const channel = (ink: number, base: number, pixel: number, alpha: number) =>
-        linear[Math.round(ink + (Math.round(base + (pixel - base) * alpha) - ink) * through)]!;
-      let worst = luminanceOf(bed);
-      for (let i = 0; i < pixels.length; i += 4) {
-        const a = opacity * pixels[i + 3]!;
-        const lum =
-          0.2126 * channel(bed.r, bg.r, pixels[i]!, a) +
-          0.7152 * channel(bed.g, bg.g, pixels[i + 1]!, a) +
-          0.0722 * channel(bed.b, bg.b, pixels[i + 2]!, a);
-        worst = dark ? Math.max(worst, lum) : Math.min(worst, lum);
-      }
-      for (const role of [
-        "--text",
-        "--text-muted",
-        "--text-faint",
-        "--accent",
-        "--warn",
-        "--danger",
-      ]) {
-        const ink = luminanceOf(t[role]!);
-        const ratio = dark ? (ink + 0.05) / (worst + 0.05) : (worst + 0.05) / (ink + 0.05);
-        if (!(ratio >= 4.5)) unreadable();
-      }
+  const modes = [appearance(theme, "light"), appearance(theme, "dark")];
+  const samples = [
+    ...new Set(modes.flatMap((m) => m.surfaces.flatMap((s) => [s.original, s.quiet]))),
+  ];
+  for (let i = 0; i < pixels.length; i += 4) {
+    const r = pixels[i]!,
+      g = pixels[i + 1]! + 256,
+      b = pixels[i + 2]! + 512,
+      alpha = pixels[i + 3]!;
+    for (const sample of samples) {
+      const values = (sample.rows[alpha] ??= sample.row(alpha));
+      const lum = values[r]! + values[g]! + values[b]!;
+      sample.worst = sample.dark ? Math.max(sample.worst, lum) : Math.min(sample.worst, lum);
     }
   }
+  return chooseArtContrast((step) => modes.find((m) => !m.readable(step))?.mode);
 }
 
 async function checkDrawing(url: string, theme: Paint) {
@@ -106,12 +135,12 @@ async function checkDrawing(url: string, theme: Paint) {
   ).catch(() => {
     throw new Error(RENDER_ERROR);
   });
-  checkPixelsOverTheme(theme, pixels);
+  return checkPixelsOverTheme(theme, pixels);
 }
 
 export async function saveWallpaper(url: string, theme: Paint) {
-  await checkDrawing(url, theme);
-  return putPicture(url);
+  const wallpaperContrast = await checkDrawing(url, theme);
+  return { wallpaper: await putPicture(url), wallpaperContrast };
 }
 
 /** Storage is untrusted too. Never pass a missing, changed or unreadable asset to an image. */
@@ -119,19 +148,20 @@ export async function loadWallpaper(id: string, theme: Paint) {
   const url = await getPicture(id).catch(() => undefined);
   if (typeof url !== "string" || url.length > WALLPAPER_LIMIT || pictureId(url) !== id)
     throw new Error(RENDER_ERROR);
-  await checkDrawing(url, theme);
-  return url;
+  return { url, wallpaperContrast: await checkDrawing(url, theme) };
 }
 
 export async function exportTheme(theme: Theme, mode: "light" | "dark") {
   const text = themeFileText(theme, mode);
   if (!theme.wallpaper) return text;
-  const photo = await loadWallpaper(theme.wallpaper, theme);
+  const { url: photo } = await loadWallpaper(theme.wallpaper, theme);
   return JSON.stringify({ ...JSON.parse(text), photo }, null, 2) + "\n";
 }
 
 /** Separate the picture before giving the existing bounded colour reader its part of the file. */
-export async function unpackTheme(text: string): Promise<{ text: string; wallpaper?: string }> {
+export async function unpackTheme(
+  text: string,
+): Promise<{ text: string; picture?: Awaited<ReturnType<typeof saveWallpaper>> }> {
   const size = new TextEncoder().encode(text).length;
   if (size > BUNDLE_LIMIT) throw new Error(TOO_LARGE);
   let file: unknown;
@@ -150,5 +180,5 @@ export async function unpackTheme(text: string): Promise<{ text: string; wallpap
   const theme = readThemeFile(colors);
   if (!theme.ok) throw new Error(theme.line);
   const url = await readPicture(photoFile(photo), encodeWallpaper, PHOTO_PIXELS);
-  return { text: colors, wallpaper: await saveWallpaper(url, theme) };
+  return { text: colors, picture: await saveWallpaper(url, theme) };
 }

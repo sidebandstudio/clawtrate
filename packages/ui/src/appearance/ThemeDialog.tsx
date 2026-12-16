@@ -112,7 +112,7 @@ export function ThemeDialog({
     if (tab === "import") {
       const bundle = await unpackTheme(json);
       if (job.signal.aborted) return;
-      const done = store.importTheme(bundle.text, bundle.wallpaper);
+      const done = store.importTheme(bundle.text, bundle.picture);
       if (!done.ok)
         return done.full ? onClose({ text: done.line, refused: true }) : setError(done.line);
       return onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
@@ -123,14 +123,20 @@ export function ThemeDialog({
       nameField.current?.focus();
       return;
     }
+    const next = draft();
     if (editing?.wallpaper) {
       const revision = store.themeRevision();
-      await loadWallpaper(editing.wallpaper, { ...editing, ...palettes });
+      const { wallpaperContrast } = await loadWallpaper(editing.wallpaper, {
+        ...editing,
+        ...palettes,
+      });
+      next.wallpaper = editing.wallpaper;
+      next.wallpaperContrast = wallpaperContrast;
       if (job.signal.aborted) return;
       if (revision !== store.themeRevision())
         return setError("The selection changed. I kept your latest theme.");
     }
-    const kept = store.saveTheme({ ...draft(), name: clean }, side);
+    const kept = store.saveTheme({ ...next, name: clean }, side);
     if ("refused" in kept) return setError(kept.refused);
     onClose(kept.kept ? { text: `Saved ${kept.theme.name}` } : SESSION_NOTICE);
   };

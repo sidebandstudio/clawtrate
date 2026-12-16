@@ -177,7 +177,11 @@ export function readThemeFile(text: string): ThemeFile {
     };
   }
   // A file cannot refer to a picture on this device.
-  const { wallpaper: _local, ...settings } = themeSettings(parsed, "read");
+  const {
+    wallpaper: _local,
+    wallpaperContrast: _contrast,
+    ...settings
+  } = themeSettings(parsed, "read");
   const known = new Set([
     "version",
     "name",
@@ -207,7 +211,11 @@ const fileColours = (palette: Palette) =>
 /** A theme as a file: its name, the appearance shown, and every colour of each appearance. */
 export function themeFileText(theme: Theme, appearance: Mode): string {
   const other: Mode = appearance === "light" ? "dark" : "light";
-  const { wallpaper: _local, ...settings } = themeSettings(theme, "write");
+  const {
+    wallpaper: _local,
+    wallpaperContrast: _contrast,
+    ...settings
+  } = themeSettings(theme, "write");
   const file = {
     version: 1,
     name: theme.name,

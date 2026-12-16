@@ -43,7 +43,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       const store = of();
       const revision = store.themeRevision();
       const current = store.shownTheme();
-      const wallpaper = await saveWallpaper(url, current);
+      const picture = await saveWallpaper(url, current);
       if (!active()) return;
       if (revision !== store.themeRevision()) return { refused: SELECTION_CHANGED };
       const kept = store.saveTheme({
@@ -53,7 +53,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         dark: current.dark,
         ...(current.look ? { look: current.look } : {}),
         designed: true,
-        wallpaper,
+        ...picture,
         layout: {
           frame: "full",
           shot: "close",
@@ -84,7 +84,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         ...current,
         light: paletteOf("light", theme.light),
         dark: paletteOf("dark", theme.dark),
-      }).then(() => {});
+      }).then(({ wallpaperContrast }) => wallpaperContrast);
     },
     designed: () => of().shownTheme().designed === true,
     picks: () => of().picks(),
@@ -104,7 +104,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         live: liveWhile(store, kept.theme.id),
       };
     },
-    refine(theme) {
+    refine(theme, pictureContrast) {
       const store = of();
       const side = store.shownMode();
       const inUse = store.shownTheme();
@@ -130,8 +130,23 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           live: liveWhile(store, kept.theme.id),
         };
       }
-      const earlier = { id: inUse.id, name: inUse.name, light: inUse.light, dark: inUse.dark };
-      const kept = store.saveTheme({ ...earlier, ...colours }, side);
+      const earlier = {
+        id: inUse.id,
+        name: inUse.name,
+        light: inUse.light,
+        dark: inUse.dark,
+        ...(inUse.wallpaper
+          ? { wallpaper: inUse.wallpaper, wallpaperContrast: inUse.wallpaperContrast ?? "original" }
+          : {}),
+      };
+      const kept = store.saveTheme(
+        {
+          ...earlier,
+          ...colours,
+          ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),
+        },
+        side,
+      );
       if ("refused" in kept) return kept;
       return {
         name: kept.theme.name,

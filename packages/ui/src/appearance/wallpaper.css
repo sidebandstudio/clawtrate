@@ -44,6 +44,14 @@
 .conversation:has(> .conversation-wallpaper) .composer-box {
   background: color-mix(in srgb, var(--bg-raised) 98%, transparent);
 }
+.conversation:has(> .conversation-wallpaper[data-contrast="opaque"])
+  .msg[data-role="assistant"]
+  .bubble {
+  background: var(--bg-bubble);
+}
+.conversation:has(> .conversation-wallpaper[data-contrast="opaque"]) .composer-box {
+  background: var(--bg-raised);
+}
 .conversation:has(> .conversation-wallpaper)
   :is(.stamp, .event-line, .msg-caption, .turn-note, .task-line, .status-line, .empty > div) {
   background: var(--bg-pane);

@@ -1,20 +1,27 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { appearanceStore, useAppearance } from "./store.ts";
 import type { Theme } from "./themes.ts";
-import { loadWallpaper, strengthOf } from "./wallpaper.ts";
+import { artStrength, ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
+import { loadWallpaper } from "./wallpaper.ts";
 import "./wallpaper.css";
 
 export function ConversationWallpaper() {
   useAppearance();
   const theme = appearanceStore().shownTheme();
-  const [drawing, setDrawing] = useState<{ theme: Theme; url: string }>();
+  const [drawing, setDrawing] = useState<{ theme: Theme; url: string; step: ArtContrast }>();
   useEffect(() => {
     let current = true;
     setDrawing(undefined);
     if (theme.wallpaper) {
       void loadWallpaper(theme.wallpaper, theme)
-        .then((url) => {
-          if (current) setDrawing({ theme, url });
+        .then(({ url, wallpaperContrast }) => {
+          // Honour a saved adjustment, but never let a stale record weaken the check.
+          const saved = theme.wallpaperContrast ?? "original";
+          const step =
+            ART_CONTRAST.indexOf(saved) > ART_CONTRAST.indexOf(wallpaperContrast)
+              ? saved
+              : wallpaperContrast;
+          if (current) setDrawing({ theme, url, step });
         })
         .catch(() => {}); // A missing asset always falls back to the theme's colours.
     }
@@ -28,7 +35,8 @@ export function ConversationWallpaper() {
     <div
       className="conversation-wallpaper"
       aria-hidden="true"
-      style={{ "--picture-strength": strengthOf(theme) } as CSSProperties}
+      data-contrast={drawing.step}
+      style={{ "--picture-strength": artStrength(theme.look, drawing.step) } as CSSProperties}
     >
       <img alt="" src={drawing.url} />
     </div>

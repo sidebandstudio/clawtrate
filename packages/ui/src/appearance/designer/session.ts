@@ -4,6 +4,7 @@
 // they can be started from outside the card too.
 
 import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
+import type { ArtContrast } from "../art-contrast.ts";
 import { readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
 import type { Reference } from "./picture.ts";
 import type { Choice } from "./choices.ts";
@@ -361,10 +362,11 @@ export function createDesignerSession(
     }
     const theme = readTheme(end.answer);
     if (theme === undefined) return failed(long ? MALFORMED : NO_THEME);
+    let checkedPicture: ArtContrast | undefined;
     if (refine && revision() === started) {
       try {
         const checked = host.checkRefinement?.(theme);
-        if (checked) await checked;
+        if (checked) checkedPicture = await checked;
       } catch (error) {
         if (out !== asked) return { stopped: true };
         return failed(error instanceof Error ? error.message : NO_THEME);
@@ -376,7 +378,7 @@ export function createDesignerSession(
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
     out = null;
-    const kept = refine ? host.refine(theme) : host.keep(theme);
+    const kept = refine ? host.refine(theme, checkedPicture) : host.keep(theme);
     if ("refused" in kept) {
       unsaved = { key, theme };
       return failed(kept.refused);

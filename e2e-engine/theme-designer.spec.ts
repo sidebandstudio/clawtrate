@@ -441,6 +441,54 @@ async function pastePhoto(page: Page, color = "#224466") {
   }, color);
 }
 
+for (const file of ["logo.png", "social-github.png"]) {
+  test(`the Clawtrate ${file} wallpaper keeps its quieter strength after reload`, async ({
+    page,
+  }) => {
+    await appearance(page);
+    const card = designer(page);
+    const choose = page.waitForEvent("filechooser");
+    await card.getByRole("button", { name: "Attach image" }).click();
+    await (await choose).setFiles(`assets/brand/${file}`);
+    await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+    await expect(
+      card.getByText("Saved My wallpaper on this device. No image was sent."),
+    ).toBeVisible();
+    expect(engine.questions).toHaveLength(0);
+    expect(
+      await page.evaluate(
+        () => JSON.parse(localStorage.getItem("clawtrate.saved-themes")!)[0].wallpaperContrast,
+      ),
+    ).toBe("quiet");
+    const wallpaper = page.locator(".conversation-wallpaper");
+    await expect(wallpaper).toHaveAttribute("data-contrast", "quiet");
+    await page.reload();
+    await expect(wallpaper).toHaveAttribute("data-contrast", "quiet");
+    await expect(wallpaper).toHaveCSS("--picture-strength", "0.45");
+  });
+}
+
+test("a saved opaque adjustment keeps the composer solid after reload", async ({ page }) => {
+  await appearance(page);
+  await pastePhoto(page);
+  const card = designer(page);
+  await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+  await expect(
+    card.getByText("Saved My wallpaper on this device. No image was sent."),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    const key = "clawtrate.saved-themes";
+    const saved = JSON.parse(localStorage.getItem(key)!);
+    saved[0].wallpaperContrast = "opaque";
+    localStorage.setItem(key, JSON.stringify(saved));
+  });
+  await page.reload();
+  const wallpaper = page.locator(".conversation-wallpaper");
+  await expect(wallpaper).toHaveAttribute("data-contrast", "opaque");
+  await expect(wallpaper).toHaveCSS("--picture-strength", "0.45");
+  await expect(page.locator(".conversation .composer-box")).toHaveCSS("background-color", /^rgb\(/);
+});
+
 test("a wallpaper stays on the device, travels only in an export and comes back after import and Undo", async ({
   page,
 }) => {
@@ -448,18 +496,11 @@ test("a wallpaper stays on the device, travels only in an export and comes back 
   const card = designer(page);
   const install = card.getByRole("button", { name: "Set wallpaper locally" });
   const message = "Saved My wallpaper on this device. No image was sent.";
-  await pastePhoto(page, "#ffffff");
+  await pastePhoto(page);
   await expect(install).toHaveAttribute(
     "title",
     "Save a copy of the current theme with this wallpaper. Nothing is sent.",
   );
-  await install.click();
-  await expect(card.getByRole("alert")).toHaveText(
-    "The dark theme still has unreadable text after contrast adjustment. Your theme is unchanged.",
-  );
-  await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
-  await card.getByRole("button", { name: "Remove image" }).click();
-  await pastePhoto(page);
   await install.click();
   await expect(card.getByText(message)).toBeVisible();
   await expect(install).toHaveCount(0);
@@ -467,6 +508,7 @@ test("a wallpaper stays on the device, travels only in an export and comes back 
   const saved = () =>
     page.evaluate(() => JSON.parse(localStorage.getItem("clawtrate.saved-themes") ?? "[]"));
   const [theme] = await saved();
+  expect(theme.wallpaperContrast).toBe("original");
   expect(theme.wallpaper).toMatch(/^[a-f0-9]{64}$/);
   expect(JSON.stringify(theme)).not.toContain("data:image");
   await page.reload();
@@ -508,6 +550,7 @@ test("a wallpaper stays on the device, travels only in an export and comes back 
   await expect(settings.getByText("Imported My wallpaper 2.")).toBeVisible();
   const [copy] = await saved();
   expect(copy.wallpaper).toBe(theme.wallpaper);
+  expect(copy.wallpaperContrast).toBe("original");
   await settings.getByRole("button", { name: "Options for My wallpaper 2", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete theme" }).click();
   await settings

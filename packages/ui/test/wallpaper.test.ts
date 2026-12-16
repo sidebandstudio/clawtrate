@@ -7,6 +7,8 @@ import {
 } from "../src/appearance/designer/picture.ts";
 import { createDesignerSession } from "../src/appearance/designer/session.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
+import { chooseArtContrast } from "../src/appearance/art-contrast.ts";
+import * as paint from "../src/appearance/paint.ts";
 import { createAppearanceStore } from "../src/appearance/store.ts";
 import {
   FILE_LIMIT,
@@ -23,6 +25,7 @@ import {
   exportTheme,
   loadWallpaper,
   RENDER_ERROR,
+  saveWallpaper,
   unpackTheme,
 } from "../src/appearance/wallpaper.ts";
 import type * as Storage from "../src/appearance/wallpaper-storage.ts";
@@ -42,13 +45,13 @@ const theme = { ...builtIn, id: "custom-1234567890abcdef", wallpaper };
 const file = JSON.parse(themeFileText(builtIn, "dark"));
 const pixel = (color: number, alpha = 255) => Uint8ClampedArray.of(color, color, color, alpha);
 
-function drawing() {
+function drawing(pixels = pixel(0)) {
   const close = vi.fn();
   vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue({ width: 1, height: 1, close }));
   const toDataURL = vi.fn().mockReturnValue(photo);
   const context = {
     drawImage: vi.fn(),
-    getImageData: () => ({ data: pixel(0) }),
+    getImageData: () => ({ data: pixels }),
     fillRect: vi.fn(),
   };
   vi.stubGlobal("document", { createElement: () => ({ getContext: () => context, toDataURL }) });
@@ -59,6 +62,7 @@ function drawing() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.resetAllMocks();
 });
 
@@ -81,14 +85,56 @@ describe("wallpaper drawings", () => {
     toDataURL.mockReturnValue(large);
     expect(() => encodeWallpaper(bitmap)).toThrow("Choose a smaller photo.");
   });
-  it("checks both modes, including the brightest single pixel and transparency", () => {
-    const pixels = new Uint8ClampedArray(4096);
-    pixels.set(pixel(255, 0), 4092);
-    expect(() => checkPixelsOverTheme(theme, pixels)).not.toThrow();
-    pixels[4095] = 255;
-    expect(() => checkPixelsOverTheme(theme, pixels)).toThrow(
+  it("stops at the first step that works for both appearances", () => {
+    const check = vi.fn().mockReturnValueOnce("dark").mockReturnValueOnce("light");
+    expect(chooseArtContrast(check)).toBe("opaque");
+    expect(check.mock.calls).toEqual([["original"], ["quiet"], ["opaque"]]);
+    check.mockClear().mockReturnValueOnce("light");
+    expect(chooseArtContrast(check)).toBe("quiet");
+    expect(check.mock.calls).toEqual([["original"], ["quiet"]]);
+  });
+  it("keeps the original strength until even one bright highlight needs quiet", () => {
+    const pixels = new Uint8ClampedArray(256 * 256 * 4);
+    for (let i = 0; i < pixels.length; i += 4) pixels.set([34, 68, 102, 255], i);
+    pixels.set(pixel(255, 0), pixels.length - 4);
+    expect(checkPixelsOverTheme(theme, pixels)).toBe("original");
+    pixels.set(pixel(212), pixels.length - 4);
+    expect(checkPixelsOverTheme(theme, pixels)).toBe("quiet");
+    pixels.set(pixel(240), pixels.length - 4);
+    for (const gallery of THEMES)
+      expect(checkPixelsOverTheme(gallery, pixels), gallery.name).toBe("quiet");
+  });
+  it("reads each channel once across both appearances, both surfaces and all three attempts", () => {
+    const original = paint.themeTokens;
+    vi.spyOn(paint, "themeTokens").mockImplementation((...args) => {
+      const tokens = original(...args);
+      if (args[1] === "dark") tokens["--text-faint"] = "#898989";
+      return tokens;
+    });
+    const reads = [0, 0, 0, 0];
+    const pixels = new Proxy(pixel(255), {
+      get(target, key) {
+        if (typeof key === "string" && key !== "length") reads[Number(key)]!++;
+        return Reflect.get(target, key, target);
+      },
+    });
+    expect(checkPixelsOverTheme(theme, pixels)).toBe("opaque");
+    expect(reads).toEqual([1, 1, 1, 1]);
+  });
+  it("refuses white before writing if even opaque surfaces leave text unreadable", async () => {
+    drawing(pixel(255));
+    const original = paint.themeTokens;
+    vi.spyOn(paint, "themeTokens").mockImplementation((...args) => {
+      const tokens = original(...args);
+      if (args[1] === "dark") tokens["--text-faint"] = tokens["--bg-bubble"]!;
+      return tokens;
+    });
+    await expect(saveWallpaper(photo, theme)).rejects.toThrow(
       "The dark theme still has unreadable text after contrast adjustment. Your theme is unchanged.",
     );
+    expect(putPicture).not.toHaveBeenCalled();
+  });
+  it("respects the theme's own quiet depth and checks the light surface over black", () => {
     const look = {
       font: "sans",
       density: "regular",
@@ -98,12 +144,32 @@ describe("wallpaper drawings", () => {
       finish: "glass",
       depth: "vivid",
     } as const;
-    expect(() => checkPixelsOverTheme({ ...theme, look }, pixel(0))).toThrow(
-      "The light theme still has unreadable text after contrast adjustment. Your theme is unchanged.",
+    expect(checkPixelsOverTheme({ ...theme, look }, pixel(0))).toBe("quiet");
+    expect(checkPixelsOverTheme({ ...theme, look: { ...look, depth: "quiet" } }, pixel(255))).toBe(
+      "original",
     );
-    expect(() =>
-      checkPixelsOverTheme({ ...theme, look: { ...look, depth: "quiet" } }, pixels),
-    ).not.toThrow();
+  });
+  it("keeps the adjustment with the local picture and rechecks an import", async () => {
+    drawing(pixel(255));
+    const adjusted = { ...theme, wallpaperContrast: "quiet" as const };
+    const record = savedRecord(adjusted);
+    expect(record.wallpaperContrast).toBe("quiet");
+    const stripped = savedRecord({ ...builtIn, id: theme.id });
+    expect(
+      readSavedThemes(JSON.stringify([stripped]), settingsBackup([adjusted]))[0]?.wallpaperContrast,
+    ).toBe("quiet");
+    const invalid = { ...record, wallpaperContrast: "unrecognized" };
+    expect(readSavedThemes(JSON.stringify([invalid]))[0]).not.toHaveProperty("wallpaperContrast");
+    expect(() => savedRecord({ ...theme, wallpaperContrast: "unrecognized" as never })).toThrow(
+      "Invalid wallpaper contrast",
+    );
+    const shared = await exportTheme(adjusted, "light");
+    expect(JSON.parse(shared)).not.toHaveProperty("wallpaperContrast");
+    const imported = await unpackTheme(
+      JSON.stringify({ ...JSON.parse(shared), wallpaper, wallpaperContrast: "original" }),
+    );
+    expect(imported.picture).toEqual({ wallpaper, wallpaperContrast: "quiet" });
+    expect(readThemeFile(imported.text)).not.toHaveProperty("wallpaperContrast");
   });
   it("uses only a checked digest in saved settings, including after an older color-only rewrite", () => {
     const record = savedRecord(theme);
@@ -134,7 +200,7 @@ describe("wallpaper drawings", () => {
     expect(JSON.parse(shared)).toMatchObject({ photo, version: 1, appearance: "light" });
     expect(shared).not.toContain(wallpaper);
     const bundle = await unpackTheme(shared);
-    expect(bundle.wallpaper).toBe(wallpaper);
+    expect(bundle.picture).toEqual({ wallpaper, wallpaperContrast: "original" });
     expect(bundle.text).not.toContain("data:image");
     expect(putPicture).toHaveBeenCalledWith(photo);
     expect(close).toHaveBeenCalledTimes(3);
@@ -170,7 +236,7 @@ describe("wallpaper drawings", () => {
     await expect(unpackTheme(padded(colors, FILE_LIMIT))).resolves.toHaveProperty("text");
     await expect(unpackTheme(padded(colors, FILE_LIMIT + 1))).rejects.toThrow("256 KB");
     await expect(unpackTheme(padded(bundle, BUNDLE_LIMIT))).resolves.toHaveProperty(
-      "wallpaper",
+      "picture.wallpaper",
       wallpaper,
     );
     await expect(unpackTheme(padded(bundle, BUNDLE_LIMIT - 1) + "é")).rejects.toThrow("1.2 MB");
@@ -227,6 +293,28 @@ describe("local application", () => {
       first.undo();
       expect(store.shownTheme().id).toBe(builtIn.id);
     }
+  });
+  it("saves a refinement's new adjustment and puts the earlier one back on Undo", async () => {
+    drawing(pixel(255));
+    const { store, host } = device();
+    await host.wallpaper!(photo, () => true);
+    expect(store.shownTheme().wallpaperContrast).toBe("quiet");
+    const earlier = store.shownTheme();
+    const check = vi.spyOn(host, "checkRefinement").mockResolvedValue("opaque");
+    const session = createDesignerSession({
+      invoke: vi.fn().mockResolvedValue({ answer: host.current() }),
+    });
+    session.type("cooler accents");
+    const result = await session.ask(host, {
+      subscription: "claude",
+      model: "sonnet",
+      recipient: "Claude Code",
+    });
+    expect(check).toHaveBeenCalledOnce();
+    expect(store.shownTheme().wallpaperContrast).toBe("opaque");
+    if (!("kept" in result)) throw Error("Missing refinement");
+    result.kept.undo();
+    expect(store.shownTheme()).toEqual(earlier);
   });
   it("leaves a cancelled draft and a later selection alone even after the picture is stored", async () => {
     drawing();

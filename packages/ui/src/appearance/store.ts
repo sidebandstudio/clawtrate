@@ -955,16 +955,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     /** A theme file's text, imported as a new theme and used; or the line that says why not. */
     importTheme(
       text: string,
-      wallpaper?: string,
+      picture?: Required<Pick<Theme, "wallpaper" | "wallpaperContrast">>,
     ):
       | { ok: true; theme: Theme; line: string; kept: boolean }
       | { ok: false; line: string; full?: true } {
       const file = readThemeFile(text);
       if (!file.ok) return file;
-      const result = saveTheme({ id: "", ...file, ...(wallpaper ? { wallpaper } : {}) });
+      const result = saveTheme({ id: "", ...file, ...picture });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
-      const colorsOnly = file.extras && !wallpaper && !file.scene && !file.look && !file.layout;
+      const colorsOnly = file.extras && !picture && !file.scene && !file.look && !file.layout;
       return { ok: true, theme, line: THEME_FILE_LINES.imported(theme.name, colorsOnly), kept };
     },
   };
