@@ -1391,17 +1391,18 @@ test.describe("a task row's time", () => {
           description: button.getAttribute("aria-description") ?? "",
         })),
     );
-    expect(measured.slice(0, 4).map((row) => row.time)).toEqual([
-      "5:36 PM",
-      "Yesterday",
-      "Sat",
-      "Fri",
+    expect(measured.slice(0, 4).map((row) => row.time)).toEqual(["4m", "1d", "2d", "3d"]);
+    expect(measured.slice(0, 4).map((row) => row.description)).toEqual([
+      "Last activity 5:36 PM",
+      "Last activity Yesterday",
+      "Last activity Sat",
+      "Last activity Fri",
     ]);
     for (const row of measured) {
       expect(row.height).toBeCloseTo(32, 1);
       expect(row.size).toBe("12px");
       expect(Math.abs(row.right - measured[0]!.right)).toBeLessThan(0.5);
-      expect(row.description).toBe(`Last activity ${row.time}`);
+      expect(row.description).toMatch(/^Last activity .+/);
     }
   });
 });

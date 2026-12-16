@@ -15,7 +15,7 @@ export function daysAgo(timestamp: number, now = Date.now()): number {
 }
 
 /**
- * The time on a rail row: today as "5:36 PM", then "Yesterday", a weekday
+ * A calendar time for lists and activity descriptions: today as "5:36 PM", then "Yesterday", a weekday
  * within the week, and "Nov 9" after that.
  */
 export function rowTime(timestamp: number | null, now = Date.now()): string {

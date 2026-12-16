@@ -94,7 +94,7 @@ for (const [size, theme] of [
       await field.press("Enter");
       const settings = settingsPage(page);
       await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
-      const card = page.getByRole("region", { name: "Theme designer" });
+      const card = page.getByRole("region", { name: "Studio", exact: true });
       const line = "Claude Code · Work isn't available now, so choose where to design this.";
       await expect(card.getByRole("status")).toHaveText(line);
       await expect(card.getByRole("alert")).toHaveCount(0);
@@ -139,7 +139,7 @@ test.describe("F-776: theme command where its subscription is gone and nothing n
     const field = page.getByTestId("composer-input");
     await field.fill("/theme midnight blue");
     await field.press("Enter");
-    const card = page.getByRole("region", { name: "Theme designer" });
+    const card = page.getByRole("region", { name: "Studio", exact: true });
     await expect(card.getByRole("status")).toHaveText("Choose where to design this.");
     await expect(card.getByRole("textbox", { name: "Describe a theme" })).toHaveValue(
       "midnight blue",
