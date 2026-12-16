@@ -7,6 +7,8 @@ import type {
   AgentLook,
   AgentModel,
   AgentSession,
+  AskOnceAnswer,
+  AskOnceInput,
   LookInput,
   NameTaskInput,
   OpenSessionInput,
@@ -14,15 +16,26 @@ import type {
   SignInInput,
 } from "../adapter.ts";
 import { COULD_NOT_LOOK } from "../adapter.ts";
+import { ASK_DEADLINE_MS } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { MODELS_READ_MS } from "../models.ts";
-import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import {
+  nameOf,
+  runProgram,
+  spawnProgram,
+  withDeadline,
+  type ProgramCall,
+  type ProgramResult,
+  type StartProgram,
+} from "../name.ts";
 import { readClaudeStatus } from "./status.ts";
 import {
   CLAUDE_PERMISSION_MODES,
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
+  claudeAskCall,
+  claudeAskOf,
   claudeEnv,
   claudeNameCall,
   claudeNameOf,
@@ -174,24 +187,52 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   /** Asks the `claude` a session would start, found the same way. */
-  async nameTask(input: NameTaskInput): Promise<string> {
+  async nameTask(input: NameTaskInput): Promise<string | undefined> {
     const program = "Claude Code";
-    const start = this.#options.startProgram ?? spawnProgram;
     return withDeadline(program, input, async (signal) => {
-      const executable = await findClaude(input.env, this.#options.claudePath);
-      const managedToolServers = await hasManagedToolServers(this.#options.managedToolServersPath);
-      const run = (saveless: boolean) =>
-        runProgram(
-          start,
-          claudeNameCall(input, executable, { managedToolServers, saveless }),
-          program,
-          signal,
-        );
-      let result = await run(true);
-      if (result.code !== 0 && result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true) {
-        result = await run(false);
-      }
+      const result = await this.#print(input, signal, (executable, options) =>
+        claudeNameCall(input, executable, options),
+      );
       return nameOf(result, program, claudeNameOf, input.maxChars);
     });
+  }
+
+  /** Asks the same `claude` a question, as a name is asked; its JSON says how it ended. */
+  async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
+    const program = "Claude Code";
+    const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
+    return withDeadline(program, limits, async (signal) => {
+      const result = await this.#print(input, signal, (executable, options) =>
+        claudeAskCall(input, executable, options),
+      );
+      const ended = claudeAskOf(result.stdout);
+      if (ended === undefined) throw new Error(`${program} gave no answer`);
+      return ended;
+    });
+  }
+
+  /**
+   * One print-mode call of the `claude` a session would start, asked once more without
+   * `--no-session-persistence` when its version refuses that flag.
+   */
+  async #print(
+    input: Pick<NameTaskInput, "env">,
+    signal: AbortSignal,
+    call: (
+      executable: string,
+      options: { readonly managedToolServers: boolean; readonly saveless: boolean },
+    ) => ProgramCall,
+  ): Promise<ProgramResult> {
+    const program = "Claude Code";
+    const start = this.#options.startProgram ?? spawnProgram;
+    const executable = await findClaude(input.env, this.#options.claudePath);
+    const managedToolServers = await hasManagedToolServers(this.#options.managedToolServersPath);
+    const run = (saveless: boolean) =>
+      runProgram(start, call(executable, { managedToolServers, saveless }), program, signal);
+    const result = await run(true);
+    if (result.code !== 0 && result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true) {
+      return run(false);
+    }
+    return result;
   }
 }

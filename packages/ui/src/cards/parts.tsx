@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type SVGProps,
 } from "react";
@@ -120,6 +121,16 @@ export function AgentMark() {
 /** A 12 px state mark; its shape carries the meaning. */
 export function Glyph({ state }: { state: string }) {
   return <span className="glyph" data-state={state} aria-hidden="true" />;
+}
+
+/**
+ * A press on an own-answer field's pill, beside its words, puts the caret in the field. The pill
+ * isn't the field's label, so the send button in it keeps a name of its own.
+ */
+export function focusField(event: MouseEvent<HTMLElement>) {
+  if (event.target !== event.currentTarget) return;
+  event.preventDefault();
+  event.currentTarget.querySelector("textarea")?.focus();
 }
 
 // Announcements ---------------------------------------------------------------------

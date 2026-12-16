@@ -43,6 +43,7 @@ import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
+import { withThemeDesigner } from "./theme-designer.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -93,6 +94,13 @@ function seedPreferences() {
 
 seedPreferences();
 document.documentElement.dataset.host = "web";
+// The Mac app's hidden title bar, at the zoom `zoom` names: the viewport stands for the window's
+// size in points divided by it.
+if (params.get("host") === "mac") {
+  document.documentElement.dataset.host = "desktop";
+  document.documentElement.dataset.platform = "darwin";
+  document.documentElement.style.setProperty("--window-zoom", params.get("zoom") ?? "1");
+}
 const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopUpdates: fixtureUpdates(params),
@@ -120,6 +128,8 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
+// The theme designer's subscriptions and answers (`designer=on`): no other scene has them.
+const designer = params.get("designer") === "on" ? withThemeDesigner(bridge) : null;
 // A Beta build numbered with three numbers runs that number, as its host says.
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
   bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
@@ -165,6 +175,7 @@ if (params.get("uview") === "usage")
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,
+  clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,
 });

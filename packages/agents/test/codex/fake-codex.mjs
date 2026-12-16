@@ -16,5 +16,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (method === "thread/start") {
     const token = process.env.CLAWTRATE_TOOL_SERVER_TOKEN ? "token" : "no token";
     reply({ id, result: { thread: { id: `${process.cwd()} with ${token}` } } });
+  } else if (method === "turn/start" && process.env.FAKE_CODEX_LINE_CHARS) {
+    // A line longer than any it should send, a mebibyte at a time, with no end; then it waits.
+    const piece = "x".repeat(1024 * 1024);
+    let left = Number(process.env.FAKE_CODEX_LINE_CHARS);
+    const more = () => {
+      while (left > 0) {
+        const part = piece.slice(0, Math.min(left, piece.length));
+        left -= part.length;
+        if (!process.stdout.write(part)) return void process.stdout.once("drain", more);
+      }
+      setInterval(() => {}, 60_000);
+    };
+    more();
   }
 });

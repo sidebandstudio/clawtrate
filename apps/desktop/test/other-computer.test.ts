@@ -4,7 +4,9 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import {
   createEngineClient,
   createEngineSession,
+  createStartRecovery,
   engineLink,
+  START_ELSEWHERE,
   DEVICE_SESSION_ENDED,
   type EngineClient,
   type EngineSocket,
@@ -282,6 +284,45 @@ describe("bots on another computer", () => {
     await until(runtime.client.store, (state) => state.bots.length === 2);
     expect(await other.devices()).toHaveLength(1);
     session.dispose();
+  });
+
+  it("keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+    );
+    const recovery = createStartRecovery();
+    const window = runtime.session({}, recovery);
+    onTestFinished(() => window.dispose());
+    const stamp = () => {
+      const { gatewayId, target, hello } = runtime.client.state.connection;
+      return { gatewayId, target, hello };
+    };
+    const startOn = () => {
+      const { gatewayId, target } = runtime.client.state.connection;
+      return recovery.install(
+        recovery.attempt(gatewayId!, target),
+        `import-start:${"2".repeat(32)}`,
+      )!;
+    };
+    const read = (ref: string) => window.apply({ type: "importStarted", ref, stamp: stamp() });
+    const onMac = startOn();
+    expect(await read(onMac)).toEqual({ state: "no-receipt" });
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await expect(read(onMac)).rejects.toThrow(START_ELSEWHERE);
+    const onOther = startOn();
+    expect(await read(onOther)).toEqual({ state: "no-receipt" });
+    await runtime.use("this");
+    await until(
+      runtime.client.store,
+      (state) =>
+        state.connection.status === "connected" && !state.connection.otherComputer?.current,
+    );
+    expect(await read(onMac)).toEqual({ state: "no-receipt" });
+    await expect(read(onOther)).rejects.toThrow(START_ELSEWHERE);
   });
 
   it("keeps the session sealed through a restart of the app", async () => {

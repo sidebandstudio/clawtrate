@@ -811,7 +811,10 @@ export class DesktopUpdateService {
     return this.reply(this.engine === engine ? "accepted" : "superseded");
   }
 
-  async restart(id: unknown): Promise<DesktopUpdateReply> {
+  async restart(
+    id: unknown,
+    confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+  ): Promise<DesktopUpdateReply> {
     const { state, selectedTrack, install, runningVersion } = this.get();
     const engine = this.engine;
     const installer = this.options.installer;
@@ -827,6 +830,9 @@ export class DesktopUpdateService {
       install.offerId !== id
     )
       return this.reply("invalid");
+    // Once macOS has the archive, Cancel can no longer prevent an install on quit.
+    const choice = confirmQuit?.();
+    if (choice === "cancel") return this.reply("accepted");
     const version = state.version;
     const fail = (
       reason:
@@ -876,8 +882,12 @@ export class DesktopUpdateService {
         () => {
           if (!this.closed && !handed && installer.completesOnQuit) {
             handed = true;
-            this.handoff = { time, quitAskedAt: Date.now() };
+            // A run may have started while an idle Mac was preparing the update.
+            const answer = choice ?? confirmQuit?.();
+            const defer = answer === "keep" || answer === "cancel";
+            this.handoff = { time, quitAskedAt: defer ? null : Date.now() };
             this.publish({ kind: "handed-to-system", version, offerId: id });
+            if (defer) return "defer";
           }
         },
         () => {

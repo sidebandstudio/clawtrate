@@ -1,0 +1,5 @@
+- button "Attach files"
+- textbox "Message Otto": /theme midnight blue with soft gold accents
+- text: Designing…
+- button "Stop creating theme"
+- button "Send" [disabled]

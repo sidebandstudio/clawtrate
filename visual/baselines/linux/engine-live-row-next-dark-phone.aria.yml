@@ -7,16 +7,18 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:21 PM
-    - paragraph: Clear the old logs on the media box first.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
-    - paragraph: Cleared 9 GB of old logs on the media box. Checking the other machines next.
-    - toolbar "Message actions":
-      - button "Add a reaction"
-      - button "Reply in a thread"
-      - button "More"
+    - group "You":
+      - paragraph: Clear the old logs on the media box first.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Cleared 9 GB of old logs on the media box. Checking the other machines next.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group: Routine Check the free space on every disk and say which ones are under 20%. Working
     - group "Otto, thinking.": Thinking
     - group: Message from Pip · When the disks are clear, start the nightly backup again. Queued

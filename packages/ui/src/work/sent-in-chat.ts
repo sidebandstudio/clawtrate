@@ -11,7 +11,7 @@ import {
   type HandedFileList,
   type Transcript,
 } from "@clawtrate/core";
-import { opens, type Handed } from "./reader-steps.ts";
+import { opens, pictureFile, type Handed } from "./reader-steps.ts";
 
 /** One row of the group: the file as its row opens it, and whether it can be opened. */
 export type SentRow = Handed & { opens: boolean };
@@ -36,8 +36,13 @@ export function sentList(
 ): SentList {
   if (!transcript) return { rows: [], total: 0 };
   const held: SentRow[] = [];
-  for (const item of [...transcript.items].reverse())
+  for (const item of [...transcript.items].reverse()) {
     for (const file of item.files ?? []) held.push(row(file, item.timestamp));
+    for (const picture of item.pictures ?? []) {
+      if (picture.lookedAt) continue;
+      held.push(row(pictureFile(picture), picture.sentAt ?? item.timestamp));
+    }
+  }
   const older: SentRow[] = [];
   let olderTotal = 0;
   if (listed && transcript.hasMore) {

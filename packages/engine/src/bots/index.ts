@@ -1254,11 +1254,12 @@ export function readBotPicture(
 }
 
 /**
- * What an agent is told from the bot's own files when its session opens: `SOUL.md`, then
+ * What an agent is told from the bot's own files when its session opens: with `agentsMd`, for an
+ * agent whose program doesn't read the folder's `AGENTS.md` itself, that first; `SOUL.md`, then
  * `MEMORY.md` up to `TURN_MEMORY_MAX_BYTES`, as notes, closed by a line that ends them. A file
  * that is missing or cannot be read is skipped. The caller appends its own text, the bot's name in it.
  */
-export function turnText(root: string, id: string): string {
+export function turnText(root: string, id: string, options: { agentsMd?: boolean } = {}): string {
   return guard(label(id), () => {
     // Its settings are the record's: the turn needs only its folder, not its `bot.json`.
     const { folder } = botFolder(root, id);
@@ -1270,6 +1271,11 @@ export function turnText(root: string, id: string): string {
       }
     };
     const parts: string[] = [];
+    // For an agent whose program doesn't read it from the folder: the bot's instructions first.
+    const own = options.agentsMd
+      ? (read("AGENTS.md", BOT_FILE_MAX_BYTES, false)?.text.trim() ?? "")
+      : "";
+    if (own !== "") parts.push(own);
     const soul = read("SOUL.md", BOT_FILE_MAX_BYTES, false)?.text.trim() ?? "";
     if (soul !== "") parts.push(soul);
     const memoryFile = read("MEMORY.md", TURN_MEMORY_MAX_BYTES, true);

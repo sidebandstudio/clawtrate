@@ -1,0 +1,26 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Write a note in TextEdit.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - region "Allow Accessibility for Clawtrate":
+      - heading "Allow Accessibility for Clawtrate" [level=2]
+      - button "Open System Settings"
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - button "Attach files"
+  - textbox "Answer above, or message Otto"
+  - button "Stop Otto"
+  - button "Request a steer" [disabled]
+  - status: Allow Accessibility for Clawtrate
+- status

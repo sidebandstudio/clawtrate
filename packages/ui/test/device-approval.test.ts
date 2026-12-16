@@ -781,7 +781,7 @@ describe("where the sheet sends the person on a gateway", () => {
     );
 
   it("F-550: names no page a gateway lacks, in any outcome, note or refusal", () => {
-    expect(sections).toEqual(["Accounts", "General", "Usage", "Gateway", "Updates"]);
+    expect(sections).toEqual(["Accounts", "Usage", "Gateway", "General", "Appearance", "Updates"]);
     const said = [
       ...Object.values(OUTCOMES).flatMap((outcome) =>
         (["approve", "deny", "none-match"] as const).flatMap((act) => [

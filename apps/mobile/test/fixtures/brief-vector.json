@@ -1,0 +1,10 @@
+{
+  "note": "Made for this test with the engine's sealBrief; these keys protect nothing.",
+  "phonePrivate": "kA-lqNqkhkP_SlYPxACwxqd2_w7P9fUT352cZw6eD6c",
+  "p256dh": "BD0yrZZRPRGWUUVZokMLdSd5okOhrsSHHe05G61nN0E_gdlcQ6t84L-7EELOAcUe4mXyhyeNXozVMqjVHnZleWg",
+  "auth": "NnEFbFPRgbbyK2VYOh7B0w",
+  "enginePrivate": "StslgDmTHzyDEYt2-2Q_MA3xLvA4t7FyHVnBvnmS0P8",
+  "salt": "knjoVJvwct5xXYb1wytPSA",
+  "text": "Cleared 14 GB of old transcodes on the media box.",
+  "sealed": "knjoVJvwct5xXYb1wytPSAAAEABBBA41b1eyH1OSY4TjdpbzZrnPXMrRJhrHNMKT9dRD9VcVrAzHKyMU5giitllDm9FvgCm_Yr89Z15rLJCorcMtA51AeXFWtpuzFa-CxtnYuTDpPv1k11RYsXDkYilUeE1uo8RuaGdsT8WsLOOjsr96quPCiDZS2sxlgAUxJoc8N638l24"
+}

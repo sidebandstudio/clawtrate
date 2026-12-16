@@ -65,21 +65,21 @@ const what = (media: "audio" | "video") => (media === "audio" ? "recording" : "v
 export function limitSentence(name: string, limit: FileLimit, bot: string): string {
   switch (limit.code) {
     case "not-text-or-media":
-      return `${name} isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or downloaded here.`;
+      return `${name} isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or saved here.`;
     case "text-too-large":
-      return `${sized(name, limit.size)}The gateway's file readers send text up to ${formatSize(limit.limit)}, so it can't be shown or downloaded here.`;
+      return `${sized(name, limit.size)}The gateway's file readers send text up to ${formatSize(limit.limit)}, so it can't be shown or saved here.`;
     case "script-too-large":
       return `${sized(name, limit.size)}The gateway sends stylesheets and scripts from a task's folder up to ${formatSize(limit.limit)}.`;
     case "media-too-large":
-      return `${sized(name, limit.size)}The gateway sends recordings and videos from a task's folder up to ${formatSize(limit.limit)}, so it can't be played or downloaded here.`;
+      return `${sized(name, limit.size)}The gateway sends recordings and videos from a task's folder up to ${formatSize(limit.limit)}, so it can't be played or saved here.`;
     case "media-in-repository":
-      return `This task works in a repository the gateway keeps. The gateway sends only text and pictures from it, so ${name} can't be played or downloaded here.`;
+      return `This task works in a repository the gateway keeps. The gateway sends only text and pictures from it, so ${name} can't be played or saved here.`;
     case "media-outside-task":
       return `This ${what(limit.media)} is in ${bot}'s workspace, outside this task's folder. The gateway sends ${what(limit.media)}s only from a task's folder, so it can't be played here.`;
     case "picture-type-not-sent":
       return limit.where === "repository"
-        ? `${name} is a picture${ofType(limit.mimeType)} the gateway doesn't send from a repository it keeps, so it can't be shown or downloaded here.`
-        : `${name} is a picture${ofType(limit.mimeType)} the gateway doesn't send from a task's folder, so it can't be shown or downloaded here.`;
+        ? `${name} is a picture${ofType(limit.mimeType)} the gateway doesn't send from a repository it keeps, so it can't be shown or saved here.`
+        : `${name} is a picture${ofType(limit.mimeType)} the gateway doesn't send from a task's folder, so it can't be shown or saved here.`;
     case "picture-too-large":
       return limit.where === "workspace"
         ? `${sized(name, limit.size)}The gateway sends pictures from the workspace up to ${formatSize(limit.limit)}.`

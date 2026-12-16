@@ -215,7 +215,7 @@ const HEAD_ACTIONS = [
     button: "Compare garden-plan.md with another file",
     item: "Compare with…",
   },
-  { id: "download", button: "Download garden-plan.md", item: "Download" },
+  { id: "download", button: "Save garden-plan.md", item: "Save" },
   { id: "copy", button: "Copy the text of garden-plan.md", item: "Copy text" },
 ];
 
@@ -227,7 +227,7 @@ for (const [size, wide] of [
   test.describe(`markdown outline fold ${size.name}`, () => {
     test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
 
-    test("F-632: Outline and Find fold into More by the head's own order: Copy, Download, Compare, Outline, then Find", async ({
+    test("F-632: Outline and Find fold into More by the head's own order: Copy, Save, Compare, Outline, then Find", async ({
       page,
     }) => {
       await open(page);
@@ -259,7 +259,7 @@ for (const [size, wide] of [
           "item",
         ),
       );
-      // Outline folds before Find, and only after Copy, Download and Compare.
+      // Outline folds before Find, and only after Copy, Save and Compare.
       if (expected.folded.includes("outline"))
         expect(expected.folded.slice(0, 4)).toEqual(["copy", "download", "compare", "outline"]);
       expect(expected.folded.indexOf("find")).toBe(
@@ -433,9 +433,9 @@ test.describe("markdown outline behaviour", () => {
   test("F-632: choosing a heading closes the list, scrolls it to the top of the reader at once and focuses it", async ({
     page,
   }) => {
-    // The pane at 360 px, as one dragged narrow: the report is long enough there for any heading
+    // The pane at 392 px, as one dragged narrow: the report is long enough there for any heading
     // to reach the top.
-    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
     await open(page);
     await show(page, "garden-plan.md", "markdown");
     await openList(page);
@@ -517,7 +517,7 @@ test.describe("markdown outline behaviour", () => {
       "Outline",
       "Find in this file",
       "Compare garden-plan.md with another file",
-      "Download garden-plan.md",
+      "Save garden-plan.md",
       "Copy the text of garden-plan.md",
       "Show in the whole window",
     ]);

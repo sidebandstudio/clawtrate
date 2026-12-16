@@ -3,6 +3,7 @@
 // a change the gateway refused, and the facts a read-only connection sees. Dark, at desktop and
 // phone width. Every name is invented.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -89,6 +90,71 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await expect(page).toHaveScreenshot(`task-model-engine-saving-dark-${size.name}.png`);
     });
 
+    test(`F-045: on the engine, one Model heading, its whole name, and Effort a model has none of as words with why, ${size.name}`, async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=details`);
+      await onEngine(page);
+      // The task runs on Claude Code's default, which Claude Code lists with no effort levels.
+      await page.evaluate(() => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              invoke(command: { type: string }): Promise<unknown>;
+            };
+          }
+        ).clawtrateFixture;
+        const models = [
+          ["default", "Claude Code's default", []],
+          ["sonnet", "Sonnet", ["low", "medium", "high"]],
+        ].map(([id, name, levels]) => ({
+          provider: "claude",
+          id: id as string,
+          name: name as string,
+          available: true,
+          levels: levels as string[],
+          defaultLevel: (levels as string[]).length > 0 ? "medium" : null,
+          supportsFast: false,
+        }));
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "listTaskModels"
+            ? Promise.resolve({ status: "ready", models })
+            : invoke(command);
+        fixture.setState((state) => ({
+          ...state,
+          accounts: { ...state.accounts, models },
+          tasksByBot: Object.fromEntries(
+            Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+              botId,
+              tasks.map(({ modelOverride: _, effort: __, ...task }) => ({
+                ...task,
+                inheritedModel: "claude/default",
+              })),
+            ]),
+          ),
+        }));
+      });
+      const pane = page.getByTestId("work-panel");
+      const select = pane.getByTestId("task-model-select");
+      await expect(select).toHaveAccessibleName("Model: Claude Code's default");
+      // The heading names it; the select shows the model alone, never cut.
+      await expect(select).toHaveText("Claude Code's default");
+      const value = select.locator("span").first();
+      expect(await value.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      await expect(pane.getByTestId("task-effort-select")).toHaveCount(0);
+      await expect(pane.getByTestId("task-effort")).toHaveText("EffortOtto's own");
+      await expect(pane.getByTestId("task-effort-line")).toHaveText(
+        "No effort levels are listed for Claude Code's default.",
+      );
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`task-model-engine-no-effort-dark-${size.name}.png`);
+    });
+
     test(`F-045: a change the gateway refused says why, ${size.name}`, async ({ page }) => {
       await openFixture(page, `${DETAILS}&taskmodel=refused`);
       await chooseEffort(page, "High");
@@ -171,12 +237,12 @@ test.describe("task model keyboard", () => {
     expect(info).toBeGreaterThan(tab);
     expect(pick).toBeGreaterThan(info);
     expect(effort).toBe(pick + 1);
-    // Then the task's fast mode switch; from it, the last, Tab goes back to Close: the drawer
-    // keeps focus inside itself.
+    // Then the task's fast mode switch; from it, the last, Tab goes back to the pane's first
+    // control, the bot's settings beside Close: the drawer keeps focus inside itself.
     await page.getByTestId("task-effort-select").focus();
     await page.keyboard.press("Tab");
     await expect(page.getByTestId("task-fast-mode-switch")).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(close).toBeFocused();
+    await expect(work.getByRole("button", { name: "Bot settings" })).toBeFocused();
   });
 });

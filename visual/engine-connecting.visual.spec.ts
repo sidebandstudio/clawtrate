@@ -8,6 +8,7 @@ import { GIVE_UP_MS, type ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
+  hold,
   NOW,
   openFixture,
   OTTO_DISK,
@@ -91,19 +92,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       await picture(page, `engine-connect-starting-dark-${size.name}.png`);
     });
 
-    test("this Mac's engine didn't start: Try again", async ({ page }) => {
-      await connecting(page, {
-        status: "error",
-        error: { code: "AUTH_TOKEN_MISMATCH", message: "", hint: null },
-      });
-      const failed = page.getByTestId("engine-failed");
-      await expect(failed.getByRole("heading")).toHaveText("Couldn't start Clawtrate");
-      await expect(failed).toContainText("Press Try again.");
-      await expect(page.getByRole("main").getByRole("button")).toHaveText(["Try again"]);
-      await noGateway(page);
-      await picture(page, `engine-connect-failed-dark-${size.name}.png`);
-    });
-
     test("F-150: another machine the host gave up on: what to check, and Try again", async ({
       page,
     }) => {
@@ -149,6 +137,59 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       await expect(here.getByRole("button")).toHaveCount(0);
       await noGateway(page);
       await picture(page, `engine-connect-version-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`This Mac's engine didn't start at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("F-730: the first failure offers only Try again", async ({ page }) => {
+      await connecting(page, {
+        status: "error",
+        error: {
+          code: "AUTH_TOKEN_MISMATCH",
+          message: "The engine did not take this app's key.",
+          hint: null,
+        },
+      });
+      const failed = page.getByTestId("engine-failed");
+      await expect(failed.getByRole("heading")).toHaveText("Couldn't start Clawtrate");
+      await expect(page.getByRole("main").getByRole("button")).toHaveText(["Try again"]);
+      await expect(failed.locator("details, a")).toHaveCount(0);
+      await noGateway(page);
+      await picture(page, `engine-connect-failed-dark-${size.name}.png`);
+      await expect(failed.getByRole("alert")).toHaveText("Press Try again.");
+    });
+
+    test("F-730: after Try again fails, Details gives the latest reason and Get help opens troubleshooting", async ({
+      page,
+    }) => {
+      await connecting(page, { status: "disconnected" });
+      await hold(page);
+      const failed = page.getByTestId("engine-failed");
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await expect(page.getByTestId("engine-starting")).toBeVisible();
+      const message = "The engine did not take this app's key.";
+      await set(page, {
+        status: "error",
+        error: { code: "AUTH_TOKEN_MISMATCH", message, hint: null },
+      });
+      await expect(failed.getByRole("button", { name: "Try again" })).toHaveAttribute(
+        "data-variant",
+        "primary",
+      );
+      await expect(failed.getByRole("link", { name: "Get help" })).toHaveAttribute(
+        "href",
+        "https://clawtrate.dev/docs/#troubleshooting",
+      );
+      await expect(failed.getByText(message)).toBeHidden();
+      await noGateway(page);
+      await picture(page, `engine-connect-retry-dark-${size.name}.png`);
+      await failed.getByText("Details").click();
+      await expect(failed.getByText(message)).toBeVisible();
+      await picture(page, `engine-connect-details-dark-${size.name}.png`);
     });
   });
 }

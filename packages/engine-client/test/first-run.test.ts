@@ -222,8 +222,11 @@ describe("the first-run page on the engine", () => {
     const found = page(run.client.state);
     expect(found).toContain("Your Claude plan. Not on this Mac.");
     expect(found).toContain("Not signed in");
-    // The one white button before one is ready: the first agent's Set up.
-    expect(found.match(/data-variant="primary"[^>]*>Set up</g)).toHaveLength(1);
+    // Installed ones first: Codex, signed out, above Claude Code, not on this Mac.
+    expect(found.indexOf('data-agent="codex"')).toBeLessThan(found.indexOf('data-agent="claude"'));
+    // The one white button before one is ready: the first row's, Codex's Sign in.
+    expect(found.match(/data-variant="primary"[^>]*>Sign in</g)).toHaveLength(1);
+    expect(found.match(/data-variant="primary"[^>]*>Set up</g)).toBeNull();
     expect(found).toContain("Skip for now");
     vi.unstubAllGlobals();
   });
@@ -246,6 +249,20 @@ describe("the first-run page on the engine", () => {
     run.signed.claude = true;
     run.engineClock.advance(LOOK_AGAIN_MS);
     await run.apply({ type: "refreshAccounts" });
+    await until(run.client, (state) => row(state, "claude")?.state === "ready");
+  });
+
+  it("Check again looks afresh, even a moment after the last look", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    run.signed.claude = true;
+    // The app's own read a moment later is answered with the look it just had.
+    await run.apply({ type: "refreshAccounts" });
+    expect(row(run.client.state, "claude")?.state).toBe("not-signed-in");
+    // A person's press looks again at once.
+    await run.apply({ type: "refreshAccounts", fresh: true });
     await until(run.client, (state) => row(state, "claude")?.state === "ready");
   });
 
@@ -385,5 +402,75 @@ describe("the first-run page on the engine", () => {
     expect(card).toContain("Otto can&#x27;t answer yet");
     expect(card).toContain("Claude Code isn&#x27;t signed in on this Mac.");
     expect(card.match(/data-variant="primary"[^>]*>Sign in</g)).toHaveLength(1);
+  });
+
+  it("a turn that ends signed out says the agent is ready, with Try again, once a later look finds it so", async () => {
+    const run = await setUp({
+      claudeTurns: [[{ type: "end", outcome: "failed", failure: { kind: "not_signed_in" } }]],
+    });
+    run.place("claude");
+    run.signed.claude = true;
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "ready");
+    const { botId } = await run.apply({
+      type: "createBot",
+      name: "Otto",
+      avatar: null,
+      account: null,
+      provider: "claude",
+      model: "",
+      effort: null,
+      job: "Plans the day.",
+      stamp: {
+        gatewayId: run.client.state.connection.gatewayId,
+        target: run.client.state.connection.target,
+      },
+    });
+    const { key } = await run.apply({
+      type: "createTask",
+      botId,
+      text: "Morning. What's on today?",
+      label: "Morning",
+    });
+    const failed = await until(run.client, (now) => {
+      const ended = now.transcripts[key]?.runs[0];
+      return ended?.error?.kind === "not-signed-in" && ended;
+    });
+    // Signed in again since: a look after the failure finds it ready.
+    run.engineClock.advance(LOOK_AGAIN_MS);
+    await run.client.call("agents.look", {});
+    const state = await until(run.client, (now) => {
+      const looked = row(now, "claude");
+      return (
+        looked?.state === "ready" &&
+        (looked.lookedAt ?? 0) > (failed.endedAt ?? Infinity) &&
+        now.accounts.bindings.some((each) => each.botId === botId) &&
+        now
+      );
+    });
+    const bridge = {
+      desktopUpdates: noDesktopUpdates,
+      info: { kind: "desktop", version: "test", devGateway: null },
+      getState: () => state,
+      subscribe: () => () => {},
+      send: () => Promise.reject(new Error("not in this test")),
+      invoke: () => Promise.reject(new Error("not in this test")),
+      attach: () => Promise.reject(new Error("not in this test")),
+    } as unknown as ClawtrateBridge;
+    const transcript = state.transcripts[key]!;
+    const card = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(RunEnding, {
+          run: transcript.runs[0]!,
+          bot: state.bots.find((each) => each.id === botId)!,
+          transcript,
+          taskKey: key,
+        }),
+      }),
+    );
+    expect(card).toContain("Claude Code is ready on this Mac.");
+    expect(card).not.toContain("isn&#x27;t signed in");
+    expect(card.match(/data-variant="primary"[^>]*>Try again</g)).toHaveLength(1);
   });
 });

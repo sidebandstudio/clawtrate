@@ -10,7 +10,7 @@ import {
   MAX_BOT_NAME_CHARS,
   type Bot,
 } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
 /** Text as a save compares it: spaces collapsed and the ends trimmed. */
@@ -51,6 +51,7 @@ export function InPlaceField({
   allowEmpty = false,
   emptyWords,
   placeholder,
+  multiline = false,
   className,
   testId,
   onSave,
@@ -66,6 +67,8 @@ export function InPlaceField({
   /** Said under an emptied field that can't be empty, which then stays open; absent, it closes. */
   emptyWords?: string;
   placeholder?: string;
+  /** A text box that wraps, with a Save under it: New bot's job field, for a job. */
+  multiline?: boolean;
   className: string;
   testId: string;
   /** Throws to keep the field open with the error's words under it. */
@@ -73,7 +76,7 @@ export function InPlaceField({
   /** `saved` is false when nothing was sent. */
   onDone: (saved: boolean) => void;
 }) {
-  const ref = useRef<HTMLInputElement>(null);
+  const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const [text, setText] = useState(value);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,46 +121,65 @@ export function InPlaceField({
     }
   };
 
+  const field = {
+    value: text,
+    maxLength,
+    placeholder,
+    "aria-label": label,
+    "aria-invalid": error ? true : undefined,
+    "data-refused": error && refused ? "" : undefined,
+    "aria-describedby": error ? errorId : undefined,
+    "aria-busy": busy || undefined,
+    readOnly: busy,
+    spellCheck: false,
+    autoComplete: "off",
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      setText(event.target.value);
+      // The refusal was of the text as it stood: an edit clears it.
+      setError(null);
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const { repeat, isComposing, keyCode } = event.nativeEvent;
+        if (submitsOn({ key: event.key, repeat, isComposing, keyCode })) void commit();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        settled.current = true;
+        onDone(false);
+      }
+      // The rail's and the pane's own keys belong to their rows, not the field.
+      event.stopPropagation();
+    },
+    onBlur: () => {
+      if (!error) void commit();
+    },
+  };
+
   return (
     <div className={`in-place ${className}`} data-testid={testId}>
-      <input
-        ref={ref}
-        type="text"
-        className="in-place-input"
-        value={text}
-        maxLength={maxLength}
-        placeholder={placeholder}
-        aria-label={label}
-        aria-invalid={error ? true : undefined}
-        data-refused={error && refused ? "" : undefined}
-        aria-describedby={error ? errorId : undefined}
-        aria-busy={busy || undefined}
-        readOnly={busy}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(event) => {
-          setText(event.target.value);
-          // The refusal was of the text as it stood: an edit clears it.
-          setError(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            const { repeat, isComposing, keyCode } = event.nativeEvent;
-            if (submitsOn({ key: event.key, repeat, isComposing, keyCode })) void commit();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            settled.current = true;
-            onDone(false);
-          }
-          // The rail's and the pane's own keys belong to their rows, not the field.
-          event.stopPropagation();
-        }}
-        onBlur={() => {
-          if (!error) void commit();
-        }}
-      />
+      {multiline ? (
+        <textarea ref={ref} className="input b-job" rows={2} {...field} />
+      ) : (
+        <input ref={ref} type="text" className="in-place-input" {...field} />
+      )}
+      {multiline && (
+        <div className="in-place-actions">
+          {/* Pressed, the field keeps its focus: a click away would save first. */}
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-size="sm"
+            disabled={busy}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void commit()}
+          >
+            Save
+          </button>
+        </div>
+      )}
       {busy && (
         <p className="in-place-note" role="status">
           Saving…

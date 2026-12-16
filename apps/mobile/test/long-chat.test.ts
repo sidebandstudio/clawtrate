@@ -468,8 +468,16 @@ describe("a bot conversation's bounds on iPhone", () => {
       expect(back.props.onPress).toBeTypeOf("function");
       expect(title.props.accessibilityLabel).toBe(LONG_BOT.name);
       expect(title.props.style({ pressed: false })).toMatchObject({ maxWidth: "100%" });
-      const backBox = back.props.style({ pressed: false });
-      const moreBox = more.props.style;
+      // Each round control sits in a box placed at the header's edge.
+      const placed = (node: ReactTestInstance) => {
+        for (let at = node.parent; at; at = at.parent) {
+          const style = Object.assign({}, ...[at.props.style].flat());
+          if (typeof at.type === "string" && style.position === "absolute") return style;
+        }
+        throw new Error("no placed box");
+      };
+      const backBox = placed(back);
+      const moreBox = placed(more);
       expect(row.props.style.paddingHorizontal).toBeGreaterThanOrEqual(
         backBox.left + backBox.width,
       );

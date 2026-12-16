@@ -49,6 +49,7 @@ import {
   BOT_CONTENT_TOO_LARGE,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
+  CHOICE_REQUIRED,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -59,6 +60,7 @@ import {
 import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { shownList } from "../agents/models.ts";
 import { nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
@@ -79,6 +81,7 @@ export interface BotRow {
   effort: string | null;
   fast: boolean;
   permissions: BotPermissions;
+  canUseMac: boolean;
   /** The other bots it takes no new task from; null when everyone may message it. */
   closedTo: BotClosedTo | null;
   /** The subscription it runs on; its agent's default unless one is named. */
@@ -135,6 +138,7 @@ const toBot = (row: Row): BotRow => ({
   modelSubscription: row.model_subscription == null ? null : String(row.model_subscription),
   effort: row.effort === null ? null : String(row.effort),
   fast: row.fast === 1,
+  canUseMac: row.can_use_mac === 1,
   permissions: String(row.permissions) as BotPermissions,
   closedTo:
     row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
@@ -154,7 +158,7 @@ const toBot = (row: Row): BotRow => ({
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
-const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions,
+const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
   closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
@@ -460,6 +464,16 @@ function subscriptionFor(state: StateView, value: unknown, agent: BotAgent): str
   return found.id;
 }
 
+/**
+ * The model a bot on an agent that needs one chosen starts on, on `subscription`: the agent's own
+ * default as its program last named it, else the first it listed; null with no list kept.
+ */
+function startingModel(state: StateView, subscription: string): string | null {
+  const kept = state.subscriptionState(subscription);
+  const { models } = shownList(kept?.models, kept?.modelsAt);
+  return (models.find((each) => each.isDefault) ?? models[0])?.id ?? null;
+}
+
 /** The bytes text takes in a frame, as JSON writes it, without its quotes. */
 const onWire = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2;
 
@@ -652,7 +666,10 @@ export function createBot(
       ...withLabel(checkLabel(payload.label ?? null)),
       picture,
       agent,
-      model: checkSetting(payload.model ?? null, "model"),
+      // An agent that needs a model chosen starts on its own, never with none.
+      model:
+        checkSetting(payload.model ?? null, "model") ??
+        (CHOICE_REQUIRED[agent] ? startingModel(state, subscription) : null),
       effort: checkSetting(payload.effort ?? null, "effort"),
       fast: checkFast(payload.fast ?? false),
       permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
@@ -820,6 +837,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           : agent === row.agent
             ? undefined
             : agent;
+      // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
+      // on that one's own, as a new bot does, since a choice made elsewhere is no choice there.
+      if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
+        const starting = startingModel(state, subscription);
+        if (starting !== null) change.model = starting;
+      }
       if (Object.keys(change).length === 0 && !closing) {
         if (subscription === undefined) return { refused: "Nothing to change." };
         if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };
@@ -940,6 +963,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
       } else if (row.status === "ready" && !present.has(row.id)) {
+        // Whatever its agent, even one this build doesn't offer: the folder really is gone.
         patch = { status: "failed", failure: "missing" };
       }
       if (Object.keys(patch).length > 0 || row.pending > 0) {

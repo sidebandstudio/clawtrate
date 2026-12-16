@@ -240,6 +240,11 @@ export const TASK_COMMANDS = {
     const request = requestOf(client, mine(command.key), command.approvalId, "approval");
     const optionId = optionFor(request, command.decision);
     if (optionId === undefined) throw new Error(NO_SUCH_DECISION);
+    const permission = request.action?.computer;
+    if (permission === "accessibility" || permission === "recording") {
+      await client.call("computer.settings", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
     await client.command("request.answer", {
       turnId: request.turnId,
       requestId: request.id,

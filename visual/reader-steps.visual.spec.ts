@@ -159,7 +159,7 @@ test.describe("reader steps behaviour", () => {
       await expect(heading(page)).toHaveText(opens[at]!);
       await expect(place(page)).toHaveText(`File ${at + 1} of 8`);
       await expect(next(page)).toBeFocused();
-      // Download and Copy are the open file's.
+      // Save and Copy are the open file's.
       if (opens[at] === "disk_sizes.py")
         await expect(
           reader(page).getByRole("button", { name: "Copy the text of disk_sizes.py" }),

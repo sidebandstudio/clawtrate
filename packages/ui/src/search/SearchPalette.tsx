@@ -48,6 +48,7 @@ import {
   linkRefusedLine,
   linkRowName,
   messageRowName,
+  messageSender,
   messagesGroup as messagesGroupOf,
   newestFirst,
   openedSaid,
@@ -74,6 +75,7 @@ export type SearchTarget =
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
+  | { kind: "file"; botId: string; path: string }
   | { kind: "setting"; section: SettingsSection };
 
 /** Bots whose files one batch searches. */
@@ -183,6 +185,7 @@ function middleCut(name: string, max = 48): string {
 const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "accounts",
   "general",
+  "appearance",
   "usage",
   "updates",
 ]);
@@ -1001,7 +1004,7 @@ export function SearchPalette({
       return newestFirst(hits).map((hit) => {
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
-        const who = hit.role === "user" ? "User" : botName(hit.botId);
+        const who = messageSender(hit.role, botName(hit.botId));
         const when = rowTime(hit.timestamp);
         const snippet = snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
@@ -1012,8 +1015,12 @@ export function SearchPalette({
           lead: avatar(hit.botId),
           first: (
             <>
-              {title} · {who}
-              {when && <span className="s-time"> · {when}</span>}
+              <span className="s-title">{title}</span>
+              <span className="s-meta">
+                {" · "}
+                {who}
+                {when && <span className="s-time"> · {when}</span>}
+              </span>
             </>
           ),
           second: <span className="s-clamp">{snippet}</span>,
@@ -1111,17 +1118,16 @@ export function SearchPalette({
             ),
             first: middleCut(file),
             second: folder ? `${folder} · ${name}` : name,
-            hint: "Names only",
+            hint: where ? "Open" : "Names only",
             ...(fileNote === rowKey
               ? {
                   note: {
-                    text: where
-                      ? `Find it in ${name}'s Files to open it.`
-                      : "Opening a file from search is unavailable until the gateway can bind the read to the workspace searched.",
+                    text: "Opening a file from search is unavailable until the gateway can bind the read to the workspace searched.",
                   },
                 }
               : {}),
-            open: () => setFileNote(rowKey),
+            open: () =>
+              where ? onOpen({ kind: "file", botId: bot.botId, path }) : setFileNote(rowKey),
           });
         }
       }

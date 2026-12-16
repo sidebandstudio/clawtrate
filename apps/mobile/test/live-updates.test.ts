@@ -61,6 +61,7 @@ const state = vi.hoisted(() => ({
   announceEffects: false,
   announcement: null as ((problem: string | null) => void) | null,
   keyboardHeight: 0,
+  scheme: "light" as "light" | "dark",
 }));
 const send = vi.hoisted(() => vi.fn<(command: unknown) => Promise<unknown>>());
 const redact = vi.hoisted(() => vi.fn<(text: string) => string>());
@@ -171,7 +172,7 @@ vi.mock("../src/runtime.ts", () => ({
 }));
 vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
-  return { ...theme, useTheme: () => theme.themeFor("light") };
+  return { ...theme, useTheme: () => theme.themeFor(state.scheme) };
 });
 
 type Props = Record<string, unknown> & { children?: ReactNode; testID?: string };
@@ -209,6 +210,7 @@ const { SettingsButton, Top } = await vi.importActual<{
 beforeEach(() => {
   state.slots.length = 0;
   state.phase = "none";
+  state.scheme = "light";
   state.announceEffects = false;
   state.announcement = Strip.createStatusAnnouncement();
   state.keyboardHeight = 0;
@@ -750,6 +752,16 @@ describe("#652: the gateway's message in the iPhone's strip", () => {
     // Pressed again, it closes.
     press(byId(open, "status-strip-detail-toggle"));
     expect(byId(draw(strip(discoveryFailed())), "status-strip-detail")).toBeUndefined();
+  });
+
+  it("keeps the strip's action at its size in dark, its line drawn outside layout (#2817)", () => {
+    state.scheme = "dark";
+    const action = byId(draw(strip(discoveryFailed())), "status-strip-action")!;
+    expect(restStyle(action)).toMatchObject({
+      paddingHorizontal: SIZE_TOKENS["space-3"],
+      outlineColor: "transparent",
+    });
+    expect(restStyle(action).borderWidth).toBeUndefined();
   });
 
   it("opens the message under the strip, outside its words, as plain text that scrolls within its bound", () => {

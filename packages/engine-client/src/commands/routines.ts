@@ -2,9 +2,11 @@
 // screens read, its runs as routine runs. Every run goes to the bot as a message, in a new task each
 // run or in the same task every time, and nothing is delivered anywhere else.
 import {
+  callFromStep,
   changedFields,
   fieldsOf,
   gatewayStamp,
+  lineOf,
   MAX_CALENDAR_RUNS,
   MAX_ROUTINE_RUNS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
@@ -14,11 +16,10 @@ import {
   type GatewayStamp,
   type Routine,
   type RoutineFields,
+  type RoutineHistoryRun,
   type RoutineRun,
   type RoutineSchedule,
-  type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { shownRecord } from "../fold/record.ts";
@@ -70,7 +71,13 @@ interface CheckIn {
   importedFrom?: "openclaw" | "hermes";
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
-type Turn = { state: "running" | "done" | "failed" | "stopped"; failureMessage?: string } | null;
+type Turn = {
+  state: "running" | "done" | "failed" | "stopped";
+  failureMessage?: string;
+  waiting?: true;
+  /** The opening of the bot's last reply in the turn; absent from an engine before it kept one. */
+  reply?: string;
+} | null;
 interface CheckInRun {
   id: string;
   checkInId: string;
@@ -80,6 +87,8 @@ interface CheckInRun {
   reason: string | null;
   turn: Turn;
 }
+/** A run as `checkins.runs` gives it: with its check-in's bot and name. */
+type HistoryRun = CheckInRun & { botId: string; name: string };
 type Cursor = { at: number; id: string };
 type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
 
@@ -114,7 +123,7 @@ const lastOf = (status: string | null): Routine["lastStatus"] =>
 const turnOf = (turn: Turn) =>
   turn === null || turn.state === "failed" ? {} : { state: turn.state };
 
-/** A check-in as a routine, with the turn its last run started (`lastTurnOf`). */
+/** A check-in as a routine, with the turn its last run started. */
 export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
   const failed = last !== null && last.state === "failed";
@@ -160,7 +169,7 @@ function runOf(run: CheckInRun): RoutineRun {
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
     completion: null,
     error: failedTurn ? (run.turn?.failureMessage ?? null) : run.reason,
-    summary: null,
+    summary: run.turn?.reply ?? null,
     durationMs: null,
     model: null,
     provider: null,
@@ -170,6 +179,7 @@ function runOf(run: CheckInRun): RoutineRun {
     sessionKey: run.taskId,
     manual: false,
     ...(state === undefined ? {} : { turn: state }),
+    ...(run.turn?.waiting ? { waiting: true } : {}),
   };
 }
 
@@ -221,17 +231,24 @@ const runsPage = (client: EngineClient, id: string, after: Cursor | null, limit:
     ...(after === null ? {} : { after }),
   }) as Promise<Page<"runs", CheckInRun>>;
 
-/** The turn a check-in's last run started, when that run sent its message. */
-async function lastTurnOf(client: EngineClient, checkIn: CheckIn): Promise<Turn> {
-  if (checkIn.lastStatus !== "sent") return null;
-  const { runs } = await runsPage(client, checkIn.id, null, 1);
-  return runs[0]?.turn ?? null;
-}
-
-/** One routine whole, with how its last run's turn went; null once it is gone. */
+/** A skipped slot can hide the run still waiting for an answer, even beyond the first page. */
 async function wholeOne(client: EngineClient, id: string): Promise<Routine | null> {
   const checkIn = await readOne(client, id);
-  return checkIn === null ? null : routineOf(checkIn, await lastTurnOf(client, checkIn));
+  if (checkIn === null) return null;
+  if (checkIn.lastStatus !== "sent" && checkIn.lastStatus !== "skipped-busy")
+    return routineOf(checkIn);
+  const { runs } = (await client.read("checkin.runs", {
+    checkInId: id,
+    sentOnly: true,
+    limit: 1,
+  })) as Page<"runs", CheckInRun>;
+  const last = runs[0];
+  const routine = routineOf(
+    checkIn,
+    checkIn.lastStatus === "sent" || last?.turn?.state === "running" ? last?.turn : null,
+  );
+  if (last?.turn?.waiting && last.taskId !== null) routine.waitingSessionKey = last.taskId;
+  return routine;
 }
 
 const listedOn = (client: EngineClient) => client.state.connection.hello;
@@ -427,6 +444,14 @@ function recordOf(client: EngineClient, taskId: string, signal: AbortSignal): Pr
 
 /** A run page's cursor by where it starts, per client and routine, for `readRoutineRuns`. */
 const cursors = new WeakMap<EngineClient, Map<string, Cursor>>();
+/** A History page's cursor by where it starts, per client and bot, for `readRoutineHistory`. */
+const historyCursors = new WeakMap<EngineClient, Map<string, Cursor>>();
+
+const historyRunOf = (run: HistoryRun): RoutineHistoryRun => ({
+  ...runOf(run),
+  name: run.name,
+  botId: run.botId,
+});
 
 export const ROUTINE_COMMANDS = {
   async refreshRoutines(_command, { client }) {
@@ -451,6 +476,24 @@ export const ROUTINE_COMMANDS = {
     byStart.set(`${command.id}\n${nextOffset}`, page.next);
     return { runs: page.runs.map(runOf), nextOffset };
   },
+  async readRoutineHistory(command, { client }) {
+    const byStart = historyCursors.get(client) ?? new Map<string, Cursor>();
+    historyCursors.set(client, byStart);
+    const key = (offset: number) => `${command.botId ?? ""}\n${offset}`;
+    const after = command.offset === 0 ? null : byStart.get(key(command.offset));
+    if (after === undefined) throw new EngineRefusal("Read the newest runs first.");
+    const page = (await client.read("checkins.runs", {
+      ...(command.botId === null ? {} : { botId: command.botId }),
+      limit: MAX_ROUTINE_RUNS,
+      ...(after === null ? {} : { after }),
+    })) as Page<"runs", HistoryRun>;
+    const runs = page.runs.map(historyRunOf);
+    if (page.next === null) return { runs, nextOffset: null };
+    const nextOffset = command.offset + page.runs.length;
+    if (byStart.size >= 64) byStart.clear();
+    byStart.set(key(nextOffset), page.next);
+    return { runs, nextOffset };
+  },
   // The engine reads runs a check-in at a time: each listed routine's, newest first, back to `from`.
   async readCalendarRuns(command, { client }) {
     const runs: RoutineRun[] = [];
@@ -468,25 +511,55 @@ export const ROUTINE_COMMANDS = {
     }
     return { runs, partial: false };
   },
-  // A run's task, read while it is followed: the routine's message of that run and what came
-  // after it, up to the routine's next line there (a task it runs in every time holds them all).
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
     if (taskId === null) return { status: "none", reason: "no-session", error: null };
     const record = shownRecord(await recordOf(client, taskId, signal), client.hideOwn);
-    const ours = (each: Message) => each.checkInId === command.id;
-    const messages = record.messages;
-    const at = messages.findIndex(
-      (each) => ours(each) && each.role !== "system" && each.createdAt >= command.runAt,
+    // The check-in and its message share the command's time. A later run in this task
+    // must never stand in for one whose message has fallen out of the record.
+    const asked = record.messages.find(
+      (each) =>
+        each.checkInId === command.id && each.role === "person" && each.createdAt === command.runAt,
     );
-    const asked = messages[at];
     if (asked === undefined)
       return { status: "none", reason: record.earlier ? "too-long" : "not-kept", error: null };
-    const rest = messages.slice(at + 1);
-    const end = rest.findIndex(ours);
-    const shown = { ...record, messages: end < 0 ? rest : rest.slice(0, end) };
-    const items: TranscriptItem[] = transcriptOf(taskId, shown, null).items;
-    return { status: "kept", message: asked.text, messageCut: false, items, omitted: 0 };
+    const transcript = transcriptOf(taskId, record, null);
+    const turn = transcript.runs.find((each) => each.anchorItemId === asked.id);
+    const messages = new Map(record.messages.map((message) => [message.id, message]));
+    const items = transcript.items.filter((item) => {
+      if (!turn) return false;
+      if (item.runId !== undefined) return item.runId === turn.id;
+      const at = item.timestamp;
+      if (at === null || (!item.files && !item.pictures)) return false;
+      if (turn.startedAt === null || at < turn.startedAt) return false;
+      if (turn.endedAt !== null && at > turn.endedAt) return false;
+      // Older files lack a turn id. A turn can't send one before its prompt.
+      // The same routine skips a run while its last one is busy, so its next
+      // prompt proves the previous run ended. A queued chat message can't.
+      const file = messages.get(item.id)!;
+      if (file.ordinal < asked.ordinal) return false;
+      return !record.turns.some((other) => {
+        if (other.id === turn.id || other.startedAt === null || other.startedAt > at) return false;
+        if (other.endedAt !== null && other.endedAt < at) return false;
+        const prompt = messages.get(other.messageId);
+        if (!prompt) return true;
+        if (prompt.ordinal > file.ordinal) return false;
+        return prompt.checkInId !== command.id || prompt.ordinal >= asked.ordinal;
+      });
+    });
+    const actions =
+      turn?.steps
+        .filter((step) => step.kind === "tool")
+        .map((step) => lineOf(callFromStep(step, turn), { quiet: true }).title) ?? [];
+    return {
+      status: "kept",
+      message: asked.text,
+      messageCut: false,
+      items,
+      waiting: turn?.state === "waiting",
+      actions,
+      omitted: 0,
+    };
   },
 
   async createRoutine(command, { client }) {

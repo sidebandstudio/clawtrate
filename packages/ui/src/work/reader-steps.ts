@@ -4,7 +4,13 @@
 // Nothing is read from the gateway to make the list, and a file of another
 // task is never in it.
 
-import { isTooLargeToSave, type ChatFile, type Transcript } from "@clawtrate/core";
+import {
+  cleanFileName,
+  isTooLargeToSave,
+  type ChatFile,
+  type ChatPicture,
+  type Transcript,
+} from "@clawtrate/core";
 import type { ArtifactRequest } from "./ArtifactReader.tsx";
 
 /** A file a bot handed over, with when its message was sent, as its row opens it. */
@@ -66,6 +72,18 @@ export const placeWords = (place: Pick<ReaderPlace, "at" | "count">) =>
 
 /** The row each handed-over file was drawn in, for "Show in chat" after a move to it. */
 const rows = new WeakMap<ChatFile, string>();
+
+const asFiles = new WeakMap<ChatPicture, ChatFile>();
+
+/**
+ * A handed-over picture as a file of Files' list, the same object each time, so the row the
+ * conversation notes for it (`noteRow`) is found again from the list.
+ */
+export function pictureFile(picture: ChatPicture): ChatFile {
+  let file = asFiles.get(picture);
+  if (!file) asFiles.set(picture, (file = { ...picture, name: cleanFileName(picture.alt) }));
+  return file;
+}
 
 /** A file's row in the conversation, or "" when it isn't drawn there. */
 export const rowOf = (file: ChatFile) => rows.get(file) ?? "";

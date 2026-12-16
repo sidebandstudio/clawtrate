@@ -85,7 +85,9 @@ const SCENES: Scene[] = [
     query: `${FILES}&files=empty`,
     ready: async (page) => {
       await expect(filesPanel(page).getByRole("heading", { name: "No files yet" })).toBeVisible();
-      await expect(filesPanel(page).getByRole("heading", { name: "Workspace" })).toBeVisible();
+      await expect(
+        filesPanel(page).getByRole("button", { name: "Otto's workspace, all files, by folder" }),
+      ).toBeVisible();
     },
   },
   {

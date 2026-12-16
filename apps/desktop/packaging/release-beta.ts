@@ -82,6 +82,7 @@ import {
   tarballName,
   type EngineSession,
 } from "./engine-package.ts";
+import { Stopping } from "./engine-stop.ts";
 import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
@@ -730,8 +731,16 @@ export type PackEngine = (
   session: EngineSession,
 ) => Promise<{ team: string }>;
 
+/** The push sender a released engine notifies a closed phone through (docs/development/push-sender.md). */
+export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
+
 export const packEngine: PackEngine = async (runner, version, out, session) => {
-  const deps = { ...ENGINE_DEPS(), runner };
+  const base = ENGINE_DEPS();
+  const deps = {
+    ...base,
+    runner,
+    env: { ...base.env, CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL },
+  };
   await packageEngine(
     { version, targets: [...ENGINE_TARGETS], out, unsigned: false },
     deps,
@@ -1004,7 +1013,7 @@ export interface StartedBuild {
 export type StartBuild = (
   command: string,
   args: string[],
-  options: { env: NodeJS.ProcessEnv },
+  options: { env: NodeJS.ProcessEnv; timeout?: number },
 ) => StartedBuild;
 
 /** Whether any process of the group led by `pid` is left. */
@@ -1023,11 +1032,12 @@ function groupAlive(pid: number): boolean {
  * every other process it started (a stalled notarization included) before the
  * signing folder is removed.
  */
-export const startBuild: StartBuild = (command, args, { env }) => {
+export const startBuild: StartBuild = (command, args, { env, timeout }) => {
   const child = spawn(command, args, {
     cwd: ROOT,
     env,
     detached: true,
+    timeout,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -1230,6 +1240,14 @@ async function prepareLocked(
       process.exit(130);
     });
   };
+  const runBuild = async (...args: Parameters<StartBuild>) => {
+    building = startBuilding(...args);
+    const result = await building.done;
+    building = null;
+    // The signal handler owns cleanup until the whole process group has stopped.
+    if (interrupting) await new Promise(() => undefined);
+    return result;
+  };
   process.on("exit", atExit);
   process.on("SIGINT", interrupted);
   process.on("SIGTERM", interrupted);
@@ -1244,7 +1262,13 @@ async function prepareLocked(
     // The engine for this version, signed with this keychain under this lock. It is made in the
     // signing folder: the build starts only from a version folder that holds nothing yet.
     const engineDir = join(temp, "engine");
-    const engine = await packing(runner, version, engineDir, { signing, folder: temp });
+    const engine = await packing(runner, version, engineDir, {
+      signing,
+      folder: temp,
+      // Both signal handlers must leave the release in charge of waiting for notarytool.
+      stopping: new Stopping(interrupted),
+      submit: (args, timeout) => runBuild(XCRUN, args, { env: process.env, timeout }),
+    });
     // Interrupted while packaging: the handler exits once the folder is removed.
     if (interrupting) await new Promise(() => undefined);
     const engineFeed = join(engineDir, ENGINE_FEED_FILE);
@@ -1254,7 +1278,7 @@ async function prepareLocked(
     } catch (error) {
       stop(`The engine's feed is not this release's: ${(error as Error).message}`);
     }
-    building = startBuilding(
+    const build = await runBuild(
       process.execPath,
       [join(APP_DIR, "packaging/candidate-build.ts"), out, version],
       {
@@ -1265,10 +1289,6 @@ async function prepareLocked(
         }),
       },
     );
-    const build = await building.done;
-    building = null;
-    // Interrupted while building: the handler exits once the folder is removed.
-    if (interrupting) await new Promise(() => undefined);
     restoreList!();
     if (build.status !== 0) {
       // The log is electron-builder's and can name the identity and team; it is not printed.

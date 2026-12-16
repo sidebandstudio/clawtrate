@@ -37,10 +37,28 @@ const choices = (options: unknown): string[] =>
     return valueOf(entry);
   });
 
-/** The first `select` config option of `category`, read as a setting. */
-function optionSetting(options: readonly unknown[], category: string): Setting | undefined {
+/**
+ * The first `select` config option of `category`, read as a setting; else, when the agent names
+ * its id for it, the first `select` option of that id that gives no category.
+ */
+function optionSetting(
+  options: readonly unknown[],
+  category: string,
+  id?: string,
+): Setting | undefined {
+  const byCategory = (option: Record<string, unknown>) => option.category === category;
+  const byId = (option: Record<string, unknown>) =>
+    id !== undefined && option.category === undefined && option.id === id;
+  return pick(options, byCategory) ?? pick(options, byId);
+}
+
+/** The first `select` config option `matches` keeps, read as a setting. */
+function pick(
+  options: readonly unknown[],
+  matches: (option: Record<string, unknown>) => boolean,
+): Setting | undefined {
   for (const option of options) {
-    if (!isRecord(option) || option.category !== category || option.type !== "select") continue;
+    if (!isRecord(option) || !matches(option) || option.type !== "select") continue;
     const configId = text(option.id);
     if (configId === undefined || configId === "") continue;
     const current = text(option.currentValue);
@@ -67,13 +85,17 @@ function modelListSetting(models: unknown): Setting | undefined {
 
 /**
  * The settings a `session/new`, `session/load` or `session/resume` answer gives, or a
- * `config_option_update` (`{ configOptions }`). A config option wins over a model list.
+ * `config_option_update` (`{ configOptions }`). A config option wins over a model list. `ids` are
+ * the agent's own ids for a setting it gives with no category.
  */
-export function readSettings(setup: SessionSetup | undefined): SessionSettings {
+export function readSettings(
+  setup: SessionSetup | undefined,
+  ids: Partial<Record<SettingName, string>> = {},
+): SessionSettings {
   const options = Array.isArray(setup?.configOptions) ? setup.configOptions : [];
-  const model = optionSetting(options, "model") ?? modelListSetting(setup?.models);
-  const mode = optionSetting(options, "mode");
-  const effort = optionSetting(options, "thought_level");
+  const model = optionSetting(options, "model", ids.model) ?? modelListSetting(setup?.models);
+  const mode = optionSetting(options, "mode", ids.mode);
+  const effort = optionSetting(options, "thought_level", ids.effort);
   return { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(effort ? { effort } : {}) };
 }
 

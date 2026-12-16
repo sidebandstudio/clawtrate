@@ -7,7 +7,7 @@
 // Back finds its query, scope, results and scroll as they were; so does a chat under the task its
 // Messaged card opened, so Back finds it where it was, the card still open.
 
-import type { ConnectionError, Task, ThreadLink } from "@clawtrate/core";
+import type { Bot, ConnectionError, Task, ThreadLink } from "@clawtrate/core";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { canWrite } from "../../../packages/ui/src/access.ts";
@@ -51,6 +51,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { ImportSheet } from "./components/BotCopy.tsx";
+import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { NewTask } from "./screens/NewTask.tsx";
@@ -212,6 +213,9 @@ function Screens({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  // Held here, not on the profile: the bot leaves the list at `bot.remove`, before its folder's
+  // purge answers, and the sheet has to stay to say how that went.
+  const [deleting, setDeleting] = useState<{ bot: Bot; name: string } | null>(null);
   const [, updateSetup] = useReducer((version: number) => version + 1, 0);
   const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
   useEffect(() => {
@@ -1127,6 +1131,14 @@ function Screens({
                 }
                 onUsage={() => setRoute({ ...profile, page: "usage" })}
                 onFiles={() => setRoute({ ...profile, page: "files" })}
+                onDelete={(name) => setDeleting({ bot: profileBot, name })}
+                tasks={{
+                  seen,
+                  now,
+                  onOpen: (key) => selectTask({ botId: profile.botId, key }, profile),
+                  onNew: canWrite(state.connection) ? () => newForBot(profile.botId) : undefined,
+                  onAll: () => setRoute({ name: "bot", botId: profile.botId }),
+                }}
               />
             </BackLayer>
           ),
@@ -1231,6 +1243,15 @@ function Screens({
             setImportOpen(false);
             if (open !== null) openBot(open);
           }}
+        />
+      )}
+      {deleting && (
+        <DeleteBotSheet
+          key={deleting.bot.id}
+          bot={deleting.bot}
+          name={deleting.name}
+          state={state}
+          onClose={() => setDeleting(null)}
         />
       )}
       {show.list === "home" && (

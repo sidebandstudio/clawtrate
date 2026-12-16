@@ -185,7 +185,7 @@ for (const size of [WIDE, PHONE]) {
     test("F-307: the head at the pane's narrowest holds its actions, the zoom and the page field under the pages, and matches its baseline", async ({
       page,
     }) => {
-      await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+      await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
       await openGuide(page);
       // The zoom and the page field stand in the bar under the pages, where they act: the head
       // has room for its own actions, and nothing goes to More.
@@ -313,8 +313,8 @@ test.describe("pdf viewer behaviour", () => {
     // Back to the list: the pane's own width.
     await reader(page).getByRole("button", { name: /^Back/ }).first().click();
     await expect(reader(page)).toHaveCount(0);
-    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(360);
-    await expect(edge).toHaveAttribute("aria-valuenow", "360");
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(392);
+    await expect(edge).toHaveAttribute("aria-valuenow", "392");
   });
 
   test("F-307: the pane follows the divider while it is held, and a window made narrower mid-drag leaves the conversation its minimum", async ({
@@ -367,7 +367,7 @@ test.describe("pdf viewer behaviour", () => {
     await page.keyboard.press("ArrowLeft");
     await expect(edge).toHaveAttribute("aria-valuenow", "696");
     await page.keyboard.press("Home");
-    await expect(edge).toHaveAttribute("aria-valuenow", "360");
+    await expect(edge).toHaveAttribute("aria-valuenow", "392");
     await page.keyboard.press("End");
     const main = (await page.locator(".main-pane").boundingBox())!.width;
     const widest = String(Math.floor(main - 440));

@@ -1,0 +1,299 @@
+// The Work pane's Instructions tab: AGENTS.md typed in and saved through the bot's file write, a
+// save that fails keeping what was typed, and what isn't the person's to edit drawn as text, never
+// as a field. Mounted through the real component on a stand-in bridge. Every name is made up.
+import { GUIDES_SECTION, type ClawtrateBridge, type InstructionRead } from "@clawtrate/core";
+import { createRequire } from "node:module";
+import { createElement } from "react";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Instance = {
+  type: unknown;
+  props: Record<string, unknown> & { children?: unknown };
+  findAll(test: (node: Instance) => boolean): Instance[];
+};
+type Renderer = { root: Instance; unmount(): void };
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const GUIDE = "<!-- clawtrate:guides -->\nKeep keys out of files.\n<!-- /clawtrate:guides -->\n\n";
+const read = (name: InstructionRead["name"], text: string, guide = ""): InstructionRead => ({
+  name,
+  missing: false,
+  hash: "0".repeat(64),
+  guide,
+  text,
+  tooLong: false,
+  lines: text.split("\n").length,
+  updatedAt: null,
+});
+const connection = {
+  status: "connected",
+  gatewayId: "engine-a",
+  target: 1,
+  connectedAt: 1,
+  canAdmin: true,
+  engine: true,
+  gatewayUrl: null,
+  deviceId: null,
+};
+const state = {
+  connection,
+  discovery: { botsRead: { gatewayId: "engine-a", target: 1, connectedAt: 1 } },
+  accounts: { bindings: [] },
+};
+let guide = "";
+let failWrite: string | null = null;
+const writes: { name: string; content: string }[] = [];
+const bridge = {
+  invoke: async (command: { type: string; name?: InstructionRead["name"]; content?: string }) => {
+    if (command.type === "readBotInstructions")
+      return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", "Calm.")];
+    if (command.type === "writeBotInstruction") {
+      if (failWrite !== null) throw new Error(failWrite);
+      writes.push({ name: command.name!, content: command.content! });
+      return { outcome: "written", file: read(command.name!, command.content!), at: 1 };
+    }
+    throw new Error(command.type);
+  },
+} as unknown as ClawtrateBridge;
+vi.mock("../src/bridge.tsx", () => ({
+  useBridge: () => bridge,
+  useClawtrateState: () => state,
+}));
+
+const storage = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => storage.get(key) ?? null,
+  setItem: (key: string, value: string) => void storage.set(key, value),
+  removeItem: (key: string) => void storage.delete(key),
+});
+vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+afterAll(() => vi.unstubAllGlobals());
+
+let tree: Renderer | null = null;
+beforeEach(() => {
+  storage.clear();
+  writes.length = 0;
+  failWrite = null;
+  guide = "";
+  connection.canAdmin = true;
+});
+afterEach(async () => {
+  if (tree) await act(async () => tree!.unmount());
+  tree = null;
+});
+
+async function open() {
+  if (tree) await act(async () => tree!.unmount());
+  vi.resetModules();
+  const tab = await import("../src/work/InstructionsTab.tsx");
+  await act(async () => {
+    tree = create(
+      createElement(tab.InstructionsTab, {
+        botId: "pip",
+        name: "Pip",
+        connection: connection as never,
+        info: { readOnly: false } as never,
+        visible: true,
+        announce: () => {},
+      }),
+      { createNodeMock: () => ({ focus() {}, querySelector: () => null }) },
+    );
+  });
+  return tab;
+}
+const all = (test: (node: Instance) => boolean) => tree!.root.findAll(test);
+const fields = () => all((node) => node.type === "textarea");
+const field = () => fields()[0]!;
+const button = (words: string) =>
+  all((node) => node.type === "button" && [node.props.children].flat().includes(words))[0];
+const type = (text: string) =>
+  act(async () =>
+    (field().props.onChange as (event: unknown) => void)({ target: { value: text } }),
+  );
+const press = (words: string) => act(async () => (button(words)!.props.onClick as () => void)());
+/** A node's own words, its icons left out. */
+const text = (node: Instance): string =>
+  [node.props.children]
+    .flat()
+    .filter((child) => typeof child === "string")
+    .join("");
+
+describe("F-772: the Instructions tab", () => {
+  it("AGENTS.md is typed in, then saved through the bot's file write", async () => {
+    await open();
+    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
+    expect(field().props.value).toBe("Waters the beds.");
+    expect(button("Save")!.props.disabled).toBe(true);
+    await type("Plans my week.");
+    expect(button("Save")!.props.disabled).toBe(false);
+    expect(button("Cancel")!.props.disabled).toBe(false);
+    await press("Save");
+    expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
+    expect(button("Save")!.props.disabled).toBe(true);
+    const status = all((node) => node.props.role === "status" && node.type === "span");
+    expect(status.map(text).join("")).toContain("Saved");
+  });
+
+  it("Cancel drops what was typed, and a reopened tab shows the file as read", async () => {
+    await open();
+    await type("Plans my week.");
+    await press("Cancel");
+    expect(field().props.value).toBe("Waters the beds.");
+    await open();
+    expect(field().props.value).toBe("Waters the beds.");
+  });
+
+  it("what was typed stays when the tab closes and opens again, unsaved", async () => {
+    const before = await open();
+    await type("Plans my week.");
+    expect(before.FILE_ABOUT["AGENTS.md"]).toBe("Applies to all tasks");
+    await open();
+    expect(field().props.value).toBe("Plans my week.");
+    expect(button("Save")!.props.disabled).toBe(false);
+  });
+
+  it("a save that fails says so and keeps the text typed", async () => {
+    await open();
+    await type("Plans my week.");
+    failWrite = "The engine refused the write.";
+    await press("Save");
+    expect(writes).toEqual([]);
+    expect(field().props.value).toBe("Plans my week.");
+    const alert = all((node) => node.props.role === "alert")[0]!;
+    expect([alert.props.children].flat().join("")).toContain("The engine refused the write.");
+    expect(button("Save")!.props.disabled).toBe(false);
+  });
+
+  it("without admin access the file is text, read only, with no field and no Save", async () => {
+    connection.canAdmin = false;
+    await open();
+    expect(fields()).toHaveLength(0);
+    expect(button("Save")).toBeUndefined();
+    const lock = all((node) => node.props.className === "ins-lock")[0]!;
+    expect(lock).toBeDefined();
+  });
+
+  it("Clawtrate's own part of the file is read only, apart from the field, and never saved over", async () => {
+    guide = GUIDE;
+    await open();
+    // The field holds only the person's text.
+    expect(field().props.value).toBe("Waters the beds.");
+    const guidance = all((node) => node.props["data-testid"] === "instructions-guidance")[0]!;
+    expect(guidance).toBeDefined();
+    await act(async () =>
+      (guidance.findAll((node) => node.type === "button")[0]!.props.onClick as () => void)(),
+    );
+    const shown = guidance.findAll((node) => node.type === "pre")[0]!;
+    expect(String(shown.props.children)).toContain("Keep keys out of files.");
+    expect(guidance.findAll((node) => node.type === "textarea")).toHaveLength(0);
+    // A save writes Clawtrate's part back in front of the person's text, as it was read.
+    await type("Plans my week.");
+    await press("Save");
+    expect(writes).toEqual([{ name: "AGENTS.md", content: `${GUIDE}Plans my week.` }]);
+  });
+
+  it("Clawtrate's part reads as formatted text, without its markers or notice", async () => {
+    guide = `${GUIDES_SECTION}\n`;
+    // Markdown listens for copies on the page; this test has no page.
+    vi.stubGlobal("document", { addEventListener: () => {}, activeElement: null });
+    await open();
+    const guidance = all((node) => node.props["data-testid"] === "instructions-guidance")[0]!;
+    await act(async () =>
+      (guidance.findAll((node) => node.type === "button")[0]!.props.onClick as () => void)(),
+    );
+    const words = (node: Instance): string =>
+      typeof node === "string"
+        ? node
+        : ((node as unknown as { children?: unknown[] }).children ?? [])
+            .map((child) => words(child as Instance))
+            .join("");
+    const text = words(guidance);
+    expect(text).toContain("Clawtrate keeps this part of AGENTS.md separate from your edits.");
+    expect(text).not.toContain("<!--");
+    expect(text).not.toContain("clawtrate:guides");
+    expect(guidance.findAll((node) => node.type === "pre")).toHaveLength(0);
+    const heading = guidance.findAll((node) => node.type === "h2")[0]!;
+    expect(words(heading)).toBe("How you talk to your person");
+    expect(guidance.findAll((node) => node.type === "textarea")).toHaveLength(0);
+    vi.stubGlobal("document", undefined);
+  });
+
+  it("with no part of Clawtrate's in the file (as on the engine), nothing read only is shown", async () => {
+    await open();
+    expect(all((node) => node.props["data-testid"] === "instructions-guidance")).toHaveLength(0);
+  });
+
+  it("Personality opens SOUL.md in its own sheet, and Back returns", async () => {
+    await open();
+    await act(async () =>
+      (all((node) => node.props["data-open"] === "SOUL.md")[0]!.props.onClick as () => void)(),
+    );
+    expect(field().props["aria-label"]).toBe("Edit SOUL.md");
+    expect(field().props.value).toBe("Calm.");
+    await act(async () =>
+      (
+        all((node) => node.props["aria-label"] === "Back to instructions")[0]!.props
+          .onClick as () => void
+      )(),
+    );
+    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
+  });
+});
+
+describe("F-772: the editor's width", () => {
+  it("Expand editor asks for the wide pane, and Restore width gives it back", async () => {
+    const asked: boolean[] = [];
+    vi.resetModules();
+    const tab = await import("../src/work/InstructionsTab.tsx");
+    const draw = (wide: boolean) =>
+      createElement(tab.InstructionsTab, {
+        botId: "pip",
+        name: "Pip",
+        connection: connection as never,
+        info: { readOnly: false } as never,
+        visible: true,
+        announce: () => {},
+        wide,
+        onWide: (next: boolean) => void asked.push(next),
+      });
+    await act(async () => {
+      tree = create(draw(false), {
+        createNodeMock: () => ({ focus() {}, querySelector: () => null }),
+      });
+    });
+    const named = (name: string) => all((node) => node.props["aria-label"] === name)[0];
+    await act(async () => (named("Expand editor")!.props.onClick as () => void)());
+    expect(asked).toEqual([true]);
+    await act(async () => (tree as unknown as { update(e: unknown): void }).update(draw(true)));
+    expect(named("Restore width")!.props["aria-pressed"]).toBe(true);
+    await act(async () => (named("Restore width")!.props.onClick as () => void)());
+    expect(asked).toEqual([true, false]);
+  });
+});
+
+describe("F-772: the sheet's status line", () => {
+  it("says read only first, then saving, unsaved, saved, and what to do", async () => {
+    const { sheetStatus } = await import("../src/work/InstructionsTab.tsx");
+    const base = {
+      canEdit: true,
+      tooLong: false,
+      unsaved: false,
+      saving: false,
+      saved: false,
+      preview: false,
+    };
+    expect(sheetStatus({ ...base, canEdit: false, unsaved: true })).toBe("Read only");
+    expect(sheetStatus({ ...base, tooLong: true })).toBe("Read only");
+    expect(sheetStatus({ ...base, saving: true, unsaved: true })).toBe("Saving…");
+    expect(sheetStatus({ ...base, unsaved: true, saved: true })).toBe("Unsaved changes");
+    expect(sheetStatus({ ...base, saved: true })).toBe("Saved");
+    expect(sheetStatus({ ...base, preview: true })).toBe("Preview");
+    expect(sheetStatus(base)).toBe("Type to edit");
+  });
+});

@@ -57,6 +57,7 @@ export type RoutineParams = {
   fail?: string | null;
   olderFail?: boolean;
   calendar?: "fail" | "partial" | null;
+  history?: "fail" | null;
   save?: "refused" | "noanswer" | "conflict" | "changed" | null;
   pause?: "fail" | null;
   run?: "already" | "fail" | "held" | null;
@@ -87,6 +88,7 @@ export function routineParams(params: URLSearchParams): RoutineParams {
     fail: params.get("routinefail"),
     olderFail: params.get("olderruns") === "fail",
     calendar: calendar === "fail" || calendar === "partial" ? calendar : null,
+    history: oneOf(params.get("history"), ["fail"] as const),
     save: oneOf(params.get("save"), ["refused", "noanswer", "conflict", "changed"] as const),
     pause: oneOf(params.get("pause"), ["fail"] as const),
     run: oneOf(params.get("run"), ["already", "fail", "held"] as const),
@@ -776,6 +778,23 @@ export function routineCommands(now: number, params: RoutineParams) {
             runs: runs.slice(command.offset, next),
             nextOffset: next < runs.length ? next : null,
           };
+        });
+      }
+      case "readRoutineHistory": {
+        if (params.history === "fail")
+          return Promise.reject(new Error("The engine didn't answer in time."));
+        const all = get()
+          .routines.routines.filter(
+            (each) => command.botId === null || each.botId === command.botId,
+          )
+          .flatMap((each) =>
+            runsOf(each).map((run) => ({ ...run, name: each.name, botId: each.botId })),
+          )
+          .sort((a, b) => b.runAt - a.runAt);
+        const next = command.offset + 20;
+        return Promise.resolve({
+          runs: all.slice(command.offset, next),
+          nextOffset: next < all.length ? next : null,
         });
       }
       case "readCalendarRuns":

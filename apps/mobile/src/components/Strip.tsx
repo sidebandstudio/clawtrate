@@ -41,7 +41,7 @@ import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { Dot, lineHeight, Txt, type DotTone } from "./ui.tsx";
+import { Dot, lineHeight, secondaryLine, Txt, type DotTone } from "./ui.tsx";
 import { phoneMachine } from "../presentation/gateway-state.ts";
 
 /** Remember each task's drop for the lifetime of the shell. */
@@ -219,6 +219,7 @@ export function StatusStrip({
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+        ...secondaryLine(c),
       })}
     >
       {/* Down while closed, up while the message shows under the strip. */}
@@ -241,6 +242,7 @@ export function StatusStrip({
         borderRadius: 999,
         justifyContent: "center",
         backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+        ...secondaryLine(c),
       })}
     >
       <Txt size={S["text-sm"]} weight="medium">

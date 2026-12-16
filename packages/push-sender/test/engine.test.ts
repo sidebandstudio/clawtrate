@@ -182,7 +182,11 @@ describe("the engine through the push sender", () => {
       "apns-push-type": "alert",
     });
     expect(payload).toEqual({
-      aps: { alert: { title: "Clawtrate", body: "Finished." }, sound: "default" },
+      aps: {
+        alert: { title: "Clawtrate", body: "Finished." },
+        sound: "default",
+        "mutable-content": 1,
+      },
       engineId: engine.engineId,
       botId,
       taskId,

@@ -1,0 +1,770 @@
+// The theme designer: the question it asks, how it reads the answer (untrusted, like an imported
+// file), its conversation's states, and the card as each state draws it. The appearance store is a
+// stand-in here (`host`): the designer works out no colours and keeps no themes of its own.
+import {
+  initialAccountsState,
+  initialState,
+  type AccountsState,
+  type AgentAskEnd,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { createAppearanceStore, type AppearanceHost } from "../src/appearance/store.ts";
+import { storeHost } from "../src/appearance/designer/store-host.ts";
+import { CloseSettings } from "../src/settings-close.ts";
+import {
+  hexOf,
+  readTheme,
+  THEME_NAME_MAX_CHARS,
+  THEME_SCHEMA,
+  themeQuestion,
+  UNNAMED_THEME,
+} from "../src/appearance/designer/answer.ts";
+import { askableOf } from "../src/appearance/designer/choices.ts";
+import type {
+  DesignedTheme,
+  ThemeColours,
+  ThemeDesignerHost,
+} from "../src/appearance/designer/host.ts";
+import {
+  ASK_TIME_LIMIT_MS,
+  createDesignerSession,
+  designerSession,
+  NO_THEME,
+  SURPRISE_QUESTION,
+  TOO_LONG,
+  type DesignerClock,
+} from "../src/appearance/designer/session.ts";
+import {
+  COST_LINE,
+  DesignerCard,
+  NO_AGENT_LINE,
+} from "../src/appearance/designer/ThemeDesigner.tsx";
+
+const SIX: ThemeColours = {
+  background: "#101828",
+  sidebar: "#0b1220",
+  accent: "#d4a84b",
+  messages: "#26334d",
+  text: "#f2ede1",
+  secondary: "#7d93c7",
+};
+const PALE: ThemeColours = { ...SIX, background: "#f7f3ea", text: "#1d2433" };
+const MIDNIGHT = { name: "Midnight Gold", light: PALE, dark: SIX };
+
+describe("F-775: the question", () => {
+  it("is the person's words alone, and never goes into the shape asked for", () => {
+    const words = 'midnight blue"}, "evil": {"type": "string';
+    expect(themeQuestion(`  ${words}  `)).toBe(words);
+    expect(JSON.stringify(THEME_SCHEMA)).not.toContain("midnight");
+  });
+
+  it("carries the theme in use after the words when it refines one", () => {
+    const asked = themeQuestion("darken the sidebar", MIDNIGHT);
+    expect(asked.startsWith("darken the sidebar\n\nThe theme in use now:\n")).toBe(true);
+    expect(JSON.parse(asked.split("\n").at(-1)!)).toEqual(MIDNIGHT);
+  });
+
+  it("asks for a name and six hex colours for each appearance", () => {
+    const shape = THEME_SCHEMA as {
+      required: string[];
+      properties: Record<string, { required?: string[] }>;
+    };
+    expect(shape.required).toEqual(["name", "light", "dark"]);
+    for (const side of ["light", "dark"]) {
+      expect(shape.properties[side]!.required).toEqual([
+        "background",
+        "sidebar",
+        "accent",
+        "messages",
+        "text",
+        "secondary",
+      ]);
+    }
+  });
+});
+
+describe("F-775: the answer, which is untrusted", () => {
+  const withDark = (dark: Record<string, unknown>) => ({ name: "Bad", light: PALE, dark });
+
+  it("is read into a theme, every colour written again by this code", () => {
+    const answer = {
+      name: "Midnight Gold",
+      light: { ...PALE, accent: "D4A84B" },
+      dark: { ...SIX, accent: "#Fa3" },
+    };
+    expect(readTheme(answer)).toEqual({
+      name: "Midnight Gold",
+      light: { ...PALE, accent: "#d4a84b" },
+      dark: { ...SIX, accent: "#ffaa33" },
+    });
+    expect(hexOf("  #ABCDEF ")).toBe("#abcdef");
+  });
+
+  it("refuses a url(...) value, which would fetch from outside", () => {
+    expect(
+      readTheme(withDark({ ...SIX, background: "url(https://example.com/x.png)" })),
+    ).toBeUndefined();
+  });
+
+  it("refuses a var(...) value", () => {
+    expect(readTheme(withDark({ ...SIX, accent: "var(--accent)" }))).toBeUndefined();
+  });
+
+  it("refuses a value with ; or }", () => {
+    expect(readTheme(withDark({ ...SIX, text: "#ffffff; background: red" }))).toBeUndefined();
+    expect(readTheme(withDark({ ...SIX, text: "#fff}" }))).toBeUndefined();
+  });
+
+  it("refuses an answer with a colour missing", () => {
+    const { secondary: _, ...five } = SIX;
+    expect(readTheme(withDark(five))).toBeUndefined();
+    expect(readTheme({ name: "One side", dark: SIX })).toBeUndefined();
+  });
+
+  it("drops an extra key", () => {
+    const read = readTheme({
+      ...MIDNIGHT,
+      css: "body{}",
+      dark: { ...SIX, glow: "#ffffff" },
+    }) as DesignedTheme;
+    expect(Object.keys(read)).toEqual(["name", "light", "dark"]);
+    expect(Object.keys(read.dark)).toEqual(Object.keys(SIX));
+  });
+
+  it("cuts a name of 500 characters", () => {
+    const read = readTheme({ ...MIDNIGHT, name: "a".repeat(500) }) as DesignedTheme;
+    expect(read.name).toBe("a".repeat(THEME_NAME_MAX_CHARS));
+  });
+
+  it("takes control characters out of a name, and gives one with nothing left a plain name", () => {
+    const read = readTheme({ ...MIDNIGHT, name: "Mid\u0000night\n‮Gold​" });
+    expect((read as DesignedTheme).name).toBe("Mid night Gold");
+    expect((readTheme({ ...MIDNIGHT, name: "\u0007\n" }) as DesignedTheme).name).toBe(
+      UNNAMED_THEME,
+    );
+  });
+
+  it("refuses an answer that is not JSON", () => {
+    expect(readTheme("Midnight blue would look lovely here.")).toBeUndefined();
+    expect(readTheme(["not", "a", "theme"])).toBeUndefined();
+  });
+
+  it("accepts an answer inside one code fence, as the engine does", () => {
+    expect(readTheme("```json\n" + JSON.stringify(MIDNIGHT) + "\n```")).toEqual(MIDNIGHT);
+  });
+});
+
+/** A stand-in for the appearance store: what it was asked to keep, refine and undo, in order. */
+function fakeHost(refused?: string, inUse: DesignedTheme = MIDNIGHT) {
+  const did: string[] = [];
+  let kept = 0;
+  let current = inUse;
+  /** Whether the theme in use is one of the person's, which a refinement saves over. */
+  let own = false;
+  const host: ThemeDesignerHost = {
+    current: () => current,
+    keep(theme) {
+      if (refused !== undefined) return { refused };
+      // The store names a theme apart from those it has, as a taken name gets a number.
+      const name = ++kept === 1 ? theme.name : `${theme.name} ${kept}`;
+      did.push(`keep ${name}`);
+      const before = current;
+      current = { ...theme, name };
+      own = true;
+      return {
+        name,
+        undo: () => {
+          did.push(`undo ${name}`);
+          current = before;
+        },
+      };
+    },
+    refine(theme) {
+      if (refused !== undefined) return { refused };
+      const copied = !own;
+      const name = copied ? `${current.name} copy` : current.name;
+      did.push(`refine ${name}`);
+      const before = current;
+      current = { ...theme, name };
+      own = true;
+      return {
+        name,
+        copied,
+        undo: () => {
+          did.push(`undo ${name}`);
+          current = before;
+        },
+      };
+    },
+  };
+  return { host, did };
+}
+
+/** A bridge whose questions wait until the test answers them, and the commands it was sent. */
+function heldBridge() {
+  const sent: BridgeCommand[] = [];
+  const waiting: ((end: AgentAskEnd) => void)[] = [];
+  const invoke = vi.fn((command: BridgeCommand) => {
+    sent.push(command);
+    if (command.type === "askAgent") return new Promise((resolve) => waiting.push(resolve));
+    return Promise.resolve(undefined);
+  });
+  const answer = (end: AgentAskEnd) => waiting.shift()!(end);
+  return { bridge: { invoke } as unknown as ClawtrateBridge, sent, answer };
+}
+
+function manualClock() {
+  const timers: { at: number; run: () => void }[] = [];
+  let now = 0;
+  const clock: DesignerClock = {
+    after(ms, run) {
+      const timer = { at: now + ms, run };
+      timers.push(timer);
+      return () => void timers.splice(timers.indexOf(timer), 1);
+    },
+  };
+  const advance = (ms: number) => {
+    now += ms;
+    for (const timer of timers.filter((each) => each.at <= now)) {
+      timers.splice(timers.indexOf(timer), 1);
+      timer.run();
+    }
+  };
+  return { clock, advance };
+}
+
+const CHOICE = { subscription: "claude", model: "sonnet" };
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("F-775: the conversation", () => {
+  it("asks the chosen agent once, with the shape, and puts the theme in use", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue with soft gold accents");
+    const asking = session.ask(host, CHOICE);
+    expect(session.get()).toMatchObject({ asking: true });
+    expect(sent).toEqual([
+      {
+        type: "askAgent",
+        subscription: "claude",
+        model: "sonnet",
+        prompt: "midnight blue with soft gold accents",
+        schema: THEME_SCHEMA,
+      },
+    ]);
+    // Nothing else is sent while one is out.
+    session.type("something else");
+    await session.ask(host, CHOICE);
+    expect(sent).toHaveLength(1);
+    answer({ answer: MIDNIGHT });
+    await asking;
+    expect(did).toEqual(["keep Midnight Gold"]);
+    expect(session.get()).toMatchObject({
+      asking: false,
+      question: "",
+      failure: "",
+      turns: [
+        { text: "midnight blue with soft gold accents", reply: "Created and saved Midnight Gold." },
+      ],
+    });
+  });
+
+  it("refines the theme in use: it goes with the question, and the answer is saved over it", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const first = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await first;
+    expect(session.refining()).toBe(true);
+    session.type("keep the gold, darken the sidebar");
+    const second = session.ask(host, CHOICE);
+    answer({ answer: { ...MIDNIGHT, name: "Other", dark: { ...SIX, sidebar: "#05080f" } } });
+    await second;
+    expect((sent[1] as { prompt: string }).prompt).toBe(
+      themeQuestion("keep the gold, darken the sidebar", MIDNIGHT),
+    );
+    // Same theme, same name.
+    expect(did).toEqual(["keep Midnight Gold", "refine Midnight Gold"]);
+    expect(session.get().turns.at(-1)?.reply).toBe("Updated and saved Midnight Gold.");
+    // Undo puts the earlier colours back, then takes the theme away.
+    session.undo();
+    session.undo();
+    expect(did.slice(2)).toEqual(["undo Midnight Gold", "undo Midnight Gold"]);
+  });
+
+  it("says a copy was made when the theme it refines is a built-in one", async () => {
+    const { bridge, answer } = heldBridge();
+    // The session has made a theme, then the person chose a built-in one in the gallery.
+    const { host } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const first = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await first;
+    const builtIn = fakeHost(undefined, { ...MIDNIGHT, name: "Ocean" }).host;
+    session.type("warmer");
+    const second = session.ask(builtIn, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await second;
+    expect(session.get().turns.at(-1)?.reply).toBe("Created and saved Ocean copy.");
+  });
+
+  it("asks for a surprise: a new theme of the agent's choosing, the box left as it is", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("half typed");
+    const asking = session.surprise(host, CHOICE);
+    expect(sent[0]).toMatchObject({
+      type: "askAgent",
+      prompt: SURPRISE_QUESTION,
+      schema: THEME_SCHEMA,
+    });
+    answer({ answer: { ...MIDNIGHT, name: "Tidepool" } });
+    await asking;
+    expect(did).toEqual(["keep Tidepool"]);
+    expect(session.get()).toMatchObject({
+      question: "half typed",
+      turns: [{ text: "Surprise me", reply: "Created and saved Tidepool." }],
+    });
+  });
+
+  it("starts over with New, and Undo puts back what was in use, one theme at a time", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const first = session.ask(host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await first;
+    session.startNew();
+    expect(session.get()).toMatchObject({ fresh: true, turns: [] });
+    expect(session.refining()).toBe(false);
+    session.type("a foggy morning");
+    const second = session.ask(host, CHOICE);
+    expect((sent[1] as { prompt: string }).prompt).toBe("a foggy morning");
+    answer({ answer: { ...MIDNIGHT, name: "Fog" } });
+    await second;
+    expect(did).toEqual(["keep Midnight Gold", "keep Fog 2"]);
+    session.undo();
+    session.undo();
+    expect(did).toEqual(["keep Midnight Gold", "keep Fog 2", "undo Fog 2", "undo Midnight Gold"]);
+    expect(session.get().kept).toEqual([]);
+  });
+
+  it("shows the store's own line when it won't keep the theme, and applies nothing", async () => {
+    const { bridge, answer } = heldBridge();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const asking = session.ask(fakeHost("Name your theme using 1–48 characters.").host, CHOICE);
+    answer({ answer: MIDNIGHT });
+    await asking;
+    expect(session.get()).toMatchObject({
+      failure: "Name your theme using 1–48 characters.",
+      kept: [],
+      question: "midnight blue",
+    });
+  });
+
+  it("is stopped: the engine is told, nothing is applied, and what was typed stays", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const asking = session.ask(host, CHOICE);
+    session.stop();
+    expect(sent.at(-1)).toEqual({ type: "stopAskingAgent" });
+    answer({ refused: "The question was stopped." });
+    await asking;
+    expect(did).toEqual([]);
+    expect(session.get()).toMatchObject({ asking: false, failure: "", question: "midnight blue" });
+  });
+
+  it("says it took too long at the time limit, keeps the words, and stops the question", async () => {
+    const { bridge, sent, answer } = heldBridge();
+    const { clock, advance } = manualClock();
+    const session = createDesignerSession(bridge, clock);
+    session.type("midnight blue");
+    const asking = session.ask(fakeHost().host, CHOICE);
+    advance(ASK_TIME_LIMIT_MS);
+    expect(sent.at(-1)).toEqual({ type: "stopAskingAgent" });
+    answer({ refused: "The question was stopped." });
+    await asking;
+    expect(session.get()).toMatchObject({
+      asking: false,
+      failure: TOO_LONG,
+      question: "midnight blue",
+    });
+  });
+
+  it("shows the engine's plain refusal, and one line for an answer refused or missing", async () => {
+    const { bridge, answer } = heldBridge();
+    const { host, did } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    let asking = session.ask(host, CHOICE);
+    answer({ refused: "Codex is signed out. Sign in under Providers." });
+    await asking;
+    expect(session.get().failure).toBe("Codex is signed out. Sign in under Providers.");
+    asking = session.ask(host, CHOICE);
+    answer({ answer: { name: "Bad", light: PALE, dark: { ...SIX, accent: "url(https://x)" } } });
+    await asking;
+    expect(session.get()).toMatchObject({ failure: NO_THEME, question: "midnight blue" });
+    for (const line of [
+      "The answer wasn't in the shape asked for.",
+      "The answer was too long.",
+      "Codex gave no answer.",
+    ]) {
+      asking = session.ask(host, CHOICE);
+      answer({ refused: line });
+      await asking;
+      expect(session.get().failure).toBe(NO_THEME);
+    }
+    expect(did).toEqual([]);
+  });
+
+  it("never shows a reason of the wire itself, only the engine's plain lines", async () => {
+    const { bridge, answer } = heldBridge();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    for (const reason of ["failed", "unknown call", "not allowed", "too large"]) {
+      const asking = session.ask(fakeHost().host, CHOICE);
+      answer({ refused: reason });
+      await asking;
+      expect(session.get().failure).toBe(NO_THEME);
+    }
+  });
+
+  it("says no theme came back when the call itself fails, with nothing of its error", async () => {
+    const invoke = vi.fn(() => Promise.reject(new Error("socket closed at /secret/path")));
+    const session = createDesignerSession({ invoke } as unknown as ClawtrateBridge);
+    session.type("midnight blue");
+    await session.ask(fakeHost().host, CHOICE);
+    expect(session.get().failure).toBe(NO_THEME);
+  });
+});
+
+const askableAccounts = (): AccountsState => ({
+  ...initialAccountsState,
+  status: "ready",
+  accounts: [
+    {
+      id: "codex:codex",
+      provider: "codex",
+      label: "Default",
+      title: "Your ChatGPT plan",
+      subscription: "codex",
+    },
+    { id: "kiro:kiro", provider: "kiro", label: "Default", title: "Kiro", subscription: "kiro" },
+    {
+      id: "claude:claude",
+      provider: "claude",
+      label: "Default",
+      title: "Your Claude plan",
+      subscription: "claude",
+    },
+    {
+      id: "claude:work",
+      provider: "claude",
+      label: "Work",
+      title: "Work",
+      nameMax: 64,
+      subscription: "work",
+    },
+  ].map((account) => ({
+    type: null,
+    status: "ok",
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+    ...account,
+  })) as AccountsState["accounts"],
+  models: [
+    {
+      provider: "claude",
+      id: "default",
+      name: "Claude Code's default",
+      available: true,
+      levels: [],
+      defaultLevel: null,
+    },
+    {
+      provider: "claude",
+      id: "sonnet",
+      name: "Sonnet",
+      available: true,
+      levels: [],
+      defaultLevel: null,
+    },
+    {
+      provider: "codex",
+      id: "gpt-6-luna",
+      name: "Luna",
+      available: true,
+      levels: [],
+      defaultLevel: null,
+    },
+  ],
+});
+
+describe("F-775: the picker", () => {
+  it("lists only what the engine says can be asked, Claude Code first, without the default stand-in", () => {
+    expect(askableOf(askableAccounts(), ["codex", "claude", "work"])).toEqual([
+      { subscription: "claude", name: "Claude Code", models: [{ id: "sonnet", name: "Sonnet" }] },
+      {
+        subscription: "work",
+        name: "Claude Code · Work",
+        models: [{ id: "sonnet", name: "Sonnet" }],
+      },
+      { subscription: "codex", name: "Codex", models: [{ id: "gpt-6-luna", name: "Luna" }] },
+    ]);
+    // Kiro's subscription is listed in Providers, but the engine can't ask it.
+    expect(askableOf(askableAccounts(), ["codex"]).map((each) => each.subscription)).toEqual([
+      "codex",
+    ]);
+  });
+});
+
+function render(bridge: ClawtrateBridge, askableIds: string[], host = fakeHost().host) {
+  const state: ClawtrateState = { ...initialState, accounts: askableAccounts() };
+  // The same bridge object: the designer's conversation is the one this bridge has.
+  const full = Object.assign(bridge, { getState: () => state, subscribe: () => () => {} });
+  return renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge: full,
+      children: createElement(DesignerCard, { host, askableIds }),
+    }),
+  );
+}
+
+describe("F-775: the card", () => {
+  it("at rest: the box, the picker on the first agent that can be asked, and the cost line", () => {
+    const html = render(heldBridge().bridge, ["claude", "codex"]);
+    expect(html).toContain("Theme designer");
+    expect(html).toContain('aria-label="Describe a theme"');
+    expect(html).toContain("Describe a theme, like “midnight blue with soft gold accents”");
+    expect(html).toContain('aria-label="Choose theme model: Claude Code, Sonnet"');
+    expect(html).toContain(COST_LINE);
+    expect(html).toContain('aria-label="Apply and save theme"');
+    expect(html).not.toContain("Undo");
+  });
+
+  it("with nothing that can be asked, says which agents can design one", () => {
+    const html = render(heldBridge().bridge, []);
+    expect(html).toContain(NO_AGENT_LINE);
+    expect(html).not.toContain("Describe a theme,");
+  });
+
+  it("while a question is out: the box held, Stop offered", async () => {
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    session.type("midnight blue");
+    void session.ask(fakeHost().host, CHOICE);
+    const html = render(held.bridge, ["claude"]);
+    expect(html).toContain('aria-label="Stop creating theme"');
+    expect(html).toContain("readOnly");
+    expect(html).toContain("Designing…");
+    expect(html).not.toContain('aria-label="Apply and save theme"');
+    session.stop();
+  });
+
+  it("with a theme applied: the words, the reply, Undo and New, and Refine after New", async () => {
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    session.type("midnight blue");
+    const asking = session.ask(fakeHost().host, CHOICE);
+    held.answer({ answer: MIDNIGHT });
+    await asking;
+    let html = render(held.bridge, ["claude"]);
+    expect(html).toContain("midnight blue");
+    expect(html).toContain("Created and saved Midnight Gold.");
+    expect(html).toContain("Undo");
+    expect(html).toContain(">New<");
+    expect(html).toContain("Refine Midnight Gold…");
+    session.startNew();
+    html = render(held.bridge, ["claude"]);
+    expect(html).toContain(">Refine<");
+    expect(html).toContain("Describe a new theme…");
+  });
+
+  it("with a refused answer: its line, and what was typed kept", async () => {
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    session.type("midnight blue");
+    const asking = session.ask(fakeHost().host, CHOICE);
+    held.answer({ answer: "Something lovely, I think." });
+    await asking;
+    await flush();
+    const html = render(held.bridge, ["claude"]);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("No theme came back. Try again.");
+    expect(html).toContain(">midnight blue</textarea>");
+  });
+});
+
+/** The window's store on a page and storage of the test's own. */
+function realStore(storage = new Map<string, string>()) {
+  const style = new Map<string, string>();
+  const host: AppearanceHost = {
+    read: (key) => storage.get(key) ?? null,
+    write: (key, value) => {
+      if (value === null) storage.delete(key);
+      else storage.set(key, value);
+    },
+    search: () => "",
+    systemLight: () => false,
+    onSystemChange: () => () => {},
+    root: () => ({
+      dataset: {},
+      style: {
+        setProperty: (name, value) => void style.set(name, value),
+        removeProperty: (name) => void style.delete(name),
+      },
+    }),
+  };
+  const store = createAppearanceStore(host);
+  store.start();
+  return { store, style, storage };
+}
+
+describe("F-775: the designer's host on the appearance store", () => {
+  it("keeps an answer as a new saved theme in use, and Undo takes it away", () => {
+    const { store, style } = realStore();
+    const host = storeHost(store);
+    const kept = host.keep(MIDNIGHT);
+    if ("refused" in kept) throw new Error(kept.refused);
+    expect(kept.name).toBe("Midnight Gold");
+    expect(store.shownTheme()).toMatchObject({ name: "Midnight Gold", saved: true });
+    expect(style.get("--bg")).toBeDefined();
+    kept.undo();
+    expect(store.get().saved).toEqual([]);
+    expect(store.shownTheme().id).toBe("clawtrate");
+  });
+
+  it("saves a refinement over the theme in use, same name, and Undo puts the earlier colours back", () => {
+    const { store } = realStore();
+    const host = storeHost(store);
+    const first = host.keep(MIDNIGHT);
+    if ("refused" in first) throw new Error(first.refused);
+    const id = store.shownTheme().id;
+    const earlier = host.current();
+    const refined = host.refine({
+      ...MIDNIGHT,
+      name: "Ignored",
+      dark: { ...SIX, sidebar: "#2a0f3d" },
+    });
+    if ("refused" in refined) throw new Error(refined.refused);
+    expect(refined).toMatchObject({ name: "Midnight Gold", copied: false });
+    expect(store.get().saved.map((theme) => theme.id)).toEqual([id]);
+    expect(host.current().dark.sidebar).not.toBe(earlier.dark.sidebar);
+    refined.undo();
+    expect(store.shownTheme().id).toBe(id);
+    expect(host.current()).toEqual(earlier);
+  });
+
+  it("refines a built-in theme by making a copy first, which Undo removes", () => {
+    const { store } = realStore();
+    store.chooseTheme("ocean");
+    const host = storeHost(store);
+    const refined = host.refine(MIDNIGHT);
+    if ("refused" in refined) throw new Error(refined.refused);
+    expect(refined).toMatchObject({ name: "Ocean copy", copied: true });
+    expect(store.shownTheme()).toMatchObject({ name: "Ocean copy", saved: true });
+    // A later refinement saves over that copy.
+    const again = host.refine({ ...MIDNIGHT, dark: { ...SIX, accent: "#ff7a59" } });
+    expect(again).toMatchObject({ name: "Ocean copy", copied: false });
+    expect(store.get().saved).toHaveLength(1);
+    if ("refused" in again) throw new Error(again.refused);
+    again.undo();
+    refined.undo();
+    expect(store.get().saved).toEqual([]);
+    expect(store.shownTheme().id).toBe("ocean");
+  });
+});
+
+describe("F-775: the card after a pick, and after the window opens again", () => {
+  it("offers Undo after a theme picked in the gallery or a mode chosen, and one press puts back what was in use", () => {
+    const { store } = realStore();
+    const host = storeHost(store);
+    const bridge = heldBridge().bridge;
+    expect(render(bridge, ["claude"], host)).not.toContain("Undo");
+    store.chooseTheme("ocean");
+    // Its tooltip says what comes back: the theme shown before, then the mode before.
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Clawtrate"');
+    store.chooseTheme("ember");
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Ocean"');
+    store.chooseMode("light");
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Dark"');
+    store.chooseMode("system");
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Light"');
+    host.undoPick!();
+    expect(render(bridge, ["claude"], host)).toContain('title="Back to Dark"');
+    host.undoPick!();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "ember", dark: "ember" });
+    host.undoPick!();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "ocean", dark: "ocean" });
+    host.undoPick!();
+    expect(store.get()).toMatchObject({ mode: "dark", light: "clawtrate", dark: "clawtrate" });
+    expect(render(bridge, ["claude"], host)).not.toContain("Undo");
+  });
+
+  it("after a restart, offers Refine for a theme it made, and New; never for one it didn't", () => {
+    const first = realStore();
+    const kept = storeHost(first.store).keep(MIDNIGHT);
+    if ("refused" in kept) throw new Error(kept.refused);
+    // The window opens again: a new store on the same storage, and a designer with no turns.
+    const again = realStore(new Map(first.storage));
+    const host = storeHost(again.store);
+    const html = render(heldBridge().bridge, ["claude"], host);
+    expect(html).toContain("Refine Midnight Gold…");
+    expect(html).toContain(">New<");
+    expect(createDesignerSession(heldBridge().bridge).refining(host)).toBe(true);
+    // A theme of the same name that was imported, not made here: a new theme, as before.
+    const imported = realStore();
+    imported.store.keepDraft(MIDNIGHT);
+    const plain = storeHost(realStore(new Map(imported.storage)).store);
+    const other = render(heldBridge().bridge, ["claude"], plain);
+    expect(other).not.toContain("Refine Midnight Gold…");
+    expect(other).toContain("Describe a theme, like");
+  });
+});
+
+describe("F-775: the card's other ways in", () => {
+  it("offers Surprise me beside Send", () => {
+    const html = render(heldBridge().bridge, ["claude"]);
+    expect(html).toContain('aria-label="Surprise me"');
+  });
+
+  it("offers View in chat on a theme applied, inside Settings only", async () => {
+    const held = heldBridge();
+    const session = designerSession(held.bridge);
+    session.type("midnight blue");
+    const asking = session.ask(fakeHost().host, CHOICE);
+    held.answer({ answer: MIDNIGHT });
+    await asking;
+    expect(render(held.bridge, ["claude"])).not.toContain("View in chat");
+    const state: ClawtrateState = { ...initialState, accounts: askableAccounts() };
+    const full = Object.assign(held.bridge, { getState: () => state, subscribe: () => () => {} });
+    const html = renderToStaticMarkup(
+      createElement(CloseSettings.Provider, {
+        value: () => {},
+        children: createElement(BridgeProvider, {
+          bridge: full,
+          children: createElement(DesignerCard, { host: fakeHost().host, askableIds: ["claude"] }),
+        }),
+      }),
+    );
+    expect(html).toContain("View in chat");
+  });
+});

@@ -5,7 +5,9 @@
 // No build registers itself for Clawtrate links, and a link the app is given
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
-import { mkdtempSync, rmSync } from "node:fs";
+import type { Bot, Task } from "@clawtrate/core";
+import type { MenuItemConstructorOptions, Rectangle } from "electron";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,15 +15,18 @@ import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
+import { enginePackageText } from "./fixtures/engine-stand-in.ts";
 
 type Listener = (...args: unknown[]) => unknown;
 /** A frame as the main process sees it: the page it shows, and whether it left the window. */
 type FakeFrame = { url: string; detached: boolean };
 type FakeContents = {
   mainFrame: FakeFrame;
+  send(channel: string, ...data: unknown[]): void;
   emit(name: string, ...args: unknown[]): void;
 };
 type FakeWindow = {
+  bounds: Partial<Rectangle>;
   webContents: FakeContents;
   minimized: boolean;
   closed: boolean;
@@ -37,6 +42,7 @@ const recorded = vi.hoisted(() => ({
   events: new Map<string, Listener[]>(),
   handlers: new Map<string, Listener>(),
   windows: [] as FakeWindow[],
+  menu: [] as MenuItemConstructorOptions[],
   ready: Promise.resolve(),
   /** Each read and write of the host runtime, its client and its policy. */
   runtimeUse: [] as string[],
@@ -50,6 +56,8 @@ const recorded = vi.hoisted(() => ({
   engineStop: null as Promise<void> | null,
   /** How many times the app asked to quit. */
   quits: 0,
+  ask: vi.fn<() => number>(),
+  tasks: {} as Record<string, Task[]>,
 }));
 
 vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
@@ -70,6 +78,7 @@ vi.mock("electron", () => {
     static getAllWindows = () => recorded.windows.filter((each) => !each.closed);
     static fromWebContents = () => null;
     minimized = false;
+    bounds: Partial<Rectangle>;
     closed = false;
     listeners = new Map<string, Listener>();
     webContents = {
@@ -82,11 +91,13 @@ vi.mock("electron", () => {
         return this;
       },
       setWindowOpenHandler() {},
+      setIgnoreMenuShortcuts: (ignore: boolean) => calls.push(`ignore shortcuts ${ignore}`),
       emit(name: string, ...args: unknown[]) {
         for (const listener of this.heard.get(name) ?? []) listener(...args);
       },
     };
-    constructor() {
+    constructor({ x, y, width, height }: Rectangle) {
+      this.bounds = { x, y, width, height };
       calls.push("window");
       recorded.windows.push(this);
       // As Electron tells the app of each web contents it makes, the window's too.
@@ -100,8 +111,18 @@ vi.mock("electron", () => {
     once() {
       return this;
     }
+    close() {
+      close(this);
+      emit("window-all-closed");
+    }
     isDestroyed() {
       return this.closed;
+    }
+    isNormal() {
+      return !this.minimized;
+    }
+    getBounds() {
+      return this.bounds;
     }
     isMinimized() {
       return this.minimized;
@@ -163,7 +184,15 @@ vi.mock("electron", () => {
   return {
     app,
     BrowserWindow,
-    dialog: { showMessageBoxSync: () => 0, showErrorBox() {} },
+    screen: {
+      getAllDisplays: () => [
+        { workArea: { x: 0, y: 24, width: 1440, height: 840 } },
+        { workArea: { x: -1280, y: 30, width: 1280, height: 720 } },
+      ],
+    },
+    dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
+    powerMonitor: app,
+    autoUpdater: app,
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
       on() {},
@@ -172,8 +201,12 @@ vi.mock("electron", () => {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
-    // The menu bar item, while bots live on this Mac.
-    Menu: { buildFromTemplate: () => ({}) },
+    Menu: {
+      buildFromTemplate: (items: MenuItemConstructorOptions[]) => items,
+      setApplicationMenu(items: MenuItemConstructorOptions[]) {
+        recorded.menu = items;
+      },
+    },
     Tray: class {
       setTitle() {}
       setContextMenu() {}
@@ -215,7 +248,13 @@ vi.mock("../src/host/runtime.ts", async () => {
       Promise.resolve(
         watched("runtime", {
           client: watched("client", {
-            state: initialState,
+            state: {
+              ...initialState,
+              bots: Object.keys(recorded.tasks).map(
+                (id) => ({ id, name: id === "a" ? "Otto" : "Pip" }) as Bot,
+              ),
+              tasksByBot: recorded.tasks,
+            },
             store: { subscribe: () => () => {} },
             stop() {},
             setSetup() {},
@@ -253,12 +292,15 @@ beforeEach(() => {
   recorded.events.clear();
   recorded.handlers.clear();
   recorded.windows.length = 0;
+  recorded.menu = [];
   recorded.ready = Promise.resolve();
   recorded.runtimeUse.length = 0;
   recorded.chromiumSwitches.length = 0;
   recorded.loads.length = 0;
   recorded.engineStop = null;
   recorded.quits = 0;
+  recorded.ask.mockReset().mockReturnValue(0);
+  recorded.tasks = {};
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
   vi.stubEnv("CLAWTRATE_DATA_DIR", dataDir);
   vi.stubEnv("CLAWTRATE_SCREENSHOT", "");
@@ -280,6 +322,19 @@ async function startUp(os: NodeJS.Platform, packaged: boolean): Promise<string[]
   await vi.waitFor(() => expect(recorded.calls).toContain("window"));
   return [...recorded.calls];
 }
+
+it("passes the build's engine package to Machines at startup", async () => {
+  const pkg = enginePackageText("0.2.0");
+  vi.stubGlobal("__CLAWTRATE_ENGINE_PACKAGE__", pkg);
+  const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+  try {
+    await startUp("darwin", true);
+    expect(machines.mock.calls[0]?.[0].pkg).toEqual(JSON.parse(pkg));
+  } finally {
+    machines.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("the AppUserModelID at startup", () => {
   it("is the bundle id in a packaged Windows app, set before any window is created", async () => {
@@ -377,6 +432,28 @@ async function startWith(
   }
   return recorded.windows[0]!;
 }
+
+it("F-735: the installed menu sends one shortcut per click and leaves typed commands to the page", async () => {
+  const { webContents } = await startWith("darwin", []);
+  const send = vi.spyOn(webContents, "send");
+  const items = recorded.menu.flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []));
+  for (const label of ["Settings…", "New Task"]) {
+    const item = items.find((entry) => entry.label === label)!;
+    (item.click as () => void)();
+  }
+  expect(send.mock.calls).toEqual([
+    ["clawtrate:shortcut", { key: ",", code: "Comma", metaKey: true, ctrlKey: false }],
+    ["clawtrate:shortcut", { key: "t", code: "KeyT", metaKey: true, ctrlKey: false }],
+  ]);
+  recorded.calls.length = 0;
+  for (const key of [",", "t", "c"])
+    webContents.emit("before-input-event", {}, { key, meta: true });
+  expect(recorded.calls).toEqual([
+    "ignore shortcuts true",
+    "ignore shortcuts true",
+    "ignore shortcuts false",
+  ]);
+});
 
 describe("Clawtrate links at startup", () => {
   it("F-248: no build registers itself for them", async () => {
@@ -651,9 +728,130 @@ function askForWindow(): void {
 
 /** The window closes and the app stays open, as on macOS. */
 function close(window: FakeWindow): void {
+  window.listeners.get("close")?.();
   window.closed = true;
   window.listeners.get("closed")!();
 }
+
+describe("quitting with bots on this Mac", () => {
+  const open = { botId: "a", key: "open", status: "running" } as Task;
+  const other = { ...open, key: "other" };
+
+  it("F-749: Keep working closes the window and leaves the open task running", async () => {
+    recorded.tasks = { a: [open] };
+    const window = await startWith("darwin", []);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+        buttons: ["Keep working", "Quit and stop", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+      }),
+    );
+    expect(window.closed).toBe(true);
+    expect(recorded.quits).toBe(0);
+    emit("activate");
+    expect(recorded.windows).toHaveLength(2);
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
+  it("F-749: Cancel leaves the window and a run in another task alone", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }, other] };
+    recorded.ask.mockReturnValue(2);
+    const window = await startWith("darwin", []);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+      }),
+    );
+    expect(window.closed).toBe(false);
+    emit("second-instance", {}, [MAC_APP], "/");
+    expect(recorded.calls).toContain("focus");
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
+  it("F-749: Quit and stop counts bots once and asks only once through shutdown", async () => {
+    recorded.tasks = { a: [open, other], b: [{ ...open, botId: "b", key: "third" }] };
+    recorded.ask.mockReturnValue(1);
+    await startWith("darwin", []);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(quit()).toBe(false);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "2 bots are still working. Quit and stop them?",
+      }),
+    );
+    expect(recorded.runtimeUse).toContain("engine.stop");
+  });
+
+  it("F-749: an idle Mac quits without asking", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }] };
+    await startWith("darwin", []);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
+  it("F-749: shutdown or logout never waits for an answer", async () => {
+    recorded.tasks = { a: [open] };
+    await startWith("darwin", []);
+    emit("shutdown");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+});
+
+describe("the desktop window's size and position", () => {
+  it("F-736: starts at the default size and reopens at the last normal bounds", async () => {
+    const window = await startWith("darwin", []);
+    expect(window.bounds).toEqual({ width: 1320, height: 840 });
+    window.bounds = { x: -1200, y: 50, width: 1050, height: 660 };
+    close(window);
+    emit("activate");
+    expect(recorded.windows[1]!.bounds).toEqual(window.bounds);
+  });
+
+  it("F-736: keeps a normal move and resize when the window closes minimized", async () => {
+    const window = await startWith("darwin", []);
+    const path = join(dataDir, "window-bounds.json");
+    const bounds = { x: 90, y: 80, width: 1050, height: 660 };
+    vi.useFakeTimers();
+    try {
+      window.bounds = { ...bounds, width: 1100 };
+      window.listeners.get("move")!();
+      window.bounds = bounds;
+      window.listeners.get("resize")!();
+      expect(existsSync(path)).toBe(false);
+      vi.advanceTimersByTime(1000);
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(bounds);
+      window.minimized = true;
+      window.bounds = { x: 0, y: 0, width: 0, height: 0 };
+      close(window);
+      emit("activate");
+      expect(recorded.windows[1]!.bounds).toEqual(bounds);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("F-736: moves a window from a disconnected display onto the nearest one", async () => {
+    const saved = { x: -3200, y: 180, width: 1050, height: 660 };
+    writeFileSync(join(dataDir, "window-bounds.json"), JSON.stringify(saved));
+    const window = await startWith("darwin", []);
+    expect(window.bounds).toEqual({ ...saved, x: -1280, y: 90 });
+  });
+
+  it("F-736: fits a window into a work area that shrank", async () => {
+    const saved = { x: 0, y: 0, width: 1800, height: 1100 };
+    writeFileSync(join(dataDir, "window-bounds.json"), JSON.stringify(saved));
+    const window = await startWith("darwin", []);
+    expect(window.bounds).toEqual({ x: 0, y: 24, width: 1440, height: 840 });
+  });
+});
 
 describe("Clawtrate links and the window once the app quits", () => {
   it("F-248: with no quit begun, a link or a second launch brings the window forward, and the Dock reopens a closed one", async () => {

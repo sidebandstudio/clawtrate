@@ -1,7 +1,8 @@
 // The main process's side of the engine's own process (`utility.ts`): it makes an owner's secret
 // for each start, hands it over the process's parent port, follows the engine where it listens,
 // starts it again when it ends unasked, and stops it when the app quits.
-import { FILE_NOT_REMOVED_LINE } from "@clawtrate/engine";
+import { serveComputer, type ComputerReply } from "./computer.ts";
+import { FILE_NOT_REMOVED_LINE, type ComputerHost } from "@clawtrate/engine";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
 import { startHostRuntime, type EngineHostRuntime } from "../host/runtime.ts";
@@ -24,7 +25,7 @@ export interface EngineChild<Port> {
 /** What is used of the main process's end of a `MessageChannelMain`. */
 export interface EngineChannelPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
-  postMessage(message: EngineStop): void;
+  postMessage(message: EngineStop | ComputerReply): void;
   start(): void;
   close(): void;
 }
@@ -36,6 +37,7 @@ export interface EngineProcessOptions<Port> {
   agents: EngineAgents;
   /** Whether it reaches the person's own home, the same at every start (`engineReachesHome`). */
   reachesHome?: boolean;
+  computerHost?: ComputerHost;
   /** Starts the utility process, with no arguments of ours. */
   fork(): EngineChild<Port>;
   /** A new channel: the first port stays here, the second goes to the engine. */
@@ -172,6 +174,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     const secret = randomBytes(32).toString("base64url");
     const { port1, port2 } = options.channel();
     const forked = options.fork();
+    const endComputer = options.computerHost && serveComputer(port1, options.computerHost);
     const exited = new Promise<void>((resolve) => forked.once("exit", resolve));
     child = { process: forked, port: port1, exited };
     /** The port the engine kept, when this start found it taken. */
@@ -179,6 +182,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     void exited.then(() => {
       if (child?.process === forked) child = null;
       up = null;
+      endComputer?.();
       port1.close();
       if (stopping !== null) return;
       if (!listened) return first.reject(new Error("The engine stopped before it listened."));
@@ -226,6 +230,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         secret,
         ...(port === undefined ? {} : { port }),
         agents: options.agents,
+        ...(options.computerHost && { useComputer: true as const }),
         reachesHome: options.reachesHome === true,
       },
       [port2],
@@ -249,6 +254,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         if (!listened) first.reject(new Error("The engine was stopped before it listened."));
         const running = child;
         if (running === null) return;
+        options.computerHost?.close();
         running.port.postMessage({ type: "stop" });
         const closed = await Promise.race([
           running.exited.then(() => true),
@@ -318,7 +324,7 @@ export function startDesktopEngine<Port>(
         kind: "desktop",
         displayName: "Clawtrate Desktop",
         version,
-        engine: { ...listening, dropped, retry },
+        engine: { ...listening, bundledEngine: true, dropped, retry },
       });
       if (stopping !== null) {
         await made.stop();

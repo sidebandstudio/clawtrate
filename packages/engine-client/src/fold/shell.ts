@@ -13,7 +13,7 @@ import type {
 } from "@clawtrate/core";
 import { plainPreview } from "@clawtrate/core";
 import {
-  isOffered,
+  offeredBy,
   type Shell,
   type ShellAgent,
   type ShellBot,
@@ -43,6 +43,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     model: bot.model,
     isDefault: false,
     permissions: bot.permissions,
+    ...(bot.canUseMac !== undefined && { canUseMac: bot.canUseMac }),
+    ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
@@ -123,13 +125,18 @@ function keep<T extends object>(held: readonly T[] | undefined, next: T[], id: (
   return unchanged ? (held as T[]) : rows;
 }
 
-/** What the first-run page reads of an agent's program: neither its models nor its sign-in's line. */
+/**
+ * What the first-run page reads of an agent's program: not its models, and its sign-in's line only
+ * where the engine starts no sign-in for it, for the person to run.
+ */
 const agentOf = (agent: ShellAgent): EngineAgent => ({
   agent: agent.agent,
   state: agent.state,
+  ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
   installCommand: agent.installCommand,
+  ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
   installing: agent.installing,
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
@@ -139,6 +146,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.
   ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
   ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
+  lookedAt: agent.lookedAt,
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -198,8 +206,9 @@ export function foldShell(
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
-  // Only the agents this app offers: a row a newer engine sends for another is never listed here.
-  const agents = shell.agents?.filter((agent) => isOffered(agent.agent)).map(agentOf);
+  // Only the agents the engine offers that this app knows: a row for another is never listed here.
+  const offers = offeredBy(shell);
+  const agents = shell.agents?.filter((agent) => offers(agent.agent)).map(agentOf);
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
   const running = importOf(shell);

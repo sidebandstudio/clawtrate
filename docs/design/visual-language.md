@@ -384,7 +384,7 @@ The row is a menu button. It opens the **gateway menu**, which replaces the shel
 | ---------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Head       | The gateway's name; under it the state, the address and, when known, the gateway's version                                  |
 | Rename     | "Rename gateway…", or "Name this gateway…" with no name: a dialog that names it on this device ([titlebar.md](titlebar.md)) |
-| Theme      | Three radio items: "Match the system", "Light", "Dark". Dark carries the note "The default". The current one has a check.   |
+| Theme      | Three radio items: "Dark", "Light", "Match the system". Dark carries the note "The default". The current one has a check.   |
 | Disconnect | One item in `--danger`. It disconnects and returns to the connection screen.                                                |
 
 - Surface: `.menu`, 256 px, `--bg-raised` with `--shadow-pop`, radius 14, items 34 px (44 on touch). It opens upward from the row, in the one-pane layout too.
@@ -460,7 +460,7 @@ Where the transcript has no task line, the state's title is the screen's `h1`.
 - **No task selected**: the bot's avatar at 64 px, "Pick a task", "Choose one of <Bot>'s tasks, or start a new one.", and the actions right there: "New task" (primary), and in the one-pane layout "Choose a task", which returns to the list. On a read-only connection the sentence is "Choose one of <Bot>'s tasks to read the conversation." and there is no "New task".
 - **A bot with no tasks**: its row is selectable like any other. The conversation shows the avatar, "No tasks yet" and "Start a task and <Bot> will take it from there." with "New task"; read-only, "Conversations with <Bot> will be listed here." and no button.
 - **No bots**: the rail's list holds a short note in place of rows ("No bots", "Bots appear here once the gateway has one."; while the gateway's bots are loading, "Loading bots" with `aria-busy`). The conversation shows "No bots to show" and "This gateway has no bots yet.", or "Loading" and "Loading this gateway's bots." There is no title pill and no Work pane button, since there is no bot for them to describe. A failed load is the status strip's last row (section 11). When the gateway's list of tasks was cut short, "Showing the most recent tasks only." is the last line of the rail's list, after the last bot.
-- **A new task with no messages**: the avatar, "Nothing here yet", and "Say what you need, and <Bot> will take it from there." The composer has focus.
+- **A new task with no messages**: the avatar, the bot's name, and "Your first message starts a new task with <Bot>." The composer has focus. On the iPhone, on the engine, its "+" attaches files, which go with the first message.
 - **Loading**: the task's name, then three grey bubbles in the shape of an exchange, pulsing gently; still when motion is reduced.
 - **Could not load, nothing saved**: "Could not load this conversation", the reason, and a default button "Try again".
 - **Could not refresh, with saved content**: the saved conversation stays on screen. One line on `--danger-soft` above it says "Couldn't refresh this conversation. Showing what was loaded before." with "Try again".

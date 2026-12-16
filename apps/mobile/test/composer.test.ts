@@ -39,6 +39,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
+import { Avatar } from "../src/components/Avatar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
 import { fieldMaxHeight } from "../src/presentation/composer.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
@@ -192,6 +193,8 @@ type Screen = {
   /** A task just created here: the chat opens with the field focused. */
   autoFocus?: boolean;
   newTask?: boolean;
+  /** New task's Back with its menu of other tasks. */
+  backMenu?: boolean;
   dark?: boolean;
   bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -211,7 +214,7 @@ async function draw(
   const { runtime, commands } = made;
   const created: string[] = [];
   const backs: number[] = [];
-  function Live({ task, newTask, autoFocus, state: shape, live: key }: Screen) {
+  function Live({ task, newTask, backMenu, autoFocus, state: shape, live: key }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     return newTask
@@ -219,6 +222,7 @@ async function draw(
           state,
           bot: BOT,
           choices: state.connection.engine ? state.bots : undefined,
+          ...(backMenu && { backMenu: { menu: { offer: 1, rows: [] }, choose: () => {} } }),
           onBack: () => void backs.push(1),
           onCreated: (key: string) => void created.push(key),
         })
@@ -1028,6 +1032,38 @@ describe("a new task on the engine (F-282)", () => {
     const picker = one(drawn, "new-task-bot");
     const height = S["avatar-pill"] + 2 * picker.props.style.paddingVertical;
     expect(height + 2 * picker.props.hitSlop).toBeGreaterThanOrEqual(44);
+  });
+
+  it("keeps the bot picker's size in dark, its line drawn outside layout (#2817)", async () => {
+    const drawn = await drawOn(await engineChat([]), { newTask: true, dark: true });
+    const { style } = one(drawn, "new-task-bot").props;
+    expect(style).toMatchObject({
+      paddingHorizontal: S["space-2"],
+      paddingVertical: S["space-1"],
+      outlineColor: "transparent",
+    });
+    expect(style.borderWidth).toBeUndefined();
+  });
+
+  it("F-728: New task's Back is the round button Back is on other screens, with its menu", async () => {
+    const drawn = await drawOn(await engineChat([]), { newTask: true, backMenu: true });
+    const back = one(drawn, "back");
+    expect(back.props.style).toMatchObject({ position: "absolute", top: 0, left: 0 });
+    const fills = back.parent!.children.filter(
+      (node) => typeof node !== "string" && node.props.testID === "round-fill",
+    );
+    expect(fills).toHaveLength(1);
+  });
+
+  it("F-708: opens as the start of a conversation with the bot: its picture, its name and what Send does", async () => {
+    const drawn = await drawOn(await engineChat([]), { newTask: true });
+    expect(drawn.renderer.root.findAllByType(Avatar).map((each) => each.props.size)).toContain(
+      S["avatar-hero"],
+    );
+    expect(texts(drawn, "new-task-name")).toEqual(["Otto"]);
+    expect(texts(drawn, "new-task-hint")).toEqual([
+      "Your first message starts a new task with Otto.",
+    ]);
   });
 
   it("opens with the composer ready, and its first message creates one task however often Send is pressed", async () => {

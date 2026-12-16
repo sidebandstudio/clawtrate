@@ -434,7 +434,10 @@ describe("forward", () => {
     const { fake, transport } = setUp({ ssh: { listen: true } });
     const stop = new AbortController();
     stop.abort(new Error("stopped"));
-    const before = readdirSync(tmpdir());
+    // A temp folder of its own: other test files make and remove theirs in the shared one meanwhile.
+    const own = tempDir("ctl-");
+    vi.stubEnv("TMPDIR", own);
+    expect(tmpdir()).toBe(own);
     await expect(transport.forward("box", 18789, { ...call, signal: stop.signal })).rejects.toThrow(
       "stopped",
     );
@@ -442,7 +445,7 @@ describe("forward", () => {
       "stopped",
     );
     expect(fake.calls()).toEqual([]);
-    expect(readdirSync(tmpdir())).toEqual(before);
+    expect(readdirSync(own)).toEqual([]);
   });
 
   it("removes the folder on an abort before the socket is there", async () => {

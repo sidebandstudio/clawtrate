@@ -6,7 +6,7 @@ import { setupMessage, type ConnectionState } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SetupOffer } from "../src/bots/JobRow.tsx";
+import { SetupOffer } from "../src/bots/JobLine.tsx";
 import {
   askWords,
   canAsk,
@@ -326,7 +326,7 @@ describe("#1750: the offer in two windows, across a restart, after a reconnect, 
   });
 });
 
-describe("#1743: what the offer shows, under the job and in the conversation", () => {
+describe("#1743: what the offer shows, in the conversation's line", () => {
   const draw = (state: "offered" | "sending" | "failed", can = true) =>
     renderToStaticMarkup(
       createElement(SetupOffer, {
@@ -355,10 +355,10 @@ describe("#1743: what the offer shows, under the job and in the conversation", (
     expect(html).not.toContain("Not now");
   });
 
-  it("F-627: refused, it says so and can be asked again", () => {
+  it("F-627: refused, it can be asked again, and leaves saying so to the line it sits in", () => {
     const html = draw("failed");
     expect(notSentWords("Pip")).toBe("Couldn't send it, so Pip wasn't asked.");
-    expect(html).toContain(`role="status">Couldn&#x27;t send it, so Pip wasn&#x27;t asked.</span>`);
+    expect(html).not.toContain("Couldn&#x27;t send it");
     expect(html).toContain(">Ask Pip to set up</button>");
   });
 

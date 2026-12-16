@@ -1,0 +1,321 @@
+// One question asked of a person's own agent, outside any bot or task: the app names a subscription
+// and a model, gives a prompt and, if it wants one, the shape of the answer, and gets one answer or
+// one plain refusal. It starts no task and writes no conversation. The agent is started as a task's
+// name is asked of it (`AgentAdapter.askOnce`, beside `nameTask`), with no tools and no access.
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ASK_DEADLINE_MS,
+  cleanText,
+  type AgentAdapter,
+  type AskOnceAnswer,
+} from "@clawtrate/agents";
+import { z } from "zod";
+import type { KeptModel } from "../agents/models.ts";
+import type { EngineRecord } from "../record.ts";
+import type { DirectCall } from "../server.ts";
+import {
+  checkHome,
+  homeChangedLine,
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  type Subscription,
+} from "../subscriptions/record.ts";
+import type { Payload } from "../types.ts";
+import {
+  AGENT_NAMES,
+  isOffered,
+  type AgentAskAnswer,
+  type AgentAskStop,
+  type AgentAskSubscriptions,
+} from "../wire/frames.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
+
+export { ASK_DEADLINE_MS };
+
+/** The longest prompt a question may have. */
+export const ASK_PROMPT_MAX_CHARS = 32_000;
+/** The longest answer shape, as JSON. */
+export const ASK_SCHEMA_MAX_CHARS = 16_000;
+/** The longest answer kept: one longer is refused, never cut. */
+export const ASK_ANSWER_MAX_CHARS = 32_000;
+/** The longest model id a question may name. */
+const MODEL_MAX_CHARS = 200;
+
+export const ASK_CLOSING = "The engine is closing.";
+export const ASK_BUSY = "A question is already being answered here. Wait for it, or stop it.";
+export const ASK_STOPPED = "The question was stopped.";
+export const ASK_NO_SUBSCRIPTION = "That subscription does not exist.";
+export const ASK_NOT_A_QUESTION = "Write a question to ask.";
+export const ASK_TOO_LONG = "That question is too long.";
+export const ASK_NO_MODEL = "Choose a model to ask.";
+export const ASK_BAD_SHAPE = "That answer shape can't be checked.";
+export const ASK_ANSWER_TOO_LONG = "The answer was too long.";
+export const ASK_WRONG_SHAPE = "The answer wasn't in the shape asked for.";
+
+/** The plain line for each way a subscription can't answer, naming it as a person knows it. */
+export const askLines = {
+  cannotAnswer: (who: string) => `${who} can't answer a question here yet.`,
+  signedOut: (who: string) => `${who} is signed out. Sign in under Providers.`,
+  usedUp: (who: string) => `${who} has reached its usage limit. Try again once it resets.`,
+  noModels: (who: string) => `${who} has no models listed yet. Look again under Providers.`,
+  notOffered: (who: string) => `${who} doesn't offer that model.`,
+  late: (who: string) => `${who} didn't answer in time.`,
+  noAnswer: (who: string) => `${who} gave no answer.`,
+};
+
+export interface AskerOptions {
+  record: EngineRecord;
+  agents: ReadonlyMap<string, AgentAdapter>;
+  /** The environment an agent's program runs with. */
+  env?: Readonly<Record<string, string>>;
+  now?: () => number;
+  /** How long a question has; `ASK_DEADLINE_MS` when not given. */
+  deadlineMs?: number;
+}
+
+export interface Asker {
+  /** `agent.ask`, `agent.ask.stop` and `agent.ask.subscriptions`. */
+  readonly callers: Record<string, DirectCall>;
+  /** Ends every question at once, without waiting; none touches the record after. */
+  close(): void;
+}
+
+type Answered =
+  | { value: AgentAskAnswer | AgentAskStop | AgentAskSubscriptions }
+  | {
+      refused: string;
+    };
+
+/** A subscription as a line names it: its agent for a default one, else its own name. */
+function whoOf(subscription: Subscription): string {
+  if (subscription.isDefault) return AGENT_NAMES[subscription.agent];
+  return cleanText(subscription.name, SUBSCRIPTION_NAME_MAX_CHARS);
+}
+
+/** An ISO 8601 time that names its zone, in milliseconds; null for one that does not. */
+function zonedTime(text: string | undefined): number | null {
+  if (text === undefined || !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) return null;
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? null : at;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The shape's checker, or undefined when it is not a JSON schema this engine can check. */
+function shapeOf(schema: Record<string, unknown>): z.ZodType | undefined {
+  try {
+    return z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The JSON value an answer holds: alone, or alone in one code fence. Undefined when none. */
+function jsonOf(text: string): { value: unknown } | undefined {
+  const fenced = /^```[a-z]*\r?\n([\s\S]*?)\r?\n```$/i.exec(text);
+  try {
+    return { value: JSON.parse(fenced?.[1] ?? text) as unknown };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Settles as `work` does, or with "stopped" once `signal` aborts, whichever is first. */
+function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | "stopped"> {
+  if (signal.aborted) return Promise.resolve("stopped");
+  let stop = (): void => {};
+  const stopped = new Promise<"stopped">((resolve) => {
+    stop = () => resolve("stopped");
+    signal.addEventListener("abort", stop, { once: true });
+  });
+  return Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", stop));
+}
+
+export function createAsker(options: AskerOptions): Asker {
+  const { record, agents, env = {}, now = Date.now, deadlineMs = ASK_DEADLINE_MS } = options;
+  /**
+   * The question each connection has in hand, by the signal its server gives every call of that
+   * connection, which aborts when it goes: one question at a time on a connection.
+   */
+  const asking = new Map<AbortSignal, AbortController>();
+  /** Set once the engine closes: no question is begun, and none touches the record again. */
+  let closed = false;
+
+  /** The adapter that answers questions on `subscription`'s agent, when this engine offers it. */
+  const answererOf = (subscription: Subscription): AgentAdapter | undefined => {
+    if (!isOffered(subscription.agent)) return undefined;
+    const adapter = agents.get(subscription.agent);
+    return adapter?.askOnce === undefined ? undefined : adapter;
+  };
+
+  const commit = (kind: string, payload: Payload): void => {
+    if (closed) return;
+    try {
+      record.commit({ id: `${REPORT_ID_PREFIX}ask:${randomUUID()}`, kind, payload, at: now() });
+    } catch {
+      // Refused while the engine closes: the answer stands without it.
+    }
+  };
+
+  /** Why `subscription` can't answer on `model` now, from what the record keeps; or none. */
+  const whyNot = (subscription: Subscription, model: string): string | undefined => {
+    const who = whoOf(subscription);
+    if (answererOf(subscription) === undefined) return askLines.cannotAnswer(who);
+    if (subscription.homeChanged) return homeChangedLine(subscription.name);
+    const { id, agent } = subscription;
+    return record.view((state) => {
+      const own = state.subscriptionState(id);
+      const seen = own?.modelsSeen == null ? null : (JSON.parse(own.modelsSeen) as Payload);
+      if (seen?.signedIn === false) return askLines.signedOut(who);
+      if (own?.outAt != null && own.outUntil !== null && own.outUntil > now()) {
+        return askLines.usedUp(who);
+      }
+      // The list a turn on it goes by: its own, else its agent's.
+      const stored = own?.models ?? state.subscriptionState(agent)?.models ?? null;
+      if (stored === null) return askLines.noModels(who);
+      const models = JSON.parse(stored) as KeptModel[];
+      return models.some((each) => each.id === model) ? undefined : askLines.notOffered(who);
+    });
+  };
+
+  /** What became of a call that ended with `ended`: the answer, checked, or a plain refusal. */
+  const settle = (
+    subscription: Subscription,
+    ended: AskOnceAnswer,
+    shape: z.ZodType | undefined,
+  ): Answered => {
+    const who = whoOf(subscription);
+    const subscriptionId = subscription.id;
+    if ("failure" in ended) {
+      const { failure } = ended;
+      switch (failure.kind) {
+        case "usage_limit":
+          // Marked as a turn that stopped on its limit marks it.
+          commit("subscription.out", { subscriptionId, until: zonedTime(failure.resetsAt) });
+          return { refused: askLines.usedUp(who) };
+        case "not_signed_in":
+        case "auth_required":
+          return { refused: askLines.signedOut(who) };
+        case "model_refused":
+          return { refused: askLines.notOffered(who) };
+        default:
+          return { refused: askLines.noAnswer(who) };
+      }
+    }
+    // An answer came: a usage limit it was marked with is over, as after a turn's answer.
+    if (record.view((state) => state.subscriptionState(subscriptionId)?.outAt != null)) {
+      commit("subscription.back", { subscriptionId });
+    }
+    const text = ended.answer.trim();
+    if (text === "") return { refused: askLines.noAnswer(who) };
+    if (text.length > ASK_ANSWER_MAX_CHARS) return { refused: ASK_ANSWER_TOO_LONG };
+    if (shape === undefined) return { value: { answer: text } };
+    const json = jsonOf(text);
+    if (json === undefined || !shape.safeParse(json.value).success) {
+      return { refused: ASK_WRONG_SHAPE };
+    }
+    return { value: { answer: json.value } };
+  };
+
+  const ask: DirectCall = async (payload, gone) => {
+    if (closed) return { refused: ASK_CLOSING };
+    if (gone.aborted) return { refused: ASK_STOPPED };
+    if (asking.has(gone)) return { refused: ASK_BUSY };
+    const { subscription: subscriptionId, model, prompt, schema } = payload;
+    if (typeof prompt !== "string" || prompt.trim() === "") return { refused: ASK_NOT_A_QUESTION };
+    if (prompt.length > ASK_PROMPT_MAX_CHARS) return { refused: ASK_TOO_LONG };
+    if (typeof model !== "string" || model.trim() === "" || model.length > MODEL_MAX_CHARS) {
+      return { refused: ASK_NO_MODEL };
+    }
+    let shape: z.ZodType | undefined;
+    if (schema !== undefined) {
+      if (!isPlainObject(schema) || JSON.stringify(schema).length > ASK_SCHEMA_MAX_CHARS) {
+        return { refused: ASK_BAD_SHAPE };
+      }
+      shape = shapeOf(schema);
+      if (shape === undefined) return { refused: ASK_BAD_SHAPE };
+    }
+    const subscription =
+      typeof subscriptionId === "string"
+        ? record.view((state) => state.subscription(subscriptionId))
+        : undefined;
+    if (subscription === undefined) return { refused: ASK_NO_SUBSCRIPTION };
+    const why = whyNot(subscription, model);
+    if (why !== undefined) return { refused: why };
+    // Never on a folder that moved or changed, as for a turn or a name.
+    if (!checkHome(subscription, (report) => commit("subscription.home", report))) {
+      return { refused: homeChangedLine(subscription.name) };
+    }
+    const adapter = answererOf(subscription)!;
+    const stop = new AbortController();
+    const end = (): void => stop.abort();
+    gone.addEventListener("abort", end, { once: true });
+    asking.set(gone, stop);
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      stop.abort();
+    }, deadlineMs);
+    timer.unref();
+    let folder: string | undefined;
+    try {
+      // An empty folder of its own: nothing there to read, and no project's instructions.
+      folder = await mkdtemp(join(tmpdir(), "clawtrate-ask-"));
+      if (stop.signal.aborted) return closed ? { refused: ASK_CLOSING } : { refused: ASK_STOPPED };
+      const asked = adapter.askOnce!({
+        prompt,
+        ...(schema === undefined ? {} : { schema: schema as Record<string, unknown> }),
+        model,
+        env,
+        ...(subscription.home === null ? {} : { home: subscription.home }),
+        cwd: folder,
+        deadlineMs,
+        signal: stop.signal,
+      });
+      let ended: AskOnceAnswer | "stopped" | "failed";
+      try {
+        ended = await unlessStopped(asked, stop.signal);
+      } catch {
+        ended = stop.signal.aborted ? "stopped" : "failed";
+      }
+      if (closed) return { refused: ASK_CLOSING };
+      if (late) return { refused: askLines.late(whoOf(subscription)) };
+      if (ended === "stopped") return { refused: ASK_STOPPED };
+      if (ended === "failed") return { refused: askLines.noAnswer(whoOf(subscription)) };
+      return settle(subscription, ended, shape);
+    } finally {
+      clearTimeout(timer);
+      gone.removeEventListener("abort", end);
+      if (asking.get(gone) === stop) asking.delete(gone);
+      // Only the folder made above, which the program had for this one call.
+      if (folder !== undefined) await rm(folder, { recursive: true, force: true }).catch(() => {});
+    }
+  };
+
+  return {
+    callers: {
+      "agent.ask": ask,
+      async "agent.ask.stop"(_payload, gone) {
+        const going = asking.get(gone);
+        if (going === undefined) return { value: { result: "none" } satisfies AgentAskStop };
+        going.abort();
+        return { value: { result: "stopped" } satisfies AgentAskStop };
+      },
+      async "agent.ask.subscriptions"() {
+        if (closed) return { refused: ASK_CLOSING };
+        const subscriptions = record
+          .view((state) => state.subscriptions())
+          .filter((each) => answererOf(each) !== undefined)
+          .map((each) => each.id);
+        return { value: { subscriptions } satisfies AgentAskSubscriptions };
+      },
+    },
+    close() {
+      closed = true;
+      for (const stop of asking.values()) stop.abort();
+    },
+  };
+}

@@ -588,6 +588,7 @@ function Row({
       }
       color={row.mark === null ? "text" : "text-muted"}
       numberOfLines={stack ? undefined : 1}
+      style={!stack && row.kind === "message" ? { flexShrink: 1 } : undefined}
     >
       {first}
       {stack && sender}
@@ -640,15 +641,20 @@ function Row({
       ) : null}
       <View style={{ flex: 1, gap: 2 }}>
         {!stack && row.kind === "message" ? (
-          <PriorityRow
-            name={name}
-            nameKey={row.first}
-            time={time}
-            gap={0}
-            {...(sender && row.sender
-              ? { tag: { text: row.sender, prefix: " · ", node: sender, padding: 0 } }
-              : {})}
-          />
+          // Rule 7: the task's title is cut first; past the whole row, the time, then the sender.
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            {name}
+            <Txt
+              testID={`search-sender-${redact(row.key)}`}
+              size={TOUCH.bodyText}
+              color="text-muted"
+              numberOfLines={1}
+              style={{ flexShrink: 0, maxWidth: "100%" }}
+            >
+              {row.sender !== undefined && ` · ${row.sender}`}
+              {time}
+            </Txt>
+          </View>
         ) : (
           name
         )}

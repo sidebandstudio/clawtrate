@@ -182,7 +182,7 @@ it("F-231: names the host it checks, but not as where a download comes from", ()
     { selectedTrack: "nightly" },
   );
   // A three-number Beta build names Beta beside its number (F-561).
-  expect(offered.html).toContain("Downloads Clawtrate Beta · 1.1.0, only when you choose to.");
+  expect(offered.html).toContain("Clawtrate Beta · 1.1.0 is available.");
   expect(offered.html).not.toContain("beta.example");
 });
 
@@ -629,7 +629,7 @@ it("F-561: every line that names a Beta build's three-number version names Beta 
   ] as Array<[DesktopUpdateState, string]>)
     expect(render(state, beta).html, state.kind).toContain(line);
   expect(render({ kind: "offered", ...offer }, beta).html).toContain(
-    "Downloads Clawtrate Beta · 0.2.4, only when you choose to.",
+    "Clawtrate Beta · 0.2.4 is available.",
   );
   const lists = render(
     { kind: "offered", ...offer },
@@ -858,22 +858,19 @@ it("a checked download that can't be installed here says so in one line, the siz
   );
 });
 
-it("Downloads … is the background switch's line where the switch shows, and the first row's where it doesn't", () => {
-  const offer = {
-    kind: "offered",
-    version: "1.1.0",
-    releaseDate: "2026-10-01",
-    offerId: "o",
-  } as const;
-  const line = "Downloads Clawtrate 1.1.0, only when you choose to.";
-  const shown = render(offer, {
-    install: RESTART_READY,
-  } as Partial<DesktopUpdateSnapshot>).html;
+it('the background switch\'s line says what the switch does, never "only when you choose to" (#2921)', () => {
+  const shown = render(
+    { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" },
+    { install: RESTART_READY } as Partial<DesktopUpdateSnapshot>,
+  ).html;
   const background = shown.slice(shown.indexOf("background-download"));
-  expect(background.slice(0, background.indexOf("</div>"))).toContain(line);
-  expect(firstRow(shown)).not.toContain(line);
-  // Download is described by it wherever it is.
-  expect(shown).toMatch(/aria-describedby="update-source"[^>]*>Download</);
+  expect(background.slice(0, background.indexOf("</div>"))).toContain(
+    "Downloads each newer build as soon as it's found.",
+  );
+  expect(shown).not.toContain("only when you choose to");
+  expect(shown).toMatch(/role="switch"[^>]*aria-describedby="background-download-line"/);
+  // Download, beside it, is described by nothing the switch says.
+  expect(shown).toMatch(/<button type="button" class="button" data-variant="primary">Download</);
 });
 
 it("one filled button on the page: Restart to Update, else Download, else Update OpenClaw", () => {

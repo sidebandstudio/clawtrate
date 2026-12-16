@@ -69,7 +69,7 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
-import { unescapedSpaces } from "../src/import/work.ts";
+import { LEFT_ITEMS_MAX, unescapedSpaces } from "../src/import/work.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
@@ -194,6 +194,8 @@ const botWork = { holds: new Map<string, Promise<void>>() };
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const T0 = 1_764_500_000;
+// Copying both bots' files and chats can take more than a second on a busy runner.
+const IMPORT_WAIT = { timeout: 5_000 };
 
 /**
  * Makes `path` unreadable until the returned function gives it `mode` back: a file can't be opened
@@ -322,7 +324,7 @@ async function importAll(e: Engine, agent = "codex", drain = true): Promise<Impo
   const made = (await ask(e.peer, "command", "import.start", { home, bots, agent })) as string[];
   const row = () => e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
   if (drain) await e.worker.drain();
-  else await vi.waitFor(() => expect(row().status).not.toBe("running"));
+  else await vi.waitFor(() => expect(row().status).not.toBe("running"), IMPORT_WAIT);
   return row();
 }
 
@@ -422,6 +424,48 @@ function expectNoDecoy(e: Engine): void {
 }
 
 describe("bringing bots over", () => {
+  it("F-751: records one start for two agents and gives the same run on replay", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const home = homes[0]!.id;
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    const agent = { [bots[1]!]: "claude", [bots[0]!]: "codex" };
+    for (const bad of [
+      { [bots[0]!]: "codex" },
+      { ...agent, extra: "claude" },
+      { ...agent, [bots[1]!]: "x" },
+    ]) {
+      expect(await ask(e.peer, "command", "import.start", { home, bots, agent: bad })).toEqual({
+        refused: "Choose an agent for the bots.",
+      });
+    }
+    const start = {
+      id: "mixed",
+      kind: "import.start",
+      payload: { home, bots, agent },
+      at: Date.now(),
+    };
+    const { receipt } = e.record.commit(start);
+    expect(receipt.status).toBe("accepted");
+    await e.worker.drain();
+    const importId = receipt.made[0]!;
+    expect(await ask(e.peer, "read", "import.result", { importId })).toMatchObject({
+      status: "done",
+      progress: { bots: { done: 2, total: 2 } },
+      bots: bots.map((source) => ({ source, made: true })),
+    });
+    expect(e.record.shell().bots.map((bot) => [bot.name, bot.agent])).toEqual([
+      ["Pebble", "codex"],
+      ["Scout", "claude"],
+    ]);
+    expect(e.record.commit(start).receipt).toEqual(receipt);
+    expect(effectsOf(e, "import.run")).toBe(1);
+  });
+
   it("brings an OpenClaw home's two bots over, as they are, and leaves the home as it was", async () => {
     const made = makeHome();
     write(join(made.mainWorkspace, "avatars/pebble.png"), PNG);
@@ -1148,6 +1192,61 @@ describe("bringing bots over", () => {
     expect(row.bots[0]?.left).toMatchObject({ workspacesNotFound: 1 });
     expect(row.bots[0]?.came).toMatchObject({ chats: 2 });
     expect(row.bots[0]?.came.files).toBeUndefined();
+  });
+
+  it("lists each thing that stayed behind, where it was and why, as the counts count it", async () => {
+    const made = makeHome();
+    write(join(made.mainWorkspace, "skills/brew/.env"), `KEY=${DECOY}\n`);
+    rmSync(made.researchWorkspace, { recursive: true });
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(treeHash(made.root)).toEqual(before);
+    // Every count is its items', item by item: under the home by its path there, else as it is.
+    for (const bot of row.bots) {
+      const listed: Record<string, number> = {};
+      for (const item of bot.items ?? [])
+        listed[item.code] = (listed[item.code] ?? 0) + (item.count ?? 1);
+      expect(listed).toEqual(bot.left);
+    }
+    expect(row.bots[0]?.items).toEqual(
+      expect.arrayContaining([
+        { code: "skillSecretFiles", where: join("workspace", "skills", "brew", ".env") },
+        { code: "linkedFiles", where: join("workspace", "secret.md") },
+        { code: "messagePictures", where: "Morning plans" },
+        { code: "scheduleKinds", where: join("state", "openclaw.sqlite (Nudge)") },
+      ]),
+    );
+    expect(row.bots[1]?.items).toContainEqual({
+      code: "workspacesNotFound",
+      where: made.researchWorkspace,
+    });
+    const served = (await ask(e.peer, "read", "import.result", { importId: row.id })) as ImportRow;
+    expect(served.bots.map((bot) => bot.items)).toEqual(row.bots.map((bot) => bot.items));
+  });
+
+  it("lists a chat by its title as it is, even one that reads as a path in the home", async () => {
+    const made = makeHome();
+    const title = join(made.dir, "project");
+    const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"));
+    db.prepare("UPDATE session_nodes SET entry_json = ? WHERE session_key = ?").run(
+      JSON.stringify({ sessionId: "s-a", label: title, updatedAt: 5 }),
+      "agent:main:main",
+    );
+    db.close();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.bots[0]?.items).toContainEqual({ code: "messagePictures", where: title });
+  });
+
+  it("lists at most LEFT_ITEMS_MAX things a run left behind, and counts every one", async () => {
+    const made = makeHome();
+    for (let n = 0; n <= LEFT_ITEMS_MAX; n += 1)
+      write(join(made.mainWorkspace, `skills/brew/k${n}.key`), "made up\n");
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.bots[0]?.left.skillSecretFiles).toBe(LEFT_ITEMS_MAX + 1);
+    expect(row.bots.flatMap((bot) => bot.items ?? [])).toHaveLength(LEFT_ITEMS_MAX);
   });
 
   it("takes the default bot's workspace from OPENCLAW_WORKSPACE_DIR in the engine's environment", async () => {
@@ -1883,7 +1982,7 @@ describe("bringing bots over again after Undo", () => {
   function madeUnoffered(e: Engine, ids: string[]): void {
     const db = new DatabaseSync(join(e.home, "record.sqlite"));
     try {
-      for (const id of ids) db.prepare("UPDATE bots SET agent = 'opencode' WHERE id = ?").run(id);
+      for (const id of ids) db.prepare("UPDATE bots SET agent = 'copilot' WHERE id = ?").run(id);
     } finally {
       db.close();
     }
@@ -1903,6 +2002,36 @@ describe("bringing bots over again after Undo", () => {
       expect(bot.made).toBeUndefined();
     }
     expect(ids.map((id) => chatsOf(e, id))).toEqual(before);
+  });
+
+  it("counts a bot that became a kind it doesn't offer while it waited, and writes nothing to it", async () => {
+    const { e, home } = await openclawEngine();
+    const first = await importAll(e);
+    const ids = first.bots.map((bot) => bot.botId as string);
+    const [waited] = ids as [string];
+    await undo(e, first);
+    const release = hold("bot.restore");
+    for (const id of ids) await ask(e.peer, "command", "bot.restore", { botId: id });
+    await vi.waitFor(() => expect(effectsRunning(e, "bot.restore")).toBe(ids.length));
+    const before = chatsOf(e, waited);
+
+    const row = await startImport(e, home);
+    // Made the other kind as its restore lands, before the run it held looks at it again.
+    const stop = e.record.subscribe(() => {
+      if (e.record.view((state) => state.bot(waited))?.status !== "ready") return;
+      stop();
+      madeUnoffered(e, [waited]);
+    });
+    release();
+    await vi.waitFor(() => expect(row().status).toBe("done"), IMPORT_WAIT);
+    await e.worker.drain();
+    const [held, other] = row().bots;
+    expect(held?.left.botNotOffered).toBe(1);
+    // Found offered and waited on, so its id is given, unlike one found up front.
+    expect(held?.botId).toBe(waited);
+    expect(chatsOf(e, waited)).toEqual(before);
+    expect(other?.left.botNotOffered).toBeUndefined();
+    expect(other?.botId).toBe(ids[1]);
   });
 
   it("gives the id of a bot it made whose making failed, so Undo can remove it", async () => {

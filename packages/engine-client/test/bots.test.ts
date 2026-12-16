@@ -404,6 +404,7 @@ describe("F-026, F-038, F-039: a name or label changed elsewhere, on the engine"
       stamp: stamp(me.client),
     });
     await until(them.client, () => nameOf(them, botId) === "Dot");
+    await until(me.client, () => nameOf(me, botId) === "Dot");
     await expect(them.apply({ ...rename, name: "Eve", seen: "Bea" })).rejects.toThrow(
       renamedElsewhere("Bea", "Dot"),
     );

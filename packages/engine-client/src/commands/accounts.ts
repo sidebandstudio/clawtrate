@@ -138,7 +138,12 @@ function lookAtNamed(client: EngineClient): Promise<void> {
 
 export const ACCOUNT_COMMANDS = {
   async refreshAccounts(command, { client }) {
-    await Promise.all([client.call("agents.look", {}), command.named ? lookAtNamed(client) : null]);
+    // A press looks afresh; the app's own reads may be answered with a look from a moment ago.
+    const look = command.fresh ? { fresh: true } : {};
+    await Promise.all([
+      client.call("agents.look", look),
+      command.named ? lookAtNamed(client) : null,
+    ]);
   },
   async findAccounts(_command, { client }) {
     await client.call("agents.look", {});

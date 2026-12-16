@@ -1,8 +1,8 @@
 // A bot's job in its Settings (#1444): what it is for, read now from its instructions, as plain
 // text a person can change in place. Saved by the writer New bot uses, held to where it was read.
 // Every bot has the row: one with no job says "Not set yet", and setting it there for the first
-// time offers to ask the bot to set itself up, until asked or declined (`setup-offers.ts`).
-// Saving alone sends nothing.
+// time offers to ask the bot to set itself up, above its main conversation's composer
+// (`JobLine.tsx`), until asked or declined (`setup-offers.ts`). Saving alone sends nothing.
 
 import {
   JOB_CHANGED,
@@ -20,26 +20,14 @@ import { useBridge } from "../bridge.tsx";
 import { personalityExcerpt } from "./Personality.tsx";
 import { InPlaceField } from "./InPlace.tsx";
 import {
-  askWords,
-  canAsk,
   canChangeJob,
+  JOB_EXAMPLE,
   JOB_ROW,
   noteJobSaved,
   NOT_SET_YET,
   readBotJob,
-  requestSetupAsk,
-  setupAskFor,
 } from "./setup-ask.ts";
-import {
-  declineSetup,
-  NOT_NOW,
-  notSentWords,
-  offeredAfterSave,
-  offerScope,
-  offerSetup,
-  useSetupOffer,
-  type OfferState,
-} from "./setup-offers.ts";
+import { offeredAfterSave, offerScope, offerSetup, useSetupOffer } from "./setup-offers.ts";
 
 type Read = { botId: string; at: number | null; job: string | null; stamp: GatewayStamp };
 
@@ -115,6 +103,8 @@ export function JobRow({
               label={`What ${bot.name} is for`}
               maxLength={MAX_BOT_JOB_CHARS}
               emptyWords={NEEDS_A_JOB}
+              placeholder={JOB_EXAMPLE}
+              multiline
               className="b-job-field"
               testId="bot-job-field"
               onSave={async (text) => {
@@ -166,75 +156,7 @@ export function JobRow({
             </span>
           )}
         </dd>
-        {/* Its own line under the job, so Ask and Not now sit side by side. */}
-        {offer && scope && shown && value !== null && !open && (
-          <dd className="b-job-offer-row">
-            <SetupOffer
-              bot={bot}
-              state={offer}
-              canAsk={canAsk(connection, info.readOnly)}
-              onAsk={() => {
-                const made = setupAskFor(bot.id, value, shown.stamp);
-                if (made) requestSetupAsk({ ...made, offer: { scope, job: value } });
-              }}
-              onDecline={() => declineSetup(scope, bot.id)}
-            />
-          </dd>
-        )}
       </div>
     </dl>
-  );
-}
-
-/**
- * The offer's controls, the same under the job and in the conversation's line: Ask where it can
- * be sent, and a quiet "Not now". While the ask goes, neither; once refused, it says so.
- */
-export function SetupOffer({
-  bot,
-  state,
-  canAsk,
-  onAsk,
-  onDecline,
-  noted = true,
-}: {
-  bot: Pick<Bot, "name">;
-  state: OfferState;
-  canAsk: boolean;
-  onAsk: () => void;
-  onDecline: () => void;
-  /** Whether it says a refusal itself: false where its place is already titled by it. */
-  noted?: boolean;
-}) {
-  return (
-    <span className="b-job-offer" data-testid="setup-offer">
-      {state === "failed" && noted && (
-        <span className="b-job-offer-note" role="status">
-          {notSentWords(bot.name)}
-        </span>
-      )}
-      {canAsk && (
-        <button
-          type="button"
-          className="button b-job-ask"
-          data-size="sm"
-          disabled={state === "sending"}
-          onClick={onAsk}
-        >
-          {askWords(bot.name)}
-        </button>
-      )}
-      {state !== "sending" && (
-        <button
-          type="button"
-          className="button b-job-not-now"
-          data-size="sm"
-          data-variant="quiet"
-          onClick={onDecline}
-        >
-          {NOT_NOW}
-        </button>
-      )}
-    </span>
   );
 }

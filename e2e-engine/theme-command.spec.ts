@@ -1,0 +1,227 @@
+// `/theme` in a bot's chat, on a real engine whose scripted agents answer a question as the check
+// says: the app's own command, never a message. A theme is saved and in use and the task gains no
+// message and no turn, read back from the engine and again after a reload; the app's `/theme`
+// wins over the agent's own command of that name; a Copilot bot shows no refusal; Stop, the time
+// limit and a refused answer keep the words; bare `/theme` opens Appearance; and on an engine from
+// before the question call, `/theme x` is sent as a message, as it always was.
+import { expect, test, type Page } from "@playwright/test";
+import { command } from "./seed.ts";
+import { settingsPage } from "./settings-page.ts";
+import {
+  BOT_SAYS,
+  COPILOT_MODEL,
+  MODELS,
+  startThemeEngine,
+  type ThemeEngine,
+} from "./theme-engine.ts";
+import { openViewer } from "./viewer.ts";
+
+let engine: ThemeEngine;
+test.afterEach(async () => {
+  await engine?.close();
+});
+
+const SIX = {
+  background: "#101828",
+  sidebar: "#0b1220",
+  accent: "#d4a84b",
+  messages: "#26334d",
+  text: "#f2ede1",
+  secondary: "#7d93c7",
+};
+const MIDNIGHT = { name: "Midnight Gold", light: { ...SIX, background: "#f7f3ea" }, dark: SIX };
+
+const field = (page: Page) => page.getByTestId("composer-input");
+const ground = (page: Page) =>
+  page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+const userRows = (page: Page) =>
+  page.getByTestId("transcript").locator('[data-testid="transcript-turn"][data-role="user"]');
+
+/** A bot on `agent`, made as New bot makes one, and its chat open in `page`. */
+async function chat(page: Page, agent: "codex" | "copilot", name = "Fern") {
+  const model = agent === "copilot" ? COPILOT_MODEL.id : MODELS.codex!.id;
+  const { botId } = await command<{ botId: string }>(engine.url, ({ connection }) => ({
+    type: "createBot",
+    name,
+    avatar: null,
+    account: null,
+    provider: agent,
+    model,
+    effort: null,
+    job: "Looks after the garden.",
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  }));
+  await page.goto(engine.url);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+    .click();
+  await expect(field(page)).toBeVisible();
+  return botId;
+}
+
+/** What the engine holds of the bot's chat: its messages and its runs, read by another viewer. */
+async function heldBy(botId: string) {
+  const viewer = await openViewer(engine.url);
+  try {
+    const { key } = await viewer.call<{ key: string }>({ type: "newMainTask", botId });
+    await viewer.call({ type: "openSession", key });
+    await expect.poll(() => viewer.state().transcripts[key] !== undefined).toBe(true);
+    const transcript = viewer.state().transcripts[key]!;
+    return { items: transcript.items.length, runs: transcript.runs.length };
+  } finally {
+    viewer.close();
+  }
+}
+
+async function type(page: Page, words: string, count: number) {
+  await field(page).fill(words);
+  await field(page).press("Enter");
+  await expect.poll(() => engine.asked.length).toBe(count);
+  return engine.asked[count - 1]!;
+}
+
+test("F-776: /theme and words save a theme and put it in use, and the task gains nothing", async ({
+  page,
+}) => {
+  engine = await startThemeEngine();
+  const botId = await chat(page, "codex");
+  const before = await ground(page);
+  const asked = await type(page, "/theme midnight blue with soft gold accents", 1);
+  expect(asked.input.prompt).toBe("midnight blue with soft gold accents");
+  // Waiting: the words held in the box, Stop offered, focus kept.
+  await expect(field(page)).toHaveAttribute("readonly", "");
+  await expect(field(page)).toHaveValue("/theme midnight blue with soft gold accents");
+  await expect(page.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+  await expect(field(page)).toBeFocused();
+  asked.answer(JSON.stringify(MIDNIGHT));
+  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  await expect(field(page)).toHaveValue("");
+  await expect.poll(() => ground(page)).not.toBe(before);
+
+  // Nothing reached the bot: no turn, and no message or run in the task, as the engine holds it.
+  expect(engine.turns).toEqual([]);
+  expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
+  await page.reload();
+  await expect(field(page)).toBeVisible();
+  await expect(userRows(page)).toHaveCount(0);
+  expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
+
+  // The theme is saved: in use after the reload, and Undo takes it away.
+  const designed = await ground(page);
+  expect(designed).not.toBe(before);
+});
+
+test("F-776: Undo on the notice puts back the theme that was in use", async ({ page }) => {
+  engine = await startThemeEngine();
+  await chat(page, "codex");
+  const before = await ground(page);
+  const asked = await type(page, "/theme midnight blue", 1);
+  asked.answer(JSON.stringify(MIDNIGHT));
+  const notice = page.getByTestId("theme-saved");
+  await expect(notice).toContainText("Saved Midnight Gold");
+  await notice.getByRole("button", { name: "Undo: saved Midnight Gold" }).click();
+  await expect.poll(() => ground(page)).toBe(before);
+  await expect(notice).toHaveCount(0);
+});
+
+test("F-776: the app's /theme wins over the agent's own command of that name", async ({ page }) => {
+  engine = await startThemeEngine();
+  await chat(page, "codex");
+  // A turn tells the agent's own commands, `theme` among them.
+  await field(page).fill("hello");
+  await field(page).press("Enter");
+  await expect(page.getByTestId("transcript").getByText(BOT_SAYS)).toBeVisible();
+  await field(page).fill("/");
+  const rows = page.getByTestId("composer-menu-row");
+  await expect(rows.first()).toHaveAttribute("data-name", "theme");
+  await expect(rows.first()).toContainText("Design a theme from a description");
+  await expect(page.locator('[data-testid="composer-menu-row"][data-name="theme"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="composer-menu-row"][data-name="review"]')).toHaveCount(
+    1,
+  );
+  await rows.first().click();
+  await expect(field(page)).toHaveValue("/theme ");
+  await field(page).pressSequentially("midnight blue");
+  await field(page).press("Enter");
+  await expect.poll(() => engine.asked.length).toBe(1);
+  engine.asked[0]!.answer(JSON.stringify(MIDNIGHT));
+  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  // Only the first message reached the bot.
+  expect(engine.turns).toEqual(["hello"]);
+});
+
+test("F-776: on a Copilot bot, /theme shows no refusal and saves the theme", async ({ page }) => {
+  engine = await startThemeEngine({ copilot: true });
+  const botId = await chat(page, "copilot", "Ivy");
+  const asked = await type(page, "/theme midnight blue", 1);
+  asked.answer(JSON.stringify(MIDNIGHT));
+  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  await expect(page.getByText("Copilot bots don't take slash commands")).toHaveCount(0);
+  expect(engine.turns).toEqual([]);
+  expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
+});
+
+test("F-776: Stop, the time limit and a refused answer each keep the words in the box", async ({
+  page,
+}) => {
+  engine = await startThemeEngine();
+  await chat(page, "codex");
+  // The clock is the page's own only once the chat is open: opening it under a held clock can
+  // leave the app waiting on a timer that never fires. The question's limit is set after this.
+  await page.clock.install();
+  const words = "/theme midnight blue";
+
+  const stopped = await type(page, words, 1);
+  await page.getByRole("button", { name: "Stop creating theme" }).click();
+  await expect.poll(() => stopped.stopped()).toBe(true);
+  await expect(field(page)).toHaveValue(words);
+  await expect(field(page)).not.toHaveAttribute("readonly", "");
+
+  // Escape stops one too, from the box.
+  const escaped = await type(page, words, 2);
+  await field(page).press("Escape");
+  await expect.poll(() => escaped.stopped()).toBe(true);
+  await expect(field(page)).toHaveValue(words);
+
+  const late = await type(page, words, 3);
+  await page.clock.fastForward(90_000);
+  await expect.poll(() => late.stopped()).toBe(true);
+  await expect(page.getByRole("alert").filter({ hasText: "That took too long." })).toBeVisible();
+  await expect(field(page)).toHaveValue(words);
+
+  const refused = await type(page, words, 4);
+  refused.answer("Neon would look great.");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "No theme came back. Try again." }),
+  ).toBeVisible();
+  await expect(field(page)).toHaveValue(words);
+  expect(engine.turns).toEqual([]);
+});
+
+test("F-776: bare /theme opens Settings › Appearance and clears the box", async ({ page }) => {
+  engine = await startThemeEngine();
+  await chat(page, "codex");
+  await field(page).fill("/theme");
+  await field(page).press("Enter");
+  const settings = settingsPage(page);
+  await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
+  await expect(page.getByRole("region", { name: "Theme designer" })).toBeVisible();
+  expect(engine.asked).toEqual([]);
+  expect(engine.turns).toEqual([]);
+});
+
+test("F-776: on an engine from before the question call, /theme x is sent as a message", async ({
+  page,
+}) => {
+  engine = await startThemeEngine();
+  engine.forgetTheCall();
+  await chat(page, "codex");
+  await field(page).fill("/theme x");
+  await field(page).press("Enter");
+  await expect.poll(() => engine.turns).toEqual(["/theme x"]);
+  await expect(page.getByTestId("transcript").getByText(BOT_SAYS)).toBeVisible();
+  await expect(userRows(page)).toHaveCount(1);
+  expect(engine.asked).toEqual([]);
+  await expect(page.getByTestId("theme-saved")).toHaveCount(0);
+});

@@ -1,9 +1,8 @@
-// A system line from the engine in a chat on iPhone: a real engine in this process stops a turn it
-// was running when it restarts and says so in a line of its own, which the phone shows once,
-// centred, as one text VoiceOver reads, with nothing to open under it. Every name is invented.
+// A system line from the engine in a chat on iPhone: a real engine in this process writes one when a
+// bot schedules a routine, which the phone shows once, centred, as one text VoiceOver reads, with
+// nothing to open under it. Every name is invented.
 
 import { createEngineSession } from "@clawtrate/engine-client";
-import { RESTARTED_LINE } from "../../../packages/engine/src/index.ts";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
@@ -20,26 +19,23 @@ vi.mock("../src/theme/index.ts", async (load) => {
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it("F-699: a plain system line from the engine shows once, centred, readable by VoiceOver, with no empty disclosure", async () => {
-  // A turn still waiting on its question when the engine closes.
-  const first = await engine([[{ type: "ask", id: "q1", kind: "question", prompt: "Which bed?" }]]);
-  const before = await peer(first.address);
-  const botId = await bot(before);
-  const { key } = await before.apply({
+  // A bot that schedules a routine for itself, which the engine says in a line in the task.
+  const schedule = {
+    type: "tool",
+    id: "plan",
+    tool: "schedule_check_in",
+    input: { text: "Water the beans", every_minutes: 60 },
+  } as const;
+  const running = await engine([[schedule, { type: "say", pieces: ["Done."] }]]);
+  const me = await peer(running.address);
+  const botId = await bot(me);
+  const session = createEngineSession(me.client);
+  const { key } = await session.apply({
     type: "createTask",
     botId,
-    text: "Plant the beans",
+    text: "Remind me to water",
     label: null,
   });
-  await until(before.client, (state) => state.transcripts[key]?.runs[0]?.state === "running");
-  before.client.stop();
-  await first.close();
-
-  // Started again on the same home, the engine stops that turn with its line.
-  const again = await engine([], { home: first.home });
-  const me = await peer(again.address);
-  const session = createEngineSession(me.client);
-  await until(me.client, (state) => state.connection.status === "connected");
-  await session.apply({ type: "openSession", key });
   const transcript = await until(me.client, (state) => {
     const found = state.transcripts[key];
     return found?.items.some((item) => item.role === "system") ? found : undefined;
@@ -49,7 +45,10 @@ it("F-699: a plain system line from the engine shows once, centred, readable by 
   const lines = chatRows(task, transcript, "Ada", Date.now(), link).filter(
     (row) => row.kind === "event",
   );
-  expect(lines).toEqual([{ kind: "event", id: expect.any(String), text: RESTARTED_LINE }]);
+  expect(lines).toEqual([
+    { kind: "event", id: expect.any(String), text: expect.stringMatching(/scheduled the routine/) },
+  ]);
+  const said = lines[0]!.text;
 
   let drawn!: ReactTestRenderer;
   await act(async () => {
@@ -59,7 +58,7 @@ it("F-699: a plain system line from the engine shows once, centred, readable by 
   expect(texts).toHaveLength(1);
   const [text] = texts;
   expect(text!.props.testID).toBe("event-line");
-  expect(text!.props.children).toBe(RESTARTED_LINE);
+  expect(text!.props.children).toBe(said);
   expect(text!.props.style).toEqual(expect.arrayContaining([{ textAlign: "center" }]));
   // Read as it is, and nothing hides it from VoiceOver.
   expect(text!.props.accessibilityLabel).toBeUndefined();

@@ -55,7 +55,7 @@ export const sendFile = defineTool({
     `message with the file, which the person can open or save. At most ${MAX_SENT_FILE_BYTES / MB} ` +
     `MB a file and ${MAX_TASK_FILE_BYTES / MB} MB in one task. Returns the file's name, type and ` +
     `size once it is in the task, or why it was refused. For documents, use only the returned ` +
-    "link if you need to refer to the file again. A path in a reply cannot deliver a file.",
+    "link if you need to refer to the file again. Never write a file's path in a reply.",
   input: {
     path: z
       .string()
@@ -67,7 +67,7 @@ export const sendFile = defineTool({
   run({ path, caption }, context) {
     const bytes = readBotBytes(context.botsRoot, context.botId, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
-    return deliver(context, name, bytes, typeOf(bytes, name), caption);
+    return deliver(context, name, bytes, typeOf(bytes, name), caption, path);
   },
 });
 
@@ -78,6 +78,7 @@ export function deliver(
   bytes: Uint8Array,
   type: string,
   caption?: string,
+  path?: string,
 ) {
   const hash = context.files.hold(bytes);
   const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
@@ -88,6 +89,7 @@ export function deliver(
       type,
       size: bytes.byteLength,
       hash,
+      ...(path === undefined ? {} : { path }),
       ...(caption === undefined ? {} : { caption }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");

@@ -7,6 +7,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { TEAM_ID } from "./beta-files.ts";
+import type { EngineSession } from "./engine-package.ts";
 import type { EngineTarget } from "./engine-pins.ts";
 import type { Stopping } from "./engine-stop.ts";
 import {
@@ -157,6 +158,7 @@ export async function notarizeNodes(
   nodes: MacNodes,
   team: string,
   stopping: Stopping,
+  submit?: EngineSession["submit"],
 ): Promise<void> {
   // One zip, one folder a target, so Apple sees both binaries in one submission.
   const notarize = join(folder, "notarize");
@@ -169,22 +171,21 @@ export async function notarizeNodes(
   const zipped = runner(DITTO, ["-c", "-k", "--keepParent", notarize, zip]);
   await stopping.checkpoint();
   if (zipped.status !== 0) stop("Could not zip the signed Node.js for notarization.");
-  const submitted = runner(
-    XCRUN,
-    [
-      "notarytool",
-      "submit",
-      zip,
-      "--keychain-profile",
-      NOTARY_PROFILE,
-      "--keychain",
-      signing.keychain,
-      "--wait",
-      "--output-format",
-      "json",
-    ],
-    { timeout: NOTARY_TIMEOUT },
-  );
+  const args = [
+    "notarytool",
+    "submit",
+    zip,
+    "--keychain-profile",
+    NOTARY_PROFILE,
+    "--keychain",
+    signing.keychain,
+    "--wait",
+    "--output-format",
+    "json",
+  ];
+  const submitted = submit
+    ? await submit(args, NOTARY_TIMEOUT)
+    : runner(XCRUN, args, { timeout: NOTARY_TIMEOUT });
   await stopping.checkpoint();
   let status: unknown;
   try {

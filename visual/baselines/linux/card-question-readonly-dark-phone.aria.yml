@@ -1,5 +1,5 @@
 - 'region "Otto asks: How long should I keep the cache in /srv/scratch before deleting it?"':
-  - heading "How long should I keep the cache in /srv/scratch before deleting it?" [level=3]
+  - heading "How long should I keep the cache in /srv/scratch before deleting it?" [level=2]
   - radiogroup "How long should I keep the cache in /srv/scratch before deleting it?":
     - listitem:
       - radio "A week Delete it next Monday" [disabled]

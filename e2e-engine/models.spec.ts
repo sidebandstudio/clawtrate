@@ -13,6 +13,7 @@ import type { AgentModel } from "../packages/agents/src/index.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { HELLO, startModelEngine, type ModelEngine } from "./model-engine.ts";
 import { command, seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const GPT6: AgentModel = {
   id: "gpt-6",
@@ -136,7 +137,7 @@ test("F-588: New bot's Model menu lists the program's models by name; Refresh sa
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
-    .getByRole("radiogroup", { name: "Accounts" })
+    .getByRole("radiogroup", { name: "Subscriptions" })
     .getByRole("radio", { name: CODEX, exact: true })
     .click();
   await dialog.getByTestId("model-select").click();
@@ -174,7 +175,7 @@ test("F-042 F-043: a bot's effort is one of its model's levels, chosen in its se
     await botRow(page, "Juniper").click();
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("tab", { name: "Settings" }).click();
+    await openBotSettings(page);
     const settings = page.getByTestId("bot-settings");
     await expect(settings).toBeVisible();
     return settings;
@@ -223,8 +224,9 @@ async function turn(page: Page, text: string) {
 /** A new task of Bracken's from the rail's New menu, open with its Details; its key. */
 async function newTask(page: Page): Promise<string> {
   await botRow(page, "Bracken").click();
-  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New task for Bracken" }).click();
+  // New task is the open bot's, at the head of its tasks.
+  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Bracken /);
+  await page.getByTestId("new-task-row").click();
   await expect(page.getByTestId("composer-input")).toBeFocused();
   await turn(page, "Say hello");
   const current = page

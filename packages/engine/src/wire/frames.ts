@@ -76,6 +76,11 @@ export interface Message {
   turnId: string | null;
   /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
   fromBot: string | null;
+  /**
+   * On a bot's reply that came back to the task whose `message_bot` call started its task: that
+   * task, where the reply was written. Absent on every other message.
+   */
+  fromTask?: string;
   /** A file a bot's agent handed over with it, read with `task.file`. */
   file: TaskFile | null;
   /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
@@ -90,6 +95,13 @@ export interface Message {
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /**
+   * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
+   * id. An answer while its turn runs is kept in the turn, `sent`, at the time it was given, and
+   * the agent takes it as the answer; one after its turn ended starts a turn of its own. Absent on
+   * every other message, and on an answer from before the engine kept it (schema 48).
+   */
+  answers?: AnsweredRequest;
   /**
    * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
    * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
@@ -114,6 +126,12 @@ export interface MessageReply {
   text: string;
   /** The name of the bot that wrote it; null for the person's own and a routine's. */
   from: string | null;
+}
+
+/** The question a person's answer answers: a request, by its turn and its id. */
+export interface AnsweredRequest {
+  turnId: string;
+  requestId: string;
 }
 
 /** How much of the message it answers a reply keeps. */
@@ -144,6 +162,12 @@ export const isSettleId = (id: unknown): id is string =>
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
 export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
+
+/**
+ * The line earlier engines wrote in a task when a restart stopped its turn. The turn's own
+ * `engine-restarted` says it now, so apps leave this line out.
+ */
+export const RESTARTED_LINE = "Stopped because the engine restarted";
 
 export const MAX_REACTION_BYTES = 64;
 /** A message has at most this many different reactions. */
@@ -209,6 +233,8 @@ export interface HandedFile {
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
 export interface TaskFile {
   id: string;
+  /** The previous file handed over from that path, when a reply links a changed version. */
+  updates?: string;
   name: string;
   type: string;
   size: number;
@@ -478,7 +504,8 @@ export interface Turn {
   failureDetail?: string;
   /**
    * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
-   * (an agent's own model id, which may name its provider). Not there for any other failure.
+   * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
+   * asked for, when it named one. Not there for any other failure.
    */
   failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
@@ -598,6 +625,20 @@ export interface WorkItem {
   changes?: TaskChange[];
 }
 
+/**
+ * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
+ * its files, a tool and its name, or more access.
+ */
+export interface RequestAction {
+  computer?: "consent" | "accessibility" | "recording";
+  kind: "command" | "file_change" | "tool" | "access";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+  /** Why the agent says it asks, in its own words, when it gave a reason. */
+  reason?: string;
+}
+
 export interface AgentRequest {
   id: string;
   turnId: string;
@@ -609,29 +650,67 @@ export interface AgentRequest {
   status: string;
   answer: unknown;
   createdAt: number;
+  /** None where the agent's call showed no such thing, and on a request kept before the engine kept it. */
+  action?: RequestAction;
+  /** When the person answered it. None before that, and on one answered before the engine kept it. */
+  answeredAt?: number;
 }
 
 /**
- * The agents this engine offers: the only ones it lists, gives a default subscription, makes a
- * bot, a subscription, an install or a sign-in for, and runs.
+ * Every agent kind this engine knows: the ones a released build offers, then those it is built
+ * for and offers only where a check or a development build turns them on (`offerUnreleased`). A
+ * kind known and not offered has its own install line and sign-in command, so no other program's
+ * can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists, makes or runs
+ * it.
  */
-export const AGENTS = ["codex", "claude"] as const;
-/** An agent this engine offers. */
-export type BotAgent = (typeof AGENTS)[number];
-
-/**
- * Every agent kind this engine knows: the offered ones, then those it knows but does not offer
- * yet. A kind known and not offered has its own install line and sign-in command, so no other
- * program's can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists,
- * makes or runs it.
- */
-export const KNOWN_AGENTS = [...AGENTS, "opencode"] as const;
+export const KNOWN_AGENTS = ["codex", "claude", "opencode", "kiro", "copilot"] as const;
 /** An agent kind this engine knows, offered or not. */
 export type KnownAgent = (typeof KNOWN_AGENTS)[number];
+/** An agent a bot can run on: one this engine knows. Whether it is offered is `isOffered`'s. */
+export type BotAgent = KnownAgent;
+
+/**
+ * The agent kinds an app reads when it names none as it connects (`connection.understands` with
+ * `agents`): every app released before it. Such an app is sent nothing of any other kind.
+ */
+export const KINDS_READ_UNNAMED: readonly KnownAgent[] = ["codex", "claude"];
+
+/** The agents a released build offers. Adding a kind here offers it everywhere. */
+const RELEASED: readonly BotAgent[] = ["codex", "claude", "opencode", "kiro"];
+
+/** The agents offered now, in `KNOWN_AGENTS`' order; changed only by `offerUnreleased`. */
+const offered: BotAgent[] = [...RELEASED];
+
+/**
+ * The agents this engine offers: the only ones it lists, gives a default subscription, makes a
+ * bot, a subscription, an install or a sign-in for, and runs. Read when it is needed: an engine
+ * reads it as it starts.
+ */
+export const AGENTS: readonly BotAgent[] = offered;
+
+/**
+ * Offers every known agent in this process (`true`), or only the released ones again (`false`).
+ * For the checks and a development build alone: a released build never calls it. Called before
+ * an engine starts, which reads the offered agents then.
+ */
+export function offerUnreleased(on: boolean): void {
+  offered.splice(0, offered.length, ...(on ? KNOWN_AGENTS : RELEASED));
+}
 
 /** Whether `value` names an agent this engine offers. */
 export const isOffered = (value: unknown): value is BotAgent =>
-  typeof value === "string" && (AGENTS as readonly string[]).includes(value);
+  typeof value === "string" && (offered as readonly string[]).includes(value);
+
+/**
+ * Whether `value` names an agent the engine that sent `shell` offers: one it lists in `offered`
+ * that this build knows; from an engine that lists none, one a released build offers.
+ */
+export const offeredBy =
+  (shell: Pick<Shell, "offered">) =>
+  (value: unknown): value is BotAgent =>
+    shell.offered === undefined
+      ? (RELEASED as readonly unknown[]).includes(value)
+      : isKnown(value) && shell.offered.includes(value);
 
 /** Whether `value` names an agent kind this engine knows, offered or not. */
 export const isKnown = (value: unknown): value is KnownAgent =>
@@ -655,14 +734,42 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
   codex: false,
   claude: false,
   opencode: true,
+  kiro: true,
+  copilot: true,
+};
+
+/**
+ * A turn's line when its agent, one the person signs in to in a terminal of their own, refused it
+ * for want of a sign-in: what to run there. The command is the agent's own (`signInCommand`).
+ */
+export const signInNeededLine = (agent: KnownAgent): string =>
+  `${AGENT_NAMES[agent]} isn't signed in for this model. Run ${SIGN_IN_COMMANDS[agent]} in Terminal, then try again.`;
+
+/** Each known kind's own sign-in, as a person runs it on the engine's computer. */
+export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
+  claude: "claude auth login",
+  codex: "codex login",
+  opencode: "opencode auth login",
+  kiro: "kiro-cli login",
+  copilot: "copilot login",
 };
 
 /** Why a message to a bot whose agent needs a chosen model, and has none, is not sent. */
 export const CHOICE_NEEDED_LINE = "Choose a model for this bot first.";
+/**
+ * Why a message to a bot is not sent when its first word is a slash command, for each agent whose
+ * program runs a command of its own from a message's start, where one could turn its asking off.
+ */
+export const SLASH_COMMAND_LINES: Readonly<Partial<Record<KnownAgent, string>>> = {
+  copilot: "Copilot bots don't take slash commands. Start your message with a word.",
+};
 /** Each agent's program as a person knows it: what a line in a task names it. */
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
   claude: "Claude Code",
+  opencode: "OpenCode",
+  kiro: "Kiro",
+  copilot: "GitHub Copilot",
 };
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
@@ -734,6 +841,7 @@ export const SOUL_CONTROL_REFUSED =
 
 /** What the shell carries of a bot. */
 export interface ShellBot {
+  canUseMac?: boolean;
   id: string;
   name: string;
   /** The line under its name, kept beside the name in `bot.json`; null when it has none. */
@@ -775,6 +883,8 @@ export interface ShellBot {
    * never down, and never a count an earlier bot of the same id had.
    */
   pictureRev: number;
+  /** How many archived tasks this bot has; present only when at least one. */
+  archivedTasks?: number;
 }
 
 /**
@@ -930,6 +1040,25 @@ export type AgentState =
 export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
 
 /**
+ * `agent.ask`'s answer: one question's reply from a subscription's agent, outside any bot or task.
+ * Text, or, when a shape was asked for, the JSON value that fits it. Data for the app alone, never
+ * an instruction to it. Asked only by an app that calls it: nothing of it goes to any other.
+ */
+export interface AgentAskAnswer {
+  answer: unknown;
+}
+
+/** `agent.ask.stop`'s answer: this connection's question was stopped, or there was none. */
+export interface AgentAskStop {
+  result: "stopped" | "none";
+}
+
+/** `agent.ask.subscriptions`'s answer: the subscriptions whose agent can answer a question. */
+export interface AgentAskSubscriptions {
+  subscriptions: string[];
+}
+
+/**
  * A model an agent's program offers, as the program named it: text to show, never instructions.
  * Each text is one line of at most `MODEL_TEXT_MAX_CHARS` characters.
  */
@@ -985,6 +1114,12 @@ export interface ShellAgent {
   modelsAt: number | null;
   /** When the last look at it ended; null before the first. */
   lookedAt: number | null;
+  /**
+   * Whether a bot on it can be held to ask first: false for an agent that asks only as its own
+   * settings say (its adapter's `ownPermissions`), whose bots the app shows no asks-first setting.
+   * Absent from an engine from before it.
+   */
+  canAskFirst?: boolean;
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;
@@ -1065,6 +1200,12 @@ export interface Shell {
   settings?: EngineSettings;
   /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
   agents?: ShellAgent[];
+  /**
+   * The agents this engine offers, in its order: the only ones a client lists, makes a bot or a
+   * subscription on, or offers to set up. Absent from an engine before it, which offers the agents
+   * a released build does (`offeredBy`).
+   */
+  offered?: BotAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */
   sharing?: Sharing;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
@@ -1253,6 +1394,13 @@ export type ClientFrame =
 /** `revoked`: sent to a device's open socket when its session is revoked, then it closes. */
 export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
 
+/**
+ * What a refusal is about, beside its sentence, for a client to act on: `active-run`, a task that
+ * has a turn running or a question open, which `task.archive` without `stop` leaves alone. A
+ * client reads this, never the sentence; one that knows no kind reads the sentence as before.
+ */
+export type RefusalKind = "active-run";
+
 export type ServerFrame =
   | {
       t: "welcome";
@@ -1287,9 +1435,10 @@ export type ServerFrame =
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
-   * `message.send` that cannot be made), is that task's id as the command sent it.
+   * `message.send` that cannot be made), is that task's id as the command sent it. `kind`, when the
+   * refusal is one a client acts on (`RefusalKind`).
    */
-  | { t: "result"; id: string; ok: false; reason: string; taskId?: string }
+  | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
   | { t: "answer"; id: string; ok: true; value: unknown }
   | { t: "answer"; id: string; ok: false; reason: string }
   | ({ t: "shell" } & Shell)

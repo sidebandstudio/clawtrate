@@ -753,6 +753,7 @@ describe("the desktop app on its engine", () => {
     onTestFinished(() => desktop.stop());
     const runtime = await desktop.started;
     expect(runtime.client.state.connection.status).toBe("connected");
+    expect(runtime.client.state.connection.bundledEngine).toBe(true);
     expect(runtime.info).toMatchObject({ kind: "desktop", deviceName: "Clawtrate Desktop" });
 
     // Another server a window names: nothing reaches it, and the client stays on its engine.
@@ -792,6 +793,7 @@ describe("the desktop app on its engine", () => {
     await window.apply({ type: "retry" });
     await until(runtime, (state) => state.connection.status === "connected");
     expect(engine.starts).toHaveLength(1);
+    expect(runtime.client.state.connection.bundledEngine).toBe(true);
   });
 
   it("after the engine's process ends unasked, starts it again where it was and reconnects", async () => {
@@ -982,14 +984,25 @@ describe("the desktop's runtime on an engine it started", () => {
     await expect(attach("another-engine")).rejects.toThrow("Another engine answered.");
     const runtime = await attach(engine.engineId);
     onTestFinished(() => runtime.stop());
+    expect(runtime.client.state.connection.scopes).toContain("owner");
+    expect(runtime.client.state.connection.bundledEngine).toBeUndefined();
     // Told of another engine where this one listens, the client lets go of it.
     await expect(runtime.reattach({ ...engine, engineId: "another-engine" })).rejects.toThrow(
       "Another engine answered.",
     );
     expect(runtime.client.state.connection.status).toBe("disconnected");
+    expect(runtime.client.state.connection.error?.message).toBe("Another engine answered.");
+    await expect(
+      runtime.reattach({ ...engine, ownerSecret: randomBytes(32).toString("base64url") }),
+    ).rejects.toThrow("The engine did not take this app's key.");
+    expect(runtime.client.state.connection).toMatchObject({
+      status: "error",
+      error: { code: "AUTH_TOKEN_MISMATCH", message: "The engine did not take this app's key." },
+    });
     // And told of this one again, it comes back.
     await runtime.reattach(engine);
     expect(runtime.client.state.connection.status).toBe("connected");
+    expect(runtime.client.state.connection.error).toBeNull();
   });
 
   it("brought back, a socket that goes before any welcome leaves the client as it was, for the host to dial again", async () => {

@@ -50,7 +50,11 @@ import { setUpStarter, STOP_GRACE_MS } from "../src/agents/setup.ts";
 import { realEngineOptions } from "../src/real.ts";
 import { SERVICE_LABEL, SERVICE_LOG, SYSTEMD_UNIT } from "../src/service.ts";
 import { startEngine, type Engine } from "../src/start.ts";
-import { AGENTS, ENGINE_PROTOCOL, type BotAgent, type ShellAgent } from "../src/wire/frames.ts";
+import { ENGINE_PROTOCOL, type ShellAgent } from "../src/wire/frames.ts";
+
+/** The agents whose installer the engine runs, the ones this proof installs. */
+const AGENTS = ["codex", "claude"] as const;
+type BotAgent = (typeof AGENTS)[number];
 
 const { platform } = process;
 const ROOT = join(import.meta.dirname, "..", "..", "..");
@@ -375,11 +379,11 @@ function documented(agent: BotAgent, home: string): string[] {
     agent === "claude"
       ? [".local/bin/claude", ".local/share/claude", ".claude", ".claude.json"]
       : [".local/bin/codex", ".local/bin/codex-code-mode-host", ".codex"];
-  const lock = installLockFile(home, INSTALLERS[agent]);
+  const lock = installLockFile(home, INSTALLERS[agent]!);
   return [
     ...own.map((path) => join(home, path)),
     lock,
-    join(dirname(lock), INSTALLERS[agent].starts),
+    join(dirname(lock), INSTALLERS[agent]!.starts),
   ];
 }
 
@@ -558,7 +562,7 @@ async function installing(home: string): Promise<void> {
     home,
   ].filter((each): each is string => each !== undefined && each !== "");
   for (const agent of AGENTS) {
-    const spec = INSTALLERS[agent];
+    const spec = INSTALLERS[agent]!;
     const lock = installLockFile(person, spec);
     const since = Date.now() - 1_000;
     const before = started.length;

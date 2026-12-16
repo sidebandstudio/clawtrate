@@ -39,6 +39,7 @@ import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
+import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -294,6 +295,9 @@ type Props = {
   onRoutines: () => void;
   onUsage: () => void;
   onFiles: () => void;
+  /** Opens Delete bot… for this bot, by the name the profile shows. */
+  onDelete: (name: string) => void;
+  tasks?: ProfileTaskActions;
 };
 
 export function BotProfile({
@@ -311,6 +315,8 @@ export function BotProfile({
   onRoutines,
   onUsage,
   onFiles,
+  onDelete,
+  tasks,
 }: Props) {
   const runtime = useRuntime();
   const { client, send, engine } = runtime;
@@ -578,6 +584,7 @@ export function BotProfile({
                   />
                 )}
               </View>
+              {tasks && <ProfileTasks bot={bot} state={state} {...tasks} />}
               <BotJob
                 key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
                 active={visible && detail === null}
@@ -601,11 +608,12 @@ export function BotProfile({
                 <Row name="Files" onPress={onFiles} id="profile-files" />
               </View>
               <View style={{ gap: gap }}>
-                {/* Each name is a heading, as a section's is, for VoiceOver's Headings rotor (#1947). */}
+                {/* Each name is a heading, as a section's is, for VoiceOver's Headings rotor (#1947).
+                    The phone has no picker for a bot's model: a muted name, as read-only rows have. */}
                 <NameValueRow
                   label="Model"
                   labelProps={{
-                    weight: "medium",
+                    color: "text-muted",
                     accessibilityRole: "header",
                     testID: "profile-model-label",
                   }}
@@ -808,6 +816,15 @@ export function BotProfile({
                     </Result>
                   </Section>
                 </>
+              )}
+              {engine && at !== null && connection.canAdmin && (
+                <Button
+                  testID="profile-delete"
+                  label="Delete bot…"
+                  labelColor="danger"
+                  onPress={() => onDelete(name)}
+                  style={{ minHeight: TOUCH.taskRow, alignSelf: "flex-start" }}
+                />
               )}
             </ScrollView>
           </ScreenFrame>

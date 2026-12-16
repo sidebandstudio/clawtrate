@@ -49,6 +49,15 @@ const STEPS: { step: string; uses: string[] }[] = [
     step: "vitest run apps/desktop/test/update/mac-inspection.test.ts",
     uses: ["vitest.config.ts", "apps/desktop/packaging/mac"],
   },
+  {
+    step: "vitest run apps/mobile/test/brief-open.test.ts",
+    uses: [
+      "vitest.config.ts",
+      "apps/mobile/config/briefs/Brief.swift",
+      "apps/mobile/test/fixtures/brief-open.swift",
+      "apps/mobile/test/fixtures/brief-vector.json",
+    ],
+  },
   { step: "sudo -n chown root", uses: [] },
   {
     step: "vitest run apps/desktop/test/settings-reader.test.ts",

@@ -338,6 +338,9 @@ async function readFile(
   for (let at = 0; ;) {
     const piece = (await client.read(kind, { ...asked, offset: at })) as FolderFilePiece;
     hold();
+    // Pieces of a file that changed between reads would join into a file that never was.
+    if (facts && (piece.size !== facts.size || piece.changedAt !== facts.updatedAt))
+      return { status: "failed", message: "The file changed while it was read. Try again." };
     facts = {
       name: shown(piece.name),
       path: asked.path!,
@@ -368,7 +371,12 @@ async function readFile(
   }
   const drawn = kindOf(facts.mimeType!, data);
   if (drawn === null) {
-    return { status: "cannot-show", facts, limit: { code: "not-text-or-media", mimeType: null } };
+    return {
+      status: "cannot-show",
+      facts,
+      limit: { code: "not-text-or-media", mimeType: null },
+      file: { bytes: data.length, transfer: transfers.start(viewer, data, policy.maxResultChars) },
+    };
   }
   return {
     status: "content",
