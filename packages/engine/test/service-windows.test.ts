@@ -2073,18 +2073,17 @@ async function settled(tasks: WindowsTasks, installed: unknown) {
 
 /**
  * On a runner whose tasks Task Scheduler runs elevated, as it runs every task of an administrator
- * when User Account Control is off: what install said, that the launcher started nothing, and that
- * uninstall removes the task and the launcher. Then it fails, as nothing of the engine's own run
- * under the service can be checked there.
+ * when User Account Control is off: what install said, and that the launcher started nothing.
+ * Then the launcher's stand-in, the same program without its token check, takes its place, so
+ * that Task Scheduler's next start runs the engine, elevated, for the rest of the case.
  */
-async function elevatedRun({
+async function refusedElevated({
   installed,
   name,
   me,
   home,
   launcher,
   nothingRan,
-  uninstall,
 }: {
   installed: unknown;
   name: string;
@@ -2092,10 +2091,9 @@ async function elevatedRun({
   home: string;
   launcher: string;
   nothingRan: readonly string[];
-  uninstall: () => Promise<unknown>;
-}): Promise<never> {
+}): Promise<void> {
   console.log(
-    `Task Scheduler ran the task ${name} elevated, so its launcher ended with ${LAUNCHER_EXIT.elevated} and started nothing.`,
+    `Task Scheduler ran the task ${name} elevated, so its launcher ended with ${LAUNCHER_EXIT.elevated} and started nothing; its stand-in takes its place.`,
   );
   expect(installed).toEqual({ installed: true, running: false, unit: name });
   for (const file of nothingRan) expect(existsSync(file), file).toBe(false);
@@ -2107,11 +2105,17 @@ async function elevatedRun({
     logonUsers: [me],
     repeats: ["PT1M"],
   });
-  expect(await uninstall()).toEqual({ installed: false, unit: name, removed: true });
-  expect(existsSync(launcher)).toBe(false);
-  throw new Error(
-    "Task Scheduler runs this runner's tasks elevated, as User Account Control is off here, so the launcher starts no engine and the engine's run under the service can't be checked on this runner.",
-  );
+  // A start Task Scheduler makes in between holds the file for a moment.
+  for (let tries = 0; ; tries++) {
+    try {
+      rmSync(launcher);
+      break;
+    } catch (error) {
+      if (tries >= 50) throw error;
+      await sleep(200);
+    }
+  }
+  writeFileSync(launcher, launcherStandIn(MARKER, LAUNCHER_VERSION), { flag: "wx" });
 }
 
 describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", () => {
@@ -2215,19 +2219,21 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       const installed = await said(["install", "--home", home, "--json"]);
       const { name, me, found } = await settled(tasks, installed);
       const launcher = join(home, LAUNCHER_FILE);
-      if (taskEnded(found) === LAUNCHER_EXIT.elevated) {
-        await elevatedRun({
+      const standIn = taskEnded(found) === LAUNCHER_EXIT.elevated;
+      if (standIn) {
+        await refusedElevated({
           installed,
           name,
           me,
           home,
           launcher,
           nothingRan: [join(base, "seen.json"), preloaded],
-          uninstall: () => said(["uninstall", "--json"]),
         });
+      } else {
+        expect(installed).toEqual({ installed: true, running: true, unit: name });
       }
-      expect(installed).toEqual({ installed: true, running: true, unit: name });
-      const first = await answerWithin(home, 120_000);
+      // The stand-in waits for Task Scheduler's next start, within its minute.
+      const first = await answerWithin(home, standIn ? 180_000 : 120_000);
 
       // The engine got the launcher's environment alone: no preload ran, the marker is the service's.
       const seen = JSON.parse(readFileSync(join(base, "seen.json"), "utf8")) as {
@@ -2281,9 +2287,10 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       console.log(`A Node started with a console of its own shows ${JSON.stringify(visible)}.`);
       expect(visible.main || visible.console === "visible").toBe(true);
       process.kill(shown);
-      // Never an elevated token, whatever the runner's account is: the launcher starts nothing then.
+      // Never an elevated token, whatever the runner's account is: the launcher starts nothing
+      // then. Its stand-in, with no token check, runs elevated where the runner's tasks do.
       console.log(`The service's run has token type ${run!.type}, elevated: ${run!.elevated}.`);
-      expect(run!.elevated).toBe(false);
+      expect(run!.elevated).toBe(standIn);
       expect(run!.type).not.toBe(2);
 
       // Registered for this person alone, at their logon and every minute, never elevated.
@@ -2472,19 +2479,22 @@ describe.runIf(ASKED)("the service in Task Scheduler on a disposable runner", ()
       };
       const { name, me } = await real.look();
       const install = await cli(["service", "install", "--home", home, "--json"]);
-      if (taskEnded((await settled(real, install.json)).found) === LAUNCHER_EXIT.elevated) {
-        await elevatedRun({
+      const standIn =
+        taskEnded((await settled(real, install.json)).found) === LAUNCHER_EXIT.elevated;
+      if (standIn) {
+        expect(install.code).toBe(0);
+        await refusedElevated({
           installed: install.json,
           name,
           me,
           home,
           launcher: join(home, LAUNCHER_FILE),
           nothingRan: [],
-          uninstall: async () => (await cli(["service", "uninstall", "--json"])).json,
         });
+      } else {
+        expect(install).toEqual({ code: 0, json: { installed: true, running: true, unit: name } });
       }
-      expect(install).toEqual({ code: 0, json: { installed: true, running: true, unit: name } });
-      const first = await answerWithin(home, 120_000);
+      const first = await answerWithin(home, standIn ? 180_000 : 120_000);
       expect(first).toMatchObject({ ok: true, version: "1.2.3-test.5" });
       expect(await cli(["service", "status", "--home", home, "--json"])).toEqual({
         code: 0,
