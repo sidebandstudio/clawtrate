@@ -27,24 +27,33 @@ export type Pin = { key: string; at: number };
 /** The preference key of one bot's pins on one gateway. */
 export const pinsKey = (scope: string, botId: string) => `libraryPins:${scope}:${botId}`;
 
-/**
- * The pin key of a file the task changed or read: its whole path on the bot's machine, the task's
- * folder before a path given relative to it, so the same file has the same key in every task. With
- * no folder known, the pin belongs to the file in this task.
- */
+const WORKSPACE_PREFIX = "workspace:";
+const taskPin = (taskKey: string, path: string) => `task:${taskKey}:${path}`;
+
+/** A whole path, a path in the bot's confirmed workspace, or a file in this task alone. */
 export function taskFilePin(
   file: Pick<TaskFile, "path" | "workspacePath">,
-  list: Pick<TaskFileList, "root">,
+  list: Pick<TaskFileList, "root" | "folder">,
   taskKey: string,
 ): string | null {
   const at = file.workspacePath;
-  const key =
-    at !== null && at.startsWith("/")
-      ? `path:${at}`
-      : at !== null && list.root
-        ? `path:${list.root.replace(/\/+$/, "")}/${at}`
-        : `task:${taskKey}:${file.path}`;
+  let key: string;
+  if (at !== null && at.startsWith("/")) key = `path:${at}`;
+  else if (at !== null && list.root) key = `path:${list.root.replace(/\/+$/, "")}/${at}`;
+  // On the engine workspacePath is the display name, possibly shortened. path is exact and
+  // relative to the bot's folder for files the engine confirms are inside it.
+  else if (at !== null && list.folder.sameAsWorkspace) key = WORKSPACE_PREFIX + file.path;
+  else key = taskPin(taskKey, file.path);
   return key.length > MAX_PIN_KEY_CHARS ? null : key;
+}
+
+/** Only the first key is written. An older engine pin still belongs to this task alone. */
+type PinKeys = readonly [string, ...string[]];
+
+export function matchingKeys(key: string, taskKey: string): PinKeys {
+  if (!key.startsWith(WORKSPACE_PREFIX)) return [key];
+  const previous = taskPin(taskKey, key.slice(WORKSPACE_PREFIX.length));
+  return previous.length > MAX_PIN_KEY_CHARS ? [key] : [key, previous];
 }
 
 /** The pin key of a file handed over in the chat: that file in that task. */
@@ -141,19 +150,25 @@ function write(scope: string, botId: string, pins: Pin[]) {
   for (const listener of listeners) listener();
 }
 
-/** Pin `key` at `at`, or unpin it when it is pinned: one write of that. */
+/** Match the newest of the file's pins without rewriting older keys on read. */
+export function pinRank(pins: readonly Pin[], keys: PinKeys): number | undefined {
+  const index = pins.findIndex((pin) => keys.includes(pin.key));
+  return index === -1 ? undefined : index;
+}
+
+/** Pin the file or remove all its matching pins in one write. */
 export function togglePin(
   scope: string,
   fallback: string | null,
   botId: string,
-  key: string,
+  keys: PinKeys,
   at: number,
 ): void {
   const pins = readPins(scope, fallback, botId);
   write(
     scope,
     botId,
-    pins.some((pin) => pin.key === key) ? withoutPins(pins, [key]) : withPin(pins, key, at),
+    pinRank(pins, keys) === undefined ? withPin(pins, keys[0], at) : withoutPins(pins, keys),
   );
 }
 
@@ -176,9 +191,9 @@ export function forgetHeldPins(): void {
 export type LibraryPins = {
   /** Whether pins can be kept: only once the gateway is known. */
   available: boolean;
-  /** Where `key` is among the pins, 0 for the newest, or undefined when it isn't pinned. */
+  /** Where the file is among the pins, 0 for the newest, or undefined when it isn't pinned. */
   rankOf: (key: string) => number | undefined;
-  /** Pin `key` now, or unpin it. */
+  /** Pin the file now, or unpin it. */
   toggle: (key: string) => void;
   /** Drop pins whose files are gone, without a word. */
   drop: (keys: readonly string[]) => void;
@@ -188,6 +203,7 @@ export type LibraryPins = {
 export function useLibraryPins(
   connection: { gatewayId: string | null; gatewayUrl: string | null },
   botId: string,
+  taskKey: string,
 ): LibraryPins {
   const { scope, fallback } = pinScopes(connection);
   const pins = useSyncExternalStore(
@@ -198,23 +214,26 @@ export function useLibraryPins(
     () => (scope === null ? NONE : readPins(scope, fallback, botId)),
   );
   const rankOf = useCallback(
-    (key: string) => {
-      const at = pins.findIndex((pin) => pin.key === key);
-      return at === -1 ? undefined : at;
-    },
-    [pins],
+    (key: string) => pinRank(pins, matchingKeys(key, taskKey)),
+    [pins, taskKey],
   );
   const toggle = useCallback(
     (key: string) => {
-      if (scope !== null) togglePin(scope, fallback, botId, key, Date.now());
+      if (scope !== null) togglePin(scope, fallback, botId, matchingKeys(key, taskKey), Date.now());
     },
-    [scope, fallback, botId],
+    [scope, fallback, botId, taskKey],
   );
   const drop = useCallback(
     (keys: readonly string[]) => {
-      if (scope !== null) dropPins(scope, fallback, botId, keys);
+      if (scope !== null)
+        dropPins(
+          scope,
+          fallback,
+          botId,
+          keys.flatMap((key) => matchingKeys(key, taskKey)),
+        );
     },
-    [scope, fallback, botId],
+    [scope, fallback, botId, taskKey],
   );
   return { available: scope !== null, rankOf, toggle, drop };
 }
