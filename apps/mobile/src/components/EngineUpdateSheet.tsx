@@ -14,16 +14,32 @@ import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { Button, RoundButton, SHEET_TURNS, Txt } from "./ui.tsx";
 
 // The command wraps only between its words (design rule 25): a hyphen iOS doesn't break at.
-const SHOWN_COMMAND = UPDATE_COMMAND.replace("-", "‑");
+const SHOWN_COMMAND = UPDATE_COMMAND.replace("-", "\u2011");
+
+/** The grey sentence, the command it names, if any, in the code face and read as typed. */
+function Line({ text }: { text: string }) {
+  const [before, after] = text.split(UPDATE_COMMAND);
+  return (
+    <Txt testID="engine-update-line" color="text-muted" accessibilityLabel={text}>
+      {before}
+      {after !== undefined && (
+        <>
+          <Txt color="text-muted" style={{ fontFamily: FONTS.mono }}>
+            {SHOWN_COMMAND}
+          </Txt>
+          {after}
+        </>
+      )}
+    </Txt>
+  );
+}
 
 export function EngineUpdateSheet({
   view,
-  computer,
   onPress,
   onClose,
 }: {
   view: UpdateView;
-  computer: string;
   onPress: (press: UpdatePress) => void;
   onClose: () => void;
 }) {
@@ -91,13 +107,8 @@ export function EngineUpdateSheet({
                 >
                   {view.title}
                 </Txt>
-                {view.line && (
-                  <Txt testID="engine-update-line" color="text-muted">
-                    {view.line}
-                  </Txt>
-                )}
+                {view.line && <Line text={view.line} />}
               </View>
-              {view.still && <Txt testID="engine-update-still">{view.still}</Txt>}
               {buttons.length > 0 && (
                 <View
                   style={{
@@ -118,20 +129,6 @@ export function EngineUpdateSheet({
                     />
                   ))}
                 </View>
-              )}
-              {view.run && (
-                <Txt
-                  testID="engine-update-run"
-                  size={S["text-sm"]}
-                  color="text-muted"
-                  accessibilityLabel={`${view.run} ${UPDATE_COMMAND} on ${computer}.`}
-                >
-                  {`${view.run} `}
-                  <Txt size={S["text-sm"]} color="text-muted" style={{ fontFamily: FONTS.mono }}>
-                    {SHOWN_COMMAND}
-                  </Txt>
-                  {` on ${computer}.`}
-                </Txt>
               )}
             </ScrollView>
           </>

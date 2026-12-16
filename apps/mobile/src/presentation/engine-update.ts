@@ -15,15 +15,11 @@ export type UpdateButton = { id: string; label: string; press: UpdatePress };
 export type UpdateView = {
   /** The state, first. */
   title: string;
-  /** Its one grey sentence. */
+  /** Its one grey sentence, which may name `UPDATE_COMMAND`. */
   line?: string;
-  /** That the computer kept the engine it had. */
-  still?: string;
   /** The one filled button. */
   primary?: UpdateButton;
   secondary: UpdateButton[];
-  /** How the command line starts, where the sheet says to run `clawtrate-engine update`. */
-  run?: "Or run" | "Run";
   /** The update is under way, with nothing to press. */
   busy?: true;
 };
@@ -49,10 +45,10 @@ const start = (label: string): UpdateButton => ({
   press: { type: "updateEngine" },
 });
 
-/** Each failure's grey sentence, given the computer's name, and what the sheet offers after it. */
+/** Each failure's grey sentence, given the computer's name, and whether Try again can help. */
 const FAILURES: Record<
   EngineUpdateFailure,
-  { line: (computer: string) => string; then: "again" | "run" | null }
+  { line: (computer: string) => string; then: "again" | null }
 > = {
   "no-feed": { line: () => "Couldn't reach the update server.", then: "again" },
   "bad-signature": {
@@ -73,19 +69,23 @@ const FAILURES: Record<
     then: null,
   },
   "not-supported": {
-    line: (on) => `${atStart(on)} can't update its engine from the app.`,
-    then: "run",
+    line: (on) =>
+      `${atStart(on)} can't update its engine from the app, so run ${UPDATE_COMMAND} there.`,
+    then: null,
   },
   "not-available": {
-    line: (on) => `This engine is too old to update from the app. Update it once from ${on}.`,
-    then: "run",
+    line: (on) =>
+      `This engine is too old to update from the app, so run ${UPDATE_COMMAND} on ${on} once.`,
+    then: null,
   },
   "not-allowed": { line: () => "This device isn't allowed to update the engine.", then: null },
   "not-connected": { line: () => "The engine isn't connected.", then: "again" },
   "not-running": { line: () => "The engine hasn't come back after 5 minutes.", then: "again" },
+  // The command refuses there too.
   "not-packaged": {
-    line: () => "This engine wasn't installed from a release, so it can't update itself.",
-    then: "run",
+    line: () =>
+      "This engine wasn't installed from a release, so update it the way it was installed.",
+    then: null,
   },
   failed: { line: (on) => `A file of the engine's on ${on} couldn't be changed.`, then: "again" },
 };
@@ -112,12 +112,12 @@ const named = ([first, second, ...rest]: string[]) =>
 
 /**
  * What the sheet says and offers in `update`'s phase, or null while there is nothing to say: a
- * check under way, or the engine on the newest release. `computer` is the machine's name,
- * `working` the bots at work, and `version` the engine's version while connected.
+ * check under way, or the engine on the newest release. `computer` is the machine's name and
+ * `working` the bots at work.
  */
 export function updateView(
   update: EngineUpdateState,
-  { computer, working, version }: { computer: string; working: string[]; version: string | null },
+  { computer, working }: { computer: string; working: string[] },
 ): UpdateView | null {
   const one = working.length === 1;
   switch (update.phase) {
@@ -129,14 +129,13 @@ export function updateView(
       if (working.length === 0)
         return {
           title,
-          line: `Updating restarts the engine on ${computer}. It takes about a minute.`,
+          line: `Updating restarts the engine on ${computer} for about a minute.`,
           primary: start(UPDATE_ENGINE),
           secondary: [],
-          run: "Or run",
         };
       return {
         title,
-        line: `${named(working)} ${one ? "is" : "are"} working. Updating now stops what ${one ? "it's" : "they're"} doing.`,
+        line: `${named(working)} ${one ? "is" : "are"} working, so updating now stops ${one ? "it" : "them"}.`,
         primary: start(one ? "Update when it finishes" : "Update when they finish"),
         secondary: [NOW],
       };
@@ -176,9 +175,7 @@ export function updateView(
       return {
         title: "Couldn't update the engine.",
         line: line(computer),
-        ...(version !== null && { still: `${atStart(computer)} is still on ${version}.` }),
         ...(then === "again" && { primary: AGAIN }),
-        ...(then === "run" && { run: "Run" as const }),
         secondary: [],
       };
     }

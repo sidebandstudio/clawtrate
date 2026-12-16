@@ -3918,7 +3918,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-791: on iPhone, Settings offers Update engine when a newer engine is out, and an engine that can't update itself says why and the command to run",
+    "on the engine: F-791: on iPhone, Settings offers Update engine when a newer engine is out, and an engine not installed from a release says why it didn't update",
     { tags: ["engine"] },
     async () => {
       const shared = env.engine;
@@ -3950,7 +3950,8 @@ describe("the iOS app", () => {
           { id: "engine-update-title", text: lit(`Engine ${ENGINE_NEWEST} is available`) },
           20_000,
         ),
-        see({ id: "engine-update-run", text: `${lit("Or run clawtrate-engine update on ")}.*` }),
+        see({ id: "engine-update-line", text: `${lit("Updating restarts the engine on ")}.*` }),
+        see({ id: "engine-update-start", text: "Update engine" }),
         still,
       ]);
       await shoot("engine-update-ready", "dark");
@@ -3960,9 +3961,10 @@ describe("the iOS app", () => {
         waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
         see({
           id: "engine-update-line",
-          text: lit("This engine wasn't installed from a release, so it can't update itself."),
+          text: lit(
+            "This engine wasn't installed from a release, so update it the way it was installed.",
+          ),
         }),
-        see({ id: "engine-update-run", text: `${lit("Run clawtrate-engine update on ")}.*` }),
         notSee({ id: "engine-update-again" }),
         still,
       ]);

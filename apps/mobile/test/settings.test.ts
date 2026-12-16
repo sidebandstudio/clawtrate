@@ -2066,28 +2066,24 @@ describe("F-791: Update engine in iPhone Settings", () => {
     state?: Partial<ClawtrateState>;
     title: string;
     line?: string;
-    still?: string;
     buttons: [string, BridgeCommand][];
-    run?: string;
   };
   const again: [string, BridgeCommand] = ["Try again", { type: "updateEngine" }];
   const now: [string, BridgeCommand] = ["Update now", { type: "updateEngine", now: true }];
-  const run = "Run clawtrate-engine update on Garden Mac.";
   const cases: Case[] = [
     {
       name: "ready",
       update: available,
       title: "Engine 1.2.0 is available",
-      line: "Updating restarts the engine on Garden Mac. It takes about a minute.",
+      line: "Updating restarts the engine on Garden Mac for about a minute.",
       buttons: [["Update engine", { type: "updateEngine" }]],
-      run: "Or run clawtrate-engine update on Garden Mac.",
     },
     {
       name: "a bot working",
       update: available,
       state: working("Pip"),
       title: "Engine 1.2.0 is available",
-      line: "Pip is working. Updating now stops what it's doing.",
+      line: "Pip is working, so updating now stops it.",
       buttons: [now, ["Update when it finishes", { type: "updateEngine" }]],
     },
     {
@@ -2095,7 +2091,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: available,
       state: working("Pip", "Otto"),
       title: "Engine 1.2.0 is available",
-      line: "Pip and Otto are working. Updating now stops what they're doing.",
+      line: "Pip and Otto are working, so updating now stops them.",
       buttons: [now, ["Update when they finish", { type: "updateEngine" }]],
     },
     {
@@ -2103,7 +2099,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: available,
       state: working("Pip", "Otto", "Ada", "Bram"),
       title: "Engine 1.2.0 is available",
-      line: "Pip, Otto and 2 more are working. Updating now stops what they're doing.",
+      line: "Pip, Otto and 2 more are working, so updating now stops them.",
       buttons: [now, ["Update when they finish", { type: "updateEngine" }]],
     },
     {
@@ -2111,6 +2107,13 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "waiting" },
       state: working("Pip"),
       title: "The engine updates once Pip finishes.",
+      buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
+    },
+    {
+      name: "waiting for two bots",
+      update: { phase: "waiting" },
+      state: working("Pip", "Otto"),
+      title: "The engine updates once Pip and Otto finish.",
       buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
     },
     {
@@ -2156,26 +2159,28 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "failed: not packaged",
       update: { phase: "failed", reason: "not-packaged" },
       title: "Couldn't update the engine.",
-      line: "This engine wasn't installed from a release, so it can't update itself.",
-      still: "Garden Mac is still on 1.0.0.",
+      line: "This engine wasn't installed from a release, so update it the way it was installed.",
       buttons: [],
-      run,
     },
     {
       name: "failed: an engine from before updates from the app",
       update: { phase: "failed", reason: "not-available" },
       title: "Couldn't update the engine.",
-      line: "This engine is too old to update from the app. Update it once from Garden Mac.",
-      still: "Garden Mac is still on 1.0.0.",
+      line: "This engine is too old to update from the app, so run clawtrate-engine update on Garden Mac once.",
       buttons: [],
-      run,
+    },
+    {
+      name: "failed: a computer that can't run the update outside the engine",
+      update: { phase: "failed", reason: "not-supported" },
+      title: "Couldn't update the engine.",
+      line: "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
+      buttons: [],
     },
     {
       name: "failed: no update server",
       update: { phase: "failed", reason: "no-feed" },
       title: "Couldn't update the engine.",
       line: "Couldn't reach the update server.",
-      still: "Garden Mac is still on 1.0.0.",
       buttons: [again],
     },
     {
@@ -2183,7 +2188,6 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "failed", reason: "root" },
       title: "Couldn't update the engine.",
       line: "The engine runs as an administrator account, so it can't update itself.",
-      still: "Garden Mac is still on 1.0.0.",
       buttons: [],
     },
     {
@@ -2204,11 +2208,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
       if (each.update !== available) press(view.renderer, "engine-update-start");
       view.set({ ...each.state, engineUpdate: each.update });
       expect(said(view.renderer, "engine-update-title")).toEqual([each.title]);
-      expect(said(view.renderer, "engine-update-line")).toEqual(each.line ? [each.line] : []);
-      expect(said(view.renderer, "engine-update-still")).toEqual(each.still ? [each.still] : []);
       expect(
-        visible(view.renderer, "engine-update-run").map((node) => node.props.accessibilityLabel),
-      ).toEqual(each.run ? [each.run] : []);
+        visible(view.renderer, "engine-update-line").map((node) => node.props.accessibilityLabel),
+      ).toEqual(each.line ? [each.line] : []);
       expect(buttons(view.renderer)).toEqual(each.buttons.map(([label]) => label));
       expect(visible(view.renderer, "engine-update-title")[0]!.props.accessibilityState).toEqual({
         busy: each.update.phase === "updating" || each.update.phase === "restarting",
@@ -2218,18 +2220,24 @@ describe("F-791: Update engine in iPhone Settings", () => {
         expect(said(view.renderer, "engine-update-row-line")).toEqual([each.title]);
       for (const [label, command] of each.buttons) {
         const before = view.sent().length;
-        act(() => byRole(view.renderer, "button", label)[0]!.props.onPress());
+        act(() => byRole(view.renderer, "button", label)[0]!.props.onPress({ nativeEvent: {} }));
         expect(view.sent().slice(before), label).toEqual([command]);
       }
       act(() => view.renderer.unmount());
     });
 
-  it("the command keeps its hyphen whole on screen, and is read as typed", () => {
+  it("a command in the sentence keeps its hyphen whole on screen, and is read as typed", () => {
     const view = open(available);
     press(view.renderer, "engine-update-open");
-    const line = visible(view.renderer, "engine-update-run")[0]!;
-    expect(textOf(line)).toBe("Or run clawtrate\u2011engine update on Garden Mac.");
-    expect(line.props.accessibilityLabel).toBe("Or run clawtrate-engine update on Garden Mac.");
+    press(view.renderer, "engine-update-start");
+    view.set({ engineUpdate: { phase: "failed", reason: "not-supported" } });
+    const line = visible(view.renderer, "engine-update-line")[0]!;
+    expect(textOf(line)).toBe(
+      "Garden Mac can't update its engine from the app, so run clawtrate\u2011engine update there.",
+    );
+    expect(line.props.accessibilityLabel).toBe(
+      "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
+    );
     act(() => view.renderer.unmount());
   });
 

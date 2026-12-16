@@ -520,10 +520,6 @@ export function Settings({
       ? updateView(update, {
           computer: machine,
           working: workingBots(state).map(redact),
-          version:
-            connection.status === "connected" && connection.serverVersion !== null
-              ? redact(connection.serverVersion)
-              : null,
         })
       : null;
   const [updateOpen, setUpdateOpen] = useState(false);
@@ -1012,7 +1008,6 @@ export function Settings({
       {updateOpen && updateWords && (
         <EngineUpdateSheet
           view={updateWords}
-          computer={machine!}
           onPress={pressUpdate}
           onClose={() => {
             seen();
