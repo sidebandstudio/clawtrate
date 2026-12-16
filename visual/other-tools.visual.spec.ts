@@ -38,6 +38,7 @@ test("F-563: a routine's runs are not rows in its bot's tasks until Show session
   await page.getByRole("button", { name: "Show 12 more" }).click();
   await expect(runRows(page, "Otto")).toHaveCount(1);
   await expect(runRows(page, "Otto")).toHaveAttribute("data-state", "failed");
+  await expect(runRows(page, "Otto").locator(".task-time")).toHaveText("14h");
   await expect(runRows(page, "Otto")).toHaveAccessibleName(
     "Nightly backup check, routine run, failed",
   );
