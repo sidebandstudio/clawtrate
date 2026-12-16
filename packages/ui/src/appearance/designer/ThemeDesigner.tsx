@@ -115,7 +115,7 @@ export const askFromCard = (
     confirmNew(session.ask(host, choice)),
   );
 
-/** Stop and Escape on the card: the question ends as it always has, then the card says so. */
+/** Only Stop ends a Studio question. Escape is free to leave Settings. */
 export function stopFromCard(session: DesignerSession, progress: DesignerProgress) {
   session.stop();
   progress.stopped();
@@ -283,6 +283,17 @@ export function DesignerCard({
   const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  useLayoutEffect(
+    () =>
+      session.showStudio(
+        () =>
+          typeof document === "undefined" ||
+          (document.hasFocus() &&
+            document.visibilityState === "visible" &&
+            !!field.current?.getClientRects().length),
+      ),
+    [session],
+  );
   const selected = () => selectedTheme(host);
   const target = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, selected, selected);
   const turns = turnsFor(studio, target);
@@ -381,9 +392,6 @@ export function DesignerCard({
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
-    } else if (event.key === "Escape" && studio.asking) {
-      event.preventDefault();
-      stop();
     }
   };
 

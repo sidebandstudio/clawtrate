@@ -140,7 +140,7 @@ export function useThemeCommand() {
       }
       // Always a new theme: refining happens in Appearance.
       const finish = begin();
-      const end = await session.ask(designerHost, choice, { words, fresh: true });
+      const end = await session.ask(designerHost, choice, { words, fresh: true, fromChat: true });
       if ("kept" in end) {
         const { name } = end.kept;
         finish?.({
@@ -164,7 +164,7 @@ export function useThemeCommand() {
   return {
     /** The last check found the command is the app's own here. */
     on: known === key,
-    asking: studio.asking,
+    asking: studio.fromChat === true,
     check,
     run,
     stop: session.stop,

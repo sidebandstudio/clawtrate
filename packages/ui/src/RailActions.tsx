@@ -21,7 +21,7 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
-import { CheckIcon, ChevronIcon, RestoreIcon } from "./icons.tsx";
+import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
 import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
@@ -474,7 +474,56 @@ export type RailNotice = {
   text: string;
   tone: "danger" | "info";
   action?: { label: string; onSelect: () => void };
+  second?: { label: string; onSelect: () => void };
 };
+
+export function RailNoticeLine({
+  notice,
+  dismiss,
+  studio = false,
+}: {
+  notice: RailNotice;
+  dismiss(): void;
+  studio?: boolean;
+}) {
+  return (
+    <div
+      className="rail-notice"
+      role={notice.tone === "danger" ? "alert" : "status"}
+      data-tone={notice.tone === "info" ? "info" : undefined}
+      data-studio={studio || undefined}
+      data-testid="rail-notice"
+    >
+      <span>{notice.text}</span>
+      {[notice.action, notice.second].map(
+        (action) =>
+          action && (
+            <button
+              key={action.label}
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => {
+                action.onSelect();
+                dismiss();
+              }}
+            >
+              {action.label}
+            </button>
+          ),
+      )}
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Dismiss"
+        onClick={dismiss}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
 
 /** Run one action and report how it went: a refusal is announced and shown in the rail's notice. */
 export function useActionRunner(announce: (text: string) => void) {

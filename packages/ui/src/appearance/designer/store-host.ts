@@ -34,9 +34,10 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       return JSON.stringify(theme);
     },
     themeId: () => of().shownTheme().id,
-    checkContrast() {
+    checkContrast(id) {
       const store = of();
-      const theme = store.shownTheme();
+      const theme = id ? store.get().saved.find((each) => each.id === id) : store.shownTheme();
+      if (!theme) return false;
       return (["light", "dark"] as const).every((mode) => {
         const tokens = themeTokens(theme[mode], mode, store.get().bubbles);
         return (
@@ -88,8 +89,24 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
         live: store.savedVersion(kept.theme),
       };
     },
-    checkRefinement(theme) {
-      const current = of().shownTheme();
+    source: () => of().shownTheme(),
+    saveAside(theme, source, pictureContrast) {
+      const kept = of().saveTheme(
+        {
+          ...source,
+          id: "",
+          name: theme.name,
+          designed: true,
+          light: paletteOf("light", theme.light),
+          dark: paletteOf("dark", theme.dark),
+          ...(pictureContrast ? { wallpaperContrast: pictureContrast } : {}),
+        },
+        "gallery",
+      );
+      if ("refused" in kept) return kept;
+      return { target: kept.theme.id, name: kept.theme.name, session: !kept.kept };
+    },
+    checkRefinement(theme, current = of().shownTheme()) {
       if (!current.wallpaper) return;
       return loadWallpaper(current.wallpaper, {
         ...current,
