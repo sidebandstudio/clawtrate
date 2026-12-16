@@ -1886,6 +1886,32 @@ describe("the theme designer's header", () => {
     await second;
   });
 
+  it("heads the card, above its title row", () => {
+    const html = render(heldBridge().bridge, ["claude"]);
+    expect(html.indexOf('class="td-header"')).toBeGreaterThan(-1);
+    expect(html.indexOf('class="td-header"')).toBeLessThan(html.indexOf('class="td-top"'));
+  });
+
+  it("turns New and Refine off while a question is out, so only Stop ends it", async () => {
+    const { session, card } = await designed();
+    const progress = designerProgress(session);
+    const host = fakeHost().host;
+    session.type("a warmer sidebar");
+    void askFromCard(session, progress, host, CHOICE);
+    expect(card()).toMatch(
+      /<button type="button" class="td-link" title="Start a new theme" disabled="">/,
+    );
+    stopFromCard(session, progress);
+    expect(card()).toMatch(/<button type="button" class="td-link" title="Start a new theme">/);
+    session.startNew();
+    session.type("a foggy morning");
+    void askFromCard(session, progress, host, CHOICE);
+    expect(card()).toMatch(
+      /<button type="button" class="td-link" title="Refine the current theme" disabled="">/,
+    );
+    stopFromCard(session, progress);
+  });
+
   it("writes the time waited as m:ss from a start and a clock", () => {
     expect(elapsedText(1_000, 1_000)).toBe("0:00");
     expect(elapsedText(1_000, 60_999)).toBe("0:59");

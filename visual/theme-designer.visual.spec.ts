@@ -414,6 +414,8 @@ for (const [size, theme] of [
       await expect(top.locator("strong")).toHaveText("Midnight Gold");
       await expect(top.getByRole("timer")).toHaveText("0:00");
       await expect(top.locator("canvas.td-moving")).toHaveAttribute("data-frames", "running");
+      // New is off while the question is out: only Stop or Escape ends it.
+      await expect(card.getByRole("button", { name: "New", exact: true })).toBeDisabled();
       await picture(card, `theme-designer-header-refine-${theme}-${size.name}.png`);
 
       await box.press("Escape");

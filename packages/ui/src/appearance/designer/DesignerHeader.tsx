@@ -5,15 +5,7 @@
 // rests on the name. Under reduced motion every state is a still frame that says the same.
 // The canvases are decoration; the words are real text.
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-} from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
 import {
   blend,
@@ -325,7 +317,7 @@ export function DesignerHeader({
             aria-label={`Designer palette ${swatches.join(", ")}`}
           >
             {swatches.map((colour, index) => (
-              <span key={index} style={{ background: colour, "--i": index } as CSSProperties} />
+              <span key={index} style={{ background: colour }} />
             ))}
           </span>
         )}

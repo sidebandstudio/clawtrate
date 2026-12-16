@@ -6,10 +6,12 @@
   position: relative;
   /* Above the gallery after it, so the model menu opens over the theme cards. */
   z-index: 2;
-  /* The header runs edge to edge across it, so it knows the card's side padding. */
+  /* The header heads it, edge to edge, so it knows the card's padding and corners. */
+  --td-pad-top: 17px;
   --td-pad-x: 18px;
-  padding: 17px var(--td-pad-x) 18px;
-  border-radius: 21px;
+  --td-radius: 21px;
+  padding: var(--td-pad-top) var(--td-pad-x) 18px;
+  border-radius: var(--td-radius);
   background-color: color-mix(in srgb, var(--bg) 45%, var(--bg-raised));
   border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
   box-shadow: 0 2px 5px #00000008;
@@ -73,7 +75,9 @@
   align-items: center;
   overflow: hidden;
   height: clamp(147px, 22cqi, 186px);
-  margin: 0 calc(-1 * var(--td-pad-x)) 13px;
+  margin: calc(-1 * var(--td-pad-top)) calc(-1 * var(--td-pad-x)) 13px;
+  /* The card's top corners, inside its border. */
+  border-radius: calc(var(--td-radius) - 1px) calc(var(--td-radius) - 1px) 0 0;
   background: #0b0c14;
   color: #fff;
   contain: paint;
@@ -113,11 +117,18 @@
   padding-left: clamp(22px, 4.3cqi, 39px);
 }
 
-.td-scope,
-.td-hint {
+.td-scope {
   font-size: 13px;
   font-weight: 450;
   opacity: 0.83;
+}
+
+.td-hint {
+  margin-top: 5px;
+  color: #eef2ffcc;
+  font-size: clamp(13px, 1.92cqi, 16px);
+  line-height: 1.32;
+  text-wrap: balance;
 }
 
 .td-duration {
@@ -144,17 +155,21 @@
   text-shadow: 0 1px 2px #0001;
 }
 
+/* The answer's six colours as one joined strip with a thin light ring. */
 .td-swatches {
   display: flex;
-  gap: 5px;
-  margin-top: 6px;
+  overflow: hidden;
+  margin: 9px 1px 0;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px #ffffff42,
+    0 3px 10px #03102440;
 }
 
 .td-swatches > span {
-  width: 16px;
+  display: block;
+  width: clamp(14px, 2.96cqi, 25px);
   height: 16px;
-  border-radius: 5px;
-  box-shadow: inset 0 0 0 1px #ffffff47;
 }
 
 .td-tools {
@@ -182,6 +197,14 @@
   font-size: 13px;
   line-height: 1.25;
   white-space: nowrap;
+}
+
+/* While a question is out the card's other controls are off, and look it. */
+.td-link:disabled,
+.td-model:disabled,
+.td-model:disabled :is(.td-agent, .icon) {
+  color: var(--text-faint);
+  cursor: default;
 }
 
 .td-link:hover:not(:disabled) {
@@ -419,11 +442,7 @@
   @keyframes td-swatch-in {
     from {
       opacity: 0;
-      transform: translateY(3px) scale(0.86);
-    }
-    to {
-      opacity: 1;
-      transform: none;
+      transform: translateY(14px);
     }
   }
 
@@ -434,8 +453,27 @@
 
   /* The answer's swatches come in one after another as the light turns to their colours. */
   .td-swatches > span {
-    animation: td-swatch-in 0.46s ease-out backwards;
-    animation-delay: calc(var(--i) * 40ms);
+    animation: td-swatch-in 0.46s ease-out both;
+  }
+
+  .td-swatches > span:nth-child(2) {
+    animation-delay: 0.04s;
+  }
+
+  .td-swatches > span:nth-child(3) {
+    animation-delay: 0.08s;
+  }
+
+  .td-swatches > span:nth-child(4) {
+    animation-delay: 0.12s;
+  }
+
+  .td-swatches > span:nth-child(5) {
+    animation-delay: 0.16s;
+  }
+
+  .td-swatches > span:nth-child(6) {
+    animation-delay: 0.2s;
   }
 
   .td-card[data-asking] .td-spark {
@@ -456,6 +494,7 @@
 /* The card itself follows the page it is on; what is in it follows the card. */
 @container ap (width < 600px) {
   .td-card {
+    --td-pad-top: 14px;
     --td-pad-x: 14px;
     padding: 14px;
   }
@@ -463,9 +502,22 @@
 
 @container ap (width < 440px) {
   .td-card {
+    --td-pad-top: 12px;
     --td-pad-x: 12px;
+    --td-radius: 18px;
     padding: 12px;
-    border-radius: 18px;
+  }
+}
+
+/* A narrow card: the hint and the swatches a little smaller and closer. */
+@container td (width <= 545px) {
+  .td-hint {
+    max-width: 160px;
+    font-size: 12px;
+  }
+
+  .td-swatches {
+    margin-top: 5px;
   }
 }
 

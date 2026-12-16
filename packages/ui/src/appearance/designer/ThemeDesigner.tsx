@@ -306,6 +306,7 @@ export function DesignerCard({
       aria-labelledby="td-title"
       data-asking={studio.asking || undefined}
     >
+      <DesignerHeader host={host} designer={studio} record={progress} />
       <div className="td-top">
         <Spark />
         <h4 id="td-title">Theme designer</h4>
@@ -331,6 +332,7 @@ export function DesignerCard({
               type="button"
               className="td-link"
               title="Refine the current theme"
+              disabled={studio.asking}
               onClick={() => {
                 session.refine(host);
                 field.current?.focus();
@@ -345,6 +347,7 @@ export function DesignerCard({
                 type="button"
                 className="td-link"
                 title="Start a new theme"
+                disabled={studio.asking}
                 onClick={() => {
                   session.startNew(host);
                   field.current?.focus();
@@ -357,7 +360,6 @@ export function DesignerCard({
           )}
         </div>
       </div>
-      <DesignerHeader host={host} designer={studio} record={progress} />
       {askable.length === 0 || choice === null ? (
         <p className="td-none">{NO_AGENT_LINE}</p>
       ) : (
