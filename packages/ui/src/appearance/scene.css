@@ -114,6 +114,19 @@
   border-radius: 12px;
 }
 
+/* Keep plain commands aligned with the rest of the reply. On a phone, leave
+   room for the Copy touch target and for glyph widths that round up. */
+@media (max-width: 520px) {
+  .conversation:has(> .chat-landscape)
+    .msg[data-role="assistant"]
+    .md
+    > .reply-code[data-plain]
+    > pre {
+    padding-left: 6px;
+    padding-right: 46px;
+  }
+}
+
 /* At the narrowest width the preview tabs and the three touch targets need the
    entire reply width. Give the preview its own edge and keep the text inset. */
 @media (max-width: 370px) {
