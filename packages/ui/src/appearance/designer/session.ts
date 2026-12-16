@@ -99,6 +99,8 @@ type Draft = { question: string; references: Reference[] };
 const blank: Draft = { question: "", references: [] };
 
 export type DesignerState = Draft & {
+  /** The New draft replaced by Reuse prompt, until New is edited or sent. */
+  replaced: Draft | null;
   sendingTo?: string;
   turns: Turn[];
   /** A question is out: the box is held and Stop is offered. */
@@ -137,6 +139,7 @@ const SYSTEM_CLOCK: DesignerClock = {
 
 const EMPTY: DesignerState = {
   turns: [],
+  replaced: null,
   asking: false,
   ...blank,
   failure: "",
@@ -324,6 +327,7 @@ export function createDesignerSession(
     unsaved = undefined;
     change({
       asking: true,
+      ...(typed && state.fresh ? { replaced: null } : {}),
       ...(images.length && !retry ? { sendingTo: choice.recipient! } : {}),
       failure: "",
       note: "",
@@ -472,11 +476,14 @@ export function createDesignerSession(
     unavailable: DesignerState["unavailable"],
   ) {
     if (out !== null) return;
+    const before = parked.fresh;
+    const replaced = !unavailable && (before.question || before.references.length) ? before : null;
     if (refining(host)) parked = { fresh: blank, refine: { ...draft(), mark: host.mark() } };
     unsaved = undefined;
     change({
       references: [],
       question: words.slice(0, QUESTION_MAX_CHARS),
+      replaced,
       failure: "",
       note: "",
       unavailable,
@@ -493,10 +500,16 @@ export function createDesignerSession(
     type(question: string) {
       if (out !== null) return;
       unsaved = undefined;
-      change({ question: question.slice(0, QUESTION_MAX_CHARS), failure: "", note: "" });
+      change({
+        question: question.slice(0, QUESTION_MAX_CHARS),
+        failure: "",
+        note: "",
+        ...(state.fresh ? { replaced: null } : {}),
+      });
     },
     attach(references: Reference[]) {
-      if (!out) change({ references, failure: "", note: "" });
+      if (!out)
+        change({ references, failure: "", note: "", ...(state.fresh ? { replaced: null } : {}) });
     },
     installed(kept: KeptTheme) {
       unsaved = undefined;
@@ -540,6 +553,10 @@ export function createDesignerSession(
     },
     reuse(host: ThemeDesignerHost, turn: Turn) {
       if (turnsFor(state, selectedTheme(host)).includes(turn)) copyToNew(host, turn.text, null);
+    },
+    undoReuse() {
+      if (out || !state.fresh || !state.replaced) return;
+      change({ ...state.replaced, replaced: null, failure: "", note: "" });
     },
     /** The card no longer says the remembered subscription can't be asked. */
     settle() {

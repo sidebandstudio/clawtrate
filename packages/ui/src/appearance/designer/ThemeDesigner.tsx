@@ -319,6 +319,7 @@ export function DesignerCard({
       ? `Undo ${lastKept.name}`
       : null;
   const shown = turns.at(-1);
+  const replaced = studio.fresh && studio.replaced;
   /** Kept with its subscription's name, and the level only where its model lists it. */
   const keep = (next: Choice) => {
     const name = askable.find((each) => each.subscription === next.subscription)?.name;
@@ -467,7 +468,12 @@ export function DesignerCard({
         </>
       ) : (
         <>
-          {(shown || studio.failure || studio.note || studio.unavailable || stopped) && (
+          {(shown ||
+            studio.failure ||
+            studio.note ||
+            studio.unavailable ||
+            stopped ||
+            replaced) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
               {(expanded ? turns : turns.slice(-1)).map((turn) => (
                 <div className="td-turn" key={turn.id}>
@@ -495,6 +501,22 @@ export function DesignerCard({
               {studio.failure && (
                 <p role="alert" className="td-error">
                   {studio.failure}
+                </p>
+              )}
+              {replaced && (
+                <p role="status" className="td-none td-replaced">
+                  <span>Copied the prompt into New, replacing your draft.</span>
+                  <button
+                    type="button"
+                    className="td-link"
+                    disabled={studio.asking || refs.reading}
+                    onClick={() => {
+                      session.undoReuse();
+                      field.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    Undo
+                  </button>
                 </p>
               )}
               {studio.note && (

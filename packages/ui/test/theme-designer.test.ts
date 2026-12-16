@@ -2387,3 +2387,82 @@ describe("Studio history and inspection", () => {
     expect(session.get()).toMatchObject({ fresh: false, question: "in progress", turns });
   });
 });
+
+describe("Undo a prompt copied over New", () => {
+  const notice = "Copied the prompt into New, replacing your draft.";
+  const pictures = [
+    { preview: "sky", wire: "one", wallpaper: "full sky" },
+    { preview: "trees", wire: "two" },
+  ];
+  async function copy(words: string, images = false) {
+    const context = await designed();
+    const { session, host } = context;
+    session.startNew(host);
+    session.type(words);
+    if (images) session.attach(pictures);
+    session.refine(host);
+    session.type("keep the sidebar");
+    session.reuse(host, session.get().turns[0]!);
+    return context;
+  }
+  it("opens an empty New without offering a second Undo", async () => {
+    const { session, card } = await copy("");
+    expect(card()).not.toContain(notice);
+    expect(session.get()).toMatchObject({ question: "midnight blue", fresh: true, replaced: null });
+    session.undoReuse();
+    expect(session.get().question).toBe("midnight blue");
+  });
+  for (const [kind, words, images] of [
+    ["words", "  a blue sky\n", false],
+    ["pictures", "", true],
+    ["words and pictures", "a blue sky", true],
+  ] as const) {
+    it("restores " + kind + " exactly without undoing the theme or losing Refine", async () => {
+      const { session, store, host, card, sent } = await copy(words, images);
+      const theme = store.shownTheme();
+      const kept = session.get().kept;
+      expect(card()).toContain(notice);
+      expect(session.get()).toMatchObject({
+        question: "midnight blue",
+        references: [],
+        fresh: true,
+      });
+      session.refine(host);
+      expect(session.get().question).toBe("keep the sidebar");
+      expect(card()).not.toContain(notice);
+      session.type("edit only Refine");
+      session.startNew(host);
+      expect(card()).toContain(notice);
+      session.undoReuse();
+      expect(card()).not.toContain(notice);
+      expect(session.get()).toMatchObject({
+        question: words,
+        references: images ? pictures : [],
+        fresh: true,
+      });
+      expect(session.get().kept).toBe(kept);
+      expect(store.shownTheme()).toBe(theme);
+      expect(sent).toHaveLength(1);
+      session.refine(host);
+      expect(session.get().question).toBe("edit only Refine");
+    });
+  }
+  for (const edit of ["typing", "attaching a picture", "sending"] as const) {
+    it("retires the draft Undo on " + edit + " in New", async () => {
+      const { session, card, host } = await copy("old words", true);
+      expect(card()).toContain(notice);
+      if (edit === "typing") session.type("new words");
+      if (edit === "attaching a picture") session.attach(pictures.slice(0, 1));
+      if (edit === "sending") {
+        const sent = session.ask(host, CHOICE);
+        expect(card()).not.toContain(notice);
+        session.stop();
+        await sent;
+      }
+      const after = session.get();
+      expect(card()).not.toContain(notice);
+      session.undoReuse();
+      expect(session.get()).toBe(after);
+    });
+  }
+});

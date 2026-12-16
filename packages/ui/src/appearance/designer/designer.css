@@ -374,6 +374,16 @@
   margin-top: 10px;
 }
 
+.td-replaced {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.td-replaced .td-link {
+  color: var(--accent);
+  flex: none;
+}
+
 .td-composer {
   margin: 0;
   padding: 14px 12px 11px 15px;

@@ -804,6 +804,23 @@ for (const size of [WIDE, PHONE]) {
       await card.getByRole("button", { name: "Undo" }).click();
       await expect(history).toHaveCount(0);
       await expect(inspect).toHaveText("Sonnet · High effort");
+      // New still holds the earlier copy. A second copy can be undone separately.
+      const fresh = card.getByRole("button", { name: "New", exact: true });
+      await fresh.click();
+      await box.fill("save this draft");
+      await card.getByRole("button", { name: "Refine", exact: true }).click();
+      await inspect.press("Enter");
+      await log.getByRole("button", { name: "Reuse prompt" }).click();
+      const notice = log
+        .getByRole("status")
+        .filter({ hasText: "Copied the prompt into New, replacing your draft." });
+      await expect(notice).toBeVisible();
+      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(2);
+      await notice.getByRole("button", { name: "Undo" }).click();
+      await expect(box).toHaveValue("save this draft");
+      await expect(box).toBeFocused();
+      await expect(notice).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
     });
   });
 }
