@@ -100,6 +100,8 @@ export interface AskerOptions {
   /** Long waits can be shortened in tests. */
   firstReplyMs?: number;
   longTotalMs?: number;
+  /** Tests can advance the two question timers independently of the rest of the engine. */
+  after?: (ms: number, run: () => void) => () => void;
   /** Tests can exercise the engine-wide limit with fewer connections. */
   concurrencyLimit?: number;
 }
@@ -172,12 +174,19 @@ function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | "s
   return Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", stop));
 }
 
+function afterMs(ms: number, run: () => void) {
+  const timer = setTimeout(run, ms);
+  timer.unref();
+  return () => clearTimeout(timer);
+}
+
 export function createAsker(options: AskerOptions): Asker {
   const {
     record,
     agents,
     env = {},
     now = Date.now,
+    after = afterMs,
     concurrencyLimit = ASK_CONCURRENCY_LIMIT,
   } = options;
   /**
@@ -368,37 +377,31 @@ export function createAsker(options: AskerOptions): Asker {
       closed
         ? { refused: ASK_CLOSING, kind: "closing" }
         : (late ?? { refused: ASK_STOPPED, kind: "stopped" });
-    const total = setTimeout(
-      () =>
-        expire({
-          kind: "timed-out",
-          refused:
-            limits.wait === "long" ? askLines.lateFinish(who, limits.totalMs) : askLines.late(who),
-        }),
-      Math.max(0, limits.totalMs - (now() - arrived)),
+    const cancelTotal = after(Math.max(0, limits.totalMs - (now() - arrived)), () =>
+      expire({
+        kind: "timed-out",
+        refused:
+          limits.wait === "long" ? askLines.lateFinish(who, limits.totalMs) : askLines.late(who),
+      }),
     );
-    total.unref();
-    let first: ReturnType<typeof setTimeout> | undefined;
+    let cancelFirst: (() => void) | undefined;
     let waiting = true;
     const progress =
       limits.wait === "long"
         ? {
             firstReplyMs: limits.firstReplyMs,
             onProgramStart() {
-              if (!waiting || first || stop.signal.aborted) return;
-              first = setTimeout(
-                () =>
-                  expire({
-                    kind: "timed-out-first-reply",
-                    refused: askLines.lateStart(who, limits.firstReplyMs),
-                  }),
-                limits.firstReplyMs,
+              if (!waiting || cancelFirst || stop.signal.aborted) return;
+              cancelFirst = after(limits.firstReplyMs, () =>
+                expire({
+                  kind: "timed-out-first-reply",
+                  refused: askLines.lateStart(who, limits.firstReplyMs),
+                }),
               );
-              first.unref();
             },
             onFirstOutput() {
               waiting = false;
-              clearTimeout(first);
+              cancelFirst?.();
             },
           }
         : {};
@@ -430,8 +433,8 @@ export function createAsker(options: AskerOptions): Asker {
       return settle(subscription, ended, shape);
     } finally {
       waiting = false;
-      clearTimeout(first);
-      clearTimeout(total);
+      cancelFirst?.();
+      cancelTotal();
       gone.removeEventListener("abort", end);
       if (asking.get(gone) === stop) asking.delete(gone);
       // Only the folder made above, which the program had for this one call.
@@ -450,11 +453,22 @@ export function createAsker(options: AskerOptions): Asker {
       },
       async "agent.ask.subscriptions"() {
         if (closed) return { refused: ASK_CLOSING };
-        const subscriptions = record
-          .view((state) => state.subscriptions())
-          .filter((each) => answererOf(each) !== undefined)
-          .map((each) => each.id);
-        return { value: { subscriptions } satisfies AgentAskSubscriptions };
+        const subscriptions: string[] = [];
+        const asks: NonNullable<AgentAskSubscriptions["asks"]> = {};
+        for (const subscription of record.view((state) => state.subscriptions())) {
+          const adapter = answererOf(subscription);
+          if (!adapter) continue;
+          subscriptions.push(subscription.id);
+          const limits = waitFor(adapter, "long", options);
+          asks[subscription.agent] =
+            limits.wait === "long"
+              ? {
+                  effort: true,
+                  long: { firstReplyMs: limits.firstReplyMs, totalMs: limits.totalMs },
+                }
+              : { effort: true };
+        }
+        return { value: { subscriptions, asks } satisfies AgentAskSubscriptions };
       },
     },
     close() {

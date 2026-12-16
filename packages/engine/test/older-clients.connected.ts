@@ -30,7 +30,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
-import { offerUnreleased } from "../src/wire/frames.ts";
+import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { SECRET, serve } from "./socket.ts";
 
@@ -528,6 +528,7 @@ async function designer(
   commit: string,
   answers: (AskOnceAnswer | Promise<AskOnceAnswer>)[] = [],
   deadlineMs?: number,
+  kinds: readonly string[] = ["codex"],
 ) {
   const e = engine();
   const task = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
@@ -567,9 +568,10 @@ async function designer(
       });
     },
   });
+  Object.assign(agent, { reportsFirstOutput: true });
   const asker = createAsker({
     record,
-    agents: new Map([["codex", agent]]),
+    agents: new Map(kinds.map((kind) => [kind, agent])),
     ...(deadlineMs === undefined ? {} : { deadlineMs }),
   });
   onTestFinished(() => asker.close());
@@ -587,6 +589,28 @@ describe.each(DESIGNERS)(
     it("lists just the subscriptions that can answer", async () => {
       const { older } = await designer(tag, commit);
       expect(await older.ask("askable")).toEqual({ subscriptions: ["codex"] });
+      expect((await older.ask("sent")).asks).toEqual({
+        codex: { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
+      });
+    });
+
+    it("lists only kinds this release reads and asks on one when all are offered", async () => {
+      offerUnreleased(true);
+      onTestFinished(() => offerUnreleased(false));
+      const { older } = await designer(
+        tag,
+        commit,
+        [{ answer: '{"accent":"amber"}' }],
+        undefined,
+        KNOWN_AGENTS,
+      );
+      const { subscriptions } = await older.ask("askable");
+      const { reads, asks } = await older.ask("sent");
+      const visible = KNOWN_AGENTS.filter((agent) => (reads as string[]).includes(agent)).sort();
+      expect((subscriptions as string[]).sort()).toEqual(visible);
+      expect(Object.keys(asks as object).sort()).toEqual(visible);
+      expect(await older.ask(askLine)).toEqual({ answer: { accent: "amber" } });
+      expect((await holding(older)).thrown).toEqual([]);
     });
 
     it("gets its checked answer on the usual model settings and deadline", async () => {
