@@ -45,11 +45,11 @@ export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
  * `forward`. Either way the forward is closed and no code is returned. A forward that ends before
  * `connected` is returned is never handed on, and the code made for it is dropped.
  */
-export async function connect(
-  transport: Transport,
+export async function connect<S>(
+  transport: Transport<S>,
   name: string,
   options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
-): Promise<ConnectResult> {
+): Promise<ConnectResult<S>> {
   const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
@@ -89,7 +89,12 @@ export async function connect(
   let handed = false;
   try {
     stopIfAborted(signal);
-    if (!isSocketPath(forward.socketPath)) return { state: "connect-failed", at: "forward" };
+    if (
+      forward.socketPath === null
+        ? typeof forward.dial !== "function"
+        : !isSocketPath(forward.socketPath)
+    )
+      return { state: "connect-failed", at: "forward" };
     // `ended`'s handler has its turn first: a forward that had already ended gets no code made.
     await null;
     if (dropped) return { state: "connect-failed", at: "forward" };
@@ -127,7 +132,9 @@ export async function connect(
     handed = true;
     return {
       state: "connected",
-      socketPath: forward.socketPath,
+      ...(forward.socketPath === null
+        ? { socketPath: null, dial: forward.dial }
+        : { socketPath: forward.socketPath }),
       enginePort,
       ended: forward.ended,
       close: () => forward.close(),
@@ -159,7 +166,7 @@ const HTTPS_PORT = 443;
  * abort rejects with the signal's reason, and no code is returned.
  */
 export async function phoneCode(
-  transport: Transport,
+  transport: Transport<unknown>,
   name: string,
   options: { signal?: StopSignal } = {},
 ): Promise<PhoneCodeResult> {

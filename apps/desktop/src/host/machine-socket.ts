@@ -1,8 +1,20 @@
-// Dialling an engine through a forward's Unix socket, as a machine reached over SSH is dialled:
-// `ssh -L` holds the socket on this computer, and leads it to the engine's port on the machine.
+// Dialling an engine over SSH. Both routes send the engine's own loopback Host.
 
 import type { EngineSocket } from "@clawtrate/engine-client";
+import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { WebSocket } from "ws";
+
+/** The URL supplies the Host and path. Only ssh opens a connection. */
+export function throughStream(dial: () => Duplex, url: string): EngineSocket {
+  const { hostname, port } = new URL(url);
+  return new WebSocket(url, {
+    // The ws declaration expects a net.Socket. Node's HTTP client accepts a Duplex here.
+    createConnection: () => dial() as Socket,
+    // Even a default port belongs in the loopback name the engine compares.
+    headers: { host: `${hostname}:${port || "80"}` },
+  }) as unknown as EngineSocket;
+}
 
 /**
  * A socket to an engine through the Unix socket at `socketPath`. It says the `Host` of the address

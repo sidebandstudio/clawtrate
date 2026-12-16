@@ -54,8 +54,9 @@ import {
   type Transport,
 } from "@clawtrate/machines";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import type { Duplex } from "node:stream";
 import { windowSession } from "./engine-runtime.ts";
-import { throughSocket } from "./machine-socket.ts";
+import { throughSocket, throughStream } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import { JOIN_WAIT_MS, REVOKE_WAIT_MS, type OtherComputerRuntime } from "./other-computer.ts";
 import { pairingId, type Pairing, type SavedView, type SavedViews } from "./saved-view.ts";
@@ -174,7 +175,7 @@ export function sealedMachineStore(path: string, box: SecretBox | null): Machine
 export type MachinesOptions = {
   /** The other computer's runtime, over this computer's engine. */
   computers: OtherComputerRuntime;
-  transport: Transport;
+  transport: Transport<Duplex>;
   store: MachineStore;
   /** The release's engine package that `install` takes, or null when this build has none. */
   pkg: unknown;
@@ -297,12 +298,16 @@ export function withSaved(
 }
 
 /** The forward a client dials through. */
-type Held = { close(): Promise<void> };
+type Held = { close(): Promise<void>; streamDropped?: () => void };
+type Route = string | (() => Duplex);
 
 export async function withMachines(options: MachinesOptions): Promise<MachinesRuntime> {
   const { computers, transport, store: kept$, pkg, deviceName } = options;
   const views = options.views ?? null;
-  const open = options.open ?? throughSocket;
+  const open = (route: Route, url: string) =>
+    typeof route === "string"
+      ? (options.open ?? throughSocket)(route, url)
+      : throughStream(route, url);
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
@@ -513,6 +518,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const unsubscribe =
       followed?.store.subscribe(() => {
         if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
+        // A WebSocket close handshake can finish ssh cleanly even when the engine went away.
+        if (followed === client && followed.state.connection.status === "reconnecting")
+          forward?.streamDropped?.();
         // Only the client in use: the one it replaced may still say something after the swap.
         if (followed === client && followed.state.discovery.botsRead) carried = null;
         refresh();
@@ -613,10 +621,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     stopRun = new AbortController();
   };
 
-  const deviceClient = (device: PairedDevice, socketPath: string) =>
+  const deviceClient = (device: PairedDevice, route: Route) =>
     createEngineClient({
       device,
-      open: (url) => open(socketPath, url),
+      open: (url) => open(route, url),
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
     });
@@ -716,7 +724,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   ): Promise<MachineResult | null> => {
     if (closed) throw new Error("Closed.");
     const watching = watch(name, key, signal);
-    let made: ConnectResult;
+    let made: ConnectResult<Duplex>;
     try {
       made = await connect(transport, name, { signal, onCheck: watching.onCheck });
     } finally {
@@ -724,7 +732,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
-    const { socketPath, engineId, ended } = made;
+    const { engineId, ended } = made;
+    const route = made.socketPath === null ? made.dial : made.socketPath;
     const held: Held = { close: made.close };
     const url = engineUrl(`127.0.0.1:${made.enginePort}`);
     const pairsOnPress = why === "add" || why === "again";
@@ -732,7 +741,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     let next: EngineClient | null = null;
     let pairs = device === null && pairsOnPress;
     if (device !== null) {
-      next = deviceClient(device, socketPath);
+      next = deviceClient(device, route);
       const outcome = await joined(next, url, engineId, signal);
       if (outcome !== "in") {
         if (outcome === "mismatch") mismatch = next.state.connection.error;
@@ -747,7 +756,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const pairing = createEngineClient({
         pair: { code: made.code, name: deviceName },
         onPaired: (given) => (paired = given),
-        open: (address) => open(socketPath, address),
+        open: (address) => open(route, address),
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
       });
@@ -779,6 +788,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       gaveUp = null;
       reconnect();
     };
+    if (made.socketPath === null) held.streamDropped = dropped;
     void ended.then(dropped, dropped);
     const before = { client, forward, kept };
     // The same machine again: what its last client read stays shown until this one reads it.

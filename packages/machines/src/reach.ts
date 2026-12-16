@@ -63,7 +63,7 @@ export function runOnceLine(name: string): string {
 }
 
 export async function reach(
-  transport: Transport,
+  transport: Transport<unknown>,
   name: string,
   options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
 ): Promise<ReachResult> {

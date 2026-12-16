@@ -310,6 +310,42 @@ describe("connect", () => {
     forward,
   });
 
+  it("F-698: hands on a fresh dial per connection without opening a stream to make the code", async () => {
+    const transport = fakeTransport(connectTable({ stdout: RUNNING }));
+    let dials = 0;
+    const result = await connect(
+      {
+        ...transport,
+        async forward(...args) {
+          const held = await transport.forward(...args);
+          if (held.state !== "forwarded") return held;
+          return { ...held, socketPath: null, dial: () => ++dials };
+        },
+      },
+      "box",
+    );
+    expect(runs(transport)).toEqual([STATUS, "forward", PAIR]);
+    if (result.state !== "connected" || result.socketPath !== null) throw new Error("No stream");
+    expect(dials).toBe(0);
+    const first: number = result.dial();
+    expect([first, result.dial()]).toEqual([1, 2]);
+    await result.close();
+    expect(transport.closed.count).toBe(1);
+  });
+
+  it("F-698: makes no code for a missing dial or a Windows path", async () => {
+    for (const socketPath of [null, "C:/temp/app.sock", "//./pipe/engine"]) {
+      const transport = fakeTransport(
+        connectTable({ stdout: RUNNING }, undefined, {
+          socketPath: socketPath as string,
+        }),
+      );
+      expect(await connect(transport, "box")).toEqual({ state: "connect-failed", at: "forward" });
+      expect(runs(transport)).toEqual([STATUS, "forward"]);
+      expect(transport.closed.count).toBe(1);
+    }
+  });
+
   it("checks the engine runs, holds a forward to its port, then makes a code", async () => {
     const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
     const result = await connect(transport, "box");

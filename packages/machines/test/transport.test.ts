@@ -5,6 +5,7 @@ import {
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
   SSH_SAFE_OPTIONS,
+  SSH_STREAM_OPTIONS,
 } from "../src/transport.ts";
 
 const pairs = (options: readonly string[]) =>
@@ -35,12 +36,19 @@ describe("the options the transport gives ssh", () => {
     // Only a call that listens for Tailscale's check lets its banner through.
     expect(pairs(SSH_CHECK_OPTIONS)).toEqual(["loglevel=info"]);
     expect(pairs(SSH_FORWARD_OPTIONS)).toEqual(["exitonforwardfailure=yes"]);
+    expect(pairs(SSH_STREAM_OPTIONS)).toEqual([
+      "clearallforwardings=yes",
+      "exitonforwardfailure=yes",
+      "stdinnull=no",
+      "forkafterauthentication=no",
+    ]);
     // Each `-o` is followed by its value; nothing else stands alone but `-T` and `-N`.
     const all = [
       ...SSH_SAFE_OPTIONS,
       ...SSH_QUIET_OPTIONS,
       ...SSH_RUN_OPTIONS,
       ...SSH_FORWARD_OPTIONS,
+      ...SSH_STREAM_OPTIONS,
     ];
     expect(all.filter((option, at) => option !== "-o" && all[at - 1] !== "-o")).toEqual([
       "-T",

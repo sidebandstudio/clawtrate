@@ -8,7 +8,7 @@ import { serviceInstall } from "./keep.ts";
 import type { Looked, StopSignal, Transport, UpdateResult } from "./transport.ts";
 
 export async function update(
-  transport: Transport,
+  transport: Transport<unknown>,
   name: string,
   looked: Looked,
   pkg: unknown,

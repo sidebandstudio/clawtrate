@@ -50,7 +50,7 @@ const HANDHELD = new Set(["ios", "android", "tvos"]);
  * known, then offline.
  */
 export async function foundMachines(
-  transport: Transport,
+  transport: Transport<unknown>,
   options: { signal?: StopSignal; here?: string } = {},
 ): Promise<FoundMachine[]> {
   const call = callOptions(FOUND_TIMEOUT_MS, options.signal);

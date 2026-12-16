@@ -71,10 +71,9 @@ export interface Answer {
   readonly cut: boolean;
 }
 
-// The options the transport gives `ssh`, in four lists, so there is one place they are written.
+// The options the transport gives `ssh`, so there is one place they are written.
 // On `run`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, `SSH_RUN_OPTIONS`, then `--`, the name and the
-// command. On `forward`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, `SSH_FORWARD_OPTIONS`, then `-L`
-// and its argument, `--` and the name.
+// command. A forward uses the same safe and quiet options, then the options for `-L` or `-W`.
 //
 // What stays the person's own: their host aliases and what each resolves to (host name, user,
 // port), a jump host or proxy command, their keys, identity files and agent. A jump host's hop is
@@ -151,17 +150,27 @@ export const SSH_QUIET_OPTIONS = [
 export const SSH_CHECK_OPTIONS = ["-o", "LogLevel=INFO"] as const;
 
 /**
- * Not shown; on `run` only. `ClearAllForwardings=yes`: no forward the settings name is opened. It
- * cannot go on `forward`, whose forward it would clear.
+ * On `run` and `-W`, clear forwards in the settings. This would clear our own `-L` too.
  */
 export const SSH_RUN_OPTIONS = ["-o", "ClearAllForwardings=yes"] as const;
 
 /**
- * Shown; on `forward` only, before its `-L`. `-N`: no command runs on the box, only the forward is
+ * On a Unix socket forward, before `-L`. `-N`: no command runs on the box, only the forward is
  * held. `ExitOnForwardFailure=yes`: `ssh` ends when the forward cannot be opened, rather than
  * staying signed in with no forward.
  */
 export const SSH_FORWARD_OPTIONS = ["-N", "-o", "ExitOnForwardFailure=yes"] as const;
+
+/** Keep `-W` in the foreground with its input open, even if the settings say otherwise. */
+export const SSH_STREAM_OPTIONS = [
+  ...SSH_RUN_OPTIONS,
+  "-o",
+  "ExitOnForwardFailure=yes",
+  "-o",
+  "StdinNull=no",
+  "-o",
+  "ForkAfterAuthentication=no",
+] as const;
 
 /** The longest socket path the package takes, in bytes: short enough for a socket on every system. */
 export const SOCKET_PATH_LIMIT = 100;
@@ -170,7 +179,9 @@ export const SOCKET_PATH_LIMIT = 100;
 export const FORWARD_HOST = "127.0.0.1";
 
 /**
- * A forward that is held: a Unix socket of the app's own on this computer leads to the engine's
+ * On Windows each dial opens a private stream of the host's type S through a fresh `ssh -W`.
+ * The transport checks the engine port through a separate stream before it offers this route.
+ * On Unix a socket of the app's own on this computer leads to the engine's
  * port on the box's loopback. Never a local TCP port, which another local process, another user's
  * included, could take between its choice and its bind, or connect to afterwards.
  *
@@ -190,19 +201,14 @@ export const FORWARD_HOST = "127.0.0.1";
  * Another program of the app's own user can reach the forward, as it can the folder; it cannot
  * reach the pairing code, which only `connect`'s caller is given.
  */
-export interface Forward {
+type Route<S> =
+  | { readonly socketPath: string; readonly dial?: never }
+  | { readonly socketPath: null; readonly dial: () => S };
+
+export type Forward<S = never> = Route<S> & {
   readonly state: "forwarded";
   /**
-   * The socket's path. "forwarded" means `ssh`'s own socket is there. The folder's privacy, its
-   * owner and what already is at the path are the transport's alone to guarantee: the package
-   * cannot see them. The package checks the path's text only, and refuses (closing the forward)
-   * one that is not absolute, holds a character that is not printable ASCII, is longer than
-   * `SOCKET_PATH_LIMIT` bytes, has a `.`, `..` or empty part (`//`), ends with `/`, or holds a `:`
-   * (which separates the parts of `ssh`'s `-L` argument).
-   */
-  readonly socketPath: string;
-  /**
-   * Resolves once with the `ssh` process's end, whether `close` ended it or it dropped. The
+   * Resolves once on close or a drop. A stream the app finishes leaves the route open. The
    * package takes a rejection for an end as well.
    *
    * `ssh` exits 0 when the app itself closes the forward, as it may when it drops. So the
@@ -213,11 +219,10 @@ export interface Forward {
    */
   readonly ended: Promise<Answer>;
   /**
-   * Ends the `ssh` process if it still runs, then removes the socket and its folder; resolves when
-   * both are done. Closing twice is harmless.
+   * Stops all dials, ends the processes and removes any socket and folder. Safe to call twice.
    */
   close(): Promise<void>;
-}
+};
 
 /** A forward that could not be held: the answer of the `ssh` that tried. */
 export interface ForwardFailed {
@@ -248,7 +253,7 @@ export const PEERS_LIMIT_BYTES = 1024 * 1024;
  * own, after `--`, and never puts it inside a shell text. A `command` is always a fixed text of the
  * package's; the transport passes it to `ssh` unchanged, as one argument after the name.
  */
-export interface Transport {
+export interface Transport<S = never> {
   /**
    * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> <SSH_RUN_OPTIONS> -- <name> <command>`: runs
    * `command` on the box named `name` through the system's `ssh`, with the person's own settings
@@ -280,7 +285,9 @@ export interface Transport {
     options: CallOptions,
   ): Promise<Answer>;
   /**
-   * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> <SSH_FORWARD_OPTIONS>
+   * Windows uses `SSH_STREAM_OPTIONS` after the safe and quiet options, then
+   * `-W <FORWARD_HOST>:<remotePort> -- <name>` for the probe and for each dial.
+   * Unix uses `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> <SSH_FORWARD_OPTIONS>
    * -L <socketPath>:<FORWARD_HOST>:<remotePort> -- <name>`: `ssh` creates the Unix socket at
    * `socketPath`, in a folder the transport made fresh and closed, inside a parent private to the
    * app's user, and keeps until `close()`, also after `ssh` ends (see `Forward`). Resolves once the
@@ -290,7 +297,11 @@ export interface Transport {
    * held, `ssh`'s `stderr` decides nothing: an end the app's own `close()` made is reported as that
    * close (`code: null`), never as a drop, though `ssh` exits 0 for both (see `Forward.ended`).
    */
-  forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
+  forward(
+    name: string,
+    remotePort: number,
+    options: CallOptions,
+  ): Promise<Forward<S> | ForwardFailed>;
   /**
    * The person's SSH settings files: `~/.ssh/config` first, then each file its `Include` lines
    * name, followed as `ssh` follows them, in the order it reads them, each with the line that
@@ -554,9 +565,8 @@ export type ConnectStep = "status" | "forward" | "pair";
 
 /**
  * `connect`, for a machine set up now or before:
- * - `connected`: a forward is held from the Unix socket at `socketPath` on this computer to the
- *   engine on the box, and `code` is a pairing code good once until `expiresAt`. The app's client
- *   dials the socket path and redeems the code at once through it, sending the `Host` header of
+ * - `connected`: the route leads to the engine on the box. The app dials the socket path or
+ *   calls `dial` and redeems `code` once before `expiresAt`, sending the `Host` header of
  *   the engine's own loopback name and `enginePort` (the engine answers only to that), and keeps the device's credential as for any
  *   engine. **The code is in this field and nowhere else**: the package keeps nothing, and puts it
  *   in no other field or error.
@@ -565,11 +575,9 @@ export type ConnectStep = "status" | "forward" | "pair";
  * - `connect-failed`: with `at`.
  * - `bad-name`: the name is not one; nothing ran.
  */
-export type ConnectResult =
-  | {
+export type ConnectResult<S = never> =
+  | (Route<S> & {
       readonly state: "connected";
-      /** The forward's socket, which the client dials. */
-      readonly socketPath: string;
       readonly enginePort: number;
       /** Resolves once with the forward's end. */
       readonly ended: Promise<Answer>;
@@ -582,7 +590,7 @@ export type ConnectResult =
       readonly engineId: string;
       /** The engine's version, or null when it is not a release's. */
       readonly version: string | null;
-    }
+    })
   | { readonly state: "not-installed" }
   | { readonly state: "not-running" }
   | { readonly state: "connect-failed"; readonly at: ConnectStep }

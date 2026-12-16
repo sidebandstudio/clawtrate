@@ -7,11 +7,13 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { glob, lstat, mkdtemp, open, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import type { Duplex } from "node:stream";
 
 import {
   ANSWER_LIMIT_BYTES,
   CHECK_WAIT_MS,
   FORWARD_HOST,
+  isName,
   isSocketPath,
   PEERS_LIMIT_BYTES,
   SSH_CHECK_OPTIONS,
@@ -19,6 +21,7 @@ import {
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
   SSH_SAFE_OPTIONS,
+  SSH_STREAM_OPTIONS,
   type Answer,
   type CallOptions,
   type Forward,
@@ -27,6 +30,7 @@ import {
   type StopSignal,
   type Transport,
 } from "@clawtrate/machines";
+import { streamForward } from "./stream-forward.ts";
 import { tailscaleCheck } from "./tailscale-check.ts";
 
 export interface MachineTransportOptions {
@@ -59,7 +63,7 @@ export const KNOWN_FILES_LIMIT = 16;
 /** How long an ended process has after TERM before it is killed. */
 const END_GRACE_MS = 2000;
 
-export function machineTransport(options: MachineTransportOptions): Transport {
+export function machineTransport(options: MachineTransportOptions): Transport<Duplex> {
   const { env, home } = options;
   const checkWaitMs = options.checkWaitMs ?? CHECK_WAIT_MS;
   const tailscaleApp =
@@ -114,6 +118,41 @@ export function machineTransport(options: MachineTransportOptions): Transport {
       throwIfAborted(call.signal);
       if (badName(name) || !isPort(remotePort))
         return { state: "forward-failed", answer: notStarted() };
+      if (process.platform === "win32") {
+        if (!isName(name)) return { state: "forward-failed", answer: notStarted() };
+        const host = `${FORWARD_HOST}:${remotePort}`;
+        const args = [
+          ...SSH_SAFE_OPTIONS,
+          ...SSH_QUIET_OPTIONS,
+          ...SSH_STREAM_OPTIONS,
+          "-W",
+          host,
+          "--",
+          name,
+        ];
+        // A started ssh proves neither sign-in nor that the engine port answers. Nothing at /
+        // changes the engine, which answers 404 there. Wait for a whole answer and a clean exit.
+        const probe = await callProgram(
+          "ssh",
+          call.onCheck ? [...SSH_CHECK_OPTIONS, ...args] : args,
+          env,
+          call,
+          `HEAD / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
+          ANSWER_LIMIT_BYTES,
+          checkWaitMs,
+        );
+        throwIfAborted(call.signal);
+        if (
+          probe.code !== 0 ||
+          !/^HTTP\/1\.[01] 404 [ -~]{0,256}\r\n/.test(probe.stdout) ||
+          !probe.stdout.endsWith("\r\n\r\n")
+        )
+          return {
+            state: "forward-failed",
+            answer: { ...answerOf(probe), stdout: "", stderr: "" },
+          };
+        return streamForward(args, env);
+      }
       return holdForward(name, remotePort, env, call, checkWaitMs);
     },
 
@@ -226,12 +265,13 @@ function start(
   onCheck?: (link: string) => void,
 ): Started {
   let child: ChildProcess;
+  const windowsSsh = process.platform === "win32" && file === "ssh";
   try {
     child = spawn(file, args, {
       env,
       shell: false,
       windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: windowsSsh ? "overlapped" : ["pipe", "pipe", "pipe"],
     });
   } catch {
     const failed = Promise.resolve(notStarted());
@@ -241,6 +281,7 @@ function start(
   let timedOut = false;
   let cut = false;
   let aborted = false;
+  let ioFailed = false;
   let draining = false;
   const end = async (why?: "timedOut" | "aborted") => {
     if (why === "timedOut") timedOut = true;
@@ -248,6 +289,12 @@ function start(
     if (closed) return;
     const hard = setTimeout(() => child.kill("SIGKILL"), END_GRACE_MS);
     child.kill("SIGTERM");
+    if (windowsSsh) {
+      // A proxy can inherit a handle. Its lifetime must not hold up a cancelled call.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.stdin?.destroy();
+    }
     await ended;
     clearTimeout(hard);
   };
@@ -291,7 +338,7 @@ function start(
     });
     child.once("close", (code) => {
       closed = true;
-      const stopped = timedOut || cut || aborted;
+      const stopped = timedOut || cut || aborted || ioFailed;
       resolve({
         code: stopped ? null : code,
         stdout: stdout(),
@@ -303,6 +350,15 @@ function start(
       });
     });
   });
+  if (windowsSsh) {
+    const failed = () => {
+      ioFailed = true;
+      void end();
+    };
+    child.stdout?.on("error", failed);
+    child.stderr?.on("error", failed);
+    if (args.includes("-W")) child.stdin?.on("error", failed);
+  }
   child.stdin?.on("error", () => {});
   child.stdin?.end(input ?? "");
   return { ended, done: () => closed, end, drain: () => void (draining = true) };
