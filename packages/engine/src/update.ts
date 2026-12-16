@@ -1225,12 +1225,12 @@ async function rollBack(
       ? ""
       : ` Its record is as it was before the update${
           restored.lost > 0
-            ? `; ${restored.lost} changes made on ${to} are not in it, and the record ${to} changed is kept as ${restored.aside} until ${readableDate(restored.until)}`
-            : `, and the record ${to} changed is kept as ${restored.aside} until ${readableDate(restored.until)}`
+            ? `; ${restored.lost} changes made on ${to} are not in it, and the record ${to} changed is kept in ${service.home} as ${restored.aside} until ${readableDate(restored.until)}`
+            : `, and the record ${to} changed is kept in ${service.home} as ${restored.aside} until ${readableDate(restored.until)}`
         }.`;
   if (upAgain) {
     throw new Refusal(
-      `${first}, so the engine is back on ${from}, the version it ran.${record}`,
+      `${first}, so the engine is back on ${from}, the version it ran before.${record}`,
       "rolled-back",
     );
   }

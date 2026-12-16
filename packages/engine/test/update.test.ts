@@ -1269,7 +1269,7 @@ describe("update", () => {
       serve(s, systemPackage("2.0.0"));
       await expect(runUpdate(s.options())).rejects.toThrow(
         new Refusal(
-          "The new version did not come up, so the engine is back on 1.0.0, the version it ran.",
+          "The new version did not come up, so the engine is back on 1.0.0, the version it ran before.",
           "rolled-back",
         ),
       );
@@ -1300,7 +1300,7 @@ describe("update", () => {
         s.up = (version) => ranAgain && version === "2.0.0";
         const reason = ranAgain ? "rolled-back" : "not-running";
         const line = ranAgain
-          ? "1.0.0, the version kept from before, did not come up, so the engine is back on 2.0.0, the version it ran."
+          ? "1.0.0, the version kept from before, did not come up, so the engine is back on 2.0.0, the version it ran before."
           : "1.0.0, the version kept from before, did not come up, and neither did 2.0.0 when the engine went back to it: the engine is not running. To start it: clawtrate-engine service install";
         await expect(runUpdate(s.options(["--back"], { version: "2.0.0" }))).rejects.toThrow(
           new Refusal(line, reason),
@@ -1586,8 +1586,13 @@ describe("an update that migrates the record", () => {
   it("says to a person that the record is as it was before the update", async () => {
     const { s } = await migrating();
     s.up = (version) => version === "1.0.0";
-    await expect(runUpdate(s.options())).rejects.toThrow(
-      /^The new version did not come up, so the engine is back on 1\.0\.0, the version it ran\. Its record is as it was before the update, and the record 2\.0\.0 changed is kept as record\.after-schema-\d+\.until-\d{8}T\d{6}\.\d{3}Z\.sqlite until [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4} at \d{2}:\d{2}\.$/,
+    const said = await runUpdate(s.options()).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    const [aside] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
+    expect(said).toBe(
+      `The new version did not come up, so the engine is back on 1.0.0, the version it ran before. Its record is as it was before the update, and the record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
     );
   });
 
@@ -1899,8 +1904,13 @@ describe("putting the record back", () => {
     const head = (db: DatabaseSync) =>
       Number(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get()?.seq);
     const headBefore = head(s.held!);
-    await expect(runUpdate(s.options())).rejects.toThrow(
-      /; 3 changes made on 2\.0\.0 are not in it, and the record 2\.0\.0 changed is kept as record\.after-schema-\d+\.until-\d{8}T\d{6}\.\d{3}Z\.sqlite until [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4} at \d{2}:\d{2}\.$/,
+    const said = await runUpdate(s.options()).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    const [aside] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
+    expect(said).toBe(
+      `The new version did not come up, so the engine is back on 1.0.0, the version it ran before. Its record is as it was before the update; 3 changes made on 2.0.0 are not in it, and the record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
     );
     const db = s.held!;
     expect(
