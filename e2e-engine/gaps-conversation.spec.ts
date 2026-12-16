@@ -1724,7 +1724,7 @@ test.describe("on an agent that steers", () => {
 test("F-767: a quote and comment reach the agent once and survive a reconnect", async ({
   page,
 }) => {
-  const { key } = await botWithTask(page, "Dipper", "Reply quote");
+  const { key } = await botWithTask(page, "Tern", "Reply quote");
   await send(page, "Hello");
   const reply = said(page, HELLO);
   await expect(reply).toBeVisible();
@@ -1739,15 +1739,15 @@ test("F-767: a quote and comment reach the agent once and survive a reconnect", 
   await comment.press("Control+Enter");
   await expect
     .poll(() => own.turns.at(-1)?.text)
-    .toBe("> Quoting Dipper:\n> from the\n\nKeep this line");
+    .toBe("> Quoting Tern:\n> from the\n\nKeep this line");
   const quotes = await recorded(
     key,
     (state) => state.transcripts[key]!.items.find((item) => item.quotes)?.quotes,
   );
   expect(quotes).toEqual([
-    { messageId, at: 6, text: "from the", comment: "Keep this line", from: "Dipper", cut: false },
+    { messageId, at: 6, text: "from the", comment: "Keep this line", from: "Tern", cut: false },
   ]);
-  await openTask(page, "Dipper", "Reply quote");
+  await openTask(page, "Tern", "Reply quote");
   const sent = transcript(page).locator(".quoted-passage");
   await expect(sent).toHaveCount(1);
   await expect(sent).toContainText("Keep this line");
