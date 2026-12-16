@@ -130,26 +130,50 @@ const STAMP_KEY = "appearance-stamp";
  */
 type Stamp = { n: number; w: string };
 
+/**
+ * A stamp as written: with `p`, the newest change the writing window had then (made or followed),
+ * so another window can tell which of its own saves the writer had seen.
+ */
+type Written = Stamp & { p: Stamp | null };
+
 const WINDOW_ID = /^[0-9a-f]{16}$/;
 
-/** A stamp read back from storage, which is checked like anything else read there; or null. */
-function readStamp(raw: string | null): Stamp | null {
-  if (raw === null || raw.length > 64) return null;
+/** `n` and `w` as a stamp, each checked; or null. */
+function stampOf(value: unknown): Stamp | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { n, w } = value as Record<string, unknown>;
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1) return null;
+  if (typeof w !== "string" || !WINDOW_ID.test(w)) return null;
+  return { n, w };
+}
+
+/**
+ * A stamp read back from storage, which is checked like anything else read there; or null. One
+ * without a readable `p` (as an earlier version wrote) says nothing of what its writer had seen.
+ */
+function readStamp(raw: string | null): Written | null {
+  if (raw === null || raw.length > 160) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const { n, w } = parsed as Record<string, unknown>;
-  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1) return null;
-  if (typeof w !== "string" || !WINDOW_ID.test(w)) return null;
-  return { n, w };
+  const mark = stampOf(parsed);
+  if (!mark) return null;
+  return { ...mark, p: stampOf((parsed as Record<string, unknown>).p) };
 }
 
-/** Whether `a` was made after `b`. */
-const newer = (a: Stamp, b: Stamp | null) => b === null || a.n > b.n || (a.n === b.n && a.w > b.w);
+const sameStamp = (a: Stamp | null, b: Stamp | null) =>
+  a !== null && b !== null && a.n === b.n && a.w === b.w;
+
+/** The most of this window's own saves remembered between changes followed from another window. */
+const OWN_LIMIT = 32;
+/** The most stamps a window remembers having taken in. */
+const SEEN_LIMIT = 64;
+
+/** The keys a save writes, besides the stamp. */
+const KEYS = ["saved-themes", "themes", "theme", "bubbles", "paint"] as const;
 
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
@@ -234,13 +258,46 @@ export function createAppearanceStore(host: AppearanceHost) {
   const windowId = [...crypto.getRandomValues(new Uint8Array(8))]
     .map((n) => n.toString(16).padStart(2, "0"))
     .join("");
-  /** The newest change this window has: made here and kept, or followed from another window. */
+  /**
+   * The stamp storage held when this window last wrote or read it, as `base` is what it held then:
+   * the change this window last made and kept, or took in from another window.
+   */
   let applied: Stamp | null = null;
+  /** The highest count among the stamps this window has, so each it makes is higher. */
+  let highest = 0;
+  /**
+   * The stamps this window has taken in, made or followed, newest last. Storage holding one of
+   * these again is a change heard late, and changes nothing; any other is a change to take in.
+   */
+  let seen: Stamp[] = [];
+  const remember = (mark: Stamp) => {
+    applied = { n: mark.n, w: mark.w };
+    highest = Math.max(highest, mark.n);
+    seen = [...seen.slice(1 - SEEN_LIMIT), applied];
+  };
   /**
    * What storage held when this window last wrote or read it: what `state` is unless a change
    * wasn't kept. What differs from it lasts for this session.
    */
   let base: Appearance | null = null;
+  /**
+   * The keys as storage held them, word for word, when this window last wrote or read them. Not
+   * `base`: what is read is seen through the address bar (`?theme=`), and storage isn't.
+   */
+  let held = "";
+  /** The keys as storage holds them now. */
+  const raw = () => JSON.stringify(KEYS.map((key) => host.read(key)));
+  /**
+   * What storage held at the last change this window followed from another window (or at launch):
+   * what every other window is known to have had.
+   */
+  let heard: Appearance | null = null;
+  /**
+   * This window's own saves since then, each with its stamp and the state it wrote. Another
+   * window's next stamp says which of them it had seen (`p`); the ones after it, and any it can't
+   * place, it never saw, and they are laid over its change and written again.
+   */
+  let own: { stamp: Stamp; at: Appearance }[] = [];
   /** How many times another window changed or removed each saved theme, while this one was open. */
   const elsewhere = new Map<string, number>();
 
@@ -248,14 +305,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     at.saved.find((theme) => theme.id === id) ?? builtIn(id);
 
   /** A new stamp, after every one this window has; it counts once it is kept. */
-  const stamp = (): Stamp => ({ n: Math.max(Date.now(), (applied?.n ?? 0) + 1), w: windowId });
+  const stamp = (): Stamp => ({ n: Math.max(Date.now(), highest + 1), w: windowId });
 
   function read(): Appearance {
     if (state) return state;
     state = stored();
     base = state;
+    held = raw();
     const mark = readStamp(host.read(STAMP_KEY));
-    if (mark && newer(mark, applied)) applied = mark;
+    if (mark) remember(mark);
+    heard = state;
     return state;
   }
 
@@ -350,7 +409,12 @@ export function createAppearanceStore(host: AppearanceHost) {
    * another window never hears of it; and false. The state stays as it is either way.
    */
   function save(): boolean {
-    const at = read();
+    read();
+    // Another window saved since this one last heard: take its change in first, so this write
+    // never replaces what it did.
+    const newest = readStamp(host.read(STAMP_KEY));
+    if (behind(newest)) state = catchUp(newest);
+    const at = state!;
     const both = at.light === DEFAULT_THEME_ID && at.dark === DEFAULT_THEME_ID;
     // Both appearances: the first script picks one before it knows what the system shows.
     const light = firstFrame(tokensFor(at, "light"));
@@ -369,19 +433,23 @@ export function createAppearanceStore(host: AppearanceHost) {
     // Storage holds all of it already (a change taken back before it was kept): nothing to write.
     if (values.every(([key, value]) => host.read(key) === value)) {
       base = at;
+      held = raw();
       return true;
     }
     const mark = stamp();
+    const stampText = JSON.stringify({ ...mark, p: applied } satisfies Written);
     const written = new Set<string>();
-    for (const [key, value] of [...values, [STAMP_KEY, JSON.stringify(mark)] as const]) {
+    for (const [key, value] of [...values, [STAMP_KEY, stampText] as const]) {
       if (key !== STAMP_KEY && host.read(key) === value) continue;
       written.add(key);
       if (put(key, value)) continue;
       for (const [back, was] of before) if (written.has(back)) put(back, was);
       return false;
     }
-    applied = mark;
+    remember(mark);
     base = at;
+    held = raw();
+    own = [...own.slice(1 - OWN_LIMIT), { stamp: mark, at }];
     return true;
   }
 
@@ -419,44 +487,56 @@ export function createAppearanceStore(host: AppearanceHost) {
   }
 
   /**
-   * Another window's change, followed once: read from storage through the same checks as at
-   * launch, and only when its stamp is newer than every change this window has, so one that comes
-   * late never puts back an older state. What another window did clears the picks here, as a theme
-   * kept, edited or removed here would.
-   *
-   * Changes this window holds that weren't kept stay, laid over what was saved: a choice, or a
-   * theme, that the other window left as it was keeps this window's; one it changed takes the
-   * saved one, and a theme changed in both stays as saved with this window's beside it as a copy
-   * ("NAME copy"), so nothing saved is overwritten and nothing made here is lost.
+   * Whether storage holds a change this window hasn't taken in: a stamp it has never had, or, under
+   * the one it last wrote or read, something other than what it held then (another window wrote
+   * meanwhile, and this window's stamp went over it). Any other stamp it has had is heard late.
+   * Two windows can make stamps in the same moment, so the counts alone can't say which is late.
    */
-  function follow(key: string | null) {
-    if (key !== null && key !== STAMP_KEY) return;
-    // Nothing read yet: the first read sees what storage holds.
-    if (!state || !base) return;
-    const mark = readStamp(host.read(STAMP_KEY));
-    if (!mark || !newer(mark, applied)) return;
-    applied = mark;
-    const was = state;
-    const known = base;
+  function behind(mark: Written | null): mark is Written {
+    if (!mark || !base) return false;
+    if (!seen.some((each) => sameStamp(each, mark))) return true;
+    return sameStamp(mark, applied) && raw() !== held;
+  }
+
+  /**
+   * Another window's change taken in: what storage holds, read through the same checks as at
+   * launch, with this window's own changes laid over it. "Own" is measured from what the writer is
+   * known to have had: this window's own save it names as seen (`p`), else what this window last
+   * followed. So a save of this window's it never saw is kept and written again, and what it did
+   * to something this window had (a theme removed, a choice changed) stands.
+   *
+   * A choice, or a theme, that the other window left as it was keeps this window's; one it changed
+   * takes the saved one, and a theme changed in both stays as saved with this window's beside it
+   * as a copy ("NAME copy"), so nothing saved is overwritten and nothing made here is lost.
+   */
+  function catchUp(mark: Written): Appearance {
+    const was = state!;
+    const known = own.find((each) => sameStamp(each.stamp, mark.p))?.at ?? heard!;
     const next = stored();
+    // What its writer had then is in it too: storage holding that again is heard late.
+    if (mark.p) seen = [...seen.slice(1 - SEEN_LIMIT), mark.p];
+    remember(mark);
+    heard = next;
+    own = [];
     base = next;
-    for (const theme of known.saved)
-      if (recordIn(next, theme.id) !== recordOf(theme))
-        elsewhere.set(theme.id, (elsewhere.get(theme.id) ?? 0) + 1);
+    held = raw();
     let saved = [...next.saved];
     /** Themes changed in both windows: this window's, under the id it is kept beside the saved one. */
     const beside = new Map<string, string>();
     for (const id of new Set([...was.saved, ...known.saved].map((theme) => theme.id))) {
       const mine = recordIn(was, id);
       const old = recordIn(known, id);
-      if (mine === old) continue;
-      const own = was.saved.find((theme) => theme.id === id);
-      const at = own ? Math.min(was.saved.indexOf(own), saved.length) : 0;
-      if (recordIn(next, id) === old) {
-        saved = saved.filter((theme) => theme.id !== id);
-        if (own) saved.splice(at, 0, own);
-      } else if (own) {
-        const copy = { ...own, id: newThemeId(), name: nameAmong(saved, copyStem(own.name)) };
+      const there = recordIn(next, id);
+      if (there !== old && there !== mine) elsewhere.set(id, (elsewhere.get(id) ?? 0) + 1);
+      // Not changed here, or storage holds this window's already.
+      if (mine === old || there === mine) continue;
+      const theme = was.saved.find((each) => each.id === id);
+      const at = theme ? Math.min(was.saved.indexOf(theme), saved.length) : 0;
+      if (there === old) {
+        saved = saved.filter((each) => each.id !== id);
+        if (theme) saved.splice(at, 0, theme);
+      } else if (theme) {
+        const copy = { ...theme, id: newThemeId(), name: nameAmong(saved, copyStem(theme.name)) };
         saved.splice(at, 0, copy);
         beside.set(id, copy.id);
       }
@@ -476,14 +556,33 @@ export function createAppearanceStore(host: AppearanceHost) {
       saved,
     };
     if (sameThemes(saved, was.saved)) merged.saved = was.saved;
+    return merged;
+  }
+
+  /**
+   * Another window's change, followed once, and only when storage holds one this window hasn't
+   * taken in (`behind`), so one that comes late never puts back an older state. What this window
+   * holds that storage now doesn't (a save the other window never saw, or a change not kept yet)
+   * is written again. What another window did clears the picks here, as a theme kept, edited or
+   * removed here would.
+   */
+  function follow(key: string | null) {
+    if (key !== null && key !== STAMP_KEY) return;
+    // Nothing read yet: the first read sees what storage holds.
+    if (!state || !base) return;
+    const mark = readStamp(host.read(STAMP_KEY));
+    if (!behind(mark)) return;
+    const was = state;
+    state = catchUp(mark);
+    if (!same(state, base)) save();
+    const now = state;
     const used =
-      merged.mode !== was.mode ||
-      merged.light !== was.light ||
-      merged.dark !== was.dark ||
-      merged.saved !== was.saved;
-    if (!used && merged.bubbles === was.bubbles) return;
+      now.mode !== was.mode ||
+      now.light !== was.light ||
+      now.dark !== was.dark ||
+      now.saved !== was.saved;
+    if (!used && now.bubbles === was.bubbles) return;
     if (used) picks = [];
-    state = merged;
     paint();
     for (const listener of listeners) listener();
   }

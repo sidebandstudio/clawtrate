@@ -36,43 +36,55 @@ const STAMP = "appearance-stamp";
 /** What a write does when the test says it fails: throws, or keeps something else. */
 type Failure = "throw" | "other";
 
+/** What a write passes through when the test says it fails; undefined lets it be. */
+type Rule = (key: string, value: string | null) => Failure | undefined;
+
 /**
- * One device's storage, shared by its windows. A write is heard by every other window, not the
- * one that made it, when the test delivers it, as a browser does.
+ * One device's storage, shared by its windows. Each window reads its own copy, as a browser
+ * window does: its own writes go into it and into storage, and another window's reach it, with
+ * that window's storage event, only when the test delivers them. So a window that hasn't been
+ * delivered another's writes saves without having heard of them.
  */
 function device(start: Record<string, string> = {}) {
   const storage = new Map(Object.entries(start));
   const windows: { heard: string[] }[] = [];
-  let failing: ((key: string, value: string | null) => Failure | undefined) | null = null;
+  let failing: Rule | null = null;
   return {
     storage,
     /** Each write after this passes through `rule`; null puts writes right again. */
-    fail(rule: ((key: string, value: string | null) => Failure | undefined) | null) {
+    fail(rule: Rule | null) {
       failing = rule;
     },
-    window() {
+    /** A window of the app; `search` is its address bar's query, as the gallery's scenes give one. */
+    window(search = "") {
       const me = { heard: [] as string[] };
       windows.push(me);
+      const copy = new Map(storage);
+      let own: Rule | null = null;
       const style = new Map<string, string>();
       const dataset: Record<string, string | undefined> = {};
       const listeners = new Set<(key: string | null) => void>();
+      const set = (map: Map<string, string>, key: string, value: string | null) => {
+        if (value === null) map.delete(key);
+        else map.set(key, value);
+      };
       const host: AppearanceHost = {
-        read: (key) => storage.get(key) ?? null,
+        read: (key) => copy.get(key) ?? null,
         write(key, value) {
-          const how = failing?.(key, value);
+          const how = (own ?? failing)?.(key, value);
           if (how === "throw") throw new Error("The quota has been exceeded.");
           // Something else kept: a value with a space after it, or a removal that left it there.
-          if (how === "other") {
-            if (value !== null) storage.set(key, `${value} `);
-          } else if (value === null) storage.delete(key);
-          else storage.set(key, value);
+          const kept =
+            how === "other" ? (value === null ? (storage.get(key) ?? null) : `${value} `) : value;
+          set(storage, key, kept);
+          set(copy, key, kept);
           for (const other of windows) if (other !== me) other.heard.push(key);
         },
         onStored(listener) {
           listeners.add(listener);
           return () => void listeners.delete(listener);
         },
-        search: () => "",
+        search: () => search,
         systemLight: () => false,
         onSystemChange: () => () => {},
         root: () => ({
@@ -94,12 +106,26 @@ function device(start: Record<string, string> = {}) {
         changes: () => changes,
         /** Every write another window made since the last delivery, heard in order. */
         deliver() {
-          const keys = me.heard.splice(0);
-          for (const key of keys) for (const listener of listeners) listener(key);
+          // Each event brings what storage holds for its key, never an older value over a newer.
+          for (const key of me.heard.splice(0)) {
+            set(copy, key, storage.get(key) ?? null);
+            for (const listener of listeners) listener(key);
+          }
         },
-        /** One storage event for `key`, whatever was written. */
+        /** One storage event for `key`, with this window's copy as storage is now. */
         hear(key: string | null) {
+          copy.clear();
+          for (const [each, value] of storage) copy.set(each, value);
           for (const listener of listeners) listener(key);
+        },
+        /** This window's copy as storage is now, with no event heard: a save then reads it. */
+        sync() {
+          copy.clear();
+          for (const [each, value] of storage) copy.set(each, value);
+        },
+        /** This window's writes pass through `rule` (over the device's); null puts them back. */
+        fail(rule: Rule | null) {
+          own = rule;
         },
       };
     },
@@ -107,7 +133,7 @@ function device(start: Record<string, string> = {}) {
 }
 
 /** What a new window on this device would open on: what storage holds, read as at launch. */
-const opened = (storage: Map<string, string>) =>
+const openedStore = (storage: Map<string, string>) =>
   createAppearanceStore({
     read: (key) => storage.get(key) ?? null,
     write: () => {},
@@ -115,7 +141,17 @@ const opened = (storage: Map<string, string>) =>
     systemLight: () => false,
     onSystemChange: () => () => {},
     root: () => null,
-  }).get();
+  });
+const opened = (storage: Map<string, string>) => openedStore(storage).get();
+/** A host that reads `storage`, with `search` in its address bar, and writes nothing. */
+const openedHost = (storage: Map<string, string>, search = ""): AppearanceHost => ({
+  read: (key) => storage.get(key) ?? null,
+  write: () => {},
+  search: () => search,
+  systemLight: () => false,
+  onSystemChange: () => () => {},
+  root: () => null,
+});
 
 const SIX: ThemeColours = {
   background: "#0e1a26",
@@ -498,12 +534,13 @@ describe("two windows on one device", () => {
     a.store.chooseTheme("ember");
     b.deliver();
     expect(b.dataset.palette).toBe("ember");
+    const seen = b.changes();
     // The older change arrives after the newer one: storage holds it, and its event is heard.
     here.storage.clear();
     for (const [key, value] of older) here.storage.set(key, value);
     b.hear(STAMP);
     expect(b.dataset.palette).toBe("ember");
-    expect(b.changes()).toBe(1);
+    expect(b.changes()).toBe(seen);
   });
 
   it("applies a theme set again after another one, each time", () => {
@@ -551,7 +588,7 @@ describe("two windows on one device", () => {
     for (const stamp of [
       '{"n":"9","w":"ffffffffffffffff"}',
       '{"n":99999999999999,"w":"not a window"}',
-      `{"n":99999999999999,"w":"${"f".repeat(16)}","pad":"${"x".repeat(80)}"}`,
+      `{"n":99999999999999,"w":"${"f".repeat(16)}","pad":"${"x".repeat(200)}"}`,
       "[1]",
       "nope",
     ]) {
@@ -671,7 +708,8 @@ describe("two windows on one device", () => {
     const made = b.store.keepDraft(DRAFT);
     if (!made.ok) throw new Error(made.line);
     here.fail(null);
-    // The other window picks a theme, and it is saved.
+    // Storage still refuses this window's writes; the other window picks a theme, and it is saved.
+    b.fail(() => "throw");
     a.store.chooseTheme("ember");
     b.deliver();
     // Its saved pick shows here, and the theme made here is still here, for this session.
@@ -679,6 +717,7 @@ describe("two windows on one device", () => {
     expect(b.store.get().saved).toEqual([made.theme]);
     expect(b.store.unkept()).toBe(true);
     // The next change kept here keeps both: the other window's pick is not undone.
+    b.fail(null);
     expect(b.store.chooseBubbles("neutral")).toBe(true);
     a.deliver();
     expect(a.store.get()).toMatchObject({ light: "ember", dark: "ember", bubbles: "neutral" });
@@ -731,10 +770,185 @@ describe("two windows on one device", () => {
     here.fail(() => "throw");
     b.store.saveTheme({ ...b.store.shownTheme(), name: "Harbour mine" });
     here.fail(null);
+    b.fail(() => "throw");
     a.store.chooseBubbles("neutral");
     b.deliver();
     expect(b.store.get().saved.map((theme) => theme.name)).toEqual(["Harbour mine"]);
     expect(b.store.get()).toMatchObject({ bubbles: "neutral", light: first.theme.id });
     expect(b.store.unkept()).toBe(true);
+  });
+});
+
+describe("two windows saving before either has heard the other", () => {
+  /** Delivers every window's held writes, round after round, until none is left. */
+  const settle = (...windows: Array<{ deliver(): void }>) => {
+    for (let round = 0; round < 6; round += 1) for (const each of windows) each.deliver();
+  };
+  const names = (store: AppearanceStore) =>
+    store
+      .get()
+      .saved.map((theme) => theme.name)
+      .sort();
+
+  it("keeps a theme made in one window when the other saves a theme of its own without having heard", () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    const made = a.store.keepDraft(DRAFT);
+    if (!made.ok) throw new Error(made.line);
+    // B hasn't heard of Harbour, and its save writes a list without it.
+    expect(b.store.keepDraft({ ...DRAFT, name: "Dawn" }).ok).toBe(true);
+    expect(names(openedStore(here.storage))).toEqual(["Dawn"]);
+    a.deliver();
+    // Still in A's window, and written again.
+    expect(names(a.store)).toEqual(["Dawn", "Harbour"]);
+    expect(names(openedStore(here.storage))).toEqual(["Dawn", "Harbour"]);
+    b.deliver();
+    expect(names(b.store)).toEqual(["Dawn", "Harbour"]);
+    expect(b.store.get().saved.find((theme) => theme.id === made.theme.id)).toEqual(made.theme);
+    expect(a.store.unkept()).toBe(false);
+  });
+
+  it("keeps a refinement made in one window when the other saves without having heard", () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    const first = a.store.keepDraft(DRAFT);
+    if (!first.ok) throw new Error(first.line);
+    b.deliver();
+    const refined = a.store.saveTheme({
+      ...a.store.shownTheme(),
+      dark: { ...a.store.shownTheme().dark, sidebar: "#3a2010" },
+    });
+    expect(b.store.keepDraft({ ...DRAFT, name: "Dawn" }).ok).toBe(true);
+    settle(a, b);
+    for (const store of [a.store, b.store, openedStore(here.storage)]) {
+      // The refinement, under its own id: no copy, nothing lost.
+      expect(names(store)).toEqual(["Dawn", "Harbour"]);
+      expect(store.get().saved.find((theme) => theme.id === first.theme.id)?.dark.sidebar).toBe(
+        refined.theme.dark.sidebar,
+      );
+    }
+  });
+
+  it("never brings back a theme the other window deleted that this window had seen", () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    const first = a.store.keepDraft(DRAFT);
+    if (!first.ok) throw new Error(first.line);
+    b.deliver();
+    // B deletes it, and A, not having heard, changes something else; A's write lands last.
+    b.store.deleteTheme(first.theme.id);
+    a.store.chooseBubbles("neutral");
+    settle(a, b);
+    expect(a.store.get().saved).toEqual([]);
+    expect(b.store.get().saved).toEqual([]);
+    expect(opened(here.storage)).toMatchObject({ saved: [], bubbles: "neutral" });
+    // A's next change doesn't write it back either.
+    a.store.chooseTheme("ember");
+    settle(a, b);
+    expect(opened(here.storage).saved).toEqual([]);
+    expect(b.store.get()).toMatchObject({ saved: [], light: "ember" });
+  });
+
+  it("keeps every window's theme when three save before any has heard", () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    const c = here.window();
+    a.store.keepDraft({ ...DRAFT, name: "Harbour" });
+    b.store.keepDraft({ ...DRAFT, name: "Dawn" });
+    c.store.keepDraft({ ...DRAFT, name: "Ember glow" });
+    settle(a, b, c);
+    const all = ["Dawn", "Ember glow", "Harbour"];
+    for (const store of [a.store, b.store, c.store]) expect(names(store)).toEqual(all);
+    expect(names(openedStore(here.storage))).toEqual(all);
+    // The same stamp heard again, or late, changes nothing.
+    const seen = [a, b, c].map((each) => each.changes());
+    for (const each of [a, b, c]) {
+      each.hear(STAMP);
+      each.hear(STAMP);
+    }
+    expect([a, b, c].map((each) => each.changes())).toEqual(seen);
+  });
+
+  it("takes in a newer change it finds in storage before it saves, though its event hasn't come", () => {
+    const here = device();
+    const a = here.window();
+    const b = here.window();
+    const made = a.store.keepDraft(DRAFT);
+    if (!made.ok) throw new Error(made.line);
+    // B can read A's write, but hasn't heard its event yet.
+    b.sync();
+    expect(b.store.keepDraft({ ...DRAFT, name: "Dawn" }).ok).toBe(true);
+    expect(names(b.store)).toEqual(["Dawn", "Harbour"]);
+    expect(names(openedStore(here.storage))).toEqual(["Dawn", "Harbour"]);
+    // Its event, when it comes, is one B has taken in: nothing more changes.
+    const seen = b.changes();
+    b.deliver();
+    expect(b.changes()).toBe(seen);
+    a.deliver();
+    expect(names(a.store)).toEqual(["Dawn", "Harbour"]);
+  });
+});
+
+describe("Delete, then Undo", () => {
+  /** A theme saved and in use, with System chosen, in a window whose address sets the mode. */
+  function deletedThenUndone(search: string) {
+    const here = device();
+    const page = here.window(search);
+    const made = page.store.keepDraft(DRAFT);
+    if (!made.ok) throw new Error(made.line);
+    page.store.chooseMode("system");
+    const undo = page.store.deleteTheme(made.theme.id)!;
+    expect(undo.kept).toBe(true);
+    return { here, page, theme: made.theme, undo };
+  }
+
+  for (const [where, search] of [
+    ["", ""],
+    [", in a window whose address sets the mode", "?theme=dark"],
+  ] as const)
+    it(`brings the theme back kept, marked, counted and in storage${where}`, () => {
+      const { here, page, theme, undo } = deletedThenUndone(search);
+      expect(page.store.restoreTheme(undo)).toBe(true);
+      expect(page.store.get().saved).toEqual([theme]);
+      expect(page.store.keeps(theme.id)).toBe(true);
+      expect(page.store.unkept()).toBe(false);
+      // In storage: a restart has it.
+      expect(opened(here.storage).saved).toEqual([theme]);
+      expect(createAppearanceStore(openedHost(here.storage, search)).get().saved).toEqual([theme]);
+    });
+
+  it("brings it back in a second window open beside it", () => {
+    const here = device();
+    const a = here.window("?theme=dark");
+    const b = here.window("?theme=dark");
+    const made = a.store.keepDraft(DRAFT);
+    if (!made.ok) throw new Error(made.line);
+    a.store.chooseMode("system");
+    b.deliver();
+    const undo = a.store.deleteTheme(made.theme.id)!;
+    b.deliver();
+    expect(b.store.get().saved).toEqual([]);
+    expect(a.store.restoreTheme(undo)).toBe(true);
+    b.deliver();
+    for (const store of [a.store, b.store]) {
+      expect(store.get().saved).toEqual([made.theme]);
+      expect(store.keeps(made.theme.id)).toBe(true);
+    }
+    expect(opened(here.storage).saved).toEqual([made.theme]);
+  });
+
+  it("brings it back for this session when storage refuses the Undo: not marked, and said", () => {
+    const { here, page, theme, undo } = deletedThenUndone("?theme=dark");
+    here.fail(() => "throw");
+    // False: the gallery says changes last for this session.
+    expect(page.store.restoreTheme(undo)).toBe(false);
+    expect(page.store.get().saved).toEqual([theme]);
+    expect(page.store.keeps(theme.id)).toBe(false);
+    expect(page.store.unkept()).toBe(true);
+    expect(opened(here.storage).saved).toEqual([]);
   });
 });
