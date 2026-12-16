@@ -9618,23 +9618,25 @@ describe("the iOS app", () => {
        * shows whole. A drag starts in what shows of the chat: with the keyboard up on the folded
        * Duo that is a strip above the composer, and the middle of the screen, where Maestro's
        * scrolls start, is the composer. The first drag puts the keyboard away, as for a person.
+       * A row out of view is not in Maestro's hierarchy: `missing` says which way it lies then.
        */
-      const reach = async (choice: (typeof choices)[number]) => {
+      const reach = async (choice: (typeof choices)[number], missing: "above" | "below") => {
         for (let drag = 0; ; drag++) {
           const at = await layout();
           const row = at.get(option(choice).id)?.[0];
           const transcript = at.get("transcript")?.[0];
           const header = at.get("chat-header-overlay")?.[0];
           const below = at.get("answer-bar")?.[0] ?? at.get("composer")?.[0];
-          if (!row || !transcript || !below) throw new Error(`No choice ${choice.letter} to reach`);
+          if (!transcript || !below) throw new Error("No chat to drag");
           const top = header ? header.y2 + CHAT_HEADER_FADE : transcript.y1;
           const bottom = Math.min(transcript.y2, below.y1);
-          if (row.y1 >= top - 1 && row.y2 <= bottom + 1) return;
+          if (row && row.y1 >= top - 1 && row.y2 <= bottom + 1) return;
           if (drag === 12)
             throw new Error(`Choice ${choice.letter} out of reach: ${JSON.stringify(row)}`);
           const x = Math.round((transcript.x1 + transcript.x2) / 2);
           const middle = (top + bottom) / 2;
-          const half = ((bottom - top) / 6) * (row.y2 > bottom ? 1 : -1);
+          const lies = row ? (row.y2 > bottom ? "below" : "above") : missing;
+          const half = ((bottom - top) / 6) * (lies === "below" ? 1 : -1);
           await steps(`choices-drag-${choice.letter}-${drag}`, [
             {
               swipe: {
@@ -9707,7 +9709,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("question-choices-closed");
       for (const choice of choices) {
-        await reach(choice);
+        await reach(choice, "below");
         await inView(choice, "keyboard closed");
       }
       await shoot("question-choices-closed-end");
@@ -9721,7 +9723,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("question-choices-keyboard");
       for (const choice of [...choices].reverse()) {
-        await reach(choice);
+        await reach(choice, "above");
         await steps(`choices-keyboard-${choice.letter}`, [see(draft)]);
         await inView(choice, "after a drag with the keyboard open");
         await steps(`choices-keyboard-${choice.letter}-again`, [
@@ -9735,7 +9737,7 @@ describe("the iOS app", () => {
       // The fifth choice answers the question like any other.
       const last = choices[4]!;
       await steps("choices-press-last", [dismissKeyboard, still]);
-      await reach(last);
+      await reach(last, "below");
       await steps("choices-press-last-tap", [
         tap(option(last)),
         waitFor({ id: "turn-user", text: said(last.label) }, 60_000),
