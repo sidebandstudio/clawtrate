@@ -7,8 +7,9 @@
 //                        (tools: a script, notes and a long report too, for the reader's tools)
 //                        (kinds: a `data` folder in the workspace of tables, JSON, a drawing, a page)
 //                        (save: an `out` folder in the workspace with a file no view draws, sent whole)
-//                        (covers: PDFs sent whole, as the engine sends them: one that draws, one
-//                        that isn't a PDF, one past the rows' cap)
+//                        (covers: PDFs sent whole on this Mac's engine (`wifi=`), as it sends them:
+//                        one that draws, one that isn't a PDF, one that won't parse, one past the
+//                        engine's limit; on a gateway, none is sent)
 //                        (error: the first fetch fails; stale: every fetch after the first)
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
@@ -58,7 +59,13 @@ const MINUTE = 60_000;
 /** The bytes of `out/archive.bin` in the save scene: not text, so no view draws them. */
 const ARCHIVE = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01, 0xfe, 0xff, 0x00, 0x2a]);
 
-export type FileParams = { state: FileState | null; checkout: boolean; failFirstOpen: boolean };
+export type FileParams = {
+  state: FileState | null;
+  checkout: boolean;
+  failFirstOpen: boolean;
+  /** The app is on this Mac's engine (`?wifi=`), which sends a PDF whole; a gateway never does. */
+  engine?: boolean;
+};
 
 export function fileParams(params: URLSearchParams): FileParams {
   const state = params.get("files");
@@ -66,6 +73,7 @@ export function fileParams(params: URLSearchParams): FileParams {
     state: (FILE_STATES as readonly string[]).includes(state ?? "") ? (state as FileState) : null,
     checkout: params.get("checkout") === "1",
     failFirstOpen: params.get("fileload") === "failed",
+    engine: params.has("wifi"),
   };
 }
 
@@ -395,14 +403,22 @@ function taskFiles(now: number, params: FileParams): FixtureFile[] {
         content: coverPdf(),
         mimeType: "application/pdf",
       },
-      // Past the rows' cap: never read for a cover.
+      // A PDF's start, then bytes no PDF reader can read.
+      {
+        path: "report/draft.pdf",
+        kind: "read",
+        ago: 2,
+        content: utf8Bytes(`%PDF-1.7\n${"no objects here\n".repeat(64)}`),
+        mimeType: "application/pdf",
+      },
+      // Past the rows' cap: never read for a cover. Past the engine's limit too: it sends none of it.
       {
         path: "report/archive.pdf",
         kind: "read",
         ago: 3,
         size: 6_291_456,
         mimeType: "application/pdf",
-        limit: { code: "not-text-or-media", mimeType: "application/pdf" },
+        limit: { code: "text-too-large", size: 6_291_456, limit: 5_242_880 },
       },
     );
   void now;
@@ -693,6 +709,13 @@ export function fileAnswers(now: number, params: FileParams) {
       updatedAt: now - file.ago * MINUTE,
       mimeType: file.mimeType ?? null,
     };
+    // A gateway's readers send no PDF at all.
+    if (file.mimeType === "application/pdf" && !params.engine)
+      return {
+        status: "cannot-show",
+        facts,
+        limit: { code: "not-text-or-media", mimeType: "application/pdf" },
+      };
     if (file.limit) return { status: "cannot-show", facts, limit: file.limit };
     // A PDF, as the engine sends one: no view of the reader's draws it, so its whole bytes.
     if (file.mimeType === "application/pdf" && file.content)

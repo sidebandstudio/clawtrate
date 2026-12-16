@@ -60,6 +60,7 @@ export function BotSettings({
   onDeleteBot = null,
   onDuplicateBot = null,
   onExportBot = null,
+  onPersonality = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -82,6 +83,11 @@ export function BotSettings({
   onExportBot?: (() => void) | null;
   /** Unused: the Connect page it opened from was the gateway's. */
   onMessage?: (() => void) | null;
+  /**
+   * "View personality" on the job's row, where the host has the personality elsewhere (the Work
+   * pane's Instructions tab); without it, this tab's own Instructions page opens on it.
+   */
+  onPersonality?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const { engineAgents } = useClawtrateState();
@@ -425,7 +431,7 @@ export function BotSettings({
         {instructionsRow}
         <JobRow
           bot={bot}
-          onPersonality={() => go("personality")}
+          onPersonality={onPersonality ?? (() => go("personality"))}
           connection={connection}
           info={info}
           visible={onScreen}

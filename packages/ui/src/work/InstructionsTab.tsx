@@ -3,9 +3,13 @@
 // (SOUL.md) and Memory a press away. It edits through the same drafts and saves as the bot's
 // Settings page (`useInstructionsEditor`): a draft outlives the pane and the window, and a save is
 // held to the file as it was read, so a file changed elsewhere is shown, never overwritten unasked.
+// A file's preview is parsed in the background, with the file reader's limits, for anyone who can
+// read it; a structured personality on the engine, and "View personality" in the bot's Settings,
+// open Personality on it.
 
 import {
   guideReading,
+  isJobDocument,
   type ConnectionState,
   type HostInfo,
   type InstructionFile,
@@ -27,6 +31,7 @@ import { Markdown } from "../Markdown.tsx";
 import { BotMemory } from "../memory/BotMemory.tsx";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
 import { GrantedBar, Note } from "../bots/parts.tsx";
+import { useMarkdownPreview } from "../bots/Personality.tsx";
 
 /** The line under each file's name. */
 export const FILE_ABOUT: Record<InstructionFile, string> = {
@@ -61,6 +66,7 @@ export function InstructionsTab({
   announce,
   wide = false,
   onWide = () => {},
+  personality = 0,
 }: {
   botId: string;
   name: string;
@@ -71,9 +77,22 @@ export function InstructionsTab({
   /** The pane is widened for the editor, and the way to widen it or give the width back. */
   wide?: boolean;
   onWide?: (wide: boolean) => void;
+  /**
+   * "View personality" in the bot's Settings: each new number is one press, which opens
+   * Personality on its preview. A number the tab was drawn with is never acted on.
+   */
+  personality?: number;
 }) {
   const editor = useInstructionsEditor({ botId, connection, info, visible, announce });
   const [sub, setSub] = useState<Sub>(null);
+  // The press Personality was opened by, while it stands: its sheet opens on the preview.
+  const [asked, setAsked] = useState(0);
+  const [seen, setSeen] = useState(personality);
+  if (personality !== seen) {
+    setSeen(personality);
+    setAsked(personality);
+    setSub("SOUL.md");
+  }
   const subTitle = useRef<HTMLHeadingElement>(null);
   const opener = useRef<Sub>(null);
   const rows = useRef<HTMLDivElement>(null);
@@ -83,12 +102,13 @@ export function InstructionsTab({
       rows.current?.querySelector<HTMLElement>(`[data-open="${opener.current}"]`)?.focus();
       opener.current = null;
     }
-  }, [sub]);
-  const open = (to: Exclude<Sub, null>) => {
-    opener.current = to;
-    setSub(to);
+  }, [sub, asked]);
+  // Back is always to the list, with focus on the row of what was open, however it was opened.
+  const back = () => {
+    opener.current = sub;
+    setAsked(0);
+    setSub(null);
   };
-  const back = () => setSub(null);
 
   if (sub === "memory")
     return (
@@ -145,7 +165,24 @@ export function InstructionsTab({
           </h3>
         </div>
         {body}
-        {soul && <Sheet read={soul} editor={editor} name={name} wide={wide} onWide={onWide} />}
+        {soul && (
+          <Sheet
+            // Each press of "View personality" opens the sheet afresh, on its preview.
+            key={asked}
+            read={soul}
+            editor={editor}
+            name={name}
+            wide={wide}
+            onWide={onWide}
+            // A structured personality on the engine is read first, as Settings showed it.
+            startOnPreview={
+              asked !== 0 ||
+              (connection.engine === true &&
+                !soul.tooLong &&
+                isJobDocument(soul.text.replace(/\n$/, "")))
+            }
+          />
+        )}
       </div>
     );
 
@@ -160,7 +197,7 @@ export function InstructionsTab({
             type="button"
             className="ins-link"
             data-open="SOUL.md"
-            onClick={() => open("SOUL.md")}
+            onClick={() => setSub("SOUL.md")}
           >
             <span className="ins-link-name">Personality</span>
             <span className="ins-link-tail">
@@ -172,7 +209,7 @@ export function InstructionsTab({
             type="button"
             className="ins-link"
             data-open="memory"
-            onClick={() => open("memory")}
+            onClick={() => setSub("memory")}
           >
             <span className="ins-link-name">Memory</span>
             <span className="ins-link-tail">MEMORY.md</span>
@@ -215,6 +252,29 @@ function Guidance({ text }: { text: string }) {
   );
 }
 
+/**
+ * A file's preview, parsed in the background with the file reader's limits and drawn as a
+ * message's Markdown is. One that can't be drawn points to Edit where Edit is offered, and is the
+ * file's text where it isn't.
+ */
+function SheetPreview({ text, editable }: { text: string; editable: boolean }) {
+  const result = useMarkdownPreview(text);
+  if (!result)
+    return (
+      <p className="ins-empty" role="status">
+        Preparing preview…
+      </p>
+    );
+  if ("tree" in result) return <Markdown text={text} tree={result.tree} />;
+  return editable ? (
+    <p className="ins-empty" role="status">
+      Couldn't show the preview. Choose Edit to read the text.
+    </p>
+  ) : (
+    <pre>{text}</pre>
+  );
+}
+
 type Editor = ReturnType<typeof useInstructionsEditor>;
 
 /** One file: its name, the field or its text, what its last save came to, Cancel and Save. */
@@ -224,15 +284,18 @@ function Sheet({
   name,
   wide,
   onWide,
+  startOnPreview = false,
 }: {
   read: InstructionRead;
   editor: Editor;
   name: string;
   wide: boolean;
   onWide: (wide: boolean) => void;
+  startOnPreview?: boolean;
 }) {
   const { canEdit, saving, outcomes, needsAdmin } = editor;
-  const [preview, setPreview] = useState(false);
+  // A file too long to edit is read only in part, and has no preview.
+  const [preview, setPreview] = useState(startOnPreview && !read.tooLong);
   const area = useRef<HTMLTextAreaElement>(null);
   const draft = editor.draftOf(read);
   const outcome = outcomes[read.name];
@@ -281,8 +344,8 @@ function Sheet({
           <strong id={`${id}-name`}>{read.name}</strong>
           <span>{FILE_ABOUT[read.name]}</span>
         </div>
-        {editable &&
-          (preview ? (
+        {editable ? (
+          preview ? (
             <button
               type="button"
               className="button"
@@ -305,7 +368,23 @@ function Sheet({
             >
               <EyeIcon />
             </button>
-          ))}
+          )
+        ) : (
+          // Read only, the preview is the same toggle, pressed while it shows: there is no Edit.
+          !read.tooLong && (
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label="Preview formatting"
+              aria-pressed={preview}
+              title="Preview formatting"
+              onClick={() => setPreview(!preview)}
+            >
+              <EyeIcon />
+            </button>
+          )
+        )}
         <button
           type="button"
           className="icon-button ins-wide"
@@ -352,7 +431,7 @@ function Sheet({
           ) : shown.trim() === "" ? (
             <p className="ins-empty">Nothing written yet.</p>
           ) : preview ? (
-            <Markdown text={shown} />
+            <SheetPreview text={shown} editable={editable} />
           ) : (
             <pre>{shown}</pre>
           )}
