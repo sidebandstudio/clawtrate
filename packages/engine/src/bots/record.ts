@@ -954,7 +954,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.folder"(state, { payload }) {
     const botId = String(payload.botId);
     const row = state.bot(botId);
-    if (row === undefined || state.botWorkWaiting(botId)) return NOTHING;
+    if (row === undefined) return NOTHING;
+    if (state.botWorkWaiting(botId)) {
+      // The queued work settles the row, which stays ready for it. A folder found gone meanwhile is
+      // kept on it, so Check again and that work check a folder put back as a returning one, until
+      // the work writes it or finds it gone.
+      return payload.missing && row.status === "ready" && row.failure !== "missing"
+        ? settled({ botId, failure: "missing" })
+        : NOTHING;
+    }
     if (payload.missing && row.status === "ready") {
       return settled({ botId, status: "failed", failure: "missing" });
     }

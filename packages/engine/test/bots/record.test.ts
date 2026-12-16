@@ -1137,6 +1137,68 @@ describe("bots in the record", () => {
     });
   });
 
+  it.runIf(process.platform === "win32")(
+    "F-762: a read that finds the folder gone keeps it missing, so a folder put back with a link out of it is neither read nor written",
+    async () => {
+      const botsRoot = tempDir("bots-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const botId = "bot-1";
+      // Two changes queued together: the worker starts them as one batch.
+      commit(record, "bot.update", { botId, model: "m-1" }, "update-1");
+      commit(record, "bot.update", { botId, model: "m-2" }, "update-2");
+      const read = botReaders({ record, botsRoot })["bot.file"]!;
+      const check = () => read({ botId, name: "AGENTS.md" }, new AbortController().signal);
+      const row = () => {
+        const { status, failure } = record.view((state) => state.bot(botId)) ?? {};
+        return { status, failure };
+      };
+      const missing = await check();
+      expect(missing).toMatchObject({ refused: expect.stringContaining("folder is missing") });
+      // Put back before the queued writes run, with a link out of it where its agent looks.
+      const folder = join(botsRoot, botId);
+      createBot(botsRoot, { id: botId, name: "Bot", job: "", agent: "codex", at: 0 });
+      const link = join(folder, ".claude", "skills", "alpha");
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(tempDir("elsewhere-"), link, "junction");
+      const before = everyEntry(folder);
+      const kept = row();
+      const again = await check();
+      await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+      expect({ kept, again, tree: everyEntry(folder), row: row() }).toEqual({
+        kept: { status: "ready", failure: "missing" },
+        again: missing,
+        tree: before,
+        row: { status: "failed", failure: "missing" },
+      });
+      // With the link taken out, Check again finds the folder, and the bot is ready.
+      rmdirSync(link);
+      expect(await check()).toMatchObject({ value: { text: expect.any(String) } });
+      expect(row()).toEqual({ status: "ready", failure: null });
+    },
+  );
+
+  it("F-762: a read that finds the folder gone keeps it missing while writes wait, until one writes the folder put back", async () => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    commit(record, "bot.update", { botId, model: "m-1" }, "update-1");
+    commit(record, "bot.update", { botId, model: "m-2" }, "update-2");
+    const read = botReaders({ record, botsRoot })["bot.file"]!;
+    expect(await read({ botId, name: "AGENTS.md" }, new AbortController().signal)).toMatchObject({
+      refused: expect.stringContaining("folder is missing"),
+    });
+    const shown = () => record.shell().bots.find((bot) => bot.id === botId);
+    expect(shown()).toMatchObject({ status: "ready", missingFolder: join(botsRoot, botId) });
+    createBot(botsRoot, { id: botId, name: "Bot", job: "", agent: "codex", at: 0 });
+    await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+    expect(record.view((state) => state.bot(botId))).toMatchObject({
+      status: "ready",
+      failure: null,
+    });
+    expect(shown()?.missingFolder).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(botsRoot, botId, "bot.json"), "utf8")).model).toBe("m-2");
+  });
+
   it.each([
     [
       "stays missing when both find the folder gone",
