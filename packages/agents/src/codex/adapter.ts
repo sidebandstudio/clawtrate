@@ -14,7 +14,7 @@ import type {
   ProgramLaunch,
 } from "../adapter.ts";
 import { COULD_NOT_LOOK } from "../adapter.ts";
-import { ASK_DEADLINE_MS } from "../ask.ts";
+import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
@@ -60,6 +60,7 @@ const CAPABILITIES: AgentCapabilities = {
 
 export class CodexAdapter implements AgentAdapter {
   readonly kind = "codex";
+  readonly reportsFirstOutput = true;
   readonly #options: CodexAdapterOptions;
 
   constructor(options: CodexAdapterOptions) {
@@ -190,11 +191,7 @@ export class CodexAdapter implements AgentAdapter {
     });
   }
 
-  /**
-   * Its last message on stdout is the answer, as a name's is, after the same list of the person's
-   * tool servers so each is turned off. Codex's `exec` says no more of a failure than its words,
-   * so a call that ends badly fails without one.
-   */
+  /** Only a completed turn's last completed message is an answer. */
   async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
@@ -204,9 +201,47 @@ export class CodexAdapter implements AgentAdapter {
       const toolServers = await this.#toolServers(input, signal);
       const call = codexAskCall(input, toolServers, codexPath);
       refuseNul(call);
-      const result = await runProgram(start, call, program, signal);
+      let first = input.onFirstOutput;
+      let answer: AskOnceAnswer | undefined;
+      let completed = false;
+      let failed = false;
+      const lines = questionLines(
+        signal,
+        (event) => {
+          if (completed || failed) return;
+          // Exec can stay silent from the start of the turn until the final answer.
+          if (event.type === "turn.started") {
+            first?.();
+            first = undefined;
+          }
+          if (event.type === "turn.completed") completed = true;
+          if (event.type === "turn.failed") failed = true;
+          if (event.type !== "item.completed") return;
+          const item = fieldsOf(event.item);
+          if (item.type === "agent_message" && typeof item.text === "string") {
+            // Older exec versions have no phase. A progress message alone is never a result.
+            answer =
+              item.phase === undefined || item.phase === "final_answer"
+                ? { answer: item.text }
+                : undefined;
+          }
+        },
+        () => {
+          if (!completed) answer = { failure: { kind: "answer_too_long" } };
+        },
+      );
+      const result = await runProgram(
+        start,
+        { ...call, onStdout: lines.onStdout },
+        program,
+        signal,
+        input.onProgramStart,
+      );
+      lines.finish();
       if (result.code !== 0) throw new Error(`${program} ended with code ${String(result.code)}`);
-      return { answer: result.stdout };
+      if (failed) return { failure: { kind: "other" } };
+      if (!completed || !answer) return { failure: { kind: "incomplete" } };
+      return answer;
     });
   }
 

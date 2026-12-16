@@ -75,7 +75,9 @@ export type HelpPromptFacts = {
   info: HostInfo;
   /** The running build's date and commit, where the host gives them (desktop). */
   build?:
-    { readonly releaseDate: string | null; readonly commit: string | null } | null | undefined;
+    | { readonly releaseDate: string | null; readonly commit: string | null }
+    | null
+    | undefined;
   /** The system, in fixed words (`systemName`), or null when it can't be told. */
   os: string | null;
   connection: ConnectionState;

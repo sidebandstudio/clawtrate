@@ -731,8 +731,16 @@ export type PackEngine = (
   session: EngineSession,
 ) => Promise<{ team: string }>;
 
+/** The push sender a released engine notifies a closed phone through (docs/development/push-sender.md). */
+export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
+
 export const packEngine: PackEngine = async (runner, version, out, session) => {
-  const deps = { ...ENGINE_DEPS(), runner };
+  const base = ENGINE_DEPS();
+  const deps = {
+    ...base,
+    runner,
+    env: { ...base.env, CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL },
+  };
   await packageEngine(
     { version, targets: [...ENGINE_TARGETS], out, unsigned: false },
     deps,

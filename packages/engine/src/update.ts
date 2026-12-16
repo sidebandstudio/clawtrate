@@ -1,5 +1,6 @@
 // `clawtrate-engine update [--json]`: a packaged engine brings itself to the newest release, from
-// the signed feed at `UPDATE_FEED`; `update --back` goes back to the one version kept before it.
+// the signed feed at `UPDATE_FEED`; `update --back` goes back to the one version kept before it, and
+// `update --check` only says whether the feed offers a newer one.
 // Each step takes nothing from what has not passed the step before it: the feed's signature is
 // checked over the bytes fetched before they are read, the package is checked against the signed
 // feed before it is unpacked, and the unpacked folder is checked before anything in it runs.
@@ -164,7 +165,7 @@ const LINES: Readonly<Record<UpdateRefusal, string>> = {
   "bad-package": "The package did not pass its checks; nothing is changed.",
   busy: "The folder of the version offered is the one in use; nothing is changed.",
   "no-previous": "No version from before is kept to go back to.",
-  usage: "Use: clawtrate-engine update [--back] [--json]",
+  usage: "Use: clawtrate-engine update [--back | --check] [--json]",
   failed:
     "The update could not be finished: a file or folder of the engine's could not be changed.",
 };
@@ -900,7 +901,8 @@ const START_AGAIN = "To start it: clawtrate-engine service install";
  * with `previous` as it was, and waited for again: back on `from` is `rolled-back`, and not even
  * that `not-running`. Gives whether a service runs `to` now, or false when there is none. Once it
  * has given, the switch has happened: nothing after it changes the answer. `back` is for
- * `update --back`, whose `to` is the version kept from before.
+ * `update --back`, whose `to` is the version kept from before. With `home`, a service that runs
+ * another home is left running: its turns were never asked about.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -909,13 +911,15 @@ async function switchTo(
   to: string,
   wait: number,
   back = false,
+  home?: string,
 ): Promise<boolean> {
   const service = packagedService({ platform: options.platform, ...options.service }, root);
   const kept = previousOf(root);
   // `previous` first: once `current` moves, the version it leaves is already kept.
   swapLink(root, PREVIOUS_LINK, from);
   swapLink(root, CURRENT_LINK, to);
-  if (service === undefined) return false;
+  if (service === undefined || (home !== undefined && !sameFolder(service.home, home)))
+    return false;
   if (await cameUp(service, to, options.ask, wait)) return true;
   swapLink(root, CURRENT_LINK, from);
   if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
@@ -937,19 +941,26 @@ async function switchTo(
   );
 }
 
-/** `update` or `update --back`, as `argv` says. */
+/** `update`, `update --back` or `update --check`, as `argv` says. */
 export async function runUpdate(options: UpdateOptions): Promise<void> {
-  let values: { back?: boolean; json?: boolean };
+  // `--home` is what `engine.update` adds: the update restarts a service only when it runs that home.
+  let values: { back?: boolean; check?: boolean; json?: boolean; home?: string };
   try {
     ({ values } = parseArgs({
       args: [...options.argv],
-      options: { back: { type: "boolean" }, json: { type: "boolean" } },
+      options: {
+        back: { type: "boolean" },
+        check: { type: "boolean" },
+        json: { type: "boolean" },
+        home: { type: "string" },
+      },
       strict: true,
       allowPositionals: false,
     }));
   } catch {
     throw refuse("usage");
   }
+  if (values.back === true && values.check === true) throw refuse("usage");
   if (options.euid === 0) throw rootRefused();
   const root = packagedRoot(options.node, options.entry, options.version);
   const json = values.json === true;
@@ -959,10 +970,12 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   const waits = { ...UPDATE_WAITS, ...options.waits };
   let letGo: (() => void) | undefined;
   try {
+    // A check changes nothing: it takes no lock, and tidies nothing a running update has made.
+    if (values.check === true) return await check(options, waits, say, answer);
     letGo = takeLock(root);
     tidy(root);
     if (values.back === true) await goBack(options, root, waits.up, say, answer);
-    else await update(options, root, waits, say, answer);
+    else await update(options, root, waits, say, answer, values.home);
   } catch (error) {
     // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
     throw error instanceof Refusal ? error : refuse("failed");
@@ -987,13 +1000,16 @@ const hostOf = (feed: string): string => {
 };
 type Answer = (value: object) => void;
 
-async function update(
+/**
+ * Steps 1 to 4: the signed feed's release for this system when it is newer than the running
+ * version. When the running version is the feed's, says so and gives undefined.
+ */
+async function newerRelease(
   options: UpdateOptions,
-  root: string,
   waits: typeof UPDATE_WAITS,
   say: Say,
   answer: Answer,
-): Promise<void> {
+): Promise<Release | undefined> {
   const { fetch, version: from } = options;
   // A build given another feed says so first, by its host.
   if (options.feed !== DEFAULT_FEED)
@@ -1003,17 +1019,45 @@ async function update(
   const signature = await fetchSmall(fetch, `${options.feed}.sig`, MAX_SIGNATURE_BYTES, waits.feed);
   if (!signedBy(options.keys, feed, signature)) throw refuse("bad-signature");
   // 3: the release for this system.
-  const system = `${options.platform}-${options.arch}`;
-  const mac = options.platform === "darwin";
-  const release = readFeed(feed, system);
-  const to = release.version;
+  const release = readFeed(feed, `${options.platform}-${options.arch}`);
   // 4: newer only.
-  if (to === from) {
+  if (release.version === from) {
     say(`This engine is on ${from}, the newest version.`);
     answer({ updated: false, current: from });
-    return;
+    return undefined;
   }
-  if (compareVersions(to, from) <= 0) throw refuse("not-newer");
+  if (compareVersions(release.version, from) <= 0) throw refuse("not-newer");
+  return release;
+}
+
+/** `update --check`: steps 1 to 4, then it stops, having downloaded and changed nothing. */
+async function check(
+  options: UpdateOptions,
+  waits: typeof UPDATE_WAITS,
+  say: Say,
+  answer: Answer,
+): Promise<void> {
+  const release = await newerRelease(options, waits, say, answer);
+  if (release === undefined) return;
+  const { version: from } = options;
+  say(`Version ${release.version} is available; this engine runs ${from}.`);
+  answer({ available: release.version, current: from });
+}
+
+async function update(
+  options: UpdateOptions,
+  root: string,
+  waits: typeof UPDATE_WAITS,
+  say: Say,
+  answer: Answer,
+  home: string | undefined,
+): Promise<void> {
+  const { fetch, version: from } = options;
+  const release = await newerRelease(options, waits, say, answer);
+  if (release === undefined) return;
+  const system = `${options.platform}-${options.arch}`;
+  const mac = options.platform === "darwin";
+  const to = release.version;
   say(`Found version ${to}; this engine runs ${from}.`);
   // 5 to 9 in a folder of its own inside the root, so the last move is a rename.
   const temp = mkdtempSync(join(root, ".update-"));
@@ -1040,7 +1084,7 @@ async function update(
     }
   }
   // 10 and 11.
-  const running = await switchTo(options, root, from, to, waits.up);
+  const running = await switchTo(options, root, from, to, waits.up, false, home);
   tidy(root);
   say(
     running

@@ -53,7 +53,10 @@ test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot'
   const plus = page.getByTestId("plus");
   await expect(plus).toHaveCount(1);
   await expect(plus).toHaveAccessibleName("Add a bot");
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", "New task for Otto (⌥T)");
+  await expect(page.getByRole("button", { name: "New task with Otto" })).toHaveAttribute(
+    "title",
+    "New task with Otto",
+  );
   await plus.click();
   await expect(newBot(page)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
@@ -186,7 +189,7 @@ test("F-472: Create writes the bot on the account chosen, with its model and eff
   // The picture was left as it was: none is sent, and the bot's id chooses its Clawling.
   expect(create!.avatar).toBeNull();
   await expect(
-    page.getByTestId("bot-list").getByRole("button", { name: /^Viral\b/ }),
+    page.getByTestId("bot-list").getByRole("button", { name: /^Viral(,|$)/ }),
   ).toBeVisible();
 });
 
@@ -644,7 +647,7 @@ test("F-480: Change model settled as the person moves to another bot leaves focu
   await page.getByTestId("turn-error").getByRole("button", { name: "Change model" }).click();
   const model = page.getByTestId("model-select");
   await expect(model).toBeEnabled();
-  const pip = page.getByTestId("bot-list").getByRole("button", { name: /^Pip\b/ });
+  const pip = page.getByTestId("bot-list").getByRole("button", { name: /^Pip(,|$)/ });
   await pip.click();
   await expect(page.getByTestId("bot-settings")).toContainText("Pip");
   await releaseFrames(page);

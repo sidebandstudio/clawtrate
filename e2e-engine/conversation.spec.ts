@@ -15,7 +15,7 @@ const SHARED = process.env.CLAWTRATE_E2E_URL!;
 const transcript = (page: Page) => page.getByTestId("transcript");
 const field = (page: Page) => page.getByTestId("composer-input");
 const botRow = (page: Page, bot: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 const said = (page: Page, text: string) => transcript(page).getByText(text, { exact: true });
 const userRows = (page: Page) => transcript(page).locator('.msg[data-role="user"]');
 

@@ -22,7 +22,7 @@ test("Create and set up asks the new bot, in its main conversation, and the bot 
     await page.goto(host.url);
     // ⌘N is the shell's once it can write; the rail listing the bot says it has read the engine.
     await expect(
-      page.getByTestId("bot-list").getByRole("button", { name: /^Ada\b/ }),
+      page.getByTestId("bot-list").getByRole("button", { name: /^Ada(,|$)/ }),
     ).toBeVisible();
     await page.keyboard.press("ControlOrMeta+n");
     const dialog = page.getByTestId("new-bot");

@@ -1,4 +1,5 @@
 - dialog "Engine update":
-  - text: Engine 0.0.9 is behind Clawtrate 0.1.0 Run
-  - code: clawtrate-engine update
-  - text: on Devbox.
+  - group "Engine update":
+    - status: Engine 0.0.9 is behind Clawtrate 0.1.0 Otto is working, so updating now stops it.
+    - button "Update when it finishes"
+    - button "Update now"

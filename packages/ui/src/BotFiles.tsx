@@ -214,7 +214,7 @@ function BotFile({
             onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
           >
             {text}
-            <span className="bot-file-view" aria-hidden="true">
+            <span className="bot-file-view" data-preview={preview || undefined} aria-hidden="true">
               {preview ? "Preview" : "Details"}
             </span>
           </button>
@@ -242,12 +242,7 @@ function BotFile({
       </div>
       {artifactId !== null &&
         (isPageFile(file) ? (
-          <HandedPage
-            taskKey={taskKey}
-            file={file}
-            sentAt={sentAt}
-            onRun={() => setRunning(true)}
-          />
+          <HandedPage taskKey={taskKey} file={file} onRun={() => setRunning(true)} />
         ) : isCodeFile(file) ? (
           <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
         ) : null)}

@@ -31,6 +31,8 @@ import {
   duration,
   elapsed,
   endingOf,
+  folderExplains,
+  folderWords,
   outgoingBubbles,
   sendName,
   shelfMessages,
@@ -152,6 +154,23 @@ describe("the status line", () => {
     // A tool the app has no kind for gets the general card's words, never the gateway's title.
     expect(phrase("coder__send", {}, { title: "Coder Send" })).toBe("Using coder send");
     expect(phrase("web_search", { query: "heat pump" })).toBe('Searching the web for "heat pump"');
+  });
+
+  it.each([true, false])("uses the engine tool's running label with quiet mode %s", (quiet) => {
+    const view = (name: string, engine = true) => {
+      const active = run({ steps: [step(name, {})] });
+      return statusLineFor(active, transcript([active]), { ...live, engine, quiet });
+    };
+    expect(view("clawtrate: read_task")).toMatchObject({ phrase: "Reading a task", ownTool: true });
+    expect(view("mcp__clawtrate__read_task").phrase).toBe("Reading a task");
+    expect(view("clawtrate: future_tool").phrase).toBe("Using a tool");
+    expect(view("mcp__other__read_task").ownTool).toBeUndefined();
+    expect(view("mcp__other__read_task").phrase).toBe(
+      quiet ? "Using tools" : "Using mcp other read task",
+    );
+    expect(view("clawtrate: read_task", false).phrase).toBe(
+      quiet ? "Using tools" : "Using clawtrate: read task",
+    );
   });
 
   it("F-082: overlapping calls: the latest to start, then the earliest still running", () => {
@@ -954,5 +973,27 @@ describe("#592: once the connection is up, nothing says offline, whatever the lo
       expect(line.phrase).toBe("Reconnecting. Last seen thinking");
     }
     expect(liveFlags(up, "none", null)).toEqual({ connected: true, current: true });
+  });
+});
+
+describe("F-762 a missing folder's refusal", () => {
+  it("is the card's own sentence, as the engine says it and across the desktop's IPC", () => {
+    const words = folderWords({ name: "Otto", missingFolder: "/Volumes/Work/otto" });
+    const sentence = "Otto's folder is missing. Put it back at /Volumes/Work/otto, or remove Otto.";
+    expect(folderExplains(words, sentence)).toBe(true);
+    expect(
+      folderExplains(words, `Error invoking remote method 'clawtrate:command': Error: ${sentence}`),
+    ).toBe(true);
+    expect(
+      folderExplains(words, `Error invoking remote method 'clawtrate:command': ${sentence}`),
+    ).toBe(true);
+    expect(folderExplains(words, `Not connected. ${sentence}`)).toBe(false);
+    expect(
+      folderExplains(
+        words,
+        "Error invoking remote method 'clawtrate:command': Error: Not connected",
+      ),
+    ).toBe(false);
+    expect(folderExplains(folderWords({ name: "Otto" }), sentence)).toBe(false);
   });
 });

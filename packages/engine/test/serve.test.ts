@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { connect as connectSocket, createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -154,7 +155,10 @@ function output() {
 
 /** A person's home and an engine's home inside a folder this test owns. */
 function homes() {
-  const root = tempDir("serve-");
+  // macOS's default TMPDIR under /var/folders/ is ~49 bytes; adding the Vitest run folder,
+  // test prefix and `.clawtrate-engine/control.sock` exceeds the 104-byte AF_UNIX path limit.
+  const parent = process.platform === "darwin" && tmpdir().length > 20 ? "/tmp" : undefined;
+  const root = tempDir("serve-", parent);
   const personHome = join(root, "person");
   mkdirSync(personHome);
   return { personHome, home: join(root, "home") };

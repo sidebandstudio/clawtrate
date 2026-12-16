@@ -13,6 +13,15 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       await expect(page.getByTestId("handed-page")).toHaveAttribute("data-state", "drawn");
       const staticFrame = page.getByTestId("handed-page").locator("iframe");
       await expect(staticFrame).toHaveAttribute("sandbox", "");
+      const footer = staticFrame
+        .contentFrame()
+        .locator("footer")
+        .filter({ hasText: "Reveal answer" });
+      expect(
+        await footer.evaluate((bar) => bar.getBoundingClientRect().bottom - innerHeight),
+      ).toBeLessThanOrEqual(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot("page-static-dark-" + size.name + ".png");
       await page.getByRole("button", { name: "Run in chat" }).click();
       await expect(staticFrame).toHaveCount(0);
       await page

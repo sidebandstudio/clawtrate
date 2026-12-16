@@ -100,12 +100,18 @@ export interface AskOnceInput {
   readonly schema?: Readonly<Record<string, unknown>>;
   /** The model the person chose: the call runs on it and on no other. */
   readonly model: string;
+  /** A level the model lists. Omit it to leave the program's default in force. */
+  readonly effort?: string;
   /** The environment the agent's program runs with: nothing else reaches it. */
   readonly env: Readonly<Record<string, string>>;
   /** The folder the program keeps its settings and sign-in in, as for a session; none for its own. */
   readonly home?: string;
   /** The folder the program runs in: an empty one of the caller's, with nothing to read. */
   readonly cwd: string;
+  /** The engine owns the first-reply clock. Preparation before launch does not count. */
+  readonly firstReplyMs?: number;
+  readonly onProgramStart?: () => void;
+  readonly onFirstOutput?: () => void;
   /** How long the program has to answer; `ASK_DEADLINE_MS` when not given. */
   readonly deadlineMs?: number;
   /** Ends the program the call started and rejects. */
@@ -116,10 +122,21 @@ export interface AskOnceInput {
  * How one question ended: the program's answer as it gave it, untouched, which is data for the
  * caller and never an instruction; or the program's own failure, as a turn's would be told.
  */
-export type AskOnceAnswer = { readonly answer: string } | { readonly failure: TurnFailure };
+export type AskOnceAnswer =
+  | { readonly answer: string }
+  | {
+      readonly failure:
+        | TurnFailure
+        | { readonly kind: "program_limit" | "output_cut" | "answer_too_long" | "effort_refused" }
+        // Keep only the trimmed length of text previously treated as an answer. The engine
+        // uses it to keep the same refusal sentence and subscription marks for older clients.
+        | { readonly kind: "declined" | "incomplete"; readonly answerChars?: number };
+    };
 
 export interface AgentAdapter {
   readonly kind: string;
+  /** Only programs that can report when a reply starts can use the long wait. */
+  readonly reportsFirstOutput?: boolean;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
@@ -368,7 +385,12 @@ export interface MessageEvent {
 }
 
 export type WorkItemKind =
-  "command" | "file_change" | "search" | "tool_call" | "thinking" | "other";
+  | "command"
+  | "file_change"
+  | "search"
+  | "tool_call"
+  | "thinking"
+  | "other";
 /** `interrupted`: the turn ended while the item was still running. */
 export type WorkItemStatus = "running" | "completed" | "failed" | "interrupted";
 
@@ -480,9 +502,10 @@ export type TurnFailure =
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
   /** `not_found`: the agent's program is not on this computer. */
   | {
-      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
+      readonly kind: "not_found" | "not_signed_in" | "process_ended";
       readonly message?: string;
     }
+  | { readonly kind: "other"; readonly message?: string; readonly requestLimit?: true }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
    * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.

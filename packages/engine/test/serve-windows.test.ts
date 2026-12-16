@@ -63,7 +63,8 @@ const HOST = "box.tailnet.example";
  */
 const homeCheck = vi.hoisted(() => ({
   gives: undefined as
-    undefined | ((use: "serve" | "reach") => { home: string; found: "missing" | "ready" }),
+    | undefined
+    | ((use: "serve" | "reach") => { home: string; found: "missing" | "ready" }),
   asked: [] as string[],
   /**
    * When set, what Windows PowerShell prints of the folders and copies of a task's files is

@@ -10,7 +10,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { HELD_MARK, scrubHeld } from "@clawtrate/core";
+import { HELD_MARK, scrubHeld, type ReplyQuote } from "@clawtrate/core";
 import { begin, commandIdOf, PROJECT } from "./events.ts";
 
 export interface TaskRecord {
@@ -187,6 +187,21 @@ function hiddenIn<T>(value: T, hide: (text: string) => string): T {
   return shown === json ? value : (JSON.parse(shown) as T);
 }
 
+export function shownQuotes<Q extends ReplyQuote>(
+  quotes: Q[],
+  hide: (text: string) => string,
+): Q[] {
+  const shown = quotes.map((quote) => {
+    const text = hide(quote.text);
+    const comment = hide(quote.comment);
+    const from = quote.from && hide(quote.from);
+    return text === quote.text && comment === quote.comment && from === quote.from
+      ? quote
+      : { ...quote, text, comment, ...(from !== undefined && { from }) };
+  });
+  return shown.every((quote, i) => quote === quotes[i]) ? quotes : shown;
+}
+
 /** A work item with `hide` over what its action shows: its title, its input and its output. */
 export function shownItem(item: WorkItem, hide: (text: string) => string): WorkItem {
   const title = hide(item.title);
@@ -206,7 +221,12 @@ export function shownRecord(record: TaskRecord, hide: (text: string) => string):
     const shown = hide(row.text);
     return shown === row.text ? row : { ...row, text: shown };
   };
-  const messages = record.messages.map(text);
+  const messages = record.messages.map((message) => {
+    const shown = text(message);
+    if (!message.quotes) return shown;
+    const quotes = shownQuotes(message.quotes, hide);
+    return quotes === message.quotes ? shown : { ...shown, quotes };
+  });
   const items = record.items.map((item) => shownItem(item, hide));
   const live = Object.fromEntries(
     Object.entries(record.live).map(([id, piece]) => [id, text(piece)]),

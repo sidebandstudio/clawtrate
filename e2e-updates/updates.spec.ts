@@ -822,7 +822,7 @@ async function openNewBot(page: Page) {
   });
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Juniper\b/ })
+    .getByRole("button", { name: /^Juniper(,|$)/ })
     .click();
 }
 

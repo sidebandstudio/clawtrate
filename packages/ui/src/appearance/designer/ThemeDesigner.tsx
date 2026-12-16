@@ -2,6 +2,7 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // An engine without the question call (an older one) shows no card at all.
 
+import type { AskableSubscriptions } from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -15,21 +16,40 @@ import { useBridge, useClawtrateState } from "../../bridge.tsx";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, EditIcon, PlusIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings } from "../../settings-close.ts";
-import { askableOf, choiceOf, rememberChoice, type Askable, type Choice } from "./choices.ts";
+import {
+  askableKey,
+  askableOf,
+  choiceOf,
+  forgetDroppedLevel,
+  readAskableSubscriptions,
+  rememberChoice,
+  scaleOf,
+  type Askable,
+  type Choice,
+} from "./choices.ts";
+import { DesignerHeader } from "./DesignerHeader.tsx";
+import { EffortScale, HIGHER_COSTS } from "./EffortScale.tsx";
 import type { HostPick, ThemeDesignerHost } from "./host.ts";
-import { designerSession, QUESTION_MAX_CHARS, type DesignerSession } from "./session.ts";
+import { designerProgress, STOPPED_LINE, type DesignerProgress } from "./progress.ts";
+import { designerSession, QUESTION_MAX_CHARS, undoable, type DesignerSession } from "./session.ts";
 import "./designer.css";
 
-/** Under the box: what a question costs. */
+/** Under the box: what a question costs; with what a higher level costs while a scale shows. */
 export const COST_LINE = "Uses your plan, like any message.";
+export const costLine = (scale: boolean) => (scale ? `${COST_LINE} ${HIGHER_COSTS}` : COST_LINE);
 /** Where no agent of the person's can be asked yet. */
 export const NO_AGENT_LINE =
   "Designing a theme needs Claude Code or Codex. Set one up under Providers.";
+/**
+ * Where a chat's `/theme` brought its words: the subscription it remembered, by name where one is
+ * known, can't be asked.
+ */
+export const unavailableLine = (name?: string) =>
+  name === undefined
+    ? "Choose where to design this."
+    : `${name} isn't available now, so choose where to design this.`;
 const PLACEHOLDER = "Describe a theme, like “midnight blue with soft gold accents”";
 const NEW_PLACEHOLDER = "Describe a new theme…";
-
-/** What `agent.ask.subscriptions` said: none yet, the ids, or that this engine can't ask. */
-type Asked = { status: "reading" } | { status: "ready"; ids: string[] } | { status: "none" };
 
 function Spark() {
   return (
@@ -64,6 +84,20 @@ function StopMark() {
   );
 }
 
+/** Send on the card: the header is told whether the question makes a new theme or refines one. */
+export const askFromCard = (
+  session: DesignerSession,
+  progress: DesignerProgress,
+  host: ThemeDesignerHost,
+  choice: Choice,
+) => progress.asking(session.refining(host) ? "refine" : "new", () => session.ask(host, choice));
+
+/** Stop and Escape on the card: the question ends as it always has, then the card says so. */
+export function stopFromCard(session: DesignerSession, progress: DesignerProgress) {
+  session.stop();
+  progress.stopped();
+}
+
 function useSession(session: DesignerSession) {
   return useSyncExternalStore(session.subscribe, session.get, session.get);
 }
@@ -78,21 +112,22 @@ function usePicks(host: ThemeDesignerHost): readonly HostPick[] {
 }
 
 /** The subscriptions the engine says can be asked, read when the card is shown. */
-function useAskable(): Asked {
+function useAskable() {
   const bridge = useBridge();
-  const [asked, setAsked] = useState<Asked>({ status: "reading" });
+  const key = askableKey(useClawtrateState());
+  const [read, setRead] = useState<{ key: string; listed: AskableSubscriptions | null } | null>(
+    null,
+  );
   useEffect(() => {
     let alive = true;
-    bridge.invoke({ type: "listAskableSubscriptions" }).then(
-      ({ subscriptions }) => alive && setAsked({ status: "ready", ids: subscriptions }),
-      // An engine without the call, or no engine: no designer.
-      () => alive && setAsked({ status: "none" }),
-    );
+    void readAskableSubscriptions(bridge).then((listed) => {
+      if (alive) setRead({ key, listed });
+    });
     return () => {
       alive = false;
     };
-  }, [bridge]);
-  return asked;
+  }, [bridge, key]);
+  return read?.key === key ? read.listed : null;
 }
 
 function Picker({
@@ -154,22 +189,41 @@ function Picker({
 
 /** The card, once the engine has said which subscriptions can be asked; none where it can't. */
 export function ThemeDesigner({ host }: { host: ThemeDesignerHost }) {
-  const asked = useAskable();
-  return asked.status === "ready" ? <DesignerCard host={host} askableIds={asked.ids} /> : null;
+  const listed = useAskable();
+  const session = designerSession(useBridge());
+  // Leaving Appearance ends the line a `/theme` left. A trial unmount and mount in the same commit
+  // (React's strict mode) is not leaving.
+  const leaving = useRef<{ back: boolean } | null>(null);
+  useEffect(() => {
+    if (leaving.current) leaving.current.back = true;
+    return () => {
+      const left = { back: false };
+      leaving.current = left;
+      queueMicrotask(() => {
+        if (!left.back) session.settle();
+      });
+    };
+  }, [session]);
+  return listed ? <DesignerCard host={host} listed={listed} /> : null;
 }
 
 export function DesignerCard({
   host,
-  askableIds,
+  listed,
 }: {
   host: ThemeDesignerHost;
-  /** The subscriptions `agent.ask.subscriptions` named. */
-  askableIds: readonly string[];
+  listed: AskableSubscriptions;
 }) {
   const bridge = useBridge();
   const { accounts } = useClawtrateState();
   const session = designerSession(bridge);
   const studio = useSession(session);
+  const progress = designerProgress(session);
+  const stopped = useSyncExternalStore(
+    progress.subscribe,
+    () => progress.get().stopped,
+    () => progress.get().stopped,
+  );
   const picks = usePicks(host);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -185,8 +239,13 @@ export function DesignerCard({
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [studio.turns]);
 
-  const askable = askableOf(accounts, askableIds);
-  const choice = picked ?? choiceOf(askable);
+  const askable = askableOf(accounts, listed);
+  const choice = choiceOf(askable, picked ?? undefined);
+  const scale = choice && scaleOf(askable, choice);
+  // A question carries the level the scale stands at as it is sent.
+  const asked = choice && (scale ? { ...choice, effort: scale.level } : choice);
+  // A level kept for a model that no longer lists it is forgotten.
+  useEffect(() => forgetDroppedLevel(askableOf(accounts, listed)), [accounts, listed]);
   const close = useContext(CloseSettings);
   // Refining: the theme in use, by its name, which the next question changes.
   const refiningName = session.refining(host) ? host.current().name : undefined;
@@ -195,29 +254,49 @@ export function DesignerCard({
   // Undo steps back through the last thing done here: a pick made after a theme was made comes
   // off first, since making a theme clears the picks before it. Its tooltip says what comes back.
   const lastPick = picks.at(-1);
+  const lastKept = undoable(studio).at(-1);
   const undoTitle = lastPick
     ? `Back to ${host.backTo?.() ?? ""}`.trim()
-    : studio.kept.length > 0
-      ? `Undo ${studio.kept.at(-1)!.name}`
+    : lastKept !== undefined
+      ? `Undo ${lastKept.name}`
       : null;
   const shown = studio.turns.at(-1);
+  /** Kept with its subscription's name, and the level only where its model lists it. */
+  const keep = (next: Choice) => {
+    const name = askable.find((each) => each.subscription === next.subscription)?.name;
+    const { subscription, model, effort } = next;
+    const offered = effort !== undefined && scaleOf(askable, next)?.level === effort;
+    const kept = { subscription, model, ...(offered ? { effort } : {}) };
+    rememberChoice(name === undefined ? kept : { ...kept, name });
+    setPicked(kept);
+  };
+  // Another subscription or model: a level the person chose for the model in force (the choice
+  // carries one only then) stays where the next model lists it; elsewhere, and where the scale
+  // only started at a default, the next model starts at its own default. A level kept for a model
+  // the card no longer shows is never brought back.
   const choose = (next: Choice) => {
-    rememberChoice(next);
-    setPicked(next);
+    const effort = choice?.effort;
+    keep(effort === undefined ? next : { ...next, effort });
+    session.settle();
+  };
+  const setLevel = (effort: string) => {
+    if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
   const send = () => {
-    if (choice && !studio.asking && studio.question.trim() !== "") void session.ask(host, choice);
+    if (asked && !studio.asking && studio.question.trim() !== "")
+      void askFromCard(session, progress, host, asked);
   };
   const surprise = () => {
-    if (choice && !studio.asking) void session.surprise(host, choice);
+    if (asked && !studio.asking) void progress.asking("new", () => session.surprise(host, asked));
   };
+  const stop = () => stopFromCard(session, progress);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
     } else if (event.key === "Escape" && studio.asking) {
       event.preventDefault();
-      session.stop();
+      stop();
     }
   };
 
@@ -227,9 +306,10 @@ export function DesignerCard({
       aria-labelledby="td-title"
       data-asking={studio.asking || undefined}
     >
+      <DesignerHeader host={host} designer={studio} record={progress} />
       <div className="td-top">
         <Spark />
-        <h4 id="td-title">Theme designer</h4>
+        <h4 id="td-title">Studio</h4>
         <div className="td-tools">
           {undoTitle !== null && (
             <button
@@ -237,7 +317,11 @@ export function DesignerCard({
               className="td-link"
               disabled={studio.asking}
               title={undoTitle}
-              onClick={() => (lastPick ? host.undoPick?.() : session.undo())}
+              onClick={() => {
+                if (!lastPick) return session.undo();
+                const done = host.undoPick?.();
+                if (done) session.tell(done.line);
+              }}
             >
               <UndoIcon />
               Undo
@@ -248,8 +332,9 @@ export function DesignerCard({
               type="button"
               className="td-link"
               title="Refine the current theme"
+              disabled={studio.asking}
               onClick={() => {
-                session.refine();
+                session.refine(host);
                 field.current?.focus();
               }}
             >
@@ -262,8 +347,9 @@ export function DesignerCard({
                 type="button"
                 className="td-link"
                 title="Start a new theme"
+                disabled={studio.asking}
                 onClick={() => {
-                  session.startNew();
+                  session.startNew(host);
                   field.current?.focus();
                 }}
               >
@@ -278,7 +364,7 @@ export function DesignerCard({
         <p className="td-none">{NO_AGENT_LINE}</p>
       ) : (
         <>
-          {(shown || studio.failure) && (
+          {(shown || studio.failure || studio.note || studio.unavailable || stopped) && (
             <div className="td-thread" role="log" aria-label="Theme conversation" ref={log}>
               {shown && (
                 <div className="td-turn" key={shown.id}>
@@ -298,6 +384,21 @@ export function DesignerCard({
               {studio.failure && (
                 <p role="alert" className="td-error">
                   {studio.failure}
+                </p>
+              )}
+              {studio.note && (
+                <p role="status" className="td-none">
+                  {studio.note}
+                </p>
+              )}
+              {studio.unavailable && (
+                <p role="status" className="td-none">
+                  {unavailableLine(studio.unavailable.name)}
+                </p>
+              )}
+              {stopped && (
+                <p role="status" className="td-none">
+                  {STOPPED_LINE}
                 </p>
               )}
             </div>
@@ -333,7 +434,14 @@ export function DesignerCard({
                 disabled={studio.asking}
                 onChoose={choose}
               />
-              <span className="td-cost">{studio.asking ? "Designing…" : COST_LINE}</span>
+              {scale && (
+                <EffortScale
+                  levels={scale.levels}
+                  level={scale.level}
+                  disabled={studio.asking}
+                  onChange={setLevel}
+                />
+              )}
               <button
                 type="button"
                 className="td-link td-surprise"
@@ -351,7 +459,7 @@ export function DesignerCard({
                   type="button"
                   className="td-send"
                   aria-label="Stop creating theme"
-                  onClick={() => session.stop()}
+                  onClick={stop}
                 >
                   <StopMark />
                 </button>
@@ -368,6 +476,7 @@ export function DesignerCard({
               )}
             </div>
           </form>
+          <p className="td-cost">{costLine(scale !== null)}</p>
         </>
       )}
     </section>

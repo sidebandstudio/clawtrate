@@ -23,7 +23,6 @@ import {
   unlisted,
   versionProblems,
 } from "../apps/mobile/simulator/jobs.ts";
-import { listVitest } from "./parity.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 /** Collecting the one Simulator file takes seconds idle; leave room for a loaded machine. */
@@ -34,8 +33,15 @@ const selected = (pattern: string, titles: readonly string[]) =>
   titles.filter((title) => new RegExp(pattern).test(`${SUITE} > ${title}`));
 
 /** The Simulator checks' titles, listed once for the tests that need them. */
-let listing: ReturnType<typeof listVitest> | undefined;
-const listChecks = () => (listing ??= listVitest(ROOT, join(ROOT, "apps/mobile/simulator")));
+let listing: Promise<string[][]> | undefined;
+const listChecks = () =>
+  (listing ??= promisify(execFile)(
+    join(ROOT, "node_modules/.bin/vitest"),
+    ["list", "--json", "--staticParse=false", "--root", join(ROOT, "apps/mobile/simulator")],
+    { cwd: ROOT },
+  ).then(({ stdout }) =>
+    (JSON.parse(stdout) as { name: string }[]).map(({ name }) => name.split(" > ")),
+  ));
 
 describe("the iOS job lists", () => {
   it(

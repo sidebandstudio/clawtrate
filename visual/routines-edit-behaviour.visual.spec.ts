@@ -219,11 +219,13 @@ test.describe("1440", () => {
     await expect(editor(page).getByLabel("Cron expression")).toHaveValue("");
   });
 
-  test("New routine starts on the bot that is open, with All bots shown", async ({ page }) => {
+  test("F-759: New routine starts on the bot that is open, with All bots shown", async ({
+    page,
+  }) => {
     await openFixture(page, ADMIN, "light");
     await onEngine(page);
     const bot = (name: string) =>
-      page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+      page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
     for (const name of ["Marlow", "Pip"]) {
       await bot(name).click();
       await page.getByRole("button", { name: "Routines", exact: true }).click();

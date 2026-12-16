@@ -36,7 +36,10 @@ export interface HomeAce {
  * below a link or anything but a folder.
  */
 export type HomeItem =
-  "missing" | "error" | "unread" | { attributes: number; owner?: string; aces?: HomeAce[] | null };
+  | "missing"
+  | "error"
+  | "unread"
+  | { attributes: number; owner?: string; aces?: HomeAce[] | null };
 
 export interface HomeFacts {
   /** This user's SID. */

@@ -10,7 +10,8 @@ describe("the Playwright configurations", () => {
     process.env.CLAWTRATE_E2E_RUN ??= "aabbccdd";
     const folders: string[] = [];
     for (const file of [
-      "playwright.config.ts",
+      "playwright.engine.config.ts",
+      "playwright.updates.config.ts",
       "playwright.visual.config.ts",
       "playwright.packaged.config.ts",
     ]) {

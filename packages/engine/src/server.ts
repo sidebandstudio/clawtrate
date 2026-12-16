@@ -38,6 +38,7 @@ import {
   type ServerFrame,
 } from "./wire/protocol.ts";
 import type {
+  AskEndKind,
   BotPurged,
   DevicePaired,
   Sharing,
@@ -159,7 +160,7 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
 }
 
-type Answered = { value: unknown } | { refused: string };
+type Answered = { value: unknown } | { refused: string; kind?: AskEndKind };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -192,7 +193,12 @@ export interface ServerOwner {
 }
 
 export type OwnerCall =
-  "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off" | "lan.on" | "lan.off";
+  | "device.code.create"
+  | "sharing.off"
+  | "tunnel.on"
+  | "tunnel.off"
+  | "lan.on"
+  | "lan.off";
 
 /** The call by which a connection says what its app understands, before a task is sent to it. */
 const UNDERSTANDS = "connection.understands";
@@ -527,7 +533,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
     const framed = (answered: Answered): ServerFrame =>
       "refused" in answered
-        ? { t: "answer", id, ok: false, reason: answered.refused }
+        ? {
+            t: "answer",
+            id,
+            ok: false,
+            reason: answered.refused,
+            ...(answered.kind !== undefined && { kind: answered.kind }),
+          }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
       const answered = (answer as DirectCall)(payload, gone, caller);
@@ -731,7 +743,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     deviceId: string | undefined,
     /** A new session's id and token, in the answer to a `pair` or a `join`. */
     session?:
-      { device: { id: string; token: string } } | { machine: { id: string; token: string } },
+      | { device: { id: string; token: string } }
+      | { machine: { id: string; token: string } },
   ): void => {
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;
@@ -743,6 +756,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
     send(connection, {
       t: "welcome",
+      replyQuotes: true,
+      pushKinds: true,
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -1077,7 +1092,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (moment === undefined) return;
       const now = clock.now();
       const allowed = targets.filter(({ choices }) =>
-        pushAllowed(choices, moment.botId, taskId, now),
+        pushAllowed(choices, moment.kind, moment.botId, taskId, now),
       );
       notifier.notify(allowed, { ...moment, engineId: record.engineId, taskId });
     } catch (error) {

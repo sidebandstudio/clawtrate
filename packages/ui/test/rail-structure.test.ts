@@ -1,8 +1,6 @@
-// The rail's structure: the bots on top in a list of their own, the open bot's tasks in a block
-// under them (a bot never unfolds in place), "All N bots" with its filter, and Routines at the
-// foot. Runs the real Rail and useSelection over a real in-process engine.
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import { rosterScope } from "../src/roster.ts";
 import { ALL_BOTS_FROM } from "../src/RailParts.tsx";
 import {
   act,
@@ -37,7 +35,7 @@ const byLabel = (tree: Renderer, label: string) =>
   tree.root.findAll((node) => node.props["aria-label"] === label && node.type === "button")[0];
 
 describe("the rail's structure", () => {
-  it("lists the bots on top and the open bot's tasks below them, its main conversation among them; no bot unfolds in place", async () => {
+  it("F-796: a bot's tasks open under it and only manually unfolded bots stay open", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
     const me = await peer(address);
@@ -54,40 +52,99 @@ describe("the rail's structure", () => {
     );
     const tree = await drawRail(me);
 
-    // The bots' own list holds the bot rows, and no row holds a task list.
-    const roster = tree.root.findAllByProps({ "aria-label": "Bot list" })[0]!;
-    expect(roster.findAllByProps({ "data-testid": "bot" }).length).toBe(2);
-    for (const group of byClass(tree.root, "bot-group"))
-      expect(group.findAllByProps({ "data-testid": "task-list" })).toHaveLength(0);
-    expect(tree.root.findAll((node) => node.props.className === "icon-button bot-toggle")).toEqual(
-      [],
-    );
-
     await pressBot(tree, ottoId);
-    const block = taskBlock(tree)!;
-    expect(textOf(block.findAll((node) => node.type === "h2")[0]!)).toBe("Tasks");
-    const list = block.findAllByProps({ "data-testid": "task-list" })[0]!;
+    const group = byClass(tree.root, "bot-group").find(
+      (node) => node.findAllByProps({ "data-bot": ottoId }).length > 0,
+    )!;
+    const list = group.findAllByProps({ "data-testid": "task-list" })[0]!;
     expect(list.props["aria-label"]).toBe("Otto's tasks");
     expect(list.findAllByProps({ "data-testid": "task", "data-key": key })).toHaveLength(1);
-    const main = list.findAll(
-      (node) => node.type === "button" && node.props["data-testid"] === "main-task",
-    );
-    expect(main).toHaveLength(1);
-    expect(main[0]!.props["aria-label"]).toBe("Main");
-    expect(block.findAllByProps({ "data-testid": "new-task-row" }).length).toBeGreaterThan(0);
+    expect(list.findAllByProps({ "data-testid": "main-task" })).toHaveLength(1);
+    expect(group.findAllByProps({ "aria-label": "New task with Otto" })).toHaveLength(1);
 
-    // Another bot's tasks take the block's place.
     await pressBot(tree, pipId);
+    expect(taskBlock(tree)!.props["aria-label"]).toBe("Pip's tasks");
+    expect(tree.root.findAllByProps({ "data-testid": "task-list" })).toHaveLength(1);
+    await press(byLabel(tree, "Otto's chats")!);
+    expect(byLabel(tree, "Otto's chats")!.props["aria-expanded"]).toBe(true);
+    expect(botRow(tree, pipId)!.props["aria-current"]).toBe("true");
     expect(
-      taskBlock(tree)!.findAllByProps({ "data-testid": "task-list" })[0]!.props["aria-label"],
-    ).toBe("Pip's tasks");
+      JSON.parse(storage.get(`clawtrate.unfolded:${rosterScope(me.client.state.connection)}`)!),
+    ).toEqual([ottoId]);
+    await pressBot(tree, ottoId);
+    await pressBot(tree, pipId);
+    expect(tree.root.findAllByProps({ "data-testid": "task-list" })).toHaveLength(2);
+    await press(byLabel(tree, "Fold all bots")!);
+    expect(taskBlock(tree)!.props["aria-label"]).toBe("Pip's tasks");
+    await press(byLabel(tree, "Show all chats")!);
+    expect(tree.root.findAllByProps({ "data-testid": "task-list" })).toHaveLength(2);
 
     await act(async () => {
       tree.unmount();
     });
   });
 
-  it("opens a bot where it was left: the task it had open, else its main conversation", async () => {
+  it("keeps explicit unfolds when another computer loads its own bots", async () => {
+    storage.clear();
+    const first = await peer((await engine([])).address);
+    const other = await peer((await engine([])).address);
+    const otto = await bot(first, "Otto");
+    const pip = await bot(first, "Pip");
+    await bot(other, "Ada");
+    storage.set("clawtrate.bot", otto);
+    storage.set("clawtrate.unfolded", JSON.stringify([pip, "removed"]));
+    let tree = await drawRail(first);
+    const key = `clawtrate.unfolded:${rosterScope(first.client.state.connection)}`;
+    expect(JSON.parse(storage.get(key)!)).toEqual([pip]);
+    await act(async () => tree.unmount());
+    tree = await drawRail(other);
+    await press(byLabel(tree, "Fold all bots")!);
+    await act(async () => tree.unmount());
+    tree = await drawRail(first);
+    expect(byLabel(tree, "Pip's chats")!.props["aria-expanded"]).toBe(true);
+    expect(JSON.parse(storage.get(key)!)).toEqual([pip]);
+    await act(async () => tree.unmount());
+  });
+
+  it("migrates the old folded flag to the saved bot and keeps its id on restart", async () => {
+    storage.clear();
+    const me = await peer((await engine([])).address);
+    const id = await bot(me, "Otto");
+    storage.set("clawtrate.bot", id);
+    storage.set("clawtrate.folded", "true");
+    for (let start = 0; start < 2; start++) {
+      const tree = await drawRail(me);
+      expect(byLabel(tree, "Otto's chats")!.props["aria-expanded"]).toBe(false);
+      expect(storage.get("clawtrate.folded")).toBe(id);
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it("keeps only the active hidden task and folds only the visible bots", async () => {
+    storage.clear();
+    const me = await peer((await engine([])).address);
+    const otto = await bot(me, "Otto");
+    const pip = await bot(me, "Pip");
+    storage.set("clawtrate.bot", otto);
+    storage.set("clawtrate.unfolded", JSON.stringify([otto]));
+    const tree = await drawRail(me, {
+      sidebar: { status: "ok", prefs: { pins: [], hidden: [otto], order: [], sections: [] } },
+    });
+    const toggle = byClass(tree.root, "hidden-toggle")[0]!;
+    expect(botRow(tree, otto)).toBeUndefined();
+    expect(taskBlock(tree)!.props["aria-label"]).toBe("Otto's tasks");
+    expect(taskBlock(tree)!.findAllByProps({ "aria-current": "true" })).toHaveLength(1);
+    await press(byLabel(tree, "Show all chats")!);
+    expect(byLabel(tree, "Pip's chats")!.props["aria-expanded"]).toBe(true);
+    await pressBot(tree, pip);
+    await press(byLabel(tree, "Fold all bots")!);
+    expect(byLabel(tree, "Show all chats")).toBeDefined();
+    await press(toggle);
+    expect(byLabel(tree, "Otto's chats")!.props["aria-expanded"]).toBe(true);
+    await act(async () => tree.unmount());
+  });
+
+  it("F-767: opens a bot where it was left: the task it had open, else its main conversation", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
     const me = await peer(address);
@@ -132,7 +189,7 @@ describe("the rail's structure", () => {
     });
   });
 
-  it(`offers "All N bots" from ${ALL_BOTS_FROM} bots; it shows every bot with a filter, and a bot chosen there shows its tasks again`, async () => {
+  it(`F-766: offers "All N bots" from ${ALL_BOTS_FROM} bots; it shows every bot with a filter, and a bot chosen there shows its tasks again`, async () => {
     storage.clear();
     const { address } = await engine([]);
     const me = await peer(address);
@@ -155,9 +212,9 @@ describe("the rail's structure", () => {
     expect(textOf(all)).toContain(`All ${ALL_BOTS_FROM} bots`);
 
     await press(all);
-    // Every bot, a way back and the filter; the tasks step aside.
+    // Opening the filter leaves the list in place until the person types.
     expect(byLabel(tree, "Back to tasks")).toBeDefined();
-    expect(taskBlock(tree)).toBeUndefined();
+    expect(taskBlock(tree)).toBeDefined();
     expect(byClass(tree.root, "rail-all-bots")).toHaveLength(0);
     const filter = tree.root.findAllByProps({ "aria-label": "Filter bots" })[0]!;
     await act(async () => {
@@ -168,14 +225,13 @@ describe("the rail's structure", () => {
         .findAllByProps({ "aria-label": "Bot list" })[0]!
         .findAll((node) => node.type === "button" && node.props["data-testid"] === "bot")
         .map((node) => node.props["data-bot"]);
+    expect(taskBlock(tree)).toBeUndefined();
     expect(shown()).toEqual([eveId]);
 
     // A bot chosen there opens, and the list is the short one again, its tasks under it.
     await pressBot(tree, eveId);
     expect(byLabel(tree, "Back to tasks")).toBeUndefined();
-    expect(
-      taskBlock(tree)!.findAllByProps({ "data-testid": "task-list" })[0]!.props["aria-label"],
-    ).toBe("Eve's tasks");
+    expect(taskBlock(tree)!.props["aria-label"]).toBe("Eve's tasks");
     expect(shown()).toHaveLength(names.length + 1);
 
     await act(async () => {
@@ -183,7 +239,7 @@ describe("the rail's structure", () => {
     });
   });
 
-  it("keeps Routines at the rail's foot, and the machine menu has no theme or message controls", async () => {
+  it("F-767: keeps Routines at the rail's foot, and the machine menu has no theme or message controls", async () => {
     storage.clear();
     const { address } = await engine([]);
     const me = await peer(address);

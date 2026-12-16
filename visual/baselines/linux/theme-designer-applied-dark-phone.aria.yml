@@ -1,5 +1,7 @@
-- region "Theme designer":
-  - heading "Theme designer" [level=4]
+- region "Studio":
+  - status: Current theme
+  - strong: Midnight Gold
+  - heading "Studio" [level=4]
   - button "Undo"
   - button "New"
   - log "Theme conversation":
@@ -10,5 +12,8 @@
   - textbox "Describe a theme":
     - /placeholder: Refine Midnight Gold…
   - 'button "Choose theme model: Claude Code, Sonnet"': Sonnet
+  - text: Quality High
+  - slider "Quality": "2"
   - button "Surprise me"
   - button "Apply and save theme" [disabled]
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.

@@ -950,12 +950,12 @@ test("F-234: a Usage page kept out of view asks for no recount, and asks once sh
   const before = await recounts();
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Pip\b/ })
+    .getByRole("button", { name: /^Pip(,|$)/ })
     .first()
     .click();
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Otto\b/ })
+    .getByRole("button", { name: /^Otto(,|$)/ })
     .first()
     .click();
   await page.getByRole("tab", { name: "Details" }).waitFor();

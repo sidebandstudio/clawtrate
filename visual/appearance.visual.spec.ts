@@ -31,6 +31,35 @@ const root = (page: Page) =>
     ground: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
   }));
 
+test.describe("sidebar pictures", () => {
+  test.use(contextFor(WIDE, "light"));
+
+  test("the chosen size survives a restart and leaves the folded rail alone", async ({ page }) => {
+    await openFixture(page, SCENE, "light");
+    const picture = page.getByTestId("bot").first().locator(".presence");
+    await expect(picture).toHaveCSS("width", "32px");
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    const folded = await picture.evaluate((node) => getComputedStyle(node).width);
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    for (const [name, width] of [
+      ["Small", "28px"],
+      ["Large", "40px"],
+    ] as const) {
+      const settings = await appearance(page);
+      await settings
+        .getByRole("radiogroup", { name: "Sidebar pictures" })
+        .getByRole("radio", { name })
+        .click();
+      await page.keyboard.press("Escape");
+      await expect(picture).toHaveCSS("width", width);
+    }
+    await page.reload();
+    await expect(picture).toHaveCSS("width", "40px");
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(picture).toHaveCSS("width", folded);
+  });
+});
+
 for (const size of [WIDE, PHONE]) {
   for (const theme of ["dark", "light"] as const) {
     test.describe(`appearance ${size.name} ${theme}`, () => {

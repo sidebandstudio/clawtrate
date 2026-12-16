@@ -81,7 +81,7 @@ async function type(page: Page, words: string, count: number) {
   return engine.asked[count - 1]!;
 }
 
-test("/theme and words save a theme and put it in use, and the task gains nothing", async ({
+test("F-776: /theme and words save a theme and put it in use, and the task gains nothing", async ({
   page,
 }) => {
   engine = await startThemeEngine();
@@ -112,7 +112,7 @@ test("/theme and words save a theme and put it in use, and the task gains nothin
   expect(designed).not.toBe(before);
 });
 
-test("Undo on the notice puts back the theme that was in use", async ({ page }) => {
+test("F-776: Undo on the notice puts back the theme that was in use", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   const before = await ground(page);
@@ -125,7 +125,7 @@ test("Undo on the notice puts back the theme that was in use", async ({ page }) 
   await expect(notice).toHaveCount(0);
 });
 
-test("the app's /theme wins over the agent's own command of that name", async ({ page }) => {
+test("F-776: the app's /theme wins over the agent's own command of that name", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   // A turn tells the agent's own commands, `theme` among them.
@@ -151,7 +151,7 @@ test("the app's /theme wins over the agent's own command of that name", async ({
   expect(engine.turns).toEqual(["hello"]);
 });
 
-test("on a Copilot bot, /theme shows no refusal and saves the theme", async ({ page }) => {
+test("F-776: on a Copilot bot, /theme shows no refusal and saves the theme", async ({ page }) => {
   engine = await startThemeEngine({ copilot: true });
   const botId = await chat(page, "copilot", "Ivy");
   const asked = await type(page, "/theme midnight blue", 1);
@@ -162,14 +162,11 @@ test("on a Copilot bot, /theme shows no refusal and saves the theme", async ({ p
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
 });
 
-test("Stop, the time limit and a refused answer each keep the words in the box", async ({
+test("F-787 F-776: Stop, the time limit and a refused answer each keep the words in the box", async ({
   page,
 }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
-  // The clock is the page's own only once the chat is open: opening it under a held clock can
-  // leave the app waiting on a timer that never fires. The question's limit is set after this.
-  await page.clock.install();
   const words = "/theme midnight blue";
 
   const stopped = await type(page, words, 1);
@@ -185,9 +182,14 @@ test("Stop, the time limit and a refused answer each keep the words in the box",
   await expect(field(page)).toHaveValue(words);
 
   const late = await type(page, words, 3);
-  await page.clock.fastForward(90_000);
+  late.input.onFirstOutput!();
+  engine.advance(3_600_000);
   await expect.poll(() => late.stopped()).toBe(true);
-  await expect(page.getByRole("alert").filter({ hasText: "That took too long." })).toBeVisible();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Studio stopped after one hour. Your prompt and theme are unchanged." }),
+  ).toBeVisible();
   await expect(field(page)).toHaveValue(words);
 
   const refused = await type(page, words, 4);
@@ -199,19 +201,19 @@ test("Stop, the time limit and a refused answer each keep the words in the box",
   expect(engine.turns).toEqual([]);
 });
 
-test("bare /theme opens Settings › Appearance and clears the box", async ({ page }) => {
+test("F-776: bare /theme opens Settings › Appearance and clears the box", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   await field(page).fill("/theme");
   await field(page).press("Enter");
   const settings = settingsPage(page);
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
-  await expect(page.getByRole("region", { name: "Theme designer" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Studio", exact: true })).toBeVisible();
   expect(engine.asked).toEqual([]);
   expect(engine.turns).toEqual([]);
 });
 
-test("on an engine from before the question call, /theme x is sent as a message", async ({
+test("F-776: on an engine from before the question call, /theme x is sent as a message", async ({
   page,
 }) => {
   engine = await startThemeEngine();

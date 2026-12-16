@@ -82,7 +82,11 @@ export const BOT_COMMANDS_READERS: Record<string, Reader> = {
  * Whether `text` runs one of the listed entries: it starts with a "/" and a listed name, followed
  * by nothing or a space. Such a message goes to the agent as the person wrote it.
  */
-export function runsCommand(text: string, commands: readonly AgentCommand[]): boolean {
+export function runsCommand(state: StateView, botId: string, text: string): boolean {
   const name = /^\/(\S+)(?:\s|$)/u.exec(text)?.[1];
-  return isCommandName(name) && commands.some((entry) => entry.name === name);
+  if (!isCommandName(name)) return false;
+  const commands = state.keptCommands(botId)?.commands;
+  return (
+    !!commands && (JSON.parse(commands) as AgentCommand[]).some((entry) => entry.name === name)
+  );
 }

@@ -150,22 +150,29 @@ for (const size of [WIDE, PHONE]) {
       await expect(row).not.toContainText("**");
       await expect(row).not.toContainText("footbridges");
       await row.getByRole("button", { name: "View personality" }).click();
-      const preview = page.getByRole("region", { name: "Personality preview" });
+      // The Work pane's Instructions tab, on Personality, read first: Settings is left.
+      const pane = page.getByTestId("work-panel");
+      await expect(pane.getByRole("tab", { name: "Instructions" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(pane.getByRole("heading", { name: "Personality" })).toBeFocused();
+      const file = page.getByTestId("instructions-SOUL.md");
+      const preview = file.getByLabel("SOUL.md, preview");
       await expect(preview.getByRole("heading", { name: "Trail planner" })).toBeVisible();
       await expect(preview.getByRole("listitem")).toHaveCount(3);
       await expect(preview).toContainText("last update was.");
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`personality-preview-dark-${size.name}.png`);
-      const file = page.getByTestId("instructions-SOUL.md");
-      await file.getByRole("button", { name: "Source" }).click();
-      const source = file.getByRole("textbox", { name: "Personality" });
+      await file.getByRole("button", { name: "Edit", exact: true }).click();
+      const source = file.getByRole("textbox", { name: "Edit SOUL.md" });
       await expect(source).toHaveValue(PERSONALITY);
       const next = PERSONALITY.replace("day hikes", "weekend walks");
       await source.fill(next);
-      await file.getByRole("button", { name: "Preview" }).click();
+      await file.getByRole("button", { name: "Preview formatting" }).click();
       await expect(preview.locator("strong")).toHaveText("weekend walks");
-      const save = page.getByRole("button", { name: "Save", exact: true });
+      const save = file.getByRole("button", { name: "Save", exact: true });
       await save.click();
       await expect(save).toBeDisabled();
       const sent = await page.evaluate(() =>
@@ -179,8 +186,10 @@ for (const size of [WIDE, PHONE]) {
         name: "SOUL.md",
         content: next,
       });
-      await page.getByRole("button", { name: "Back to settings" }).click();
-      await expect(row.getByRole("button", { name: "View personality" })).toBeFocused();
+      // Back is the tab's own: to the Instructions list, on Personality's row.
+      await pane.getByRole("button", { name: "Back to instructions" }).click();
+      await expect(pane.getByRole("button", { name: /^Personality/ })).toBeFocused();
+      await expect(pane.getByRole("textbox", { name: "Edit AGENTS.md" })).toBeVisible();
     });
 
     test("F-627: the job shows in the bot's Settings, and changes in place", async ({ page }) => {
