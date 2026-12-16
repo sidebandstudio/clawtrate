@@ -1,4 +1,4 @@
-import { test, type Locator } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { windowsInstallLine } from "../packages/engine/src/agents/installers.ts";
 import {
   contextFor,
@@ -14,10 +14,12 @@ import {
   agents,
   answers,
   calls,
+  drop,
   loseAnswer,
   firstRun,
   release,
   row,
+  welcome,
 } from "./first-run-sign-in.ts";
 
 const codex = (state: "not-found" | "not-signed-in" = "not-found", installing = false) =>
@@ -152,6 +154,17 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.name === 
           );
           await expect(shown).not.toContainText(NO_POLICY_ADVICE);
           await fitsZoomed(card);
+          await card.getByRole("button", { name: "Check again" }).click();
+          await agents(page, [claude, codex()], "this PC");
+          await expect(card).toContainText("The PowerShell policy on this PC");
+          await expect(
+            card.getByRole("link", { name: `${maker}'s Windows instructions` }),
+          ).toHaveAttribute("href", help);
+          await expect(card.getByRole("button", { name: "Check again" })).toHaveAttribute(
+            "data-variant",
+            "primary",
+          );
+          await expect(card.locator("code")).toHaveCount(0);
         }
         // Check again after following those instructions looks again and installs nothing.
         await agentRow(page, "claude").getByRole("button", { name: "Check again" }).click();
@@ -168,8 +181,52 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.name === 
         ).toBeEnabled();
         expect(await calls(page)).toEqual([
           { type: "installAgent", agent: "codex" },
+          expect.objectContaining({ type: "refreshAccounts", again: "codex" }),
           { type: "installAgent", agent: "claude" },
           expect.objectContaining({ type: "refreshAccounts", again: "claude" }),
+          expect.objectContaining({ type: "refreshAccounts", again: "claude" }),
+        ]);
+      });
+
+      test("a dropped Check again keeps a lost answer until a fresh detection", async ({
+        page,
+      }) => {
+        const computer = "Work PC";
+        await firstRun(page, [claude, codex()], computer, true, theme);
+        await answers(page, { installAgent: "hold", refreshAccounts: "hold", signInAgent: "hold" });
+        const card = agentRow(page, "codex");
+        const check = card.getByRole("button", { name: "Check again" });
+        await card.getByRole("button", { name: "Set up" }).click();
+        await loseAnswer(page, "installAgent");
+        await check.click();
+        await drop(page);
+        await loseAnswer(page, "refreshAccounts");
+        await welcome(page, ["read", "operate", "manage"], computer);
+        await agents(page, [claude, codex()], computer);
+        await expect(card).toContainText("Set up's answer didn't arrive");
+        await expect(check).toHaveAttribute("data-variant", "primary");
+        await expect(card.getByRole("button", { name: "Set up" })).toBeDisabled();
+        await agents(page, [claude, { ...codex("not-signed-in"), lookedAt: 1 }], computer);
+        await expect(card.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+        await check.click();
+        await agents(
+          page,
+          [claude, { ...codex("not-signed-in"), lookedAt: 2, checkFailed: "failed" }],
+          computer,
+        );
+        await release(page, "refreshAccounts", undefined);
+        await expect(card).toContainText("Set up's answer didn't arrive");
+        await check.click();
+        await release(page, "refreshAccounts", undefined);
+        // The refreshed row may follow the answer to Check again.
+        await expect(card).toContainText("Set up's answer didn't arrive");
+        await agents(page, [claude, { ...codex("not-signed-in"), lookedAt: 3 }], computer);
+        await expect(card.getByRole("button", { name: "Sign in" })).toBeEnabled();
+        expect(await calls(page)).toEqual([
+          { type: "installAgent", agent: "codex" },
+          expect.objectContaining({ type: "refreshAccounts", again: "codex" }),
+          expect.objectContaining({ type: "refreshAccounts", again: "codex" }),
+          expect.objectContaining({ type: "refreshAccounts", again: "codex" }),
         ]);
       });
 
@@ -202,6 +259,17 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.name === 
   }
 }
 
+async function openSettings(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings
+    .getByRole("button", { name: /^Machines/ })
+    .first()
+    .click();
+  await settings.locator('[data-machine="here"] .mh-open').click();
+  await settings.getByRole("button", { name: "What your bots run on" }).click();
+}
+
 test.describe("F-792: Windows manual recovery and Settings", () => {
   test.use(contextFor(SIZES[0]!));
   test("Check again after a manual setup only refreshes discovery", async ({ page }) => {
@@ -229,18 +297,33 @@ test.describe("F-792: Windows manual recovery and Settings", () => {
       expect.objectContaining({ type: "refreshAccounts", again: "claude" }),
     ]);
   });
+  test("an older refresh cannot dismiss a newer refusal in Settings", async ({ page }) => {
+    const computer = "Work PC";
+    await openFixture(page, "scene=main&" + OTTO_DISK + "&access=admin");
+    await answers(page, { installAgent: "hold", refreshAccounts: "hold" });
+    await agents(page, [claude, codex()], computer);
+    await openSettings(page);
+    const card = agentRow(page, "codex");
+    await card.getByRole("button", { name: "Set up" }).click();
+    await release(page, "installAgent", { result: "failed", reason: "cannot-start" });
+    await card.getByRole("button", { name: "Check again" }).click();
+    await card.getByRole("button", { name: "Try again" }).click();
+    await release(page, "installAgent", { result: "failed", reason: "blocked-by-policy" });
+    await release(page, "refreshAccounts", undefined);
+    await expect(card).toContainText("The PowerShell policy on Work PC");
+    await expect(card.getByRole("link", { name: "OpenAI's Windows instructions" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Check again" })).toHaveAttribute(
+      "data-variant",
+      "primary",
+    );
+    await expect(card.locator("code")).toHaveCount(0);
+    await fitsZoomed(card);
+  });
   test("returning shows progress without making another request", async ({ page }) => {
     await openFixture(page, "scene=main&" + OTTO_DISK + "&access=admin");
     await answers(page, { installAgent: "hold" });
     await agents(page, [claude, codex("not-signed-in", true)], "this PC");
-    await page.keyboard.press("ControlOrMeta+,");
-    const settings = settingsPage(page);
-    await settings
-      .getByRole("button", { name: /^Machines/ })
-      .first()
-      .click();
-    await settings.locator('[data-machine="here"] .mh-open').click();
-    await settings.getByRole("button", { name: "What your bots run on" }).click();
+    await openSettings(page);
     const card = agentRow(page, "codex");
     await expect(card).toContainText("Installing Codex");
     await expect(card.getByRole("button", { name: "Sign in" })).toHaveCount(0);

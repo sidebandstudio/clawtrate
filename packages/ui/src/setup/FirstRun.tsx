@@ -60,6 +60,8 @@ type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 interface Done {
   /** `unknown`: its answer was lost with the connection, so whether it ran isn't known. */
   install?: "pending" | "unknown" | Failure | undefined;
+  /** A successful Check again after a lost answer, awaiting the corresponding fresh row. */
+  checked?: { on: string; before: Pick<EngineAgent, "state" | "lookedAt"> } | undefined;
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | undefined;
@@ -694,7 +696,11 @@ export function savedParts(command: string): { run: string; source: string | nul
 export function settling(row: EngineAgent, press: SetUpPress | undefined): boolean {
   return (
     savedInstaller(row) &&
-    (row.installing || press?.install === "pending" || press?.install === "unknown")
+    (row.installing ||
+      press?.install === "pending" ||
+      press?.install === "unknown" ||
+      (press?.install === "blocked-by-policy" &&
+        (row.state === "unchecked" || row.checkFailed !== undefined)))
   );
 }
 
@@ -898,9 +904,23 @@ export function FirstRun({
     const press = done[each.agent];
     if (press !== undefined && followSetUp(each, press) !== press)
       mark(each.agent, { installerRan: true });
-    // An install whose answer was lost shows from the engine's record once that shows it running.
-    else if (press?.install === "unknown" && each.installing)
-      mark(each.agent, { install: undefined });
+    else if (press?.install === "unknown" || press?.install === "blocked-by-policy") {
+      // A look can arrive before or after its reply. An unsolicited look alone cannot settle
+      // a lost answer, and a failed look may still carry a previously detected program.
+      const before = press.checked?.on === engine ? press.checked.before : undefined;
+      const fresh =
+        before &&
+        each.state !== "looking" &&
+        (before.lookedAt == null
+          ? each.state !== before.state || each.lookedAt != null
+          : each.lookedAt != null && each.lookedAt > before.lookedAt);
+      const detected =
+        each.checkFailed === undefined &&
+        (each.state === "not-signed-in" || each.state === "ready" || each.state === "unknown");
+      if (each.installing || (detected && (press.install === "blocked-by-policy" || fresh)))
+        mark(each.agent, { install: undefined, checked: undefined });
+      else if (fresh) mark(each.agent, { checked: undefined });
+    }
   }
   // An open row that is Ready closes; after Set up both, the next one opens at its step.
   const openRow = open === null ? undefined : find(open);
@@ -972,10 +992,24 @@ export function FirstRun({
   };
   // The engine looks at this agent's program now, even one it looked at a moment ago.
   const checkAgain = (agent: EngineAgentKind) => {
+    // A new press replaces an older check, including one still waiting for its row.
+    const press = { ...done[agent], checked: undefined };
+    setDone((was) => ({ ...was, [agent]: press }));
+    const before = find(agent);
     void bridge
       .invoke({ type: "refreshAccounts", again: agent, ...stamped(stamp) })
-      .catch(() => {})
-      .then(() => mark(agent, { install: undefined, signIn: undefined }));
+      .then(() => {
+        if (engineNow.current !== engine) return;
+        setDone((was) => {
+          if (was[agent] !== press || press.install === "blocked-by-policy") return was;
+          const change =
+            press.install === "unknown" && before && savedInstaller(before)
+              ? { checked: { on: engine, before } }
+              : { install: undefined, signIn: undefined };
+          return { ...was, [agent]: { ...press, ...change } };
+        });
+      })
+      .catch(() => {});
   };
   // The rows listed, and those folded under More agents.
   const listed = agents.filter((each) => !folded.includes(each.agent));
