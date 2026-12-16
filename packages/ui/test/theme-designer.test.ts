@@ -15,6 +15,7 @@ import { createElement, StrictMode, useSyncExternalStore } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { hapticsFrom, type HapticKind } from "../src/haptics.ts";
 import {
   createAppearanceStore,
   type AppearanceHost,
@@ -399,6 +400,69 @@ describe("F-775: the conversation", () => {
     session.undo();
     expect(did).toEqual(["keep Midnight Gold", "keep Fog 2", "undo Fog 2", "undo Midnight Gold"]);
     expect(session.get().kept).toEqual([]);
+  });
+
+  it("confirms a theme new to the saved ones sent from the card, not one changed in place or one asked from a chat", async () => {
+    const felt: HapticKind[] = [];
+    const stop = hapticsFrom((kind) => felt.push(kind));
+    try {
+      const { bridge, answer } = heldBridge();
+      const { host } = fakeHost();
+      const session = createDesignerSession(bridge);
+      const progress = designerProgress(session);
+      session.type("midnight blue");
+      const made = askFromCard(session, progress, host, CHOICE);
+      answer({ answer: MIDNIGHT });
+      await made;
+      expect(felt).toEqual(["confirm"]);
+      // Refined in place: no new theme.
+      session.type("darker");
+      const refined = askFromCard(session, progress, host, CHOICE);
+      answer({ answer: MIDNIGHT });
+      await refined;
+      expect(felt).toEqual(["confirm"]);
+      // A built-in one refined is a copy, new to the saved ones.
+      const builtIn = fakeHost(undefined, { ...MIDNIGHT, name: "Ocean" }).host;
+      session.type("warmer");
+      const copied = askFromCard(session, progress, builtIn, CHOICE);
+      answer({ answer: MIDNIGHT });
+      await copied;
+      expect(felt).toEqual(["confirm", "confirm"]);
+      // `/theme` in a chat asks through the same session, and confirms nothing.
+      const chat = session.ask(host, CHOICE, { words: "a foggy morning", fresh: true });
+      answer({ answer: { ...MIDNIGHT, name: "Fog" } });
+      await chat;
+      expect(felt).toEqual(["confirm", "confirm"]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("returns on the trackpad for each Undo on the card that puts a theme back, and not for a chat's", async () => {
+    const felt: HapticKind[] = [];
+    const stop = hapticsFrom((kind) => felt.push(kind));
+    try {
+      const { bridge, answer } = heldBridge();
+      const { host, did } = fakeHost();
+      const session = createDesignerSession(bridge);
+      for (const words of ["midnight blue", "a foggy morning", "deep sea"]) {
+        const asked = session.ask(host, CHOICE, { words, fresh: true });
+        answer({ answer: { ...MIDNIGHT, name: words } });
+        await asked;
+      }
+      // A chat's own Undo, for its turn.
+      session.undoTurn(session.get().kept.at(-1)!.turn);
+      expect(felt).toEqual([]);
+      session.undo();
+      session.undo();
+      expect(felt).toEqual(["return", "return"]);
+      // Nothing left to put back: nothing is felt.
+      session.undo();
+      expect(felt).toEqual(["return", "return"]);
+      expect(did.filter((each) => each.startsWith("undo"))).toHaveLength(3);
+    } finally {
+      stop();
+    }
   });
 
   it("shows the store's own line when it won't keep the theme, and applies nothing", async () => {

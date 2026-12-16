@@ -4,6 +4,7 @@
 
 import { useId, type CSSProperties } from "react";
 import { levelWord } from "../../bots/words.ts";
+import { haptic } from "../../haptics.ts";
 
 /** The scale's name, in its head, before the level it stands at. */
 export const QUALITY_LABEL = "Quality";
@@ -31,6 +32,22 @@ export const levelName = (level: string): string => named(level)?.name ?? levelW
 /** The tip's words: what the level does, where the design says; none for a level it doesn't name. */
 export const levelLine = (level: string): string | undefined => named(level)?.line;
 
+/**
+ * The scale moved to the stop at `index`: a level other than the one it stands at is chosen, with a
+ * step on the trackpad. A slider says each stop it reaches once, so a step is one stop, never a pixel.
+ */
+export function moveScale(
+  levels: readonly string[],
+  level: string,
+  index: number,
+  onChange: (level: string) => void,
+): void {
+  const next = levels[index];
+  if (next === undefined || next === level) return;
+  onChange(next);
+  haptic("align");
+}
+
 export function EffortScale({
   levels,
   level,
@@ -46,10 +63,7 @@ export function EffortScale({
   const at = Math.max(0, levels.indexOf(level));
   const last = levels.length - 1;
   const tip = levelLine(level);
-  const to = (index: number) => {
-    const next = levels[index];
-    if (next !== undefined && next !== level) onChange(next);
-  };
+  const to = (index: number) => moveScale(levels, level, index, onChange);
   return (
     <div className="td-quality">
       <div className="td-quality-head">

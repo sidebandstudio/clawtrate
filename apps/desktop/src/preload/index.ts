@@ -9,6 +9,7 @@ import type {
   ChatLinkDelivery,
   GatewayStamp,
   HandedSaveResult,
+  HapticKind,
   ClawtrateState,
   DesktopNotifications,
   HostInfo,
@@ -60,6 +61,8 @@ export type DesktopHostApi = {
    * answer, and the one chosen.
    */
   notifications: DesktopNotifications;
+  /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
+  haptic?(kind: HapticKind): void;
 };
 
 /** Take the notification the person chose, once, and hand it to the listeners there are now. */
@@ -221,6 +224,10 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:shortcut", handler);
     return () => ipcRenderer.removeListener("clawtrate:shortcut", handler);
   },
+  // Only the kind word crosses; the main process checks it, the window and the time since the last.
+  ...(process.platform === "darwin"
+    ? { haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind) }
+    : {}),
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
     const subscribed = (link: ChatLinkDelivery) => listener(link);

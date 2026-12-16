@@ -4,6 +4,7 @@
 // they can be started from outside the card too.
 
 import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
+import { haptic } from "../../haptics.ts";
 import type { ArtContrast } from "../art-contrast.ts";
 import { readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
 import type { Reference } from "./picture.ts";
@@ -590,7 +591,10 @@ export function createDesignerSession(
     /** Puts back what was there before the last theme this designer saved or changed. */
     undo() {
       const last = undoable(state).at(-1);
-      if (last !== undefined) undoTurn(last.turn);
+      if (last === undefined) return;
+      undoTurn(last.turn);
+      // Put back: it is no longer one kept here.
+      if (!state.kept.includes(last)) haptic("return");
     },
     /** Says, quietly where the card's lines show, what the store said of something the card did. */
     tell(note: string) {
