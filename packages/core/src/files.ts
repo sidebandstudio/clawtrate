@@ -144,7 +144,9 @@ export type FileLimit =
 // Reader plans ----------------------------------------------------------------
 
 export type FileReaderName =
-  "sessions.files.get" | "agents.workspace.get" | "sessions.files.assets";
+  | "sessions.files.get"
+  | "agents.workspace.get"
+  | "sessions.files.assets";
 
 /** One step of reading a file: ask a reader, or stop with the limit the facts already show. */
 export type ReadStep = { reader: FileReaderName } | { stop: FileLimit };
@@ -415,7 +417,7 @@ export type FileRead =
       file?: { bytes: number; transfer: FileTransferStart };
     }
   | { status: "missing"; facts: FileFacts | null }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string; retryable?: boolean };
 
 /** The checkout's comparison for one file (`sessions.diff`). */
 export type CheckoutDiff =

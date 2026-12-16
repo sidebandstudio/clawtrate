@@ -330,6 +330,23 @@ describe("models on the engine", () => {
       return made.botId;
     };
 
+    it("F-775: gives the designer only the named lists a subscription has supplied", async () => {
+      const { address } = await engine([], {
+        look,
+        agent: { askOnce: async () => ({ answer: "Amber" }) },
+      });
+      const me = await peer(address);
+      await until(me.client, (state) => codexModels(state).length === 3);
+      const own = await subscription(me, "Work", ownHome, true);
+      const bare = await subscription(me, "Home", bareHome, false);
+      const { subscriptions, ownModels } = await me.apply({ type: "listAskableSubscriptions" });
+      const idOf = (account: string) =>
+        me.client.state.accounts.accounts.find((each) => each.id === account)!.subscription!;
+      expect(subscriptions).toEqual(expect.arrayContaining(["codex", idOf(own), idOf(bare)]));
+      expect(Object.keys(ownModels!)).toEqual([idOf(own)]);
+      expect(ownModels![idOf(own)]).toMatchObject([{ id: "default" }, { id: "gpt-c", levels: [] }]);
+    });
+
     it("gives a bot's fast check and its task's models from its own list, else its agent's", async () => {
       const { address } = await engine([[{ type: "say", pieces: ["One"] }]], { look });
       const me = await peer(address);

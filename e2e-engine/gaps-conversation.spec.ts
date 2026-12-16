@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { annotatedDocx, siteNotesDocx } from "../packages/ui/test/docx-fixtures.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { dragFromSearch } from "./drag-from-search.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { HANDED_OVER } from "./handed.ts";
@@ -135,14 +136,9 @@ async function dropThread(page: Page, link: string): Promise<void> {
   }, link);
 }
 
-/** New task at the head of `bot`'s tasks: the new task open, its composer focused. */
+/** New task beside `bot`: the new task open, its composer focused. */
 async function newTaskFromPlus(page: Page, bot: string): Promise<void> {
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
-    "title",
-    new RegExp(`^New task for ${bot} `),
-  );
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: `New task with ${bot}`, exact: true }).click();
   await expect(page.locator(".title-pill-task")).toHaveText("New task");
   await expect(field(page)).toBeFocused();
 }
@@ -318,8 +314,7 @@ test("F-015 F-017 F-019 F-031 F-425: the rail lists the engine's bots by recent 
   await expect(tasks.locator(".task-time")).toHaveText(
     Array(await tasks.count()).fill(/^\d{1,2}:\d{2}\s[AP]M$/),
   );
-  await botRow(page, "Sanderling").focus();
-  await page.keyboard.press("ArrowRight");
+  await botRow(page, "Sanderling").press("Enter");
   await expect(tasksOf(page, "Sanderling")).toBeVisible();
   await page.reload();
   await expect(botRow(page, "Sanderling")).toHaveAttribute("aria-current", "true");
@@ -382,6 +377,7 @@ test("the conversation keeps its width and the work panel becomes a drawer", asy
   const tasks = tasksOf(page, "Curlew");
   await expect(tasks).toBeVisible();
   await expect(page.locator(".conversation")).toBeHidden();
+  await tasks.getByRole("button", { name: "Show 1 more" }).click();
   await tasks.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
   await expect(page.locator(".task-line")).toHaveText("Weekly backup check");
   await expect(tasks).toBeHidden();
@@ -448,7 +444,7 @@ test("the rail names every bot", async ({ page }) => {
   await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
 });
 
-test("on one pane a bot's first press shows its tasks under the list, and a second opens it; Back shows its tasks", async ({
+test("on one pane a bot's first press shows its tasks under its name, and a second opens it; Back shows its tasks", async ({
   page,
 }) => {
   const { botId } = await botWithTask(page, "Merlin", "Disk almost full");
@@ -460,7 +456,7 @@ test("on one pane a bot's first press shows its tasks under the list, and a seco
   await page.setViewportSize({ width: 600, height: 700 });
   await page.getByRole("button", { name: "Back to bots" }).click();
   await botRow(page, "Hobby").click();
-  // Its tasks show under the list; nothing opens yet.
+  // The tasks appear under the bot while the list stays open.
   const hobbyTasks = tasksOf(page, "Hobby").getByTestId("task");
   await expect(hobbyTasks.first()).toBeVisible();
   await expect(page.locator(".conversation")).toBeHidden();
@@ -963,7 +959,7 @@ test("F-669: a bot's draft for somewhere else is a card whose Copy copies it exa
   await other.close();
 });
 
-test("F-054 F-012: New task from the + at the top right creates an empty task on the engine, selects it and focuses its composer", async ({
+test("F-054 F-012: New task from the + beside a bot creates an empty task on the engine, selects it and focuses its composer", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Stonechat");
@@ -1402,10 +1398,8 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   }
   const { key } = await botWithTask(page, "Eider", "Reader");
   await showCommands(page);
-  // The rail lists the open bot's tasks only: Smew's task comes as its row's drag carries it,
-  // under the app's own drag type, as from a copied link.
-  const engineId = await recorded(key, (state) => state.connection.gatewayId);
-  await dropThread(page, `[Pond notes](clawtrate://thread/${engineId}/${pond})`);
+  // The rail lists the open bot's tasks only: Smew's task is dragged from its Search result.
+  await dragFromSearch(page, "Pond notes");
   await expect(page.getByTestId("thread-chip")).toHaveText("Pond notes");
   await send(page, "Please read the linked task. What happened in it?");
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
@@ -1414,7 +1408,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(said(page, SAID.readTask)).toBeVisible();
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Call to clawtrate: read task, (done|\S+ seconds)/,
+    /^Read a task · Clawtrate, (done|\S+ seconds)/,
   );
   expect(
     await recorded(key, (state) =>
@@ -1428,6 +1422,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(mine.locator(".thread-link")).toHaveText("Pond notes");
   await expect(mine).not.toContainText("clawtrate:");
   // A drop for a task the list doesn't hold, under the app's own drag type: no chip, nothing sent.
+  const engineId = await recorded(key, (state) => state.connection.gatewayId);
   const sent = await transcript(page)
     .locator('[data-testid="transcript-turn"][data-role="user"]')
     .count();
@@ -1719,4 +1714,40 @@ test.describe("on an agent that steers", () => {
     await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveCount(0);
   });
+});
+
+test("F-778: a quote and comment reach the agent once and survive a reconnect", async ({
+  page,
+}) => {
+  const { key } = await botWithTask(page, "Tern", "Reply quote");
+  await send(page, "Hello");
+  const reply = said(page, HELLO);
+  await expect(reply).toBeVisible();
+  const messageId = await reply.evaluate((el) => {
+    const node = el.firstChild!;
+    getSelection()!.setBaseAndExtent(node, 6, node, 14);
+    return el.closest<HTMLElement>("[data-message]")!.dataset.message;
+  });
+  await page.getByRole("button", { name: "Quote", exact: true }).click();
+  const comment = page.getByPlaceholder("Add an optional comment…");
+  await comment.fill("Keep this line");
+  await comment.press("Control+Enter");
+  await expect
+    .poll(() => own.turns.at(-1)?.text)
+    .toBe("> Quoting Tern:\n> from the\n\nKeep this line");
+  const quotes = await recorded(
+    key,
+    (state) => state.transcripts[key]!.items.find((item) => item.quotes)?.quotes,
+  );
+  expect(quotes).toEqual([
+    { messageId, at: 6, text: "from the", comment: "Keep this line", from: "Tern", cut: false },
+  ]);
+  await openTask(page, "Tern", "Reply quote");
+  const sent = transcript(page).locator(".quoted-passage");
+  await expect(sent).toHaveCount(1);
+  await expect(sent).toContainText("Keep this line");
+  await sent.getByRole("button").click();
+  await expect(
+    transcript(page).locator("..").getByRole("button", { name: "Back", exact: true }),
+  ).toBeVisible();
 });

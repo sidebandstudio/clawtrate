@@ -35,7 +35,7 @@ import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server
 import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
-import { createAsker, type Asker } from "./tasks/asking.ts";
+import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
@@ -59,6 +59,7 @@ import {
   type TurnRunner,
 } from "./turns/runner.ts";
 import type { Command, CommitResult } from "./types.ts";
+import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, type Worker } from "./worker.ts";
 
 export interface StartEngineOptions {
@@ -86,6 +87,8 @@ export interface StartEngineOptions {
   /** Where other products' homes are looked for; without it, importing is not available. */
   importFrom?: ImportFrom;
   clock?: TurnClock;
+  /** A scripted engine can advance a question without moving the rest of its clocks. */
+  questionTimers?: Pick<AskerOptions, "after" | "firstReplyMs" | "longTotalMs">;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
   /** The app's private channel to this Mac. */
@@ -120,6 +123,13 @@ export interface StartEngineOptions {
    * runs only at a `lan.on` that needs a certificate, never at a start.
    */
   lan?: LanSetUp;
+  /**
+   * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
+   * `engine.update`: given by the program a release package runs. Without it, both answer
+   * `not-packaged`, as that program would for an engine run from anything else. Neither is there
+   * while `IN_APP_UPDATE` is off.
+   */
+  update?: StartUpdate;
   /**
    * The port stays the one from the last start, kept in the record whatever points at it, or
    * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
@@ -313,12 +323,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...subscriptionDeciders({ engineHome: folder }),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
-    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders });
+    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders, botsRoot });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
-    asker = createAsker({ record, agents, env: { ...env }, now: clock.now });
+    asker = createAsker({
+      ...options.questionTimers,
+      record,
+      agents,
+      env: { ...env },
+      now: clock.now,
+    });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
     // one store in the home. `serve`'s home on Windows is checked folder by folder, not each file
     // in them: there the store and the task's copies refuse a link, a folder or a file with another
@@ -427,6 +443,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...programs.callers,
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
+        ...(IN_APP_UPDATE &&
+          updateCallers({
+            record,
+            home: folder,
+            ...(options.update === undefined ? {} : { start: options.update }),
+          })),
       },
       clock,
       live,

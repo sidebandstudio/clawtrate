@@ -120,7 +120,10 @@ export type DesktopUpdateState =
       version: string;
       /** `mac-updater-refused`: the macOS updater stopped before it requested the archive. */
       reason:
-        UpdateInstallRefusal | "attempt-not-saved" | "installer-failed" | "mac-updater-refused";
+        | UpdateInstallRefusal
+        | "attempt-not-saved"
+        | "installer-failed"
+        | "mac-updater-refused";
       /** Set with `inspection-failed` when the installer recorded why. */
       failure?: UpdateInspectionFailure;
     }

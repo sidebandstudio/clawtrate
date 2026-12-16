@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DevGatewayConnection } from "../host/runtime.ts";
 import type { SetupLaunch } from "./sandbox.ts";
-import type { SetupLookChoice } from "../web-host/setup-look.ts";
 
 export type DesktopStartup = {
   /** The data folder to use instead of the ordinary one, set before the single-instance lock. */
@@ -76,17 +75,12 @@ export type WebStartup = {
   resume: boolean;
 };
 
-/** The web host's start, once `--setup-look` is decided: the setup look gets none of the rest. */
-export function webStartup(
-  setupLook: Exclude<SetupLookChoice, { kind: "refused" }>,
-  options: {
-    devConnection: () => DevGatewayConnection | null;
-    dataDir: () => string;
-    autoConnectDev: boolean;
-  },
-): WebStartup {
-  if (setupLook.kind === "sandbox")
-    return { dataDir: setupLook.dataDir, devGateway: null, autoConnectDev: false, resume: false };
+/** The web host's start. */
+export function webStartup(options: {
+  devConnection: () => DevGatewayConnection | null;
+  dataDir: () => string;
+  autoConnectDev: boolean;
+}): WebStartup {
   const devGateway = options.devConnection();
   return {
     dataDir: options.dataDir(),

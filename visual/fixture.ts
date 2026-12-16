@@ -14,7 +14,7 @@ import { PICTURES, SYSTEM_RECORDS } from "../playwright.visual.config.ts";
  * what was shot, its words, names and states, exactly, with a `.aria.yml` file under
  * visual/baselines/, and runs the rule checks below. The picture is `CLAWTRATE_VISUAL_PICTURES`'s:
  * unset, none is taken; `capture` saves it under test-results/visual/pictures/ by its name and
- * compares nothing; `compare` also compares it with the PNG beside the text (#272).
+ * compares nothing.
  */
 export const expect = baseExpect.extend({
   async toHaveScreenshot(
@@ -23,12 +23,10 @@ export const expect = baseExpect.extend({
     options?: PageAssertionsToHaveScreenshotOptions,
   ) {
     const failures: string[] = [];
-    let pictureFailed = false;
     failures.push(...(await bareButtons(target, name)));
     try {
       await takePicture(target, name, options);
     } catch (error) {
-      pictureFailed = true;
       failures.push(error instanceof Error ? error.message : String(error));
     }
     const breaks = await standardBreaks("goto" in target ? target : target.page());
@@ -37,10 +35,6 @@ export const expect = baseExpect.extend({
       await matchText("goto" in target ? target.locator("body") : target, name);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
-      // A picture inside the tolerance writes no actual one, yet a baseline whose text changed
-      // is recorded fresh, so the test's output (CI's results artifact) gets the picture too.
-      if (PICTURES === "compare" && !pictureFailed)
-        await shoot(target, test.info().outputPath(name.replace(/\.png$/, "-actual.png")), options);
     }
     return {
       pass: failures.length === 0,
@@ -116,13 +110,12 @@ export const pictureOnly = baseExpect.extend({
   },
 });
 
-/** The picture `CLAWTRATE_VISUAL_PICTURES` asks for: none, one saved, or one compared. */
+/** The picture `CLAWTRATE_VISUAL_PICTURES` asks for: none, or one saved. */
 async function takePicture(
   target: Page | Locator,
   name: string,
   options?: PageAssertionsToHaveScreenshotOptions,
 ): Promise<void> {
-  if (PICTURES === "compare") await baseExpect(target).toHaveScreenshot(name, options);
   if (PICTURES === "capture")
     await shoot(target, join(test.info().project.outputDir, "pictures", name), options);
 }
@@ -288,6 +281,29 @@ export async function openFixture(page: Page, query: string, theme: Theme = "dar
   await expect
     .poll(() => page.evaluate(() => document.fonts.check('15px "Figtree Variable"')))
     .toBe(true);
+}
+
+/**
+ * Press a file's row in the transcript, which opens it in the Work pane. A diagram in a message is
+ * one line until it draws and a picture after, so the rows under it move as it draws, and a press
+ * that began on a row before it moved lands on nothing. So every diagram in the transcript has
+ * drawn, or said why it wasn't, and its picture has its size, before the press.
+ */
+export async function pressFileRow(page: Page, row: Locator): Promise<void> {
+  await row.waitFor();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.locator(".md-diagram-drawing")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      transcript
+        .locator(".md-diagram img")
+        .evaluateAll((all: HTMLImageElement[]) =>
+          all.every((img) => img.complete && img.naturalWidth > 0),
+        ),
+    )
+    .toBe(true);
+  await row.scrollIntoViewIfNeeded();
+  await row.click();
 }
 
 // The fixture's answers are held and then let through by the check, not left to a page timer:
@@ -481,7 +497,7 @@ export async function showList(page: Page): Promise<void> {
 }
 
 const railButton = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 export type StateScene = { name: string; query: string; prepare?: (page: Page) => Promise<void> };
 

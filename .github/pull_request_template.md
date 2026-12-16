@@ -16,7 +16,7 @@ Closes #
 
 ## Problem
 
-<!-- Describe the problem or the parity row this addresses in a sentence or two. -->
+<!-- Describe the problem in a sentence or two. -->
 
 ## Change
 
@@ -24,6 +24,4 @@ Closes #
 
 ## How it was checked
 
-<!-- The checks you ran and what they showed, and anything you could not check. Interface changes need before and after screenshots at desktop and phone width. -->
-
-<!-- End with AI: MODEL via HARNESS. Use one line per contributing pair in the final paragraph. If no AI contributed, end with No AI used. -->
+<!-- The checks you ran and what they showed, and anything you could not check. Interface changes need before and after screenshots at desktop and phone width (uploaded to this pull request body, never committed to the repository). -->

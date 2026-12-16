@@ -378,6 +378,29 @@ describe("update", () => {
     expect(s.ran.find((each) => each.command[0] === "tar")!.env).toEqual({ PATH: "/usr/bin:/bin" });
   });
 
+  it("with --home, restarts the service only when it runs that home", async () => {
+    const s = stand();
+    await installService(s);
+    mkdirSync(s.home, { recursive: true });
+    const other = join(s.root, "..", "other home");
+    mkdirSync(other);
+    serve(s, systemPackage("2.0.0"));
+    expect(await s.update(["--json", "--home", other])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    // The service's engine, whose turns were never asked about, keeps running.
+    expect(restarts(s)).toBe(0);
+    expect(s.engine).toBe("1.0.0");
+
+    const t = stand();
+    await installService(t);
+    mkdirSync(t.home, { recursive: true });
+    serve(t, systemPackage("2.0.0"));
+    expect(await t.update(["--json", "--home", t.home])).toBeUndefined();
+    expect(restarts(t)).toBe(1);
+    expect(t.engine).toBe("2.0.0");
+  });
+
   it("says each step to a person", async () => {
     const s = stand();
     serve(s, systemPackage("2.0.0"));
@@ -431,6 +454,60 @@ describe("update", () => {
     expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "1.0.0" });
     expect(tree(s.root)).toEqual(before);
     expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+  });
+
+  describe("--check", () => {
+    it("answers the newer version, having fetched only the feed and changed nothing", async () => {
+      const s = stand();
+      await installService(s);
+      serve(s, systemPackage("2.0.0"));
+      const before = tree(s.root);
+      expect(await s.update(["--check", "--json"])).toBeUndefined();
+      expect(JSON.parse(s.printed())).toEqual({ available: "2.0.0", current: "1.0.0" });
+      expect(tree(s.root)).toEqual(before);
+      expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+      expect(s.service).toEqual([]);
+    });
+
+    it("says it to a person, and answers current when the feed's version is its own", async () => {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      expect(await s.update(["--check"])).toBeUndefined();
+      expect(s.printed()).toBe(
+        [
+          "This engine takes its updates from feed.example.",
+          "Version 2.0.0 is available; this engine runs 1.0.0.",
+          "",
+        ].join("\n"),
+      );
+      const t = stand();
+      serve(t, tarOf(packageItems("1.0.0")), { version: "1.0.0" });
+      expect(await t.update(["--check", "--json"])).toBeUndefined();
+      expect(JSON.parse(t.printed())).toEqual({ updated: false, current: "1.0.0" });
+    });
+
+    it("neither waits on nor disturbs an update that holds the root", async () => {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      writeFileSync(join(s.root, UPDATE_LOCK), `${process.pid}\n`);
+      mkdirSync(join(s.root, ".update-running"));
+      const before = tree(s.root);
+      expect(await s.update(["--check", "--json"])).toBeUndefined();
+      expect(JSON.parse(s.printed())).toEqual({ available: "2.0.0", current: "1.0.0" });
+      expect(tree(s.root)).toEqual(before);
+    });
+
+    it("refuses as the update would, and with --back", async () => {
+      const s = stand();
+      const feed = serve(s, systemPackage("2.0.0"));
+      s.bodies.set(`${FEED}.sig`, signature(feed, OTHER.privateKey));
+      expect(await s.update(["--check", "--json"])).toBe("bad-signature");
+      const t = stand(["3.0.0"]);
+      serve(t, systemPackage("2.0.0"));
+      expect(await t.update(["--check", "--json"])).toBe("not-newer");
+      expect(await t.update(["--check", "--json"], { version: "source" })).toBe("not-packaged");
+      expect(await t.update(["--check", "--back", "--json"])).toBe("usage");
+    });
   });
 
   describe("refuses, writing nothing outside its own folder, which is gone after", () => {

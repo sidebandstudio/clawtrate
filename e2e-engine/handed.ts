@@ -94,7 +94,7 @@ export async function openTask(page: Page, url: string, bot: string, task: strin
   await page.goto(url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
   await page
     .getByRole("list", { name: `${bot}'s tasks` })

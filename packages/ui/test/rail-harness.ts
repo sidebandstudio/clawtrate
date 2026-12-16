@@ -176,9 +176,13 @@ export const pressBot = (tree: Renderer, botId: string) =>
     (botRow(tree, botId)!.props.onClick as () => void)();
   });
 
-/** The open bot's tasks, under the bot list. */
+/** The task list under the selected bot, even when several bots are unfolded. */
 export const taskBlock = (tree: Renderer) =>
-  tree.root.findAll((node) => node.props.className === "rail-tasks")[0];
+  tree.root.findAll(
+    (node) =>
+      node.props["data-testid"] === "task-list" &&
+      node.findAllByProps({ "aria-current": "true" }).length > 0,
+  )[0];
 
 /** Elements by class name. */
 export const byClass = (node: Instance, className: string) =>

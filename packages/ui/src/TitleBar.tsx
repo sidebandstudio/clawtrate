@@ -114,15 +114,16 @@ function UpdatePanel({
           </div>
         </>
       )}
-      <EngineUpdate engine={reading.engine} />
+      <EngineUpdate engine={reading.engine} quiet={app} />
     </div>
   );
 }
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the panel, as does "Engine update". Restarting can't be pressed. Every other state
- * opens Updates. Restart asks first only while something unsent would be lost: a message, a file or a passage.
+ * to Update" open the panel, as does "Engine update". Restarting and "Updating engine…" can't be
+ * pressed. Every other state opens Updates. Restart asks first only while something unsent would
+ * be lost: a message, a file or a passage.
  */
 export function UpdateButton({
   reading,
@@ -139,7 +140,12 @@ export function UpdateButton({
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const entry = updateEntry(reading.snapshot, reading.pending, !!reading.engine);
+  const entry = updateEntry(
+    reading.snapshot,
+    reading.pending,
+    !!reading.engine,
+    reading.engineUpdating,
+  );
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
   const confirming = !!capability && capability.offerId === confirmId;
@@ -222,7 +228,12 @@ export function UpdateButton({
  * button is shown. Progress is left to Settings → Updates.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
-  const entry = updateEntry(reading.snapshot, reading.pending, !!reading.engine);
+  const entry = updateEntry(
+    reading.snapshot,
+    reading.pending,
+    !!reading.engine,
+    reading.engineUpdating,
+  );
   const state = entry?.state ?? null;
   const [said, setSaid] = useState<{ state: string | null; text: string }>({
     state,

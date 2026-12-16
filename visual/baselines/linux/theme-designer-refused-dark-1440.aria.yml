@@ -1,5 +1,7 @@
-- region "Theme designer":
-  - heading "Theme designer" [level=4]
+- region "Studio":
+  - status: Current theme
+  - strong: Clawtrate
+  - heading "Studio" [level=4]
   - button "New"
   - log "Theme conversation":
     - alert: No theme came back. Try again.
@@ -7,6 +9,8 @@
     - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
     - text: make it neon
   - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
-  - text: Uses your plan, like any message.
+  - text: Quality High
+  - slider "Quality": "2"
   - button "Surprise me"
   - button "Apply and save theme"
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.

@@ -4,8 +4,8 @@
 // when its standard input ends or it is asked to stop.
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off`, `tunnel on|off` and `lan on|off`: the engine with no
 // app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
-// running (`service.ts`). `clawtrate-engine update [--back]`: a packaged engine brought to the newest
-// release, or back to the one before (`update.ts`). `clawtrate-engine work`: this computer as a
+// running (`service.ts`). `clawtrate-engine update [--back | --check]`: a packaged engine brought to
+// the newest release, back to the one before, or only told whether there is a newer one (`update.ts`). `clawtrate-engine work`: this computer as a
 // machine another engine's bots work on (`work.ts`). `clawtrate-engine --version` (or `version`): the
 // engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
@@ -42,6 +42,7 @@ import { findOpenssl } from "./lan/key.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { updateStarter, type StartUpdate } from "./update-calls.ts";
 import { runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
@@ -131,6 +132,8 @@ export interface RunEngineOptions {
   lan?: LanSetUp;
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
   trash?: TrashPlace;
+  /** What starts the engine's own update outside its service (`update-calls.ts`). */
+  update?: StartUpdate;
 }
 
 export interface RunningEngine {
@@ -143,7 +146,7 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash, update } = options;
   const engine = await startEngine({
     home,
     ownerSecret,
@@ -154,6 +157,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     ...(pushUrl === undefined ? {} : { pushUrl }),
     ...(lan && { lan }),
     ...(trash && { trash }),
+    ...(update && { update }),
   });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
@@ -197,6 +201,10 @@ const realLan = (platform: NodeJS.Platform): LanSetUp => ({
   platform,
 });
 
+/** This program's own `update`, run outside the engine's service by `engine.update`. */
+const ownUpdate = (): StartUpdate =>
+  updateStarter(process.execPath, import.meta.filename, process.platform);
+
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
@@ -228,6 +236,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },
+      update: ownUpdate(),
       stdout,
       stop: stop.signal,
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
@@ -308,7 +317,7 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
 }
 
 /**
- * `update [--back]`. The feed's address and its keys are the build's constants, and the fetch is
+ * `update [--back | --check]`. The feed's address and its keys are the build's constants, and the fetch is
  * Node's own: nothing in the arguments or the environment can name another.
  */
 async function updateCommand(argv: readonly string[]): Promise<void> {
@@ -408,6 +417,7 @@ async function main(): Promise<void> {
     ...realEngineOptions(process.env),
     // As `serve` has it: the owner's app turns it on from its own socket.
     lan: realLan(process.platform),
+    update: ownUpdate(),
     stdin: process.stdin,
     stdout: process.stdout,
   }));

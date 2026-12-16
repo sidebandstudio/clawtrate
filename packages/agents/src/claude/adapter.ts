@@ -16,7 +16,7 @@ import type {
   SignInInput,
 } from "../adapter.ts";
 import { COULD_NOT_LOOK } from "../adapter.ts";
-import { ASK_DEADLINE_MS } from "../ask.ts";
+import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { MODELS_READ_MS } from "../models.ts";
@@ -44,6 +44,7 @@ import {
   loadQuery,
   modelsQueryOptions,
   NO_SESSION_PERSISTENCE_REFUSED,
+  refusedOption,
   SIGN_IN_BROWSER,
   type RunQuery,
 } from "./launch.ts";
@@ -69,6 +70,18 @@ export interface ClaudeAdapterOptions {
   readonly platform?: NodeJS.Platform;
 }
 
+/** Only content from the model counts. Setup, block headers and empty deltas do not. */
+function carriesOutput(message: Record<string, unknown>): boolean {
+  if (message.type !== "stream_event") return false;
+  const event = fieldsOf(message.event);
+  if (event.type !== "content_block_delta") return false;
+  const delta = fieldsOf(event.delta);
+  if (delta.type === "text_delta") return typeof delta.text === "string" && delta.text !== "";
+  return (
+    delta.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking !== ""
+  );
+}
+
 const CAPABILITIES: AgentCapabilities = {
   canSteer: true,
   canResumeAfterRestart: true,
@@ -78,6 +91,7 @@ const CAPABILITIES: AgentCapabilities = {
 
 export class ClaudeAdapter implements AgentAdapter {
   readonly kind = "claude";
+  readonly reportsFirstOutput = true;
   readonly #options: ClaudeAdapterOptions;
 
   constructor(options: ClaudeAdapterOptions = {}) {
@@ -202,12 +216,45 @@ export class ClaudeAdapter implements AgentAdapter {
     const program = "Claude Code";
     const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline(program, limits, async (signal) => {
-      const result = await this.#print(input, signal, (executable, options) =>
-        claudeAskCall(input, executable, options),
+      let first = input.onFirstOutput;
+      let ended: AskOnceAnswer | undefined;
+      let cut = false;
+      const read = (message: Record<string, unknown>) => {
+        if (ended) return;
+        if (message.type === "result") {
+          ended = claudeAskOf(message);
+          if ("answer" in ended && ended.answer) first?.();
+          first = undefined;
+        } else if (first && carriesOutput(message)) {
+          first();
+          first = undefined;
+        }
+      };
+      let lines: ReturnType<typeof questionLines> | undefined;
+      const result = await this.#print(
+        input,
+        signal,
+        (executable, options) => {
+          // A retry gets a fresh reader. Neither its start nor its output restarts a clock.
+          ended = undefined;
+          cut = false;
+          lines = questionLines(signal, read, () => {
+            cut = true;
+          });
+          return { ...claudeAskCall(input, executable, options), onStdout: lines.onStdout };
+        },
+        input.onProgramStart,
       );
-      const ended = claudeAskOf(result.stdout);
-      if (ended === undefined) throw new Error(`${program} gave no answer`);
-      return ended;
+      lines?.finish();
+      if (
+        input.effort !== undefined &&
+        result.code !== 0 &&
+        refusedOption(result.stderr ?? "") === "effort"
+      )
+        return { failure: { kind: "effort_refused" } };
+      if (ended === undefined && cut) return { failure: { kind: "output_cut" } };
+      if (ended === undefined && result.code !== 0) throw new Error(`${program} gave no answer`);
+      return ended ?? { failure: { kind: "incomplete" } };
     });
   }
 
@@ -222,13 +269,20 @@ export class ClaudeAdapter implements AgentAdapter {
       executable: string,
       options: { readonly managedToolServers: boolean; readonly saveless: boolean },
     ) => ProgramCall,
+    onStart?: () => void,
   ): Promise<ProgramResult> {
     const program = "Claude Code";
     const start = this.#options.startProgram ?? spawnProgram;
     const executable = await findClaude(input.env, this.#options.claudePath);
     const managedToolServers = await hasManagedToolServers(this.#options.managedToolServersPath);
     const run = (saveless: boolean) =>
-      runProgram(start, call(executable, { managedToolServers, saveless }), program, signal);
+      runProgram(
+        start,
+        call(executable, { managedToolServers, saveless }),
+        program,
+        signal,
+        saveless ? onStart : undefined,
+      );
     const result = await run(true);
     if (result.code !== 0 && result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true) {
       return run(false);

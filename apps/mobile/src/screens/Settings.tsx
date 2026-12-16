@@ -77,8 +77,16 @@ import {
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
-import type { Push } from "../push.ts";
+import type { Push, PushKind } from "../push.ts";
+import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
+import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
+import {
+  UPDATE_ENGINE,
+  updateView,
+  workingBots,
+  type UpdatePress,
+} from "../presentation/engine-update.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -90,6 +98,13 @@ const NOTIFICATIONS = "Notifications";
 /** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
 const NOTIFICATION_SETTINGS_URL = "app-settings:notifications";
 const MESSAGES = "Your messages";
+const NOTIFICATION_KINDS: { kind: PushKind; label: string; line: string | null }[] = [
+  { kind: "finished", label: "Task completed", line: null },
+  { kind: "question", label: "Bot asks a question", line: null },
+  { kind: "approval", label: "Approval required", line: null },
+  { kind: "failed", label: "Task failed", line: null },
+  { kind: "routine", label: "Scheduled routines", line: "When a routine's run ends with a reply." },
+];
 
 const sheetBody = {
   ...settingsColumn,
@@ -112,7 +127,7 @@ function FirstLine({ children }: { children: ReactNode }) {
 }
 
 /** What iOS says about Clawtrate's notifications (docs/design/push.md, 4.2), once it has said. */
-function NotificationsGroup({ push }: { push: Push }) {
+function NotificationsGroup({ push, onOpen }: { push: Push; onOpen: () => void }) {
   const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
   if (permission === null) return null;
   if (permission === "denied")
@@ -133,10 +148,7 @@ function NotificationsGroup({ push }: { push: Push }) {
   return (
     <SettingsGroup>
       {permission === "granted" ? (
-        <>
-          <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
-          {push.showWords && <ShowWordsRow showWords={push.showWords} />}
-        </>
+        <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" onPress={onOpen} />
       ) : (
         <SettingsRow
           label={NOTIFICATIONS}
@@ -150,22 +162,64 @@ function NotificationsGroup({ push }: { push: Push }) {
   );
 }
 
+const switchRow = { paddingHorizontal: S["space-4"], paddingVertical: 4 } as const;
+
 function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]> }) {
   const on = useSyncExternalStore(showWords.on.subscribe, showWords.on.get);
   return (
-    <>
-      <SettingsDivider />
-      <View style={{ paddingHorizontal: S["space-4"], paddingVertical: 4 }}>
+    <SettingsGroup>
+      <View style={switchRow}>
         <FastModeRow
           id="notifications-words"
           label="Show what bots say"
           on={on}
-          line="Shows the first words of a bot's reply. Only this phone can read them."
+          line="Shows replies, questions and approval requests. Only this phone can read them."
           disabled={false}
           onSwitch={showWords.set}
         />
       </View>
-    </>
+    </SettingsGroup>
+  );
+}
+
+/**
+ * The page the Notifications row opens once they are on: what reaches this phone. An engine whose
+ * welcome lacks `pushKinds` can't take the kinds, so their switches keep the phone's saved values
+ * but can't be changed, and they are sent once a newer engine connects.
+ */
+function NotificationsPage({ push, pushKinds }: { push: Push; pushKinds: boolean }) {
+  const { offKinds } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
+  return (
+    <ScrollView testID="notifications-settings" contentContainerStyle={sheetBody}>
+      {push.showWords && <ShowWordsRow showWords={push.showWords} />}
+      <SettingsGroup>
+        {NOTIFICATION_KINDS.map(({ kind, label, line }, i) => (
+          <View key={kind}>
+            {i > 0 && <SettingsDivider />}
+            <View style={switchRow}>
+              <FastModeRow
+                id={`notifications-${kind}`}
+                label={label}
+                on={!offKinds.includes(kind)}
+                line={line}
+                disabled={!pushKinds}
+                onSwitch={(on) => push.setKind(kind, on)}
+              />
+            </View>
+          </View>
+        ))}
+      </SettingsGroup>
+      {!pushKinds && (
+        <Txt
+          testID="notifications-kinds-not-yet"
+          size={S["text-sm"]}
+          color="text-muted"
+          style={{ paddingHorizontal: S["space-4"] }}
+        >
+          {NOT_YET.pushKinds}
+        </Txt>
+      )}
+    </ScrollView>
   );
 }
 
@@ -436,7 +490,14 @@ function GatewayDetails({ connection }: { connection: ConnectionState }) {
   );
 }
 
-type Page = "gateway" | "gateways" | "messages" | "conversation" | "licenses" | "providers";
+type Page =
+  | "gateway"
+  | "gateways"
+  | "messages"
+  | "notifications"
+  | "conversation"
+  | "licenses"
+  | "providers";
 
 export function Settings({
   appearance,
@@ -451,7 +512,13 @@ export function Settings({
   appearance: BubblePreference;
   state: Pick<
     ClawtrateState,
-    "connection" | "discovery" | "bots" | "accounts" | DeviceSwitch["stateKey"]
+    | "connection"
+    | "discovery"
+    | "bots"
+    | "tasksByBot"
+    | "accounts"
+    | "engineUpdate"
+    | DeviceSwitch["stateKey"]
   >;
   now: number;
   layout?: Panes;
@@ -462,7 +529,7 @@ export function Settings({
   onOpenBot: (botId: string) => void;
 }) {
   const { connection } = state;
-  const { redact, sample, engine, engineSession, push } = useRuntime();
+  const { redact, send, sample, engine, engineSession, push } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -489,6 +556,42 @@ export function Settings({
     setPage(null);
     setUsage(null);
   }
+  const update = state.engineUpdate;
+  const phase = update?.phase;
+  const manage = engine === true && !sample && connection.canAdmin;
+  // Whether an update was asked for: only that says why it failed, never a check alone.
+  const asked =
+    update?.phase === "failed" || update?.phase === "current"
+      ? update.asked === true
+      : phase !== undefined && phase !== "checking" && phase !== "available";
+  const result =
+    asked &&
+    (phase === "failed" || phase === "current" || phase === "updated" || phase === "rolled-back");
+  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
+  const updateWords =
+    manage && machine !== undefined && update && (phase !== "failed" || asked)
+      ? updateView(update, {
+          computer: machine,
+          working: workingBots(state).map(redact),
+        })
+      : null;
+  const [updateOpen, setUpdateOpen] = useState(false);
+  if (updateOpen && (!visible || !updateWords)) setUpdateOpen(false);
+  // Once an opening, and not over an update under way or an end not yet seen.
+  const checked = useRef(false);
+  const connected = connection.status === "connected";
+  useEffect(() => {
+    if (!visible) checked.current = false;
+    else if (manage && connected && !checked.current) {
+      checked.current = true;
+      if (!asked && phase !== "checking") void send({ type: "checkEngineUpdate" }).catch(() => {});
+    }
+  }, [visible, manage, connected, phase, asked, send]);
+  const pressUpdate = (press: UpdatePress) => void send(press).catch(() => {});
+  // An end, once shown, goes: the next opening asks the engine again.
+  const seen = () => {
+    if (result) void send({ type: "dismissEngineUpdate" }).catch(() => {});
+  };
   useEffect(() => {
     if (!visible || reduceMotion) {
       progress.setValue(1);
@@ -523,6 +626,7 @@ export function Settings({
     setPage(null);
     setUsage(null);
     setBubbleSaveFailed(false);
+    seen();
     onClose();
   };
   const openPage = (next: Page) => {
@@ -542,7 +646,6 @@ export function Settings({
   const leftPageUsesBar = indexUsesBar && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   // Each page's parent: on the engine, Machines under a machine's page.
-  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
   const under: Page | null = engine && page === "gateway" ? "gateways" : null;
   const header = (
     title: string,
@@ -605,6 +708,19 @@ export function Settings({
             onPress={sample ? undefined : () => openPage(engine ? "gateways" : "gateway")}
             strong
           />
+          {updateWords && update && (
+            <>
+              <SettingsDivider />
+              <SettingsRow
+                label={UPDATE_ENGINE}
+                {...(update.phase === "available"
+                  ? { value: update.newest, valueID: "engine-update-version" }
+                  : { line: updateWords.title, lineID: "engine-update-row-line" })}
+                testID="engine-update-open"
+                onPress={() => setUpdateOpen(true)}
+              />
+            </>
+          )}
           {sample && (
             <View
               testID="settings-gateway-actions"
@@ -651,7 +767,7 @@ export function Settings({
             onPress={sample ? undefined : () => openPage("messages")}
           />
         </SettingsGroup>
-        {push && <NotificationsGroup push={push} />}
+        {push && <NotificationsGroup push={push} onOpen={() => openPage("notifications")} />}
         {!sample && !engine && (
           <SettingsGroup title="Chats">
             <SettingsRow
@@ -712,6 +828,7 @@ export function Settings({
       gateway: { title: machine ?? W.gateway, back: "gateway-details-back" },
       gateways: { title: M.machines, back: "gateways-back" },
       messages: { title: MESSAGES, back: "messages-settings-back" },
+      notifications: { title: NOTIFICATIONS, back: "notifications-back" },
       conversation: { title: W.conversation, back: "conversation-settings-back" },
       licenses: { title: LICENSES_TITLE, back: "licenses-back" },
       providers: { title: PROVIDERS_TITLE, back: "providers-back" },
@@ -863,6 +980,9 @@ export function Settings({
                     )}
                   </ScrollView>
                 )}
+                {page === "notifications" && push && (
+                  <NotificationsPage push={push} pushKinds={connection.pushKinds === true} />
+                )}
                 {page === "conversation" && (
                   <ScrollView testID="conversation-settings" contentContainerStyle={sheetBody}>
                     <SettingsGroup>
@@ -938,6 +1058,16 @@ export function Settings({
             {usagePage(usage)}
           </SwipeBack>
         </View>
+      )}
+      {updateOpen && updateWords && (
+        <EngineUpdateSheet
+          view={updateWords}
+          onPress={pressUpdate}
+          onClose={() => {
+            seen();
+            setUpdateOpen(false);
+          }}
+        />
       )}
     </View>
   );

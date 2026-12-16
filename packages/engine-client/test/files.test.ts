@@ -128,6 +128,27 @@ describe("files on a message, on the engine", () => {
     expect(() => store.get(ids)).toThrow("A file is no longer available; add it again.");
   });
 
+  it("F-781 reads a picture by the quote's key after the message arrives", async () => {
+    const { me, store, session, key } = await task();
+    await send(session, key, "Start", []);
+    const answer = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.role === "assistant"),
+    );
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: "",
+      mode: "auto",
+      quotes: [{ messageId: answer.messageId!, at: 0, text: "Got it", comment: "" }],
+      attachmentIds: [hold(store, "bed.png", "image/png", PNG)],
+    });
+    const item = await sentItem(me, key);
+    const messageKey = item.idempotencyKey ?? item.messageId!;
+    expect(
+      await session.apply({ type: "readSentPicture", key, messageKey, index: 0 }),
+    ).toMatchObject({ status: "content" });
+  });
+
   it("sends a file over 1 MB in pieces, in order, and it arrives whole", async () => {
     const { me, store, session, key } = await task();
     const big = Buffer.alloc(Math.floor(2.5 * MB));

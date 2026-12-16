@@ -74,7 +74,7 @@ test("a panel that fails shows its own message, the rail stays, and Try again dr
   await expect(failed).toContainText("The rest of Clawtrate still works.");
   await expect(view).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Routines", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Otto/ }).first()).toBeVisible();
+  await expect(page.getByTestId("bot").filter({ hasText: "Otto" })).toBeVisible();
   await breakRoutines(page, false);
   await failed.getByRole("button", { name: "Try again" }).click();
   await expect(failed).toHaveCount(0);
@@ -267,10 +267,7 @@ test("a failed conversation stays with its task: the next bot's task draws, and 
     }));
   }, KEY);
   await expect(page.getByTestId("panel-failed")).toBeVisible();
-  await page
-    .getByRole("button", { name: /^Marlow/ })
-    .first()
-    .click();
+  await page.getByTestId("bot").filter({ hasText: "Marlow" }).click();
   await expect(page.getByTestId("panel-failed")).toHaveCount(0);
   await expect(page.getByTestId("transcript")).toBeVisible();
   const marlow = await page.evaluate(

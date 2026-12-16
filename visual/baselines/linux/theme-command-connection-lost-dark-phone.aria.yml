@@ -1,0 +1,7 @@
+- group "Notifications":
+  - alert:
+    - text: The connection timed out. Your theme is unchanged.
+    - button "Dismiss"
+- button "Attach files"
+- textbox "Message Otto": /theme midnight blue with soft gold accents
+- button "Send"

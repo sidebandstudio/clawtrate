@@ -376,7 +376,12 @@ export type ComputerTurn = {
   computerOffered: boolean;
   results: string[];
   lastAnswer:
-    "a tool call" | "used" | "refused" | "asked for the points" | "no screenshot size" | "other";
+    | "a tool call"
+    | "used"
+    | "refused"
+    | "asked for the points"
+    | "no screenshot size"
+    | "other";
 };
 
 /** A `computer` result's own code: the first CODE: in its text, else "answered". */

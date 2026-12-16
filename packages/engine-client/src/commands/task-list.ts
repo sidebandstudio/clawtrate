@@ -32,7 +32,8 @@ const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assist
 
 /** The engine's answer to `task.name.again`: `empty`, `noModel`, `renamed` or `notSaved` when it fails. */
 type NameAgain =
-  { status: "renamed" | "unchanged"; name: string } | { status: "failed"; reason: string };
+  | { status: "renamed" | "unchanged"; name: string }
+  | { status: "failed"; reason: string };
 
 type Hit = {
   taskId: string;

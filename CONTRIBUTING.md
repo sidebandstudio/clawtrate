@@ -5,16 +5,14 @@ Clawtrate is young and moves fast. A small team builds most of it, a lot of it w
 ## Where things stand
 
 - Clawtrate is in beta on macOS. Windows builds are not published yet, and the iPhone app is in development in `apps/mobile` on `main` with no release yet.
-- The app runs bots on its own engine (`packages/engine`), which drives the agent program a person already has, Claude Code or Codex. [docs/engine-v2.md](docs/engine-v2.md) describes it. The older code that made the app a client of an OpenClaw gateway is being removed; build nothing new on it.
-- The plan is [docs/roadmap.md](docs/roadmap.md). It splits the work into milestones, and each piece is an issue.
-- The definition of done is [docs/parity.md](docs/parity.md). Each row is one behavior with a stable id such as `F-012`, and a row is done when an automated check whose title starts with that id passes.
+- The app runs bots on its own engine (`packages/engine`), which drives the agent program a person already has, Claude Code or Codex. [docs/engine-v2.md](docs/engine-v2.md) describes it. The remaining legacy gateway code is being phased out; build nothing new on it.
+- Open work is tracked in GitHub issues.
+- Done means a passing automated check whose title names the behavior. Existing checks keep their `F-NNN` ids as plain names, and new checks start with their issue number (`#3035: ...`). `test/parity.test.ts` checks that titled ids are well-formed and that files naming ids do not skip tests.
 - The maintainers merge their own work once its checks pass. Review time for outside pull requests is limited for now, so talk on the issue before you start anything large.
 
 ## Picking something to work on
 
-Issues marked `help wanted` are written so that someone new can start from the issue text alone. The first line of every plan issue gives its state. "In progress, maintainers" means someone is on it, so leave it alone. "Waiting" names what it waits on. "Open" means you can take it.
-
-Comment on the issue before you start, with a short plan, and a maintainer assigns it to you. [Taking a segment](docs/roadmap.md#taking-a-segment) in the roadmap lists which files a piece of work owns and which ones it shares, so that two streams of work do not collide.
+Issues marked `help wanted` are written so that someone new can start from the issue text alone. Comment on an open issue before you start, with a short plan, and a maintainer assigns it to you.
 
 For a bug, open a bug report. For something new, open an idea first. A pull request for a feature that has no agreed issue may be closed.
 
@@ -27,8 +25,6 @@ pnpm install
 pnpm exec playwright install chromium   # once, for the end-to-end and visual tests
 pnpm preview:web                        # the interface on an engine of its own
 ```
-
-A few unit tests of the gateway code still read OpenClaw's own package from `OPENCLAW_PACKAGE_DIR`; [Testing](docs/development/testing.md) says how to set it. They go with that code.
 
 [docs/development](docs/development/README.md) covers the web preview, the desktop app, the tests and packaging. On Windows, clone with `git clone -c core.autocrlf=false` so that Prettier sees the LF line endings it checks for.
 
@@ -46,7 +42,7 @@ pnpm e2e:engine  # end-to-end tests: the app on an engine of its own, with the s
 pnpm visual      # the fixture mode's screens: their words, rule checks and behavior (no Docker)
 ```
 
-The older end-to-end suite, `pnpm e2e`, and the iPhone's Simulator checks still run against a development OpenClaw gateway (`pnpm dev-gateway`, which needs the OpenClaw CLI). That gateway is being removed, and new work must not use it. The screenshot tests gate on each screen's text record and rule checks, with no picture: `pnpm visual:update <spec>` writes the records, and the `pictures` label on a pull request makes pictures to look at. [Testing](docs/development/testing.md) explains what each check covers and what CI runs.
+The screenshot tests gate on each screen's text record (`.aria.yml` in `visual/baselines/linux/`) and rule checks, with no picture: `pnpm visual:update <spec>` writes the records, and the `pictures` label on a pull request makes pictures to look at. [Testing](docs/development/testing.md) explains what each check covers and what CI runs.
 
 ## Signing and releases
 
@@ -73,11 +69,9 @@ The title says what changes for the person using Clawtrate, in plain words and u
 | `fix: a stopped run no longer restarts after a reconnect` | `Merge the engine follow-up: Stop on every path, checks that wait on the gateway's own state, and…` |
 | `docs: explain how to add a scenario`                     | `Update files`                                                                                      |
 
-Describe the problem in a sentence or two, then explain the change and how you checked it. Use short, plain sentences, and delete the template's comments. Interface changes need before and after screenshots at desktop and phone width.
+Describe the problem in a sentence or two, then explain the change and how you checked it. Use short, plain sentences, and delete the template's comments. Interface changes need before and after screenshots at desktop and phone width, uploaded to the pull request body (never committed to the repository).
 
 CodeRabbit reviews every pull request into `main` that is not a draft. Its comments are advice: check each one against the code, fix the real ones, and reply with the reason when one is wrong. Nothing waits on it.
-
-End your pull request with the model and harness that did the work. For example, `AI: gpt-6.2-astra via Codex (T3 Code)` identifies the model and the coding agent that ran it. If several pairs contributed changes, put each on its own line in the final paragraph. If you used no AI, end with `No AI used.` Dependabot's pull requests are exempt, since it rewrites their body on every rebase. Keep the footer current when someone adds changes. Reviewers must verify it before they approve or merge.
 
 You are responsible for every line you submit. Read the diff before opening the pull request. Keep co-author trailers, "generated with" lines and tool credits out of commit messages and pull request titles.
 

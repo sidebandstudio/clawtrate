@@ -1886,6 +1886,31 @@ describe("tools for agents", () => {
     expect(e.contexts[2]).toMatch(/\[A bot since removed, [^\]]+\]\nPsst/);
   });
 
+  it("F-778 reads a quote-only message in order, including on an earlier page", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    await vi.waitFor(() => expect(e.held).toHaveLength(1));
+    e.held.shift()!();
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[0]?.status).toBe("finished"));
+    const messageId = e.record.snapshot(taskId).messages.at(-1)!.id;
+    const quotes = [
+      { messageId, at: 2, text: "ne", comment: "Last" },
+      { messageId, at: 0, text: "Do", comment: "First" },
+    ];
+    e.commit("message.send", { taskId, quotes });
+    await vi.waitFor(() => expect(e.held).toHaveLength(1));
+    const read = async (before?: string) =>
+      JSON.parse((await call("read_task", { before })).text) as {
+        messages: { text: string }[];
+        earlier: string;
+      };
+    const expected = "> Quoting Ada:\n> ne\n\nLast\n\n> Quoting Ada:\n> Do\n\nFirst";
+    expect((await read()).messages.at(-1)?.text).toBe(expected);
+    for (let i = 0; i < READ_TASK_MESSAGES; i++) e.commit("turn.line", { taskId, text: "Next" });
+    expect((await read((await read()).earlier)).messages.at(-1)?.text).toBe(expected);
+  });
+
   it("fits read_task's JSON under the result limit and says how many messages it left out", async () => {
     const e = await engine();
     const mine = await e.working();

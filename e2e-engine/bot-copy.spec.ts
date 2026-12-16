@@ -18,7 +18,7 @@ test("F-048: the copy has the source's picture, label, model, effort and files, 
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Umber\b/ })
+    .getByRole("button", { name: /^Umber(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
@@ -29,7 +29,7 @@ test("F-048: the copy has the source's picture, label, model, effort and files, 
   await dialog.getByTestId("copy-send").click();
   await expect(dialog).toHaveCount(0);
   await expect(
-    page.getByTestId("bot-list").getByRole("button", { name: /^Umber copy\b/ }),
+    page.getByTestId("bot-list").getByRole("button", { name: /^Umber copy(,|$)/ }),
   ).toHaveAttribute("aria-current", "true");
 
   const copyId = botNamed("Umber copy");
