@@ -1,0 +1,107 @@
+// The choices shared by both appearances of a theme. A file names a choice, never a style.
+export const SCENES = [
+  "cape",
+  "harbor",
+  "alpine",
+  "night",
+  "city",
+  "pines",
+  "isle",
+  "petals",
+  "desert",
+  "aurora",
+  "peaks",
+] as const;
+
+export const LOOK = {
+  font: ["sans", "rounded", "editorial", "mono"],
+  density: ["compact", "regular", "airy"],
+  shape: ["angular", "soft", "round"],
+  composer: ["framed", "floating", "bar"],
+  rail: ["stripe", "tile", "outline"],
+  finish: ["paper", "glass", "solid"],
+  depth: ["quiet", "balanced", "vivid"],
+} as const;
+
+export const LAYOUT = {
+  frame: ["wings", "left", "right", "full"],
+  shot: ["close", "wide"],
+  effect: ["none", "pollen", "embers", "stars", "snow", "petals", "rain"],
+  aura: ["none", "lantern", "northern", "glints"],
+  motion: ["still", "slow", "lively"],
+  emblem: ["none", "flower", "sun", "crescent", "leaf", "compass", "spark"],
+  heading: ["sans", "serif", "rounded", "mono"],
+  trim: ["quiet", "etched", "luminous"],
+  composer: ["plain", "light", "art"],
+} as const;
+
+const FOCUS = ["leftFocus", "rightFocus", "heightFocus"] as const;
+type Choices = Record<string, readonly string[]>;
+type Selection<T extends Choices> = { [K in keyof T]: T[K][number] };
+export type Scene = (typeof SCENES)[number];
+export type Look = Selection<typeof LOOK>;
+export type Layout = Selection<typeof LAYOUT> & Record<(typeof FOCUS)[number], number>;
+export type ThemeSettings = { scene?: Scene; look?: Look; layout?: Layout };
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function selection<T extends Choices>(choices: T, input: Record<string, unknown>) {
+  const result: Record<string, string> = {};
+  for (const [key, options] of Object.entries(choices)) {
+    const value = input[key];
+    if (!Object.hasOwn(input, key) || typeof value !== "string" || !options.includes(value)) return;
+    result[key] = value;
+  }
+  return result as Selection<T>;
+}
+
+function layoutOf(value: unknown, writing: boolean): Layout | undefined {
+  if (!record(value)) return;
+  const missingShot = !writing && !Object.hasOwn(value, "shot");
+  if (Object.keys(value).length !== Object.keys(LAYOUT).length + FOCUS.length - Number(missingShot))
+    return;
+  const choices = selection(LAYOUT, missingShot ? { ...value, shot: "close" } : value);
+  if (!choices) return;
+  const focus = {} as Record<(typeof FOCUS)[number], number>;
+  for (const key of FOCUS) {
+    const n = value[key];
+    if (
+      !Object.hasOwn(value, key) ||
+      typeof n !== "number" ||
+      !Number.isInteger(n) ||
+      n < 0 ||
+      n > 100
+    )
+      return;
+    focus[key] = n;
+  }
+  return { ...choices, ...focus };
+}
+
+/** Read each setting independently. An unfamiliar choice leaves the rest of the theme usable. */
+export function themeSettings(
+  source: { scene?: unknown; look?: unknown; layout?: unknown },
+  mode: "read" | "write",
+): ThemeSettings {
+  const writing = mode === "write";
+  const result: ThemeSettings = {};
+  if (Object.hasOwn(source, "scene")) {
+    const scene = SCENES.find((name) => name === source.scene);
+    if (scene) result.scene = scene;
+    else if (writing) throw new TypeError("Invalid theme scene");
+  }
+  if (Object.hasOwn(source, "look")) {
+    const look = source.look;
+    const known = record(look) && selection(LOOK, look);
+    if (known && (!writing || Object.keys(look).length === Object.keys(LOOK).length))
+      result.look = known;
+    else if (writing) throw new TypeError("Invalid theme look");
+  }
+  if (Object.hasOwn(source, "layout")) {
+    const layout = layoutOf(source.layout, writing);
+    if (layout) result.layout = layout;
+    else if (writing) throw new TypeError("Invalid theme layout");
+  }
+  return result;
+}

@@ -75,6 +75,7 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           { id: "", name: store.uniqueName(stem), ...colours, designed: true },
           side,
         );
+        if ("refused" in kept) return kept;
         return {
           name: kept.theme.name,
           copied: true,
@@ -85,13 +86,15 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
       }
       const earlier = { id: inUse.id, name: inUse.name, light: inUse.light, dark: inUse.dark };
       const kept = store.saveTheme({ ...earlier, ...colours }, side);
+      if ("refused" in kept) return kept;
       return {
         name: kept.theme.name,
         copied: false,
         session: !kept.kept,
         undo() {
-          const colours = store.saveTheme(earlier, side).kept;
-          if (!store.putBack(kept.before) || !colours) return { line: SESSION_LINE };
+          const restored = store.saveTheme(earlier, side);
+          if ("refused" in restored) return { line: restored.refused };
+          if (!store.putBack(kept.before) || !restored.kept) return { line: SESSION_LINE };
         },
         live: liveWhile(store, kept.theme.id),
       };

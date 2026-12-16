@@ -185,4 +185,77 @@ test.describe("F-786: two windows on one device", () => {
     await expect(line.getByRole("status")).toHaveCount(1);
     await expect(page.getByRole("alert").filter({ hasText: "this session" })).toHaveCount(0);
   });
+  test("a full gallery keeps the Studio draft and a blocked Undo through the next deletion", async ({
+    page,
+  }) => {
+    await page.addInitScript((dark) => {
+      const colors = {
+        ...dark,
+        raised: "#101828",
+        muted: "#aaaaaa",
+        warning: "#ffcc00",
+        error: "#ff4455",
+      };
+      const themes = Array.from({ length: 200 }, (_, i) => ({
+        id: `custom-${String(i).padStart(16, "0")}`,
+        name: `Sky ${i + 1}`,
+        light: colors,
+        dark: colors,
+        scene: "aurora",
+      }));
+      localStorage.setItem("clawtrate.saved-themes", JSON.stringify(themes));
+    }, MIDNIGHT.dark);
+    await openFixture(page, SCENE);
+    const settings = await appearance(page);
+    const count = settings.getByRole("button", { name: "Saved themes" });
+    await expect(count).toHaveText("200 saved");
+    const card = page.getByRole("region", { name: "Studio", exact: true });
+    const box = card.getByRole("textbox", { name: "Describe a theme" });
+    await box.fill("blue and gold");
+    await box.press("Enter");
+    await answer(page, MIDNIGHT);
+    const limit =
+      "you already have 200 themes, the most Clawtrate keeps. Delete one, then try again.";
+    await expect(card.getByRole("alert")).toHaveText(`Couldn't save Midnight Gold: ${limit}`);
+    await expect(box).toHaveValue("blue and gold");
+    await expect(box).toBeEditable();
+    const act = async (where: Page, name: string, action: string) => {
+      await where.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
+      await where.getByRole("menuitem", { name: action, exact: true }).click();
+    };
+    await settings.getByRole("button", { name: "Add theme" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add theme" });
+    await dialog.getByRole("button", { name: "Import JSON" }).click();
+    await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(
+      JSON.stringify({
+        version: 1,
+        name: "Sky 201",
+        colors: { accent: "#abc" },
+        scene: "aurora",
+      }),
+    );
+    await dialog.getByRole("button", { name: "Import and apply" }).click();
+    await expect(settings.locator(".ap-notice")).toHaveText(`Couldn't save Sky 201: ${limit}`);
+    await expect(count).toHaveText("200 saved");
+    await act(page, "Sky 1", "Duplicate");
+    await expect(settings.locator(".ap-notice")).toHaveText(`Couldn't save Sky 1 copy: ${limit}`);
+    await act(page, "Sky 1", "Delete theme");
+    await expect(count).toHaveText("199 saved");
+    const other = await page.context().newPage();
+    await openFixture(other, SCENE);
+    await appearance(other);
+    await act(other, "Sky 2", "Duplicate");
+    await expect(count).toHaveText("200 saved");
+    await other.close();
+    const undo = settings.locator(".ap-notice").getByRole("button", { name: "Undo" });
+    await undo.click();
+    const blocked = settings
+      .locator(".ap-notice")
+      .filter({ hasText: `Couldn't bring back Sky 1: ${limit}` });
+    await expect(blocked).toBeVisible();
+    await act(page, "Sky 3", "Delete theme");
+    await blocked.getByRole("button", { name: "Undo" }).click();
+    await expect(settings.getByRole("button", { name: "Sky 1", exact: true })).toBeVisible();
+    await expect(count).toHaveText("200 saved");
+  });
 });

@@ -237,7 +237,7 @@ export function DesignerCard({
   }, [studio.question]);
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [studio.turns]);
+  }, [studio.turns, studio.failure]);
 
   const askable = askableOf(accounts, listed);
   const choice = choiceOf(askable, picked ?? undefined);
