@@ -725,6 +725,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       return change({ ...read(), mode }, { pick: "mode" });
     },
     chooseSidebarPictures(sidebarPictures: Appearance["sidebarPictures"]): boolean {
+      // Choosing an unsaved size again retries its save. A theme picked again stays no change (F-786).
+      if (sidebarPictures === read().sidebarPictures && base?.sidebarPictures !== sidebarPictures) {
+        const kept = save();
+        for (const listener of listeners) listener();
+        return kept;
+      }
       return change({ ...read(), sidebarPictures });
     },
 
