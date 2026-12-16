@@ -1236,6 +1236,7 @@ async function folderPage(
           (isSkillPlace(parts) && isEngineSkillEntry(at, parts, name)),
       });
     }
+    confirmFolders(folders);
     if (kept.length <= limit) return { entries, next: null };
     return last === undefined ? undefined : { entries, next: last };
   });

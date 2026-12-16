@@ -358,6 +358,26 @@ function swappable(given?: string) {
 }
 
 describe("a task's files", () => {
+  it("F-152: uses the final size and link count even when the file ID stays the same", () => {
+    const root = tempDir("engine-task-files-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const file = join(root, id, "draft.md");
+    writeFileSync(file, "one");
+    const { ino } = lstatSync(file, { bigint: true });
+    onTestFinished(() => looking.then.clear());
+
+    afterLooks(file, 1, () => writeFileSync(file, "one more"));
+    const edited = botPathFacts(root, id, ["draft.md"]);
+    afterLooks(file, 1, () => linkSync(file, join(root, "other.md")));
+    const shared = botPathFacts(root, id, ["draft.md"]);
+    expect(looking.then.size).toBe(0);
+    expect(lstatSync(file, { bigint: true })).toMatchObject({ ino, nlink: 2n });
+    expect([edited, shared]).toEqual([
+      [{ size: 8, linked: false }],
+      [{ size: null, linked: false }],
+    ]);
+  });
+
   it("lists what the agent made, changed and removed, newest first, a turn and a task at a time", async () => {
     const e = await engine();
     const logged: string[] = [];
@@ -2940,6 +2960,26 @@ describe("a task's files", () => {
 });
 
 describe("a bot's folder", () => {
+  it("F-446: refuses the page if the folder changes during the last skill check", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const skills = join(folder, ".agents", "skills");
+    mkdirSync(skills, { recursive: true });
+    const last = join(skills, "b");
+    writeFileSync(join(skills, "a"), "");
+    writeFileSync(last, "");
+    onTestFinished(() => {
+      looking.then.clear();
+      looking.ino.clear();
+    });
+    // The entry is checked twice for the page and once more to identify a skill link.
+    const changed = lstatSync(skills, { bigint: true }).ino + 1n;
+    afterLooks(last, 3, () => looking.ino.set(skills, changed));
+    const page = await read(e.peer, "bot.workspace", { botId, path: ".agents/skills" });
+    expect(looking.then.size).toBe(0);
+    expect(page).toEqual({ refused: "A folder changed while it was in use." });
+  });
+
   it("lists one folder at a time in name order, links as links, and reads as a task's files are", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);

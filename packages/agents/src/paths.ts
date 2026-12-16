@@ -173,7 +173,7 @@ export function steadyPathFacts(
     // Told as a file that changed.
   }
   return again !== undefined && again.dev === entry.dev && again.ino === entry.ino
-    ? facts
+    ? factsOf(again)
     : { size: null, linked: false, unsure: true };
 }
 
