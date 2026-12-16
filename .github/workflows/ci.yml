@@ -477,6 +477,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check the settings reader and the local proof on Windows
         run: pnpm exec vitest run apps/desktop/test/settings-reader.test.ts apps/desktop/test/local-connect.test.ts -t "reads nothing on Windows|in a production run|on Windows the proof refuses"
+      # Each stand-in runs on its own standard input and output. Never read the runner's SSH settings.
+      - name: Check machine connections over SSH on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/machines/windows-forward.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\machine-forward.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\machine-forward.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 7 -or $ran.numTotalTests -ne 7) {
+            throw "Expected all 7 Windows SSH cases to pass. $($ran.numPassedTests) of $($ran.numTotalTests) passed."
+          }
       # Both whole files, each case listed with its outcome, so one that is skipped shows as skipped.
       # The Windows-only cases run the read's script and the process list's script in Windows
       # PowerShell, each with a stand-in for one command that fails: nothing reads the real taskbar

@@ -193,6 +193,7 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/fixtures/local-gateway.ts",
   "apps/desktop/test/local-connect.test.ts",
+  "apps/desktop/test/machines/windows-forward.test.ts",
   "apps/desktop/test/settings-reader.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
   "tools/dev-gateway/src/**",

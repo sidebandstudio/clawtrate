@@ -93,10 +93,11 @@ describe("the plan", () => {
     }
   });
 
-  it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
+  it("runs the Windows job for the desktop app's engine process and the suites that job runs", () => {
     const desktop = { ...ALL, macos: false, engine: false };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(desktop);
     expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(desktop);
+    expect(pr(["apps/desktop/test/machines/windows-forward.test.ts"])).toEqual(desktop);
     // The macos job packages the app, so its code brings that in too.
     expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({ ...desktop, macos: true });
     expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({ ...desktop, macos: true });

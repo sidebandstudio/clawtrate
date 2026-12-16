@@ -49,6 +49,10 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["vitest.config.ts"],
   },
   {
+    step: "vitest run ./apps/desktop/test/machines/windows-forward.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts"],
+  },
+  {
     step: "vitest run ./test/windows.test.ts",
     uses: ["vitest.config.ts"],
   },
