@@ -20,6 +20,7 @@ import {
   themeFileText,
 } from "../src/appearance/theme-file.ts";
 import { DEFAULT_LOOK, LOOK } from "../src/appearance/theme-settings.ts";
+import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import {
   BUNDLE_LIMIT,
@@ -152,7 +153,7 @@ describe("wallpaper drawings", () => {
       "original",
     );
   });
-  it("checks all nine wallpaper previews against the same pixels as the saved look in one scan", async () => {
+  it("checks every wallpaper preview, framed or not, against the same pixels as the saved look in one scan", async () => {
     const pixels = pixel(255);
     const { context } = drawing(pixels);
     const reads = vi.spyOn(context, "getImageData");
@@ -160,7 +161,12 @@ describe("wallpaper drawings", () => {
     for (const depth of LOOK.depth) {
       for (const finish of LOOK.finish) {
         const look = { ...DEFAULT_LOOK, depth, finish };
-        expect(preview.contrast(look)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
+        expect(preview.contrast(look, false)).toBe(
+          checkPixelsOverTheme({ ...theme, look }, pixels),
+        );
+        expect(preview.contrast(look, true)).toBe(
+          checkPixelsOverTheme({ ...theme, look, layout: DEFAULT_LAYOUT }, pixels),
+        );
       }
     }
     expect(reads).toHaveBeenCalledTimes(1);

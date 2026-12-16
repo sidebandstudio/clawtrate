@@ -89,6 +89,48 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       }
     });
 
+    test("Scene steps on each layout choice, never on a tab, the crop or Reset crop", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+      const sheet = page.getByRole("dialog", { name: "Adjust theme" });
+      const choose = (row: string, value: string) =>
+        sheet
+          .getByRole("group", { name: row, exact: true })
+          .getByRole("button", { name: value, exact: true })
+          .click();
+      const step = async (what: string, felt_: string[], act: () => Promise<unknown>) => {
+        await forget(page);
+        await act();
+        expect.soft(await felt(page), what).toEqual(felt_);
+      };
+
+      await page.getByRole("button", { name: "Adjust", exact: true }).click();
+      const tab = (name: string) => sheet.getByRole("button", { name, exact: true }).click();
+      await step("Scene tab", [], () => tab("Scene"));
+      await step("Framing", ["align"], () => choose("Framing", "Left"));
+      await step("Composition", ["align"], () => choose("Composition", "Wide"));
+      await step("Wallpaper", ["align"], () => choose("Wallpaper", "Vivid"));
+      await step("crop opened", [], () => sheet.getByText("Fine-tune the crop").click());
+      await step("crop slider", [], () =>
+        sheet.getByRole("slider", { name: "Vertical focus" }).fill("60"),
+      );
+      await step("Reset crop", [], () => tab("Reset crop"));
+      await step("Interface tab", [], () => tab("Interface"));
+      await step("Headings", ["align"], () => choose("Headings", "Serif"));
+      await step("Motif", ["align"], () =>
+        sheet.getByRole("combobox", { name: "Motif" }).selectOption({ label: "Leaf" }),
+      );
+      await step("Edges", ["align"], () => choose("Edges", "Etched"));
+      await step("Message box", ["align"], () => choose("Message box", "Glow"));
+      await step("Save copy", ["confirm"], async () => {
+        await tab("Save copy");
+        await expect(sheet).toHaveCount(0);
+      });
+    });
+
     test("Extended gives one step in each direction after stopping a design", async ({ page }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
       await page.keyboard.press("ControlOrMeta+,");

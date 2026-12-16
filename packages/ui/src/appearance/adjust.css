@@ -262,3 +262,144 @@
   opacity: 0.55;
   cursor: default;
 }
+/* Scene or Interface. The preview stays above the choices, even in a short window. */
+.ap-adjust-tabs {
+  flex: none;
+  display: flex;
+  gap: 1px;
+  margin: 0 18px 14px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--bg-rail);
+}
+.ap-adjust .ap-adjust-tabs button {
+  flex: 1;
+  font-weight: 460;
+  padding: 6px 10px;
+  min-height: 32px;
+  color: var(--text-muted);
+  font-size: 13px;
+  background: transparent;
+  border-radius: 8px;
+}
+.ap-adjust .ap-adjust-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg-selected);
+  box-shadow:
+    0 1px 3px #0001,
+    inset 0 0 0 1px var(--border);
+}
+.ap-adjust .ap-sample[data-stage] {
+  background: var(--scene-ink, var(--bg-pane));
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 14px 4px;
+  padding: 14px 19%;
+  min-height: 178px;
+  box-shadow:
+    0 -8px 0 6px var(--bg),
+    0 8px 12px color-mix(in srgb, var(--bg) 80%, transparent);
+}
+.ap-sample[data-stage] strong {
+  font-size: 16px;
+  line-height: 1.2;
+}
+.ap-sample[data-stage] .scene-side {
+  --wing: 23cqw;
+}
+.ap-sample[data-stage] .scene-portrait {
+  display: block;
+  top: 0;
+  height: 114cqh;
+}
+.ap-sample[data-stage] .scene-ground {
+  display: block;
+  height: 92cqh;
+}
+.ap-sample[data-stage] .scene-horizon {
+  opacity: 0.15;
+}
+:root[data-scene-frame="full"] .ap-sample[data-stage] .scene-horizon {
+  opacity: var(--scene-strength);
+}
+:root[data-scene-frame="full"] .ap-sample[data-stage] :is(.scene-portrait, .scene-ground) {
+  display: none;
+}
+.ap-adjust-select {
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-width: 134px;
+  border-radius: 10px;
+  background: var(--bg-rail);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.ap-adjust-select select {
+  appearance: none;
+  width: 100%;
+  padding: 9px 30px 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ap-adjust-select select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ap-adjust-select .icon {
+  position: absolute;
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  transform: rotate(90deg);
+}
+.ap-adjust-crop {
+  padding: 9px 0 6px;
+  font-size: 13px;
+}
+.ap-adjust-crop summary {
+  padding-block: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ap-adjust-crop summary:focus-visible,
+.ap-adjust-crop input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ap-adjust-crop label {
+  display: grid;
+  grid-template-columns: 105px 1fr 38px;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+}
+.ap-adjust-crop input {
+  min-width: 0;
+  width: 100%;
+  accent-color: var(--accent);
+}
+.ap-adjust-crop output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 650px) {
+  .ap-adjust .ap-sample[data-stage] {
+    position: relative;
+    top: auto;
+  }
+}
+@media (max-width: 510px) {
+  .ap-adjust .ap-sample[data-stage] {
+    padding: 12px 14%;
+  }
+  .ap-adjust-row button {
+    padding-inline: 7px;
+  }
+}

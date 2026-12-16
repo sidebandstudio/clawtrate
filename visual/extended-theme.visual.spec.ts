@@ -394,7 +394,9 @@ test("a picture wins over a scene, Colors only hides both, and only the restored
     localStorage.setItem(key, JSON.stringify(themes));
   });
   await page.reload();
-  await expect(picture).toBeVisible();
+  // A local picture is saved framed in full: the frame shows it, the picture element stays behind.
+  await expect(page.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
+  await expect(picture).toBeHidden();
   await expect(wallpaper(page)).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("clawtrate.scene-notice"))).toBe("waiting");
@@ -415,7 +417,9 @@ test("a picture wins over a scene, Colors only hides both, and only the restored
     }
   });
   await page.reload();
-  await expect(wallpaper(page)).toBeVisible();
+  // The scene keeps the theme's Full framing.
+  await expect(page.locator(".chat-landscape > .scene-frame")).toBeVisible();
+  await expect(wallpaper(page)).toBeAttached();
   await expect(picture).toHaveCount(0);
   await expect(notice(page)).toContainText("My wallpaper now shows its scene behind your chats.");
 });
@@ -448,7 +452,7 @@ test("Undo removes the local picture and shows the previous theme's scene again"
   await page.getByRole("button", { name: "Iris", exact: true }).click();
   await installPicture(page);
   await page.keyboard.press("Escape");
-  await expect(page.locator(".conversation-wallpaper img")).toBeVisible();
+  await expect(page.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
   await expect(page.locator(".chat-landscape")).toHaveCount(0);
   await appearance(page);
   await page.getByTitle("Undo My wallpaper").click();

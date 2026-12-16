@@ -1,7 +1,8 @@
-import { chooseArtContrast, type ArtContrast } from "./art-contrast.ts";
+import { chooseArtContrast, framedCover, type ArtContrast } from "./art-contrast.ts";
 import type { Look } from "./theme-settings.ts";
 import { contrastOf, hexOf, mix, rgbOf, type Mode } from "./colour.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
+import { sideCrops } from "./layout.ts";
 import { cachedBound, fills, rememberBound, sceneKey } from "./scene-cache.ts";
 import { themeTokens } from "./paint.ts";
 import { DEFAULT_THEME_ID, type Theme } from "./themes.ts";
@@ -84,21 +85,26 @@ export function wallpaperContrast(
   mode: Mode,
   colours: Colours,
   look?: Look,
+  framed = false,
 ) {
-  return checkBound(worstPixel(pixels, mode, colours[0]), mode, colours, look);
+  return checkBound(worstPixel(pixels, mode, colours[0]), mode, colours, look, framed);
 }
 
+// Side crops have no wash over them: they show the picture at the wallpaper's strength.
 function checkBound(
   bound: string,
   mode: Mode,
   [pane, bubble, composer, ...inks]: Colours,
-  look?: Look,
+  look: Look | undefined,
+  framed: boolean,
 ) {
   let ratio = 0;
   let tint = 0;
   try {
     const step = chooseArtContrast((trial) => {
-      tint = fills.pane[trial === "original" ? (look?.depth ?? "balanced") : "quiet"];
+      tint = framed
+        ? 1 - framedCover(look, trial)
+        : fills.pane[trial === "original" ? (look?.depth ?? "balanced") : "quiet"];
       const art = mix(bound, pane, tint);
       const surfaces =
         trial === "opaque" || look?.finish === "solid"
@@ -126,8 +132,14 @@ type Picture = {
   ratio: number;
 };
 /** Adjust checks trial fills against the same drawing without reading pixels again. */
-export function previewScene(picture: Picture, theme: Theme, mode: Mode, look: Look) {
-  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look);
+export function previewScene(
+  picture: Picture,
+  theme: Theme,
+  mode: Mode,
+  look: Look,
+  framed: boolean,
+) {
+  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look, framed);
 }
 
 const last: Partial<Record<Mode, { key: string; picture: Picture }>> = {};
@@ -140,7 +152,7 @@ export function checkScene(theme: Theme, mode: Mode) {
   const key = sceneKey(theme, mode, colours);
   if (last[mode]?.key === key) return;
   const bound = cachedBound(key);
-  if (bound) return checkBound(bound, mode, colours, theme.look).line;
+  if (bound) return checkBound(bound, mode, colours, theme.look, sideCrops(theme.layout)).line;
   const result = renderWallpaper(theme, mode);
   return "line" in result ? result.line : undefined;
 }
@@ -162,7 +174,7 @@ export function renderWallpaper(theme: Theme, mode: Mode): Picture | { line: str
       known ??
       worstPixel(ctx.getImageData(0, 0, canvas.width, canvas.height).data, mode, colours[0]);
     if (ctx.isContextLost?.()) return { line: DRAW_FAILURE };
-    const check = checkBound(bound, mode, colours, theme.look);
+    const check = checkBound(bound, mode, colours, theme.look, sideCrops(theme.layout));
     if (check.line !== undefined) return { line: check.line };
     if (!known) rememberBound(key, bound);
     const picture = { canvas, bound, ...check };

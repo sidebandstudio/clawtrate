@@ -42,7 +42,7 @@ test("the live preview responds to every Interface choice and Cancel restores th
   const dialog = sheet(page);
   const sample = dialog.getByRole("img", { name: "Conversation preview" });
   await expect(sample).toContainText("Ready for a first draft?");
-  await expect(dialog.getByRole("group")).toHaveCount(rows.length);
+  await expect(dialog.locator(".ap-adjust-options").getByRole("group")).toHaveCount(rows.length);
   for (const [name, values, initial] of rows) {
     const group = dialog.getByRole("group", { name, exact: true });
     await expect(group.getByRole("button")).toHaveText([...values]);
@@ -303,10 +303,13 @@ test("Adjust previews and exports the local picture, saves its new strength and 
   expect(before.wallpaperContrast).toBe("quiet");
   await adjust(page).click();
   const dialog = sheet(page);
+  // The picture is saved framed in full, so Adjust opens on Scene and previews that frame.
   const image = dialog.locator(".conversation-wallpaper canvas");
-  await expect(image).toBeVisible();
+  await expect(image).toBeAttached();
+  await expect(dialog.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
   await expect(dialog.locator(".chat-landscape")).toHaveCount(0);
   await press(page, "Vivid");
+  await press(page, "Interface");
   await press(page, "Solid");
   await expect(dialog.locator(".conversation-wallpaper")).toHaveCSS("--picture-strength", "1");
   const downloading = page.waitForEvent("download");
