@@ -1,4 +1,7 @@
 - region "Theme designer":
+  - status: Designing colors
+  - timer: 0:00
+  - strong: New theme
   - heading "Theme designer" [level=4]
   - textbox "Describe a theme":
     - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
@@ -8,4 +11,4 @@
   - slider "Quality" [disabled]: "2"
   - button "Surprise me" [disabled]
   - button "Stop creating theme"
-  - paragraph: Designing…
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.

@@ -1,0 +1,21 @@
+- region "Theme designer":
+  - status: Refining theme
+  - timer: 0:00
+  - strong: Midnight Gold
+  - heading "Theme designer" [level=4]
+  - button "Undo" [disabled]
+  - button "New" [disabled]
+  - log "Theme conversation":
+    - paragraph: midnight blue with soft gold accents
+    - paragraph:
+      - text: Created and saved Midnight Gold.
+      - button "View in chat"
+  - textbox "Describe a theme":
+    - /placeholder: Refine Midnight Gold…
+    - text: a warmer sidebar
+  - 'button "Choose theme model: Claude Code, Sonnet" [disabled]': Claude Code Sonnet
+  - text: Quality High
+  - slider "Quality" [disabled]: "2"
+  - button "Surprise me" [disabled]
+  - button "Stop creating theme"
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
