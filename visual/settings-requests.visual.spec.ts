@@ -118,7 +118,7 @@ const START: Start[] = [
       await expect(page.getByTestId("bot-settings")).toContainText("Pip");
       await page
         .getByTestId("bot-list")
-        .getByRole("button", { name: new RegExp(`^${r.bot}\\b`) })
+        .getByRole("button", { name: new RegExp(`^${r.bot}(,|$)`) })
         .click();
       if (r.task) await page.locator(`[data-testid="task"][data-key="${r.task}"]`).click();
     },
