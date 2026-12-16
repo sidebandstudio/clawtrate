@@ -57,6 +57,7 @@ import {
   EditIcon,
   EyeIcon,
   HideIcon,
+  MachineIcon,
   MoreIcon,
   PanelIcon,
   PinIcon,
@@ -2554,6 +2555,18 @@ export function Rail({
       </button>
     );
   const foldLabel = pictures ? "Expand sidebar" : "Collapse sidebar";
+  const fold = onFold && !onePane && query === null && (
+    <button
+      type="button"
+      className="icon-button rail-fold"
+      data-variant="quiet"
+      aria-label={foldLabel}
+      title={`${foldLabel} (${foldKeys})`}
+      onClick={onFold}
+    >
+      <PanelIcon />
+    </button>
+  );
   // The "+" adds a bot. While the kept view of a machine syncs it stays in its place, dimmed.
   const canAdd = Boolean(onNewBot || saved);
 
@@ -2570,19 +2583,10 @@ export function Rail({
       <div className="rail-top">
         {top}
         <div className="rail-find-row">
+          {/* Folded, the fold button comes first and Search under it; open, Search is first. */}
+          {pictures && fold}
           {find}
-          {onFold && !onePane && query === null && (
-            <button
-              type="button"
-              className="icon-button rail-fold"
-              data-variant="quiet"
-              aria-label={foldLabel}
-              title={`${foldLabel} (${foldKeys})`}
-              onClick={onFold}
-            >
-              <PanelIcon />
-            </button>
-          )}
+          {!pictures && fold}
           {pictures && interactive && openBot && !settings && (
             <button
               type="button"
@@ -2855,6 +2859,8 @@ export function Rail({
           onClick={(event) => openGatewayMenu(event.currentTarget)}
           onKeyDown={onGatewayKey}
         >
+          {/* Folded, the machine is its picture, with its state's dot on it. */}
+          {pictures && <MachineIcon />}
           <span className="status-dot" data-status={dot} />
           <span className="gateway-pill-text" aria-hidden="true">
             <strong>{gateway}</strong>
@@ -2871,6 +2877,7 @@ export function Rail({
         <button
           type="button"
           className="icon-button settings-gear"
+          data-variant="quiet"
           aria-label="Settings"
           title={`Settings (${settingsKeys})`}
           onClick={() => onOpenSettings()}

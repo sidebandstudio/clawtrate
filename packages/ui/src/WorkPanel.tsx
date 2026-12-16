@@ -12,7 +12,15 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { TaskModel, taskModelRef } from "./TaskModel.tsx";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useMachineChange } from "./machine-change.ts";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
@@ -21,7 +29,7 @@ import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { engineMachine, stampTime } from "./format.ts";
-import { CloseIcon, GearIcon } from "./icons.tsx";
+import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { MacComputer } from "./work/MacComputer.tsx";
@@ -293,6 +301,36 @@ export function WorkPanel({
   // The instructions editor, widened: only while its tab shows.
   const [editorWide, setEditorWide] = useState(false);
   const widened = editorWide && tab === "instructions";
+  // The bot's settings: a page with Back, which returns to the tab it was opened from (Library
+  // when it opened on its own). Focus goes to its title on the way in and to the gear on the way
+  // back, when the gear or Back was the way.
+  const onSettings = Boolean(bot) && tab === "settings";
+  const lastTab = useRef<Exclude<WorkTab, "settings">>("files");
+  useEffect(() => {
+    if (tab !== "settings") lastTab.current = tab;
+  }, [tab]);
+  const focusAfter = useRef<"title" | "gear" | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const gearRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const target = focusAfter.current;
+    focusAfter.current = null;
+    if (target === "title") titleRef.current?.focus({ preventScroll: true });
+    else if (target === "gear") gearRef.current?.focus({ preventScroll: true });
+  }, [onSettings]);
+  const close = (
+    <button
+      type="button"
+      className="icon-button work-close"
+      data-variant="quiet"
+      ref={closeRef}
+      onClick={onClose}
+      aria-label="Close work panel"
+      title="Close (Esc)"
+    >
+      <CloseIcon />
+    </button>
+  );
 
   return (
     <aside
@@ -308,30 +346,55 @@ export function WorkPanel({
     >
       {edge}
       {/* The reading view is the file alone: the pane's own chrome is put away while it shows. */}
-      <div className="work-chrome" hidden={wide} data-testid="work-chrome">
-        {bot && (
-          <button
-            type="button"
-            className="icon-button work-gear"
-            aria-label="Bot settings"
-            aria-pressed={tab === "settings"}
-            aria-controls="work-tabpanel-settings"
-            title="Bot settings"
-            onClick={() => onTab("settings")}
-          >
-            <GearIcon />
-          </button>
+      <div
+        className="work-chrome"
+        hidden={wide}
+        data-testid="work-chrome"
+        data-page={onSettings ? "settings" : undefined}
+      >
+        {/* The bot's settings are a page of their own: Back to the tab it was opened from. */}
+        {onSettings ? (
+          <div className="work-top">
+            <button
+              type="button"
+              className="icon-button work-back"
+              data-variant="quiet"
+              aria-label="Back"
+              title="Back"
+              onClick={() => {
+                focusAfter.current = "gear";
+                onTab(lastTab.current);
+              }}
+            >
+              <BackIcon />
+            </button>
+            <h2 ref={titleRef} tabIndex={-1}>
+              Settings
+            </h2>
+            {close}
+          </div>
+        ) : (
+          <>
+            {bot && (
+              <button
+                ref={gearRef}
+                type="button"
+                className="icon-button work-gear"
+                data-variant="quiet"
+                aria-label="Bot settings"
+                aria-controls="work-tabpanel-settings"
+                title="Bot settings"
+                onClick={() => {
+                  focusAfter.current = "title";
+                  onTab("settings");
+                }}
+              >
+                <GearIcon />
+              </button>
+            )}
+            {close}
+          </>
         )}
-        <button
-          type="button"
-          className="icon-button work-close"
-          ref={closeRef}
-          onClick={onClose}
-          aria-label="Close work panel"
-          title="Close (Esc)"
-        >
-          <CloseIcon />
-        </button>
         {bot && (
           <div className="work-hero" ref={heroRef}>
             {canEditPicture ? (
@@ -382,19 +445,22 @@ export function WorkPanel({
             />
           </div>
         )}
-        <TabBar
-          tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map((each) =>
-            each.id === "computer" && active
-              ? { ...each, mark: "Computer, in use" }
-              : each.id === "instructions" && unsavedInstructions
-                ? { ...each, mark: "Instructions, unsaved changes" }
-                : each,
-          )}
-          selected={tab}
-          onSelect={onTab}
-          idPrefix="work-tab"
-          label="Work"
-        />
+        {!onSettings && (
+          <TabBar
+            tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map(
+              (each) =>
+                each.id === "computer" && active
+                  ? { ...each, mark: "Computer, in use" }
+                  : each.id === "instructions" && unsavedInstructions
+                    ? { ...each, mark: "Instructions, unsaved changes" }
+                    : each,
+            )}
+            selected={tab}
+            onSelect={onTab}
+            idPrefix="work-tab"
+            label="Work"
+          />
+        )}
       </div>
       <div className="work-sections">
         <div

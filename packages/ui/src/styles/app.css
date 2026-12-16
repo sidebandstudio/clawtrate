@@ -1849,7 +1849,7 @@ button.thread-link:hover {
 /* Work pane -------------------------------------------------------------- */
 
 /* A drawer over the right edge until the main pane is wide enough to dock it
-   and still leave the conversation 600px. */
+   and still leave the conversation 568px. */
 .work-panel {
   position: absolute;
   top: 0;
@@ -1899,7 +1899,7 @@ button.thread-link:hover {
        included (#1370). */
     width: min(
       var(--panel-width-live, var(--panel-width)),
-      max(360px, calc(100% - var(--conversation-min)))
+      max(392px, calc(100% - var(--conversation-min)))
     );
     border-left: 1px solid var(--border); /* the one hairline in the window */
     border-radius: 0;
@@ -1911,6 +1911,7 @@ button.thread-link:hover {
   }
 }
 
+/* Close and the bot's settings beside it: plain icons, no fill. */
 .work-close {
   position: absolute;
   top: 14px;
@@ -1918,17 +1919,46 @@ button.thread-link:hover {
   z-index: 1;
 }
 
-/* The bot's settings, beside Close. */
 .work-gear {
   position: absolute;
   top: 14px;
-  right: 52px;
+  right: 48px;
   z-index: 1;
 }
 
-.work-gear[aria-pressed="true"] {
-  background: var(--bg-selected);
-  color: var(--text);
+:is(.work-close, .work-gear, .work-back) .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* The bot's settings as a page: Back, its title and Close in one bar over the bot. */
+.work-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 58px;
+  padding: 10px 12px 10px 14px;
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
+}
+
+.work-top h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0 4px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  outline: none;
+  overflow-wrap: anywhere;
+}
+
+.work-top .work-close {
+  position: static;
+}
+
+.work-chrome[data-page="settings"] .work-hero {
+  padding-right: var(--space-5);
 }
 
 /* new: who this is, in one row: the picture, then the name over its label, left of the gear and
@@ -4679,6 +4709,17 @@ button.settings-card-open:hover {
   -webkit-app-region: no-drag;
 }
 
+/* Light: the filter is a white field. */
+:root[data-theme="light"] .rail-filter {
+  background: var(--bg-raised);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .rail-filter {
+    background: var(--bg-raised);
+  }
+}
+
 .rail-filter:focus-within {
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
@@ -4950,9 +4991,10 @@ button.settings-card-open:hover {
 }
 
 /* More rows below than the block shows: its foot fades, so the list plainly goes on instead of
-   cutting a row through its letters. Gone at the end of the list. */
+   cutting a row through its letters. Half a row at most, so the last row shown is still read and
+   only its lower edge trails off. Gone at the end of the list. */
 .rail-tasks[data-more-below] {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
 }
 
 /* The block's rows reach its edges, so their focus ring is drawn just inside them, where the
@@ -5461,9 +5503,10 @@ button.settings-card-open:hover {
   padding: 6px 8px;
 }
 
+/* Folded, a hairline sets the machine and Settings apart from the rest, as open. */
 .rail[data-width="pictures"] .rail-footer {
   margin: 0 8px;
-  border-top: 0;
+  padding-top: 8px;
 }
 
 /* A label whose bot's name is cut is taken out of view (useNamesFirst, rail-width.ts). */
@@ -5490,7 +5533,8 @@ button.settings-card-open:hover {
 
 .rail[data-width="pictures"] .rail-footer {
   flex-direction: column;
-  padding: 0 0 12px;
+  gap: 4px;
+  padding-bottom: 12px;
 }
 
 .rail[data-width="pictures"] .bot,
@@ -5544,11 +5588,29 @@ button.settings-card-open:hover {
   font-size: var(--text-xs);
 }
 
+/* The machine: its picture, with its state's dot at the top right. */
 .rail[data-width="pictures"] .gateway-pill {
+  position: relative;
+  display: grid;
   flex: none;
-  justify-content: center;
-  width: 40px;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  min-height: 0;
   padding: 0;
+}
+
+.rail[data-width="pictures"] .gateway-pill > .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+}
+
+.rail[data-width="pictures"] .gateway-pill > .status-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  box-shadow: 0 0 0 2px var(--bg-rail);
 }
 
 /* Words that don't fit 72 px stay for screen readers; the conversation says them too. */

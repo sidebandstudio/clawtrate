@@ -189,16 +189,14 @@ function play(shell: HTMLElement, before: Before, done: () => void): Running | n
         delay,
       );
     } else if (to) {
-      // Into view only now: it comes in where it lands.
+      // Into view only now, with no row it was drawn in (the folded rail holds more bots than
+      // the open one shows): it fades in where it lands, with the rest of the rail.
       animate(
         copy,
-        [
-          { opacity: 0, transform: `${shift(-4, -13)} scale(.84)` },
-          { opacity: 1, transform: "none" },
-        ],
-        FOLD_MS * 0.76 - delay,
-        PICTURE_EASE,
-        FOLD_MS * 0.24 + delay,
+        [{ opacity: 0 }, { opacity: 1 }],
+        FOLD_MS * (before.folding ? 0.42 : 0.48),
+        "ease-out",
+        FOLD_MS * (before.folding ? 0.48 : 0.39),
       );
     } else {
       // Out of view now: it goes where it was.
