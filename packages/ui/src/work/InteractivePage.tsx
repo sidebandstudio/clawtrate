@@ -8,12 +8,19 @@ import { useLiveFrame, useOnScreen } from "./PageFrame.tsx";
 type PageRuntime = { frame: string; worker: string };
 let cachedRuntime: PageRuntime | null = null;
 let runtimePromise: Promise<PageRuntime> | null = null;
+/** The page runtime's chunk, loaded once; a load that failed is forgotten, so the next one tries again. */
 function loadPageRuntime(): Promise<PageRuntime> {
   if (cachedRuntime) return Promise.resolve(cachedRuntime);
-  return (runtimePromise ??= import("./page-runtime.ts").then((mod) => {
-    cachedRuntime = mod.pageRuntime;
-    return cachedRuntime;
-  }));
+  return (runtimePromise ??= import("./page-runtime.ts").then(
+    (mod) => {
+      cachedRuntime = mod.pageRuntime;
+      return cachedRuntime;
+    },
+    (error: unknown) => {
+      runtimePromise = null;
+      throw error;
+    },
+  ));
 }
 
 export const interactivePage = (file: ChatFile) =>
@@ -21,7 +28,7 @@ export const interactivePage = (file: ChatFile) =>
 
 // The iframe receives a constant, hash-checked shell. Never interpolate page
 // bytes into srcdoc. Source goes through postMessage to its private worker.
-function PageSurface({
+export function PageSurface({
   source,
   title,
   onClose,
@@ -35,6 +42,8 @@ function PageSurface({
   const element = useRef<HTMLIFrameElement>(null);
   const [error, setError] = useState("");
   const [runtime, setRuntime] = useState<PageRuntime | null>(() => cachedRuntime);
+  // Each Try again: a runtime that didn't load is loaded again.
+  const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
   useEffect(() => {
     if (runtime !== null) return;
@@ -50,7 +59,7 @@ function PageSurface({
     return () => {
       alive = false;
     };
-  }, [runtime]);
+  }, [runtime, attempt]);
   useLayoutEffect(() => {
     const frame = element.current;
     if (!frame || !runtime) return;
@@ -127,6 +136,7 @@ function PageSurface({
           className="button"
           onClick={() => {
             setError("");
+            setAttempt((count) => count + 1);
           }}
         >
           Try again

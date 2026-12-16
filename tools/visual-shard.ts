@@ -179,23 +179,26 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       }
     }
     const files = visualShards(total, ROOT, weights)[shard - 1]!;
-    if (files.length === 0) process.exit(0);
-    const bin = join(
-      ROOT,
-      "node_modules/.bin",
-      process.platform === "win32" ? "playwright.cmd" : "playwright",
-    );
-    const result = spawnSync(
-      bin,
-      ["test", "-c", "playwright.visual.config.ts", ...extra, ...files],
-      {
-        cwd: ROOT,
-        stdio: "inherit",
-        env: twinsFile ? { ...process.env, CLAWTRATE_VISUAL_TWINS_FILE: twinsFile } : process.env,
-        shell: process.platform === "win32",
-      },
-    );
-    process.exit(result.status ?? 1);
+    // The exit code is set, never exited on, so the twins' folder is removed below either way.
+    if (files.length === 0) process.exitCode = 0;
+    else {
+      const bin = join(
+        ROOT,
+        "node_modules/.bin",
+        process.platform === "win32" ? "playwright.cmd" : "playwright",
+      );
+      const result = spawnSync(
+        bin,
+        ["test", "-c", "playwright.visual.config.ts", ...extra, ...files],
+        {
+          cwd: ROOT,
+          stdio: "inherit",
+          env: twinsFile ? { ...process.env, CLAWTRATE_VISUAL_TWINS_FILE: twinsFile } : process.env,
+          shell: process.platform === "win32",
+        },
+      );
+      process.exitCode = result.status ?? 1;
+    }
   } finally {
     if (twinsDir) rmSync(twinsDir, { recursive: true, force: true });
   }
