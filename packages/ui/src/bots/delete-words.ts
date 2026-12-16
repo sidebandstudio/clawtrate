@@ -453,7 +453,6 @@ export const removalPendingLead = (name: string) =>
   `A bot named ${name} is still being removed from the gateway.`;
 export const removalPendingLine = (name: string) =>
   `Finish removing it, and Clawtrate creates ${name} once it is gone.`;
-export const FINISH_AND_CREATE = "Finish removing and create";
 /** Finish removing failed the same way: only a start of OpenClaw ends it. */
 export const removalAgainLine = (name: string) =>
   `The gateway still couldn't finish removing the earlier ${name}. OpenClaw has to restart to finish; restart it on the gateway's machine, then create ${name} again.`;

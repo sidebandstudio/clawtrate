@@ -13,9 +13,6 @@ export const TESTED_OPENCLAW_VERSION = "2026.10.6";
 /** The gateway protocol the pinned client speaks, for a host's synthetic gateway. */
 export { PROTOCOL_VERSION as GATEWAY_PROTOCOL } from "@openclaw/gateway-client/browser";
 
-/** Below this version Clawtrate doesn't offer automatic setup: Clawtrate's choice. */
-export const OLDEST_OPENCLAW_VERSION = "2026.7.0";
-
 /**
  * What the look found (§4, §6). `running` is a found gateway of the tested
  * version; `untested` and `too-old` are found gateways of another version;
@@ -219,9 +216,6 @@ export const INSTALL_OPENCLAW_VERSIONS: readonly string[] = [
   "2026.11.12",
   "2026.11.13",
 ];
-
-/** The pinned Node.js that setup installs beside OpenClaw. */
-export const INSTALL_NODE_VERSION = "24.22.1";
 
 /**
  * The oldest macOS that setting OpenClaw up runs on: the oldest the pinned Node.js's official
