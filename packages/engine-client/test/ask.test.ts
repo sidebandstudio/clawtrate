@@ -319,6 +319,23 @@ it("needs an explicit illustration offer on the current connection, even for a t
   await me.apply({ type: "listAskableSubscriptions" });
   expect(await me.apply(req)).toMatchObject({ kind: "unsupported" });
   expect(me.sockets[0]!.sent.some((frame) => frame.kind === "agent.ask")).toBe(false);
+  const call = vi.spyOn(me.client, "call");
+  for (const offer of [
+    { effort: true, images: true, illustration: true },
+    { effort: true, illustration: true, long: { firstReplyMs: 600000, totalMs: 3600000 } },
+    {
+      effort: true,
+      images: true,
+      illustration: "yes",
+      long: { firstReplyMs: 600000, totalMs: 3600000 },
+    },
+  ]) {
+    call.mockResolvedValueOnce({ subscriptions: ["codex"], asks: { codex: offer } });
+    await me.apply({ type: "listAskableSubscriptions" });
+    expect(await me.apply(req)).toMatchObject({ kind: "unsupported" });
+    expect(me.sockets[0]!.sent.some((frame) => frame.kind === "agent.ask")).toBe(false);
+  }
+  call.mockRestore();
   Object.assign(agent, { illustrate: async () => ({ photo }) });
   await me.apply({ type: "listAskableSubscriptions" });
   expect(await me.apply(req)).toEqual({ answer: { route: "chatgpt", model: "gpt-image", photo } });

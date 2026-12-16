@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fitReferences,
   inspectPicture,
+  normalizeArtwork,
   readPicture,
   UNREADABLE,
 } from "../src/appearance/designer/picture.ts";
@@ -97,5 +98,56 @@ describe("picture decoding", () => {
     await expect(fitReferences([], [file()])).rejects.toThrow("Choose a smaller photo.");
     expect(drawImage.mock.calls[0]!.slice(1)).toEqual([0, 0, 960, 480]);
     expect(close).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the artwork Studio keeps", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const image = png();
+  const dimensions = new DataView(image);
+  dimensions.setUint32(16, 1536);
+  dimensions.setUint32(20, 1024);
+  const answer = {
+    route: "chatgpt",
+    model: "gpt-image",
+    photo: "data:image/png;base64," + Buffer.from(image).toString("base64"),
+  };
+
+  it("tries lower JPEG quality at the original resolution before shrinking a large illustration", async () => {
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 1536, height: 1024, close }));
+    const drawImage = vi.fn();
+    const toDataURL = vi.fn(
+      (format: string, quality: number) =>
+        "data:image/jpeg;base64," +
+        (quality === 0.42 && format === "image/jpeg" ? "AAAA" : "x".repeat(880000)),
+    );
+    vi.stubGlobal("document", {
+      createElement: () => ({ getContext: () => ({ drawImage, fillRect: vi.fn() }), toDataURL }),
+    });
+    await expect(normalizeArtwork(answer)).resolves.toBe("data:image/jpeg;base64,AAAA");
+    expect(drawImage).toHaveBeenCalledTimes(1);
+    expect(drawImage.mock.calls[0]!.slice(1)).toEqual([0, 0, 1536, 1024]);
+    expect(toDataURL.mock.calls.map(([, quality]) => quality)).toEqual([
+      0.92, 0.88, 0.83, 0.77, 0.7, 0.6, 0.5, 0.42,
+    ]);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("checks the route, response size, MIME type and decoded size before painting", async () => {
+    const close = vi.fn();
+    const decode = vi.fn(async () => ({ width: 1024, height: 1536, close }));
+    vi.stubGlobal("createImageBitmap", decode);
+    for (const patch of [
+      { route: "other" },
+      { model: "other" },
+      { other: "é".repeat(1600000) },
+      { photo: "https://example.invalid/" },
+      { photo: answer.photo.replace("png", "jpeg") },
+    ])
+      await expect(normalizeArtwork({ ...answer, ...patch })).rejects.toThrow(UNREADABLE);
+    expect(decode).not.toHaveBeenCalled();
+    await expect(normalizeArtwork(answer)).rejects.toThrow(UNREADABLE);
+    expect(close).toHaveBeenCalledOnce();
   });
 });

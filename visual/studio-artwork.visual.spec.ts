@@ -158,6 +158,16 @@ for (const [size, theme] of [
       await expect(
         card.getByText(/Artwork edits share this illustration with OpenAI/),
       ).toBeVisible();
+      await expect(card.getByText(/Your wallpaper stays on this device/)).toHaveCount(0);
+      await expect(card.getByRole("textbox", { name: "Describe a theme" })).toHaveAttribute(
+        "placeholder",
+        "Refine Midnight Gold…",
+      );
+      const inspection = card.getByTitle("Inspect the generated palette");
+      await inspection.click();
+      await expect(card.getByText(/Illustration verified\./)).toBeVisible();
+      await expect(card.getByText(/Artwork: GPT Image · ChatGPT plan · generated/)).toBeVisible();
+      await inspection.click();
       await ask(card, "Make the moon smaller");
       await answer(page, { ...plan, change: "art" });
       await expect(card.getByText("Editing artwork", { exact: true })).toBeVisible();
@@ -168,12 +178,17 @@ for (const [size, theme] of [
       await answer(page, { ...plan, change: "ui", imageBrief: "" });
       await expect(card.getByText("Updated and saved Midnight Gold.")).toBeVisible();
       expect((await request(page)).illustration).toBeUndefined();
+      await inspection.click();
+      await expect(card.getByText(/Your wallpaper was kept\./)).toBeVisible();
+      await expect(card.getByText(/Illustration verified\./)).toHaveCount(0);
+      await inspection.click();
       await no.click();
       await expect(card.getByText("Keeps the current image. No image request.")).toBeVisible();
       await escapeSettings(page);
       await page.reload();
       await designer(page);
       await expect(no).toHaveAttribute("aria-pressed", "true");
+      await expect(card.getByText(/Your wallpaper stays on this device/)).toBeVisible();
       await expect(card.getByText("Keeps the current image. No image request.")).toBeVisible();
       await card.getByRole("switch", { name: "Extended theme" }).click();
       await expect(control).toHaveCount(0);
@@ -195,4 +210,55 @@ test("a refused illustration leaves the palette, gallery and prompt unchanged", 
   await expect(box).toHaveValue("Night over blue hills");
   await expect(page.getByRole("button", { name: plan.name, exact: true })).toHaveCount(0);
   expect(await themeInUse(page)).toEqual(initial);
+});
+
+test("replacing a local wallpaper takes a fresh Yes and shares no part of it", async ({ page }) => {
+  await openFixture(page, scene);
+  const card = await designer(page);
+  const control = card.getByRole("group", { name: "Use GPT Image Gen" });
+  const yes = control.getByRole("button", { name: "Yes", exact: true });
+  await yes.click();
+  const choose = page.waitForEvent("filechooser");
+  await card.getByRole("button", { name: "Attach image" }).click();
+  await (await choose).setFiles("assets/brand/logo.png");
+  await expect(card.getByText(/Reference previews go to OpenAI/)).toBeVisible();
+  await card.getByRole("button", { name: "Set wallpaper locally" }).click();
+  await expect(
+    card.getByText("Saved My wallpaper on this device. No image was sent."),
+  ).toBeVisible();
+  await expect(yes).toHaveAttribute("aria-pressed", "false");
+  await expect(card.getByText("Keeps the current image. No image request.")).toBeVisible();
+  await yes.click();
+  await expect(card.getByText(/This replaces your local wallpaper/)).toBeVisible();
+  await escapeSettings(page);
+  await designer(page);
+  await expect(yes).toHaveAttribute("aria-pressed", "false");
+  await yes.click();
+  await ask(card, "A new horizon");
+  expect((await request(page)).images).toBeUndefined();
+  expect((await request(page)).prompt).not.toContain("base64");
+  await answer(page, plan);
+  await expect(card.getByText("Creating artwork", { exact: true })).toBeVisible();
+  const brief = await request(page);
+  expect(brief.illustration).toBe(true);
+  expect(brief.images).toBeUndefined();
+  expect(brief.prompt).toBe(plan.imageBrief);
+  await card.getByRole("button", { name: "Stop creating theme" }).click();
+  await expect(yes).toBeEnabled();
+});
+
+test("No remains in force for Surprise me and never asks for artwork", async ({ page }) => {
+  await openFixture(page, scene);
+  const card = await designer(page);
+  const control = card.getByRole("group", { name: "Use GPT Image Gen" });
+  await control.getByRole("button", { name: "No", exact: true }).click();
+  await card.getByRole("button", { name: "Surprise me" }).click();
+  await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
+  await answer(page, MIDNIGHT);
+  await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
+  expect((await request(page)).illustration).toBeUndefined();
+  await expect(control.getByRole("button", { name: "No", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
 });

@@ -79,6 +79,7 @@ export type Turn = {
   day: string;
   contrastChecked: boolean;
   wallpaperKept: boolean;
+  illustration?: "generated" | "edited";
 };
 
 /** New hides the conversation. Refining or selecting a theme restores only its own turns. */
@@ -509,6 +510,9 @@ export function createDesignerSession(
       secondary: theme.dark.secondary,
       night: theme.dark.background,
       day: theme.light.background,
+      ...(artwork && theme.artwork?.wallpaper
+        ? { illustration: artwork.edit || artwork.references ? "edited" : "generated" }
+        : {}),
       contrastChecked: host.checkContrast?.("target" in kept ? kept.target : undefined) === true,
       wallpaperKept: checkedPicture !== undefined && !!(source?.wallpaper ?? host.hasWallpaper?.()),
     };

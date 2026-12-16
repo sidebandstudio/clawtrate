@@ -178,7 +178,23 @@ export async function normalizeArtwork(answer: unknown) {
     new Blob([bytes], { type: header[1]! }),
     (picture) => {
       if (picture.width !== 1536 || picture.height !== 1024) throw new Error(UNREADABLE);
-      return encodeWallpaper(picture);
+      // Keep the full landscape for later edits. A PNG from the program may be
+      // transparent, so flatten it before encoding the local JPEG.
+      const canvas = drawPicture(picture, 1536);
+      try {
+        const context = canvas.getContext("2d")!;
+        context.globalCompositeOperation = "destination-over";
+        context.fillStyle = "#101316";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        for (const quality of [0.92, 0.88, 0.83, 0.77, 0.7, 0.6, 0.5, 0.42]) {
+          const url = canvas.toDataURL("image/jpeg", quality);
+          if (!url.startsWith("data:image/jpeg;base64,")) throw new Error(UNREADABLE);
+          if (url.length <= WALLPAPER_LIMIT) return url;
+        }
+      } finally {
+        canvas.width = canvas.height = 1;
+      }
+      throw new Error(UNREADABLE);
     },
     1536 * 1024,
   );

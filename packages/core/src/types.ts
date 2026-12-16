@@ -951,7 +951,7 @@ export function readAskCapabilities(value: unknown): AskCapabilities | undefined
       offer.images === true
         ? {
             images: true as const,
-            ...(agent === "codex" && offer.illustration === true
+            ...(agent === "codex" && long !== undefined && offer.illustration === true
               ? { illustration: true as const }
               : {}),
           }

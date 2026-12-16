@@ -434,7 +434,6 @@ export function DesignerCard({
   const setLevel = (effort: string) => {
     if (choice) keep({ subscription: choice.subscription, model: choice.model, effort });
   };
-  const refs = useReferences(session, studio, host, choice?.recipient);
   const count = studio.references.length;
   const [preference, prefer] = useState(imagePreference);
   const [replace, allowReplace] = useState<string>();
@@ -460,6 +459,7 @@ export function DesignerCard({
       ...(replace ? { replace } : {}),
     });
   const artwork = artworkChoice(painter ?? undefined, plan ?? undefined, picture?.id);
+  const refs = useReferences(session, studio, host, choice?.recipient, !!artwork?.edit);
   const asked = designer && artwork ? { ...designer, artwork } : designer;
   const ready = !refs.reading && !refs.unsupported && (count > 0 || studio.question.trim() !== "");
   const send = () => {
@@ -684,8 +684,10 @@ export function DesignerCard({
                       ? "Use this reference or add directions…"
                       : "Use these references or add directions…"
                     : refiningName !== undefined
-                      ? `Refine ${refiningName} colors…`
-                      : PLACEHOLDER
+                      ? `Refine ${refiningName}${artwork ? "" : " colors"}…`
+                      : artwork
+                        ? "Describe a theme…"
+                        : PLACEHOLDER
                 }
                 onChange={(event) => session.type(event.target.value)}
                 onKeyDown={onKey}
