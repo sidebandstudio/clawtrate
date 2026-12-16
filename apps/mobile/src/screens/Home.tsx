@@ -914,8 +914,13 @@ export function Home({
         entries.push({ kind: "row", id: `row:${row.bot.id}`, row, group: model.pinned });
         addChats(row.bot);
       }
+      // Under the Bots heading the rest are "Other bots", so the screen never says Bots twice.
       if (model.rows.some((row) => row !== main || !lifted))
-        entries.push({ kind: "section", id: "bots-caption", name: "Bots" });
+        entries.push({
+          kind: "section",
+          id: "bots-caption",
+          name: entries.some((entry) => entry.id === "bots") ? "Other bots" : "Bots",
+        });
     }
     const addRows = (group: BotRow[]) => {
       for (const row of group) {
