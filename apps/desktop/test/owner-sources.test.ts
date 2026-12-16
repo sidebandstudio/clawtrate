@@ -390,6 +390,23 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:PNG_SIGNATURE": "static, the eight bytes that start a PNG",
   "packages/core/src/avatar.ts:read": "the pictures already read, at most 64, oldest dropped first",
   "packages/core/src/avatar.ts:SMOOTH": "static, one easing curve",
+  "packages/core/src/avatar.ts:OUT": "static, one easing curve",
+  "packages/core/src/avatar.ts:SNAPPY": "static, one easing curve",
+  // The tiny desk's motions (#3128).
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.antenna.easing":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.screen-glow.easing":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.clack.easing":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.set-down.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.hinge.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.stow.frames":
+    "static, one motion's keyframes or easing",
+  "packages/core/src/avatar.ts:AVATAR_MOTIONS.shut.frames":
+    "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.blink.easing":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.blink-large.easing":
@@ -405,8 +422,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.snap.easing":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.snap.frames":
-    "static, one motion's keyframes or easing",
-  "packages/core/src/avatar.ts:AVATAR_MOTIONS.crawl.frames":
     "static, one motion's keyframes or easing",
   "packages/core/src/avatar.ts:AVATAR_MOTIONS.ping.easing":
     "static, one motion's keyframes or easing",
